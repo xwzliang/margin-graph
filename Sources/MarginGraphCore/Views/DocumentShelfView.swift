@@ -2,6 +2,37 @@ import SwiftUI
 import AppKit
 import PDFKit
 
+private enum ShelfMenu: Equatable {
+    case selection
+    case document(UUID)
+}
+
+private struct ShelfMenuAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+private struct LibraryMoveRequest: Identifiable {
+    let id = UUID()
+    let documents: [Document]
+}
+
+@MainActor
+private var libraryMoveLabel: some View {
+    HStack(spacing: 8) {
+        Image(systemName: "externaldrive")
+            .font(.system(size: 12))
+            .frame(width: 16)
+        Text("Move to Library…")
+            .font(.system(size: 12.5, weight: .medium))
+        Spacer()
+    }
+    .foregroundStyle(.primary)
+}
+
 private nonisolated(unsafe) let coverThumbnailCache = NSCache<NSString, NSImage>()
 
 public struct DocumentShelfView: View {
@@ -18,6 +49,8 @@ public struct DocumentShelfView: View {
     public var onRenameFolder: ((UUID, String) -> Void)?
     public var onDeleteFolder: ((UUID) -> Void)?
     public var onMoveDocument: ((Document, UUID?) -> Void)?
+    public var moveLibraries: [LibraryEntry]
+    public var onMoveToLibrary: ((Set<UUID>, LibraryEntry) async throws -> Void)?
     public var onMoveFolder: ((DocumentFolder, UUID?) -> Void)?
     public var onAddToStudy: (([Document], UUID?, String?) -> Void)?
     public var onExportDocumentMarginPkg: ((Document) -> Void)?
@@ -37,7 +70,8 @@ public struct DocumentShelfView: View {
     @State private var selectedFolderIDs: Set<UUID> = []
     @State private var isShowingAddToStudySheet: Bool = false
     @State private var isShowingBatchDeleteAlert: Bool = false
-    @State private var isShowingBatchMovePopover: Bool = false
+    @State private var shelfMenu: ShelfMenu?
+    @State private var libraryMove: LibraryMoveRequest?
     @State private var hoveredBatchMoveItem: String? = nil
 
     // Folder & Document Sheets & Dialogs
@@ -67,6 +101,8 @@ public struct DocumentShelfView: View {
         onRenameFolder: ((UUID, String) -> Void)? = nil,
         onDeleteFolder: ((UUID) -> Void)? = nil,
         onMoveDocument: ((Document, UUID?) -> Void)? = nil,
+        moveLibraries: [LibraryEntry] = [],
+        onMoveToLibrary: ((Set<UUID>, LibraryEntry) async throws -> Void)? = nil,
         onMoveFolder: ((DocumentFolder, UUID?) -> Void)? = nil,
         onAddToStudy: (([Document], UUID?, String?) -> Void)? = nil,
         onExportDocumentMarginPkg: ((Document) -> Void)? = nil,
@@ -89,6 +125,8 @@ public struct DocumentShelfView: View {
         self.onRenameFolder = onRenameFolder
         self.onDeleteFolder = onDeleteFolder
         self.onMoveDocument = onMoveDocument
+        self.moveLibraries = moveLibraries
+        self.onMoveToLibrary = onMoveToLibrary
         self.onMoveFolder = onMoveFolder
         self.onAddToStudy = onAddToStudy
         self.onExportDocumentMarginPkg = onExportDocumentMarginPkg
@@ -450,6 +488,8 @@ public struct DocumentShelfView: View {
                                     cardCount: documentCardCounts[doc.id] ?? 0,
                                     isSelectionMode: isSelectionMode,
                                     isSelected: isSelected,
+                                    isShowingActions: shelfMenu == .document(doc.id),
+                                    onShowActions: { shelfMenu = .document(doc.id) },
                                     onOpen: { onOpenDocument(doc) },
                                     onToggleSelect: {
                                         if isSelected {
@@ -495,6 +535,28 @@ public struct DocumentShelfView: View {
                 .padding(4)
                 .allowsHitTesting(false)
         )
+        .overlayPreferenceValue(ShelfMenuAnchor.self) { anchor in
+            if let shelfMenu, let anchor {
+                GeometryReader { geometry in
+                    InWindowPopoverContainer(
+                        anchorFrame: geometry[anchor],
+                        containerWidth: geometry.size.width,
+                        containerHeight: geometry.size.height,
+                        popoverWidth: 220,
+                        onDismiss: { self.shelfMenu = nil }
+                    ) {
+                        switch shelfMenu {
+                        case .selection:
+                            selectionMoveMenu
+                        case .document(let id):
+                            if let document = documents.first(where: { $0.id == id }) {
+                                documentActions(for: document)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             let collector = URLCollector()
             let group = DispatchGroup()
@@ -513,6 +575,17 @@ public struct DocumentShelfView: View {
                 }
             }
             return true
+        }
+        .sheet(item: $libraryMove) { request in
+            if let onMoveToLibrary {
+                MoveDocumentsToLibrarySheet(documents: request.documents, libraries: moveLibraries) { library in
+                    let ids = Set(request.documents.map(\.id))
+                    try await onMoveToLibrary(ids, library)
+                    selectedDocumentIDs.subtract(ids)
+                    if totalSelectedCount == 0 { isSelectionMode = false }
+                    libraryMove = nil
+                }
+            }
         }
         .sheet(isPresented: $isShowingCreateFolderSheet) {
             createFolderSheet
@@ -877,9 +950,8 @@ public struct DocumentShelfView: View {
             Divider()
                 .frame(height: 18)
 
-            // 2. Move to Folder Popover (opens upward to stay within window bounds)
             Button {
-                isShowingBatchMovePopover.toggle()
+                shelfMenu = .selection
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "folder")
@@ -892,88 +964,10 @@ public struct DocumentShelfView: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(isShowingBatchMovePopover ? Color.secondary.opacity(0.16) : Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                .background(shelfMenu == .selection ? Color.secondary.opacity(0.16) : Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
             }
             .buttonStyle(.plain)
-            .popover(isPresented: $isShowingBatchMovePopover, arrowEdge: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Move \(totalSelectedCount) item\(totalSelectedCount > 1 ? "s" : "") to:")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.top, 6)
-                        .padding(.bottom, 4)
-
-                    Divider()
-
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Button {
-                                moveSelectedItems(to: nil)
-                                isShowingBatchMovePopover = false
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "tray")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(Color.accentColor)
-                                        .frame(width: 16)
-                                    Text("All Documents (Root)")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(.primary)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(hoveredBatchMoveItem == "root" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .onHover { hoveredBatchMoveItem = $0 ? "root" : nil }
-
-                            let availableFolders = hierarchicallySortedFolders.filter { f in
-                                !selectedFolderIDs.contains(f.id) &&
-                                !selectedFolderIDs.contains(where: { selID in isDescendant(candidateChildID: f.id, of: selID) })
-                            }
-
-                            if !availableFolders.isEmpty {
-                                Divider()
-                                    .padding(.vertical, 2)
-
-                                ForEach(availableFolders) { f in
-                                    let depth = folderDepth(f)
-                                    let indent = String(repeating: "    ", count: depth)
-                                    Button {
-                                        moveSelectedItems(to: f.id)
-                                        isShowingBatchMovePopover = false
-                                    } label: {
-                                        HStack(spacing: 8) {
-                                            Image(systemName: "folder")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(Color.accentColor)
-                                                .frame(width: 16)
-                                            Text("\(indent)\(depth > 0 ? "↳ " : "")\(f.name)")
-                                                .font(.system(size: 12, weight: .medium))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                                .truncationMode(.tail)
-                                            Spacer()
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(hoveredBatchMoveItem == f.id.uuidString ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .onHover { hoveredBatchMoveItem = $0 ? f.id.uuidString : nil }
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 220)
-                }
-                .padding(6)
-                .frame(width: 220)
-            }
+            .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { shelfMenu == .selection ? $0 : nil }
 
             Divider()
                 .frame(height: 18)
@@ -998,7 +992,7 @@ public struct DocumentShelfView: View {
             // 4. Cancel Button
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) {
-                    isShowingBatchMovePopover = false
+                    shelfMenu = nil
                     selectedDocumentIDs.removeAll()
                     selectedFolderIDs.removeAll()
                     isSelectionMode = false
@@ -1027,6 +1021,142 @@ public struct DocumentShelfView: View {
                 )
         )
         .padding(.bottom, 20)
+    }
+
+    private var selectionMoveMenu: some View {
+        let availableFolders = hierarchicallySortedFolders.filter { folder in
+            !selectedFolderIDs.contains(folder.id) &&
+            !selectedFolderIDs.contains { isDescendant(candidateChildID: folder.id, of: $0) }
+        }
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("Move to Folder")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+                .padding(.bottom, 4)
+
+            Divider()
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Button {
+                        moveSelectedItems(to: nil)
+                        shelfMenu = nil
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "tray")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 16)
+                            Text("All Documents (Root)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(hoveredBatchMoveItem == "root" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hoveredBatchMoveItem = $0 ? "root" : nil }
+
+                    if !availableFolders.isEmpty {
+                        Divider()
+                            .padding(.vertical, 2)
+
+                        ForEach(availableFolders) { f in
+                            let depth = folderDepth(f)
+                            let indent = String(repeating: "    ", count: depth)
+                            Button {
+                                moveSelectedItems(to: f.id)
+                                shelfMenu = nil
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "folder")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Color.accentColor)
+                                        .frame(width: 16)
+                                    Text("\(indent)\(depth > 0 ? "↳ " : "")\(f.name)")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(hoveredBatchMoveItem == f.id.uuidString ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hoveredBatchMoveItem = $0 ? f.id.uuidString : nil }
+                        }
+                    }
+                }
+            }
+            .frame(height: min(220, 28 + 28 * CGFloat(availableFolders.count)))
+            if onMoveToLibrary != nil, !selectedDocumentIDs.isEmpty {
+                Divider()
+                Button {
+                    beginLibraryMove(documents.filter { selectedDocumentIDs.contains($0.id) })
+                } label: {
+                    libraryMoveLabel
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(hoveredBatchMoveItem == "library" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveredBatchMoveItem = $0 ? "library" : nil }
+            }
+        }
+        .padding(6)
+    }
+
+    private func beginLibraryMove(_ documents: [Document]) {
+        shelfMenu = nil
+        guard !documents.isEmpty else { return }
+        libraryMove = LibraryMoveRequest(documents: documents)
+    }
+
+    private func documentActions(for document: Document) -> some View {
+        DocumentActionCardView(
+            document: document, folders: folders,
+            onAddToStudy: {
+                shelfMenu = nil
+                selectedDocumentIDs = [document.id]
+                selectedFolderIDs = []
+                isShowingAddToStudySheet = true
+            },
+            onMoveToFolder: {
+                shelfMenu = nil
+                onMoveDocument?(document, $0)
+            },
+            onRename: {
+                shelfMenu = nil
+                renameDocumentTitle = document.title
+                documentToRename = document
+            },
+            onDelete: {
+                shelfMenu = nil
+                documentToDelete = document
+            },
+            onExportMarginPkg: onExportDocumentMarginPkg.map { action in
+                {
+                    shelfMenu = nil
+                    action(document)
+                }
+            },
+            onImportHighlights: onImportHighlights.map { action in
+                {
+                    shelfMenu = nil
+                    action(document)
+                }
+            },
+            onMoveToLibrary: onMoveToLibrary.map { _ in { beginLibraryMove([document]) } }
+        )
     }
 
     private func moveSelectedItems(to targetFolderID: UUID?) {
@@ -1425,6 +1555,7 @@ public struct DocumentActionCardView: View {
     public var onDelete: () -> Void
     public var onExportMarginPkg: (() -> Void)?
     public var onImportHighlights: (() -> Void)?
+    public var onMoveToLibrary: (() -> Void)?
 
     @State private var hoveredItem: String? = nil
     @State private var showingMoveDestinations: Bool = false
@@ -1462,7 +1593,8 @@ public struct DocumentActionCardView: View {
         onRename: (() -> Void)? = nil,
         onDelete: @escaping () -> Void,
         onExportMarginPkg: (() -> Void)? = nil,
-        onImportHighlights: (() -> Void)? = nil
+        onImportHighlights: (() -> Void)? = nil,
+        onMoveToLibrary: (() -> Void)? = nil
     ) {
         self.document = document
         self.folders = folders
@@ -1472,6 +1604,7 @@ public struct DocumentActionCardView: View {
         self.onDelete = onDelete
         self.onExportMarginPkg = onExportMarginPkg
         self.onImportHighlights = onImportHighlights
+        self.onMoveToLibrary = onMoveToLibrary
     }
 
     public var body: some View {
@@ -1626,6 +1759,18 @@ public struct DocumentActionCardView: View {
                 .buttonStyle(.plain)
                 .onHover { hoveredItem = $0 ? "move" : nil }
 
+                if let onMoveToLibrary {
+                    Button(action: onMoveToLibrary) {
+                        libraryMoveLabel
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(hoveredItem == "library" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hoveredItem = $0 ? "library" : nil }
+                }
+
                 // Rename
                 Button {
                     onRename?()
@@ -1721,7 +1866,7 @@ public struct DocumentActionCardView: View {
             }
         }
         .padding(6)
-        .frame(width: 210)
+        .frame(maxWidth: 220)
     }
 }
 
@@ -2251,7 +2396,8 @@ public struct DocumentCardView: View {
     public var onExportMarginPkg: (() -> Void)?
     public var onImportHighlights: (() -> Void)?
 
-    @State private var isShowingActionPopover: Bool = false
+    public var isShowingActions: Bool
+    public var onShowActions: () -> Void
 
     public init(
         document: Document,
@@ -2259,6 +2405,8 @@ public struct DocumentCardView: View {
         cardCount: Int = 0,
         isSelectionMode: Bool = false,
         isSelected: Bool = false,
+        isShowingActions: Bool = false,
+        onShowActions: @escaping () -> Void,
         onOpen: @escaping () -> Void,
         onToggleSelect: (() -> Void)? = nil,
         onMoveToFolder: ((UUID?) -> Void)? = nil,
@@ -2273,6 +2421,8 @@ public struct DocumentCardView: View {
         self.cardCount = cardCount
         self.isSelectionMode = isSelectionMode
         self.isSelected = isSelected
+        self.isShowingActions = isShowingActions
+        self.onShowActions = onShowActions
         self.onOpen = onOpen
         self.onToggleSelect = onToggleSelect
         self.onMoveToFolder = onMoveToFolder
@@ -2592,50 +2742,18 @@ public struct DocumentCardView: View {
                 Spacer()
 
                 Button {
-                    isShowingActionPopover.toggle()
+                    onShowActions()
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.secondary.opacity(0.75))
                         .frame(width: 22, height: 16)
-                        .background(isShowingActionPopover ? Color.secondary.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 3))
+                        .background(isShowingActions ? Color.secondary.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 3))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .popover(isPresented: $isShowingActionPopover, arrowEdge: .trailing) {
-                    DocumentActionCardView(
-                        document: document,
-                        folders: folders,
-                        onAddToStudy: {
-                            isShowingActionPopover = false
-                            onAddToStudy?()
-                        },
-                        onMoveToFolder: { targetFolderID in
-                            isShowingActionPopover = false
-                            onMoveToFolder?(targetFolderID)
-                        },
-                        onRename: {
-                            isShowingActionPopover = false
-                            onRename?()
-                        },
-                        onDelete: {
-                            isShowingActionPopover = false
-                            onDelete?()
-                        },
-                        onExportMarginPkg: onExportMarginPkg.map { fn in
-                            {
-                                isShowingActionPopover = false
-                                fn()
-                            }
-                        },
-                        onImportHighlights: onImportHighlights.map { fn in
-                            {
-                                isShowingActionPopover = false
-                                fn()
-                            }
-                        }
-                    )
-                }
+                .accessibilityLabel("More actions for \(document.title)")
+                .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { isShowingActions ? $0 : nil }
             }
             .padding(.horizontal, 4)
         }

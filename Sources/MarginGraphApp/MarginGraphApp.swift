@@ -610,6 +610,71 @@ final class AppModel: ObservableObject {
         reloadLibrary()
     }
 
+    func moveDocuments(_ ids: Set<UUID>, to library: LibraryEntry) async throws {
+        flushPendingPositions()
+        let source = database
+        let mediaDirectory = mediaStorage.directoryURL
+        let mediaFallbacks = mediaStorage.fallbackDirectories
+        let mediaDatabase = mediaStorage.fallbackDatabaseURL
+        let mediaResolver = mediaStorage.mediaBlobResolver
+
+        let catalog = try await Task.detached(priority: .userInitiated) {
+            let target = try Self.openMoveDestination(library)
+            let media = try MediaStorage(directoryURL: mediaDirectory)
+            media.fallbackDirectories = mediaFallbacks
+            media.fallbackDatabaseURL = mediaDatabase
+            media.mediaBlobResolver = mediaResolver
+            try DocumentLibraryMove.move(documentIDs: ids, from: source, to: target, mediaStorage: media)
+            return LibraryCatalog(database: source)
+        }.value
+
+        if database === source {
+            undoManager.removeAllActions()
+            updateLibrary(from: catalog)
+        }
+    }
+
+    private nonisolated static func openMoveDestination(_ library: LibraryEntry) throws -> Database {
+        if library.isBuiltIn { return try Database() }
+
+        let path = URL(fileURLWithPath: library.path)
+        var candidates: [URL] = []
+        if let workingFolder = library.workingFolderPath {
+            let folder = URL(fileURLWithPath: workingFolder, isDirectory: true)
+            candidates.append(folder.appendingPathComponent("MarginGraph.sqlite"))
+            let cacheName = path.lastPathComponent
+                .components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+            if !cacheName.isEmpty, folder.lastPathComponent == "ExternalDatabases" {
+                candidates.append(folder.appendingPathComponent(cacheName + ".sqlite"))
+            }
+        }
+        if path.pathExtension.lowercased() == "sqlite" {
+            candidates.append(path)
+        } else if path.pathExtension.isEmpty {
+            candidates.append(path.appendingPathComponent("MarginGraph.sqlite"))
+        }
+        candidates.append(LibraryManager.resolveSidecarFolderURL(for: path, alias: library.alias)
+            .appendingPathComponent("MarginGraph.sqlite"))
+
+        for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path) {
+            // Only open an existing working catalog. A registered backup can point at a raw MarginNote database.
+            var reader: OpaquePointer?
+            defer { sqlite3_close(reader) }
+            guard sqlite3_open_v2(candidate.path, &reader, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { continue }
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            if sqlite3_prepare_v2(reader, "SELECT 1 FROM documents LIMIT 0", -1, &statement, nil) == SQLITE_OK,
+               sqlite3_step(statement) == SQLITE_DONE {
+                sqlite3_finalize(statement)
+                statement = nil
+                sqlite3_close(reader)
+                reader = nil
+                return try Database(url: candidate)
+            }
+        }
+        throw DatabaseError.open("Open “\(library.displayName)” from Manage Libraries first so its working database is available.")
+    }
+
     func addDocumentsToStudy(documents selectedDocs: [Document], targetTopicID: UUID?, newTopicTitle: String?) {
         guard !selectedDocs.isEmpty else { return }
 
@@ -3966,6 +4031,7 @@ struct ExternalDatabaseBannerView: View {
 @main
 struct MarginGraphApp: App {
     @StateObject private var model = AppModel()
+    @ObservedObject private var libraryManager = LibraryManager.shared
     @State private var isShowingSidebarMenu = false
 
     init() {
@@ -4089,6 +4155,12 @@ struct MarginGraphApp: App {
                                 },
                                 onMoveDocument: { doc, folderID in
                                     model.moveDocument(doc, to: folderID)
+                                },
+                                moveLibraries: libraryManager.libraries.filter {
+                                    !libraryManager.isLibrary(entry: $0, matchesPath: model.activeDatabaseURL?.path ?? "")
+                                },
+                                onMoveToLibrary: { ids, library in
+                                    try await model.moveDocuments(ids, to: library)
                                 },
                                 onMoveFolder: { folder, parentID in
                                     model.moveFolder(folder, to: parentID)

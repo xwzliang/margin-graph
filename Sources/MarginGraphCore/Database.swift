@@ -429,8 +429,12 @@ public final class Database: @unchecked Sendable {
     }
 
     public func transaction<T>(_ block: () throws -> T) throws -> T {
+        try transaction(immediate: false, block)
+    }
+
+    internal func transaction<T>(immediate: Bool, _ block: () throws -> T) throws -> T {
         try withDatabaseLock {
-            try execute("BEGIN TRANSACTION;")
+            try execute(immediate ? "BEGIN IMMEDIATE TRANSACTION;" : "BEGIN TRANSACTION;")
             do {
                 let result = try block()
                 try execute("COMMIT;")
@@ -563,6 +567,7 @@ public final class Database: @unchecked Sendable {
         if deduplicateByTitle, !cleanTitle.isEmpty,
            let existingByTitle = try? allDocuments().first(where: {
                $0.id != doc.id &&
+               !DocumentLibraryMove.isManagedPath($0.filePath) &&
                $0.folderId == doc.folderId &&
                $0.title.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(cleanTitle) == .orderedSame
            }) {

@@ -7,17 +7,20 @@ public struct PopoverBubbleShape: Shape {
     public var arrowWidth: CGFloat
     public var arrowHeight: CGFloat
     public var cornerRadius: CGFloat
+    public var pointsDown: Bool
 
     public init(
         arrowX: CGFloat,
         arrowWidth: CGFloat = 16,
         arrowHeight: CGFloat = 8,
-        cornerRadius: CGFloat = 10
+        cornerRadius: CGFloat = 10,
+        pointsDown: Bool = false
     ) {
         self.arrowX = arrowX
         self.arrowWidth = arrowWidth
         self.arrowHeight = arrowHeight
         self.cornerRadius = cornerRadius
+        self.pointsDown = pointsDown
     }
 
     public var animatableData: CGFloat {
@@ -96,7 +99,7 @@ public struct PopoverBubbleShape: Shape {
         )
 
         path.closeSubpath()
-        return path
+        return pointsDown ? path.applying(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: rect.minY + rect.maxY)) : path
     }
 }
 
@@ -104,21 +107,25 @@ public struct PopoverBubbleShape: Shape {
 public struct InWindowPopoverContainer<Content: View>: View {
     public var anchorFrame: CGRect
     public var containerWidth: CGFloat
+    public var containerHeight: CGFloat?
     public var popoverWidth: CGFloat
     public var onDismiss: () -> Void
     public var content: () -> Content
 
     @State private var keyMonitor: Any? = nil
+    @State private var height: CGFloat = 0
 
     public init(
         anchorFrame: CGRect,
         containerWidth: CGFloat,
+        containerHeight: CGFloat? = nil,
         popoverWidth: CGFloat = 310,
         onDismiss: @escaping () -> Void,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.anchorFrame = anchorFrame
         self.containerWidth = containerWidth
+        self.containerHeight = containerHeight
         self.popoverWidth = popoverWidth
         self.onDismiss = onDismiss
         self.content = content
@@ -139,13 +146,17 @@ public struct InWindowPopoverContainer<Content: View>: View {
 
         // Arrow points to anchorFrame.midX relative to popover card
         let arrowX = anchorFrame.midX - left
-        let top = anchorFrame.maxY + 2
+        let below = anchorFrame.maxY + 2
+        let above = anchorFrame.minY - 2 - height
+        let pointsDown = containerHeight.map { below + height > $0 - margin && above >= margin } ?? false
+        let top = containerHeight.map { max(margin, min(pointsDown ? above : below, $0 - height - margin)) } ?? below
 
         let bubble = PopoverBubbleShape(
             arrowX: arrowX,
             arrowWidth: arrowWidth,
             arrowHeight: arrowHeight,
-            cornerRadius: cornerRadius
+            cornerRadius: cornerRadius,
+            pointsDown: pointsDown
         )
 
         ZStack(alignment: .topLeading) {
@@ -162,7 +173,8 @@ public struct InWindowPopoverContainer<Content: View>: View {
                 content()
             }
             .frame(width: effectiveWidth)
-            .padding(.top, arrowHeight)
+            .padding(pointsDown ? .bottom : .top, arrowHeight)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
             .background(Color(NSColor.windowBackgroundColor))
             .clipShape(bubble)
             .overlay(

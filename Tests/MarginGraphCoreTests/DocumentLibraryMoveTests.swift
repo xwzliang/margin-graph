@@ -1,0 +1,125 @@
+import PDFKit
+import XCTest
+@testable import MarginGraphCore
+
+final class DocumentLibraryMoveTests: XCTestCase {
+    func testBatchMovesOnlyOwnedNotesAndKeepsSourceFilesRetired() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceDirectory = root.appendingPathComponent("Source")
+        let destination = root.appendingPathComponent("Destination")
+        let source = try Database(inMemory: true)
+        let target = try Database(inMemory: true)
+        let first = try insertPDF(title: "First", hash: "first-extended", into: sourceDirectory, database: source)
+        let second = try insertPDF(title: "Second", hash: "second", into: sourceDirectory, database: source)
+        let other = try insertPDF(title: "Other", hash: "other", into: sourceDirectory, database: source)
+        let shared = Topic(title: "Shared", bookMD5List: ["first", other.md5], lastDocumentMD5: first.md5)
+        let exclusive = Topic(title: "Exclusive", bookMD5List: [second.md5])
+        try source.insertTopic(shared)
+        try source.insertTopic(exclusive)
+
+        var retained = NoteCard(topicId: shared.id, bookMD5: other.md5, title: "Other excerpt")
+        var parent = NoteCard(topicId: shared.id, bookMD5: "first", title: "Moved excerpt", groupNoteId: retained.id)
+        let child = NoteCard(topicId: shared.id, bookMD5: first.md5, title: "Moved child", groupNoteId: parent.id)
+        let unlinked = NoteCard(topicId: shared.id, title: "Notes for the shared notebook")
+        let exclusiveNote = NoteCard(topicId: exclusive.id, title: "Notes for the single document")
+        parent.mindLinks = [child.id, retained.id]
+        retained.mindLinks = [parent.id]
+        for card in [parent, child, retained, unlinked, exclusiveNote] { try source.insertCard(card) }
+        let savedExclusiveNote = try source.getCard(id: exclusiveNote.id)
+        let internalLink = CardLink(topicId: shared.id, sourceCardId: parent.id, targetCardId: child.id, label: "Kept")
+        let crossLink = CardLink(topicId: shared.id, sourceCardId: child.id, targetCardId: retained.id)
+        try source.insertLink(internalLink)
+        try source.insertLink(crossLink)
+        try source.setBookmark(md5: first.md5, pageIndex: 0, isBookmarked: true)
+        _ = try source.recordCardReview(id: parent.id, quality: 4)
+        let review = try XCTUnwrap(source.reviewItem(cardId: parent.id))
+        let bibliography = root.appendingPathComponent("References.bib")
+        try source.saveReferenceStudyLink(.init(topicID: shared.id, bookMD5: first.md5), bibliography: bibliography, key: "moved")
+        try source.saveReferenceStudyLink(.init(topicID: shared.id, bookMD5: other.md5), bibliography: bibliography, key: "kept")
+
+        try DocumentLibraryMove.move(documentIDs: [first.id, second.id], from: source, to: target, into: destination)
+
+        XCTAssertEqual(try source.allDocuments().map(\.id), [other.id])
+        XCTAssertEqual(try source.getTopic(id: shared.id)?.bookMD5List, [other.md5])
+        XCTAssertNil(try source.getTopic(id: shared.id)?.lastDocumentMD5)
+        XCTAssertEqual(Set(try source.cardsForTopic(id: shared.id).map(\.id)), [retained.id, unlinked.id])
+        XCTAssertEqual(try source.getCard(id: retained.id)?.mindLinks, [])
+        XCTAssertEqual(try source.linksForTopic(id: shared.id), [])
+        XCTAssertNil(try source.getTopic(id: exclusive.id))
+        XCTAssertNil(try source.reviewItem(cardId: parent.id))
+        XCTAssertEqual(try source.getBookmarks(for: first.md5), [])
+
+        let newDocument = try XCTUnwrap(target.getDocument(id: first.id))
+        XCTAssertEqual(newDocument.lastPageOffsetY, first.lastPageOffsetY)
+        XCTAssertNil(newDocument.folderId)
+        XCTAssertNotEqual(newDocument.filePath, first.filePath)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: newDocument.filePath)), try Data(contentsOf: URL(fileURLWithPath: first.filePath)))
+        let newParent = try XCTUnwrap(target.getCard(id: parent.id))
+        XCTAssertNil(newParent.groupNoteId)
+        XCTAssertEqual(newParent.mindLinks, [child.id])
+        XCTAssertEqual(newParent.bookMD5, first.md5)
+        XCTAssertNotEqual(newParent.topicId, shared.id)
+        XCTAssertEqual(try target.getCard(id: child.id)?.groupNoteId, parent.id)
+        XCTAssertEqual(try target.linksForTopic(id: newParent.topicId).map(\.id), [internalLink.id])
+        XCTAssertEqual(try target.getTopic(id: newParent.topicId)?.bookMD5List, [first.md5])
+        XCTAssertEqual(try target.getCard(id: exclusiveNote.id), savedExclusiveNote)
+        XCTAssertEqual(try target.getBookmarks(for: first.md5), [0])
+        XCTAssertEqual(try target.reviewItem(cardId: parent.id), review)
+        XCTAssertEqual(try target.referenceStudyLink(bibliography: bibliography, key: "moved")?.topicID, newParent.topicId)
+        XCTAssertNil(try target.referenceStudyLink(bibliography: bibliography, key: "kept"))
+        XCTAssertNil(try source.referenceStudyLink(bibliography: bibliography, key: "moved"))
+        XCTAssertNotNil(try source.referenceStudyLink(bibliography: bibliography, key: "kept"))
+
+        try source.syncAvailableDocuments(libraryRoot: sourceDirectory)
+        XCTAssertEqual(try source.allDocuments().map(\.id), [other.id])
+        try target.syncAvailableDocuments(libraryRoot: destination)
+        XCTAssertEqual(Set(try target.allDocuments().map(\.id)), [first.id, second.id])
+    }
+
+    func testConflictsAndSourceRemovalFailureLeaveBothCatalogsIntact() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let destination = root.appendingPathComponent("Destination")
+        let source = try Database(inMemory: true)
+        let target = try Database(inMemory: true)
+        let first = try insertPDF(title: "First", hash: "first", into: root, database: source)
+        let second = try insertPDF(title: "Second", hash: "second", into: root, database: source)
+        let topic = Topic(title: "Notebook", bookMD5List: [first.md5])
+        let note = NoteCard(topicId: topic.id, bookMD5: first.md5, title: "Excerpt")
+        try source.insertTopic(topic)
+        try source.insertCard(note)
+        let savedNote = try source.getCard(id: note.id)
+        try target.insertDocument(second)
+
+        XCTAssertThrowsError(try DocumentLibraryMove.move(documentIDs: [first.id, second.id], from: source, to: target, into: destination))
+        XCTAssertEqual(try target.allDocuments(), [second])
+        XCTAssertEqual(try source.getCard(id: note.id), savedNote)
+        try target.deleteDocument(id: second.id)
+
+        try source.execute("""
+            CREATE TRIGGER reject_removal BEFORE DELETE ON documents
+            BEGIN SELECT RAISE(ABORT, 'test failure'); END;
+            """)
+        XCTAssertThrowsError(try DocumentLibraryMove.move(documentIDs: [first.id, second.id], from: source, to: target, into: destination))
+        XCTAssertTrue(try target.allDocuments().isEmpty)
+        XCTAssertTrue(try target.allTopics().isEmpty)
+        XCTAssertEqual(Set(try source.allDocuments().map(\.id)), [first.id, second.id])
+        XCTAssertEqual(try source.getCard(id: note.id), savedNote)
+        let staged = destination.appendingPathComponent(DocumentLibraryMove.directoryName)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staged.path), [])
+    }
+
+    private func insertPDF(title: String, hash: String, into directory: URL, database: Database) throws -> Document {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(title).appendingPathExtension("pdf")
+        var box = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let context = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.endPDFPage()
+        context.closePDF()
+        let document = Document(id: Document.stableUUID(hash), title: title, filePath: url.path, md5: hash, totalPages: 1, lastPageOffsetY: 12)
+        try database.insertDocument(document)
+        return document
+    }
+}

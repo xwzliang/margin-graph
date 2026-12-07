@@ -288,7 +288,7 @@ public final class LibraryManager: ObservableObject {
 
     /// Resolves the sidecar working folder location next to a backup file/package.
     /// Uses the alias if present, otherwise uses the backup's filename without extension.
-    public static func resolveSidecarFolderURL(for backupURL: URL, alias: String?) -> URL {
+    public nonisolated static func resolveSidecarFolderURL(for backupURL: URL, alias: String?) -> URL {
         let parentDir = backupURL.deletingLastPathComponent()
         let trimmedAlias = (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let folderName: String
@@ -300,7 +300,7 @@ public final class LibraryManager: ObservableObject {
         return parentDir.appendingPathComponent(folderName, isDirectory: true)
     }
 
-    private static func sanitizeFolderName(_ name: String) -> String {
+    private nonisolated static func sanitizeFolderName(_ name: String) -> String {
         let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
         let cleaned = name.components(separatedBy: invalid).joined(separator: "_")
         let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -185,6 +185,13 @@ public final class MediaStorage: @unchecked Sendable {
         return nil
     }
 
+    func retainImageForLibraryMove(hash: String) throws {
+        guard !hash.isEmpty, hash == (hash as NSString).lastPathComponent, hash != ".", hash != ".." else { return }
+        let local = directoryURL.appendingPathComponent(hash)
+        guard !fileManager.fileExists(atPath: local.path), let data = loadImage(hash: hash) else { return }
+        try data.write(to: local, options: .atomic)
+    }
+
     private func loadMediaBlobFromDatabase(dbURL: URL, md5: String) -> Data? {
         dbQueue.sync {
             if cachedDbURL != dbURL {

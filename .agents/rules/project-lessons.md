@@ -1365,3 +1365,22 @@ The study menu imports the file or directory selected in its open panel. Return 
   whose active document is back on its original path.
   Folder repair must keep catalog placement on both sides. Consult the
   active redo record when the restored file is outside managed storage.
+
+## Moving Documents Between Libraries
+
+- **Trap**: Deleting a shelf document can remove the wrong notes from a shared
+  notebook. Discovery can also add the source file back after a move.
+- **Rule**: Resolve note ownership by exact book hash or an unambiguous legacy
+  prefix. Move the whole notebook when all its content belongs to the selection.
+  In a shared notebook, move the matching cards and keep unassigned cards in the
+  source. Preserve card IDs, bookmarks, review schedules, and links between
+  moved cards. Drop graph edges that would cross libraries.
+- **Rule**: Stage copies under a hidden destination directory and retire the
+  source paths in the source catalog transaction. Recheck retirement when
+  discovery registers a file. Keep the source bytes for other libraries and
+  external references. Commit the destination first so an interrupted source
+  commit can leave duplicates without losing notes. Reject destination conflicts
+  before overwriting any records. Keep managed moves out of title-based
+  deduplication and folder repair.
+- **Rule**: Host shelf menus over the shelf viewport and clamp them on both
+  axes. Flip the bottom selection menu above its trigger.

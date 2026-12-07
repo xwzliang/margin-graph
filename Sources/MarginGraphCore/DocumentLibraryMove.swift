@@ -1,0 +1,360 @@
+import Foundation
+import SQLite3
+
+public enum DocumentLibraryMove {
+    static let directoryName = ".MarginGraphMovedDocuments"
+
+    static func isManagedPath(_ path: String) -> Bool {
+        (path as NSString).pathComponents.contains(directoryName)
+    }
+
+    public enum MoveError: LocalizedError {
+        case sameLibrary
+        case documentChanged
+        case existingDocument(String)
+        case existingNote
+        case sourceCommitFailed
+
+        public var errorDescription: String? {
+            switch self {
+            case .sameLibrary: "Choose a different library."
+            case .documentChanged: "A selected document was changed or removed. Refresh your selection and try again."
+            case .existingDocument(let title): "The destination library already contains “\(title)”."
+            case .existingNote: "The destination library already contains one of the selected document’s notes or notebooks."
+            case .sourceCommitFailed: "The destination saved the documents, but the source library could not finish removing them. Both libraries may show these documents."
+            }
+        }
+    }
+
+    private struct NotebookMove {
+        let original: Topic
+        let destination: Topic
+        let remaining: Topic?
+        let movingCards: [NoteCard]
+        let remainingCards: [NoteCard]
+        let links: [CardLink]
+    }
+
+    public static func move(
+        documentIDs: Set<UUID>, from source: Database, to target: Database,
+        mediaStorage: MediaStorage? = nil
+    ) throws {
+        guard !documentIDs.isEmpty else { return }
+        let targetURL = URL(fileURLWithPath: target.path).resolvingSymlinksInPath().standardizedFileURL
+        guard source !== target, source.isInMemory || target.isInMemory ||
+                URL(fileURLWithPath: source.path).resolvingSymlinksInPath().standardizedFileURL != targetURL
+        else { throw MoveError.sameLibrary }
+        try move(documentIDs: documentIDs, from: source, to: target,
+                 into: targetURL.deletingLastPathComponent(), mediaStorage: mediaStorage)
+    }
+
+    static func move(
+        documentIDs: Set<UUID>, from source: Database, to target: Database, into directory: URL,
+        mediaStorage: MediaStorage? = nil
+    ) throws {
+        let originals = try documentIDs.map { id in
+            guard let document = try source.getDocument(id: id), !document.filePath.isEmpty else {
+                throw MoveError.documentChanged
+            }
+            return document
+        }
+        try target.checkDocumentMoveConflicts(originals)
+
+        // Keep staged files out of discovery until the destination catalog commits.
+        let staging = directory.resolvingSymlinksInPath().standardizedFileURL
+            .appendingPathComponent(directoryName, isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        var destinationSaved = false
+        defer {
+            if !destinationSaved { try? FileManager.default.removeItem(at: staging) }
+        }
+        var destinations: [UUID: Document] = [:]
+        var retiredPaths: [UUID: [String]] = [:]
+        for var document in originals {
+            let sourceURL = URL(fileURLWithPath: document.filePath)
+            let folder = staging.appendingPathComponent(document.id.uuidString, isDirectory: true)
+            let copy = try copyDocument(sourceURL, hash: document.md5, into: folder)
+            retiredPaths[document.id] = copy.sourcePaths
+            document.filePath = copy.url.path
+            document.folderId = nil
+            destinations[document.id] = document
+        }
+
+        do {
+            try source.transaction(immediate: true) {
+                let catalog = try source.allDocuments()
+                let current = catalog.filter { documentIDs.contains($0.id) }
+                let byID = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+                guard originals.allSatisfy({ byID[$0.id]?.filePath == $0.filePath && byID[$0.id]?.md5 == $0.md5 })
+                else { throw MoveError.documentChanged }
+
+                let hashes = Set(catalog.map(\.md5))
+                let selectedHashes = Set(current.map(\.md5))
+                func movedHash(_ hash: String) -> String? {
+                    if hashes.contains(hash) { return selectedHashes.contains(hash) ? hash : nil }
+                    let matches = hashes.filter { Database.bookHashesMatch($0, hash) }
+                    guard matches.count == 1, let match = matches.first, selectedHashes.contains(match) else { return nil }
+                    return match
+                }
+
+                let notebooks = try notebookMoves(in: source, hashes: selectedHashes, movedHash: movedHash)
+                let movingCards = notebooks.flatMap(\.movingCards)
+                let movingIDs = Set(movingCards.map(\.id))
+                let otherPaths = Set(catalog.filter { !documentIDs.contains($0.id) }.map {
+                    URL(fileURLWithPath: $0.filePath).resolvingSymlinksInPath().standardizedFileURL.path
+                })
+                if let mediaStorage {
+                    // The app uses one media directory. Materialize images otherwise supplied by the source backup.
+                    for hash in Set(movingCards.compactMap(\.highlightPicHash)) {
+                        try mediaStorage.retainImageForLibraryMove(hash: hash)
+                    }
+                }
+
+                try target.transaction(immediate: true) {
+                    try target.checkDocumentMoveConflicts(current)
+                    for var document in current {
+                        guard let destination = destinations[document.id] else { throw MoveError.documentChanged }
+                        document.filePath = destination.filePath
+                        document.folderId = nil
+                        try target.insertDocument(document, deduplicateByTitle: false)
+                        try source.transferMoveRows(
+                            "SELECT * FROM document_bookmarks WHERE document_md5 = ?",
+                            "INSERT INTO document_bookmarks VALUES (?, ?, ?)", document.md5, to: target
+                        )
+                    }
+
+                    for notebook in notebooks {
+                        if !notebook.destination.bookMD5List.isEmpty {
+                            try copyNotebook(notebook, movingIDs: movingIDs, source: source, target: target, movedHash: movedHash)
+                        }
+                        try removeMovedNotes(notebook, movingIDs: movingIDs, from: source, movedHash: movedHash)
+                    }
+                    for document in current {
+                        for path in retiredPaths[document.id, default: []] {
+                            let canonical = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+                            guard !otherPaths.contains(canonical) else { continue }
+                            try source.recordRetiredDocumentPath(path, md5: document.md5)
+                            if path != canonical { try source.recordRetiredDocumentPath(canonical, md5: document.md5) }
+                        }
+                        try source.changeMoveRows("DELETE FROM document_bookmarks WHERE document_md5 = ?", document.md5)
+                        try source.changeMoveRows("DELETE FROM documents WHERE id = ?", document.id.uuidString)
+                    }
+                }
+                // The target commits first. A failed source commit leaves a complete copy in each library.
+                destinationSaved = true
+            }
+        } catch {
+            if destinationSaved { throw MoveError.sourceCommitFailed }
+            throw error
+        }
+    }
+
+    private static func copyDocument(_ source: URL, hash: String, into folder: URL) throws -> (url: URL, sourcePaths: [String]) {
+        let fm = FileManager.default
+        let copy = folder.appendingPathComponent(source.lastPathComponent)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fm.copyItem(at: source.resolvingSymlinksInPath(), to: copy)
+        try hash.write(to: copy.appendingPathExtension("md5"), atomically: true, encoding: .utf8)
+
+        let format = source.deletingPathExtension().appendingPathExtension("format")
+        let copiedBase = copy.deletingPathExtension()
+        if fm.fileExists(atPath: format.path) {
+            try fm.copyItem(at: format, to: copiedBase.appendingPathExtension("format"))
+        }
+        var paths = [source.path]
+        if let original = MediaDocumentHelper.resolveSourceURL(for: source), original != source {
+            let originalFolder = folder.appendingPathComponent("Source", isDirectory: true)
+            try fm.createDirectory(at: originalFolder, withIntermediateDirectories: false)
+            let originalCopy = originalFolder.appendingPathComponent(original.lastPathComponent)
+            try fm.copyItem(at: original.resolvingSymlinksInPath(), to: originalCopy)
+            try originalCopy.path.write(to: copiedBase.appendingPathExtension("source_path"), atomically: true, encoding: .utf8)
+            paths.append(original.path)
+        }
+        return (copy, paths)
+    }
+
+    private static func notebookMoves(
+        in database: Database, hashes: Set<String>, movedHash: (String) -> String?
+    ) throws -> [NotebookMove] {
+        var candidates = Set<UUID>()
+        for hash in hashes { try candidates.formUnion(database.topicIDsForCardBookMD5(hash)) }
+        var result: [NotebookMove] = []
+        for topic in try database.allTopics() {
+            let attached = topic.bookMD5List.compactMap(movedHash)
+            let lastMoved = topic.lastDocumentMD5.flatMap(movedHash)
+            guard candidates.contains(topic.id) || !attached.isEmpty || lastMoved != nil else { continue }
+
+            let cards = try database.cardsForTopic(id: topic.id)
+            let cardHashes = cards.compactMap(\.bookMD5).filter { !$0.isEmpty }
+            let books = topic.bookMD5List.filter { !$0.isEmpty } + cardHashes
+            let movedBooks = Set(books.compactMap(movedHash))
+            let singleDocument = movedBooks.count == 1 && books.allSatisfy { movedHash($0) != nil }
+            let movingCards = cards.filter { card in
+                guard let hash = card.bookMD5, !hash.isEmpty else { return singleDocument }
+                return movedHash(hash) != nil
+            }
+            let movingIDs = Set(movingCards.map(\.id))
+            let remainingCards = cards.filter { !movingIDs.contains($0.id) }
+            let moveWhole = !movedBooks.isEmpty && remainingCards.isEmpty && books.allSatisfy { movedHash($0) != nil }
+
+            var destination = topic
+            if !moveWhole { destination.id = UUID() }
+            // An attachment alone in a shared notebook has no notes to copy.
+            destination.bookMD5List = (moveWhole || !movingCards.isEmpty) ? movedBooks.sorted() : []
+            destination.lastDocumentMD5 = lastMoved
+
+            var remaining = topic
+            remaining.bookMD5List.removeAll { movedHash($0) != nil }
+            if lastMoved != nil { remaining.lastDocumentMD5 = nil }
+            result.append(NotebookMove(
+                original: topic, destination: destination, remaining: moveWhole ? nil : remaining,
+                movingCards: movingCards, remainingCards: remainingCards, links: try database.linksForTopic(id: topic.id)
+            ))
+        }
+        return result
+    }
+
+    private static func copyNotebook(
+        _ notebook: NotebookMove, movingIDs: Set<UUID>, source: Database, target: Database,
+        movedHash: (String) -> String?
+    ) throws {
+        let topic = notebook.destination
+        guard try target.getTopic(id: topic.id) == nil else { throw MoveError.existingNote }
+        try target.insertTopic(topic)
+        for var card in notebook.movingCards {
+            guard try target.getCard(id: card.id) == nil else { throw MoveError.existingNote }
+            card.topicId = topic.id
+            card.bookMD5 = card.bookMD5.flatMap(movedHash)
+            if let parent = card.groupNoteId, !movingIDs.contains(parent) { card.groupNoteId = nil }
+            card.mindLinks.removeAll { !movingIDs.contains($0) }
+            try target.insertCard(card)
+            try source.transferMoveRows(
+                "SELECT * FROM review_items WHERE card_id = ?",
+                "INSERT INTO review_items VALUES (?, ?, ?, ?, ?, ?)", card.id.uuidString, to: target
+            )
+            try source.transferMoveRows(
+                "SELECT fragment_id, owner_id FROM imported_note_aliases WHERE owner_id = ?",
+                "INSERT INTO imported_note_aliases(fragment_id, owner_id, topic_id) VALUES (?, ?, ?)",
+                card.id.uuidString, extra: topic.id.uuidString, to: target
+            )
+        }
+        for link in notebook.links where movingIDs.contains(link.sourceCardId) && movingIDs.contains(link.targetCardId) {
+            try source.transferMoveRows(
+                "SELECT id, source_card_id, target_card_id, label, is_bidirectional FROM card_links WHERE id = ?",
+                "INSERT INTO card_links(id, source_card_id, target_card_id, label, is_bidirectional, topic_id) VALUES (?, ?, ?, ?, ?, ?)",
+                link.id.uuidString, extra: topic.id.uuidString, to: target
+            )
+        }
+        try source.transferMoveRows(
+            "SELECT ?2 FROM imported_note_merge_state WHERE topic_id = ?1",
+            "INSERT INTO imported_note_merge_state(topic_id) VALUES (?)",
+            notebook.original.id.uuidString, replacement: topic.id.uuidString, to: target
+        )
+        for link in try source.referenceStudyLinks(forTopic: notebook.original.id) {
+            if let hash = link.bookMD5 {
+                guard let moved = movedHash(hash) else { continue }
+                try target.insertMovedReference(link, topicID: topic.id, hash: moved)
+            } else if notebook.remaining == nil {
+                try target.insertMovedReference(link, topicID: topic.id, hash: nil)
+            }
+        }
+    }
+
+    private static func removeMovedNotes(
+        _ notebook: NotebookMove, movingIDs: Set<UUID>, from source: Database, movedHash: (String) -> String?
+    ) throws {
+        guard let remaining = notebook.remaining else {
+            try source.deleteTopic(id: notebook.original.id)
+            return
+        }
+        if remaining != notebook.original { try source.updateTopic(remaining) }
+        for link in notebook.links where movingIDs.contains(link.sourceCardId) || movingIDs.contains(link.targetCardId) {
+            try source.deleteLink(id: link.id)
+        }
+        for var card in notebook.remainingCards {
+            let original = card
+            if let parent = card.groupNoteId, movingIDs.contains(parent) { card.groupNoteId = nil }
+            card.mindLinks.removeAll { movingIDs.contains($0) }
+            if original != card { try source.updateCard(card) }
+        }
+        for card in notebook.movingCards {
+            try source.changeMoveRows("DELETE FROM imported_note_aliases WHERE owner_id = ?", card.id.uuidString)
+            try source.changeMoveRows("DELETE FROM review_items WHERE card_id = ?", card.id.uuidString)
+            try source.deleteCard(id: card.id)
+        }
+        if !notebook.destination.bookMD5List.isEmpty {
+            for link in try source.referenceStudyLinks(forTopic: remaining.id) where link.bookMD5.flatMap(movedHash) != nil {
+                try source.removeReferenceStudyLink(bibliography: URL(fileURLWithPath: link.bibliographyPath), key: link.citationKey)
+            }
+        }
+    }
+}
+
+private extension Database {
+    func changeMoveRows(_ sql: String, _ value: String) throws {
+        try withStatement(sql) { statement in
+            bind(value, to: 1, in: statement)
+            try requireDone(statement)
+        }
+    }
+
+    func checkDocumentMoveConflicts(_ documents: [Document]) throws {
+        for document in documents {
+            if try getDocumentByMD5(md5: document.md5) != nil || getDocument(id: document.id) != nil {
+                throw DocumentLibraryMove.MoveError.existingDocument(document.title)
+            }
+        }
+    }
+
+    func transferMoveRows(
+        _ select: String, _ insert: String, _ key: String, replacement: String? = nil, extra: String? = nil, to target: Database
+    ) throws {
+        try withStatement(select) { rows in
+            bind(key, to: 1, in: rows)
+            if let replacement { bind(replacement, to: 2, in: rows) }
+            while true {
+                let result = sqlite3_step(rows)
+                if result == SQLITE_DONE { break }
+                guard result == SQLITE_ROW else { throw DatabaseError.sqlite("Unable to read document move data.") }
+                try target.withStatement(insert) { statement in
+                    let count = sqlite3_column_count(rows)
+                    for column in 0..<count {
+                        guard sqlite3_bind_value(statement, column + 1, sqlite3_column_value(rows, column)) == SQLITE_OK else {
+                            throw DatabaseError.encoding
+                        }
+                    }
+                    if let extra { target.bind(extra, to: count + 1, in: statement) }
+                    try target.requireDone(statement)
+                }
+            }
+        }
+    }
+
+    typealias MovedReference = (bibliographyPath: String, citationKey: String, bookMD5: String?)
+
+    func referenceStudyLinks(forTopic id: UUID) throws -> [MovedReference] {
+        try withStatement("SELECT bibliography_path, citation_key, book_md5 FROM reference_study_links WHERE topic_id = ?") { statement in
+            bind(id.uuidString, to: 1, in: statement)
+            var links: [MovedReference] = []
+            while true {
+                switch sqlite3_step(statement) {
+                case SQLITE_DONE: return links
+                case SQLITE_ROW:
+                    guard let path = text(statement, 0), let key = text(statement, 1) else { throw DatabaseError.encoding }
+                    links.append((path, key, text(statement, 2)))
+                default: throw DatabaseError.sqlite("Unable to read document reference links.")
+                }
+            }
+        }
+    }
+
+    func insertMovedReference(_ link: MovedReference, topicID: UUID, hash: String?) throws {
+        try withStatement("INSERT INTO reference_study_links(bibliography_path, citation_key, topic_id, book_md5) VALUES (?, ?, ?, ?)") { statement in
+            bind(link.bibliographyPath, to: 1, in: statement)
+            bind(link.citationKey, to: 2, in: statement)
+            bind(topicID.uuidString, to: 3, in: statement)
+            bind(hash, to: 4, in: statement)
+            try requireDone(statement)
+        }
+    }
+}

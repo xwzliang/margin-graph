@@ -191,7 +191,9 @@ public extension Database {
             let folderId: UUID?
             let title: String
         }
-        let groupedByFolderTitle = Dictionary(grouping: docsAfterFilePath) { doc in
+        let groupedByFolderTitle = Dictionary(
+            grouping: docsAfterFilePath.filter { !DocumentLibraryMove.isManagedPath($0.filePath) }
+        ) { doc in
             FolderTitleKey(
                 folderId: doc.folderId,
                 title: doc.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -342,7 +344,7 @@ public extension Database {
                 if docType == "video" || docType == "audio" {
                     let title = fileURL.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !title.isEmpty, let existingByTitle = try? allDocuments().first(where: {
-                        $0.folderId == nil &&
+                        $0.folderId == nil && !DocumentLibraryMove.isManagedPath($0.filePath) &&
                         $0.title.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(title) == .orderedSame
                     }) {
                         if !FileManager.default.fileExists(atPath: existingByTitle.filePath) {
@@ -362,11 +364,11 @@ public extension Database {
                         lastVisited: nil,
                         documentType: docType
                     )
-                    try? insertDocument(newDoc)
+                    guard (try? registerDiscoveredDocument(newDoc)) == true else { continue }
                 } else if let mgr = try? PDFDocumentManager(url: fileURL, md5: md5) {
                     let title = mgr.title.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !title.isEmpty, let existingByTitle = try? allDocuments().first(where: {
-                        $0.folderId == nil &&
+                        $0.folderId == nil && !DocumentLibraryMove.isManagedPath($0.filePath) &&
                         $0.title.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(title) == .orderedSame
                     }) {
                         if !FileManager.default.fileExists(atPath: existingByTitle.filePath) {
@@ -385,7 +387,7 @@ public extension Database {
                         lastVisited: nil,
                         documentType: docType
                     )
-                    try? insertDocument(newDoc)
+                    guard (try? registerDiscoveredDocument(newDoc)) == true else { continue }
 
                     // Write sidecar .md5 if missing
                     let sidecar = fileURL.appendingPathExtension("md5")
@@ -399,6 +401,25 @@ public extension Database {
         // 3. Repair topic bookMD5List to remove bloated 500+ phantom MD5s
         try repairTopicBookMD5Lists()
         try repairDocumentFolders(libraryRoot: libraryRoot)
+    }
+
+    private func registerDiscoveredDocument(_ document: Document) throws -> Bool {
+        // A move may retire the file after discovery took its initial path snapshot.
+        try transaction(immediate: true) {
+            let paths = URL(fileURLWithPath: document.filePath)
+            let retired = try withStatement("SELECT 1 FROM retired_import_documents WHERE file_path IN (?, ?)") { statement in
+                bind(paths.standardizedFileURL.path, to: 1, in: statement)
+                bind(paths.resolvingSymlinksInPath().standardizedFileURL.path, to: 2, in: statement)
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW: return true
+                case SQLITE_DONE: return false
+                default: throw DatabaseError.sqlite("Unable to check whether the document was retired.")
+                }
+            }
+            guard !retired else { return false }
+            try insertDocument(document)
+            return true
+        }
     }
 
     func topicCardBookMD5s() throws -> [UUID: Set<String>] {
@@ -416,6 +437,7 @@ public extension Database {
     func repairTopicBookMD5Lists() throws {
         let validDocs: [Document] = try allDocuments().filter { !$0.filePath.isEmpty }
         let validMD5s = Set(validDocs.map(\.md5))
+        let movedDocumentHashes = Set(validDocs.filter { DocumentLibraryMove.isManagedPath($0.filePath) }.map(\.md5))
         let topics = try allTopics()
         let topicMD5Map = try topicCardBookMD5s()
 
@@ -435,7 +457,7 @@ public extension Database {
         }
 
         let docByMD5 = Dictionary(validDocs.map { ($0.md5, $0) }, uniquingKeysWith: { first, _ in first })
-        var topicsToUpdate: [Topic] = []
+        var topicsToUpdate: [(original: Topic, updated: Topic)] = []
 
         for var topic in topics {
             let cardMD5s = topicMD5Map[topic.id] ?? []
@@ -455,6 +477,11 @@ public extension Database {
                 } else if !newBookList.contains(cmd5) {
                     newBookList.append(cmd5)
                 }
+            }
+
+            // Keep explicit attachments to moved documents even when a different book has the same title.
+            for hash in topic.bookMD5List where movedDocumentHashes.contains(hash) && !newBookList.contains(hash) {
+                newBookList.append(hash)
             }
 
             // 2. If topic has no cards or card MD5s didn't match a document, match by topic title
@@ -480,15 +507,16 @@ public extension Database {
             }
 
             if newBookList != topic.bookMD5List {
+                let original = topic
                 topic.bookMD5List = newBookList
-                topicsToUpdate.append(topic)
+                topicsToUpdate.append((original, topic))
             }
         }
 
         if !topicsToUpdate.isEmpty {
             try transaction {
-                for t in topicsToUpdate {
-                    try updateTopic(t)
+                for snapshot in topicsToUpdate where try getTopic(id: snapshot.original.id) == snapshot.original {
+                    try updateTopic(snapshot.updated)
                 }
             }
         }
@@ -562,6 +590,7 @@ public extension Database {
             let pathComponents = (docPath as NSString).pathComponents
             // Keep the catalog folder on both sides of a PDF replacement.
             guard !pathComponents.contains(PDFDocumentReplacement.directoryName),
+                  !DocumentLibraryMove.isManagedPath(docPath),
                   !restoredPDFPaths.contains(docPath) else { continue }
             var folderPath: String? = nil
 
