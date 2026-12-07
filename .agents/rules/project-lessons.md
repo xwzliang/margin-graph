@@ -1377,10 +1377,13 @@ The study menu imports the file or directory selected in its open panel. Return 
   moved cards. Drop graph edges that would cross libraries.
 - **Rule**: Stage copies under a hidden destination directory and retire the
   source paths in the source catalog transaction. Recheck retirement when
-  discovery registers a file. Keep the source bytes for other libraries and
-  external references. Commit the destination first so an interrupted source
-  commit can leave duplicates without losing notes. Reject destination conflicts
-  before overwriting any records. Keep managed moves out of title-based
-  deduplication and folder repair.
+  discovery registers a file. Commit the destination first so an interrupted
+  source commit can leave duplicates without losing notes. Remove the original
+  PDF only after both catalogs commit, its identity still matches the copied
+  file, and no current document or reachable replacement history uses the
+  original path. Preserve backup, out-of-library, and shared originals and
+  report PDFs that stay on disk. Reject destination conflicts before overwriting
+  any records. Keep managed moves out of title-based deduplication and folder
+  repair.
 - **Rule**: Host shelf menus over the shelf viewport and clamp them on both
   axes. Flip the bottom selection menu above its trigger.

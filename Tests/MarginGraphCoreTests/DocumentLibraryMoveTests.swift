@@ -38,8 +38,19 @@ final class DocumentLibraryMoveTests: XCTestCase {
         try source.saveReferenceStudyLink(.init(topicID: shared.id, bookMD5: first.md5), bibliography: bibliography, key: "moved")
         try source.saveReferenceStudyLink(.init(topicID: shared.id, bookMD5: other.md5), bibliography: bibliography, key: "kept")
 
-        try DocumentLibraryMove.move(documentIDs: [first.id, second.id], from: source, to: target, into: destination)
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: first.filePath))
+        let firstSidecar = URL(fileURLWithPath: first.filePath).appendingPathExtension("md5")
+        try first.md5.write(to: firstSidecar, atomically: true, encoding: .utf8)
+        let retainedPDFs = try DocumentLibraryMove.move(
+            documentIDs: [first.id, second.id], from: source, to: target, into: destination,
+            sourceFolders: [sourceDirectory]
+        )
 
+        XCTAssertTrue(retainedPDFs.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.filePath))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.filePath))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: firstSidecar.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.filePath))
         XCTAssertEqual(try source.allDocuments().map(\.id), [other.id])
         XCTAssertEqual(try source.getTopic(id: shared.id)?.bookMD5List, [other.md5])
         XCTAssertNil(try source.getTopic(id: shared.id)?.lastDocumentMD5)
@@ -54,7 +65,7 @@ final class DocumentLibraryMoveTests: XCTestCase {
         XCTAssertEqual(newDocument.lastPageOffsetY, first.lastPageOffsetY)
         XCTAssertNil(newDocument.folderId)
         XCTAssertNotEqual(newDocument.filePath, first.filePath)
-        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: newDocument.filePath)), try Data(contentsOf: URL(fileURLWithPath: first.filePath)))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: newDocument.filePath)), bytes)
         let newParent = try XCTUnwrap(target.getCard(id: parent.id))
         XCTAssertNil(newParent.groupNoteId)
         XCTAssertEqual(newParent.mindLinks, [child.id])
@@ -92,7 +103,7 @@ final class DocumentLibraryMoveTests: XCTestCase {
         let savedNote = try source.getCard(id: note.id)
         try target.insertDocument(second)
 
-        XCTAssertThrowsError(try DocumentLibraryMove.move(documentIDs: [first.id, second.id], from: source, to: target, into: destination))
+        XCTAssertThrowsError(try DocumentLibraryMove.move(documentIDs: [first.id, second.id], from: source, to: target, into: destination, sourceFolders: [root]))
         XCTAssertEqual(try target.allDocuments(), [second])
         XCTAssertEqual(try source.getCard(id: note.id), savedNote)
         try target.deleteDocument(id: second.id)
@@ -101,13 +112,55 @@ final class DocumentLibraryMoveTests: XCTestCase {
             CREATE TRIGGER reject_removal BEFORE DELETE ON documents
             BEGIN SELECT RAISE(ABORT, 'test failure'); END;
             """)
-        XCTAssertThrowsError(try DocumentLibraryMove.move(documentIDs: [first.id, second.id], from: source, to: target, into: destination))
+        XCTAssertThrowsError(try DocumentLibraryMove.move(documentIDs: [first.id, second.id], from: source, to: target, into: destination, sourceFolders: [root]))
         XCTAssertTrue(try target.allDocuments().isEmpty)
         XCTAssertTrue(try target.allTopics().isEmpty)
         XCTAssertEqual(Set(try source.allDocuments().map(\.id)), [first.id, second.id])
         XCTAssertEqual(try source.getCard(id: note.id), savedNote)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.filePath))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.filePath))
         let staged = destination.appendingPathComponent(DocumentLibraryMove.directoryName)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staged.path), [])
+    }
+
+    func testRetainsBackupAndPDFReferencedByAnotherLibrary() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try Database(inMemory: true)
+        let target = try Database(inMemory: true)
+        let other = try Database(inMemory: true)
+        let sourceFolder = root.appendingPathComponent("Source", isDirectory: true)
+        let backupFolder = sourceFolder.appendingPathComponent("Archive.marginbackupall", isDirectory: true)
+        let shared = try insertPDF(title: "Shared", hash: "shared", into: sourceFolder, database: source)
+        let backup = try insertPDF(title: "Backup", hash: "backup", into: backupFolder, database: source)
+        let outside = try insertPDF(title: "Outside", hash: "outside", into: root, database: source)
+
+        // A third catalog's active revision depends on the shared PDF for Restore.
+        let revised = try insertPDF(title: "Revision", hash: "revised", into: root, database: other)
+        try other.withStatement("INSERT INTO pdf_replacement_history VALUES (?, ?)") { statement in
+            other.bind(revised.filePath, to: 1, in: statement)
+            other.bind(shared.filePath, to: 2, in: statement)
+            try other.requireDone(statement)
+        }
+        let otherURL = root.appendingPathComponent("Other.sqlite")
+        try other.withStatement("VACUUM INTO ?") { statement in
+            other.bind(otherURL.path, to: 1, in: statement)
+            try other.requireDone(statement)
+        }
+        let retained = try DocumentLibraryMove.move(
+            documentIDs: [shared.id, backup.id, outside.id], from: source, to: target,
+            into: root.appendingPathComponent("Target"), sourceFolders: [sourceFolder],
+            otherLibraryDatabases: [otherURL]
+        )
+
+        XCTAssertEqual(Set(retained.map(\.title)), ["Shared", "Backup", "Outside"])
+        XCTAssertTrue(try source.allDocuments().isEmpty)
+        for document in [shared, backup, outside] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: document.filePath))
+            let moved = try XCTUnwrap(target.getDocument(id: document.id))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: moved.filePath))
+            XCTAssertNotEqual(moved.filePath, document.filePath)
+        }
     }
 
     private func insertPDF(title: String, hash: String, into directory: URL, database: Database) throws -> Document {

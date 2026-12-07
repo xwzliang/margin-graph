@@ -610,32 +610,42 @@ final class AppModel: ObservableObject {
         reloadLibrary()
     }
 
-    func moveDocuments(_ ids: Set<UUID>, to library: LibraryEntry) async throws {
+    func moveDocuments(_ ids: Set<UUID>, to library: LibraryEntry) async throws -> [DocumentLibraryMove.RetainedPDF] {
         flushPendingPositions()
         let source = database
+        let sourceFolders = [externalLibraryDirectory, activeDatabaseURL].compactMap { $0 }
+        let registeredLibraries = LibraryManager.shared.libraries
         let mediaDirectory = mediaStorage.directoryURL
         let mediaFallbacks = mediaStorage.fallbackDirectories
         let mediaDatabase = mediaStorage.fallbackDatabaseURL
         let mediaResolver = mediaStorage.mediaBlobResolver
 
-        let catalog = try await Task.detached(priority: .userInitiated) {
+        let (catalog, retainedPDFs) = try await Task.detached(priority: .userInitiated) {
             let target = try Self.openMoveDestination(library)
+            let otherDatabases = registeredLibraries.flatMap(Self.moveCatalogCandidates)
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
             let media = try MediaStorage(directoryURL: mediaDirectory)
             media.fallbackDirectories = mediaFallbacks
             media.fallbackDatabaseURL = mediaDatabase
             media.mediaBlobResolver = mediaResolver
-            try DocumentLibraryMove.move(documentIDs: ids, from: source, to: target, mediaStorage: media)
-            return LibraryCatalog(database: source)
+            let retained = try DocumentLibraryMove.move(
+                documentIDs: ids, from: source, to: target, sourceFolders: sourceFolders,
+                otherLibraryDatabases: otherDatabases, mediaStorage: media
+            )
+            return (LibraryCatalog(database: source), retained)
         }.value
 
         if database === source {
             undoManager.removeAllActions()
             updateLibrary(from: catalog)
         }
+        return retainedPDFs
     }
 
-    private nonisolated static func openMoveDestination(_ library: LibraryEntry) throws -> Database {
-        if library.isBuiltIn { return try Database() }
+    private nonisolated static func moveCatalogCandidates(_ library: LibraryEntry) -> [URL] {
+        if library.isBuiltIn {
+            return [URL.applicationSupportDirectory.appendingPathComponent("MarginGraph/MarginGraph.sqlite")]
+        }
 
         let path = URL(fileURLWithPath: library.path)
         var candidates: [URL] = []
@@ -656,7 +666,12 @@ final class AppModel: ObservableObject {
         candidates.append(LibraryManager.resolveSidecarFolderURL(for: path, alias: library.alias)
             .appendingPathComponent("MarginGraph.sqlite"))
 
-        for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path) {
+        return candidates
+    }
+
+    private nonisolated static func openMoveDestination(_ library: LibraryEntry) throws -> Database {
+        if library.isBuiltIn { return try Database() }
+        for candidate in moveCatalogCandidates(library) where FileManager.default.fileExists(atPath: candidate.path) {
             // Only open an existing working catalog. A registered backup can point at a raw MarginNote database.
             var reader: OpaquePointer?
             defer { sqlite3_close(reader) }

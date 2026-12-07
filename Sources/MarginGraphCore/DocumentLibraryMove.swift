@@ -26,6 +26,11 @@ public enum DocumentLibraryMove {
         }
     }
 
+    public struct RetainedPDF: Sendable {
+        public let title: String
+        public let reason: String
+    }
+
     private struct NotebookMove {
         let original: Topic
         let destination: Topic
@@ -35,23 +40,28 @@ public enum DocumentLibraryMove {
         let links: [CardLink]
     }
 
+    @discardableResult
     public static func move(
         documentIDs: Set<UUID>, from source: Database, to target: Database,
-        mediaStorage: MediaStorage? = nil
-    ) throws {
-        guard !documentIDs.isEmpty else { return }
+        sourceFolders: [URL] = [], otherLibraryDatabases: [URL] = [], mediaStorage: MediaStorage? = nil
+    ) throws -> [RetainedPDF] {
+        guard !documentIDs.isEmpty else { return [] }
         let targetURL = URL(fileURLWithPath: target.path).resolvingSymlinksInPath().standardizedFileURL
         guard source !== target, source.isInMemory || target.isInMemory ||
                 URL(fileURLWithPath: source.path).resolvingSymlinksInPath().standardizedFileURL != targetURL
         else { throw MoveError.sameLibrary }
-        try move(documentIDs: documentIDs, from: source, to: target,
-                 into: targetURL.deletingLastPathComponent(), mediaStorage: mediaStorage)
+        let databaseFolder = URL(fileURLWithPath: source.path).deletingLastPathComponent()
+        let roots = source.isInMemory ? sourceFolders : sourceFolders + [databaseFolder]
+        return try move(documentIDs: documentIDs, from: source, to: target,
+                        into: targetURL.deletingLastPathComponent(), sourceFolders: roots,
+                        otherLibraryDatabases: otherLibraryDatabases, mediaStorage: mediaStorage)
     }
 
+    @discardableResult
     static func move(
         documentIDs: Set<UUID>, from source: Database, to target: Database, into directory: URL,
-        mediaStorage: MediaStorage? = nil
-    ) throws {
+        sourceFolders: [URL] = [], otherLibraryDatabases: [URL] = [], mediaStorage: MediaStorage? = nil
+    ) throws -> [RetainedPDF] {
         let originals = try documentIDs.map { id in
             guard let document = try source.getDocument(id: id), !document.filePath.isEmpty else {
                 throw MoveError.documentChanged
@@ -70,8 +80,12 @@ public enum DocumentLibraryMove {
         }
         var destinations: [UUID: Document] = [:]
         var retiredPaths: [UUID: [String]] = [:]
+        var originalPDFs: [(title: String, file: DocumentMoveSourceFile)] = []
         for var document in originals {
             let sourceURL = URL(fileURLWithPath: document.filePath)
+            if sourceURL.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame {
+                originalPDFs.append((document.title, DocumentMoveSourceFile(url: sourceURL)))
+            }
             let folder = staging.appendingPathComponent(document.id.uuidString, isDirectory: true)
             let copy = try copyDocument(sourceURL, hash: document.md5, into: folder)
             retiredPaths[document.id] = copy.sourcePaths
@@ -146,6 +160,42 @@ public enum DocumentLibraryMove {
         } catch {
             if destinationSaved { throw MoveError.sourceCommitFailed }
             throw error
+        }
+        return removeOriginalPDFs(originalPDFs, source: source, target: target,
+                                  sourceFolders: sourceFolders, otherLibraryDatabases: otherLibraryDatabases)
+    }
+
+    private static func removeOriginalPDFs(
+        _ files: [(title: String, file: DocumentMoveSourceFile)], source: Database, target: Database,
+        sourceFolders: [URL], otherLibraryDatabases: [URL]
+    ) -> [RetainedPDF] {
+        guard !files.isEmpty else { return [] }
+        let roots = sourceFolders.map { $0.resolvingSymlinksInPath().standardizedFileURL }
+        let checked = Set([source.path, target.path].map {
+            URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL
+        })
+        let otherDatabases = Set(otherLibraryDatabases.map { $0.resolvingSymlinksInPath().standardizedFileURL })
+            .subtracting(checked)
+        do {
+            var references = try target.pathsReferencedByDocuments()
+            for url in otherDatabases {
+                try references.formUnion(Database.pathsReferencedByDocuments(at: url))
+            }
+            return try source.transaction(immediate: true) {
+                try references.formUnion(source.pathsReferencedByDocuments())
+                let referencedPaths = Set(references.map {
+                    URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path
+                })
+                var handled = Set<String>()
+                return files.compactMap { item in
+                    let path = item.file.url.standardizedFileURL.path
+                    guard handled.insert(path).inserted,
+                          let reason = item.file.remove(inside: roots, referencedPaths: referencedPaths) else { return nil }
+                    return RetainedPDF(title: item.title, reason: reason)
+                }
+            }
+        } catch {
+            return files.map { RetainedPDF(title: $0.title, reason: "The app could not verify access to the source or a registered library.") }
         }
     }
 

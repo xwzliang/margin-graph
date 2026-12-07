@@ -50,7 +50,7 @@ public struct DocumentShelfView: View {
     public var onDeleteFolder: ((UUID) -> Void)?
     public var onMoveDocument: ((Document, UUID?) -> Void)?
     public var moveLibraries: [LibraryEntry]
-    public var onMoveToLibrary: ((Set<UUID>, LibraryEntry) async throws -> Void)?
+    public var onMoveToLibrary: ((Set<UUID>, LibraryEntry) async throws -> [DocumentLibraryMove.RetainedPDF])?
     public var onMoveFolder: ((DocumentFolder, UUID?) -> Void)?
     public var onAddToStudy: (([Document], UUID?, String?) -> Void)?
     public var onExportDocumentMarginPkg: ((Document) -> Void)?
@@ -102,7 +102,7 @@ public struct DocumentShelfView: View {
         onDeleteFolder: ((UUID) -> Void)? = nil,
         onMoveDocument: ((Document, UUID?) -> Void)? = nil,
         moveLibraries: [LibraryEntry] = [],
-        onMoveToLibrary: ((Set<UUID>, LibraryEntry) async throws -> Void)? = nil,
+        onMoveToLibrary: ((Set<UUID>, LibraryEntry) async throws -> [DocumentLibraryMove.RetainedPDF])? = nil,
         onMoveFolder: ((DocumentFolder, UUID?) -> Void)? = nil,
         onAddToStudy: (([Document], UUID?, String?) -> Void)? = nil,
         onExportDocumentMarginPkg: ((Document) -> Void)? = nil,
@@ -580,10 +580,10 @@ public struct DocumentShelfView: View {
             if let onMoveToLibrary {
                 MoveDocumentsToLibrarySheet(documents: request.documents, libraries: moveLibraries) { library in
                     let ids = Set(request.documents.map(\.id))
-                    try await onMoveToLibrary(ids, library)
+                    let retained = try await onMoveToLibrary(ids, library)
                     selectedDocumentIDs.subtract(ids)
                     if totalSelectedCount == 0 { isSelectionMode = false }
-                    libraryMove = nil
+                    return retained
                 }
             }
         }
