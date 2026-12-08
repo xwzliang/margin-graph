@@ -1,11 +1,85 @@
 import AVKit
 import PDFKit
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
+
+// PDFKit selects words on a stationary hold. Do not also open a card on release.
+private final class HighlightTap: UITapGestureRecognizer {
+  private var beganAt: TimeInterval = 0
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    beganAt = event.timestamp
+    super.touchesBegan(touches, with: event)
+  }
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard event.timestamp - beganAt < 0.35 else {
+      state = .failed
+      return
+    }
+    super.touchesEnded(touches, with: event)
+  }
+}
 
 private struct PDFSurface: UIViewRepresentable {
   let view: PDFView
-  func makeUIView(context: Context) -> PDFView { view }
-  func updateUIView(_ uiView: PDFView, context: Context) {}
+  let tapped: (CGPoint) -> Void
+  func makeCoordinator() -> Coordinator { Coordinator(tapped) }
+  func makeUIView(context: Context) -> PDFView {
+    let tap = context.coordinator.tap
+    view.addGestureRecognizer(tap)
+    return view
+  }
+  func updateUIView(_ uiView: PDFView, context: Context) { context.coordinator.action = tapped }
+  static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+    view.removeGestureRecognizer(coordinator.tap)
+    coordinator.action = { _ in }
+  }
+  @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    var action: (CGPoint) -> Void
+    init(_ action: @escaping (CGPoint) -> Void) { self.action = action }
+    lazy var tap: UITapGestureRecognizer = {
+      let gesture = HighlightTap(target: self, action: #selector(openCard(_:)))
+      gesture.cancelsTouchesInView = false
+      gesture.delegate = self
+      return gesture
+    }()
+    @objc private func openCard(_ sender: UITapGestureRecognizer) {
+      action(sender.location(in: sender.view))
+    }
+    func gestureRecognizer(
+      _ gestureRecognizer: UIGestureRecognizer,
+      shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool { true }
+    func gestureRecognizer(
+      _ gestureRecognizer: UIGestureRecognizer,
+      shouldRequireFailureOf other: UIGestureRecognizer
+    ) -> Bool {
+      (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
+    }
+  }
+}
+
+extension NoteCard {
+  fileprivate func lines(in pdf: PDFDocument) -> [HighlightRect] {
+    func valid(_ r: HighlightRect) -> Bool {
+      (0..<pdf.pageCount).contains(r.page) && r.width > 0 && r.height > 0
+        && (r.x + r.width).isFinite && (r.y + r.height).isFinite && r.x.isFinite && r.y.isFinite
+    }
+    let segments = excerptSegments.flatMap(\.rects).filter(valid)
+    var seen = Set<HighlightRect>()
+    return (segments.isEmpty ? highlightRects.filter(valid) : segments).filter {
+      seen.insert($0).inserted
+    }
+  }
+}
+
+extension HighlightRect {
+  fileprivate var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
+private struct PageCards: Identifiable {
+  let id = UUID()
+  let title: String
+  let cards: [NoteCard]
 }
 
 @MainActor final class Pages: ObservableObject {
@@ -15,6 +89,7 @@ private struct PDFSurface: UIViewRepresentable {
   @Published var page = 0
   @Published var query = ""
   @Published var message = ""
+  private var anchors: [Int: [(id: UUID, bounds: CGRect)]] = [:]
   private var marks: [PDFAnnotation] = []
   init() {
     view.autoScales = true
@@ -58,11 +133,13 @@ private struct PDFSurface: UIViewRepresentable {
   func mark(_ cards: [NoteCard]) {
     for a in marks { a.page?.removeAnnotation(a) }
     marks = []
+    anchors.removeAll()
     guard let pdf = view.document, let book else { return }
     for card in cards where Database.bookHashesMatch(card.bookMD5 ?? "", book.md5) {
-      for r in card.highlightRects where (0..<pdf.pageCount).contains(r.page) {
+      for r in card.lines(in: pdf) {
+        anchors[r.page, default: []].append((card.id, r.bounds))
         let a = PDFAnnotation(
-          bounds: CGRect(x: r.x, y: r.y, width: r.width, height: r.height), forType: .highlight,
+          bounds: r.bounds, forType: .highlight,
           withProperties: nil)
         a.contents = "MarginGraph-" + card.id.uuidString
         a.color = palette(card.colorIndex).withAlphaComponent(0.45)
@@ -71,9 +148,56 @@ private struct PDFSurface: UIViewRepresentable {
       }
     }
   }
+  func hits(at point: CGPoint) -> Set<UUID> {
+    guard let pdf = view.document, let page = view.page(for: point, nearest: false) else {
+      return []
+    }
+    let local = view.convert(point, to: page)
+    let lines = anchors[pdf.index(for: page)] ?? []
+    let exact = lines.filter { $0.bounds.contains(local) }
+    if !exact.isEmpty { return Set(exact.map(\.id)) }
+    let tolerance = 5 / max(view.scaleFactor, 0.01)
+    return Set(
+      lines.filter { $0.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(local) }.map(\.id))
+  }
+
+  func cardsOnPage(_ index: Int, cards: [NoteCard]) -> [NoteCard] {
+    guard let book, let pdf = view.document, (0..<pdf.pageCount).contains(index) else { return [] }
+    let lines = anchors[index] ?? []
+    var first: [UUID: CGRect] = [:]
+    for line in lines where first[line.id] == nil { first[line.id] = line.bounds }
+    return cards.filter { card in
+      guard Database.bookHashesMatch(card.bookMD5 ?? "", book.md5) else { return false }
+      if first[card.id] != nil { return true }
+      guard let start = card.startPage else { return false }
+      return start == index
+        || (card.highlightRects.isEmpty && card.excerptSegments.isEmpty
+          && start < index && index <= (card.endPage ?? start))
+    }.sorted {
+      let a = first[$0.id]
+      let b = first[$1.id]
+      if a?.maxY != b?.maxY { return (a?.maxY ?? -.infinity) > (b?.maxY ?? -.infinity) }
+      if a?.minX != b?.minX { return (a?.minX ?? 0) < (b?.minX ?? 0) }
+      return $0.heading.localizedStandardCompare($1.heading) == .orderedAscending
+    }
+  }
+
+  func reveal(_ card: NoteCard) {
+    guard let pdf = view.document else { return }
+    if let line = card.lines(in: pdf).first, let page = pdf.page(at: line.page) {
+      view.go(to: line.bounds.insetBy(dx: -12, dy: -16), on: page)
+      self.page = line.page
+    } else if let index = card.startPage {
+      go(index)
+    }
+  }
+
   func existingHighlights(topic: UUID, cards: [NoteCard]) -> [NoteCard] {
     guard let pdf = view.document, let book else { return [] }
-    var known = Set(cards.filter { $0.bookMD5 == book.md5 }.flatMap(\.highlightRects))
+    var known = Set(
+      cards.filter { Database.bookHashesMatch($0.bookMD5 ?? "", book.md5) }.flatMap {
+        $0.lines(in: pdf)
+      })
     var result: [NoteCard] = []
     for index in 0..<pdf.pageCount {
       guard let page = pdf.page(at: index) else { continue }
@@ -138,6 +262,8 @@ struct Reader: View {
   @State private var pending: [NoteCard]?
   @State private var contents = false
   @State private var bookmarks = false
+  @State private var pageCards: PageCards?
+  @State private var pickedCard: NoteCard?
   @State private var bibliography = false
   @State private var reference: BibTeXEntry?
   @State private var pageInput = ""
@@ -167,10 +293,11 @@ struct Reader: View {
   }
   func select(_ card: NoteCard) {
     selected = card.id
-    if let page = card.startPage,
+    if card.startPage != nil || !card.highlightRects.isEmpty || !card.excerptSegments.isEmpty,
       let book = books.first(where: { Database.bookHashesMatch($0.md5, card.bookMD5 ?? "") })
     {
-      if pages.book?.id != book.id { show(book, page: page) } else { pages.go(page) }
+      if pages.book?.id != book.id { show(book) }
+      pages.reveal(card)
     }
     if let time = card.videoStartTime,
       let book = books.first(where: { Database.bookHashesMatch($0.md5, card.bookMD5 ?? "") })
@@ -251,6 +378,11 @@ struct Reader: View {
             pages.view.autoScales = true
           }
           Button("Bookmarks", systemImage: "bookmark") { bookmarks = true }
+          Button("Cards on this page", systemImage: "rectangle.stack") {
+            pageCards = PageCards(
+              title: "Page " + String(pages.page + 1),
+              cards: pages.cardsOnPage(pages.page, cards: cards))
+          }
           Button("Capture image excerpt") { crop = true }
           Button("Import PDF highlights") {
             pending = pages.existingHighlights(topic: topic.id, cards: cards)
@@ -332,6 +464,42 @@ struct Reader: View {
         }, read: { mode = "Read" })
     }
     .onDisappear { pages.player?.pause() }
+    .sheet(
+      item: $pageCards,
+      onDismiss: {
+        if let card = pickedCard {
+          pickedCard = nil
+          selected = card.id
+          editing = card
+        }
+      }
+    ) { group in
+      NavigationStack {
+        List(group.cards) { card in
+          Button {
+            pickedCard = card
+            pageCards = nil
+          } label: {
+            HStack {
+              Circle().fill(Color(uiColor: palette(card.colorIndex))).frame(width: 12, height: 12)
+              VStack(alignment: .leading) {
+                Text(card.heading).foregroundStyle(.primary).lineLimit(4)
+                if !card.notesText.isEmpty && card.notesText != card.heading {
+                  Text(card.notesText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+              }
+            }
+          }.buttonStyle(.plain)
+        }
+        .overlay {
+          if group.cards.isEmpty {
+            ContentUnavailableView("No cards on this page", systemImage: "rectangle.stack")
+          }
+        }
+        .navigationTitle(group.title).navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Done") { pageCards = nil } }
+      }
+    }
     .sheet(isPresented: $bookmarks) {
       if let book = pages.book, let pdf = pages.view.document {
         Bookmarks(db: db, hash: book.md5, page: pages.page, count: pdf.pageCount) { index in
@@ -437,7 +605,17 @@ struct Reader: View {
             Text(pages.message).font(.caption)
           }.padding(8)
         }
-        PDFSurface(view: pages.view)
+        PDFSurface(view: pages.view) { point in
+          let ids = pages.hits(at: point)
+          guard !ids.isEmpty else { return }
+          let matches = cards.filter { ids.contains($0.id) }
+          if matches.count == 1, let card = matches.first {
+            selected = card.id
+            editing = card
+          } else if !matches.isEmpty {
+            pageCards = PageCards(title: "Overlapping highlights", cards: matches)
+          }
+        }
         HStack {
           Button("Find", systemImage: "magnifyingglass") { search.toggle() }.labelStyle(.iconOnly)
             .frame(minWidth: 44, minHeight: 44)

@@ -26,6 +26,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   a table of contents when available, and sharing an annotated copy.
   **Import PDF highlights** also turns existing highlights, underlines and
   strikeouts into cards using the text inside each annotation rectangle.
+- Tap a saved highlight to open its card without leaving the current page.
+  When highlights overlap, choose a card from the list. **More → Cards on
+  this page** also includes page notes and image excerpts. Opening a card
+  from the map or outline brings its first highlighted line into view.
 - For scanned pages and diagrams, use **More → Capture image excerpt**.
   Drag a rectangle or choose the whole page, then save. The card stores a
   PNG of the rendered region and links back to the page. Open it from the

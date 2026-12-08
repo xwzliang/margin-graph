@@ -308,3 +308,48 @@ extension StudyTests {
     XCTAssertEqual(card.richComments, [block])
   }
 }
+
+extension StudyTests {
+  @MainActor func testPageCardsAndHighlightNavigation() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    pages.show(book, library: library, cards: [])
+    let pdf = try XCTUnwrap(pages.view.document)
+    let page = try XCTUnwrap(pdf.page(at: 1))
+    let line = HighlightRect(page: 1, x: 32, y: 490, width: 170, height: 32)
+    let invalid = HighlightRect(page: 55, x: 0, y: 0, width: 20, height: 10)
+    var segmented = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Segments")
+    segmented.excerptSegments = [ExcerptSegment(rects: [line, line, invalid])]
+    let overlap = NoteCard(
+      topicId: topic.id, bookMD5: book.md5, title: "Second",
+      startPage: 1, highlightRects: [line])
+    let image = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Diagram", startPage: 1)
+    let other = NoteCard(topicId: topic.id, bookMD5: "other", startPage: 1, highlightRects: [line])
+    let cards = [image, segmented, overlap, other]
+    pages.mark(cards)
+    XCTAssertEqual(page.annotations.count, 2)
+    XCTAssertEqual(
+      pages.cardsOnPage(1, cards: cards).map(\.id), [overlap.id, segmented.id, image.id])
+    XCTAssertTrue(pages.cardsOnPage(0, cards: cards).isEmpty)
+    pages.reveal(segmented)
+    XCTAssertEqual(pages.page, 1)
+    pages.view.layoutIfNeeded()
+    for zoom in [1.0, 1.7] {
+      pages.view.scaleFactor = zoom
+      pages.reveal(segmented)
+      pages.view.layoutIfNeeded()
+      let point = pages.view.convert(CGPoint(x: 80, y: 502), from: page)
+      XCTAssertEqual(pages.hits(at: point), [segmented.id, overlap.id])
+      XCTAssertTrue(pages.hits(at: pages.view.convert(CGPoint(x: 80, y: 410), from: page)).isEmpty)
+    }
+    pages.mark([segmented])
+    let point = pages.view.convert(CGPoint(x: 80, y: 502), from: page)
+    XCTAssertEqual(pages.hits(at: point), [segmented.id])
+    pages.mark([])
+    XCTAssertTrue(pages.hits(at: point).isEmpty)
+    XCTAssertTrue(page.annotations.isEmpty)
+  }
+}

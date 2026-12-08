@@ -1478,3 +1478,23 @@ When packing a mobile library, look for the catalog PDF or the active
 Documents/<md5>.pdf rendering. Preserve the catalog format and digest.
 A different layout variant can shift page anchors, and raw ebook bytes
 cannot be opened by PDFKit. Check the PDF header before copying a conversion.
+
+### PDF card navigation on mobile
+
+Use valid desktop excerpt segment rectangles first, with legacy highlight
+rectangles as fallback. Build the page hit index alongside the annotations
+and clear both together. Convert taps through PDFView into page coordinates
+at the current zoom. Prefer exact hits over nearby lines, deduplicate by card
+and let the reader choose overlapping cards. Keep the current page when
+opening from the PDF. A multi-page card can start several pages earlier.
+
+A PDFView can survive switching away from Read. Remove its recognizer when
+SwiftUI dismantles the surface. Present the editor after a picker dismisses
+so two sheets do not compete for the same presentation.
+
+A stationary hold on an existing highlight can trigger both PDFKit word
+selection and a simultaneous tap recognizer. Reject held touches before
+the tap finishes. Test by saving an excerpt, pressing on it to select a
+word, saving a second excerpt and choosing between the overlapping cards.
+Wait for the sample notebook before navigating the shelf in UI tests.
+The folder button can appear while the initial import still disables taps.

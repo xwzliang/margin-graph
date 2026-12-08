@@ -36,6 +36,37 @@ final class MobileTests: XCTestCase {
     field.typeText("Active recall\n")
     tap("Excerpt")
     tap("Save")
+    tap("More")
+    tap("Cards on this page")
+    let pageCard = app.buttons["Active recall"].firstMatch
+    XCTAssertTrue(pageCard.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(pageCard.frame))
+    pageCard.tap()
+    XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
+    tap("Cancel")
+    let line = app.otherElements["Active recall"].firstMatch
+    XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
+    line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
+    tap("Cancel")
+    // Holding a saved highlight must still allow a second, overlapping excerpt.
+    let word = line.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+    word.press(forDuration: 1)
+    tap("Excerpt")
+    XCTAssertTrue(app.navigationBars["New card"].waitForExistence(timeout: 5))
+    app.textFields["Title"].tap()
+    app.textFields["Title"].typeText("Second excerpt")
+    tap("Save")
+    word.tap()
+    XCTAssertTrue(app.navigationBars["Overlapping highlights"].waitForExistence(timeout: 5))
+    tap("Second excerpt")
+    XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.textFields["Title"].value as? String, "Second excerpt")
+    if !app.buttons["Delete card"].firstMatch.isHittable {
+      app.buttons["Formatted notes"].swipeUp()
+    }
+    tap("Delete card")
+    tap("Delete card")
     tap("Map")
     tap("Active recall")
     tap("Cancel")
@@ -206,6 +237,9 @@ extension MobileTests {
       field.typeText(name)
       tap("Save")
     }
+    // The shelf appears before the asynchronous sample import enables navigation.
+    let sample = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
+    XCTAssertTrue(sample.waitForExistence(timeout: 12))
     tap("Browse folders")
     create("Study")
     tap("Study")
