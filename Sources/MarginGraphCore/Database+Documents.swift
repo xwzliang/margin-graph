@@ -81,13 +81,6 @@ public extension Database {
         }
     }
 
-    internal func clearRetiredDocumentPath(_ path: String) throws {
-        try withStatement("DELETE FROM retired_import_documents WHERE file_path = ?") { statement in
-            bind(URL(fileURLWithPath: path).standardizedFileURL.path, to: 1, in: statement)
-            try requireDone(statement)
-        }
-    }
-
     func deleteDocument(id: UUID) throws {
         // First find the document's md5 to clean up associated cards
         if let doc = try allDocuments().first(where: { $0.id == id }) {

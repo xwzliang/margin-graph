@@ -1,0 +1,288 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct MobileApp: App {
+  @StateObject private var store = Store()
+  var body: some Scene {
+    WindowGroup {
+      Shelf().environmentObject(store).tint(.teal)
+        .task { if store.db == nil { store.start() } }
+        .alert(
+          "MarginGraph",
+          isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
+        ) {
+          Button("OK", role: .cancel) {}
+        } message: {
+          Text(store.error ?? "")
+        }
+    }
+  }
+}
+
+@MainActor final class Store: ObservableObject {
+  @Published var libraries: [Library] = []
+  @Published var library = Library(id: UUID())
+  @Published var db: Database?
+  @Published var topics: [Topic] = []
+  @Published var books: [Document] = []
+  @Published var decks: [CardDeck] = []
+  @Published var counts: [UUID: Int] = [:]
+  @Published var error: String?
+  @Published var busy = false
+  private var defaults: UserDefaults { .standard }
+
+  func start() {
+    #if DEBUG
+      if CommandLine.arguments.contains("-isolatedStudyTest") {
+        UIView.setAnimationsEnabled(false)
+        run {
+          let fixture = try Database(inMemory: true)
+          db = fixture
+          try FileManager.default.createDirectory(
+            at: library.root, withIntermediateDirectories: true)
+          load(try samplePDF())
+        }
+        return
+      }
+    #endif
+    libraries = (defaults.stringArray(forKey: "libraries") ?? []).compactMap(UUID.init(uuidString:))
+      .map(Library.init)
+    let current = libraries.first { $0.id.uuidString == defaults.string(forKey: "active") }
+    open(current ?? libraries.first ?? library)
+  }
+  func run(_ action: () throws -> Void) {
+    do { try action() } catch { self.error = error.localizedDescription }
+  }
+  func open(_ next: Library) {
+    run { try activate(next, try next.open()) }
+  }
+  func activate(_ next: Library, _ connection: Database) throws {
+    let old = db
+    db = connection
+    do { try refresh() } catch {
+      db = old
+      throw error
+    }
+    library = next
+    if !libraries.contains(where: { $0.id == next.id }) { libraries.append(next) }
+    defaults.set(libraries.map { $0.id.uuidString }, forKey: "libraries")
+    defaults.set(next.id.uuidString, forKey: "active")
+  }
+  func refresh() throws {
+    guard let db else { return }
+    let t = try db.allTopics()
+    let b = try db.allDocuments()
+    let d = try db.allDecks()
+    let c = try db.cardCountsByTopic()
+    topics = t
+    books = b
+    decks = d
+    counts = c
+  }
+  func load(
+    _ url: URL, snapshot: Bool = false, book: Document? = nil, topic: UUID? = nil,
+    done: @escaping (Document) throws -> Void = { _ in }
+  ) {
+    guard let db, !busy else { return }
+    busy = true
+    let current = library
+    Task {
+      defer { busy = false }
+      do {
+        if snapshot {
+          let next = Library(id: UUID())
+          do {
+            let connection = try await Task.detached {
+              try withFile(url) { try next.open(copy: url) }
+            }.value
+            self.defaults.set(
+              url.deletingPathExtension().lastPathComponent + " · " + next.id.uuidString.prefix(4),
+              forKey: next.id.uuidString)
+            try activate(next, connection)
+          } catch {
+            try? FileManager.default.removeItem(at: next.root)
+            throw error
+          }
+        } else {
+          let imported = try await Task.detached {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return try await current.importSource(url, db: db, replacing: book, topic: topic)
+          }.value
+          try refresh()
+          try done(imported)
+        }
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+}
+
+struct Shelf: View {
+  @EnvironmentObject var store: Store
+  @State private var query = ""
+  @State private var picking = false
+  @State private var snapshot = false
+  @State private var creating: String?
+  @State private var name = ""
+  @State private var share: SharedFile?
+  @State private var path: [UUID] = []
+  func matches(_ s: String) -> Bool { query.isEmpty || s.localizedCaseInsensitiveContains(query) }
+  var body: some View {
+    NavigationStack(path: $path) {
+      List {
+        if store.topics.isEmpty && query.isEmpty {
+          Section {
+            ContentUnavailableView(
+              "Start a notebook", systemImage: "books.vertical",
+              description: Text("Bring in a PDF, audio or video, or start with your own cards."))
+            Button("Import PDF or media", systemImage: "doc.badge.plus") {
+              snapshot = false
+              picking = true
+            }
+            Button("Try a sample PDF") { store.run { store.load(try samplePDF()) } }
+          }
+        }
+        Section("Notebooks") {
+          ForEach(store.topics.filter { matches($0.title) }) { topic in
+            NavigationLink(value: topic.id) {
+              Label {
+                VStack(alignment: .leading) {
+                  Text(topic.title).font(.headline)
+                  Text("\(store.counts[topic.id,default:0]) cards").font(.caption).foregroundStyle(
+                    .secondary)
+                }.padding(.vertical, 4)
+              } icon: {
+                Image(systemName: "book.closed.fill")
+              }
+            }
+          }
+        }
+        Section("Review decks") {
+          ForEach(store.decks.filter { matches($0.title) }) { deck in
+            NavigationLink {
+              Review(deck: deck.id)
+            } label: {
+              Label(deck.title, systemImage: "rectangle.stack")
+            }
+          }
+          Button("New deck", systemImage: "plus") { creating = "deck" }
+        }
+        Section("Bookshelf") {
+          ForEach(store.books.filter { matches($0.title) }) { book in
+            Button {
+              store.run {
+                guard let db = store.db else { return }
+                if let topic = try db.preferredTopic(for: book, topics: store.topics) {
+                  try db.updateTopicLastDocument(id: topic.id, md5: book.md5)
+                  try store.refresh()
+                  path.append(topic.id)
+                } else {
+                  let topic = Topic(title: book.title, bookMD5List: [book.md5])
+                  try db.insertTopic(topic)
+                  try store.refresh()
+                  path.append(topic.id)
+                }
+              }
+            } label: {
+              Label(book.title, systemImage: "doc.richtext")
+            }
+          }
+        }
+      }
+      .navigationTitle("MarginGraph")
+      .searchable(text: $query, prompt: "Notebooks, books and decks")
+      .navigationDestination(for: UUID.self) { id in
+        if let topic = store.topics.first(where: { $0.id == id }), let db = store.db {
+          Reader(topic: topic, db: db)
+        }
+      }
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Menu {
+            Section("Libraries") {
+              ForEach(store.libraries) { lib in
+                Button {
+                  store.open(lib)
+                } label: {
+                  Label(
+                    lib.name,
+                    systemImage: lib.id == store.library.id ? "checkmark" : "books.vertical")
+                }
+              }
+              Button("New library") { creating = "library" }
+              Button("Import SQLite snapshot") {
+                snapshot = true
+                picking = true
+              }
+              Button("Share database snapshot") {
+                store.run {
+                  let file = try SharedFile("MarginGraph.sqlite")
+                  try store.db?.execute(
+                    "VACUUM INTO '\(file.url.path.replacingOccurrences(of:"'",with:"''"))'")
+                  share = file
+                }
+              }
+            }
+          } label: {
+            Label("Libraries", systemImage: "books.vertical")
+          }
+        }
+        ToolbarItem(placement: .primaryAction) {
+          Menu {
+            Button("Import PDF or media") {
+              snapshot = false
+              picking = true
+            }
+            Button("New notebook") { creating = "notebook" }
+            Button("New deck") { creating = "deck" }
+          } label: {
+            Label("Add", systemImage: "plus")
+          }
+        }
+      }
+      .disabled(store.busy).overlay {
+        if store.busy {
+          ProgressView("Importing…").padding().background(
+            .regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        }
+      }
+      .sheet(item: $share) { ShareSheet(file: $0) }
+      .fileImporter(
+        isPresented: $picking, allowedContentTypes: snapshot ? [.data] : [.pdf, .movie, .audio]
+      ) {
+        result in store.run { store.load(try result.get(), snapshot: snapshot) }
+      }
+      .alert(
+        "New " + (creating ?? ""),
+        isPresented: Binding(
+          get: { creating != nil },
+          set: {
+            if !$0 {
+              creating = nil
+              name = ""
+            }
+          }), presenting: creating
+      ) { kind in
+        TextField("Name", text: $name)
+        Button("Create") {
+          store.run {
+            switch kind {
+            case "library":
+              let lib = Library(id: UUID())
+              UserDefaults.standard.set(name, forKey: lib.id.uuidString)
+              store.open(lib)
+            case "deck": _ = try store.db?.createDeck(title: name)
+            default:
+              let t = Topic(title: name)
+              try store.db?.insertTopic(t)
+              path.append(t.id)
+            }
+            try store.refresh()
+          }
+        }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        Button("Cancel", role: .cancel) {}
+      }
+    }
+  }
+}

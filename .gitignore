@@ -4,3 +4,5 @@ Packages/
 *.xcodeproj
 *.xcworkspace
 DerivedData/
+!iOS/MarginGraph.xcodeproj/
+xcuserdata/

@@ -1,0 +1,153 @@
+import AVFoundation
+import CryptoKit
+import PDFKit
+import SQLite3
+import SwiftUI
+import UniformTypeIdentifiers
+
+// Keep files keyed by stable document IDs. iOS may move the entire sandbox on update.
+struct Library: Identifiable {
+  let id: UUID
+  var root: URL { URL.applicationSupportDirectory.appending(path: id.uuidString) }
+  var database: URL { root.appending(path: "MarginGraph.sqlite") }
+  func source(_ book: Document) -> URL {
+    let ext = book.isMedia ? URL(fileURLWithPath: book.filePath).pathExtension : "pdf"
+    return root.appending(path: book.id.uuidString).appendingPathExtension(ext)
+  }
+  var name: String { UserDefaults.standard.string(forKey: id.uuidString) ?? "My library" }
+
+  func open(copy: URL? = nil) throws -> Database {
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    if let copy {
+      try FileManager.default.copyItem(at: copy, to: database)
+      var handle: OpaquePointer?
+      guard sqlite3_open_v2(database.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        sqlite3_close(handle)
+        throw DatabaseError.open("Cannot open this database.")
+      }
+      defer { sqlite3_close(handle) }
+      guard
+        sqlite3_exec(
+          handle,
+          "SELECT id FROM topics LIMIT 0; SELECT topic_id FROM cards LIMIT 0; SELECT md5 FROM documents LIMIT 0",
+          nil, nil, nil) == SQLITE_OK
+      else {
+        throw DatabaseError.open("Choose a standalone MarginGraph SQLite snapshot.")
+      }
+    }
+    return try Database(url: database)
+  }
+
+  @discardableResult func importSource(
+    _ url: URL, db: Database, replacing: Document? = nil, topic: UUID? = nil
+  ) async throws -> Document {
+    let staged = root.appending(path: UUID().uuidString).appendingPathExtension(url.pathExtension)
+    try FileManager.default.copyItem(at: url, to: staged)
+    defer { try? FileManager.default.removeItem(at: staged) }
+    let type = UTType(filenameExtension: url.pathExtension)
+    let media = type?.conforms(to: .movie) == true || type?.conforms(to: .audio) == true
+    guard replacing == nil || replacing?.isMedia == media else {
+      throw DatabaseError.open("Choose the original file type.")
+    }
+    var count = 0
+    if media {
+      guard try await AVURLAsset(url: staged).load(.isPlayable) else {
+        throw DatabaseError.open("This media format cannot be played.")
+      }
+    } else {
+      guard let pdf = PDFDocument(url: staged), !pdf.isLocked, pdf.pageCount > 0 else {
+        throw DatabaseError.open("Choose a readable, unlocked PDF.")
+      }
+      count = pdf.pageCount
+    }
+    let hash = Insecure.MD5.hash(data: try Data(contentsOf: staged, options: .mappedIfSafe)).map {
+      String(format: "%02x", $0)
+    }.joined()
+    let existing = try db.getDocumentByMD5(md5: hash)
+    var book =
+      replacing ?? existing
+      ?? Document(
+        title: url.deletingPathExtension().lastPathComponent, filePath: url.lastPathComponent,
+        md5: hash, totalPages: count,
+        documentType: media ? (type?.conforms(to: .audio) == true ? "audio" : "video") : "pdf")
+    let destination = source(book)
+    guard !FileManager.default.fileExists(atPath: destination.path) || replacing == nil else {
+      throw DatabaseError.open("This document already has a local copy.")
+    }
+    let newFile = !FileManager.default.fileExists(atPath: destination.path)
+    if newFile { try FileManager.default.moveItem(at: staged, to: destination) }
+    do {
+      try db.transaction {
+        if replacing == nil && existing == nil {
+          book.filePath = destination.lastPathComponent
+          try db.insertDocument(book, deduplicateByTitle: false)
+        }
+        if let topic {
+          try db.addDocument(to: topic, md5: book.md5)
+        } else if replacing == nil, try db.topicIDsForCardBookMD5(book.md5).isEmpty {
+          if try !db.allTopics().contains(where: { $0.bookMD5List.contains(book.md5) }) {
+            try db.insertTopic(Topic(title: book.title, bookMD5List: [book.md5]))
+          }
+        }
+      }
+    } catch {
+      if newFile { try? FileManager.default.removeItem(at: destination) }
+      throw error
+    }
+    return book
+  }
+}
+
+extension Document {
+  var isMedia: Bool { documentType == "video" || documentType == "audio" }
+}
+
+func withFile<T>(_ url: URL, _ action: () throws -> T) rethrows -> T {
+  let scoped = url.startAccessingSecurityScopedResource()
+  defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+  return try action()
+}
+
+struct SharedFile: Identifiable {
+  let id = UUID()
+  let url: URL
+  init(_ name: String, text: String? = nil) throws {
+    let dir = URL.temporaryDirectory.appending(path: id.uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    url = dir.appending(path: name)
+    try text?.write(to: url, atomically: true, encoding: .utf8)
+  }
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+  let file: SharedFile
+  func makeUIViewController(context: Context) -> UIActivityViewController {
+    UIActivityViewController(activityItems: [file.url], applicationActivities: nil)
+  }
+  func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+@MainActor
+func samplePDF() throws -> URL {
+  let url = URL.temporaryDirectory.appending(path: "Field notes.pdf")
+  try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590)).writePDF(to: url) {
+    context in
+    for (heading, body) in [
+      (
+        "Field notes",
+        "Select a sentence, then tap Excerpt to save it as a card. Explore your cards in Map or Outline."
+      ), ("Active recall", "Use Review to practise recalling an idea before revealing your notes."),
+    ] {
+      context.beginPage()
+      heading.draw(
+        at: CGPoint(x: 32, y: 65),
+        withAttributes: [
+          .font: UIFont.boldSystemFont(ofSize: 32), .foregroundColor: UIColor.systemTeal,
+        ])
+      body.draw(
+        in: CGRect(x: 32, y: 130, width: 350, height: 380),
+        withAttributes: [.font: UIFont.systemFont(ofSize: 19)])
+    }
+  }
+  return url
+}

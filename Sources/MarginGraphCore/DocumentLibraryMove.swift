@@ -2,10 +2,10 @@ import Foundation
 import SQLite3
 
 public enum DocumentLibraryMove {
-    static let directoryName = ".MarginGraphMovedDocuments"
+    static let directoryName = Database.movedDirectory
 
     static func isManagedPath(_ path: String) -> Bool {
-        (path as NSString).pathComponents.contains(directoryName)
+        Database.isMovedPath(path)
     }
 
     public enum MoveError: LocalizedError {

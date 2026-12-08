@@ -1387,3 +1387,19 @@ The study menu imports the file or directory selected in its open panel. Return 
   repair.
 - **Rule**: Host shelf menus over the shelf viewport and clamp them on both
   axes. Flip the bottom selection menu above its trigger.
+
+## iPhone and iPad storage and testing
+
+- **Trap** — App container paths can change, and a Mac database may refer to
+  files outside the mobile sandbox. Copy a standalone SQLite snapshot into a
+  new library, resolve local sources by stable document ID under the current
+  container, and retain the original book hash when reconnecting a source.
+  Keep schema migrations shared even for features with desktop-only UI.
+- **Trap** — An iOS build can compile but fail installation when a generated
+  Info.plist lacks a bundle version. Keep both project and marketing versions
+  set. Exercise installation and interaction on both phone and tablet using
+  the shared Xcode scheme. Keep UI fixtures separate from the user's library.
+- **Trap** — SwiftUI can show both the title and symbol of a toolbar-style
+  button in an ordinary HStack on iPhone. Use icon-only labels with accessible
+  titles for compact navigation and check the rendered row. A passing tap
+  test alone will not reveal wrapped neighboring controls.

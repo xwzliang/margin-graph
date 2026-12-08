@@ -567,7 +567,7 @@ public final class Database: @unchecked Sendable {
         if deduplicateByTitle, !cleanTitle.isEmpty,
            let existingByTitle = try? allDocuments().first(where: {
                $0.id != doc.id &&
-               !DocumentLibraryMove.isManagedPath($0.filePath) &&
+               !Self.isMovedPath($0.filePath) &&
                $0.folderId == doc.folderId &&
                $0.title.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(cleanTitle) == .orderedSame
            }) {
@@ -1097,7 +1097,10 @@ public final class Database: @unchecked Sendable {
         let storedLinks = try linksForTopic(id: topicID)
         var cards = storedCards
         var links = storedLinks
+        #if os(macOS)
+        // Recovery reads retained MarginNote archives using desktop extraction tools.
         try ImportedPackageStore.recoverNoteMetadata(in: &cards, database: self)
+        #endif
         let groups = try legacyMergedNoteGroups(in: cards)
         let owners = MarginNoteMergedNotes.combine(cards: &cards, links: &links, groups: groups)
         MarginNoteHierarchy.restore(cards: &cards, links: &links)
@@ -1375,6 +1378,82 @@ public final class Database: @unchecked Sendable {
     private func delete(_ sql: String, _ id: String) throws {
         try withStatement(sql) { statement in
             bind(id, to: 1, in: statement)
+            try requireDone(statement)
+        }
+    }
+}
+
+extension Database {
+    static let replacementDirectory = ".MarginGraphPDFReplacements"
+    static let movedDirectory = ".MarginGraphMovedDocuments"
+
+    static func isMovedPath(_ path: String) -> Bool {
+        (path as NSString).pathComponents.contains(movedDirectory)
+    }
+
+    internal func clearRetiredDocumentPath(_ path: String) throws {
+        try withStatement("DELETE FROM retired_import_documents WHERE file_path = ?") { statement in
+            bind(URL(fileURLWithPath: path).standardizedFileURL.path, to: 1, in: statement)
+            try requireDone(statement)
+        }
+    }
+
+    func createPDFReplacementRedoHistory(recoverLegacy: Bool) throws {
+        try execute("""
+            CREATE TABLE IF NOT EXISTS pdf_replacement_redo(
+                document_md5 TEXT NOT NULL, previous_path TEXT NOT NULL, replacement_path TEXT NOT NULL,
+                PRIMARY KEY(document_md5, previous_path)
+            );
+            """)
+        guard recoverLegacy else { return }
+        // Before redo, restoring to the original left only the retired managed replacement.
+        // A still-active managed revision can also have retired branches, so leave those alone.
+        try withStatement("""
+            INSERT OR IGNORE INTO pdf_replacement_redo(document_md5,previous_path,replacement_path)
+            SELECT documents.md5, documents.file_path, legacy.file_path
+            FROM documents
+            JOIN (
+                SELECT md5, MIN(file_path) AS file_path
+                FROM retired_import_documents
+                WHERE instr(file_path, ?1) > 0 AND lower(file_path) LIKE '%.pdf'
+                GROUP BY md5 HAVING COUNT(*) = 1
+            ) AS legacy ON legacy.md5 = documents.md5
+            WHERE documents.document_type = 'pdf' AND lower(documents.file_path) LIKE '%.pdf'
+                AND instr(documents.file_path, ?1) = 0
+                AND NOT EXISTS (SELECT 1 FROM documents AS active WHERE active.file_path = legacy.file_path)
+                AND NOT EXISTS (
+                    SELECT 1 FROM pdf_replacement_history
+                    WHERE replacement_path = legacy.file_path OR previous_path = legacy.file_path
+                )
+            """) { statement in
+            bind("/\(Self.replacementDirectory)/", to: 1, in: statement)
+            try requireDone(statement)
+        }
+    }
+
+    func createPDFReplacementHistory() throws {
+        try execute("""
+            CREATE TABLE IF NOT EXISTS pdf_replacement_history(
+                replacement_path TEXT PRIMARY KEY NOT NULL, previous_path TEXT NOT NULL
+            );
+            """)
+        // Older replacements recorded a retired path without an explicit link to its successor.
+        // Recover a predecessor only when the active file is a managed replacement and the match is unique.
+        try withStatement("""
+            INSERT OR IGNORE INTO pdf_replacement_history(replacement_path,previous_path)
+            SELECT documents.file_path, legacy.file_path
+            FROM documents
+            JOIN (
+                SELECT md5, MIN(file_path) AS file_path
+                FROM retired_import_documents
+                WHERE lower(file_path) LIKE '%.pdf'
+                GROUP BY md5 HAVING COUNT(*) = 1
+            ) AS legacy ON legacy.md5 = documents.md5
+            WHERE documents.document_type = 'pdf'
+                AND instr(documents.file_path, ?) > 0
+                AND NOT EXISTS (SELECT 1 FROM documents AS active WHERE active.file_path = legacy.file_path)
+            """) { statement in
+            bind("/\(Self.replacementDirectory)/", to: 1, in: statement)
             try requireDone(statement)
         }
     }

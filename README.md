@@ -1,6 +1,8 @@
 # MarginGraph
 
-A native macOS application providing the full feature set of MarginNote 3:
+MarginGraph has a native macOS app and an [iPhone and iPad app](iOS/README.md).
+
+The macOS app supports
 - Multi-document PDF reading & excerpting
 - Infinite 2D MindMap spatial graph
 - Synchronized hierarchical outline

@@ -1,0 +1,505 @@
+import AVKit
+import PDFKit
+import SwiftUI
+
+private struct PDFSurface: UIViewRepresentable {
+  let view: PDFView
+  func makeUIView(context: Context) -> PDFView { view }
+  func updateUIView(_ uiView: PDFView, context: Context) {}
+}
+
+@MainActor final class Pages: ObservableObject {
+  let view = PDFView()
+  @Published var player: AVPlayer?
+  @Published var book: Document?
+  @Published var page = 0
+  @Published var query = ""
+  @Published var message = ""
+  private var marks: [PDFAnnotation] = []
+  init() {
+    view.autoScales = true
+    view.displayMode = .singlePageContinuous
+    view.displayDirection = .vertical
+  }
+  func show(_ book: Document?, library: Library, cards: [NoteCard], page target: Int? = nil) {
+    self.book = book
+    query = ""
+    message = ""
+    player?.pause()
+    player = nil
+    if let book, book.isMedia, FileManager.default.fileExists(atPath: library.source(book).path) {
+      player = AVPlayer(url: library.source(book))
+    }
+    view.document = book.flatMap { $0.isMedia ? nil : PDFDocument(url: library.source($0)) }
+    view.autoScales = true
+    mark(cards)
+    go(target ?? book?.lastPageIndex ?? 0)
+  }
+  func go(_ index: Int) {
+    guard let pdf = view.document, let p = pdf.page(at: max(0, min(index, pdf.pageCount - 1)))
+    else { return }
+    view.go(to: p)
+    page = pdf.index(for: p)
+  }
+  func find() {
+    guard let pdf = view.document, !query.isEmpty else { return }
+    guard
+      let match = pdf.findString(
+        query, fromSelection: view.currentSelection, withOptions: .caseInsensitive)
+        ?? pdf.findString(query, fromSelection: nil, withOptions: .caseInsensitive)
+    else {
+      message = "No matches"
+      return
+    }
+    message = ""
+    view.setCurrentSelection(match, animate: true)
+    view.go(to: match)
+  }
+  func mark(_ cards: [NoteCard]) {
+    for a in marks { a.page?.removeAnnotation(a) }
+    marks = []
+    guard let pdf = view.document, let book else { return }
+    for card in cards where Database.bookHashesMatch(card.bookMD5 ?? "", book.md5) {
+      for r in card.highlightRects where (0..<pdf.pageCount).contains(r.page) {
+        let a = PDFAnnotation(
+          bounds: CGRect(x: r.x, y: r.y, width: r.width, height: r.height), forType: .highlight,
+          withProperties: nil)
+        a.contents = "MarginGraph-" + card.id.uuidString
+        a.color = palette(card.colorIndex).withAlphaComponent(0.45)
+        pdf.page(at: r.page)?.addAnnotation(a)
+        marks.append(a)
+      }
+    }
+  }
+  func existingHighlights(topic: UUID, cards: [NoteCard]) -> [NoteCard] {
+    guard let pdf = view.document, let book else { return [] }
+    var known = Set(cards.filter { $0.bookMD5 == book.md5 }.flatMap(\.highlightRects))
+    var result: [NoteCard] = []
+    for index in 0..<pdf.pageCount {
+      guard let page = pdf.page(at: index) else { continue }
+      for annotation in page.annotations
+      where ["Highlight", "Underline", "StrikeOut"].contains(annotation.type ?? "")
+        && annotation.contents?.hasPrefix("MarginGraph-") != true
+      {
+        let r = annotation.bounds
+        let rect = HighlightRect(
+          page: index, x: r.minX, y: r.minY, width: r.width, height: r.height)
+        guard known.insert(rect).inserted else { continue }
+        let text = page.selection(for: r)?.string ?? ""
+        let note = annotation.contents ?? ""
+        result.append(
+          NoteCard(
+            topicId: topic, bookMD5: book.md5,
+            title: text.isEmpty && note.isEmpty ? "Page " + String(index + 1) : "",
+            highlightText: text, notesText: note, startPage: index, endPage: index,
+            highlightRects: [rect]))
+      }
+    }
+    return result
+  }
+  func excerpt(topic: UUID) throws -> NoteCard {
+    guard let pdf = view.document, let selection = view.currentSelection,
+      let text = selection.string, !text.isEmpty
+    else {
+      throw DatabaseError.open("Touch and hold PDF text, adjust the selection, then tap Excerpt.")
+    }
+    let rects = selection.selectionsByLine().flatMap { line in
+      line.pages.map { p in
+        let r = line.bounds(for: p)
+        return HighlightRect(
+          page: pdf.index(for: p), x: r.minX, y: r.minY, width: r.width, height: r.height)
+      }
+    }
+    return NoteCard(
+      topicId: topic, bookMD5: book?.md5, highlightText: text, startPage: rects.first?.page,
+      endPage: rects.last?.page, highlightRects: rects)
+  }
+}
+
+struct Reader: View {
+  let topic: Topic
+  let db: Database
+  @EnvironmentObject var store: Store
+  @Environment(\.horizontalSizeClass) private var size
+  @StateObject private var pages = Pages()
+  @State private var books: [Document] = []
+  @State private var cards: [NoteCard] = []
+  @State private var links: [CardLink] = []
+  @State private var mode = "Read"
+  @State private var editing: NoteCard?
+  @State private var picking = false
+  @State private var reconnect: Document?
+  @State private var review = false
+  @State private var share: SharedFile?
+  @State private var search = false
+  @State private var pending: [NoteCard]?
+  @State private var contents = false
+  @State private var bibliography = false
+  @State private var reference: BibTeXEntry?
+  @State private var pageInput = ""
+  @State private var jump = false
+  @State private var rename = false
+  @State private var title = ""
+  @State private var selected: UUID?
+  func refresh() throws {
+    try store.refresh()
+    books = try db.documentsForTopic(id: topic.id)
+    let graph = try db.notebookGraph(id: topic.id)
+    cards = NoteCard.filterMarginNoteDocumentRootCard(from: graph.cards)
+    links = graph.links
+    pages.mark(cards)
+  }
+  func show(_ book: Document?, page: Int? = nil) {
+    let saved = book.flatMap { try? db.getDocument(id: $0.id) }
+    pages.show(book, library: store.library, cards: cards, page: page ?? saved?.lastPageIndex)
+    if let book { store.run { try db.updateTopicLastDocument(id: topic.id, md5: book.md5) } }
+  }
+  func select(_ card: NoteCard) {
+    selected = card.id
+    if let page = card.startPage,
+      let book = books.first(where: { Database.bookHashesMatch($0.md5, card.bookMD5 ?? "") })
+    {
+      if pages.book?.id != book.id { show(book, page: page) } else { pages.go(page) }
+    }
+    if let time = card.videoStartTime,
+      let book = books.first(where: { Database.bookHashesMatch($0.md5, card.bookMD5 ?? "") })
+    {
+      if pages.book?.id != book.id { show(book) }
+      pages.player?.seek(to: CMTime(seconds: time, preferredTimescale: 600))
+    }
+    editing = card
+  }
+  var body: some View {
+    VStack(spacing: 0) {
+      Picker("Workspace", selection: $mode) {
+        ForEach(["Read", "Map", "Outline"], id: \.self) { Text($0) }
+      }.pickerStyle(.segmented).padding(10)
+      HStack(spacing: 0) {
+        if mode == "Read" || (size == .regular && pages.book != nil) {
+          reader.frame(maxWidth: .infinity)
+        }
+        if mode != "Read" {
+          Divider()
+          Study(
+            cards: cards, links: links, map: mode == "Map", selected: selected, select: select,
+            fold: { card in
+              store.run {
+                guard var c = try db.getCard(id: card.id) else { return }
+                c.isFolded.toggle()
+                try db.updateCard(c)
+                try refresh()
+              }
+            }
+          ).frame(maxWidth: .infinity)
+        }
+      }
+    }
+    .navigationTitle(topic.title).navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      Button("New card", systemImage: "plus") {
+        editing = NoteCard(
+          topicId: topic.id, bookMD5: pages.book?.md5,
+          startPage: pages.view.document == nil ? nil : pages.page,
+          mediaType: pages.book?.documentType ?? "pdf",
+          videoStartTime: pages.player?.currentTime().seconds.finiteTime)
+      }
+      Menu {
+        Button("Review", systemImage: "rectangle.stack") { review = true }
+        Button("Rename notebook") {
+          title = topic.title
+          rename = true
+        }
+        Menu("Documents") {
+          ForEach(books) { book in
+            Button(book.title) {
+              show(book)
+              mode = "Read"
+            }
+          }
+          Button("Import PDF or media") {
+            reconnect = nil
+            picking = true
+          }
+          ForEach(store.books.filter { !books.contains($0) }) { book in
+            Button("Add " + book.title) {
+              store.run {
+                try db.addDocument(to: topic.id, md5: book.md5)
+                try refresh()
+                show(book)
+              }
+            }
+          }
+        }
+        if pages.view.document?.outlineRoot != nil {
+          Button("Table of contents") { contents = true }
+        }
+        if let pdf = pages.view.document {
+          Button(pages.view.displayMode == .singlePage ? "Continuous scroll" : "Single page") {
+            pages.view.displayMode =
+              pages.view.displayMode == .singlePage ? .singlePageContinuous : .singlePage
+            pages.view.autoScales = true
+          }
+          Button("Import PDF highlights") {
+            pending = pages.existingHighlights(topic: topic.id, cards: cards)
+          }
+          Button("Share highlighted PDF") {
+            store.run {
+              let file = try SharedFile("Highlighted.pdf")
+              guard pdf.write(to: file.url) else {
+                throw DatabaseError.open("Could not write the highlighted PDF.")
+              }
+              share = file
+            }
+          }
+        }
+        Button(reference.map { "Citation · " + $0.key } ?? "Choose BibTeX citation") {
+          bibliography = true
+        }
+        Button("Share Org") {
+          store.run {
+            share = try SharedFile(
+              OrgExporter.suggestedFilename(for: topic),
+              text: OrgExporter.export(
+                topic: topic, cards: cards, documents: books, reference: reference))
+          }
+        }
+        Button("Share Markdown") {
+          store.run {
+            share = try SharedFile(
+              "Notebook.md", text: MarkdownExporter.export(topic: topic, cards: cards))
+          }
+        }
+        Button("Share OPML") {
+          store.run {
+            share = try SharedFile(
+              "Notebook.opml", text: OPMLExporter.export(topic: topic, cards: cards))
+          }
+        }
+        if let book = pages.book, pages.view.document != nil {
+          ShareLink(item: store.library.source(book)) { Text("Share original PDF") }
+        }
+      } label: {
+        Label("More", systemImage: "ellipsis.circle")
+      }
+    }
+    .task(id: topic.id) {
+      store.run {
+        try refresh()
+        show(books.first { $0.md5 == topic.lastDocumentMD5 } ?? books.first)
+        if books.isEmpty { mode = "Outline" }
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: pages.view)) {
+      _ in
+      guard let p = pages.view.currentPage, let pdf = pages.view.document, let book = pages.book
+      else { return }
+      let index = pdf.index(for: p)
+      guard index < pdf.pageCount else { return }
+      pages.page = index
+      store.run { try db.updateDocumentPosition(md5: book.md5, pageIndex: index, pageOffsetY: 0) }
+    }
+    .sheet(item: $editing) { card in
+      Editor(
+        card: card, cards: cards, db: db,
+        changed: {
+          try refresh()
+          pages.view.clearSelection()
+          selected = card.id
+        }, read: { mode = "Read" })
+    }
+    .onDisappear { pages.player?.pause() }
+    .sheet(isPresented: $bibliography) { CitationPicker(reference: $reference) }
+    .sheet(isPresented: $contents) {
+      NavigationStack {
+        List(chapters(pages.view.document?.outlineRoot)) { chapter in
+          Button(chapter.title) {
+            pages.view.go(to: chapter.destination)
+            mode = "Read"
+            contents = false
+          }.padding(.leading, CGFloat(min(chapter.depth, 6)) * 14)
+        }.navigationTitle("Contents").toolbar { Button("Done") { contents = false } }
+      }
+    }
+    .sheet(isPresented: $review) {
+      NavigationStack { Review(topic: topic.id).toolbar { Button("Done") { review = false } } }
+    }
+    .sheet(item: $share) { ShareSheet(file: $0) }
+    .alert(
+      "Import PDF highlights",
+      isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+      presenting: pending
+    ) { items in
+      if !items.isEmpty {
+        Button("Import") {
+          store.run {
+            try db.transaction { for card in items { try db.insertCard(card) } }
+            try refresh()
+          }
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: { items in
+      Text(
+        "Found " + String(items.count)
+          + " new annotations. Each becomes a card using the text inside its bounds.")
+    }
+    .alert("Go to page", isPresented: $jump) {
+      TextField("Page", text: $pageInput).keyboardType(.numberPad)
+      Button("Go") { if let n = Int(pageInput) { pages.go(n - 1) } }
+      Button("Cancel", role: .cancel) {}
+    }
+    .alert("Rename notebook", isPresented: $rename) {
+      TextField("Title", text: $title)
+      Button("Save") {
+        store.run {
+          try db.renameTopic(id: topic.id, newTitle: title)
+          try refresh()
+        }
+      }.disabled(title.isEmpty)
+      Button("Cancel", role: .cancel) {}
+    }
+    .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf, .movie, .audio]) { result in
+      store.run {
+        store.load(try result.get(), book: reconnect, topic: topic.id) { imported in
+          try refresh()
+          show(imported)
+        }
+      }
+    }
+    .disabled(store.busy).overlay { if store.busy { ProgressView() } }
+  }
+  @ViewBuilder var reader: some View {
+    if let player = pages.player {
+      VStack {
+        VideoPlayer(player: player)
+        Button("Add timestamp card", systemImage: "bookmark") {
+          player.pause()
+          editing = NoteCard(
+            topicId: topic.id, bookMD5: pages.book?.md5,
+            mediaType: pages.book?.documentType ?? "video",
+            videoStartTime: player.currentTime().seconds.finiteTime)
+        }.padding()
+      }
+    } else if let pdf = pages.view.document {
+      VStack(spacing: 0) {
+        if search {
+          HStack {
+            TextField("Find in PDF", text: $pages.query).textFieldStyle(.roundedBorder).onSubmit {
+              pages.find()
+            }
+            Button("Next") { pages.find() }
+            Text(pages.message).font(.caption)
+          }.padding(8)
+        }
+        PDFSurface(view: pages.view)
+        HStack {
+          Button("Find", systemImage: "magnifyingglass") { search.toggle() }.labelStyle(.iconOnly)
+            .frame(minWidth: 44, minHeight: 44)
+          Spacer()
+          Button("Previous page", systemImage: "chevron.left") { pages.go(pages.page - 1) }
+            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(pages.page == 0)
+          Button("\(pages.page+1) / \(pdf.pageCount)") {
+            pageInput = ""
+            jump = true
+          }.monospacedDigit()
+          Button("Next page", systemImage: "chevron.right") { pages.go(pages.page + 1) }.labelStyle(
+            .iconOnly
+          ).frame(minWidth: 44, minHeight: 44).disabled(
+            pages.page + 1 >= pdf.pageCount)
+          Spacer()
+          Button("Excerpt") { store.run { editing = try pages.excerpt(topic: topic.id) } }
+            .buttonStyle(.borderedProminent)
+        }.padding(10)
+      }
+    } else {
+      ContentUnavailableView {
+        Label(pages.book?.title ?? "No document", systemImage: "doc.richtext")
+      } description: {
+        Text(
+          pages.book == nil
+            ? "Add a PDF or media file to study alongside your cards."
+            : "Choose the original file to reconnect this book. Page numbers and highlights depend on the same edition."
+        )
+      } actions: {
+        Button(pages.book == nil ? "Import PDF or media" : "Locate source") {
+          reconnect = pages.book
+          picking = true
+        }
+      }
+    }
+  }
+}
+
+extension Double {
+  fileprivate var finiteTime: Double? { isFinite && self >= 0 ? self : nil }
+}
+private struct Chapter: Identifiable {
+  let id = UUID()
+  let title: String
+  let depth: Int
+  let destination: PDFDestination
+}
+private func chapters(_ root: PDFOutline?, depth: Int = 0) -> [Chapter] {
+  guard let root, depth < 64 else { return [] }
+  var rows: [Chapter] = []
+  for i in 0..<root.numberOfChildren {
+    guard let child = root.child(at: i) else { continue }
+    if let destination = child.destination ?? (child.action as? PDFActionGoTo)?.destination {
+      rows.append(Chapter(title: child.label ?? "Section", depth: depth, destination: destination))
+    }
+    rows += chapters(child, depth: depth + 1)
+  }
+  return rows
+}
+
+private struct CitationPicker: View {
+  @Binding var reference: BibTeXEntry?
+  @Environment(\.dismiss) private var dismiss
+  @State private var picking = false
+  @State private var entries: [BibTeXEntry] = []
+  @State private var query = ""
+  @State private var failure = ""
+  var body: some View {
+    NavigationStack {
+      List {
+        Section {
+          Button("Open bibliography") { picking = true }
+          if reference != nil {
+            Button("Clear citation") {
+              reference = nil
+              dismiss()
+            }
+          }
+          if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+        } footer: {
+          Text(
+            "Choose an entry for Org exports while this notebook is open. Your bibliography stays unchanged."
+          )
+        }
+        ForEach(
+          entries.filter { query.isEmpty || $0.source.localizedCaseInsensitiveContains(query) },
+          id: \.source
+        ) { entry in
+          Button {
+            reference = entry
+            dismiss()
+          } label: {
+            VStack(alignment: .leading) {
+              Text(entry.title).font(.headline)
+              Text([entry.author, entry.year, entry.key].joined(separator: " · ")).font(.caption)
+            }
+          }
+        }
+      }.searchable(text: $query).navigationTitle("Citation").toolbar {
+        Button("Done") { dismiss() }
+      }
+      .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
+        do {
+          let url = try result.get()
+          entries = try withFile(url) { try BibTeXLibrary.load(url).entries }
+          failure = entries.isEmpty ? "No entries found." : ""
+        } catch { failure = error.localizedDescription }
+      }
+    }
+  }
+}

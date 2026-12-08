@@ -1,0 +1,352 @@
+import SwiftUI
+
+private let colors: [UIColor] = [
+  .systemYellow, .systemGreen, .systemBlue, .systemPink, .systemOrange, .systemPurple,
+]
+func palette(_ index: Int) -> UIColor { colors.indices.contains(index) ? colors[index] : colors[0] }
+extension NoteCard {
+  var heading: String {
+    [title, highlightText, notesText].first { !$0.isEmpty } ?? "Untitled card"
+  }
+  var searchableText: String { ([title, highlightText, notesText] + tags).joined(separator: " ") }
+}
+
+// Normalize missing parents and cycles exactly as the desktop outline exports do.
+private struct Branch: Identifiable {
+  let card: NoteCard
+  let depth: Int
+  var id: UUID { card.id }
+  static func rows(_ cards: [NoteCard], expanded: Bool) -> [Branch] {
+    let groups = OutlineHierarchy.group(cards)
+    var rows: [Branch] = []
+    func visit(_ parent: UUID?, depth: Int) {
+      for var card in groups[parent] ?? [] {
+        card.groupNoteId = parent
+        rows.append(Branch(card: card, depth: depth))
+        if expanded || !card.isFolded { visit(card.id, depth: depth + 1) }
+      }
+    }
+    visit(nil, depth: 0)
+    return rows
+  }
+}
+
+struct Study: View {
+  let cards: [NoteCard]
+  let links: [CardLink]
+  let map: Bool
+  let selected: UUID?
+  let select: (NoteCard) -> Void
+  let fold: (NoteCard) -> Void
+  @State private var query = ""
+  var body: some View {
+    let rows = Branch.rows(cards, expanded: !query.isEmpty)
+    let parents = Set(cards.compactMap(\.groupNoteId))
+    if cards.isEmpty {
+      ContentUnavailableView(
+        "No cards yet", systemImage: "rectangle.stack",
+        description: Text("Tap + to write a card, or select PDF text and tap Excerpt."))
+    } else if map {
+      let layout = TreeLayout.layout(cards: rows.map(\.card))
+      let width = (layout.frames.values.map(\.maxX).max() ?? 0) + 40
+      let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
+      ZoomCanvas(width: width, height: height) {
+        ZStack(alignment: .topLeading) {
+          Canvas { context, _ in
+            for row in rows {
+              if let parent = row.card.groupNoteId,
+                let path = layout.connectorPath(parentID: parent, childID: row.id)
+              {
+                context.stroke(Path(path), with: .color(.secondary), lineWidth: 2)
+              }
+            }
+            for link in links {
+              if let path = layout.relationPath(
+                sourceID: link.sourceCardId, targetID: link.targetCardId)
+              {
+                context.stroke(
+                  Path(path), with: .color(.teal), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+              }
+            }
+          }
+          ForEach(rows) { row in
+            if let r = layout.frames[row.id] {
+              node(row.card, branch: parents.contains(row.id))
+                .padding(6).frame(width: r.width, height: r.height, alignment: .leading).clipped()
+                .background(
+                  Color(uiColor: palette(row.card.colorIndex)).opacity(0.18),
+                  in: RoundedRectangle(cornerRadius: 10)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 10).stroke(
+                    selected == row.id ? Color.teal : Color.secondary.opacity(0.4))
+                )
+                .offset(x: r.minX, y: r.minY)
+            }
+          }
+        }
+      }
+    } else {
+      VStack {
+        TextField("Search cards and tags", text: $query).textFieldStyle(.roundedBorder).padding(
+          .horizontal)
+        List(
+          rows.filter {
+            query.isEmpty || $0.card.searchableText.localizedCaseInsensitiveContains(query)
+          }
+        ) { row in
+          node(row.card, branch: parents.contains(row.id)).padding(
+            .leading, CGFloat(min(row.depth, 6)) * 14)
+        }.listStyle(.plain)
+      }
+    }
+  }
+  func node(_ card: NoteCard, branch: Bool) -> some View {
+    HStack(spacing: 5) {
+      if branch {
+        Button(
+          card.isFolded ? "Expand" : "Collapse",
+          systemImage: card.isFolded ? "chevron.right" : "chevron.down"
+        ) { fold(card) }.labelStyle(.iconOnly)
+      }
+      Button {
+        select(card)
+      } label: {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(card.heading).font(map ? .caption.bold() : .headline).lineLimit(2)
+          if !card.notesText.isEmpty && card.notesText != card.heading {
+            Text(card.notesText).font(.caption).lineLimit(3)
+          }
+          if !card.tags.isEmpty {
+            Text(card.tags.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+      }.accessibilityLabel(card.heading)
+    }.buttonStyle(.plain)
+  }
+}
+
+struct Editor: View {
+  @State var card: NoteCard
+  let cards: [NoteCard]
+  let db: Database
+  let changed: () throws -> Void
+  let read: () -> Void
+  @EnvironmentObject var store: Store
+  @Environment(\.dismiss) private var dismiss
+  @State private var deck: UUID?
+  @State private var related: UUID?
+  @State private var deleting = false
+  @State private var error: String?
+  private var original: NoteCard? { cards.first { $0.id == card.id } }
+  private var parents: [NoteCard] {
+    let excluded = Set(card.allDescendants(in: cards).map(\.id) + [card.id])
+    return cards.filter { !excluded.contains($0.id) }
+  }
+  func commit(delete: Bool = false) {
+    do {
+      try db.transaction {
+        if delete {
+          let storedParent = try db.getCard(id: card.id)?.groupNoteId
+          for var neighbor in try db.cardsForTopic(id: card.topicId)
+          where neighbor.groupNoteId == card.id || neighbor.mindLinks.contains(card.id) {
+            if neighbor.groupNoteId == card.id { neighbor.groupNoteId = storedParent }
+            neighbor.mindLinks.removeAll { $0 == card.id }
+            try db.updateCard(neighbor)
+          }
+          for link in try db.linksForTopic(id: card.topicId)
+          where link.sourceCardId == card.id || link.targetCardId == card.id {
+            try db.deleteLink(id: link.id)
+          }
+          try db.deleteCard(id: card.id)
+        } else {
+          var saved = card
+          // A hidden synthetic root can make a stored child appear top-level.
+          if let original, original.groupNoteId == card.groupNoteId {
+            saved.groupNoteId = try db.getCard(id: card.id)?.groupNoteId
+          }
+          saved.updatedAt = Date()
+          try db.updateCard(saved)
+          if let related,
+            try !db.linksForTopic(id: card.topicId).contains(where: {
+              $0.sourceCardId == card.id && $0.targetCardId == related
+            })
+          {
+            try db.insertLink(
+              CardLink(
+                topicId: card.topicId, sourceCardId: card.id, targetCardId: related,
+                label: "Related"))
+          }
+          if let deck { try db.addCardsToDeck(cardIds: [card.id], deckId: deck) }
+        }
+      }
+      try changed()
+      dismiss()
+    } catch { self.error = error.localizedDescription }
+  }
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("Card") {
+          TextField("Title", text: $card.title, axis: .vertical)
+          TextField("Excerpt", text: $card.highlightText, axis: .vertical)
+          TextField("Notes or answer", text: $card.notesText, axis: .vertical).lineLimit(3...12)
+            .disabled(!(card.richComments ?? []).isEmpty)
+          if !(card.richComments ?? []).isEmpty {
+            Text("Edit rich comments on Mac to preserve formatting.").font(.caption)
+          }
+          TextField(
+            "Tags, separated by commas",
+            text: Binding(
+              get: { card.tags.joined(separator: ",") },
+              set: { card.tags = $0.components(separatedBy: ",") }))
+        }
+        Section("Organize") {
+          Picker("Parent", selection: $card.groupNoteId) {
+            Text("Top level").tag(UUID?.none)
+            ForEach(parents) { Text(String($0.heading.prefix(60))).tag(Optional($0.id)) }
+          }
+          Picker("Link to", selection: $related) {
+            Text("No new link").tag(UUID?.none)
+            ForEach(cards.filter { $0.id != card.id }) {
+              Text(String($0.heading.prefix(60))).tag(Optional($0.id))
+            }
+          }
+          Picker("Highlight", selection: $card.colorIndex) {
+            ForEach(colors.indices, id: \.self) { i in
+              Text(["Yellow", "Green", "Blue", "Pink", "Orange", "Purple"][i]).tag(i)
+            }
+          }
+          Picker("Add to deck", selection: $deck) {
+            Text("No change").tag(UUID?.none)
+            ForEach(store.decks) { Text($0.title).tag(Optional($0.id)) }
+          }
+        }
+        if let time = card.videoStartTime, original != nil {
+          Button("Save and open at " + time.formatted() + " seconds") {
+            commit()
+            if error == nil { read() }
+          }
+        }
+        if let page = card.startPage, original != nil {
+          Button("Save and read page \(page+1)") {
+            commit()
+            if error == nil { read() }
+          }
+        }
+        if original != nil { Button("Delete card", role: .destructive) { deleting = true } }
+      }
+      .navigationTitle(original == nil ? "New card" : "Edit card").navigationBarTitleDisplayMode(
+        .inline
+      )
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Save") {
+            card.tags = card.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter
+            { !$0.isEmpty }
+            commit()
+          }.disabled(card.searchableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+      }
+      .confirmationDialog("Delete this card?", isPresented: $deleting) {
+        Button("Delete card", role: .destructive) { commit(delete: true) }
+      }
+      .alert(
+        "Could not save", isPresented: Binding(get: { error != nil }, set: { _ in error = nil })
+      ) {
+        Button("OK") {}
+      } message: {
+        Text(error ?? "")
+      }
+    }
+  }
+}
+
+struct Review: View {
+  var topic: UUID? = nil
+  var deck: UUID? = nil
+  @EnvironmentObject var store: Store
+  @State private var queue: [NoteCard] = []
+  @State private var revealed = false
+  @State private var error: String?
+  var body: some View {
+    VStack {
+      if let card = queue.first {
+        Text("\(queue.count) remaining").foregroundStyle(.secondary)
+        ScrollView {
+          VStack(spacing: 18) {
+            Text(
+              card.title.isEmpty && card.highlightText.isEmpty
+                ? ClozeParser.masked(card.notesText)
+                : ClozeParser.masked(card.title + "\n" + card.highlightText)
+            ).font(.title2)
+            if revealed {
+              Divider()
+              Text(
+                ClozeParser.revealed(
+                  [card.title, card.highlightText, card.notesText].filter { !$0.isEmpty }.joined(
+                    separator: "\n\n")))
+            }
+          }.textSelection(.enabled).padding()
+        }
+        if revealed {
+          HStack {
+            ForEach([1, 3, 4, 5], id: \.self) { grade in
+              Button(["", "Again", "", "Hard", "Good", "Easy"][grade]) {
+                do {
+                  try store.db?.recordCardReview(id: card.id, quality: grade)
+                  queue.removeFirst()
+                  revealed = false
+                } catch { self.error = error.localizedDescription }
+              }
+            }
+          }.buttonStyle(.bordered)
+        } else {
+          Button("Show answer") { revealed = true }.buttonStyle(.borderedProminent)
+        }
+      } else {
+        ContentUnavailableView("No cards due", systemImage: "checkmark.circle")
+      }
+      if let error { Text(error).foregroundStyle(.red) }
+    }.padding().navigationTitle("Review").navigationBarTitleDisplayMode(.inline)
+      .task {
+        do {
+          if let topic, let db = store.db {
+            let ids = Set(
+              NoteCard.filterMarginNoteDocumentRootCard(from: try db.cardsForTopic(id: topic)).map(
+                \.id))
+            queue = try db.dueCardsForTopic(id: topic).filter { ids.contains($0.id) }
+          } else if let deck {
+            queue = try store.db?.dueCardsForDeck(deckId: deck) ?? []
+          }
+        } catch { self.error = error.localizedDescription }
+      }
+  }
+}
+
+// Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
+private struct ZoomCanvas<Content: View>: View {
+  let width: CGFloat
+  let height: CGFloat
+  @ViewBuilder let content: Content
+  @State private var zoom: CGFloat = 1
+  @GestureState private var pinch: CGFloat = 1
+  var body: some View {
+    let scale = min(2, max(0.3, zoom * pinch))
+    VStack {
+      ScrollView([.horizontal, .vertical]) {
+        content.frame(width: width, height: height).scaleEffect(scale, anchor: .topLeading)
+          .frame(width: width * scale, height: height * scale, alignment: .topLeading)
+      }.simultaneousGesture(
+        MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
+          .onEnded { zoom = min(2, max(0.3, zoom * $0.magnification)) })
+      HStack {
+        Button("Zoom out", systemImage: "minus.magnifyingglass") { zoom = max(0.3, zoom - 0.2) }
+        Button("\(Int(scale*100))%") { zoom = 1 }.monospacedDigit()
+        Button("Zoom in", systemImage: "plus.magnifyingglass") { zoom = min(2, zoom + 0.2) }
+      }.labelStyle(.iconOnly).padding(8)
+    }
+
+  }
+}
