@@ -13,6 +13,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   a table of contents when available, and sharing an annotated copy.
   **Import PDF highlights** also turns existing highlights, underlines and
   strikeouts into cards using the text inside each annotation rectangle.
+- For scanned pages and diagrams, use **More → Capture image excerpt**.
+  Drag a rectangle or choose the whole page, then save. The card stores a
+  PNG of the rendered region and links back to the page. Open it from the
+  outline to rename it, add notes or assign it to a deck.
 - Add timestamp cards during playback. Open a card to return to its source.
 - Use **More → Documents** to switch books or add another source. On wide
   screens the map or outline appears beside the source. Narrow screens
@@ -25,6 +29,47 @@ device builds. The Mac app still builds through Swift Package Manager.
   for the current session's Org exports.
 
 ## Transfer an existing library
+
+### Include books and card images
+
+Use only trusted libraries. Transfers are independent copies and can contain
+private notes, original file paths and retained import archives. Check free
+space before copying a large collection. Keep the original until you have
+verified the copy. These transfers do not merge changes.
+
+**Mac to mobile** — From the repository, run the following with your working
+MarginGraph database and a new destination folder.
+
+```sh
+python3 scripts/mobile-library.py pack "/path/to/MarginGraph.sqlite" "/path/to/Study copy"
+```
+
+The helper reads a consistent SQLite backup and copies available PDFs,
+audio, video and referenced image files. It searches the adjacent Media
+directory and the Mac app's media store. Add `--media "/path/to/MarginNotes.sqlite.files"`
+for an external backup. Check the missing-file count. Images available only
+inside a legacy database or archive are not extracted.
+
+Make the complete folder available in Files. Download cloud files first.
+On the mobile shelf, open **Libraries → Import library folder** and select
+the folder containing MarginGraph.sqlite, Sources and Media. Missing books
+can still be attached individually with **Locate source**.
+
+**Mobile to mobile** — Choose **Libraries → Export library with files**,
+select a destination in Files, and import the resulting MarginGraph folder
+on the other device. The app reports any unavailable sources or images.
+
+**Mobile to Mac** — Copy the exported folder to the Mac and restore it to a
+new permanent location. The helper updates paths in the new database for
+the included books. Keep the restored directory in place and open its
+MarginGraph.sqlite through Manage Libraries. Missing sources retain their
+previous paths and may need relinking.
+
+```sh
+python3 scripts/mobile-library.py restore "/path/to/MarginGraph-export" "/path/to/Restored study"
+```
+
+### Transfer only the database
 
 Use a **trusted standalone snapshot**. On the Mac, SQLite's backup command
 includes committed changes in the write-ahead log. Pick a fresh output path.
@@ -48,7 +93,7 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for native MarginNote archives and
-legacy metadata recovery, ebook conversion, image excerpts, rich comment
+legacy metadata recovery, ebook conversion, rich comment
 editing, freeform map positioning, advanced PDF replacement, Anki export,
 and bibliography or Org-roam file updates. Mobile renders an automatic
 tree with reference lines. External media assets embedded in desktop
@@ -56,11 +101,13 @@ cards are not transferred by copying the database alone.
 
 ## Tests
 
+Run `python3 scripts/test_mobile_library.py` for the Mac transfer helper.
 Run the scheme's tests on an iPhone and an iPad simulator before a device.
 The debug UI fixture uses an in-memory database and a generated two-page
 PDF. Animations are disabled only for that fixture. Hosted tests cover PDF
-annotation export, reconnecting sources, review scheduling, text exports
-and audio timestamps. Normal launches open the persistent local library.
+annotation export, reconnecting sources, review scheduling, text exports,
+audio timestamps, image crops and portable folder transfers. Normal launches open the
+ persistent local library.
 
 ```sh
 xcodebuild -project iOS/MarginGraph.xcodeproj -scheme MarginGraph \

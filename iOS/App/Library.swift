@@ -80,6 +80,40 @@ struct MobileApp: App {
     decks = d
     counts = c
   }
+  func transfer(_ folder: URL, exporting: Bool) {
+    guard let db, !busy else { return }
+    let current = library
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        let missing: Int
+        let message: String
+        if exporting {
+          let result = try await Task.detached {
+            try withFile(folder) { try current.exportFolder(db: db, into: folder) }
+          }.value
+          missing = result.1
+          message = "Saved " + result.0.lastPathComponent + "."
+        } else {
+          let next = Library(id: UUID())
+          let result = try await Task.detached {
+            try withFile(folder) { try next.importFolder(folder) }
+          }.value
+          defaults.set(
+            folder.lastPathComponent + " · " + next.id.uuidString.prefix(4),
+            forKey: next.id.uuidString)
+          try activate(next, result.0)
+          missing = result.1
+          message = "Opened a separate local copy."
+        }
+        self.error =
+          message
+          + (missing == 0 ? "" : " Unavailable source files or images: " + String(missing) + ".")
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+
   func load(
     _ url: URL, snapshot: Bool = false, book: Document? = nil, topic: UUID? = nil,
     done: @escaping (Document) throws -> Void = { _ in }
@@ -122,7 +156,17 @@ struct Shelf: View {
   @EnvironmentObject var store: Store
   @State private var query = ""
   @State private var picking = false
-  @State private var snapshot = false
+  private enum Selection {
+    case source, snapshot, importFolder, exportFolder
+    var types: [UTType] {
+      switch self {
+      case .source: return [.pdf, .movie, .audio]
+      case .snapshot: return [.data]
+      default: return [.folder]
+      }
+    }
+  }
+  @State private var selection = Selection.source
   @State private var creating: String?
   @State private var name = ""
   @State private var share: SharedFile?
@@ -137,7 +181,7 @@ struct Shelf: View {
               "Start a notebook", systemImage: "books.vertical",
               description: Text("Bring in a PDF, audio or video, or start with your own cards."))
             Button("Import PDF or media", systemImage: "doc.badge.plus") {
-              snapshot = false
+              selection = .source
               picking = true
             }
             Button("Try a sample PDF") { store.run { store.load(try samplePDF()) } }
@@ -191,7 +235,7 @@ struct Shelf: View {
         }
       }
       .navigationTitle("MarginGraph")
-      .searchable(text: $query, prompt: "Notebooks, books and decks")
+      .searchable(text: $query, prompt: "Search library")
       .navigationDestination(for: UUID.self) { id in
         if let topic = store.topics.first(where: { $0.id == id }), let db = store.db {
           Reader(topic: topic, db: db)
@@ -211,15 +255,22 @@ struct Shelf: View {
                 }
               }
               Button("New library") { creating = "library" }
+              Button("Import library folder") {
+                selection = .importFolder
+                picking = true
+              }
+              Button("Export library with files") {
+                selection = .exportFolder
+                picking = true
+              }
               Button("Import SQLite snapshot") {
-                snapshot = true
+                selection = .snapshot
                 picking = true
               }
               Button("Share database snapshot") {
                 store.run {
                   let file = try SharedFile("MarginGraph.sqlite")
-                  try store.db?.execute(
-                    "VACUUM INTO '\(file.url.path.replacingOccurrences(of:"'",with:"''"))'")
+                  try store.db?.writeSnapshot(to: file.url)
                   share = file
                 }
               }
@@ -231,7 +282,7 @@ struct Shelf: View {
         ToolbarItem(placement: .primaryAction) {
           Menu {
             Button("Import PDF or media") {
-              snapshot = false
+              selection = .source
               picking = true
             }
             Button("New notebook") { creating = "notebook" }
@@ -243,15 +294,23 @@ struct Shelf: View {
       }
       .disabled(store.busy).overlay {
         if store.busy {
-          ProgressView("Importing…").padding().background(
+          ProgressView("Copying…").padding().background(
             .regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         }
       }
       .sheet(item: $share) { ShareSheet(file: $0) }
       .fileImporter(
-        isPresented: $picking, allowedContentTypes: snapshot ? [.data] : [.pdf, .movie, .audio]
+        isPresented: $picking, allowedContentTypes: selection.types
       ) {
-        result in store.run { store.load(try result.get(), snapshot: snapshot) }
+        result in
+        store.run {
+          let url = try result.get()
+          switch selection {
+          case .source, .snapshot: store.load(url, snapshot: selection == .snapshot)
+          case .importFolder, .exportFolder:
+            store.transfer(url, exporting: selection == .exportFolder)
+          }
+        }
       }
       .alert(
         "New " + (creating ?? ""),

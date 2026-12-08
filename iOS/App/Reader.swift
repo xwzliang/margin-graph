@@ -132,6 +132,7 @@ struct Reader: View {
   @State private var review = false
   @State private var share: SharedFile?
   @State private var search = false
+  @State private var crop = false
   @State private var pending: [NoteCard]?
   @State private var contents = false
   @State private var bibliography = false
@@ -239,6 +240,7 @@ struct Reader: View {
               pages.view.displayMode == .singlePage ? .singlePageContinuous : .singlePage
             pages.view.autoScales = true
           }
+          Button("Capture image excerpt") { crop = true }
           Button("Import PDF highlights") {
             pending = pages.existingHighlights(topic: topic.id, cards: cards)
           }
@@ -308,6 +310,20 @@ struct Reader: View {
         }, read: { mode = "Read" })
     }
     .onDisappear { pages.player?.pause() }
+    .sheet(isPresented: $crop) {
+      if let page = pages.view.document?.page(at: pages.page), let book = pages.book {
+        ImageExcerpt(page: page, index: pages.page) { data, index in
+          let key = try store.library.saveImage(data)
+          let card = NoteCard(
+            topicId: topic.id, bookMD5: book.md5, title: "Image · Page " + String(index + 1),
+            startPage: index, endPage: index, highlightPicHash: key)
+          try db.insertCard(card)
+          try refresh()
+          selected = card.id
+          mode = "Outline"
+        }
+      }
+    }
     .sheet(isPresented: $bibliography) { CitationPicker(reference: $reference) }
     .sheet(isPresented: $contents) {
       NavigationStack {
@@ -500,6 +516,79 @@ private struct CitationPicker: View {
           failure = entries.isEmpty ? "No entries found." : ""
         } catch { failure = error.localizedDescription }
       }
+    }
+  }
+}
+
+// Select in the rendered page's coordinate system so rotated PDFs crop the visible pixels.
+struct ImageExcerpt: View {
+  let page: PDFPage
+  let index: Int
+  let save: (Data, Int) throws -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var preview: UIImage?
+  @State private var selection = CGRect.zero
+  @State private var error: String?
+
+  static func cropped(_ image: CGImage, unitRect: CGRect) throws -> Data {
+    let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+    let pixels = unitRect.applying(CGAffineTransform(scaleX: bounds.width, y: bounds.height))
+      .integral.intersection(bounds)
+    guard pixels.width >= 4, pixels.height >= 4, let crop = image.cropping(to: pixels),
+      let data = UIImage(cgImage: crop).pngData()
+    else {
+      throw DatabaseError.open("Draw a larger rectangle on the page.")
+    }
+    return data
+  }
+
+  var body: some View {
+    NavigationStack {
+      VStack {
+        Text("Drag over the part of the page to save as a card.").font(.subheadline)
+        if let preview {
+          Image(uiImage: preview).resizable().scaledToFit().overlay {
+            GeometryReader { geo in
+              let w = max(1, geo.size.width)
+              let h = max(1, geo.size.height)
+              ZStack(alignment: .topLeading) {
+                Color.clear
+                Rectangle().fill(.teal.opacity(0.17)).overlay(
+                  Rectangle().strokeBorder(.teal, lineWidth: 2)
+                )
+                .frame(width: selection.width * w, height: selection.height * h)
+                .offset(x: selection.minX * w, y: selection.minY * h)
+              }.contentShape(Rectangle()).accessibilityElement().accessibilityLabel("Page crop")
+                .gesture(
+                  DragGesture(minimumDistance: 1).onChanged { event in
+                    let x = min(1, max(0, event.location.x / w))
+                    let y = min(1, max(0, event.location.y / h))
+                    let a = min(1, max(0, event.startLocation.x / w))
+                    let b = min(1, max(0, event.startLocation.y / h))
+                    selection = CGRect(
+                      x: min(x, a), y: min(y, b), width: abs(x - a), height: abs(y - b))
+                  })
+            }
+          }
+        } else {
+          ProgressView()
+        }
+        Button("Select whole page") { selection = CGRect(x: 0, y: 0, width: 1, height: 1) }
+        if let error { Text(error).foregroundStyle(.red) }
+      }.padding().navigationTitle("Image excerpt").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+          ToolbarItem(placement: .confirmationAction) {
+            Button("Save") {
+              guard let image = preview?.cgImage else { return }
+              do {
+                try save(Self.cropped(image, unitRect: selection), index)
+                dismiss()
+              } catch { self.error = error.localizedDescription }
+            }.disabled(selection.isEmpty || preview?.cgImage == nil)
+          }
+        }
+        .task { preview = page.thumbnail(of: CGSize(width: 1800, height: 1800), for: .cropBox) }
     }
   }
 }

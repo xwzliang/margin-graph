@@ -19,7 +19,7 @@ struct Library: Identifiable {
   func open(copy: URL? = nil) throws -> Database {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     if let copy {
-      try FileManager.default.copyItem(at: copy, to: database)
+      try Self.copyFile(copy, to: database)
       var handle: OpaquePointer?
       guard sqlite3_open_v2(database.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
         sqlite3_close(handle)
@@ -150,4 +150,131 @@ func samplePDF() throws -> URL {
     }
   }
   return url
+}
+
+extension Library {
+  var media: URL { root.appending(path: "Media", directoryHint: .isDirectory) }
+
+  static func imageNames(_ key: String) -> [String] {
+    guard !key.isEmpty, key != ".", key != "..", !key.contains("/"), !key.contains("\0") else {
+      return []
+    }
+    return [key] + ["png", "heic", "jpg", "jpeg", "gif", "webp"].map { key + "." + $0 }
+  }
+
+  func imageURL(_ key: String) -> URL? {
+    Self.imageNames(key).map { media.appendingPathComponent($0) }.first {
+      FileManager.default.fileExists(atPath: $0.path)
+    }
+  }
+
+  func saveImage(_ data: Data) throws -> String {
+    let name = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() + ".png"
+    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+    try data.write(to: media.appendingPathComponent(name), options: .atomic)
+    return name
+  }
+
+  // Only copy referenced, regular files. Never follow a link supplied by a transfer folder.
+  private static func copyFile(_ input: URL, to output: URL) throws {
+    let values = try input.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+    guard values.isRegularFile == true, values.isSymbolicLink != true else {
+      throw DatabaseError.open("Expected a regular file named " + input.lastPathComponent)
+    }
+    try FileManager.default.copyItem(at: input, to: output)
+  }
+
+  private func transferAssets(db: Database, folder: URL, exporting: Bool) throws -> Int {
+    let fm = FileManager.default
+    let sources = folder.appending(path: "Sources", directoryHint: .isDirectory)
+    let images = folder.appending(path: "Media", directoryHint: .isDirectory)
+    for dir in [sources, images] {
+      if exporting {
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+      } else if fm.fileExists(atPath: dir.path) {
+        let values = try dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else {
+          throw DatabaseError.open("Invalid transfer directory.")
+        }
+      }
+    }
+    if !exporting { try fm.createDirectory(at: media, withIntermediateDirectories: true) }
+    var missing = 0
+    for book in try db.allDocuments() {
+      let local = source(book)
+      let portable = sources.appendingPathComponent(local.lastPathComponent)
+      let input = exporting ? local : portable
+      guard fm.fileExists(atPath: input.path) else {
+        missing += 1
+        continue
+      }
+      try Self.copyFile(input, to: exporting ? portable : local)
+    }
+    let keys = try db.withStatement(
+      "SELECT DISTINCT highlight_pic_hash FROM cards WHERE highlight_pic_hash IS NOT NULL AND highlight_pic_hash != ''"
+    ) { statement in
+      var result: [String] = []
+      var status = sqlite3_step(statement)
+      while status == SQLITE_ROW {
+        if let key = db.text(statement, 0) { result.append(key) }
+        status = sqlite3_step(statement)
+      }
+      guard status == SQLITE_DONE else { throw DatabaseError.sqlite("Could not list card images.") }
+      return result
+    }
+    for key in keys {
+      let from = exporting ? media : images
+      guard
+        let input = Self.imageNames(key).map({ from.appendingPathComponent($0) }).first(where: {
+          fm.fileExists(atPath: $0.path)
+        })
+      else {
+        missing += 1
+        continue
+      }
+      let output = (exporting ? images : media).appendingPathComponent(input.lastPathComponent)
+      if !fm.fileExists(atPath: output.path) { try Self.copyFile(input, to: output) }
+    }
+    return missing
+  }
+
+  func exportFolder(db: Database, into parent: URL) throws -> (URL, Int) {
+    let fm = FileManager.default
+    let name = "MarginGraph-" + UUID().uuidString.prefix(8)
+    let staging = parent.appending(path: name + ".partial", directoryHint: .isDirectory)
+    let output = parent.appending(path: name, directoryHint: .isDirectory)
+    try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+    do {
+      // File providers need not support SQLite locks or random writes.
+      let snapshot = try SharedFile("MarginGraph.sqlite")
+      defer { try? fm.removeItem(at: snapshot.url.deletingLastPathComponent()) }
+      try db.writeSnapshot(to: snapshot.url)
+      let missing = try transferAssets(db: db, folder: staging, exporting: true)
+      try Self.copyFile(snapshot.url, to: staging.appending(path: "MarginGraph.sqlite"))
+      try fm.moveItem(at: staging, to: output)
+      return (output, missing)
+    } catch {
+      try? fm.removeItem(at: staging)
+      throw error
+    }
+  }
+
+  func importFolder(_ folder: URL) throws -> (Database, Int) {
+    let fm = FileManager.default
+    try fm.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try fm.createDirectory(at: root, withIntermediateDirectories: false)
+    do {
+      let db = try open(copy: folder.appending(path: "MarginGraph.sqlite"))
+      return (db, try transferAssets(db: db, folder: folder, exporting: false))
+    } catch {
+      try? fm.removeItem(at: root)
+      throw error
+    }
+  }
+}
+
+extension Database {
+  func writeSnapshot(to url: URL) throws {
+    try execute("VACUUM INTO '\(url.path.replacingOccurrences(of:"'",with:"''"))'")
+  }
 }

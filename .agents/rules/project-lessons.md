@@ -1403,3 +1403,15 @@ The study menu imports the file or directory selected in its open panel. Return 
   button in an ordinary HStack on iPhone. Use icon-only labels with accessible
   titles for compact navigation and check the rendered row. A passing tap
   test alone will not reveal wrapped neighboring controls.
+
+## Portable libraries and image excerpts
+
+- **Trap** — SQLite paths are meaningful only on their original machine.
+  Transfer a consistent snapshot plus Sources keyed by uppercase document
+  UUID and referenced Media files. Keep book hashes intact, rewrite paths
+  only in a restored Mac copy, and reject linked inputs. SQLite needs local
+  locking, so finish the snapshot locally before copying it to Files.
+- **Trap** — Display coordinates and PDF page coordinates differ for
+  rotated pages. For raster excerpts, normalize the selection against the
+  actual fitted preview and crop that same image in pixel coordinates.
+  Store the PNG using the desktop SHA-256 filename convention.

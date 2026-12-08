@@ -113,6 +113,7 @@ struct Study: View {
         select(card)
       } label: {
         VStack(alignment: .leading, spacing: 3) {
+          CardImage(key: card.highlightPicHash, limit: 100)
           Text(card.heading).font(map ? .caption.bold() : .headline).lineLimit(2)
           if !card.notesText.isEmpty && card.notesText != card.heading {
             Text(card.notesText).font(.caption).lineLimit(3)
@@ -188,6 +189,7 @@ struct Editor: View {
     NavigationStack {
       Form {
         Section("Card") {
+          CardImage(key: card.highlightPicHash, limit: 520)
           TextField("Title", text: $card.title, axis: .vertical)
           TextField("Excerpt", text: $card.highlightText, axis: .vertical)
           TextField("Notes or answer", text: $card.notesText, axis: .vertical).lineLimit(3...12)
@@ -281,6 +283,7 @@ struct Review: View {
                 ? ClozeParser.masked(card.notesText)
                 : ClozeParser.masked(card.title + "\n" + card.highlightText)
             ).font(.title2)
+            CardImage(key: card.highlightPicHash, limit: 440)
             if revealed {
               Divider()
               Text(
@@ -348,5 +351,42 @@ private struct ZoomCanvas<Content: View>: View {
       }.labelStyle(.iconOnly).padding(8)
     }
 
+  }
+}
+
+private struct CardImage: View {
+  @EnvironmentObject var store: Store
+  let key: String?
+  let limit: CGFloat
+  @State private var image: UIImage?
+  var body: some View {
+    if let key {
+      Group {
+        if let image {
+          Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: limit)
+            .accessibilityLabel("Image excerpt")
+        } else {
+          Text("Image unavailable").font(.caption).foregroundStyle(.secondary)
+        }
+      }.task(id: key) {
+        image = nil
+        let library = store.library
+        let pixels = Int(limit * 3)
+        let preview = await Task.detached(priority: .utility) { () -> UIImage? in
+          guard let url = library.imageURL(key),
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let cg = CGImageSourceCreateThumbnailAtIndex(
+              source, 0,
+              [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: pixels,
+              ] as CFDictionary)
+          else { return nil }
+          return UIImage(cgImage: cg)
+        }.value
+        if !Task.isCancelled { image = preview }
+      }
+    }
   }
 }

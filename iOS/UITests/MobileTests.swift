@@ -74,3 +74,36 @@ extension MobileTests {
     }
   }
 }
+
+extension MobileTests {
+  func testImageExcerptAndTransferMenu() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'"))
+      .firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 12))
+    app.buttons["Libraries"].tap()
+    for label in ["Import library folder", "Export library with files"] {
+      let item = app.buttons[label]
+      XCTAssertTrue(item.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.frame.contains(item.frame))
+    }
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.85)).tap()
+    notebook.tap()
+    XCTAssertTrue(app.buttons["Excerpt"].waitForExistence(timeout: 5))
+    app.buttons["More"].tap()
+    app.buttons["Capture image excerpt"].tap()
+    let crop = app.otherElements["Page crop"].firstMatch
+    XCTAssertTrue(crop.waitForExistence(timeout: 5), app.debugDescription)
+    crop.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).press(
+      forDuration: 0.15,
+      thenDragTo: crop.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.45)))
+    app.buttons["Save"].tap()
+    let card = app.buttons["Image · Page 1"]
+    XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+    card.tap()
+    XCTAssertTrue(app.images["Image excerpt"].waitForExistence(timeout: 5), app.debugDescription)
+  }
+}

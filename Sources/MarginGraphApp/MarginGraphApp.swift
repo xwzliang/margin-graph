@@ -1059,6 +1059,11 @@ final class AppModel: ObservableObject {
                         self.mediaStorage.fallbackDirectories = roots.sorted { $0.path < $1.path }.map {
                             $0.appendingPathComponent("MarginNotes.sqlite.files")
                         }
+                        // A restored mobile library keeps its card images beside the database.
+                        let portableMedia = url.deletingLastPathComponent().appendingPathComponent("Media")
+                        if fileManager.fileExists(atPath: portableMedia.path) {
+                            self.mediaStorage.fallbackDirectories.insert(portableMedia, at: 0)
+                        }
                         self.mediaStorage.fallbackDatabaseURL = roots.sorted { $0.path < $1.path }.first?
                             .appendingPathComponent("MarginNotes.sqlite")
                         self.activeDatabaseName = url.lastPathComponent

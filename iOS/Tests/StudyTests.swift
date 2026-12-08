@@ -99,3 +99,52 @@ final class StudyTests: XCTestCase {
     XCTAssertEqual(try db.getCard(id: card.id)?.videoStartTime, 0.5)
   }
 }
+
+extension StudyTests {
+  @MainActor func testPortableLibraryAndImageCrop() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 80)).image { context in
+      UIColor.red.setFill()
+      context.fill(CGRect(x: 0, y: 0, width: 100, height: 80))
+    }
+    let cg = try XCTUnwrap(image.cgImage)
+    let data = try ImageExcerpt.cropped(
+      cg, unitRect: CGRect(x: 0.25, y: 0, width: 0.5, height: 0.5))
+    XCTAssertEqual(UIImage(data: data)?.cgImage?.width, cg.width / 2)
+    XCTAssertThrowsError(try ImageExcerpt.cropped(cg, unitRect: .zero))
+    let key = try library.saveImage(data)
+    let card = NoteCard(
+      topicId: topic.id, bookMD5: book.md5, title: "Diagram", highlightPicHash: key)
+    try db.insertCard(card)
+    try db.recordCardReview(id: card.id, quality: 4)
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 0)
+    let destination = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: destination.root) }
+    let (copy, unavailable) = try destination.importFolder(folder)
+    XCTAssertEqual(unavailable, 0)
+    XCTAssertEqual(PDFDocument(url: destination.source(book))?.pageCount, 2)
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(destination.imageURL(key))), data)
+    XCTAssertEqual(try copy.getCard(id: card.id)?.highlightPicHash, key)
+    XCTAssertTrue(try copy.dueCardsForTopic(id: topic.id).isEmpty)
+    try copy.renameTopic(id: topic.id, newTitle: "Local only")
+    XCTAssertEqual(try db.getTopic(id: topic.id)?.title, topic.title)
+    XCTAssertThrowsError(try destination.importFolder(folder))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: destination.database.path))
+  }
+
+  func testTransferRejectsLinkedDatabase() throws {
+    let folder = library.root.appending(path: "incoming")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    let db = try Database(inMemory: true)
+    try db.writeSnapshot(to: library.database)
+    try FileManager.default.createSymbolicLink(
+      at: folder.appending(path: "MarginGraph.sqlite"), withDestinationURL: library.database)
+    let destination = Library(id: UUID())
+    XCTAssertThrowsError(try destination.importFolder(folder))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: destination.root.path))
+    XCTAssertNil(library.imageURL("../MarginGraph.sqlite"))
+  }
+}
