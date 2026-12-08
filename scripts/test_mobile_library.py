@@ -19,11 +19,11 @@ class TransferTests(unittest.TestCase):
             self.addCleanup(db.close)
             db.executescript("""
                 PRAGMA journal_mode=WAL;
-                CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT);
+                CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT, md5 TEXT);
                 CREATE TABLE cards(highlight_pic_hash TEXT);
                 INSERT INTO cards VALUES ('diagram');
-                INSERT INTO documents VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','book.pdf','pdf');
-                INSERT INTO documents VALUES ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','missing.mov','video');
+                INSERT INTO documents VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','book.pdf','pdf','book');
+                INSERT INTO documents VALUES ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','missing.mov','video','movie');
             """)
             folder = root / "transfer"
             self.assertEqual(transfer(root / "library.sqlite", folder), 1)
@@ -38,12 +38,52 @@ class TransferTests(unittest.TestCase):
                 transfer(folder, root / "restored", restore=True)
             self.assertTrue(path.exists())
 
+    def test_pack_converted_books_without_substituting_raw_or_variant_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            converted = root / "custom"
+            converted.mkdir()
+            digest = "ab" * 16
+            data = b"%PDF-1.7\nactive rendering"
+            (converted / (digest + ".pdf")).write_bytes(data)
+            (root / "fixed.PDF").write_bytes(data)
+            (root / "original.epub").write_bytes(b"raw ebook")
+            (converted / ("c" * 32 + "_old.pdf")).write_bytes(data)
+            (converted / ("d" * 32 + ".pdf")).write_bytes(b"not a PDF")
+            db = sqlite3.connect(root / "library.sqlite")
+            db.executescript("""
+                CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT, md5 TEXT);
+                CREATE TABLE cards(highlight_pic_hash TEXT);
+            """)
+            rows = [
+                ("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "original.epub", "epub", digest.upper()),
+                ("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "fixed.PDF", "docx", "legacy"),
+                ("cccccccc-cccc-cccc-cccc-cccccccccccc", "original.epub", "epub", "c" * 32),
+                ("dddddddd-dddd-dddd-dddd-dddddddddddd", "original.epub", "epub", "d" * 32),
+                ("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", "original.epub", "epub", "../fixed"),
+            ]
+            db.executemany("INSERT INTO documents VALUES (?,?,?,?)", rows)
+            db.commit()
+            db.close()
+            folder = root / "portable"
+            self.assertEqual(transfer(root / "library.sqlite", folder, documents=[converted]), 3)
+            self.assertEqual(len(list((folder / "Sources").iterdir())), 2)
+            for identifier, *_ in rows[:2]:
+                self.assertEqual((folder / "Sources" / (identifier.upper() + ".pdf")).read_bytes(), data)
+            self.assertEqual(transfer(folder, root / "restored", restore=True), 3)
+            restored = sqlite3.connect(root / "restored/MarginGraph.sqlite")
+            path, kind, key = restored.execute(
+                "SELECT file_path, document_type, md5 FROM documents WHERE id=?", (rows[0][0],)
+            ).fetchone()
+            restored.close()
+            self.assertEqual((Path(path).read_bytes(), kind, key), (data, "epub", digest.upper()))
+
     def test_rejects_escaping_image_and_discards_partial_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             db = sqlite3.connect(root / "library.sqlite")
             db.executescript("""
-                CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT);
+                CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT, md5 TEXT);
                 CREATE TABLE cards(highlight_pic_hash TEXT);
                 INSERT INTO cards VALUES ('../outside');
             """)

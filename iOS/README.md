@@ -79,7 +79,16 @@ python3 scripts/mobile-library.py pack "/path/to/MarginGraph.sqlite" "/path/to/S
 The helper reads a consistent SQLite backup and copies available PDFs,
 audio, video and referenced image files. It searches the adjacent Media
 directory and the Mac app's media store. Add `--media "/path/to/MarginNotes.sqlite.files"`
-for an external backup. Check the missing-file count. Images available only
+for an external backup.
+
+Books already converted on Mac travel as fixed PDFs. The helper checks the
+catalog PDF path and the active document-hash PDF in the adjacent Documents
+folder or the Mac app's Documents store. For a custom conversion directory,
+add `--documents "/path/to/Documents"`. Open an unconverted ebook on Mac
+first. Mobile keeps the rendered pagination. Keep the original ebook on Mac
+for future typography changes.
+
+Check the missing-file count. Images available only
 inside a legacy database or archive are not extracted.
 
 Make the complete folder available in Files. Download cloud files first.

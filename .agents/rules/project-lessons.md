@@ -1470,3 +1470,11 @@ The study menu imports the file or directory selected in its open panel. Return 
 Give the editor formatting buttons stable accessibility identifiers.
 On iPad a label-only Bold query can return a button with an empty value.
 Target the editor identifiers when checking the saved formatting state.
+
+### Transferring converted books to iOS
+
+The desktop catalog can retain the original ebook format after conversion.
+When packing a mobile library, look for the catalog PDF or the active
+Documents/<md5>.pdf rendering. Preserve the catalog format and digest.
+A different layout variant can shift page anchors, and raw ebook bytes
+cannot be opened by PDFKit. Check the PDF header before copying a conversion.

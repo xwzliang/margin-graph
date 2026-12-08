@@ -4,6 +4,7 @@
 import argparse
 from contextlib import closing
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import uuid
@@ -21,7 +22,25 @@ def image_names(key):
     return [key] + [f"{key}.{ext}" for ext in ("png", "heic", "jpg", "jpeg", "gif", "webp")]
 
 
-def transfer(source, output, *, restore=False, media=()):
+def rendered_book(path, digest, directories):
+    # Desktop catalogs can retain the original format even when file_path
+    # already names a PDF. Use only the active rendering, never a layout variant.
+    candidates = [path] if path.suffix.lower() == ".pdf" else []
+    if re.fullmatch(r"[a-fA-F0-9]{32}", digest or ""):
+        names = dict.fromkeys([digest, digest.lower(), digest.upper()])
+        for directory in directories:
+            if directory.is_symlink():
+                continue
+            candidates.extend(directory / (name + ".pdf") for name in names)
+    for candidate in candidates:
+        if regular(candidate):
+            with candidate.open("rb") as stream:
+                if b"%PDF-" in stream.read(1024):
+                    return candidate
+    return None
+
+
+def transfer(source, output, *, restore=False, media=(), documents=()):
     source = source.resolve(strict=True)
     output = output.absolute()
     database = source / "MarginGraph.sqlite" if restore else source
@@ -33,6 +52,8 @@ def transfer(source, output, *, restore=False, media=()):
                 raise ValueError("Transfer directories cannot be symbolic links")
         media = [source / "Media"]
     else:
+        documents = [*documents, database.parent / "Documents",
+                     Path.home() / "Library/Application Support/MarginGraph/Documents"]
         media = [*media, database.parent / "Media",
                  Path.home() / "Library/Application Support/MarginGraph/media"]
 
@@ -47,8 +68,8 @@ def transfer(source, output, *, restore=False, media=()):
             original.backup(copy)
             copy.execute("PRAGMA journal_mode=DELETE")
             copy.execute("PRAGMA trusted_schema=OFF")
-            books = copy.execute("SELECT id, file_path, document_type FROM documents").fetchall()
-            for identifier, raw, kind in books:
+            books = copy.execute("SELECT id, file_path, document_type, md5 FROM documents").fetchall()
+            for identifier, raw, kind, digest in books:
                 path = Path(raw or "")
                 ext = path.suffix if kind in ("audio", "video") else ".pdf"
                 name = str(uuid.UUID(identifier)).upper() + ext
@@ -56,7 +77,9 @@ def transfer(source, output, *, restore=False, media=()):
                     path = source / "Sources" / name
                 elif not path.is_absolute():
                     path = database.parent / path
-                if not regular(path) or (not restore and kind not in ("pdf", "audio", "video")):
+                if not restore and kind not in ("pdf", "audio", "video"):
+                    path = rendered_book(path, digest, documents)
+                if path is None or not regular(path):
                     print(f"Missing or unsupported source: {identifier}")
                     missing += 1
                     continue
@@ -87,9 +110,12 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path, help="New folder, which must not already exist")
     parser.add_argument("--media", action="append", type=Path, default=[],
                         help="Additional card image directory when packing, repeat as needed")
+    parser.add_argument("--documents", action="append", type=Path, default=[],
+                        help="Additional Mac converted PDF directory when packing, repeat as needed")
     args = parser.parse_args()
     try:
-        missing = transfer(args.source, args.output, restore=args.action == "restore", media=args.media)
+        missing = transfer(args.source, args.output, restore=args.action == "restore",
+                           media=args.media, documents=args.documents)
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))
     print(f"Created {args.output}. Unavailable sources or images: {missing}")
