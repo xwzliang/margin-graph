@@ -122,8 +122,16 @@ device builds. The Mac app still builds through Swift Package Manager.
   on Mac. Skip the header on import and map Front, Back, Tags, SourceBook
   and Page. Enable HTML for line breaks. Images and schedules stay in
   MarginGraph.
-- Share Markdown, OPML or Org from More. Optionally choose a BibTeX entry
-  for the current session's Org exports.
+- Share Markdown, OPML or Org from More. Under **Choose BibTeX citation**,
+  create an entry from the active document or open a bibliography in Files.
+  The app reads PDF metadata and checks selected front and end pages locally,
+  including text recognition for scanned pages. Review any suggested match.
+  **Look up ISBN** optionally sends the ISBN to Open Library.
+- Edit the key, type and fields, then save a notebook copy for Org exports.
+  Reopen the citation to edit, clear or share a standalone `.bib` file.
+  The copy expands bibliography macros, omits the original attachment field
+  and travels with library transfers. Changes to the original bibliography
+  and the notebook copy are independent.
 
 ## Transfer an existing library
 

@@ -14,7 +14,7 @@ public struct ReferenceMetadata: Sendable {
     public func entry(avoiding keys: Set<String>) throws -> BibTeXEntry {
         let author = (fields["author"] ?? fields["editor"] ?? "").components(separatedBy: " and ")[0]
         let surname = author.contains(",")
-            ? String(author.split(separator: ",", maxSplits: 1)[0])
+            ? String(author.prefix { $0 != "," })
             : author.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
         let titleWords = (fields["title"] ?? "").components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
@@ -124,8 +124,12 @@ public struct ReferenceMetadata: Sendable {
 
     private static func recognize(_ page: PDFPage) -> String? {
         let image = page.thumbnail(of: CGSize(width: 1250, height: 1600), for: .mediaBox)
+        #if os(iOS)
+        guard let cgImage = image.cgImage else { return nil }
+        #else
         var bounds = CGRect(origin: .zero, size: image.size)
         guard let cgImage = image.cgImage(forProposedRect: &bounds, context: nil, hints: nil) else { return nil }
+        #endif
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         guard (try? VNImageRequestHandler(cgImage: cgImage).perform([request])) != nil else { return nil }

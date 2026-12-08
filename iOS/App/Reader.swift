@@ -423,6 +423,7 @@ struct Reader: View {
       store.run {
         try refresh()
         show(books.first { $0.md5 == topic.lastDocumentMD5 } ?? books.first)
+        reference = try db.citation(topic: topic.id)
         if books.isEmpty { mode = "Outline" }
         if !openedInitialCard, let initialCard,
           let card = cards.first(where: { $0.id == initialCard })
@@ -541,7 +542,13 @@ struct Reader: View {
         }
       }
     }
-    .sheet(isPresented: $bibliography) { CitationPicker(reference: $reference) }
+    .sheet(isPresented: $bibliography) {
+      CitationPicker(reference: reference, url: pages.book.map { store.library.source($0) },
+                     title: pages.book?.title ?? topic.title) { entry in
+        try db.saveCitation(entry, topic: topic.id)
+        reference = entry
+      }
+    }
     .sheet(isPresented: $contents) {
       NavigationStack {
         List(chapters(pages.view.document?.outlineRoot)) { chapter in
@@ -699,58 +706,6 @@ private func chapters(_ root: PDFOutline?, depth: Int = 0) -> [Chapter] {
     rows += chapters(child, depth: depth + 1)
   }
   return rows
-}
-
-private struct CitationPicker: View {
-  @Binding var reference: BibTeXEntry?
-  @Environment(\.dismiss) private var dismiss
-  @State private var picking = false
-  @State private var entries: [BibTeXEntry] = []
-  @State private var query = ""
-  @State private var failure = ""
-  var body: some View {
-    NavigationStack {
-      List {
-        Section {
-          Button("Open bibliography") { picking = true }
-          if reference != nil {
-            Button("Clear citation") {
-              reference = nil
-              dismiss()
-            }
-          }
-          if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
-        } footer: {
-          Text(
-            "Choose an entry for Org exports while this notebook is open. Your bibliography stays unchanged."
-          )
-        }
-        ForEach(
-          entries.filter { query.isEmpty || $0.source.localizedCaseInsensitiveContains(query) },
-          id: \.source
-        ) { entry in
-          Button {
-            reference = entry
-            dismiss()
-          } label: {
-            VStack(alignment: .leading) {
-              Text(entry.title).font(.headline)
-              Text([entry.author, entry.year, entry.key].joined(separator: " · ")).font(.caption)
-            }
-          }
-        }
-      }.searchable(text: $query).navigationTitle("Citation").toolbar {
-        Button("Done") { dismiss() }
-      }
-      .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
-        do {
-          let url = try result.get()
-          entries = try withFile(url) { try BibTeXLibrary.load(url).entries }
-          failure = entries.isEmpty ? "No entries found." : ""
-        } catch { failure = error.localizedDescription }
-      }
-    }
-  }
 }
 
 // Select in the rendered page's coordinate system so rotated PDFs crop the visible pixels.

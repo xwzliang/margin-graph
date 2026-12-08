@@ -4,6 +4,18 @@ import SQLite3
 @testable import MarginGraphCore
 
 final class DatabaseTests: XCTestCase {
+    func testCitationUpgradePreservesExistingNotebook() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Existing")
+        try db.insertTopic(topic)
+        try db.execute("DROP TABLE notebook_citations; PRAGMA user_version = 14;")
+        try db.initializeSchema()
+        try db.execute("INSERT INTO notebook_citations SELECT id, 'citation' FROM topics;")
+        XCTAssertEqual(try db.getTopic(id: topic.id)?.title, topic.title)
+        try db.initializeSchema()
+        try db.execute("UPDATE notebook_citations SET source = 'updated';")
+    }
+
     func testDocumentLookupPreservesPrefixMatchesAcrossTopics() throws {
         let db = try Database(inMemory: true)
         let first = Topic(title: "First")

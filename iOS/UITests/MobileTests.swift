@@ -1,6 +1,48 @@
 import XCTest
 
 final class MobileTests: XCTestCase {
+  func testNotebookCitation() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), name + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), name)
+      button.tap()
+    }
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 12))
+    notebook.tap()
+    tap("More")
+    tap("Choose BibTeX citation")
+    tap("Create citation from document")
+    let author = app.textFields["citation-field-author"]
+    XCTAssertTrue(author.waitForExistence(timeout: 5))
+    author.tap()
+    author.typeText("Study Author")
+    tap("Save")
+    XCTAssertTrue(app.buttons["More"].waitForExistence(timeout: 5))
+    app.navigationBars["Field notes"].buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(notebook.waitForExistence(timeout: 5))
+    notebook.tap()
+    tap("More")
+    tap("Citation · FieldNotes")
+    XCTAssertTrue(app.buttons["Share BibTeX"].waitForExistence(timeout: 5))
+    tap("Edit citation")
+    XCTAssertTrue(author.waitForExistence(timeout: 5))
+    XCTAssertEqual(author.value as? String, "Study Author")
+    tap("Save")
+    tap("More")
+    tap("Citation · FieldNotes")
+    tap("Clear citation")
+    tap("More")
+    tap("Choose BibTeX citation")
+    XCTAssertFalse(app.buttons["Clear citation"].exists)
+    tap("Done")
+  }
+
   func testStudy() {
     continueAfterFailure = false
     let app = XCUIApplication()

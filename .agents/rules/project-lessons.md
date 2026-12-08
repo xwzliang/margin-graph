@@ -1586,3 +1586,10 @@ the same whitespace normalization used on save.
 - Keep the recognition action above the asynchronously loaded image in the card form. A tall image can move controls below the visible sheet after the editor opens.
 - In the Mini’s 640-point form sheet, rows below a tall preview and multiline editor may not enter the accessibility tree until scrolled into view. Put the append/replace choice first so it is visible alongside Apply.
 - The default iPad confirmation dialog can hide its question and cancel action. Use an alert with explicit keep and replace actions when rerunning recognition could discard corrections.
+
+### Portable notebook citations
+
+- The shared database skips schema setup when user_version is current. Add new tables to the upgrade path and advance the version. Test an existing in-memory schema as well as a fresh library.
+- Desktop reference links point to a bibliography path. A mobile Files selection may only grant temporary access. Save a self-contained notebook entry in SQLite, expand parsed macros and omit the old attachment field. Keep desktop reference links intact.
+- Parse catalogs, match identifiers and inspect a separate PDFDocument off the main actor. A local inspection must not trigger network lookup. Offer ISBN lookup separately and let the reader review the draft.
+- Give editable multiline SwiftUI fields a stable accessibility identifier and label. An empty field found by placeholder can stop matching the same XCTest query as soon as it gains focus or receives text.

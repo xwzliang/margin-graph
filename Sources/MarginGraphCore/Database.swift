@@ -163,9 +163,9 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 14
+    private static let currentSchemaVersion: Int32 = 15
 
-    private func initializeSchema() throws {
+    func initializeSchema() throws {
         var version: Int32 = 0
         try withStatement("PRAGMA user_version;") { stmt in
             if sqlite3_step(stmt) == SQLITE_ROW {
@@ -178,6 +178,10 @@ public final class Database: @unchecked Sendable {
 
         if version < 6 { try initializeLegacySchema(from: version) }
         try execute("""
+        CREATE TABLE IF NOT EXISTS notebook_citations(
+            topic_id TEXT PRIMARY KEY REFERENCES topics(id) ON DELETE CASCADE,
+            source TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS reference_study_links(
             bibliography_path TEXT NOT NULL,
             citation_key TEXT NOT NULL,
@@ -209,7 +213,7 @@ public final class Database: @unchecked Sendable {
         }
         try transaction {
             if version < 13 { try createPDFReplacementHistory() }
-            try createPDFReplacementRedoHistory(recoverLegacy: version == 13)
+            if version < 14 { try createPDFReplacementRedoHistory(recoverLegacy: version == 13) }
             try execute("PRAGMA user_version = \(Self.currentSchemaVersion);")
         }
     }

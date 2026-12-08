@@ -14,6 +14,63 @@ final class StudyTests: XCTestCase {
     try FileManager.default.removeItem(at: library.root)
   }
 
+  @MainActor func testScannedCitationISBN() async throws {
+    let bounds = CGRect(x: 0, y: 0, width: 900, height: 1100)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { context in
+      UIColor.white.setFill()
+      context.fill(bounds)
+      "ISBN 9780140328721".draw(
+        at: CGPoint(x: 80, y: 200),
+        withAttributes: [.font: UIFont.systemFont(ofSize: 56), .foregroundColor: UIColor.black])
+    }
+    let url = library.root.appending(path: "scan.pdf")
+    try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: url) { context in
+      context.beginPage()
+      image.draw(in: bounds)
+    }
+    let page = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0))
+    XCTAssertFalse(page.string?.contains("9780140328721") == true)
+    let details = await Task.detached { MobileCitation.inspect(url, title: "Scan") }.value
+    XCTAssertEqual(details.fields["isbn"], "9780140328721")
+    let known = try BibTeXLibrary.entry("@book{known, isbn={0-14-032872-6}}")
+    XCTAssertEqual(ReferenceMetadata.match(details, in: [known]), known)
+  }
+
+  @MainActor func testNotebookCitation() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let details = MobileCitation.inspect(library.source(book), title: book.title)
+    XCTAssertNil(details.fields["file"])
+    let generated = try details.entry(avoiding: [])
+    XCTAssertEqual(try details.entry(avoiding: [generated.key]).key, generated.key + "_2")
+    let catalog = try BibTeXLibrary(source: """
+      @string{press = "Test Press"}
+      @book{reading, title={Field notes}, publisher=press, file={private.pdf}}
+      """)
+    let match = try XCTUnwrap(ReferenceMetadata.match(details, in: catalog.entries))
+    let copy = try MobileCitation.editable(match).entry()
+    XCTAssertEqual(copy.fields["publisher"], "Test Press")
+    XCTAssertNil(copy.fields["file"])
+    XCTAssertNil(try db.citation(topic: topic.id))
+    try db.saveCitation(copy, topic: topic.id)
+    let saved = try db.citation(topic: topic.id)
+    XCTAssertEqual(saved, copy)
+    let (folder, _) = try library.exportFolder(db: db, into: library.root)
+    let other = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: other.root) }
+    let (transferred, _) = try other.importFolder(folder)
+    XCTAssertEqual(try transferred.citation(topic: topic.id), copy)
+    XCTAssertTrue(OrgExporter.export(topic: topic, cards: [], reference: saved).contains("cite:&reading"))
+    try db.saveCitation(nil, topic: topic.id)
+    XCTAssertNil(try db.citation(topic: topic.id))
+    try db.saveCitation(generated, topic: topic.id)
+    try db.deleteTopic(id: topic.id)
+    XCTAssertNil(try db.citation(topic: topic.id))
+  }
+
   @MainActor func testPDFRoundTripAndReview() async throws {
     let db = try Database(inMemory: true)
     let input = try samplePDF()
