@@ -239,6 +239,7 @@ struct Reader: View {
   @State private var search = false
   @FocusState private var findingText: Bool
   @State private var crop = false
+  @State private var ink: Document?
   @State private var versions: Document?
   @State private var importing: Document?
   @State private var contents = false
@@ -369,6 +370,7 @@ struct Reader: View {
           }
           Button("Use selection in card") { store.run { selection = try pages.excerpt(topic: topic.id) } }
           Button("Capture image excerpt") { crop = true }
+          Button("Draw on PDF", systemImage: "pencil.tip") { ink = pages.book }
           Button("Import PDF highlights") {
             importing = pages.book
           }
@@ -563,6 +565,12 @@ struct Reader: View {
       NavigationStack { Review(topic: topic.id).toolbar { Button("Done") { review = false } } }
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
+    .fullScreenCover(item: $ink) { book in
+      InkEditor(book: book, library: store.library, db: db, cards: cards, initialPage: pages.page) { updated, page in
+        store.run { try refresh() }
+        show(updated, page: page)
+      }
+    }
     .sheet(item: $versions) { book in
       PDFVersions(book: book, library: store.library, db: db, initialPage: pages.page) { updated in
         let page = pages.page

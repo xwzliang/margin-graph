@@ -14,6 +14,98 @@ final class StudyTests: XCTestCase {
     try FileManager.default.removeItem(at: library.root)
   }
 
+  @MainActor func testInkVersionsAndTransfer() async throws {
+    let db = try Database(inMemory: true)
+    let input = try annotatedSample(samplePDF(), in: library.root)
+    let source = try XCTUnwrap(PDFDocument(url: input))
+    let rotated = try XCTUnwrap(source.page(at: 1))
+    rotated.rotation = 90
+    rotated.setBounds(CGRect(x: 15, y: 30, width: 370, height: 520), for: .cropBox)
+    let foreign = PDFAnnotation(bounds: CGRect(x: 50,y: 50,width: 100,height: 100), forType: .ink, withProperties: nil)
+    let path = UIBezierPath()
+    path.move(to: .zero)
+    path.addLine(to: CGPoint(x: 80,y: 80))
+    foreign.add(path)
+    rotated.addAnnotation(foreign)
+    let fixture = library.root.appending(path: "Rotated.pdf")
+    XCTAssertTrue(source.write(to: fixture))
+    let book = try await library.importSource(fixture, db: db)
+    let original = try Data(contentsOf: library.source(book))
+    let stroke = InkStroke(points: [CGPoint(x: 80,y: 100),CGPoint(x: 180,y: 200)], width: 3, color: .blue, marker: false)
+    let marker = InkStroke(points: [CGPoint(x: 40,y: 400),CGPoint(x: 210,y: 400)], width: 16, color: .yellow, marker: true)
+    let changed = try InkEdit.save([.add(1,stroke),.add(0,marker)], book: book, library: library, db: db)
+    XCTAssertEqual(try Data(contentsOf: library.source(book)), original)
+    XCTAssertThrowsError(try InkEdit.save([.add(0,marker)], book: book, library: library, db: db))
+    let pdf = try XCTUnwrap(PDFDocument(url: library.source(changed)))
+    let page = try XCTUnwrap(pdf.page(at: 1))
+    XCTAssertEqual(page.rotation, 90)
+    XCTAssertEqual(page.bounds(for: .cropBox), rotated.bounds(for: .cropBox))
+    let pen = try XCTUnwrap(page.annotations.first { InkStroke.identifier($0) == stroke.id })
+    XCTAssertTrue(InkStroke.hit(pen, at: CGPoint(x: 130,y: 150), tolerance: 2))
+    XCTAssertFalse(InkStroke.hit(pen, at: CGPoint(x: 90,y: 190), tolerance: 2))
+    XCTAssertFalse(InkStroke.hit(foreign, at: CGPoint(x: 90,y: 90), tolerance: 2))
+    XCTAssertEqual(pen.border?.lineWidth ?? 0, 3, accuracy: 0.1)
+    let highlight = try XCTUnwrap(pdf.page(at: 0)?.annotations.first { InkStroke.identifier($0) == marker.id })
+    // PDF stores color and opacity separately. Verify the actual page appearance.
+    let sample = try XCTUnwrap(pdf.page(at: 0))
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let pixel = UIGraphicsImageRenderer(size: CGSize(width: 1,height: 1),format: format).image { context in
+      UIColor.white.setFill()
+      context.fill(CGRect(x:0,y:0,width:1,height:1))
+      context.cgContext.translateBy(x:-100,y:401)
+      context.cgContext.scaleBy(x:1,y:-1)
+      sample.draw(with:.mediaBox,to:context.cgContext)
+    }
+    let rgb = try XCTUnwrap(CGContext(data:nil,width:1,height:1,bitsPerComponent:8,bytesPerRow:4,
+      space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+    rgb.draw(try XCTUnwrap(pixel.cgImage),in:CGRect(x:0,y:0,width:1,height:1))
+    let bytes = try XCTUnwrap(rgb.data).assumingMemoryBound(to:UInt8.self)
+    XCTAssertGreaterThan(bytes[0],230)
+    XCTAssertGreaterThan(bytes[1],230)
+    XCTAssertEqual(Double(bytes[2]),166,accuracy:20,"Marker opacity: "+String(describing:highlight.value(forAnnotationKey:PDFAnnotationKey(rawValue:"/CA"))))
+    let erased = try InkEdit.save([.remove(1,stroke.id)], book: changed, library: library, db: db)
+    let cleaned = try XCTUnwrap(PDFDocument(url: library.source(erased))?.page(at: 1))
+    XCTAssertEqual(cleaned.annotations.filter { $0.type == "Ink" }.count, 1)
+    XCTAssertTrue(cleaned.annotations.contains { $0.contents == "Second comment" })
+    let (folder, _) = try library.exportFolder(db: db, into: library.root)
+    let other = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: other.root) }
+    let (copy, _) = try other.importFolder(folder)
+    let imported = try XCTUnwrap(copy.getDocument(id: book.id))
+    let prior = try XCTUnwrap(other.versions(imported, db: copy).previous)
+    let restored = try PendingPDF(book: imported, library: other, action: .restore,
+      url: other.root.appending(path: prior)).apply(db: copy)
+    let restoredPDF = try XCTUnwrap(PDFDocument(url: other.source(restored)))
+    XCTAssertTrue(try XCTUnwrap(restoredPDF.page(at: 1)).annotations.contains { InkStroke.identifier($0) == stroke.id })
+  }
+
+  @MainActor func testInkDraft() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let session = InkSession()
+    session.pages.view.displayMode = .singlePage
+    session.pages.show(book, library: library, cards: [])
+    session.draw([CGPoint(x: 100,y: 100)])
+    session.go(1)
+    session.draw([CGPoint(x: 70,y: 70),CGPoint(x: 180,y: 180)])
+    session.erase(at: CGPoint(x: 100,y: 100))
+    XCTAssertEqual(session.history.count, 3)
+    XCTAssertEqual(session.edits.count, 1)
+    session.undo()
+    session.undo()
+    session.undo()
+    XCTAssertEqual(session.page, 0)
+    XCTAssertTrue(session.history.isEmpty)
+    XCTAssertFalse(session.hasChanges)
+    session.redo()
+    XCTAssertTrue(session.hasChanges)
+    session.draw([CGPoint(x: 50,y: 80),CGPoint(x: 70,y: 120)])
+    XCTAssertTrue(session.future.isEmpty)
+    XCTAssertNil(try library.versions(book, db: db).previous)
+    XCTAssertTrue(try XCTUnwrap(PDFDocument(url: library.source(book))?.page(at: 0)).annotations.isEmpty)
+  }
+
   func testLibraryScheduleAndUndo() throws {
     let db = try Database(inMemory: true)
     let a = Topic(title: "A"), b = Topic(title: "B")

@@ -43,6 +43,66 @@ final class MobileTests: XCTestCase {
     tap("Done")
   }
 
+  func testDrawOnPDF() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes, 1 card'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 12))
+    notebook.tap()
+    tap("More")
+    tap("Draw on PDF")
+    let canvas = app.otherElements["Drawing surface"]
+    XCTAssertTrue(canvas.waitForExistence(timeout: 8), app.debugDescription)
+    func draw() {
+      let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45))
+      let end = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55))
+      start.press(forDuration: 0.1, thenDragTo: end)
+    }
+    tap("Pan")
+    XCTAssertTrue(app.staticTexts["Pinch to zoom and drag to move the page."].waitForExistence(timeout: 5))
+    tap("Pen")
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      let pencil = app.descendants(matching: .any)["Pencil only"].firstMatch
+      XCTAssertTrue(pencil.waitForExistence(timeout: 5), app.debugDescription)
+      pencil.tap()
+      draw()
+      XCTAssertFalse(app.navigationBars["Draw on PDF"].buttons["Save"].isEnabled)
+      pencil.tap()
+    }
+    tap("Red")
+    draw()
+    tap("Undo")
+    XCTAssertFalse(app.navigationBars["Draw on PDF"].buttons["Save"].isEnabled)
+    tap("Redo")
+    tap("Next drawing page")
+    tap("Marker")
+    draw()
+    tap("Cancel")
+    tap("Keep drawing")
+    tap("Save")
+    tap("Save version")
+    XCTAssertTrue(app.buttons["More"].waitForExistence(timeout: 10), app.debugDescription)
+    tap("More")
+    tap("Draw on PDF")
+    XCTAssertTrue(canvas.waitForExistence(timeout: 8))
+    tap("Erase")
+    draw()
+    XCTAssertTrue(app.navigationBars["Draw on PDF"].buttons["Save"].isEnabled)
+    tap("Cancel")
+    tap("Discard changes")
+    tap("More")
+    tap("Replace PDF or restore version")
+    XCTAssertTrue(app.buttons["Restore previous PDF"].waitForExistence(timeout: 8))
+  }
+
   func testReviewSourceAndUndo() {
     continueAfterFailure = false
     let app = XCUIApplication()

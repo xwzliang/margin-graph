@@ -1601,3 +1601,9 @@ the same whitespace normalization used on save.
 - Filter synthetic roots against the complete notebook before selecting due cards or deck members. Count the library by unique card, independently of overlapping deck memberships. Keep large notebook decoding off the main actor and look up individual schedules by indexed card ID.
 - Use a separate PDFView or player for review previews. Returning from a passage should preserve the answer and leave the main reader’s position alone.
 - A continuous PDF preview can expose the requested text while still reporting the preceding page. For review, use single-page mode, lay out the mounted view before navigating and explicitly select the passage page. Test the page number after opening, paging away and returning. Give the sheet’s page buttons distinct identifiers because the notebook controls behind it can remain in the XCTest tree.
+
+### Drawing on mobile PDFs
+
+- Convert touches through PDFView into page space, then translate the path into annotation-local coordinates. Use the inverse translation for eraser hit tests. Test off-origin crop boxes, rotation and a saved/reopened stroke.
+- Preview transient input in a shape layer. Keep temporary notebook highlights out of the saved source by replaying net changes against a separately opened PDF. Use the existing validated revision switch, preserve unrelated annotations and skip a version when all edits cancel out.
+- PDFKit can return an opaque annotation color after reopening a translucent stroke. Verify actual output by rendering a known marker over white and checking the blended pixel. The color component alone does not establish the displayed opacity.

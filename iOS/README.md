@@ -33,6 +33,21 @@ device builds. The Mac app still builds through Swift Package Manager.
   the card discards the changes. Separately edited excerpt wording stays
   independent until you choose **Use passage text instead**. The source PDF
   stays unchanged.
+- Choose **More → Draw on PDF** to write with a finger or Apple Pencil.
+  Choose Pen or a translucent Marker, a color and a width. On iPad,
+  **Pencil only** ignores finger strokes. Switch to **Pan** to pinch and
+  move the page. Use the arrows or tap the page number to change pages.
+- **Erase** removes whole MarginGraph strokes, including ones saved earlier.
+  Other PDF marks and notebook highlights stay separate. Undo and redo work
+  across pages while the editor is open. Cancel discards the draft.
+- **Save version** writes standard PDF ink to a new local version shared
+  by all notebooks using that book. The original stays available through
+  **Replace PDF or restore version**. A new version clears the redo branch
+  and needs space for another PDF. Rewriting a signed PDF can invalidate
+  its signature. Encrypted PDFs and PDFs that prohibit comments are excluded.
+- Ink travels with the PDF in folder transfers and **Share highlighted PDF**.
+  To put handwriting on a study card, save the marks and capture an image
+  excerpt. Pen and marker strokes themselves do not create cards.
 - **More → Import PDF highlights** previews highlights, underlines,
   strikeouts, squiggly marks and text notes. All new items start selected.
   Turn individual items off, or use **Deselect all** and pick just a few.
