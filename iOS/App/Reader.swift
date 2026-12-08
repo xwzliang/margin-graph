@@ -292,6 +292,13 @@ struct Reader: View {
           Divider()
           Study(
             cards: cards, links: links, map: mode == "Map", selected: selected, select: select,
+            move: { card, point in
+              store.run {
+                try db.setMapPosition(point, for: card)
+                cards = NoteCard.filterMarginNoteDocumentRootCard(
+                  from: try db.notebookGraph(id: topic.id).cards)
+              }
+            },
             fold: { card in
               store.run {
                 guard var c = try db.getCard(id: card.id) else { return }

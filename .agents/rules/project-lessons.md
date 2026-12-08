@@ -1534,3 +1534,17 @@ A tap in a trailing-aligned text field can put the insertion point at
 opposite ends on phone and tablet. For persistence tests, verify that the
 edit appeared and compare the reopened value with the edited field after
 the same whitespace normalization used on save.
+
+### Mobile freeform map coordinates
+- The shared tree uses saved positions for ordering and column hints. Keep
+  its frames for automatic mode. In freeform mode use the displayed frames
+  for both connector paths and card hit areas. Resolve overlapping imports
+  for display only. Never bulk-save the resulting offsets.
+- Give small maps a viewport-sized top-leading frame. Otherwise a two-axis
+  scroll view can recenter the canvas as its bounds grow during a move.
+  Convert global drag translation by the current scale and remove the
+  display inset before writing coordinates. Keep drag state local and
+  update only the moved card on release.
+- Launch arguments can override a mutable AppStorage preference on refresh.
+  In UI tests select the desired layout through the visible control and
+  measure the displacement at a non-unit zoom.

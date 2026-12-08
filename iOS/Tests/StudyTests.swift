@@ -501,3 +501,41 @@ extension StudyTests {
     XCTAssertEqual(try db.linksForTopic(id: topic.id), [old])
   }
 }
+
+extension StudyTests {
+  func testFreeformPositionsAndReset() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Map")
+    try db.insertTopic(topic)
+    var parent = NoteCard(topicId: topic.id, title: "Parent")
+    var child = NoteCard(topicId: topic.id, title: "Child", groupNoteId: parent.id)
+    let point = CGPoint(x: -60, y: -100)
+    parent.mindPos = point
+    child.mindPos = point
+    try db.insertCard(parent)
+    try db.insertCard(child)
+    let map = MobileMapLayout([parent, child], freeform: true)
+    let a = try XCTUnwrap(map.tree.frames[parent.id])
+    let b = try XCTUnwrap(map.tree.frames[child.id])
+    XCTAssertEqual(a.origin, CGPoint(x: 20, y: 20))
+    XCTAssertFalse(a.intersects(b))
+    XCTAssertNotNil(map.tree.connectorPath(parentID: parent.id, childID: child.id))
+    XCTAssertEqual(
+      MobileMapLayout([parent, child], freeform: false).tree.frames,
+      TreeLayout.layout(cards: [parent, child]).frames)
+    let moved = map.destination(from: a.origin, drag: CGSize(width: 160, height: 80), scale: 0.5)
+    XCTAssertEqual(moved, CGPoint(x: 260, y: 60))
+    var edited = child
+    edited.title = "New title"
+    try db.updateCard(edited)
+    try db.setMapPosition(moved, for: child)
+    XCTAssertThrowsError(try db.setMapPosition(nil, for: child))
+    let saved = try XCTUnwrap(db.getCard(id: child.id))
+    XCTAssertEqual(saved.mindPos, moved)
+    XCTAssertEqual(saved.title, edited.title)
+    XCTAssertEqual(saved.groupNoteId, parent.id)
+    XCTAssertEqual(try db.getCard(id: parent.id)?.mindPos, point)
+    try db.setMapPosition(nil, for: saved)
+    XCTAssertNil(try db.getCard(id: child.id)?.mindPos)
+  }
+}

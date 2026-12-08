@@ -435,3 +435,52 @@ extension MobileTests {
     XCTAssertTrue(app.staticTexts["No linked cards"].waitForExistence(timeout: 5))
   }
 }
+
+
+extension MobileTests {
+  func testFreeformMap() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label)
+      button.tap()
+    }
+    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'"))
+      .firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    book.tap()
+    tap("New card")
+    app.textFields["Title"].tap()
+    app.textFields["Title"].typeText("Move me")
+    tap("Save")
+    tap("Map")
+    if !app.buttons["Move cards"].waitForExistence(timeout: 1) { tap("Use freeform layout") }
+    tap("Zoom out")
+    let original = app.buttons["Move me"].frame
+    tap("Move cards")
+    let handle = app.descendants(matching: .any)["Move Move me"].firstMatch
+    XCTAssertTrue(handle.waitForExistence(timeout: 5), app.debugDescription)
+    let before = handle.frame.midY
+    let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 24, dy: 90)))
+    XCTAssertTrue(app.buttons["Reset position"].waitForExistence(timeout: 5), app.debugDescription)
+    tap("Done")
+    let moved = app.buttons["Move me"].frame
+    XCTAssertEqual(moved.midY - original.midY, 90, accuracy: 10)
+    XCTAssertEqual(moved.midX - original.midX, 24, accuracy: 10)
+    tap("Outline")
+    tap("Map")
+    tap("Zoom out")
+    tap("Move cards")
+    tap("Reset position")
+    XCTAssertFalse(app.buttons["Reset position"].exists)
+    XCTAssertEqual(handle.frame.midY, before, accuracy: 4)
+    tap("Done")
+    tap("Use tree layout")
+    tap("Move me")
+    tap("Cancel")
+  }
+}

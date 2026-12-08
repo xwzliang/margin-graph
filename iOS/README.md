@@ -47,6 +47,12 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Use **More → Documents** to switch books or add another source. On wide
   screens the map or outline appears beside the source. Narrow screens
   switch between views. Pinch the map or use its zoom controls.
+- In **Map**, tap **Freeform** to see saved card positions. Tap **Move cards**,
+  drag a title, then tap **Done** to pan or open cards again. Each drop saves
+  immediately. **Reset position** clears that card’s saved coordinates.
+  **Tree** returns to automatic layout without clearing positions. The app
+  remembers the view across notebooks. Overlapping cards are spaced apart
+  on screen. The Mac tree uses positions as layout hints, so spacing can differ.
 - In a card, open **Formatted notes** to type or select text and apply bold,
   italic or underline. Tap **Apply** to update the draft and **Save** to
   store the card. Cancel inside the editor to discard that round of edits.
@@ -157,9 +163,9 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for native MarginNote archives and
 legacy metadata recovery, ebook conversion, complex rich text such as
-tables, freeform map positioning, advanced PDF replacement,
-and bibliography or Org-roam file updates. Mobile renders an automatic
-tree with reference lines. External media assets embedded in desktop
+tables, advanced PDF replacement,
+and bibliography or Org-roam file updates. Mobile supports automatic and freeform
+maps with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.
 
 ## Tests

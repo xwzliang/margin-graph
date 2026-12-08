@@ -31,13 +31,100 @@ private struct Branch: Identifiable {
   }
 }
 
+// Keep imported coordinates in database space. Only the displayed frames
+// are translated to make negative coordinates reachable in a ScrollView.
+struct MobileMapLayout {
+  var tree: TreeLayoutResult
+  var inset = CGPoint.zero
+
+  init(_ cards: [NoteCard], freeform: Bool) {
+    tree = TreeLayout.layout(cards: cards)
+    guard freeform else { return }
+    let pins = Dictionary(
+      uniqueKeysWithValues: cards.compactMap { card -> (UUID, CGPoint)? in
+        guard tree.frames[card.id] != nil, let p = card.mindPos,
+          abs(p.x) <= 100_000, abs(p.y) <= 100_000
+        else { return nil }
+        return (card.id, p)
+      })
+    guard !pins.isEmpty else { return }
+    inset = CGPoint(
+      x: max(0, 20 - (pins.values.map(\.x).min() ?? 20)),
+      y: max(0, 20 - (pins.values.map(\.y).min() ?? 20)))
+    // Reserve saved positions first. Imported cards can share coordinates.
+    // Pack collisions downward without rewriting any other card.
+    // Index occupied tiles so distant cards need no pairwise comparisons.
+    var occupied: [Int: [Int: [CGRect]]] = [:]
+    func tiles(_ start: CGFloat, _ end: CGFloat) -> ClosedRange<Int> {
+      Int(start / 256)...Int((end + 12) / 256)
+    }
+    for card in cards.sorted(by: { (pins[$0.id] != nil) && (pins[$1.id] == nil) }) {
+      guard var frame = tree.frames[card.id] else { continue }
+      frame.origin = pins[card.id] ?? frame.origin
+      frame = frame.offsetBy(dx: inset.x, dy: inset.y)
+      let columns = tiles(frame.minX, frame.maxX)
+      while true {
+        var nextY = frame.minY
+        for x in columns {
+          for y in tiles(frame.minY, frame.maxY) {
+            for other in occupied[x]?[y] ?? []
+            where frame.intersects(other.insetBy(dx: -12, dy: -12)) {
+              nextY = max(nextY, other.maxY + 12)
+            }
+          }
+        }
+        guard nextY > frame.minY else { break }
+        frame.origin.y = nextY
+      }
+      for x in columns {
+        for y in tiles(frame.minY, frame.maxY) {
+          occupied[x, default: [:]][y, default: []].append(frame)
+        }
+      }
+      tree.frames[card.id] = frame
+    }
+  }
+
+  func destination(from origin: CGPoint, drag: CGSize, scale: CGFloat) -> CGPoint {
+    CGPoint(
+      x: max(20, origin.x + drag.width / scale) - inset.x,
+      y: max(20, origin.y + drag.height / scale) - inset.y)
+  }
+}
+
+extension Database {
+  func setMapPosition(_ point: CGPoint?, for card: NoteCard) throws {
+    try transaction {
+      guard let current = try getCard(id: card.id), current.topicId == card.topicId,
+        current.mindPos == card.mindPos
+      else {
+        throw DatabaseError.open("The card moved or changed. Reopen the notebook and try again.")
+      }
+      if let point, !(abs(point.x) <= 100_000 && abs(point.y) <= 100_000) {
+        throw DatabaseError.open("Move the card closer to the map origin.")
+      }
+      try withStatement("UPDATE cards SET mind_x = ?, mind_y = ?, updated_at = ? WHERE id = ?") {
+        statement in
+        bind(point.map { Double($0.x) }, to: 1, in: statement)
+        bind(point.map { Double($0.y) }, to: 2, in: statement)
+        bind(Date().timeIntervalSince1970, to: 3, in: statement)
+        bind(card.id.uuidString, to: 4, in: statement)
+        try requireDone(statement)
+      }
+    }
+  }
+}
+
 struct Study: View {
   let cards: [NoteCard]
   let links: [CardLink]
   let map: Bool
   let selected: UUID?
   let select: (NoteCard) -> Void
+  let move: (NoteCard, CGPoint?) -> Void
   let fold: (NoteCard) -> Void
+  @AppStorage("freeformMap") private var freeform = false
+  @State private var arranging = false
   @State private var query = ""
   var body: some View {
     let rows = Branch.rows(cards, expanded: !query.isEmpty)
@@ -47,10 +134,15 @@ struct Study: View {
         "No cards yet", systemImage: "rectangle.stack",
         description: Text("Tap + to write a card, or select PDF text and tap Excerpt."))
     } else if map {
-      let layout = TreeLayout.layout(cards: rows.map(\.card))
+      let placement = MobileMapLayout(rows.map(\.card), freeform: freeform)
+      let layout = placement.tree
       let width = (layout.frames.values.map(\.maxX).max() ?? 0) + 40
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
-      ZoomCanvas(width: width, height: height) {
+      let focus = selected.flatMap { layout.frames[$0] == nil ? nil : $0 } ?? rows.first?.id
+      ZoomCanvas(
+        width: width, height: height, focus: focus, freeform: $freeform, arranging: $arranging
+      ) {
+        scale in
         ZStack(alignment: .topLeading) {
           Canvas { context, _ in
             for row in rows {
@@ -71,17 +163,31 @@ struct Study: View {
           }
           ForEach(rows) { row in
             if let r = layout.frames[row.id] {
-              node(row.card, branch: parents.contains(row.id))
-                .padding(6).frame(width: r.width, height: r.height, alignment: .leading).clipped()
-                .background(
-                  Color(uiColor: palette(row.card.colorIndex)).opacity(0.18),
-                  in: RoundedRectangle(cornerRadius: 10)
-                )
-                .overlay(
-                  RoundedRectangle(cornerRadius: 10).stroke(
-                    selected == row.id ? Color.teal : Color.secondary.opacity(0.4))
-                )
-                .offset(x: r.minX, y: r.minY)
+              Group {
+                if freeform && arranging {
+                  MovableCard(
+                    card: row.card,
+                    move: { delta in
+                      move(
+                        row.card,
+                        delta.map { placement.destination(from: r.origin, drag: $0, scale: scale) })
+                    }, scale: scale)
+                } else {
+                  node(row.card, branch: parents.contains(row.id))
+                    .frame(width: r.width - 12, height: r.height - 12).clipped().contentShape(
+                      Rectangle())
+                }
+              }
+              .padding(6).frame(width: r.width, height: r.height, alignment: .leading)
+              .background(
+                Color(uiColor: palette(row.card.colorIndex)).opacity(0.18),
+                in: RoundedRectangle(cornerRadius: 10)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: 10).stroke(
+                  selected == row.id ? Color.teal : Color.secondary.opacity(0.4))
+              )
+              .offset(x: r.minX, y: r.minY).id(row.id)
             }
           }
         }
@@ -345,29 +451,111 @@ struct Review: View {
   }
 }
 
+private struct MovableCard: View {
+  let card: NoteCard
+  let move: (CGSize?) -> Void
+  let scale: CGFloat
+  @GestureState private var delta = CGSize.zero
+  var body: some View {
+    VStack(spacing: 0) {
+      Label(card.heading, systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+        .font(.caption.bold()).lineLimit(2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .accessibilityIdentifier("Move " + card.heading)
+        .accessibilityAction(named: "Move left") { move(CGSize(width: -20 * scale, height: 0)) }
+        .accessibilityAction(named: "Move right") { move(CGSize(width: 20 * scale, height: 0)) }
+        .accessibilityAction(named: "Move up") { move(CGSize(width: 0, height: -20 * scale)) }
+        .accessibilityAction(named: "Move down") { move(CGSize(width: 0, height: 20 * scale)) }
+        .gesture(
+          DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .updating($delta) { value, state, _ in state = value.translation }
+            .onEnded { move($0.translation) })
+      if card.mindPos != nil {
+        Button("Reset position") { move(nil) }.font(.caption).frame(minHeight: 36)
+      }
+    }
+    .overlay {
+      if delta != .zero {
+        Text(card.heading).lineLimit(1).padding(8).background(.regularMaterial, in: Capsule())
+          .offset(x: delta.width / scale, y: delta.height / scale).allowsHitTesting(false)
+      }
+    }
+  }
+}
+
 // Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
 private struct ZoomCanvas<Content: View>: View {
   let width: CGFloat
   let height: CGFloat
-  @ViewBuilder let content: Content
+  let focus: UUID?
+  @Binding var freeform: Bool
+  @Binding var arranging: Bool
+  @ViewBuilder let content: (CGFloat) -> Content
   @State private var zoom: CGFloat = 1
   @GestureState private var pinch: CGFloat = 1
   var body: some View {
     let scale = min(2, max(0.3, zoom * pinch))
     VStack {
-      ScrollView([.horizontal, .vertical]) {
-        content.frame(width: width, height: height).scaleEffect(scale, anchor: .topLeading)
-          .frame(width: width * scale, height: height * scale, alignment: .topLeading)
-      }.simultaneousGesture(
-        MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
-          .onEnded { zoom = min(2, max(0.3, zoom * $0.magnification)) })
-      HStack {
-        Button("Zoom out", systemImage: "minus.magnifyingglass") { zoom = max(0.3, zoom - 0.2) }
-        Button("\(Int(scale*100))%") { zoom = 1 }.monospacedDigit()
-        Button("Zoom in", systemImage: "plus.magnifyingglass") { zoom = min(2, zoom + 0.2) }
-      }.labelStyle(.iconOnly).padding(8)
+      ScrollViewReader { proxy in
+        GeometryReader { viewport in
+          ScrollView([.horizontal, .vertical]) {
+            content(scale).frame(width: width, height: height).scaleEffect(
+              scale, anchor: .topLeading
+            )
+            .frame(width: width * scale, height: height * scale, alignment: .topLeading)
+            .frame(
+              minWidth: viewport.size.width, minHeight: viewport.size.height, alignment: .topLeading
+            )
+          }
+        }
+        .onChange(of: freeform, initial: true) { _, _ in
+          if let focus { proxy.scrollTo(focus, anchor: .center) }
+        }
+        .onChange(of: focus) { _, id in
+          if let id { proxy.scrollTo(id, anchor: .center) }
+        }
+      }.scrollDisabled(freeform && arranging).clipped().contentShape(Rectangle())
+        .simultaneousGesture(
+          MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
+            .onEnded { zoom = min(2, max(0.3, zoom * $0.magnification)) })
+      if freeform && arranging {
+        Text("Drag a card by its title. Tap Done to pan.").font(.caption).foregroundStyle(
+          .secondary)
+      }
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 16) {
+          layoutControls
+          zoomControls(scale)
+        }
+        VStack(spacing: 0) {
+          layoutControls
+          zoomControls(scale)
+        }
+      }.padding(.horizontal, 8)
     }
+  }
 
+  private var layoutControls: some View {
+    HStack {
+      Button(freeform ? "Tree" : "Freeform") {
+        arranging = false
+        freeform.toggle()
+      }.accessibilityLabel(freeform ? "Use tree layout" : "Use freeform layout")
+      if freeform {
+        Button(arranging ? "Done" : "Move cards") { arranging.toggle() }
+      }
+    }.font(.subheadline).frame(minHeight: 44)
+  }
+
+  private func zoomControls(_ scale: CGFloat) -> some View {
+    HStack(spacing: 0) {
+      Button("Zoom out", systemImage: "minus.magnifyingglass") { zoom = max(0.3, zoom - 0.2) }
+        .frame(minWidth: 44, minHeight: 44)
+      Button("\(Int((scale * 100).rounded()))%") { zoom = 1 }.monospacedDigit()
+      Button("Zoom in", systemImage: "plus.magnifyingglass") { zoom = min(2, zoom + 0.2) }
+        .frame(minWidth: 44, minHeight: 44)
+    }.labelStyle(.iconOnly)
   }
 }
 
