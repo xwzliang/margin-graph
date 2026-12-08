@@ -28,8 +28,11 @@ actor PDFImport {
         notes[page, default: []].insert(
           card.notesText.trimmingCharacters(in: .whitespacesAndNewlines))
       } else {
-        known.insert(
-          Mark(lines: lines, note: card.notesText.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let note = card.notesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        known.insert(Mark(lines: lines, note: note))
+        for part in card.excerptSegments where !part.rects.isEmpty {
+          known.insert(Mark(lines: Set(part.rects), note: note))
+        }
       }
     }
     var result: [NoteCard] = []

@@ -531,3 +531,62 @@ extension MobileTests {
     XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second comment'")).firstMatch.waitForExistence(timeout: 5))
   }
 }
+
+extension MobileTests {
+  func testPassages() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      if !button.isHittable { app.swipeUp() }
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    book.tap()
+    tap("Find")
+    let search = app.textFields["Find in PDF"]
+    search.tap()
+    search.typeText("Field notes\n")
+    tap("Excerpt")
+    app.textFields["Title"].tap()
+    app.textFields["Title"].typeText("Evidence")
+    tap("Save")
+    search.tap()
+    let value = search.value as? String ?? ""
+    search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count) + "Active recall\n")
+    tap("Use selection in card")
+    tap("Evidence")
+    tap("Passages")
+    tap("Move down")
+    tap("Save and read page 1")
+    XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 6))
+    tap("Outline")
+    tap("Evidence")
+    tap("Passages")
+    tap("Remove passage")
+    XCTAssertFalse(app.buttons["Save and read page 2"].exists)
+    tap("Done")
+    tap("Cancel")
+    tap("Evidence")
+    tap("Passages")
+    tap("Save and read page 2")
+    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 6))
+    tap("More")
+    tap("Cards on this page")
+    tap("Evidence")
+    tap("Passages")
+    tap("Remove passage")
+    tap("Done")
+    tap("Save")
+    tap("Outline")
+    tap("Evidence")
+    tap("Passages")
+    XCTAssertTrue(app.buttons["Save and read page 1"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Save and read page 2"].exists)
+  }
+}

@@ -24,6 +24,15 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Select text in a PDF and tap **Excerpt**. Search results also work as
   selections. Tap the page counter to jump. More offers single-page reading,
   a table of contents when available, and sharing an annotated copy.
+- To reuse selected text, choose **More → Use selection in card**. Choose
+  **Passage** to add another highlight from the same PDF, or attach the first
+  passage to an unassigned card. **Title** replaces the title and **Notes**
+  appends text on any card in this notebook. Review the draft before saving.
+- Open **Passages** on a card to edit, reorder or remove passages, or save
+  and jump to a source page. **Done** returns to the draft. **Cancel** on
+  the card discards the changes. Separately edited excerpt wording stays
+  independent until you choose **Use passage text instead**. The source PDF
+  stays unchanged.
 - **More → Import PDF highlights** previews highlights, underlines,
   strikeouts, squiggly marks and text notes. All new items start selected.
   Turn individual items off, or use **Deselect all** and pick just a few.

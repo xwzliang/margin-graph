@@ -151,6 +151,37 @@ public struct HighlightRect: Codable, Hashable, Sendable {
 }
 
 public struct ExcerptSegment: Codable, Hashable, Sendable, Identifiable {
+    static func normalizedText(_ rawText: String) -> String {
+        let blocks = rawText.components(separatedBy: "\n\n")
+        var normalizedBlocks: [String] = []
+        for block in blocks {
+            let lines = block.components(separatedBy: .newlines)
+            var current: [String] = []
+            for rawLine in lines {
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                if line.isEmpty { continue }
+
+                let isBullet = line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") || line.hasPrefix("· ")
+                let isNumbered = line.range(of: #"^\d+[\.\)]\s"#, options: .regularExpression) != nil
+
+                if (isBullet || isNumbered) && !current.isEmpty {
+                    normalizedBlocks.append(current.joined(separator: " "))
+                    current.removeAll()
+                }
+
+                if let last = current.last, last.hasSuffix("-") {
+                    current[current.count - 1] = String(last.dropLast()) + line
+                } else {
+                    current.append(line)
+                }
+            }
+            if !current.isEmpty {
+                normalizedBlocks.append(current.joined(separator: " "))
+            }
+        }
+        return normalizedBlocks.joined(separator: "\n\n")
+    }
+
     public var id: UUID
     public var text: String
     public var rects: [HighlightRect]

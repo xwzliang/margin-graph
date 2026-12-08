@@ -73,7 +73,7 @@ extension NoteCard {
 }
 
 extension HighlightRect {
-  fileprivate var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+  var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
 private struct PageCards: Identifiable {
@@ -182,9 +182,11 @@ private struct PageCards: Identifiable {
     }
   }
 
-  func reveal(_ card: NoteCard) {
+  func reveal(_ card: NoteCard, at target: HighlightRect? = nil) {
     guard let pdf = view.document else { return }
-    if let line = card.lines(in: pdf).first, let page = pdf.page(at: line.page) {
+    let lines = card.lines(in: pdf)
+    if let line = target.flatMap({ lines.contains($0) ? $0 : nil }) ?? lines.first,
+      let page = pdf.page(at: line.page) {
       view.go(to: line.bounds.insetBy(dx: -12, dy: -16), on: page)
       self.page = line.page
     } else if let index = card.startPage {
@@ -205,9 +207,11 @@ private struct PageCards: Identifiable {
           page: pdf.index(for: p), x: r.minX, y: r.minY, width: r.width, height: r.height)
       }
     }
-    return NoteCard(
+    var card = NoteCard(
       topicId: topic, bookMD5: book?.md5, highlightText: text, startPage: rects.first?.page,
       endPage: rects.last?.page, highlightRects: rects)
+    if card.startPage != card.endPage { card.excerptSegments = card.effectiveSegments }
+    return card
   }
 }
 
@@ -224,6 +228,8 @@ struct Reader: View {
   @State private var links: [CardLink] = []
   @State private var mode = "Read"
   @State private var editing: NoteCard?
+  @State private var selection: NoteCard?
+  @State private var selectionDraft: NoteCard?
   @State private var followID: UUID?
   @State private var picking = false
   @State private var reconnect: Document?
@@ -264,20 +270,26 @@ struct Reader: View {
       }
     }
   }
-  func select(_ card: NoteCard) {
-    selected = card.id
+  func reveal(_ card: NoteCard, at line: HighlightRect? = nil) {
+    let matches = books.filter { Database.bookHashesMatch($0.md5, card.bookMD5 ?? "") }
+    let source = matches.first { $0.md5 == card.bookMD5 } ?? (matches.count == 1 ? matches.first : nil)
     if card.startPage != nil || !card.highlightRects.isEmpty || !card.excerptSegments.isEmpty,
-      let book = books.first(where: { Database.bookHashesMatch($0.md5, card.bookMD5 ?? "") })
+      let book = source
     {
       if pages.book?.id != book.id { show(book) }
-      pages.reveal(card)
+      pages.reveal(card, at: line)
     }
     if let time = card.videoStartTime,
-      let book = books.first(where: { Database.bookHashesMatch($0.md5, card.bookMD5 ?? "") })
+      let book = source
     {
       if pages.book?.id != book.id { show(book) }
       pages.player?.seek(to: CMTime(seconds: time, preferredTimescale: 600))
     }
+  }
+
+  func select(_ card: NoteCard) {
+    selected = card.id
+    reveal(card)
     editing = card
   }
   var body: some View {
@@ -363,6 +375,7 @@ struct Reader: View {
               title: "Page " + String(pages.page + 1),
               cards: pages.cardsOnPage(pages.page, cards: cards))
           }
+          Button("Use selection in card") { store.run { selection = try pages.excerpt(topic: topic.id) } }
           Button("Capture image excerpt") { crop = true }
           Button("Import PDF highlights") {
             importing = pages.book
@@ -446,6 +459,16 @@ struct Reader: View {
       pages.page = index
       store.run { try db.updateDocumentPosition(md5: book.md5, pageIndex: index, pageOffsetY: 0) }
     }
+    .sheet(item: $selection, onDismiss: {
+      if let selectionDraft {
+        editing = selectionDraft
+        self.selectionDraft = nil
+      }
+    }) { excerpt in
+      SelectionPicker(selection: excerpt, cards: cards, books: books, selected: selected) {
+        selectionDraft = $0
+      }
+    }
     .sheet(
       item: $editing,
       onDismiss: {
@@ -461,7 +484,10 @@ struct Reader: View {
           try refresh()
           pages.view.clearSelection()
           selected = card.id
-        }, read: { mode = "Read" })
+        }, read: { saved, line in
+          reveal(saved, at: line)
+          mode = "Read"
+        })
     }
     .onDisappear { pages.player?.pause() }
     .sheet(
@@ -576,6 +602,11 @@ struct Reader: View {
     }
     .disabled(store.busy).overlay { if store.busy { ProgressView() } }
   }
+  private var excerptButton: some View {
+    Button("Excerpt") { store.run { editing = try pages.excerpt(topic: topic.id) } }
+      .buttonStyle(.borderedProminent)
+  }
+
   @ViewBuilder var reader: some View {
     if let player = pages.player {
       VStack {
@@ -625,8 +656,15 @@ struct Reader: View {
           ).frame(minWidth: 44, minHeight: 44).disabled(
             pages.page + 1 >= pdf.pageCount)
           Spacer()
-          Button("Excerpt") { store.run { editing = try pages.excerpt(topic: topic.id) } }
-            .buttonStyle(.borderedProminent)
+          ViewThatFits(in: .horizontal) {
+            HStack {
+              Button("Use selection in card", systemImage: "rectangle.stack.badge.plus") {
+                store.run { selection = try pages.excerpt(topic: topic.id) }
+              }.labelStyle(.iconOnly)
+              excerptButton
+            }
+            excerptButton
+          }
         }.padding(10)
       }
     } else {

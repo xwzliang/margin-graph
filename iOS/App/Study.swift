@@ -8,7 +8,9 @@ extension NoteCard {
   var heading: String {
     [title, highlightText, notesText].first { !$0.isEmpty } ?? "Untitled card"
   }
-  var searchableText: String { ([title, highlightText, notesText] + tags).joined(separator: " ") }
+  var searchableText: String {
+    ([title, highlightText, notesText] + tags + excerptSegments.map(\.text)).joined(separator: " ")
+  }
 }
 
 // Normalize missing parents and cycles exactly as the desktop outline exports do.
@@ -244,7 +246,7 @@ struct Editor: View {
   @State var relations: LinkDraft
   let follow: (UUID) -> Void
   let changed: () throws -> Void
-  let read: () -> Void
+  let read: (NoteCard, HighlightRect?) -> Void
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) private var dismiss
   @State private var deck: UUID?
@@ -284,7 +286,16 @@ struct Editor: View {
             guard let stored = try db.getCard(id: card.id), stored.topicId == card.topicId else {
               throw DatabaseError.open("This card is no longer in the notebook.")
             }
+            guard stored.updatedAt == original.updatedAt,
+              stored.excerptSegments == original.excerptSegments,
+              stored.highlightText == original.highlightText,
+              stored.highlightRects == original.highlightRects,
+              stored.notesText == original.notesText, stored.title == original.title
+            else { throw DatabaseError.open("This card changed. Reopen it before editing.") }
             if original.groupNoteId == card.groupNoteId { saved.groupNoteId = stored.groupNoteId }
+            saved.mindLinks = stored.mindLinks
+            saved.mindPos = stored.mindPos
+            saved.isFolded = stored.isFolded
           }
           if let opening, try db.getCard(id: opening)?.topicId != card.topicId {
             throw DatabaseError.open("The linked card is no longer in this notebook.")
@@ -307,7 +318,22 @@ struct Editor: View {
           CardImage(key: card.highlightPicHash, limit: 520)
           TextField("Title", text: $card.title, axis: .vertical)
             .accessibilityLabel("Title").accessibilityIdentifier("Title")
-          TextField("Excerpt", text: $card.highlightText, axis: .vertical)
+          if !card.usesPassageEditor {
+            TextField("Excerpt", text: $card.highlightText, axis: .vertical)
+          } else {
+            NavigationLink {
+              PassageEditor(card: $card, canSave: canSave) { line in
+                commit()
+                if error == nil { read(card, line) }
+              }
+            } label: {
+              VStack(alignment: .leading, spacing: 4) {
+                Text("Passages (\(card.effectiveSegments.count))")
+                Text(card.highlightText.isEmpty ? card.passageText : card.highlightText)
+                  .font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
+              }
+            }.accessibilityLabel("Passages")
+          }
           if (card.richComments ?? []).isEmpty {
             TextField("Notes or answer", text: $card.notesText, axis: .vertical).lineLimit(3...12)
           } else {
@@ -343,13 +369,15 @@ struct Editor: View {
         if let time = card.videoStartTime, original != nil {
           Button("Save and open at " + time.formatted() + " seconds") {
             commit()
-            if error == nil { read() }
+            if error == nil { read(card, nil) }
           }
         }
-        if let page = card.startPage, original != nil {
+        if let page = card.startPage, original != nil,
+          !card.usesPassageEditor || card.effectiveSegments.allSatisfy({ $0.rects.isEmpty })
+        {
           Button("Save and read page \(page+1)") {
             commit()
-            if error == nil { read() }
+            if error == nil { read(card, nil) }
           }
         }
         if original != nil { Button("Delete card", role: .destructive) { deleting = true } }

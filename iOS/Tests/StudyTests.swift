@@ -616,3 +616,91 @@ extension StudyTests {
     XCTAssertTrue(try library.otherVersions(book, db: db).isEmpty)
   }
 }
+
+extension StudyTests {
+  @MainActor func testPassageRoundTripAndNavigation() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    pages.show(book, library: library, cards: [])
+    pages.query = "Active recall"
+    pages.find()
+    var first = try pages.excerpt(topic: topic.id)
+    first.notesText = "Keep this note"
+    first.tags = ["Study"]
+    try db.insertCard(first)
+    pages.query = "Field notes"
+    pages.find()
+    let second = try pages.excerpt(topic: topic.id)
+    let draft = try SelectionUse.passage.draft(first, selection: second, books: [book])
+    XCTAssertTrue(try XCTUnwrap(db.getCard(id: first.id)).excerptSegments.isEmpty)
+    XCTAssertEqual(draft.highlightText, "Active recall\n\nField notes")
+    XCTAssertEqual(draft.startPage, 0)
+    XCTAssertEqual(draft.endPage, 1)
+    XCTAssertEqual(draft.excerptSegments.first?.id, first.id)
+    XCTAssertThrowsError(try SelectionUse.passage.draft(draft, selection: second, books: [book]))
+    try db.updateCard(draft)
+    var saved = try XCTUnwrap(db.getCard(id: first.id))
+    XCTAssertEqual(saved.excerptSegments, draft.excerptSegments)
+    XCTAssertEqual(saved.tags, first.tags)
+    XCTAssertEqual(saved.notesText, first.notesText)
+    pages.mark([saved])
+    for index in 0...1 {
+      XCTAssertEqual(pages.cardsOnPage(index, cards: [saved]).map(\.id), [saved.id])
+    }
+    pages.reveal(saved)
+    XCTAssertEqual(pages.page, 1)
+    pages.reveal(saved, at: second.highlightRects.first)
+    XCTAssertEqual(pages.page, 0)
+    saved.emphasisRects = saved.highlightRects
+    saved.setPassages(Array(saved.excerptSegments.reversed()))
+    XCTAssertEqual(saved.highlightText, "Field notes\n\nActive recall")
+    saved.setPassages([saved.excerptSegments[0]])
+    XCTAssertEqual(saved.emphasisRects, second.highlightRects)
+    XCTAssertEqual(saved.highlightRects, second.highlightRects)
+    XCTAssertEqual(saved.endPage, 0)
+    pages.mark([saved])
+    XCTAssertTrue(pages.cardsOnPage(1, cards: [saved]).isEmpty)
+    XCTAssertTrue(try XCTUnwrap(pages.view.document?.page(at: 1)).annotations.isEmpty)
+  }
+
+  func testSelectionOwnershipAndCustomText() throws {
+    let topic = UUID()
+    let book = Document(title: "One", filePath: "one.pdf", md5: "abc1", totalPages: 2)
+    let other = Document(title: "Two", filePath: "two.pdf", md5: "abc2", totalPages: 2)
+    let line = HighlightRect(page: 1, x: 10, y: 10, width: 40, height: 12)
+    let selection = NoteCard(
+      topicId: topic, bookMD5: book.md5, highlightText: "Multi-\nline text", startPage: 1,
+      highlightRects: [line])
+    var card = NoteCard(
+      topicId: topic, bookMD5: "abc", title: "Old", highlightText: "My wording",
+      notesText: "Comment")
+    card.richComments = [RichNoteComment(text: "Comment", rtf: Data([1, 2]))]
+    card.excerptSegments = [ExcerptSegment(text: "Original passage")]
+    let books = [book, other]
+    XCTAssertFalse(SelectionUse.passage.accepts(card, selection: selection, books: books))
+    let legacy = try SelectionUse.passage.draft(card, selection: selection, books: [book])
+    XCTAssertEqual(legacy.bookMD5, card.bookMD5)
+    let titled = try SelectionUse.title.draft(card, selection: selection, books: books)
+    XCTAssertEqual(titled.title, "Multiline text")
+    let noted = try SelectionUse.notes.draft(card, selection: selection, books: books)
+    XCTAssertEqual(noted.notesText, "Comment\n\nMultiline text")
+    XCTAssertEqual(noted.richComments, card.richComments)
+    XCTAssertEqual(noted.excerptSegments, card.excerptSegments)
+    card.bookMD5 = other.md5
+    XCTAssertFalse(SelectionUse.passage.accepts(card, selection: selection, books: books))
+    card.bookMD5 = book.md5
+    var merged = try SelectionUse.passage.draft(card, selection: selection, books: books)
+    XCTAssertEqual(merged.highlightText, "My wording\n\nMultiline text")
+    XCTAssertTrue(merged.searchableText.contains("Original passage"))
+    merged.setPassages([merged.excerptSegments[0]])
+    XCTAssertEqual(merged.highlightText, "My wording\n\nMultiline text")
+    XCTAssertNil(merged.startPage)
+    card.highlightPicHash = "image"
+    XCTAssertFalse(SelectionUse.passage.accepts(card, selection: selection, books: books))
+    XCTAssertFalse(
+      SelectionUse.notes.accepts(NoteCard(topicId: UUID()), selection: selection, books: books))
+  }
+}

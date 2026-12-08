@@ -1565,3 +1565,10 @@ the same whitespace normalization used on save.
 - Keep the confirmation action in the sheet toolbar. A long comparison
   form on iPad can put the last row outside the visible sheet. Bound the
   thumbnail height and offer full-page zoom for detailed checks.
+
+### Mobile PDF passage editing
+
+- Use NoteCard.effectiveSegments for legacy cards. Its fallback uses the card ID, so opening an older multi-page highlight needs no database rewrite and SwiftUI bindings keep a stable identity.
+- Keep passage geometry and separately edited aggregate text independent. Rebuild the page range and deduplicated rectangles when geometry changes, retain legacy aggregate anchors when individual coordinates are missing, and check each passage when matching an imported PDF mark.
+- Resolve an exact book hash before accepting an unambiguous legacy match. A card has one source book. Copying text to a title or notes must leave its anchors alone.
+- Hand off the selection picker draft from sheet dismissal. Keep passage edits in the parent draft until save and pass the requested rectangle through the reader callback so opening a later passage does not jump to the first highlight.
