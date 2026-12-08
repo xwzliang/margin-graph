@@ -803,6 +803,14 @@ public final class Database: @unchecked Sendable {
         }
     }
 
+    public func updateDocumentLastVisited(id: UUID, date: Date = Date()) throws {
+        try withStatement("UPDATE documents SET last_visited = ? WHERE id = ?") { stmt in
+            bind(date.timeIntervalSince1970, to: 1, in: stmt)
+            bind(id.uuidString, to: 2, in: stmt)
+            try requireDone(stmt)
+        }
+    }
+
     public func updateDocumentPosition(md5: String, pageIndex: Int, pageOffsetY: Double) throws {
         try withStatement("UPDATE documents SET last_page_index = ?, last_page_offset_y = ? WHERE md5 = ?") { statement in
             bind(pageIndex, to: 1, in: statement)

@@ -156,7 +156,14 @@ struct Reader: View {
   func show(_ book: Document?, page: Int? = nil) {
     let saved = book.flatMap { try? db.getDocument(id: $0.id) }
     pages.show(book, library: store.library, cards: cards, page: page ?? saved?.lastPageIndex)
-    if let book { store.run { try db.updateTopicLastDocument(id: topic.id, md5: book.md5) } }
+    if let book {
+      store.run {
+        try db.updateTopicLastDocument(id: topic.id, md5: book.md5)
+        if pages.view.document != nil || pages.player != nil {
+          try db.updateDocumentLastVisited(id: book.id)
+        }
+      }
+    }
   }
   func select(_ card: NoteCard) {
     selected = card.id

@@ -29,6 +29,7 @@
 		B2C5CDCBFEF3D4E76B868B80 /* MobileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11C8759A4CF5BA8211C38BF7 /* MobileTests.swift */; };
 		C321B16DBDFF6664149C1ECA /* SRSEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A35373D2C45664F47F5958 /* SRSEngine.swift */; };
 		C731B2610D069F55B3C2A610 /* Transfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA32A70EDAD2826830E1EEEA /* Transfer.swift */; };
+		4BD18B3CF4054A948F47D8ED /* Bookshelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 143881E76BAB45CC96F23221 /* Bookshelf.swift */; };
 		D86DE1C1F185325F68FD7886 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 603A408AB9AC617C98E9B16C /* Library.swift */; };
 		DDBBA82A3510512B3B7DE5C2 /* NoteTextLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD8F3E23A4E943D7576AB02B /* NoteTextLinks.swift */; };
 		DF560646671F8A3DEA8E26EF /* MarkdownExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E4C623ACABBE50654DEDC1D /* MarkdownExporter.swift */; };
@@ -71,6 +72,7 @@
 		5962F0B2B8717105D8263386 /* OPMLExporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OPMLExporter.swift; path = ../Sources/MarginGraphCore/Export/OPMLExporter.swift; sourceTree = "<group>"; };
 		5BF7BD26FF47843B1509C895 /* StudyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudyTests.swift; path = Tests/StudyTests.swift; sourceTree = "<group>"; };
 		5F43AF2C17D2798C9D79B22A /* BibTeXLibrary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BibTeXLibrary.swift; path = ../Sources/MarginGraphCore/Reference/BibTeXLibrary.swift; sourceTree = "<group>"; };
+		143881E76BAB45CC96F23221 /* Bookshelf.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Bookshelf.swift; path = App/Bookshelf.swift; sourceTree = "<group>"; };
 		603A408AB9AC617C98E9B16C /* Library.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Library.swift; path = App/Library.swift; sourceTree = "<group>"; };
 		61A35373D2C45664F47F5958 /* SRSEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SRSEngine.swift; path = ../Sources/MarginGraphCore/SRSEngine.swift; sourceTree = "<group>"; };
 		6ACBEA604FDA31DC5736388E /* OrgExporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OrgExporter.swift; path = ../Sources/MarginGraphCore/Export/OrgExporter.swift; sourceTree = "<group>"; };
@@ -159,6 +161,7 @@
 			isa = PBXGroup;
 			children = (
 				43352F4B96D88450EB346A21 /* Reader.swift */,
+				143881E76BAB45CC96F23221 /* Bookshelf.swift */,
 				603A408AB9AC617C98E9B16C /* Library.swift */,
 				240C906DE69124532482D01D /* Study.swift */,
 				DA32A70EDAD2826830E1EEEA /* Transfer.swift */,
@@ -348,6 +351,7 @@
 				340101AB04133E44AB10C004 /* ClozeParser.swift in Sources */,
 				8B2536F7AA0881AD1A5A31EB /* MarginNoteTags.swift in Sources */,
 				E6EECABE44FB2157B527839F /* Reader.swift in Sources */,
+				4BD18B3CF4054A948F47D8ED /* Bookshelf.swift in Sources */,
 				D86DE1C1F185325F68FD7886 /* Library.swift in Sources */,
 				F5779EE4197B926AEF28AE4C /* Study.swift in Sources */,
 				C731B2610D069F55B3C2A610 /* Transfer.swift in Sources */,

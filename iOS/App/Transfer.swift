@@ -39,7 +39,7 @@ struct Library: Identifiable {
   }
 
   @discardableResult func importSource(
-    _ url: URL, db: Database, replacing: Document? = nil, topic: UUID? = nil
+    _ url: URL, db: Database, replacing: Document? = nil, topic: UUID? = nil, folder: UUID? = nil
   ) async throws -> Document {
     let staged = root.appending(path: UUID().uuidString).appendingPathExtension(url.pathExtension)
     try FileManager.default.copyItem(at: url, to: staged)
@@ -79,6 +79,10 @@ struct Library: Identifiable {
     do {
       try db.transaction {
         if replacing == nil && existing == nil {
+          if let folder, try !db.allFolders().contains(where: { $0.id == folder }) {
+            throw DatabaseError.open("The destination folder is no longer available.")
+          }
+          book.folderId = folder
           book.filePath = destination.lastPathComponent
           try db.insertDocument(book, deduplicateByTitle: false)
         }

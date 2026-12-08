@@ -25,6 +25,7 @@ struct MobileApp: App {
   @Published var library = Library(id: UUID())
   @Published var db: Database?
   @Published var topics: [Topic] = []
+  @Published var folders: [DocumentFolder] = []
   @Published var books: [Document] = []
   @Published var decks: [CardDeck] = []
   @Published var counts: [UUID: Int] = [:]
@@ -75,6 +76,7 @@ struct MobileApp: App {
     let b = try db.allDocuments()
     let d = try db.allDecks()
     let c = try db.cardCountsByTopic()
+    folders = try db.allFolders()
     topics = t
     books = b
     decks = d
@@ -116,7 +118,7 @@ struct MobileApp: App {
 
   func load(
     _ url: URL, snapshot: Bool = false, book: Document? = nil, topic: UUID? = nil,
-    done: @escaping (Document) throws -> Void = { _ in }
+    folder: UUID? = nil, done: @escaping (Document) throws -> Void = { _ in }
   ) {
     guard let db, !busy else { return }
     busy = true
@@ -142,7 +144,8 @@ struct MobileApp: App {
           let imported = try await Task.detached {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            return try await current.importSource(url, db: db, replacing: book, topic: topic)
+            return try await current.importSource(
+              url, db: db, replacing: book, topic: topic, folder: folder)
           }.value
           try refresh()
           try done(imported)
@@ -190,6 +193,13 @@ struct Shelf: View {
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let db = store.db {
           CardMatches(db: db, query: query).id(store.library.id)
         }
+        if query.isEmpty {
+          NavigationLink {
+            Bookshelf()
+          } label: {
+            Label("Browse folders", systemImage: "folder")
+          }
+        }
         Section("Notebooks") {
           ForEach(store.topics.filter { matches($0.title) }) { topic in
             NavigationLink(value: topic.id) {
@@ -219,17 +229,7 @@ struct Shelf: View {
           ForEach(store.books.filter { matches($0.title) }) { book in
             Button {
               store.run {
-                guard let db = store.db else { return }
-                if let topic = try db.preferredTopic(for: book, topics: store.topics) {
-                  try db.updateTopicLastDocument(id: topic.id, md5: book.md5)
-                  try store.refresh()
-                  path.append(topic.id)
-                } else {
-                  let topic = Topic(title: book.title, bookMD5List: [book.md5])
-                  try db.insertTopic(topic)
-                  try store.refresh()
-                  path.append(topic.id)
-                }
+                path.append(try store.openBook(book))
               }
             } label: {
               Label(book.title, systemImage: "doc.richtext")

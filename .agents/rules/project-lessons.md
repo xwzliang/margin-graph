@@ -1437,3 +1437,19 @@ The study menu imports the file or directory selected in its open panel. Return 
 - Debounce shelf searches, bind each request to the active library, term
   and result limit, and discard canceled results before updating SwiftUI.
   Resolve a selected card in its notebook before navigating to its source.
+
+## Mobile bookshelf folders
+
+- A folder move changes catalog IDs only. Preserve the sandbox source
+  keyed by document UUID. Assign the folder inside the import transaction
+  for a new document and preserve the existing location on a duplicate.
+- Make malformed parent chains browsable without writing repairs on open.
+  Validate moves against the stored parent chain inside the transaction,
+  including cycles and destinations removed since the picker appeared.
+  Delete a folder and promote its children in one transaction.
+- Generate small covers from local PDFs on a serial actor with a bounded
+  cache. Reload reading positions when returning from the reader. Record
+  recent opens only when the source actually loaded.
+- SwiftUI list buttons can tint secondary metadata a faint accent color.
+  Use dynamic label colors for book titles and reading positions, and a
+  separator stroke to distinguish white PDF covers from the row background.

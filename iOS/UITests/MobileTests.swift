@@ -185,3 +185,54 @@ extension MobileTests {
     XCTAssertEqual(app.textFields["Title"].value as? String, "Recall")
   }
 }
+
+extension MobileTests {
+  func testBookshelfFolders() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    func create(_ name: String) {
+      tap("Folder actions")
+      tap("New folder")
+      let field = app.textFields["Name"]
+      field.tap()
+      field.typeText(name)
+      tap("Save")
+    }
+    tap("Browse folders")
+    create("Study")
+    tap("Study")
+    create("Reading")
+    tap("Up one level")
+    tap("Select")
+    tap("Select visible")
+    tap("Move (1)")
+    tap("Study / Reading")
+    XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 5))
+    tap("Folder actions")
+    tap("Rename folder")
+    let field = app.textFields["Name"]
+    field.tap()
+    field.typeText(" list")
+    tap("Save")
+    XCTAssertTrue(app.navigationBars["Reading list"].waitForExistence(timeout: 5))
+    tap("Folder actions")
+    tap("Move folder")
+    XCTAssertFalse(app.buttons["Study / Reading list"].exists)
+    tap("Bookshelf root")
+    tap("Reading list")
+    tap("Folder actions")
+    tap("Delete folder")
+    tap("Delete")
+    XCTAssertTrue(app.navigationBars["Bookshelf"].waitForExistence(timeout: 5))
+    tap("book-Field notes")
+    XCTAssertTrue(app.buttons["Excerpt"].waitForExistence(timeout: 5), app.debugDescription)
+  }
+}

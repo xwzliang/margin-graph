@@ -179,3 +179,43 @@ extension StudyTests {
     XCTAssertNotNil(try db.reviewItem(cardId: card.id))
   }
 }
+
+extension StudyTests {
+  @MainActor func testFoldersPreserveSourcesAndPreventCycles() async throws {
+    let db = try Database(inMemory: true)
+    let parent = DocumentFolder(name: "Parent")
+    let child = DocumentFolder(parentId: parent.id, name: "Child")
+    let leaf = DocumentFolder(parentId: child.id, name: "Leaf")
+    for folder in [parent, child, leaf] { try db.insertFolder(folder) }
+    XCTAssertEqual(FolderTree(try db.allFolders()).title(leaf.id), "Parent / Child / Leaf")
+    XCTAssertThrowsError(try FolderTree.Items.folder(parent.id).move(to: leaf.id, db: db))
+    XCTAssertThrowsError(try FolderTree.Items.folder(child.id).move(to: child.id, db: db))
+    let pdf = try samplePDF()
+    do {
+      _ = try await library.importSource(pdf, db: db, folder: UUID())
+      XCTFail("Missing destination accepted")
+    } catch { XCTAssertTrue(try db.allDocuments().isEmpty) }
+    let book = try await library.importSource(pdf, db: db, folder: child.id)
+    let duplicate = try await library.importSource(pdf, db: db, folder: parent.id)
+    XCTAssertEqual(duplicate.folderId, child.id)
+    let date = Date(timeIntervalSince1970: 1700000000)
+    try db.updateDocumentLastVisited(id: book.id, date: date)
+    XCTAssertEqual(try db.getDocument(id: book.id)?.lastVisited, date)
+    let data = try Data(contentsOf: library.source(book))
+    let other = Document(title: "Other", filePath: "other.pdf", md5: "other", totalPages: 3)
+    try db.insertDocument(other)
+    try FolderTree.Items.books([book.id, other.id]).move(to: leaf.id, db: db)
+    XCTAssertTrue(try db.allDocuments().allSatisfy { $0.folderId == leaf.id })
+    try FolderTree.Items.folder(leaf.id).move(to: parent.id, db: db)
+    try db.transaction { try db.deleteFolder(id: leaf.id) }
+    XCTAssertTrue(try db.allDocuments().allSatisfy { $0.folderId == parent.id })
+    XCTAssertEqual(try Data(contentsOf: library.source(book)), data)
+    XCTAssertEqual(try db.allTopics().count, 1)
+    try db.updateFolderParent(folderID: parent.id, parentID: child.id)
+    let malformed = FolderTree(try db.allFolders())
+    XCTAssertTrue([parent.id, child.id].contains { malformed.parent($0) == nil })
+    XCTAssertFalse(FolderTree.Items.folder(child.id).allows(parent.id, in: malformed))
+    try FolderTree.Items.folder(parent.id).move(to: nil, db: db)
+    XCTAssertEqual(FolderTree(try db.allFolders()).title(child.id), "Parent / Child")
+  }
+}
