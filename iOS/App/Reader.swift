@@ -529,11 +529,11 @@ struct Reader: View {
     }
     .sheet(isPresented: $crop) {
       if let page = pages.view.document?.page(at: pages.page), let book = pages.book {
-        ImageExcerpt(page: page, index: pages.page) { data, index in
+        ImageExcerpt(page: page, index: pages.page) { data, index, text in
           let key = try store.library.saveImage(data)
           let card = NoteCard(
             topicId: topic.id, bookMD5: book.md5, title: "Image · Page " + String(index + 1),
-            startPage: index, endPage: index, highlightPicHash: key)
+            highlightText: text, startPage: index, endPage: index, highlightPicHash: key)
           try db.insertCard(card)
           try refresh()
           selected = card.id
@@ -757,7 +757,8 @@ private struct CitationPicker: View {
 struct ImageExcerpt: View {
   let page: PDFPage
   let index: Int
-  let save: (Data, Int) throws -> Void
+  let save: (Data, Int, String) throws -> Void
+  @State private var recognitionCrop: Data?
   @Environment(\.dismiss) private var dismiss
   @State private var preview: UIImage?
   @State private var selection = CGRect.zero
@@ -807,6 +808,13 @@ struct ImageExcerpt: View {
           ProgressView()
         }
         Button("Select whole page") { selection = CGRect(x: 0, y: 0, width: 1, height: 1) }
+        Button("Recognize text", systemImage: "text.viewfinder") {
+          guard let image = preview?.cgImage else { return }
+          do {
+            error = nil
+            recognitionCrop = try Self.cropped(image, unitRect: selection)
+          } catch { self.error = error.localizedDescription }
+        }.disabled(selection.isEmpty || preview?.cgImage == nil)
         if let error { Text(error).foregroundStyle(.red) }
       }.padding().navigationTitle("Image excerpt").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -815,10 +823,20 @@ struct ImageExcerpt: View {
             Button("Save") {
               guard let image = preview?.cgImage else { return }
               do {
-                try save(Self.cropped(image, unitRect: selection), index)
+                try save(Self.cropped(image, unitRect: selection), index, "")
                 dismiss()
               } catch { self.error = error.localizedDescription }
             }.disabled(selection.isEmpty || preview?.cgImage == nil)
+          }
+        }
+        .navigationDestination(isPresented: Binding(
+          get: { recognitionCrop != nil }, set: { if !$0 { recognitionCrop = nil } }
+        )) {
+          if let data = recognitionCrop {
+            ImageTextReview(source: .crop(data), existing: "", savingImage: true) { text in
+              try save(data, index, text)
+              dismiss()
+            }
           }
         }
         .task { preview = page.thumbnail(of: CGSize(width: 1800, height: 1800), for: .cropBox) }

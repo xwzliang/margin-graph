@@ -730,3 +730,87 @@ extension StudyTests {
     XCTAssertEqual(PaneSplit(size: .zero, across: false, fraction: ratio).fraction(after: 2), 0.5)
   }
 }
+
+extension StudyTests {
+  @MainActor func testImageRecognition() async throws {
+    // Supply pixels alone. A PDF text layer cannot satisfy this test.
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 960, height: 320), format: format)
+    let blank = renderer.pngData { context in
+      UIColor.white.setFill()
+      context.fill(CGRect(x: 0, y: 0, width: 960, height: 320))
+    }
+    let data = renderer.pngData { _ in
+      UIImage(data: blank)?.draw(at: .zero)
+      "Notebook evidence".draw(
+        at: CGPoint(x: 50, y: 95),
+        withAttributes: [
+          .font: UIFont.systemFont(ofSize: 76), .foregroundColor: UIColor.black,
+        ])
+    }
+    let languages = try await ImageText.shared.languages()
+    XCTAssertTrue(languages.contains("en-US"))
+    let text = try await ImageText.shared.read(.crop(data))
+    XCTAssertTrue(text.localizedCaseInsensitiveContains("evidence"), text)
+    let key = try library.saveImage(data)
+    let url = try XCTUnwrap(library.imageURL(key))
+    let saved = try await ImageText.shared.read(.saved(url), language: "en-US")
+    XCTAssertTrue(saved.localizedCaseInsensitiveContains("notebook"), saved)
+    XCTAssertEqual(try Data(contentsOf: url), data)
+    let empty = try await ImageText.shared.read(.crop(blank))
+    XCTAssertEqual(empty, "")
+    XCTAssertThrowsError(try ExcerptImage.crop(Data([0, 1])).pixels(limit: 200))
+    XCTAssertLessThanOrEqual(try ExcerptImage.saved(url).pixels(limit: 200).width, 200)
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Scans")
+    try db.insertTopic(topic)
+    let card = NoteCard(
+      topicId: topic.id, title: "Scan", highlightText: text, startPage: 3, highlightPicHash: key)
+    try db.insertCard(card)
+    XCTAssertEqual(try db.searchCards(query: "evidence").map(\.id), [card.id])
+    XCTAssertEqual(try db.getCard(id: card.id)?.highlightPicHash, key)
+    XCTAssertEqual(try db.getCard(id: card.id)?.startPage, 3)
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 0)
+    let destination = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: destination.root) }
+    let (copy, unavailable) = try destination.importFolder(folder)
+    XCTAssertEqual(unavailable, 0)
+    XCTAssertEqual(try copy.searchCards(query: "evidence").map(\.id), [card.id])
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(destination.imageURL(key))), data)
+  }
+
+  func testImageTextDraft() {
+    XCTAssertEqual(
+      ImageText.combining("  New\nline ", with: "Old", replace: false), "Old\n\nNew\nline")
+    XCTAssertEqual(ImageText.combining("New", with: "Old", replace: true), "New")
+    XCTAssertEqual(ImageText.combining(" ", with: "Old", replace: true), "Old")
+    XCTAssertEqual(ImageText.combining("Old", with: "Old", replace: false), "Old")
+  }
+}
+
+extension StudyTests {
+  @MainActor func testChineseImageCrop() async throws {
+    let supported = try await ImageText.shared.languages()
+    let language = try XCTUnwrap(supported.first { $0.hasPrefix("zh-Hans") })
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 1100, height: 600), format: format)
+      .image { context in
+        UIColor.white.setFill()
+        context.fill(CGRect(x: 0, y: 0, width: 1100, height: 600))
+        let attributes: [NSAttributedString.Key: Any] = [
+          .font: UIFont.systemFont(ofSize: 84), .foregroundColor: UIColor.black,
+        ]
+        "读书笔记 学习计划".draw(at: CGPoint(x: 70, y: 80), withAttributes: attributes)
+        "Outside selection".draw(at: CGPoint(x: 70, y: 420), withAttributes: attributes)
+      }
+    let crop = try ImageExcerpt.cropped(
+      XCTUnwrap(image.cgImage), unitRect: CGRect(x: 0, y: 0, width: 1, height: 0.5))
+    let text = try await ImageText.shared.read(.crop(crop), language: language)
+    XCTAssertTrue(text.replacingOccurrences(of: " ", with: "").contains("学习计划"), text)
+    XCTAssertFalse(text.localizedCaseInsensitiveContains("Outside"))
+  }
+}

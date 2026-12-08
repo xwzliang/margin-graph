@@ -40,7 +40,7 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Markup uses individual marked regions when available, falling back to the
   enclosing rectangle. Colors map to the closest mobile hue. Sticky notes
   and free text become page notes. Check the preview on rotated pages,
-  scans and multi-column layouts. Mobile does not perform OCR here.
+  scans and multi-column layouts. Annotation import only reads existing marks.
 - Repeat scans skip matching regions and comments, including older single
   bounding boxes. Identical page notes on the same page are combined.
   Editing imported comments can make the originals appear again.
@@ -62,6 +62,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   Drag a rectangle or choose the whole page, then save. The card stores a
   PNG of the rendered region and links back to the page. Open it from the
   outline to rename it, add notes or assign it to a deck.
+- To make a scan searchable, select a region or the whole page and tap
+  **Recognize text**. Recognition runs locally on the selected image. Tap
+  the preview to zoom, correct the text and tap **Save**. This keeps the
+  image and its page link. Search finds the new card. The PDF stays unchanged.
+- On an existing image card, **Recognize text** lets you append to the excerpt
+  or replace it. Tap **Apply**, then save the card. If automatic recognition
+  misses words, choose a supported language and tap **Recognize again**.
+  Check reading order on multi-column pages. Smaller crops often help.
 - Add timestamp cards during playback. Open a card to return to its source.
 - Use **More → Documents** to switch books or add another source. On wide
   screens the map or outline appears beside the source. On a narrow phone,
@@ -203,7 +211,7 @@ Run the scheme's tests on an iPhone and an iPad simulator before a device.
 The debug UI fixture uses an in-memory database and a generated two-page
 PDF. Animations are disabled only for that fixture. Hosted tests cover selective PDF
 annotation import and export, replacement history, reconnecting sources, review scheduling, text exports,
-audio timestamps, image crops, portable folder transfers, deck membership and
+audio timestamps, image crops, on-device text recognition, portable folder transfers, deck membership and
 Anki export, folder moves and formatted notes. Normal launches open the persistent local library.
 
 ```sh

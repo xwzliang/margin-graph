@@ -1578,3 +1578,11 @@ the same whitespace normalization used on save.
 - Measure the available notebook area. An iPad window can be narrow and a landscape phone can fit two columns. Keep separate width and height fractions, clamp them to usable pane sizes at display time, and preserve the document share when swapping sides.
 - Keep transient drag translation inside the grip overlay. Use global translation so the preview cannot move its own coordinate system. Only commit the fraction on release. The guide line must ignore touches outside the handle.
 - In the iOS 18.1 simulator, transparent, disabled pane descendants still appeared in the UI test tree after applying accessibilityHidden to their container. Remove inactive panes and retain the PDFView, player, map zoom and outline query in the notebook owner. A retained outline filter must not expand folded branches in the map.
+
+### Recognizing text on mobile image cards
+
+- Recognize only the selected crop or the stored image. Use the same orientation-aware ImageIO thumbnail path for display and recognition, bound the decoded dimensions, and run Vision off the main actor. Keep the original image bytes and page anchor. Store reviewed text in the ordinary excerpt field so search, review and portable libraries use it.
+- A SwiftUI navigation destination can run its task again after returning from a language picker or enlarged preview. Track a completed scan separately from the chosen language. Only an explicit retry should replace corrections. Ignore canceled results.
+- Keep the recognition action above the asynchronously loaded image in the card form. A tall image can move controls below the visible sheet after the editor opens.
+- In the Mini’s 640-point form sheet, rows below a tall preview and multiline editor may not enter the accessibility tree until scrolled into view. Put the append/replace choice first so it is visible alongside Apply.
+- The default iPad confirmation dialog can hide its question and cancel action. Use an alert with explicit keep and replace actions when rerunning recognition could discard corrections.

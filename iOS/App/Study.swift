@@ -228,6 +228,11 @@ struct Study: View {
           } else {
             Text(card.heading).font(map ? .caption.bold() : .headline).lineLimit(2)
           }
+          if !map, card.highlightPicHash != nil, !card.highlightText.isEmpty,
+            card.highlightText != card.heading
+          {
+            Text(card.highlightText).font(.subheadline).lineLimit(3)
+          }
           if !card.notesText.isEmpty && card.notesText != card.heading {
             NotePreview(card: card, compact: true).font(.caption).lineLimit(3)
           }
@@ -316,6 +321,18 @@ struct Editor: View {
     NavigationStack {
       Form {
         Section("Card") {
+          if let key = card.highlightPicHash, !key.isEmpty {
+            NavigationLink("Recognize text") {
+              if let url = store.library.imageURL(key) {
+                ImageTextReview(source: .saved(url), existing: card.highlightText, savingImage: false) {
+                  card.highlightText = $0
+                }
+              } else {
+                ContentUnavailableView("Image unavailable", systemImage: "photo",
+                  description: Text("Import a library folder that includes this card’s image."))
+              }
+            }
+          }
           CardImage(key: card.highlightPicHash, limit: 520)
           TextField("Title", text: $card.title, axis: .vertical)
             .accessibilityLabel("Title").accessibilityIdentifier("Title")
@@ -608,14 +625,7 @@ private struct CardImage: View {
         let pixels = Int(limit * 3)
         let preview = await Task.detached(priority: .utility) { () -> UIImage? in
           guard let url = library.imageURL(key),
-            let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-            let cg = CGImageSourceCreateThumbnailAtIndex(
-              source, 0,
-              [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: pixels,
-              ] as CFDictionary)
+            let cg = try? ExcerptImage.saved(url).pixels(limit: pixels)
           else { return nil }
           return UIImage(cgImage: cg)
         }.value

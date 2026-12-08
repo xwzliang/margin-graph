@@ -660,3 +660,58 @@ extension MobileTests {
     tap("Cancel")
   }
 }
+
+extension MobileTests {
+  func testImageRecognition() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      if !button.isHittable { app.swipeUp() }
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'"))
+      .firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    book.tap()
+    tap("More")
+    tap("Capture image excerpt")
+    tap("Select whole page")
+    tap("Recognize text")
+    let again = app.buttons["Recognize again"]
+    XCTAssertTrue(again.waitForExistence(timeout: 60), app.debugDescription)
+    let field = app.descendants(matching: .any)["Recognized text"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(
+      (field.value as? String ?? "").localizedCaseInsensitiveContains("notes"), app.debugDescription
+    )
+    field.tap()
+    field.typeText(" proofreadscan ")
+    tap("Recognize again")
+    XCTAssertTrue(app.alerts["Replace your edits?"].waitForExistence(timeout: 5))
+    tap("Keep edits")
+    XCTAssertTrue((field.value as? String ?? "").contains("proofreadscan"))
+    tap("Save")
+    tap("Image · Page 1")
+    XCTAssertTrue(app.images["Image excerpt"].waitForExistence(timeout: 5))
+    tap("Recognize text")
+    XCTAssertTrue(again.waitForExistence(timeout: 60))
+    tap("Replace")
+    tap("Apply")
+    tap("Cancel")
+    let search = app.textFields["Search cards and tags"]
+    search.tap()
+    search.typeText("proofreadscan\n")
+    tap("Image · Page 1")
+    tap("Recognize text")
+    XCTAssertTrue(again.waitForExistence(timeout: 60))
+    tap("Replace")
+    tap("Apply")
+    tap("Save")
+    XCTAssertFalse(app.buttons["Image · Page 1"].exists)
+  }
+}
