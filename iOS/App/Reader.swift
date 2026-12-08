@@ -19,7 +19,7 @@ private final class HighlightTap: UITapGestureRecognizer {
   }
 }
 
-private struct PDFSurface: UIViewRepresentable {
+struct PDFSurface: UIViewRepresentable {
   let view: PDFView
   let tapped: (CGPoint) -> Void
   func makeCoordinator() -> Coordinator { Coordinator(tapped) }
@@ -273,8 +273,7 @@ struct Reader: View {
     }
   }
   func reveal(_ card: NoteCard, at line: HighlightRect? = nil) {
-    let matches = books.filter { Database.bookHashesMatch($0.md5, card.bookMD5 ?? "") }
-    let source = matches.first { $0.md5 == card.bookMD5 } ?? (matches.count == 1 ? matches.first : nil)
+    let source = card.reviewSource(in: books)
     if card.startPage != nil || !card.highlightRects.isEmpty || !card.excerptSegments.isEmpty,
       let book = source
     {

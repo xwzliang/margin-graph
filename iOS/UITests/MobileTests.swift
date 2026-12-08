@@ -43,6 +43,44 @@ final class MobileTests: XCTestCase {
     tap("Done")
   }
 
+  func testReviewSourceAndUndo() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes, 1 card'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 12), app.debugDescription)
+    notebook.tap()
+    tap("More")
+    tap("Review")
+    tap("Show answer")
+    tap("Open source")
+    XCTAssertTrue(app.otherElements["Active recall"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Page 2 of 2"].waitForExistence(timeout: 5), app.debugDescription)
+    tap("Review previous page")
+    XCTAssertTrue(app.staticTexts["Page 1 of 2"].waitForExistence(timeout: 5))
+    tap("Return to passage")
+    XCTAssertTrue(app.staticTexts["Page 2 of 2"].waitForExistence(timeout: 5), app.debugDescription)
+    tap("Return to review")
+    tap("Hard")
+    XCTAssertTrue(app.staticTexts["1 reviewed · 0% recalled"].waitForExistence(timeout: 5))
+    tap("Undo last grade")
+    tap("Good")
+    XCTAssertTrue(app.staticTexts["1 reviewed · 100% recalled"].waitForExistence(timeout: 5))
+    tap("Review all cards early")
+    tap("Start review")
+    tap("Show answer")
+    XCTAssertEqual(app.buttons["Good"].value as? String, "6 days")
+    tap("Good")
+    XCTAssertTrue(app.staticTexts["No cards due"].waitForExistence(timeout: 5))
+  }
+
   func testStudy() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -220,6 +258,14 @@ extension MobileTests {
     enter("Title", "Recall")
     tap("Save")
     app.navigationBars["Research"].buttons.element(boundBy: 0).tap()
+    tap("Study schedule")
+    tap("Review library (1)")
+    tap("Show answer")
+    tap("Again")
+    tap("Undo last grade")
+    app.navigationBars["Review"].buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(app.buttons["Review library (1)"].waitForExistence(timeout: 5))
+    app.navigationBars["Study schedule"].buttons.element(boundBy: 0).tap()
     tap("New deck")
     enter("Name", "Practice")
     tap("Create")

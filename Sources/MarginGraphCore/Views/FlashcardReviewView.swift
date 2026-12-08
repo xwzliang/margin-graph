@@ -109,10 +109,10 @@ public struct FlashcardReviewView: View {
 
             if showingAnswer {
                 HStack(spacing: 12) {
-                    gradeButton("Again", quality: 1, shortcut: "1")
-                    gradeButton("Hard", quality: 2, shortcut: "2")
-                    gradeButton("Good", quality: 4, shortcut: "3")
-                    gradeButton("Easy", quality: 5, shortcut: "4")
+                    gradeButton(.again, shortcut: "1")
+                    gradeButton(.hard, shortcut: "2")
+                    gradeButton(.good, shortcut: "3")
+                    gradeButton(.easy, shortcut: "4")
                 }
             } else {
                 Button("Show Answer") {
@@ -124,7 +124,7 @@ public struct FlashcardReviewView: View {
 
             Button("") {
                 if showingAnswer {
-                    grade(quality: 4)
+                    grade(.good)
                 } else {
                     showingAnswer = true
                 }
@@ -162,22 +162,22 @@ public struct FlashcardReviewView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func gradeButton(_ title: String, quality: Int, shortcut: KeyEquivalent) -> some View {
-        Button(title) {
-            grade(quality: quality)
+    private func gradeButton(_ rating: ReviewGrade, shortcut: KeyEquivalent) -> some View {
+        Button(rating.title) {
+            grade(rating)
         }
         .buttonStyle(.borderedProminent)
         .keyboardShortcut(shortcut, modifiers: [])
         .frame(minWidth: 100)
     }
 
-    private func grade(quality: Int) {
+    private func grade(_ rating: ReviewGrade) {
         guard index < cards.count else { return }
-        if let item = try? database.recordCardReview(id: cards[index].id, quality: quality) {
+        if let item = try? database.recordCardReview(id: cards[index].id, quality: rating.rawValue) {
             nextDueDates.append(item.dueDate)
         }
         reviewedCount += 1
-        if quality >= 3 { successfulCount += 1 }
+        if rating.successful { successfulCount += 1 }
 
         if index + 1 >= cards.count {
             finished = true

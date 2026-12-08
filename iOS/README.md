@@ -116,8 +116,23 @@ device builds. The Mac app still builds through Swift Package Manager.
   use **Select visible** for a batch. Tap a card to open its notebook and source. Swipe to remove
   it from the deck. Renaming
   or deleting a deck leaves notebook cards and schedules intact.
-- Review a notebook from More or a deck from the shelf. Grades use the
-  desktop scheduler. Brackets and cloze markup can hide answers.
+- Open **Study schedule** on the shelf to review all due cards once, even
+  across overlapping decks. See new and returning cards, expand the next
+  seven scheduled days, or search notebooks and decks. Sort by name or
+  last review and filter to groups with due cards. Pull down to refresh.
+  You can also review one notebook from More or one deck from the shelf.
+- Brackets and cloze markup hide answers. Reveal the answer to see tags,
+  source details and the interval for each grade. **Open source** opens a
+  separate PDF or media preview at the saved passage or timestamp when
+  available. Return to the same question without changing its grade.
+- Grades now match the Mac. **Again** and **Hard** reset repetitions and
+  schedule the card for the next day. **Good** and **Easy** count as recalled.
+  Existing schedules stay intact until you grade a card. With a keyboard,
+  use Space to reveal or mark Good and 1–4 to choose a grade in display order.
+- **Undo last grade** restores the prior schedule and review date within
+  this session. It also works from the summary, which shows recall, grade
+  counts and the next due date. When caught up, **Review all cards early**
+  starts a new session. Any grades you give there change the schedule.
 - Use **Share Anki TSV** in a notebook or deck for the same text export as
   on Mac. Skip the header on import and map Front, Back, Tags, SourceBook
   and Page. Enable HTML for line breaks. Images and schedules stay in

@@ -1372,16 +1372,7 @@ public final class Database: @unchecked Sendable {
             bind(date.timeIntervalSince1970, to: 1, in: statement)
             var result: [ReviewItem] = []
             while sqlite3_step(statement) == SQLITE_ROW {
-                if let cardId = text(statement, 0).flatMap(UUID.init(uuidString:)) {
-                    result.append(ReviewItem(
-                        cardId: cardId,
-                        easeFactor: double(statement, 1) ?? 2.5,
-                        intervalDays: int(statement, 2) ?? 0,
-                        repetitions: int(statement, 3) ?? 0,
-                        dueDate: Date(timeIntervalSince1970: double(statement, 4) ?? 0),
-                        lastReviewed: double(statement, 5).map(Date.init(timeIntervalSince1970:))
-                    ))
-                }
+                if let item = decodeReviewItem(statement) { result.append(item) }
             }
             return result
         }

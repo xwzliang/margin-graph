@@ -25,7 +25,24 @@ public extension Database {
     }
 
     func reviewItem(cardId: UUID) throws -> ReviewItem? {
-        try dueReviewItems(asOf: .distantFuture).first { $0.cardId == cardId }
+        try withStatement("SELECT card_id,ease_factor,interval_days,repetitions,due_date,last_reviewed FROM review_items WHERE card_id = ?") { statement in
+            bind(cardId.uuidString, to: 1, in: statement)
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return nil
+            case SQLITE_ROW: return decodeReviewItem(statement)
+            default: throw DatabaseError.sqlite("Could not read the review schedule.")
+            }
+        }
+    }
+
+    internal func decodeReviewItem(_ statement: OpaquePointer) -> ReviewItem? {
+        guard let id = text(statement, 0).flatMap(UUID.init(uuidString:)) else { return nil }
+        return ReviewItem(
+            cardId: id, easeFactor: double(statement, 1) ?? 2.5,
+            intervalDays: int(statement, 2) ?? 0, repetitions: int(statement, 3) ?? 0,
+            dueDate: Date(timeIntervalSince1970: double(statement, 4) ?? 0),
+            lastReviewed: double(statement, 5).map(Date.init(timeIntervalSince1970:))
+        )
     }
 
     func dueCardsForTopic(id: UUID, date: Date = Date()) throws -> [NoteCard] {

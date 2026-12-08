@@ -424,79 +424,6 @@ struct Editor: View {
   }
 }
 
-struct Review: View {
-  var topic: UUID? = nil
-  var deck: UUID? = nil
-  @EnvironmentObject var store: Store
-  @State private var queue: [NoteCard] = []
-  @State private var revealed = false
-  @State private var error: String?
-  var body: some View {
-    VStack {
-      if let card = queue.first {
-        Text("\(queue.count) remaining").foregroundStyle(.secondary)
-        ScrollView {
-          VStack(spacing: 18) {
-            Text(
-              card.title.isEmpty && card.highlightText.isEmpty
-                ? ClozeParser.masked(card.notesText)
-                : ClozeParser.masked(card.title + "\n" + card.highlightText)
-            ).font(.title2)
-            CardImage(key: card.highlightPicHash, limit: 440)
-            if revealed {
-              Divider()
-              let prompt = [card.title, card.highlightText].filter { !$0.isEmpty }.joined(
-                separator: "\n\n")
-              if !prompt.isEmpty { Text(ClozeParser.revealed(prompt)) }
-              if !card.notesText.isEmpty {
-                if ClozeParser.revealed(card.notesText) == card.notesText {
-                  NotePreview(card: card)
-                } else {
-                  Text(ClozeParser.revealed(card.notesText))
-                }
-              }
-            }
-          }.textSelection(.enabled).padding()
-        }
-        if revealed {
-          HStack {
-            ForEach([1, 3, 4, 5], id: \.self) { grade in
-              Button(["", "Again", "", "Hard", "Good", "Easy"][grade]) {
-                do {
-                  guard let db = store.db else { return }
-                  try db.transaction {
-                    _ = try db.recordCardReview(id: card.id, quality: grade)
-                    if let id = deck ?? topic { try db.recordDeckReview(id: id) }
-                  }
-                  queue.removeFirst()
-                  revealed = false
-                } catch { self.error = error.localizedDescription }
-              }
-            }
-          }.buttonStyle(.bordered)
-        } else {
-          Button("Show answer") { revealed = true }.buttonStyle(.borderedProminent)
-        }
-      } else {
-        ContentUnavailableView("No cards due", systemImage: "checkmark.circle")
-      }
-      if let error { Text(error).foregroundStyle(.red) }
-    }.padding().navigationTitle("Review").navigationBarTitleDisplayMode(.inline)
-      .task {
-        do {
-          if let topic, let db = store.db {
-            let ids = Set(
-              NoteCard.filterMarginNoteDocumentRootCard(from: try db.cardsForTopic(id: topic)).map(
-                \.id))
-            queue = try db.dueCardsForTopic(id: topic).filter { ids.contains($0.id) }
-          } else if let deck {
-            queue = try store.db?.dueCardsForDeck(deckId: deck) ?? []
-          }
-        } catch { self.error = error.localizedDescription }
-      }
-  }
-}
-
 private struct MovableCard: View {
   let card: NoteCard
   let move: (CGSize?) -> Void
@@ -605,7 +532,7 @@ private struct ZoomCanvas<Content: View>: View {
   }
 }
 
-private struct CardImage: View {
+struct CardImage: View {
   @EnvironmentObject var store: Store
   let key: String?
   let limit: CGFloat
@@ -650,11 +577,20 @@ struct DeckDetail: View {
   @State private var share: SharedFile?
   private var deck: CardDeck? { store.decks.first { $0.id == id } }
 
-  private func reload() throws {
+  @State private var revision = UUID()
+
+  private func reload() async {
     guard let db = store.db else { return }
-    cards = try db.cardsForDeck(deckId: id)
-    due = Set(try db.dueCardsForDeck(deckId: id).map(\.id))
-    lastReview = try db.allDeckReviews()[id]
+    do {
+      let (members, pending, last) = try await Task.detached(priority: .userInitiated) { [id] in
+        let plan = try StudySchedule.load(db, deck: id)
+        return (try db.cardsForDeck(deckId: id), Set(plan.due(plan.ids)), try db.allDeckReviews()[id])
+      }.value
+      guard !Task.isCancelled else { return }
+      cards = members
+      due = pending
+      lastReview = last
+    } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
   }
 
   var body: some View {
@@ -698,7 +634,7 @@ struct DeckDetail: View {
             Button("Remove", role: .destructive) {
               store.run {
                 try store.db?.removeCardsFromDeck(cardIds: [card.id], deckId: id)
-                try reload()
+                revision = UUID()
               }
             }
           }
@@ -714,13 +650,13 @@ struct DeckDetail: View {
     }
     .navigationTitle(deck?.title ?? "Deck")
     .searchable(text: $query, prompt: "Find a card")
-    .onAppear { store.run { try reload() } }
+    .task(id: revision) { await reload() }
     .sheet(item: $share) { ShareSheet(file: $0) }
     .sheet(isPresented: $adding) {
       DeckPicker(existing: Set(cards.map(\.id))) { ids in
         guard let db = store.db else { return }
         try db.transaction { try db.addCardsToDeck(cardIds: ids, deckId: id) }
-        try reload()
+        revision = UUID()
       }
     }
     .alert("Rename deck", isPresented: $renaming) {

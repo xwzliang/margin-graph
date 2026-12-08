@@ -2,6 +2,24 @@ import XCTest
 @testable import MarginGraphCore
 
 final class FlashcardReviewTests: XCTestCase {
+    func testSharedReviewGradesAndIndexedLookup() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Practice")
+        let card = NoteCard(topicId: topic.id, title: "Question")
+        try db.insertTopic(topic)
+        try db.insertCard(card)
+        XCTAssertEqual(ReviewGrade.allCases.map(\.rawValue), [1, 2, 4, 5])
+        XCTAssertEqual(ReviewGrade.allCases.filter(\.successful), [.good, .easy])
+        XCTAssertNil(try db.reviewItem(cardId: card.id))
+        let first = try db.recordCardReview(id: card.id, quality: ReviewGrade.good.rawValue)
+        let next = SRSEngine.calculate(item: first, quality: ReviewGrade.good.rawValue)
+        XCTAssertEqual(next.intervalDays, 6)
+        let hard = try db.recordCardReview(id: card.id, quality: ReviewGrade.hard.rawValue)
+        XCTAssertEqual(hard.repetitions, 0)
+        XCTAssertEqual(hard.intervalDays, 1)
+        XCTAssertEqual(try db.reviewItem(cardId: card.id), try db.dueReviewItems(asOf: .distantFuture).first)
+    }
+
     func testClozeParserMasksAndRevealsSupportedForms() {
         let text = "Alpha {{c1::beta}} gamma {{delta}} and [epsilon]."
         XCTAssertEqual(

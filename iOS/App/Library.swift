@@ -45,6 +45,19 @@ struct MobileApp: App {
           let sample = try samplePDF()
           if CommandLine.arguments.contains("-sampleAnnotations") {
             load(try annotatedSample(sample, in: library.root))
+          } else if CommandLine.arguments.contains("-sampleReview") {
+            load(sample) { book in
+              guard let topic = try fixture.allTopics().first else { return }
+              let pages = Pages()
+              pages.show(book, library: self.library, cards: [], page: 1)
+              pages.query = "Active recall"
+              pages.find()
+              var card = try pages.excerpt(topic: topic.id)
+              card.notesText = "Recall the idea before checking your notes."
+              card.tags = ["practice"]
+              try fixture.insertCard(card)
+              try self.refresh()
+            }
           } else {
             load(sample)
           }
@@ -204,6 +217,11 @@ struct Shelf: View {
           } label: {
             Label("Browse folders", systemImage: "folder")
           }
+          NavigationLink {
+            ReviewLibrary()
+          } label: {
+            Label("Study schedule", systemImage: "calendar.badge.clock")
+          }
         }
         Section("Notebooks") {
           ForEach(store.topics.filter { matches($0.title) }) { topic in
@@ -211,7 +229,8 @@ struct Shelf: View {
               Label {
                 VStack(alignment: .leading) {
                   Text(topic.title).font(.headline)
-                  Text("\(store.counts[topic.id,default:0]) cards").font(.caption).foregroundStyle(
+                  let count = store.counts[topic.id, default: 0]
+                  Text(count == 1 ? "1 card" : "\(count) cards").font(.caption).foregroundStyle(
                     .secondary)
                 }.padding(.vertical, 4)
               } icon: {

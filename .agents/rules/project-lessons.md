@@ -1593,3 +1593,11 @@ the same whitespace normalization used on save.
 - Desktop reference links point to a bibliography path. A mobile Files selection may only grant temporary access. Save a self-contained notebook entry in SQLite, expand parsed macros and omit the old attachment field. Keep desktop reference links intact.
 - Parse catalogs, match identifiers and inspect a separate PDFDocument off the main actor. A local inspection must not trigger network lookup. Offer ISBN lookup separately and let the reader review the draft.
 - Give editable multiline SwiftUI fields a stable accessibility identifier and label. An empty field found by placeholder can stop matching the same XCTest query as soon as it gains focus or receives text.
+
+### Mobile study schedules
+
+- Share the grade mapping with the Mac. Hard has quality 2 and resets repetitions. A numeric shortcut is the display position, not the scheduler quality.
+- Deck membership initializes an ungraded review_items row. Use last_reviewed to identify returning cards, and distinguish an absent schedule from an initialized one when undoing a grade. Restore the group timestamp in the same transaction. Compare persisted values before undo so another session’s newer grade survives.
+- Filter synthetic roots against the complete notebook before selecting due cards or deck members. Count the library by unique card, independently of overlapping deck memberships. Keep large notebook decoding off the main actor and look up individual schedules by indexed card ID.
+- Use a separate PDFView or player for review previews. Returning from a passage should preserve the answer and leave the main reader’s position alone.
+- A continuous PDF preview can expose the requested text while still reporting the preceding page. For review, use single-page mode, lay out the mounted view before navigating and explicitly select the passage page. Test the page number after opening, paging away and returning. Give the sheet’s page buttons distinct identifiers because the notebook controls behind it can remain in the XCTest tree.

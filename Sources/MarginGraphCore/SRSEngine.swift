@@ -1,5 +1,12 @@
 import Foundation
 
+public enum ReviewGrade: Int, CaseIterable, Sendable {
+    case again = 1, hard = 2, good = 4, easy = 5
+
+    public var title: String { String(describing: self).capitalized }
+    public var successful: Bool { rawValue >= 3 }
+}
+
 public enum SRSEngine {
     public static func review(_ item: ReviewItem, grade: Int, at reviewDate: Date = Date(), calendar: Calendar = .current) -> ReviewItem {
         let grade = min(5, max(0, grade))
