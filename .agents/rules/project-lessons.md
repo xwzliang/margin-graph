@@ -1548,3 +1548,20 @@ the same whitespace normalization used on save.
 - Launch arguments can override a mutable AppStorage preference on refresh.
   In UI tests select the desired layout through the visible control and
   measure the displacement at a non-unit zoom.
+
+### Portable PDF versions
+- Desktop history keys are absolute paths. Mobile keys are document-scoped
+  filenames because the sandbox root can move on update. Share the geometry
+  checks and transactional history transitions without converting a mobile
+  key to an absolute URL. Resolve only names belonging to the current book.
+- Preserve the stable document ID and hash. Compare the actual PDFs, show
+  both pages for visual inspection, and recheck the current catalog path
+  inside the commit. Equal geometry cannot detect reordered text.
+- Keep the portable active file at Sources/<document ID>.pdf for compatibility.
+  Copy reachable predecessors and redo files separately. Rebase both ends of
+  every history edge when crossing platforms. Resolve assets from the exported
+  snapshot so concurrent replacements cannot change which bytes it describes.
+  Restore Mac hash sidecars since revised PDF bytes have a different digest.
+- Keep the confirmation action in the sheet toolbar. A long comparison
+  form on iPad can put the last row outside the visible sheet. Bound the
+  thumbnail height and offer full-page zoom for detailed checks.

@@ -8,6 +8,45 @@ transfer = runpy.run_path(str(Path(__file__).with_name("mobile-library.py")))["t
 
 
 class TransferTests(unittest.TestCase):
+    def test_versions_round_trip_and_reject_foreign_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            identifier = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
+            for name in ("old", "current", "next"):
+                (root / (name + ".pdf")).write_bytes(name.encode())
+            db = sqlite3.connect(root / "library.sqlite")
+            self.addCleanup(db.close)
+            db.executescript("""
+                CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT, md5 TEXT);
+                CREATE TABLE cards(highlight_pic_hash TEXT);
+                CREATE TABLE pdf_replacement_history(replacement_path TEXT PRIMARY KEY, previous_path TEXT);
+                CREATE TABLE pdf_replacement_redo(document_md5 TEXT, previous_path TEXT, replacement_path TEXT);
+                INSERT INTO pdf_replacement_history VALUES ('current.pdf','old.pdf');
+                INSERT INTO pdf_replacement_redo VALUES ('book','current.pdf','next.pdf');
+            """)
+            db.execute("INSERT INTO documents VALUES (?, 'current.pdf', 'pdf', 'book')", (identifier,))
+            db.commit()
+            folder = root / "portable"
+            self.assertEqual(transfer(root / "library.sqlite", folder), 0)
+            self.assertEqual((folder / "Sources" / (identifier + ".pdf")).read_bytes(), b"current")
+            self.assertEqual(transfer(folder, root / "restored", restore=True), 0)
+            copy = sqlite3.connect(root / "restored/MarginGraph.sqlite")
+            self.addCleanup(copy.close)
+            current, = copy.execute("SELECT file_path FROM documents").fetchone()
+            old, = copy.execute("SELECT previous_path FROM pdf_replacement_history WHERE replacement_path=?", (current,)).fetchone()
+            new, = copy.execute("SELECT replacement_path FROM pdf_replacement_redo WHERE previous_path=?", (current,)).fetchone()
+            self.assertEqual([Path(p).read_bytes() for p in (old, current, new)], [b"old", b"current", b"next"])
+            self.assertEqual(Path(new + ".md5").read_text(), "book")
+            self.assertEqual(transfer(root / "restored/MarginGraph.sqlite", root / "again"), 0)
+            self.assertEqual({p.read_bytes() for p in (root / "again/Versions").iterdir()}, {b"old", b"next"})
+            portable = sqlite3.connect(folder / "MarginGraph.sqlite")
+            self.addCleanup(portable.close)
+            portable.execute("UPDATE pdf_replacement_history SET previous_path='../old.pdf'")
+            portable.commit()
+            with self.assertRaisesRegex(ValueError, "Invalid portable"):
+                transfer(folder, root / "unsafe", restore=True)
+            self.assertFalse((root / "unsafe").exists())
+
     def test_round_trip_including_wal_and_missing_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

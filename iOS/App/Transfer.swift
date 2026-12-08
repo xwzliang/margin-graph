@@ -11,6 +11,7 @@ struct Library: Identifiable {
   var root: URL { URL.applicationSupportDirectory.appending(path: id.uuidString) }
   var database: URL { root.appending(path: "MarginGraph.sqlite") }
   func source(_ book: Document) -> URL {
+    if !book.isMedia, book.ownsPDF(book.filePath) { return root.appending(path: book.filePath) }
     let ext = book.isMedia ? URL(fileURLWithPath: book.filePath).pathExtension : "pdf"
     return root.appending(path: book.id.uuidString).appendingPathExtension(ext)
   }
@@ -180,7 +181,7 @@ extension Library {
   }
 
   // Only copy referenced, regular files. Never follow a link supplied by a transfer folder.
-  private static func copyFile(_ input: URL, to output: URL) throws {
+  static func copyFile(_ input: URL, to output: URL) throws {
     let values = try input.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
     guard values.isRegularFile == true, values.isSymbolicLink != true else {
       throw DatabaseError.open("Expected a regular file named " + input.lastPathComponent)
@@ -192,7 +193,8 @@ extension Library {
     let fm = FileManager.default
     let sources = folder.appending(path: "Sources", directoryHint: .isDirectory)
     let images = folder.appending(path: "Media", directoryHint: .isDirectory)
-    for dir in [sources, images] {
+    let versions = folder.appending(path: "Versions", directoryHint: .isDirectory)
+    for dir in [sources, images, versions] {
       if exporting {
         try fm.createDirectory(at: dir, withIntermediateDirectories: false)
       } else if fm.fileExists(atPath: dir.path) {
@@ -206,7 +208,16 @@ extension Library {
     var missing = 0
     for book in try db.allDocuments() {
       let local = source(book)
-      let portable = sources.appendingPathComponent(local.lastPathComponent)
+      let portable = sources.appendingPathComponent(book.isMedia ? local.lastPathComponent : book.originalPDFName)
+      if !book.isMedia {
+        for name in try otherVersions(book, db: db) {
+          let saved = root.appending(path: name)
+          let archived = versions.appending(path: name)
+          let input = exporting ? saved : archived
+          guard fm.fileExists(atPath: input.path) else { missing += 1; continue }
+          try Self.copyFile(input, to: exporting ? archived : saved)
+        }
+      }
       let input = exporting ? local : portable
       guard fm.fileExists(atPath: input.path) else {
         missing += 1
@@ -253,8 +264,9 @@ extension Library {
       let snapshot = try SharedFile("MarginGraph.sqlite")
       defer { try? fm.removeItem(at: snapshot.url.deletingLastPathComponent()) }
       try db.writeSnapshot(to: snapshot.url)
-      let missing = try transferAssets(db: db, folder: staging, exporting: true)
       try Self.copyFile(snapshot.url, to: staging.appending(path: "MarginGraph.sqlite"))
+      // Resolve the active PDF and its history from the exact exported snapshot.
+      let missing = try transferAssets(db: Database(url: snapshot.url), folder: staging, exporting: true)
       try fm.moveItem(at: staging, to: output)
       return (output, missing)
     } catch {

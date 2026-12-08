@@ -539,3 +539,80 @@ extension StudyTests {
     XCTAssertNil(try db.getCard(id: child.id)?.mindPos)
   }
 }
+
+extension StudyTests {
+  @MainActor func testReplaceRestoreRedoAndTransferPDF() async throws {
+    let db = try Database(inMemory: true)
+    let input = try samplePDF()
+    let book = try await library.importSource(input, db: db)
+    let original = try Data(contentsOf: library.source(book))
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Keep", startPage: 1)
+    try db.insertCard(card)
+    try db.setBookmark(md5: book.md5, pageIndex: 1, isBookmarked: true)
+    try db.updateDocumentPosition(md5: book.md5, pageIndex: 1, pageOffsetY: 0)
+    let file = try annotatedSample(input, in: library.root)
+    let revised = try Data(contentsOf: file)
+    let pending = try PendingPDF(book: book, library: library, action: .replace, url: file)
+    XCTAssertEqual(try db.getDocument(id: book.id)?.filePath, book.filePath)
+    try FileManager.default.removeItem(at: file)
+    let updated = try pending.apply(db: db)
+    XCTAssertThrowsError(try pending.apply(db: db))
+    XCTAssertEqual(updated.id, book.id)
+    XCTAssertEqual(updated.md5, book.md5)
+    XCTAssertEqual(updated.lastPageIndex, 1)
+    XCTAssertEqual(try Data(contentsOf: library.source(updated)), revised)
+    XCTAssertEqual(try Data(contentsOf: library.source(book)), original)
+    XCTAssertEqual(try db.getBookmarks(for: book.md5), [1])
+    XCTAssertEqual(try db.getCard(id: card.id)?.startPage, 1)
+    XCTAssertEqual(try db.documentsForTopic(id: topic.id).first?.filePath, updated.filePath)
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 0)
+    XCTAssertEqual(
+      try Data(contentsOf: folder.appending(path: "Sources/" + book.originalPDFName)), revised)
+    let other = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: other.root) }
+    let (copy, unavailable) = try other.importFolder(folder)
+    XCTAssertEqual(unavailable, 0)
+    let old = try XCTUnwrap(other.versions(updated, db: copy).previous)
+    let restored = try PendingPDF(
+      book: updated, library: other, action: .restore,
+      url: other.root.appending(path: old)
+    ).apply(db: copy)
+    XCTAssertEqual(try Data(contentsOf: other.source(restored)), original)
+    let next = try XCTUnwrap(other.versions(restored, db: copy).next)
+    let redo = try PendingPDF(
+      book: restored, library: other, action: .redo, url: other.root.appending(path: next))
+    let again = try redo.apply(db: copy)
+    XCTAssertEqual(try Data(contentsOf: other.source(again)), revised)
+    let back = try PendingPDF(
+      book: again, library: other, action: .restore, url: other.root.appending(path: old)
+    ).apply(db: copy)
+    _ = try PendingPDF(book: back, library: other, action: .replace, url: input).apply(db: copy)
+    XCTAssertNil(try other.versions(back, db: copy).next)
+    XCTAssertThrowsError(try redo.apply(db: copy))
+  }
+
+  @MainActor func testRejectIncompatiblePDFVersions() async throws {
+    let db = try Database(inMemory: true)
+    let input = try samplePDF()
+    let book = try await library.importSource(input, db: db)
+    let pdf = try XCTUnwrap(PDFDocument(url: input))
+    let file = library.root.appending(path: "wrong.pdf")
+    let page = try XCTUnwrap(pdf.page(at: 1))
+    page.rotation = 90
+    XCTAssertTrue(pdf.write(to: file))
+    XCTAssertThrowsError(try PendingPDF(book: book, library: library, action: .replace, url: file))
+    page.rotation = 0
+    page.setBounds(CGRect(x: 0, y: 0, width: 300, height: 400), for: .cropBox)
+    XCTAssertTrue(pdf.write(to: file))
+    XCTAssertThrowsError(try PendingPDF(book: book, library: library, action: .replace, url: file))
+    pdf.removePage(at: 1)
+    XCTAssertTrue(pdf.write(to: file))
+    XCTAssertThrowsError(try PendingPDF(book: book, library: library, action: .replace, url: file))
+    XCTAssertFalse(book.ownsPDF("../" + book.originalPDFName))
+    XCTAssertFalse(book.ownsPDF(UUID().uuidString + ".pdf"))
+    XCTAssertEqual(try db.getDocument(id: book.id)?.filePath, book.filePath)
+    XCTAssertTrue(try library.otherVersions(book, db: db).isEmpty)
+  }
+}

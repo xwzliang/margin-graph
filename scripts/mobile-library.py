@@ -40,6 +40,70 @@ def rendered_book(path, digest, directories):
     return None
 
 
+def take_history(copy):
+    """Rebuild only reachable history in the destination's path namespace."""
+    tables = {row[0] for row in copy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    back, forward = {}, {}
+    if "pdf_replacement_history" in tables:
+        back.update(copy.execute("SELECT replacement_path,previous_path FROM pdf_replacement_history"))
+        copy.execute("DELETE FROM pdf_replacement_history")
+    if "pdf_replacement_redo" in tables:
+        for digest, old, new in copy.execute(
+                "SELECT document_md5,previous_path,replacement_path FROM pdf_replacement_redo"):
+            forward[digest, old] = new
+        copy.execute("DELETE FROM pdf_replacement_redo")
+    return back, forward
+
+
+def copy_history(copy, history, source, output, identifier, digest, raw, active, restore):
+    back, forward = history
+    prefix = str(uuid.UUID(identifier)).upper()
+    portable = prefix + ".pdf"
+    valid = re.compile(re.escape(prefix) + r"(?:-[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})?\.pdf")
+    start = (raw if valid.fullmatch(raw) else portable) if restore else raw
+    if start not in back and (digest, start) not in forward:
+        return 0
+    if restore:
+        active.with_suffix(".pdf.md5").write_text(digest, encoding="utf-8")
+    else:
+        copy.execute("UPDATE documents SET file_path=? WHERE id=?", (portable, identifier))
+    missing = 0
+    visited = {start}
+    for undo in (True, False):
+        key = start
+        current = str(active) if restore else portable
+        while (other := back.get(key) if undo else forward.get((digest, key))) is not None:
+            if other in visited:
+                raise ValueError("Cycle in PDF version history")
+            visited.add(other)
+            if restore:
+                if not valid.fullmatch(other):
+                    raise ValueError("Invalid portable PDF version name")
+                original = source / "Versions" / other
+                target = output / ".MarginGraphPDFReplacements" / str(uuid.uuid4()) / "Version.pdf"
+                mapped = str(target)
+            else:
+                original = source.parent / other
+                mapped = prefix + "-" + str(uuid.uuid4()).upper() + ".pdf"
+                target = output / "Versions" / mapped
+            if not regular(original):
+                print(f"Missing PDF version for {identifier}")
+                missing += 1
+                break
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(original, target)
+            if restore:
+                target.with_suffix(".pdf.md5").write_text(digest, encoding="utf-8")
+            if undo:
+                copy.execute("INSERT INTO pdf_replacement_history(replacement_path,previous_path) VALUES(?,?)",
+                             (current, mapped))
+            else:
+                copy.execute("INSERT INTO pdf_replacement_redo(document_md5,previous_path,replacement_path) VALUES(?,?,?)",
+                             (digest, current, mapped))
+            key, current = other, mapped
+    return missing
+
+
 def transfer(source, output, *, restore=False, media=(), documents=()):
     source = source.resolve(strict=True)
     output = output.absolute()
@@ -47,7 +111,7 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
     if not regular(database):
         raise ValueError("Expected a MarginGraph SQLite database")
     if restore:
-        for directory in ("Sources", "Media"):
+        for directory in ("Sources", "Media", "Versions"):
             if (source / directory).is_symlink():
                 raise ValueError("Transfer directories cannot be symbolic links")
         media = [source / "Media"]
@@ -69,6 +133,7 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
             copy.execute("PRAGMA journal_mode=DELETE")
             copy.execute("PRAGMA trusted_schema=OFF")
             books = copy.execute("SELECT id, file_path, document_type, md5 FROM documents").fetchall()
+            history = take_history(copy)
             for identifier, raw, kind, digest in books:
                 path = Path(raw or "")
                 ext = path.suffix if kind in ("audio", "video") else ".pdf"
@@ -85,6 +150,8 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
                     continue
                 target = output / "Sources" / name
                 shutil.copyfile(path, target)
+                if kind not in ("audio", "video"):
+                    missing += copy_history(copy, history, source, output, identifier, digest, raw or "", target, restore)
                 if restore:
                     copy.execute("UPDATE documents SET file_path=? WHERE id=?", (str(target), identifier))
 

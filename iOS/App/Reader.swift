@@ -231,6 +231,7 @@ struct Reader: View {
   @State private var share: SharedFile?
   @State private var search = false
   @State private var crop = false
+  @State private var versions: Document?
   @State private var importing: Document?
   @State private var contents = false
   @State private var bookmarks = false
@@ -366,6 +367,7 @@ struct Reader: View {
           Button("Import PDF highlights") {
             importing = pages.book
           }
+          Button("Replace PDF or restore version") { versions = pages.book }
           Button("Share highlighted PDF") {
             store.run {
               let file = try SharedFile("Highlighted.pdf")
@@ -422,6 +424,17 @@ struct Reader: View {
           openedInitialCard = true
           select(card)
         }
+      }
+    }
+    .onChange(of: store.books) { _, catalog in
+      // Another window can switch the PDF while this reader stays open.
+      guard let current = pages.book, !current.isMedia,
+        let updated = catalog.first(where: { $0.id == current.id }),
+        updated.filePath != current.filePath else { return }
+      let page = pages.page
+      store.run {
+        books = try db.documentsForTopic(id: topic.id)
+        show(updated, page: page)
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: pages.view)) {
@@ -525,6 +538,13 @@ struct Reader: View {
       NavigationStack { Review(topic: topic.id).toolbar { Button("Done") { review = false } } }
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
+    .sheet(item: $versions) { book in
+      PDFVersions(book: book, library: store.library, db: db, initialPage: pages.page) { updated in
+        let page = pages.page
+        store.run { try refresh() }
+        show(updated, page: page)
+      }
+    }
     .sheet(item: $importing) { book in
       PDFImportSheet(url: store.library.source(book), topic: topic.id, hash: book.md5, cards: cards) { items in
         try db.transaction { for card in items { try db.insertCard(card) } }

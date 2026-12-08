@@ -11,21 +11,9 @@ public enum PDFDocumentReplacement {
     }
 
     public static func history(for document: Document, in database: Database) throws -> History {
-        try database.withStatement("""
-            SELECT
-                (SELECT previous_path FROM pdf_replacement_history WHERE replacement_path = ?1),
-                (SELECT replacement_path FROM pdf_replacement_redo WHERE previous_path = ?1 AND document_md5 = ?2)
-            """) { statement in
-            database.bind(document.filePath, to: 1, in: statement)
-            database.bind(document.md5, to: 2, in: statement)
-            guard sqlite3_step(statement) == SQLITE_ROW else {
-                throw DatabaseError.sqlite("Unable to read PDF replacement history.")
-            }
-            return History(
-                previous: database.text(statement, 0).map { URL(fileURLWithPath: $0) },
-                next: database.text(statement, 1).map { URL(fileURLWithPath: $0) }
-            )
-        }
+        let paths = try PDFRevision.history(document.filePath, hash: document.md5, in: database)
+        return History(previous: paths.previous.map { URL(fileURLWithPath: $0) },
+                       next: paths.next.map { URL(fileURLWithPath: $0) })
     }
 
     public static func previousURL(for document: Document, in database: Database) throws -> URL? {
@@ -52,11 +40,7 @@ public enum PDFDocumentReplacement {
         try document.md5.write(to: copy.appendingPathExtension("md5"), atomically: true, encoding: .utf8)
         let updated = try database.transaction {
             let current = try currentDocument(matching: document, in: database)
-            try database.withStatement("DELETE FROM pdf_replacement_redo WHERE document_md5 = ?") { statement in
-                database.bind(current.md5, to: 1, in: statement)
-                try database.requireDone(statement)
-            }
-            try recordPredecessor(current.filePath, for: copy.path, in: database)
+            try PDFRevision.switchVersion(.replace, from: current.filePath, to: copy.path, hash: current.md5, in: database)
             return try updatePDF(current, to: replacement, in: database)
         }
         saved = true
@@ -90,43 +74,14 @@ public enum PDFDocumentReplacement {
                                         onReadFailure: direction == .restore ? .unreadablePreviousPDF : .unreadableReplacementPDF)
         let updated = try database.transaction {
             let current = try currentDocument(matching: document, in: database)
-            guard try history(for: current, in: database)[keyPath: historyPath] == target else {
-                throw ReplacementError.documentChanged
-            }
             guard try database.getDocumentByPath(filePath: target.path) == nil else {
                 throw ReplacementError.historyPDFInUse
             }
-            switch direction {
-            case .restore:
-                try database.withStatement("DELETE FROM pdf_replacement_history WHERE replacement_path = ?") { statement in
-                    database.bind(current.filePath, to: 1, in: statement)
-                    try database.requireDone(statement)
-                }
-                try database.withStatement("INSERT INTO pdf_replacement_redo(document_md5,previous_path,replacement_path) VALUES(?,?,?)") { statement in
-                    database.bind(current.md5, to: 1, in: statement)
-                    database.bind(target.path, to: 2, in: statement)
-                    database.bind(current.filePath, to: 3, in: statement)
-                    try database.requireDone(statement)
-                }
-            case .redo:
-                try database.withStatement("DELETE FROM pdf_replacement_redo WHERE document_md5 = ? AND previous_path = ?") { statement in
-                    database.bind(current.md5, to: 1, in: statement)
-                    database.bind(current.filePath, to: 2, in: statement)
-                    try database.requireDone(statement)
-                }
-                try recordPredecessor(current.filePath, for: target.path, in: database)
-            }
+            try PDFRevision.switchVersion(direction == .restore ? .restore : .redo, from: current.filePath,
+                                          to: target.path, hash: current.md5, in: database)
             return try updatePDF(current, to: pdf, in: database)
         }
         return (updated, pdf)
-    }
-
-    private static func recordPredecessor(_ previousPath: String, for replacementPath: String, in database: Database) throws {
-        try database.withStatement("INSERT INTO pdf_replacement_history(replacement_path,previous_path) VALUES(?,?)") { statement in
-            database.bind(replacementPath, to: 1, in: statement)
-            database.bind(previousPath, to: 2, in: statement)
-            try database.requireDone(statement)
-        }
     }
 
     private static func loadCompatiblePDF(
@@ -140,15 +95,7 @@ public enum PDFDocumentReplacement {
               candidate.url == url, !candidate.document.isLocked, candidate.pageCount > 0 else {
             throw onReadFailure
         }
-        guard candidate.pageCount == original.pageCount else {
-            throw ReplacementError.pageCount(expected: original.pageCount, actual: candidate.pageCount)
-        }
-        for index in 0..<original.pageCount {
-            guard let before = original.page(at: index), let after = candidate.page(at: index),
-                  before.rotation == after.rotation, before.bounds(for: .cropBox) == after.bounds(for: .cropBox) else {
-                throw ReplacementError.pageLayout(page: index + 1)
-            }
-        }
+        try PDFRevision.validate(candidate.document, against: original)
         return candidate
     }
 
@@ -175,37 +122,5 @@ public enum PDFDocumentReplacement {
         updated.filePath = pdf.url.path
         updated.totalPages = pdf.pageCount
         return updated
-    }
-
-    private enum ReplacementError: LocalizedError {
-        case unreadableOriginal
-        case unreadableReplacement
-        case unreadablePreviousPDF
-        case unreadableReplacementPDF
-        case pageCount(expected: Int, actual: Int)
-        case pageLayout(page: Int)
-        case documentChanged
-        case historyPDFInUse
-
-        var errorDescription: String? {
-            switch self {
-            case .unreadableOriginal:
-                "The current PDF could not be read."
-            case .unreadableReplacement:
-                "The selected file is not a readable, unlocked PDF."
-            case .unreadablePreviousPDF:
-                "The previous PDF is no longer available or could not be read."
-            case .unreadableReplacementPDF:
-                "The replacement PDF is no longer available or could not be read."
-            case .pageCount(let expected, let actual):
-                "The current PDF has \(expected) pages. The selected PDF has \(actual). Choose a PDF with the same pages so your notes stay aligned."
-            case .pageLayout(let page):
-                "Page \(page) has a different size, crop, or rotation. Choose a PDF with the same page layout so your highlights stay aligned."
-            case .documentChanged:
-                "The current document changed while the PDF update was being prepared. Reopen it and try again."
-            case .historyPDFInUse:
-                "This PDF already belongs to another document in this library."
-            }
-        }
     }
 }

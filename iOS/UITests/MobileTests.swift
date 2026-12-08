@@ -484,3 +484,50 @@ extension MobileTests {
     tap("Cancel")
   }
 }
+
+extension MobileTests {
+  func testPDFVersions() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + " " + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    func versions() {
+      tap("More")
+      tap("Replace PDF or restore version")
+      XCTAssertTrue(app.buttons["Choose replacement PDF"].waitForExistence(timeout: 5))
+    }
+    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    book.tap()
+    tap("Next page")
+    versions()
+    tap("Preview annotated sample")
+    XCTAssertTrue(app.buttons["Enlarge Proposed"].waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(app.buttons["Enlarge Proposed"].frame))
+    tap("Enlarge Proposed")
+    XCTAssertTrue(app.navigationBars["Proposed"].waitForExistence(timeout: 5))
+    tap("Done")
+    tap("Cancel")
+    versions()
+    XCTAssertFalse(app.buttons["Restore previous PDF"].exists)
+    tap("Preview annotated sample")
+    tap("Use this PDF")
+    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    versions()
+    tap("Restore previous PDF")
+    tap("Use this PDF")
+    versions()
+    tap("Redo PDF replacement")
+    tap("Use this PDF")
+    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    tap("More")
+    tap("Import PDF highlights")
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second comment'")).firstMatch.waitForExistence(timeout: 5))
+  }
+}

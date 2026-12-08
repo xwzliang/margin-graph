@@ -39,6 +39,16 @@ device builds. The Mac app still builds through Swift Package Manager.
   When highlights overlap, choose a card from the list. **More → Cards on
   this page** also includes page notes and image excerpts. Opening a card
   from the map or outline brings its first highlighted line into view.
+- Use **More → Replace PDF or restore version** to switch the source in every
+  notebook that uses the book. Choose a PDF in Files, compare pages, and tap
+  either preview to zoom. **Use this PDF** commits the change. Page count,
+  crop bounds and rotation must match. Check text alignment yourself because
+  reordered or reflowed text can still pass those checks. Cards, bookmarks
+  and reading positions keep their existing page coordinates.
+- The same screen can restore earlier versions and redo a restore. Choosing
+  a new replacement clears redo. Stored copies consume space. Exporting a
+  library folder carries the reachable history in **Versions** alongside
+  the active PDFs in **Sources**. A database-only snapshot contains no PDFs.
 - For scanned pages and diagrams, use **More → Capture image excerpt**.
   Drag a rectangle or choose the whole page, then save. The card stores a
   PNG of the rendered region and links back to the page. Open it from the
@@ -126,7 +136,7 @@ can still be attached individually with **Locate source**.
 
 **Mobile to mobile** — Choose **Libraries → Export library with files**,
 select a destination in Files, and import the resulting MarginGraph folder
-on the other device. The app reports any unavailable sources or images.
+on the other device. The app reports unavailable files, including historical PDFs.
 
 **Mobile to Mac** — Copy the exported folder to the Mac and restore it to a
 new permanent location. The helper updates paths in the new database for
@@ -163,8 +173,7 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for native MarginNote archives and
 legacy metadata recovery, ebook conversion, complex rich text such as
-tables, advanced PDF replacement,
-and bibliography or Org-roam file updates. Mobile supports automatic and freeform
+tables, and bibliography or Org-roam file updates. Mobile supports automatic and freeform
 maps with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.
 
@@ -174,7 +183,7 @@ Run `python3 scripts/test_mobile_library.py` for the Mac transfer helper.
 Run the scheme's tests on an iPhone and an iPad simulator before a device.
 The debug UI fixture uses an in-memory database and a generated two-page
 PDF. Animations are disabled only for that fixture. Hosted tests cover selective PDF
-annotation import and export, reconnecting sources, review scheduling, text exports,
+annotation import and export, replacement history, reconnecting sources, review scheduling, text exports,
 audio timestamps, image crops, portable folder transfers, deck membership and
 Anki export, folder moves and formatted notes. Normal launches open the persistent local library.
 
