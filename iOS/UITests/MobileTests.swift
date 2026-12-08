@@ -370,3 +370,68 @@ extension MobileTests {
     XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
   }
 }
+
+extension MobileTests {
+  func testCardLinks() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ title: String) {
+      let button = app.buttons[title].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), title + app.debugDescription)
+      if !button.isHittable { app.swipeUp() }
+      XCTAssertTrue(app.frame.contains(button.frame), title)
+      button.tap()
+    }
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'"))
+      .firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 12))
+    notebook.tap()
+    func create(_ name: String) {
+      tap("New card")
+      let title = app.textFields["Title"]
+      title.tap()
+      title.typeText(name)
+    }
+    create("Evidence")
+    tap("Save")
+    create("Conclusion")
+    tap("Card links")
+    tap("Add link")
+    let search = app.searchFields.firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    search.tap()
+    search.typeText("Evid")
+    tap("Evidence")
+    let label = app.textFields["Link label"]
+    XCTAssertTrue(label.waitForExistence(timeout: 5), app.debugDescription)
+    label.tap()
+    label.typeText(" evidence")
+    // The insertion point depends on the field width. Compare the saved
+    // value with the actual edit after the editor trims outer whitespace.
+    let edited = (label.value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    XCTAssertTrue(edited?.contains("evidence") == true)
+    tap("Both ways")
+    tap("Save and open card")
+    XCTAssertTrue(
+      app.navigationBars["Edit card"].waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertEqual(app.textFields["Title"].value as? String, "Evidence")
+    tap("Card links")
+    XCTAssertEqual(label.value as? String, edited)
+    tap("Remove link")
+    XCTAssertTrue(app.staticTexts["No linked cards"].exists)
+    tap("Done")
+    tap("Cancel")
+    tap("Outline")
+    tap("Conclusion")
+    tap("Card links")
+    XCTAssertEqual(label.value as? String, edited)
+    tap("Remove link")
+    tap("Done")
+    tap("Save")
+    tap("Evidence")
+    tap("Card links")
+    XCTAssertTrue(app.staticTexts["No linked cards"].waitForExistence(timeout: 5))
+  }
+}

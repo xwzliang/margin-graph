@@ -58,7 +58,16 @@ device builds. The Mac app still builds through Swift Package Manager.
   Compact previews use adaptive colors. Review reveals cloze answers as
   plain text when markup needs to be removed.
 - Edit titles, excerpts, notes, tags, parents and colors. Fold branches,
-  add related links, search the outline, and assign cards to decks.
+  search the outline, and assign cards to decks.
+- Open **Card links** in the card editor to see references in either
+  direction. **Add link** searches other cards in the same notebook by
+  text or tag. Give each reference a label and choose **Outgoing**
+  (this card points to the other), **Incoming**, or **Both ways**.
+- Tap **Done** to return to the draft, then **Save** to keep the changes.
+  Canceling the card discards pending link changes. **Remove link** keeps
+  both cards and their parent branches. **Save and open card** saves the
+  draft and follows the reference, including its PDF or media position
+  when available. Map reference lines remain dashed.
 - Open a deck on the shelf to see due cards and the last review. **Add cards**
   lets you select across notebooks before saving. Search by text or tag and
   use **Select visible** for a batch. Tap a card to open its notebook and source. Swipe to remove

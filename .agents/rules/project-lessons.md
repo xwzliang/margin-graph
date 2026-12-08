@@ -1515,3 +1515,22 @@ PDFKit and with a second scan after saving a subset to SQLite.
 Use full-row selection buttons for the preview. Tapping the label of a
 SwiftUI switch in a list can leave it unchanged even when XCTest reports a
 successful tap. Assert that Import becomes enabled after selecting a row.
+
+### Mobile card references
+
+Edit explicit CardLink records independently of groupNoteId and mindLinks.
+The latter can encode imported branches and child maps. A nil one-way label
+can participate in legacy recovery, so use an empty string when clearing a
+reference label and preserve untouched records exactly.
+
+Keep incoming and outgoing links in the card draft. Compare the original
+incident links with storage before applying changes in the card transaction.
+Validate changed endpoints, preserve unrelated records and keep Cancel free
+of writes. When following a link, queue the target ID and resolve it against
+the refreshed notebook after the editor sheet dismisses. This also reuses
+the reader's PDF and media navigation.
+
+A tap in a trailing-aligned text field can put the insertion point at
+opposite ends on phone and tablet. For persistence tests, verify that the
+edit appeared and compare the reopened value with the edited field after
+the same whitespace normalization used on save.

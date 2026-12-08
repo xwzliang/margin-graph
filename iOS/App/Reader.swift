@@ -224,6 +224,7 @@ struct Reader: View {
   @State private var links: [CardLink] = []
   @State private var mode = "Read"
   @State private var editing: NoteCard?
+  @State private var followID: UUID?
   @State private var picking = false
   @State private var reconnect: Document?
   @State private var review = false
@@ -425,9 +426,17 @@ struct Reader: View {
       pages.page = index
       store.run { try db.updateDocumentPosition(md5: book.md5, pageIndex: index, pageOffsetY: 0) }
     }
-    .sheet(item: $editing) { card in
+    .sheet(
+      item: $editing,
+      onDismiss: {
+        guard let id = followID else { return }
+        followID = nil
+        if let target = cards.first(where: { $0.id == id }) { select(target) }
+      }
+    ) { card in
       Editor(
-        card: card, cards: cards, db: db,
+        card: card, cards: cards, db: db, relations: LinkDraft(card: card, links: links),
+        follow: { followID = $0 },
         changed: {
           try refresh()
           pages.view.clearSelection()

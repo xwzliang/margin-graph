@@ -429,3 +429,75 @@ extension StudyTests {
     XCTAssertEqual(try Data(contentsOf: url), original)
   }
 }
+
+extension StudyTests {
+  func testReferenceDraftPreservesHierarchyAndUnrelatedLinks() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Connections")
+    let elsewhere = Topic(title: "Other")
+    try db.insertTopic(topic)
+    try db.insertTopic(elsewhere)
+    let parent = NoteCard(topicId: topic.id, title: "Parent")
+    let child = NoteCard(topicId: topic.id, title: "Child", groupNoteId: parent.id)
+    let third = NoteCard(topicId: topic.id, title: "Third")
+    let outside = NoteCard(topicId: elsewhere.id, title: "Outside")
+    for card in [parent, child, third, outside] { try db.insertCard(card) }
+    let incoming = CardLink(
+      topicId: topic.id, sourceCardId: third.id, targetCardId: child.id, label: "Evidence")
+    let untouched = CardLink(
+      topicId: topic.id, sourceCardId: parent.id, targetCardId: third.id, label: "Context")
+    try db.insertLink(incoming)
+    try db.insertLink(untouched)
+    var draft = LinkDraft(card: child, links: [incoming, untouched])
+    XCTAssertEqual(draft.links, [incoming])
+    draft.add(child)
+    draft.add(outside)
+    draft.add(third)
+    draft.add(parent)
+    XCTAssertEqual(draft.links.count, 2)
+    XCTAssertEqual(try db.linksForTopic(id: topic.id).count, 2)
+    draft.links[0].isBidirectional = true
+    draft.links[0].label = "  Supports  "
+    draft.links[1].label = ""
+    try db.transaction { try draft.apply(to: db) }
+    let graph = try db.notebookGraph(id: topic.id)
+    let edited = try XCTUnwrap(graph.links.first { $0.id == incoming.id })
+    XCTAssertEqual(edited.label, "Supports")
+    XCTAssertTrue(edited.isBidirectional)
+    XCTAssertEqual(edited.neighbor(of: third.id), child.id)
+    XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, parent.id)
+    XCTAssertTrue(graph.links.contains(untouched))
+    var removal = LinkDraft(card: child, links: graph.links)
+    removal.links.removeAll()
+    try db.transaction { try removal.apply(to: db) }
+    XCTAssertEqual(try db.linksForTopic(id: topic.id), [untouched])
+    XCTAssertNotNil(try db.getCard(id: third.id))
+    XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, parent.id)
+    XCTAssertThrowsError(try db.transaction { try draft.apply(to: db) })
+  }
+
+  func testMissingReferenceRollsBackCardAndLinkChanges() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Links")
+    try db.insertTopic(topic)
+    var owner = NoteCard(topicId: topic.id, title: "Original")
+    let other = NoteCard(topicId: topic.id, title: "Keep")
+    let missing = NoteCard(topicId: topic.id, title: "Missing")
+    try db.insertCard(owner)
+    try db.insertCard(other)
+    let old = CardLink(
+      topicId: topic.id, sourceCardId: owner.id, targetCardId: other.id, label: "Keep")
+    try db.insertLink(old)
+    var draft = LinkDraft(card: owner, links: [old])
+    draft.links.removeAll()
+    draft.add(missing)
+    owner.title = "Unsaved"
+    XCTAssertThrowsError(
+      try db.transaction {
+        try db.updateCard(owner)
+        try draft.apply(to: db)
+      })
+    XCTAssertEqual(try db.getCard(id: owner.id)?.title, "Original")
+    XCTAssertEqual(try db.linksForTopic(id: topic.id), [old])
+  }
+}

@@ -135,12 +135,13 @@ struct Editor: View {
   @State var card: NoteCard
   let cards: [NoteCard]
   let db: Database
+  @State var relations: LinkDraft
+  let follow: (UUID) -> Void
   let changed: () throws -> Void
   let read: () -> Void
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) private var dismiss
   @State private var deck: UUID?
-  @State private var related: UUID?
   @State private var formatting = false
   @State private var deleting = false
   @State private var error: String?
@@ -149,7 +150,10 @@ struct Editor: View {
     let excluded = Set(card.allDescendants(in: cards).map(\.id) + [card.id])
     return cards.filter { !excluded.contains($0.id) }
   }
-  func commit(delete: Bool = false) {
+  private var canSave: Bool {
+    !card.searchableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+  func commit(delete: Bool = false, opening: UUID? = nil) {
     do {
       try db.transaction {
         if delete {
@@ -167,26 +171,26 @@ struct Editor: View {
           try db.deleteCard(id: card.id)
         } else {
           var saved = card
+          saved.tags = saved.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter
+          { !$0.isEmpty }
           // A hidden synthetic root can make a stored child appear top-level.
-          if let original, original.groupNoteId == card.groupNoteId {
-            saved.groupNoteId = try db.getCard(id: card.id)?.groupNoteId
+          if let original {
+            guard let stored = try db.getCard(id: card.id), stored.topicId == card.topicId else {
+              throw DatabaseError.open("This card is no longer in the notebook.")
+            }
+            if original.groupNoteId == card.groupNoteId { saved.groupNoteId = stored.groupNoteId }
+          }
+          if let opening, try db.getCard(id: opening)?.topicId != card.topicId {
+            throw DatabaseError.open("The linked card is no longer in this notebook.")
           }
           saved.updatedAt = Date()
           try db.updateCard(saved)
-          if let related,
-            try !db.linksForTopic(id: card.topicId).contains(where: {
-              $0.sourceCardId == card.id && $0.targetCardId == related
-            })
-          {
-            try db.insertLink(
-              CardLink(
-                topicId: card.topicId, sourceCardId: card.id, targetCardId: related,
-                label: "Related"))
-          }
+          try relations.apply(to: db)
           if let deck { try db.addCardsToDeck(cardIds: [card.id], deckId: deck) }
         }
       }
       try changed()
+      if let opening { follow(opening) }
       dismiss()
     } catch { self.error = error.localizedDescription }
   }
@@ -215,12 +219,11 @@ struct Editor: View {
             Text("Top level").tag(UUID?.none)
             ForEach(parents) { Text(String($0.heading.prefix(60))).tag(Optional($0.id)) }
           }
-          Picker("Link to", selection: $related) {
-            Text("No new link").tag(UUID?.none)
-            ForEach(cards.filter { $0.id != card.id }) {
-              Text(String($0.heading.prefix(60))).tag(Optional($0.id))
-            }
-          }
+          NavigationLink {
+            CardLinks(draft: $relations, cards: cards, canSave: canSave) { commit(opening: $0) }
+          } label: {
+            LabeledContent("Card links", value: String(relations.links.count))
+          }.accessibilityLabel("Card links")
           Picker("Highlight", selection: $card.colorIndex) {
             ForEach(colors.indices, id: \.self) { i in
               Text(["Yellow", "Green", "Blue", "Pink", "Orange", "Purple"][i]).tag(i)
@@ -251,24 +254,20 @@ struct Editor: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") {
-            card.tags = card.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter
-            { !$0.isEmpty }
-            commit()
-          }.disabled(card.searchableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          Button("Save") { commit() }.disabled(!canSave)
         }
       }
       .sheet(isPresented: $formatting) { FormattedEditor(card: $card) }
       .confirmationDialog("Delete this card?", isPresented: $deleting) {
         Button("Delete card", role: .destructive) { commit(delete: true) }
       }
-      .alert(
-        "Could not save", isPresented: Binding(get: { error != nil }, set: { _ in error = nil })
-      ) {
-        Button("OK") {}
-      } message: {
-        Text(error ?? "")
-      }
+    }
+    .alert(
+      "Could not save", isPresented: Binding(get: { error != nil }, set: { _ in error = nil })
+    ) {
+      Button("OK") {}
+    } message: {
+      Text(error ?? "")
     }
   }
 }
