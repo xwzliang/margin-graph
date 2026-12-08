@@ -1453,3 +1453,20 @@ The study menu imports the file or directory selected in its open panel. Return 
 - SwiftUI list buttons can tint secondary metadata a faint accent color.
   Use dynamic label colors for book titles and reading positions, and a
   separator stroke to distinguish white PDF covers from the row background.
+
+## Mobile formatted notes
+
+- Match desktop RTF fragments in order against searchable note text,
+  including repeated text and unformatted gaps. Preserve original bytes
+  when the draft is unchanged. Reject unrecognized or mismatched fragments,
+  tables and embedded objects for editing. Verify the serialized text before
+  replacing the draft, then persist both representations on card save.
+- Keep one UITextView per draft so SwiftUI updates do not reset selection,
+  marked text or typing attributes. Scope UI tests to the presented editor's
+  navigation bar when the underlying card also exposes a Cancel button.
+- Decode compact previews off the main thread and keep review prompts plain
+  and masked. Never display an unmasked rich answer before reveal.
+
+Give the editor formatting buttons stable accessibility identifiers.
+On iPad a label-only Bold query can return a button with an empty value.
+Target the editor identifiers when checking the saved formatting state.

@@ -198,7 +198,7 @@ extension StudyTests {
     let book = try await library.importSource(pdf, db: db, folder: child.id)
     let duplicate = try await library.importSource(pdf, db: db, folder: parent.id)
     XCTAssertEqual(duplicate.folderId, child.id)
-    let date = Date(timeIntervalSince1970: 1700000000)
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
     try db.updateDocumentLastVisited(id: book.id, date: date)
     XCTAssertEqual(try db.getDocument(id: book.id)?.lastVisited, date)
     let data = try Data(contentsOf: library.source(book))
@@ -217,5 +217,94 @@ extension StudyTests {
     XCTAssertFalse(FolderTree.Items.folder(child.id).allows(parent.id, in: malformed))
     try FolderTree.Items.folder(parent.id).move(to: nil, db: db)
     XCTAssertEqual(FolderTree(try db.allFolders()).title(child.id), "Parent / Child")
+  }
+}
+
+extension StudyTests {
+  @MainActor func testFormattedNotesRoundTrip() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Research")
+    try db.insertTopic(topic)
+    let fragment = NSAttributedString(
+      string: "重点 🌿",
+      attributes: [
+        .font: UIFont.boldSystemFont(ofSize: 17), .underlineStyle: NSUnderlineStyle.single.rawValue,
+      ])
+    let block = try XCTUnwrap(FormattedNote.encode(fragment)?.first)
+    var card = NoteCard(
+      topicId: topic.id, title: "Review",
+      notesText: "Before 重点 🌿\nBetween 重点 🌿 after", richComments: [block, block])
+    let draft = NoteDraft(card: card)
+    XCTAssertFalse(draft.readOnly)
+    XCTAssertEqual(draft.view.text, card.notesText)
+    try draft.apply(to: &card)
+    XCTAssertEqual(card.richComments, [block, block])
+    let range = (card.notesText as NSString).range(of: "Between")
+    draft.view.textStorage.addAttribute(
+      .font, value: UIFont.italicSystemFont(ofSize: 17), range: range)
+    draft.textViewDidChange(draft.view)
+    try draft.apply(to: &card)
+    try db.insertCard(card)
+    let loaded = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertEqual(try db.searchCards(query: "Between").map(\.id), [card.id])
+    let sample = XCTAttachment(
+      data: try XCTUnwrap(loaded.richComments?.first?.rtf), uniformTypeIdentifier: "public.rtf")
+    sample.name = "Mobile formatted note"
+    sample.lifetime = .keepAlways
+    add(sample)
+    let decoded = try FormattedNote.decode(loaded.notesText, try XCTUnwrap(loaded.richComments))
+    XCTAssertEqual(decoded.string, "Before 重点 🌿\nBetween 重点 🌿 after")
+    let italic = try XCTUnwrap(
+      decoded.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont)
+    XCTAssertTrue(italic.fontDescriptor.symbolicTraits.contains(.traitItalic))
+    let last = (decoded.string as NSString).range(of: "重点", options: .backwards).location
+    let bold = try XCTUnwrap(decoded.attribute(.font, at: last, effectiveRange: nil) as? UIFont)
+    XCTAssertTrue(bold.fontDescriptor.symbolicTraits.contains(.traitBold))
+    XCTAssertEqual(decoded.attribute(.underlineStyle, at: last, effectiveRange: nil) as? Int, 1)
+    draft.view.text = ""
+    draft.textViewDidChange(draft.view)
+    try draft.apply(to: &card)
+    XCTAssertNil(card.richComments)
+    XCTAssertTrue(card.notesText.isEmpty)
+  }
+
+  @MainActor func testUnsupportedNotesPreserveOriginal() throws {
+    for raw in ["invalid", #"{\rtf1\ansi\trowd\cellx100 text\cell\row}"#, #"{\rtf1 other}"#] {
+      let block = RichNoteComment(text: "text", rtf: Data(raw.utf8))
+      var card = NoteCard(topicId: UUID(), notesText: "text", richComments: [block])
+      let draft = NoteDraft(card: card)
+      XCTAssertTrue(draft.readOnly)
+      XCTAssertFalse(draft.view.isEditable)
+      try draft.apply(to: &card)
+      XCTAssertEqual(card.richComments, [block])
+    }
+    XCTAssertThrowsError(
+      try FormattedNote.encode(NSAttributedString(attachment: NSTextAttachment())))
+  }
+}
+
+extension StudyTests {
+  @MainActor func testReadMacFormattedNote() throws {
+    // Generated with AppKit NSAttributedString.rtf(from:documentAttributes:).
+    let raw = #"""
+      {\rtf1\ansi\ansicpg1252\cocoartf2822
+      \cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fnil\fcharset0 HelveticaNeue-Bold;}
+      {\colortbl;\red255\green255\blue255;}
+      {\*\expandedcolortbl;;}
+      \pard\tx560\tx1120\tx1680\tx2240\tx2800\tx3360\tx3920\tx4480\tx5040\tx5600\tx6160\tx6720\pardirnatural\partightenfactor0
+
+      \f0\b\fs32 \cf0 \ul \ulc0 Mac emphasis}
+      """#
+    let block = RichNoteComment(text: "Mac emphasis", rtf: Data(raw.utf8))
+    var card = NoteCard(topicId: UUID(), notesText: block.text, richComments: [block])
+    let draft = NoteDraft(card: card)
+    XCTAssertFalse(draft.readOnly)
+    let font = try XCTUnwrap(
+      draft.view.textStorage.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+    XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.traitBold))
+    XCTAssertEqual(
+      draft.view.textStorage.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int, 1)
+    try draft.apply(to: &card)
+    XCTAssertEqual(card.richComments, [block])
   }
 }

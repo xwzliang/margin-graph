@@ -236,3 +236,51 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Excerpt"].waitForExistence(timeout: 5), app.debugDescription)
   }
 }
+
+extension MobileTests {
+  func testFormattedNote() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'"))
+      .firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 12))
+    notebook.tap()
+    tap("New card")
+    let title = app.textFields["Title"]
+    title.tap()
+    title.typeText("Key idea")
+    tap("Formatted notes")
+    let note = app.textViews["Note text"]
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.tap()
+    note.typeText("Remember this")
+    tap("note.selectAll")
+    tap("note.format.bold")
+    tap("note.format.italic")
+    tap("note.format.underline")
+    tap("Apply")
+    tap("Save")
+    tap("Outline")
+    tap("Key idea")
+    tap("Formatted notes")
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    XCTAssertEqual(note.value as? String, "Remember this")
+    tap("note.selectAll")
+    for name in ["note.format.bold", "note.format.italic", "note.format.underline"] {
+      XCTAssertEqual(app.buttons[name].firstMatch.value as? String, "On", name + app.debugDescription)
+    }
+    note.typeText("Discard this")
+    app.navigationBars["Formatted notes"].buttons["Cancel"].tap()
+    tap("Formatted notes")
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    XCTAssertEqual(note.value as? String, "Remember this")
+  }
+}

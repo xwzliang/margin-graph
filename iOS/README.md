@@ -34,7 +34,17 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Use **More → Documents** to switch books or add another source. On wide
   screens the map or outline appears beside the source. Narrow screens
   switch between views. Pinch the map or use its zoom controls.
-- Edit titles, excerpts, plain notes, tags, parents and colors. Fold branches,
+- In a card, open **Formatted notes** to type or select text and apply bold,
+  italic or underline. Tap **Apply** to update the draft and **Save** to
+  store the card. Cancel inside the editor to discard that round of edits.
+  The library keeps searchable text alongside Mac-compatible RTF.
+- Mobile shows a read-only text preview for detected tables, embedded
+  objects, unreadable RTF or comments that no longer match the note.
+  Use the Mac for complex formatting. Applying edits combines supported
+  fragments into one RTF block and may normalize fonts and spacing.
+  Compact previews use adaptive colors. Review reveals cloze answers as
+  plain text when markup needs to be removed.
+- Edit titles, excerpts, notes, tags, parents and colors. Fold branches,
   add related links, search the outline, and assign cards to decks.
 - Open a deck on the shelf to see due cards and the last review. **Add cards**
   lets you select across notebooks before saving. Search by text or tag and
@@ -115,8 +125,8 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for native MarginNote archives and
-legacy metadata recovery, ebook conversion, rich comment
-editing, freeform map positioning, advanced PDF replacement,
+legacy metadata recovery, ebook conversion, complex rich text such as
+tables, freeform map positioning, advanced PDF replacement,
 and bibliography or Org-roam file updates. Mobile renders an automatic
 tree with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.
@@ -129,7 +139,7 @@ The debug UI fixture uses an in-memory database and a generated two-page
 PDF. Animations are disabled only for that fixture. Hosted tests cover PDF
 annotation export, reconnecting sources, review scheduling, text exports,
 audio timestamps, image crops, portable folder transfers, deck membership and
-Anki export. Normal launches open the persistent local library.
+Anki export, folder moves and formatted notes. Normal launches open the persistent local library.
 
 ```sh
 xcodebuild -project iOS/MarginGraph.xcodeproj -scheme MarginGraph \

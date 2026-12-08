@@ -114,9 +114,13 @@ struct Study: View {
       } label: {
         VStack(alignment: .leading, spacing: 3) {
           CardImage(key: card.highlightPicHash, limit: 100)
-          Text(card.heading).font(map ? .caption.bold() : .headline).lineLimit(2)
+          if card.heading == card.notesText, !(card.richComments ?? []).isEmpty {
+            NotePreview(card: card, compact: true).lineLimit(3)
+          } else {
+            Text(card.heading).font(map ? .caption.bold() : .headline).lineLimit(2)
+          }
           if !card.notesText.isEmpty && card.notesText != card.heading {
-            Text(card.notesText).font(.caption).lineLimit(3)
+            NotePreview(card: card, compact: true).font(.caption).lineLimit(3)
           }
           if !card.tags.isEmpty {
             Text(card.tags.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
@@ -137,6 +141,7 @@ struct Editor: View {
   @Environment(\.dismiss) private var dismiss
   @State private var deck: UUID?
   @State private var related: UUID?
+  @State private var formatting = false
   @State private var deleting = false
   @State private var error: String?
   private var original: NoteCard? { cards.first { $0.id == card.id } }
@@ -193,11 +198,12 @@ struct Editor: View {
           TextField("Title", text: $card.title, axis: .vertical)
             .accessibilityLabel("Title").accessibilityIdentifier("Title")
           TextField("Excerpt", text: $card.highlightText, axis: .vertical)
-          TextField("Notes or answer", text: $card.notesText, axis: .vertical).lineLimit(3...12)
-            .disabled(!(card.richComments ?? []).isEmpty)
-          if !(card.richComments ?? []).isEmpty {
-            Text("Edit rich comments on Mac to preserve formatting.").font(.caption)
+          if (card.richComments ?? []).isEmpty {
+            TextField("Notes or answer", text: $card.notesText, axis: .vertical).lineLimit(3...12)
+          } else {
+            NotePreview(card: card).lineLimit(12)
           }
+          Button("Formatted notes", systemImage: "textformat") { formatting = true }
           TextField(
             "Tags, separated by commas",
             text: Binding(
@@ -252,6 +258,7 @@ struct Editor: View {
           }.disabled(card.searchableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
       }
+      .sheet(isPresented: $formatting) { FormattedEditor(card: $card) }
       .confirmationDialog("Delete this card?", isPresented: $deleting) {
         Button("Delete card", role: .destructive) { commit(delete: true) }
       }
@@ -287,10 +294,16 @@ struct Review: View {
             CardImage(key: card.highlightPicHash, limit: 440)
             if revealed {
               Divider()
-              Text(
-                ClozeParser.revealed(
-                  [card.title, card.highlightText, card.notesText].filter { !$0.isEmpty }.joined(
-                    separator: "\n\n")))
+              let prompt = [card.title, card.highlightText].filter { !$0.isEmpty }.joined(
+                separator: "\n\n")
+              if !prompt.isEmpty { Text(ClozeParser.revealed(prompt)) }
+              if !card.notesText.isEmpty {
+                if ClozeParser.revealed(card.notesText) == card.notesText {
+                  NotePreview(card: card)
+                } else {
+                  Text(ClozeParser.revealed(card.notesText))
+                }
+              }
             }
           }.textSelection(.enabled).padding()
         }
