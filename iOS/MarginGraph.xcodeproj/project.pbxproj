@@ -36,6 +36,7 @@
 		E56AEB060332ED15C0C275C3 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A07B208A9A1F0EEA701DAE46 /* Foundation.framework */; };
 		E6EECABE44FB2157B527839F /* Reader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43352F4B96D88450EB346A21 /* Reader.swift */; };
 		F5779EE4197B926AEF28AE4C /* Study.swift in Sources */ = {isa = PBXBuildFile; fileRef = 240C906DE69124532482D01D /* Study.swift */; };
+		C9994F804D3549F3B34FD987 /* Database+PDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEBC63940BB14FB28C9FD890 /* Database+PDF.swift */; };
 		FCC819947534A94B1965B056 /* Database+Decks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F2A43C7F370D77D7BF24D93 /* Database+Decks.swift */; };
 /* End PBXBuildFile section */
 
@@ -73,6 +74,7 @@
 		603A408AB9AC617C98E9B16C /* Library.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Library.swift; path = App/Library.swift; sourceTree = "<group>"; };
 		61A35373D2C45664F47F5958 /* SRSEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SRSEngine.swift; path = ../Sources/MarginGraphCore/SRSEngine.swift; sourceTree = "<group>"; };
 		6ACBEA604FDA31DC5736388E /* OrgExporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OrgExporter.swift; path = ../Sources/MarginGraphCore/Export/OrgExporter.swift; sourceTree = "<group>"; };
+		CEBC63940BB14FB28C9FD890 /* Database+PDF.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "Database+PDF.swift"; path = "../Sources/MarginGraphCore/Database+PDF.swift"; sourceTree = "<group>"; };
 		6F2A43C7F370D77D7BF24D93 /* Database+Decks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "Database+Decks.swift"; path = "../Sources/MarginGraphCore/Database+Decks.swift"; sourceTree = "<group>"; };
 		7E4C623ACABBE50654DEDC1D /* MarkdownExporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarkdownExporter.swift; path = ../Sources/MarginGraphCore/Export/MarkdownExporter.swift; sourceTree = "<group>"; };
 		88AF5772FC79C1C5582A02BD /* StudyTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StudyTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -183,6 +185,7 @@
 				33EB03A78DA3D83DA85E1ECA /* DeepLinkHandler.swift */,
 				FD8F3E23A4E943D7576AB02B /* NoteTextLinks.swift */,
 				C72A3EA251B867E7EB1ADBAB /* Database.swift */,
+				CEBC63940BB14FB28C9FD890 /* Database+PDF.swift */,
 				6F2A43C7F370D77D7BF24D93 /* Database+Decks.swift */,
 				52AC8C06AC01A88B76CF9771 /* Database+StudySet.swift */,
 				C85BCA972FA4E620F1698AFA /* Database+SRS.swift */,
@@ -330,6 +333,7 @@
 				942D686A2AC02C3B0F6BE374 /* DeepLinkHandler.swift in Sources */,
 				DDBBA82A3510512B3B7DE5C2 /* NoteTextLinks.swift in Sources */,
 				50413432DF23FE96AD4EFB10 /* Database.swift in Sources */,
+				C9994F804D3549F3B34FD987 /* Database+PDF.swift in Sources */,
 				FCC819947534A94B1965B056 /* Database+Decks.swift in Sources */,
 				7CB55D2B9B8351F06FBC83A8 /* Database+StudySet.swift in Sources */,
 				DFC0AEAA646F26B9A96D28B5 /* Database+SRS.swift in Sources */,

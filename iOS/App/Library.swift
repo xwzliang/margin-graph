@@ -187,6 +187,9 @@ struct Shelf: View {
             Button("Try a sample PDF") { store.run { store.load(try samplePDF()) } }
           }
         }
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let db = store.db {
+          CardMatches(db: db, query: query).id(store.library.id)
+        }
         Section("Notebooks") {
           ForEach(store.topics.filter { matches($0.title) }) { topic in
             NavigationLink(value: topic.id) {
@@ -342,6 +345,60 @@ struct Shelf: View {
         }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         Button("Cancel", role: .cancel) {}
       }
+    }
+  }
+}
+
+private struct CardMatches: View {
+  let db: Database
+  let query: String
+  @EnvironmentObject var store: Store
+  @State private var cards: [NoteCard] = []
+  @State private var error: String?
+  @State private var limit = 40
+
+  var body: some View {
+    Section("Matching cards") {
+      if let error { Text(error).foregroundStyle(.red) }
+      ForEach(cards.prefix(limit)) { card in
+        if let topic = store.topics.first(where: { $0.id == card.topicId }) {
+          NavigationLink {
+            Reader(topic: topic, db: db, initialCard: card.id)
+          } label: {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(card.heading).lineLimit(2)
+              Text(topic.title).font(.caption).foregroundStyle(.secondary)
+            }
+          }
+        }
+      }
+      if cards.count > limit { Button("Show more cards") { limit += 40 } }
+    }
+    .onChange(of: query) { _, _ in
+      limit = 40
+      cards = []
+    }
+    .task(id: Request(query: query, limit: limit)) { await search() }
+  }
+
+  private struct Request: Equatable {
+    let query: String
+    let limit: Int
+  }
+
+  private func search() async {
+    let term = query
+    let count = limit + 1
+    do {
+      try await Task.sleep(for: .milliseconds(200))
+      let matches = try await Task.detached(priority: .userInitiated) { [db] in
+        try db.searchCards(query: term, limit: count)
+      }.value
+      try Task.checkCancellation()
+      cards = matches
+      error = nil
+    } catch {
+      if !Task.isCancelled { self.error = error.localizedDescription }
     }
   }
 }

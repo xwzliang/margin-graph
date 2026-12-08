@@ -16,6 +16,19 @@ final class MobileTests: XCTestCase {
       .firstMatch
     XCTAssertTrue(notebook.waitForExistence(timeout: 12), app.debugDescription)
     notebook.tap()
+    tap("More")
+    tap("Bookmarks")
+    tap("Bookmark page 1")
+    tap("Done")
+    tap("Next page")
+    tap("More")
+    tap("Bookmarks")
+    tap("Page 1")
+    tap("More")
+    tap("Bookmarks")
+    tap("Remove current bookmark")
+    XCTAssertTrue(app.staticTexts["No bookmarks yet"].waitForExistence(timeout: 5))
+    tap("Done")
     tap("Next page")
     tap("Find")
     let field = app.textFields["Find in PDF"]
@@ -161,5 +174,14 @@ extension MobileTests {
     tap("Delete deck")
     tap("Delete")
     XCTAssertTrue(app.buttons["New deck"].waitForExistence(timeout: 5))
+    let search = app.searchFields.firstMatch
+    if !search.exists { app.swipeDown() }
+    search.tap()
+    search.typeText("Recal")
+    let result = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Recall'")).firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 5), app.debugDescription)
+    result.tap()
+    XCTAssertTrue(app.textFields["Title"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.textFields["Title"].value as? String, "Recall")
   }
 }

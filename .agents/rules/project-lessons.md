@@ -1428,3 +1428,12 @@ The study menu imports the file or directory selected in its open panel. Return 
 - A populated multiline SwiftUI text field can lose its placeholder in
   the accessibility tree. Give the card title a persistent label and
   identifier and verify the value after reopening an existing card.
+
+## Mobile search and page navigation
+
+- Keep the desktop bookmark key (document hash and zero-based page) when
+  switching notebooks. Display one-based labels only at the UI boundary.
+  Propagate failed SQLite writes before refreshing the saved page list.
+- Debounce shelf searches, bind each request to the active library, term
+  and result limit, and discard canceled results before updating SwiftUI.
+  Resolve a selected card in its notebook before navigating to its source.

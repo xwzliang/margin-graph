@@ -22,6 +22,11 @@ final class StudyTests: XCTestCase {
     XCTAssertEqual(book.id, duplicate.id)
     XCTAssertEqual(try db.allTopics().count, 1)
     let topic = try XCTUnwrap(db.allTopics().first)
+    try db.setBookmark(md5: book.md5, pageIndex: 1, isBookmarked: true)
+    XCTAssertEqual(try db.getBookmarks(for: book.md5), [1])
+    XCTAssertTrue(try db.getBookmarks(for: "another").isEmpty)
+    try db.setBookmark(md5: book.md5, pageIndex: 1, isBookmarked: false)
+    XCTAssertTrue(try db.getBookmarks(for: book.md5).isEmpty)
     let pages = Pages()
     pages.show(book, library: library, cards: [])
     pages.query = "Active recall"
@@ -157,6 +162,7 @@ extension StudyTests {
     let card = NoteCard(
       topicId: topic.id, highlightText: "A [cell]", notesText: "one\ntwo", startPage: 4)
     try db.insertCard(card)
+    XCTAssertEqual(try db.searchCards(query: "cel").map(\.id), [card.id])
     let a = try db.createDeck(title: "First")
     let b = try db.createDeck(title: "Second")
     for deck in [a, b] { try db.addCardsToDeck(cardIds: [card.id], deckId: deck.id) }

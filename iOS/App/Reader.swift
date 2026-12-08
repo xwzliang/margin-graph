@@ -137,6 +137,7 @@ struct Reader: View {
   @State private var crop = false
   @State private var pending: [NoteCard]?
   @State private var contents = false
+  @State private var bookmarks = false
   @State private var bibliography = false
   @State private var reference: BibTeXEntry?
   @State private var pageInput = ""
@@ -242,6 +243,7 @@ struct Reader: View {
               pages.view.displayMode == .singlePage ? .singlePageContinuous : .singlePage
             pages.view.autoScales = true
           }
+          Button("Bookmarks", systemImage: "bookmark") { bookmarks = true }
           Button("Capture image excerpt") { crop = true }
           Button("Import PDF highlights") {
             pending = pages.existingHighlights(topic: topic.id, cards: cards)
@@ -323,6 +325,14 @@ struct Reader: View {
         }, read: { mode = "Read" })
     }
     .onDisappear { pages.player?.pause() }
+    .sheet(isPresented: $bookmarks) {
+      if let book = pages.book, let pdf = pages.view.document {
+        Bookmarks(db: db, hash: book.md5, page: pages.page, count: pdf.pageCount) { index in
+          mode = "Read"
+          pages.go(index)
+        }
+      }
+    }
     .sheet(isPresented: $crop) {
       if let page = pages.view.document?.page(at: pages.page), let book = pages.book {
         ImageExcerpt(page: page, index: pages.page) { data, index in
@@ -602,6 +612,59 @@ struct ImageExcerpt: View {
           }
         }
         .task { preview = page.thumbnail(of: CGSize(width: 1800, height: 1800), for: .cropBox) }
+    }
+  }
+}
+
+private struct Bookmarks: View {
+  let db: Database
+  let hash: String
+  let page: Int
+  let count: Int
+  let go: (Int) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var saved: Set<Int> = []
+  @State private var error: String?
+
+  private func update(_ index: Int, _ add: Bool) {
+    do {
+      try db.setBookmark(md5: hash, pageIndex: index, isBookmarked: add)
+      saved = try db.getBookmarks(for: hash)
+      error = nil
+    } catch { self.error = error.localizedDescription }
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        Button(
+          saved.contains(page) ? "Remove current bookmark" : "Bookmark page " + String(page + 1),
+          systemImage: saved.contains(page) ? "bookmark.slash" : "bookmark"
+        ) {
+          update(page, !saved.contains(page))
+        }
+        if let error { Text(error).foregroundStyle(.red) }
+        Section("Saved pages") {
+          if saved.isEmpty { Text("No bookmarks yet").foregroundStyle(.secondary) }
+          ForEach(saved.sorted(), id: \.self) { index in
+            Button("Page " + String(index + 1)) {
+              go(index)
+              dismiss()
+            }
+            .disabled(!(0..<count).contains(index))
+            .swipeActions {
+              Button("Remove", role: .destructive) { update(index, false) }
+            }
+          }
+        }
+      }
+      .navigationTitle("Bookmarks")
+      .toolbar { Button("Done") { dismiss() } }
+      .task {
+        do { saved = try db.getBookmarks(for: hash) } catch {
+          self.error = error.localizedDescription
+        }
+      }
     }
   }
 }

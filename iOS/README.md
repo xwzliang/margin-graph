@@ -8,6 +8,11 @@ device builds. The Mac app still builds through Swift Package Manager.
 
 - Start with **Try a sample PDF**, import an unlocked PDF or playable audio
   or video from Files, or create an empty notebook with **+**.
+- Search the shelf for indexed card text or tags across notebooks. Tap a
+  match to open the card in its notebook. Use **Show more cards** for more
+  results. Search uses the same word and prefix index as the Mac.
+- Use **More → Bookmarks** to save the current PDF page, return to a saved
+  page, or swipe to remove a bookmark. Bookmarks travel with the database.
 - Select text in a PDF and tap **Excerpt**. Search results also work as
   selections. Tap the page counter to jump. More offers single-page reading,
   a table of contents when available, and sharing an annotated copy.

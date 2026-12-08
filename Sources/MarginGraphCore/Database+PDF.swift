@@ -43,13 +43,13 @@ public extension Database {
                 bind(md5, to: 1, in: statement)
                 bind(pageIndex, to: 2, in: statement)
                 bind(Date().timeIntervalSince1970, to: 3, in: statement)
-                sqlite3_step(statement)
+                try requireDone(statement)
             }
         } else {
             try withStatement("DELETE FROM document_bookmarks WHERE document_md5=? AND page_index=?") { statement in
                 bind(md5, to: 1, in: statement)
                 bind(pageIndex, to: 2, in: statement)
-                sqlite3_step(statement)
+                try requireDone(statement)
             }
         }
     }
