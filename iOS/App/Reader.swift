@@ -119,6 +119,8 @@ private struct PDFSurface: UIViewRepresentable {
 struct Reader: View {
   let topic: Topic
   let db: Database
+  var initialCard: UUID? = nil
+  @State private var openedInitialCard = false
   @EnvironmentObject var store: Store
   @Environment(\.horizontalSizeClass) private var size
   @StateObject private var pages = Pages()
@@ -271,6 +273,11 @@ struct Reader: View {
               "Notebook.md", text: MarkdownExporter.export(topic: topic, cards: cards))
           }
         }
+        Button("Share Anki TSV") {
+          store.run {
+            share = try SharedFile("Notebook.tsv", text: AnkiExporter.export(cards: cards))
+          }
+        }
         Button("Share OPML") {
           store.run {
             share = try SharedFile(
@@ -289,6 +296,12 @@ struct Reader: View {
         try refresh()
         show(books.first { $0.md5 == topic.lastDocumentMD5 } ?? books.first)
         if books.isEmpty { mode = "Outline" }
+        if !openedInitialCard, let initialCard,
+          let card = cards.first(where: { $0.id == initialCard })
+        {
+          openedInitialCard = true
+          select(card)
+        }
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: pages.view)) {

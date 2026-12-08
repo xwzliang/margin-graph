@@ -191,6 +191,7 @@ struct Editor: View {
         Section("Card") {
           CardImage(key: card.highlightPicHash, limit: 520)
           TextField("Title", text: $card.title, axis: .vertical)
+            .accessibilityLabel("Title").accessibilityIdentifier("Title")
           TextField("Excerpt", text: $card.highlightText, axis: .vertical)
           TextField("Notes or answer", text: $card.notesText, axis: .vertical).lineLimit(3...12)
             .disabled(!(card.richComments ?? []).isEmpty)
@@ -298,7 +299,11 @@ struct Review: View {
             ForEach([1, 3, 4, 5], id: \.self) { grade in
               Button(["", "Again", "", "Hard", "Good", "Easy"][grade]) {
                 do {
-                  try store.db?.recordCardReview(id: card.id, quality: grade)
+                  guard let db = store.db else { return }
+                  try db.transaction {
+                    _ = try db.recordCardReview(id: card.id, quality: grade)
+                    if let id = deck ?? topic { try db.recordDeckReview(id: id) }
+                  }
                   queue.removeFirst()
                   revealed = false
                 } catch { self.error = error.localizedDescription }
@@ -387,6 +392,205 @@ private struct CardImage: View {
         }.value
         if !Task.isCancelled { image = preview }
       }
+    }
+  }
+}
+
+struct DeckDetail: View {
+  let id: UUID
+  @EnvironmentObject var store: Store
+  @Environment(\.dismiss) private var dismiss
+  @State private var cards: [NoteCard] = []
+  @State private var due: Set<UUID> = []
+  @State private var lastReview: Date?
+  @State private var query = ""
+  @State private var adding = false
+  @State private var renaming = false
+  @State private var deleting = false
+  @State private var name = ""
+  @State private var share: SharedFile?
+  private var deck: CardDeck? { store.decks.first { $0.id == id } }
+
+  private func reload() throws {
+    guard let db = store.db else { return }
+    cards = try db.cardsForDeck(deckId: id)
+    due = Set(try db.dueCardsForDeck(deckId: id).map(\.id))
+    lastReview = try db.allDeckReviews()[id]
+  }
+
+  var body: some View {
+    List {
+      Section {
+        NavigationLink {
+          Review(deck: id)
+        } label: {
+          Label("Review due cards (\(due.count))", systemImage: "rectangle.stack")
+        }
+        Button("Add cards", systemImage: "plus") { adding = true }
+        Button("Share Anki TSV", systemImage: "square.and.arrow.up") {
+          store.run { share = try SharedFile("Deck.tsv", text: AnkiExporter.export(cards: cards)) }
+        }.disabled(cards.isEmpty)
+      } footer: {
+        if let lastReview { Text("Last reviewed \(lastReview.formatted())") }
+      }
+      Section("Cards (\(cards.count))") {
+        ForEach(
+          cards.filter {
+            query.isEmpty || $0.searchableText.localizedCaseInsensitiveContains(query)
+          }
+        ) { card in
+          let topic = store.topics.first { $0.id == card.topicId }
+          NavigationLink {
+            if let topic, let db = store.db {
+              Reader(topic: topic, db: db, initialCard: card.id)
+            } else {
+              ContentUnavailableView("Notebook unavailable", systemImage: "book.closed")
+            }
+          } label: {
+            VStack(alignment: .leading) {
+              Text(card.heading).lineLimit(3)
+              Text(
+                [topic?.title, due.contains(card.id) ? "Due" : nil].compactMap { $0 }.joined(
+                  separator: " · ")
+              )
+              .font(.caption).foregroundStyle(.secondary)
+            }
+          }.swipeActions {
+            Button("Remove", role: .destructive) {
+              store.run {
+                try store.db?.removeCardsFromDeck(cardIds: [card.id], deckId: id)
+                try reload()
+              }
+            }
+          }
+        }
+      }
+      Section {
+        Button("Rename deck") {
+          name = deck?.title ?? ""
+          renaming = true
+        }
+        Button("Delete deck", role: .destructive) { deleting = true }
+      }
+    }
+    .navigationTitle(deck?.title ?? "Deck")
+    .searchable(text: $query, prompt: "Find a card")
+    .onAppear { store.run { try reload() } }
+    .sheet(item: $share) { ShareSheet(file: $0) }
+    .sheet(isPresented: $adding) {
+      DeckPicker(existing: Set(cards.map(\.id))) { ids in
+        guard let db = store.db else { return }
+        try db.transaction { try db.addCardsToDeck(cardIds: ids, deckId: id) }
+        try reload()
+      }
+    }
+    .alert("Rename deck", isPresented: $renaming) {
+      TextField("Name", text: $name)
+      Button("Save") {
+        store.run {
+          guard var updated = deck else { return }
+          updated.title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+          updated.updatedAt = Date()
+          try store.db?.updateDeck(updated)
+          try store.refresh()
+        }
+      }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      Button("Cancel", role: .cancel) {}
+    }
+    .alert("Delete this deck?", isPresented: $deleting) {
+      Button("Delete", role: .destructive) {
+        store.run {
+          try store.db?.deleteDeck(id: id)
+          try store.refresh()
+          dismiss()
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Notebook cards and their review schedules will be kept.")
+    }
+  }
+}
+
+private struct DeckPicker: View {
+  let existing: Set<UUID>
+  let save: ([UUID]) throws -> Void
+  @EnvironmentObject var store: Store
+  @Environment(\.dismiss) private var dismiss
+  @State private var selection: Set<UUID> = []
+  @State private var error: String?
+  var body: some View {
+    NavigationStack {
+      List(store.topics) { topic in
+        NavigationLink(topic.title) {
+          DeckCandidates(topic: topic, existing: existing, selection: $selection)
+        }
+      }
+      .navigationTitle("Choose notebooks")
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+    .safeAreaInset(edge: .bottom) {
+      Button("Add selected (\(selection.count))") {
+        do {
+          try save(Array(selection))
+          dismiss()
+        } catch { self.error = error.localizedDescription }
+      }.buttonStyle(.borderedProminent).disabled(selection.isEmpty).padding()
+    }
+    .alert(
+      "Could not add cards",
+      isPresented: Binding(get: { error != nil }, set: { _ in error = nil })
+    ) {
+      Button("OK") {}
+    } message: {
+      Text(error ?? "")
+    }
+  }
+}
+
+private struct DeckCandidates: View {
+  let topic: Topic
+  let existing: Set<UUID>
+  @Binding var selection: Set<UUID>
+  @EnvironmentObject var store: Store
+  @State private var cards: [NoteCard] = []
+  @State private var query = ""
+  @State private var error: String?
+  var body: some View {
+    let visible = cards.filter {
+      query.isEmpty || $0.searchableText.localizedCaseInsensitiveContains(query)
+    }
+    let ids = Set(visible.map(\.id))
+    let all = ids.isSubset(of: selection)
+    List {
+      if let error {
+        Text(error).foregroundStyle(.red)
+      } else if visible.isEmpty {
+        Text("No matching cards left to add.")
+      } else {
+        Button(all ? "Clear visible" : "Select visible") {
+          if all { selection.subtract(ids) } else { selection.formUnion(ids) }
+        }
+        ForEach(visible) { card in
+          Button {
+            if !selection.insert(card.id).inserted { selection.remove(card.id) }
+          } label: {
+            Label(
+              card.heading,
+              systemImage: selection.contains(card.id) ? "checkmark.circle.fill" : "circle"
+            ).lineLimit(3)
+          }.accessibilityValue(selection.contains(card.id) ? "Selected" : "Unselected")
+        }
+      }
+    }
+    .navigationTitle(topic.title)
+    .searchable(text: $query, prompt: "Search cards and tags")
+    .task {
+      do {
+        guard let db = store.db else { return }
+        cards = NoteCard.filterMarginNoteDocumentRootCard(from: try db.cardsForTopic(id: topic.id))
+          .filter { !existing.contains($0.id) }
+      } catch { self.error = error.localizedDescription }
     }
   }
 }

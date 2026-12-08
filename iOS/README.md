@@ -23,8 +23,17 @@ device builds. The Mac app still builds through Swift Package Manager.
   switch between views. Pinch the map or use its zoom controls.
 - Edit titles, excerpts, plain notes, tags, parents and colors. Fold branches,
   add related links, search the outline, and assign cards to decks.
+- Open a deck on the shelf to see due cards and the last review. **Add cards**
+  lets you select across notebooks before saving. Search by text or tag and
+  use **Select visible** for a batch. Tap a card to open its notebook and source. Swipe to remove
+  it from the deck. Renaming
+  or deleting a deck leaves notebook cards and schedules intact.
 - Review a notebook from More or a deck from the shelf. Grades use the
   desktop scheduler. Brackets and cloze markup can hide answers.
+- Use **Share Anki TSV** in a notebook or deck for the same text export as
+  on Mac. Skip the header on import and map Front, Back, Tags, SourceBook
+  and Page. Enable HTML for line breaks. Images and schedules stay in
+  MarginGraph.
 - Share Markdown, OPML or Org from More. Optionally choose a BibTeX entry
   for the current session's Org exports.
 
@@ -94,7 +103,7 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for native MarginNote archives and
 legacy metadata recovery, ebook conversion, rich comment
-editing, freeform map positioning, advanced PDF replacement, Anki export,
+editing, freeform map positioning, advanced PDF replacement,
 and bibliography or Org-roam file updates. Mobile renders an automatic
 tree with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.
@@ -106,8 +115,8 @@ Run the scheme's tests on an iPhone and an iPad simulator before a device.
 The debug UI fixture uses an in-memory database and a generated two-page
 PDF. Animations are disabled only for that fixture. Hosted tests cover PDF
 annotation export, reconnecting sources, review scheduling, text exports,
-audio timestamps, image crops and portable folder transfers. Normal launches open the
- persistent local library.
+audio timestamps, image crops, portable folder transfers, deck membership and
+Anki export. Normal launches open the persistent local library.
 
 ```sh
 xcodebuild -project iOS/MarginGraph.xcodeproj -scheme MarginGraph \

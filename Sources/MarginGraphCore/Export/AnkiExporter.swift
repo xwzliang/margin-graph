@@ -2,6 +2,10 @@ import Foundation
 
 public enum AnkiExporter {
     public static func export(topic: Topic, cards: [NoteCard]) -> String {
+        export(cards: cards)
+    }
+
+    public static func export(cards: [NoteCard]) -> String {
         var lines = ["Front\tBack\tTags\tSourceBook\tPage"]
         for card in cards.sorted(by: cardOrder) {
             let frontSource = card.highlightText.isEmpty ? card.title : card.highlightText

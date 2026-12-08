@@ -16,6 +16,7 @@
 		4CFAA780F8FE7EB5ADFF4F5E /* StudyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BF7BD26FF47843B1509C895 /* StudyTests.swift */; };
 		50413432DF23FE96AD4EFB10 /* Database.swift in Sources */ = {isa = PBXBuildFile; fileRef = C72A3EA251B867E7EB1ADBAB /* Database.swift */; };
 		5B96ACF1399046C285FA0678 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A07B208A9A1F0EEA701DAE46 /* Foundation.framework */; };
+		AD2B955670CD412EA8487411 /* AnkiExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B521D6AC681C4D87BA1B6173 /* AnkiExporter.swift */; };
 		5FF2A6B9A1BCCD3ED8CB4367 /* OPMLExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5962F0B2B8717105D8263386 /* OPMLExporter.swift */; };
 		707178261AEE8293EAC5C384 /* OrgExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ACBEA604FDA31DC5736388E /* OrgExporter.swift */; };
 		7CB55D2B9B8351F06FBC83A8 /* Database+StudySet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AC8C06AC01A88B76CF9771 /* Database+StudySet.swift */; };
@@ -65,6 +66,7 @@
 		43352F4B96D88450EB346A21 /* Reader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Reader.swift; path = App/Reader.swift; sourceTree = "<group>"; };
 		467D2531D4FD3097EA3D619B /* ClozeParser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ClozeParser.swift; path = ../Sources/MarginGraphCore/SRS/ClozeParser.swift; sourceTree = "<group>"; };
 		52AC8C06AC01A88B76CF9771 /* Database+StudySet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "Database+StudySet.swift"; path = "../Sources/MarginGraphCore/Database+StudySet.swift"; sourceTree = "<group>"; };
+		B521D6AC681C4D87BA1B6173 /* AnkiExporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AnkiExporter.swift; path = ../Sources/MarginGraphCore/Export/AnkiExporter.swift; sourceTree = "<group>"; };
 		5962F0B2B8717105D8263386 /* OPMLExporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OPMLExporter.swift; path = ../Sources/MarginGraphCore/Export/OPMLExporter.swift; sourceTree = "<group>"; };
 		5BF7BD26FF47843B1509C895 /* StudyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudyTests.swift; path = Tests/StudyTests.swift; sourceTree = "<group>"; };
 		5F43AF2C17D2798C9D79B22A /* BibTeXLibrary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BibTeXLibrary.swift; path = ../Sources/MarginGraphCore/Reference/BibTeXLibrary.swift; sourceTree = "<group>"; };
@@ -190,6 +192,7 @@
 				8A856C234967BB5EEDBA4533 /* TreeLayout.swift */,
 				0737C10B2C9D432DBA7A1E9A /* OutlineHierarchy.swift */,
 				7E4C623ACABBE50654DEDC1D /* MarkdownExporter.swift */,
+				B521D6AC681C4D87BA1B6173 /* AnkiExporter.swift */,
 				5962F0B2B8717105D8263386 /* OPMLExporter.swift */,
 				467D2531D4FD3097EA3D619B /* ClozeParser.swift */,
 				10337409AFBD2762A4F54EBF /* MarginNoteTags.swift */,
@@ -336,6 +339,7 @@
 				8DF949EA26AD5ACA3E2EF009 /* TreeLayout.swift in Sources */,
 				42AEE74FC1EB40CE49BAAD6C /* OutlineHierarchy.swift in Sources */,
 				DF560646671F8A3DEA8E26EF /* MarkdownExporter.swift in Sources */,
+				AD2B955670CD412EA8487411 /* AnkiExporter.swift in Sources */,
 				5FF2A6B9A1BCCD3ED8CB4367 /* OPMLExporter.swift in Sources */,
 				340101AB04133E44AB10C004 /* ClozeParser.swift in Sources */,
 				8B2536F7AA0881AD1A5A31EB /* MarginNoteTags.swift in Sources */,

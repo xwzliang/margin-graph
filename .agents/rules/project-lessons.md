@@ -1415,3 +1415,16 @@ The study menu imports the file or directory selected in its open panel. Return 
   rotated pages. For raster excerpts, normalize the selection against the
   actual fitted preview and crop that same image in pixel coordinates.
   Store the PNG using the desktop SHA-256 filename convention.
+
+## Mobile deck management
+
+- Keep selection IDs on the notebook picker so searching or navigating
+  between notebooks preserves pending choices. Attach the save action to
+  the navigation stack so it remains reachable in each notebook.
+- Deck membership and review schedules have different lifetimes. Remove
+  membership through the deck API. Keep the card and its schedule for
+  other decks and notebook review. Record a grade and the review timestamp
+  together so a failed write cannot advance just one of them.
+- A populated multiline SwiftUI text field can lose its placeholder in
+  the accessibility tree. Give the card title a persistent label and
+  identifier and verify the value after reopening an existing card.

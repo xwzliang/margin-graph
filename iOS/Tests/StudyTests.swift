@@ -148,3 +148,28 @@ extension StudyTests {
     XCTAssertNil(library.imageURL("../MarginGraph.sqlite"))
   }
 }
+
+extension StudyTests {
+  func testDeckExportAndMembership() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Biology")
+    try db.insertTopic(topic)
+    let card = NoteCard(
+      topicId: topic.id, highlightText: "A [cell]", notesText: "one\ntwo", startPage: 4)
+    try db.insertCard(card)
+    let a = try db.createDeck(title: "First")
+    let b = try db.createDeck(title: "Second")
+    for deck in [a, b] { try db.addCardsToDeck(cardIds: [card.id], deckId: deck.id) }
+    let cards = try db.cardsForDeck(deckId: a.id)
+    XCTAssertEqual(
+      AnkiExporter.export(cards: cards),
+      "Front\tBack\tTags\tSourceBook\tPage\nA [...]\tA cell<br><br>one<br>two\t\t\t5\n")
+    _ = try db.recordCardReview(id: card.id, quality: 4)
+    try db.removeCardsFromDeck(cardIds: [card.id], deckId: a.id)
+    XCTAssertTrue(try db.cardsForDeck(deckId: a.id).isEmpty)
+    XCTAssertEqual(try db.cardsForDeck(deckId: b.id).map(\.id), [card.id])
+    try db.deleteDeck(id: b.id)
+    XCTAssertNotNil(try db.getCard(id: card.id))
+    XCTAssertNotNil(try db.reviewItem(cardId: card.id))
+  }
+}

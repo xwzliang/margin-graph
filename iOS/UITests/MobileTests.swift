@@ -67,7 +67,7 @@ extension MobileTests {
     app.buttons["First idea"].tap()
     app.buttons["Cancel"].tap()
     app.buttons["More"].tap()
-    for label in ["Review", "Share Markdown", "Share OPML", "Share Org"] {
+    for label in ["Review", "Share Markdown", "Share OPML", "Share Org", "Share Anki TSV"] {
       let item = app.buttons[label]
       XCTAssertTrue(item.exists)
       XCTAssertTrue(app.frame.contains(item.frame))
@@ -105,5 +105,61 @@ extension MobileTests {
     XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
     card.tap()
     XCTAssertTrue(app.images["Image excerpt"].waitForExistence(timeout: 5), app.debugDescription)
+  }
+}
+
+extension MobileTests {
+  func testManageDeck() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    func enter(_ field: String, _ text: String) {
+      let input = app.textFields[field].firstMatch
+      XCTAssertTrue(input.waitForExistence(timeout: 5))
+      input.tap()
+      input.typeText(text)
+    }
+    tap("Add")
+    tap("New notebook")
+    enter("Name", "Research")
+    tap("Create")
+    tap("New card")
+    enter("Title", "Recall")
+    tap("Save")
+    app.navigationBars["Research"].buttons.element(boundBy: 0).tap()
+    tap("New deck")
+    enter("Name", "Practice")
+    tap("Create")
+    tap("Practice")
+    tap("Add cards")
+    tap("Research")
+    tap("Select visible")
+    tap("Add selected (1)")
+    tap("Review due cards (1)")
+    tap("Show answer")
+    tap("Good")
+    app.navigationBars["Review"].buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(app.buttons["Review due cards (0)"].waitForExistence(timeout: 5))
+    let member = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Recall'")).firstMatch
+    XCTAssertTrue(member.waitForExistence(timeout: 5))
+    member.tap()
+    XCTAssertTrue(app.textFields["Title"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.textFields["Title"].value as? String, "Recall")
+    tap("Cancel")
+    app.navigationBars["Research"].buttons.element(boundBy: 0).tap()
+    tap("Rename deck")
+    enter("Name", " today")
+    tap("Save")
+    XCTAssertTrue(app.navigationBars["Practice today"].waitForExistence(timeout: 5))
+    tap("Delete deck")
+    tap("Delete")
+    XCTAssertTrue(app.buttons["New deck"].waitForExistence(timeout: 5))
   }
 }

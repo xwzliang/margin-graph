@@ -205,7 +205,7 @@ struct Shelf: View {
         Section("Review decks") {
           ForEach(store.decks.filter { matches($0.title) }) { deck in
             NavigationLink {
-              Review(deck: deck.id)
+              DeckDetail(id: deck.id)
             } label: {
               Label(deck.title, systemImage: "rectangle.stack")
             }
