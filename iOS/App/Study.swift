@@ -126,10 +126,11 @@ struct Study: View {
   let move: (NoteCard, CGPoint?) -> Void
   let fold: (NoteCard) -> Void
   @AppStorage("freeformMap") private var freeform = false
+  @Binding var zoom: CGFloat
+  @Binding var query: String
   @State private var arranging = false
-  @State private var query = ""
   var body: some View {
-    let rows = Branch.rows(cards, expanded: !query.isEmpty)
+    let rows = Branch.rows(cards, expanded: !map && !query.isEmpty)
     let parents = Set(cards.compactMap(\.groupNoteId))
     if cards.isEmpty {
       ContentUnavailableView(
@@ -142,7 +143,7 @@ struct Study: View {
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
       let focus = selected.flatMap { layout.frames[$0] == nil ? nil : $0 } ?? rows.first?.id
       ZoomCanvas(
-        width: width, height: height, focus: focus, freeform: $freeform, arranging: $arranging
+        width: width, height: height, focus: focus, zoom: $zoom, freeform: $freeform, arranging: $arranging
       ) {
         scale in
         ZStack(alignment: .topLeading) {
@@ -517,10 +518,10 @@ private struct ZoomCanvas<Content: View>: View {
   let width: CGFloat
   let height: CGFloat
   let focus: UUID?
+  @Binding var zoom: CGFloat
   @Binding var freeform: Bool
   @Binding var arranging: Bool
   @ViewBuilder let content: (CGFloat) -> Content
-  @State private var zoom: CGFloat = 1
   @GestureState private var pinch: CGFloat = 1
   var body: some View {
     let scale = min(2, max(0.3, zoom * pinch))

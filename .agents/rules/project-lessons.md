@@ -1572,3 +1572,9 @@ the same whitespace normalization used on save.
 - Keep passage geometry and separately edited aggregate text independent. Rebuild the page range and deduplicated rectangles when geometry changes, retain legacy aggregate anchors when individual coordinates are missing, and check each passage when matching an imported PDF mark.
 - Resolve an exact book hash before accepting an unambiguous legacy match. A card has one source book. Copying text to a title or notes must leave its anchors alone.
 - Hand off the selection picker draft from sheet dismissal. Keep passage edits in the parent draft until save and pass the requested rectangle through the reader callback so opening a later passage does not jump to the first highlight.
+
+### Mobile notebook panes
+
+- Measure the available notebook area. An iPad window can be narrow and a landscape phone can fit two columns. Keep separate width and height fractions, clamp them to usable pane sizes at display time, and preserve the document share when swapping sides.
+- Keep transient drag translation inside the grip overlay. Use global translation so the preview cannot move its own coordinate system. Only commit the fraction on release. The guide line must ignore touches outside the handle.
+- In the iOS 18.1 simulator, transparent, disabled pane descendants still appeared in the UI test tree after applying accessibilityHidden to their container. Remove inactive panes and retain the PDFView, player, map zoom and outline query in the notebook owner. A retained outline filter must not expand folded branches in the map.

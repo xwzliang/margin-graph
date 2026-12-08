@@ -221,12 +221,13 @@ struct Reader: View {
   var initialCard: UUID? = nil
   @State private var openedInitialCard = false
   @EnvironmentObject var store: Store
-  @Environment(\.horizontalSizeClass) private var size
   @StateObject private var pages = Pages()
   @State private var books: [Document] = []
   @State private var cards: [NoteCard] = []
   @State private var links: [CardLink] = []
   @State private var mode = "Read"
+  @State private var mapZoom: CGFloat = 1
+  @State private var outlineQuery = ""
   @State private var editing: NoteCard?
   @State private var selection: NoteCard?
   @State private var selectionDraft: NoteCard?
@@ -236,6 +237,7 @@ struct Reader: View {
   @State private var review = false
   @State private var share: SharedFile?
   @State private var search = false
+  @FocusState private var findingText: Bool
   @State private var crop = false
   @State private var versions: Document?
   @State private var importing: Document?
@@ -293,36 +295,27 @@ struct Reader: View {
     editing = card
   }
   var body: some View {
-    VStack(spacing: 0) {
-      Picker("Workspace", selection: $mode) {
-        ForEach(["Read", "Map", "Outline"], id: \.self) { Text($0) }
-      }.pickerStyle(.segmented).padding(10)
-      HStack(spacing: 0) {
-        if mode == "Read" || (size == .regular && pages.book != nil) {
-          reader.frame(maxWidth: .infinity)
-        }
-        if mode != "Read" {
-          Divider()
-          Study(
-            cards: cards, links: links, map: mode == "Map", selected: selected, select: select,
-            move: { card, point in
-              store.run {
-                try db.setMapPosition(point, for: card)
-                cards = NoteCard.filterMarginNoteDocumentRootCard(
-                  from: try db.notebookGraph(id: topic.id).cards)
-              }
-            },
-            fold: { card in
-              store.run {
-                guard var c = try db.getCard(id: card.id) else { return }
-                c.isFolded.toggle()
-                try db.updateCard(c)
-                try refresh()
-              }
-            }
-          ).frame(maxWidth: .infinity)
-        }
-      }
+    NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText) {
+      reader
+    } cards: { map in
+      Study(
+        cards: cards, links: links, map: map, selected: selected, select: select,
+        move: { card, point in
+          store.run {
+            try db.setMapPosition(point, for: card)
+            cards = NoteCard.filterMarginNoteDocumentRootCard(
+              from: try db.notebookGraph(id: topic.id).cards)
+          }
+        },
+        fold: { card in
+          store.run {
+            guard var c = try db.getCard(id: card.id) else { return }
+            c.isFolded.toggle()
+            try db.updateCard(c)
+            try refresh()
+          }
+        }, zoom: $mapZoom, query: $outlineQuery
+      )
     }
     .navigationTitle(topic.title).navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -623,7 +616,7 @@ struct Reader: View {
       VStack(spacing: 0) {
         if search {
           HStack {
-            TextField("Find in PDF", text: $pages.query).textFieldStyle(.roundedBorder).onSubmit {
+            TextField("Find in PDF", text: $pages.query).focused($findingText).textFieldStyle(.roundedBorder).onSubmit {
               pages.find()
             }
             Button("Next") { pages.find() }

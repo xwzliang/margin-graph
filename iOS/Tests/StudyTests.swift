@@ -704,3 +704,29 @@ extension StudyTests {
       SelectionUse.notes.accepts(NoteCard(topicId: UUID()), selection: selection, books: books))
   }
 }
+
+extension StudyTests {
+  func testWorkspaceBoundsAndRotation() {
+    let phone = CGSize(width: 393, height: 690)
+    let pad = CGSize(width: 744, height: 990)
+    XCTAssertFalse(PaneSplit.fits(phone, across: true))
+    XCTAssertTrue(PaneSplit.fits(phone, across: false))
+    XCTAssertTrue(PaneSplit.fits(pad, across: true))
+    XCTAssertFalse(PaneSplit.fits(CGSize(width: 744, height: 300), across: false))
+    let split = PaneSplit(size: pad, across: true, fraction: .nan)
+    XCTAssertEqual(split.document, 366)
+    XCTAssertEqual(split.moved(-500), 320)
+    XCTAssertEqual(split.moved(500), 412)
+    let ratio = split.fraction(after: 30)
+    XCTAssertEqual(PaneSplit(size: pad, across: true, fraction: ratio).document, 396, accuracy: 0.01)
+    let swapped = PaneSplit(size: pad, across: true, fraction: ratio, reversed: true)
+    XCTAssertEqual(swapped.document, 396, accuracy: 0.01)
+    XCTAssertEqual(swapped.cardsStart, 0)
+    XCTAssertEqual(swapped.documentStart, 348, accuracy: 0.01)
+    XCTAssertEqual(swapped.moved(swapped.documentDelta(30)), 366, accuracy: 0.01)
+    let stacked = PaneSplit(size: phone, across: false, fraction: 0.9)
+    XCTAssertEqual(stacked.document, 448)
+    XCTAssertEqual(stacked.moved(-900), 230)
+    XCTAssertEqual(PaneSplit(size: .zero, across: false, fraction: ratio).fraction(after: 2), 0.5)
+  }
+}

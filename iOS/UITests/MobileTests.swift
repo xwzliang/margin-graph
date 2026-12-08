@@ -473,7 +473,7 @@ extension MobileTests {
     XCTAssertEqual(moved.midX - original.midX, 24, accuracy: 10)
     tap("Outline")
     tap("Map")
-    tap("Zoom out")
+    XCTAssertTrue(app.buttons["80%"].waitForExistence(timeout: 4))
     tap("Move cards")
     tap("Reset position")
     XCTAssertFalse(app.buttons["Reset position"].exists)
@@ -588,5 +588,75 @@ extension MobileTests {
     tap("Passages")
     XCTAssertTrue(app.buttons["Save and read page 1"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["Save and read page 2"].exists)
+  }
+}
+
+extension MobileTests {
+  func testWorkspace() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleAnnotations"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Annotated sample,'")).firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 10))
+    book.tap()
+    tap("More")
+    tap("Import PDF highlights")
+    tap("Import")
+    tap("Map")
+    if app.buttons["Show document"].exists { tap("Show document") }
+    if app.buttons["Place panes side by side"].exists { tap("Place panes side by side") }
+    let wide = app.buttons["Stack panes"].exists
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 5), app.debugDescription)
+    grip.doubleTap()
+    let initial = grip.frame
+    XCTAssertTrue(app.frame.contains(initial))
+    let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: wide ? 35 : 0, dy: wide ? 0 : 45)))
+    func position(_ frame: CGRect) -> CGFloat { wide ? frame.midX : frame.midY }
+    let resized = position(grip.frame)
+    XCTAssertGreaterThan(resized, position(initial) + 20)
+    tap("Swap panes")
+    XCTAssertLessThan(position(grip.frame), position(initial) - 20)
+    XCTAssertTrue(app.buttons["Find"].isHittable)
+    tap("Swap panes")
+    XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
+    tap("Zoom out")
+    tap("Hide document")
+    XCTAssertFalse(grip.exists)
+    XCTAssertFalse(app.buttons["Find"].exists, app.debugDescription)
+    tap("Read")
+    XCTAssertTrue(app.buttons["Find"].waitForExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["Zoom in"].exists, app.debugDescription)
+    tap("Map")
+    XCTAssertTrue(app.buttons["80%"].waitForExistence(timeout: 4))
+    tap("Show document")
+    XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
+    if wide {
+      tap("Stack panes")
+      XCTAssertGreaterThan(grip.frame.width, grip.frame.height)
+      tap("Place panes side by side")
+      XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
+    }
+    tap("Outline")
+    XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
+    grip.doubleTap()
+    XCTAssertEqual(position(grip.frame), position(initial), accuracy: 3)
+    tap("Hide document")
+    let field = app.textFields["Search cards and tags"]
+    field.tap()
+    field.typeText("recall\n")
+    tap("Read")
+    tap("Outline")
+    XCTAssertEqual(field.value as? String, "recall")
+    tap("Active recall")
+    tap("Cancel")
   }
 }

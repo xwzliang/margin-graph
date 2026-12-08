@@ -64,8 +64,18 @@ device builds. The Mac app still builds through Swift Package Manager.
   outline to rename it, add notes or assign it to a deck.
 - Add timestamp cards during playback. Open a card to return to its source.
 - Use **More → Documents** to switch books or add another source. On wide
-  screens the map or outline appears beside the source. Narrow screens
-  switch between views. Pinch the map or use its zoom controls.
+  screens the map or outline appears beside the source. On a narrow phone,
+  open **Map** or **Outline** and tap the split icon to show the document
+  above your cards when there is enough height.
+- Drag the center grip and release to resize. Double-tap it to restore equal
+  panes. VoiceOver users can adjust **Resize panes** or select **Equal panes**.
+  The arrows swap the document and cards. When both layouts fit, the split
+  icon switches between stacked and side-by-side panes. The app remembers
+  the order, preferred layout and separate proportions for each layout.
+- Expand the map or outline with the diagonal arrows. Tap the split icon to
+  bring the document back. **Read** fills the window with the document.
+  Map zoom and outline search stay in the open notebook when switching
+  views. Pinch the map or use its zoom controls.
 - In **Map**, tap **Freeform** to see saved card positions. Tap **Move cards**,
   drag a title, then tap **Done** to pan or open cards again. Each drop saves
   immediately. **Reset position** clears that card’s saved coordinates.
