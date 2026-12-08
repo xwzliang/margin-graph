@@ -59,7 +59,7 @@ private struct PDFSurface: UIViewRepresentable {
 }
 
 extension NoteCard {
-  fileprivate func lines(in pdf: PDFDocument) -> [HighlightRect] {
+  func lines(in pdf: PDFDocument) -> [HighlightRect] {
     func valid(_ r: HighlightRect) -> Bool {
       (0..<pdf.pageCount).contains(r.page) && r.width > 0 && r.height > 0
         && (r.x + r.width).isFinite && (r.y + r.height).isFinite && r.x.isFinite && r.y.isFinite
@@ -192,35 +192,6 @@ private struct PageCards: Identifiable {
     }
   }
 
-  func existingHighlights(topic: UUID, cards: [NoteCard]) -> [NoteCard] {
-    guard let pdf = view.document, let book else { return [] }
-    var known = Set(
-      cards.filter { Database.bookHashesMatch($0.bookMD5 ?? "", book.md5) }.flatMap {
-        $0.lines(in: pdf)
-      })
-    var result: [NoteCard] = []
-    for index in 0..<pdf.pageCount {
-      guard let page = pdf.page(at: index) else { continue }
-      for annotation in page.annotations
-      where ["Highlight", "Underline", "StrikeOut"].contains(annotation.type ?? "")
-        && annotation.contents?.hasPrefix("MarginGraph-") != true
-      {
-        let r = annotation.bounds
-        let rect = HighlightRect(
-          page: index, x: r.minX, y: r.minY, width: r.width, height: r.height)
-        guard known.insert(rect).inserted else { continue }
-        let text = page.selection(for: r)?.string ?? ""
-        let note = annotation.contents ?? ""
-        result.append(
-          NoteCard(
-            topicId: topic, bookMD5: book.md5,
-            title: text.isEmpty && note.isEmpty ? "Page " + String(index + 1) : "",
-            highlightText: text, notesText: note, startPage: index, endPage: index,
-            highlightRects: [rect]))
-      }
-    }
-    return result
-  }
   func excerpt(topic: UUID) throws -> NoteCard {
     guard let pdf = view.document, let selection = view.currentSelection,
       let text = selection.string, !text.isEmpty
@@ -259,7 +230,7 @@ struct Reader: View {
   @State private var share: SharedFile?
   @State private var search = false
   @State private var crop = false
-  @State private var pending: [NoteCard]?
+  @State private var importing: Document?
   @State private var contents = false
   @State private var bookmarks = false
   @State private var pageCards: PageCards?
@@ -385,7 +356,7 @@ struct Reader: View {
           }
           Button("Capture image excerpt") { crop = true }
           Button("Import PDF highlights") {
-            pending = pages.existingHighlights(topic: topic.id, cards: cards)
+            importing = pages.book
           }
           Button("Share highlighted PDF") {
             store.run {
@@ -538,24 +509,11 @@ struct Reader: View {
       NavigationStack { Review(topic: topic.id).toolbar { Button("Done") { review = false } } }
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
-    .alert(
-      "Import PDF highlights",
-      isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-      presenting: pending
-    ) { items in
-      if !items.isEmpty {
-        Button("Import") {
-          store.run {
-            try db.transaction { for card in items { try db.insertCard(card) } }
-            try refresh()
-          }
-        }
+    .sheet(item: $importing) { book in
+      PDFImportSheet(url: store.library.source(book), topic: topic.id, hash: book.md5, cards: cards) { items in
+        try db.transaction { for card in items { try db.insertCard(card) } }
+        store.run { try refresh() }
       }
-      Button("Cancel", role: .cancel) {}
-    } message: { items in
-      Text(
-        "Found " + String(items.count)
-          + " new annotations. Each becomes a card using the text inside its bounds.")
     }
     .alert("Go to page", isPresented: $jump) {
       TextField("Page", text: $pageInput).keyboardType(.numberPad)

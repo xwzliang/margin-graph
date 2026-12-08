@@ -24,8 +24,17 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Select text in a PDF and tap **Excerpt**. Search results also work as
   selections. Tap the page counter to jump. More offers single-page reading,
   a table of contents when available, and sharing an annotated copy.
-  **Import PDF highlights** also turns existing highlights, underlines and
-  strikeouts into cards using the text inside each annotation rectangle.
+- **More → Import PDF highlights** previews highlights, underlines,
+  strikeouts, squiggly marks and text notes. All new items start selected.
+  Turn individual items off, or use **Deselect all** and pick just a few.
+  Cancel leaves the notebook unchanged. Import keeps the source PDF intact.
+- Markup uses individual marked regions when available, falling back to the
+  enclosing rectangle. Colors map to the closest mobile hue. Sticky notes
+  and free text become page notes. Check the preview on rotated pages,
+  scans and multi-column layouts. Mobile does not perform OCR here.
+- Repeat scans skip matching regions and comments, including older single
+  bounding boxes. Identical page notes on the same page are combined.
+  Editing imported comments can make the originals appear again.
 - Tap a saved highlight to open its card without leaving the current page.
   When highlights overlap, choose a card from the list. **More → Cards on
   this page** also includes page notes and image excerpts. Opening a card
@@ -149,8 +158,8 @@ cards are not transferred by copying the database alone.
 Run `python3 scripts/test_mobile_library.py` for the Mac transfer helper.
 Run the scheme's tests on an iPhone and an iPad simulator before a device.
 The debug UI fixture uses an in-memory database and a generated two-page
-PDF. Animations are disabled only for that fixture. Hosted tests cover PDF
-annotation export, reconnecting sources, review scheduling, text exports,
+PDF. Animations are disabled only for that fixture. Hosted tests cover selective PDF
+annotation import and export, reconnecting sources, review scheduling, text exports,
 audio timestamps, image crops, portable folder transfers, deck membership and
 Anki export, folder moves and formatted notes. Normal launches open the persistent local library.
 

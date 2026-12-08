@@ -42,7 +42,12 @@ struct MobileApp: App {
           db = fixture
           try FileManager.default.createDirectory(
             at: library.root, withIntermediateDirectories: true)
-          load(try samplePDF())
+          let sample = try samplePDF()
+          if CommandLine.arguments.contains("-sampleAnnotations") {
+            load(try annotatedSample(sample, in: library.root))
+          } else {
+            load(sample)
+          }
         }
         return
       }

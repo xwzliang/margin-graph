@@ -1498,3 +1498,20 @@ the tap finishes. Test by saving an excerpt, pressing on it to select a
 word, saving a second excerpt and choosing between the overlapping cards.
 Wait for the sample notebook before navigating the shelf in UI tests.
 The folder button can appear while the initial import still disables taps.
+
+### Selective mobile PDF annotation import
+
+Scan a separate PDFDocument from the source URL on a worker actor. The
+reader document contains transient app highlights. Check cancellation per
+page and annotation, and write only the confirmed cards in one transaction.
+PDFKit normally reports quadrilateral points relative to annotation bounds.
+Convert each group of four points to page space before selecting text. Keep
+disjoint regions separate so intervening paragraphs stay out of the excerpt.
+Check for old enclosing rectangles as well as the complete line set and
+comment on repeat scans. Text notes belong to the page and should not mark
+the text beneath the note icon. Verify with a PDF written and reopened by
+PDFKit and with a second scan after saving a subset to SQLite.
+
+Use full-row selection buttons for the preview. Tapping the label of a
+SwiftUI switch in a list can leave it unchanged even when XCTest reports a
+successful tap. Assert that Import becomes enabled after selecting a row.

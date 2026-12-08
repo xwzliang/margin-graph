@@ -39,7 +39,7 @@ final class StudyTests: XCTestCase {
     let pdf = try XCTUnwrap(pages.view.document)
     let page = try XCTUnwrap(pdf.page(at: 1))
     XCTAssertTrue(page.annotations.contains { $0.type == "Highlight" })
-    XCTAssertTrue(pages.existingHighlights(topic: topic.id, cards: []).isEmpty)
+    XCTAssertTrue(try PDFImport.extract(pdf, topic: topic.id, hash: book.md5, cards: []).isEmpty)
     let annotated = library.root.appending(path: "annotated.pdf")
     XCTAssertTrue(pdf.write(to: annotated))
     XCTAssertFalse(try XCTUnwrap(PDFDocument(url: annotated)?.page(at: 1)).annotations.isEmpty)
@@ -50,9 +50,10 @@ final class StudyTests: XCTestCase {
         CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
       } ?? .zero, forType: .underline, withProperties: nil)
     page.addAnnotation(external)
-    let imported = pages.existingHighlights(topic: topic.id, cards: [])
+    let imported = try PDFImport.extract(pdf, topic: topic.id, hash: book.md5, cards: [])
     XCTAssertEqual(imported.count, 1)
-    XCTAssertTrue(pages.existingHighlights(topic: topic.id, cards: imported).isEmpty)
+    XCTAssertTrue(
+      try PDFImport.extract(pdf, topic: topic.id, hash: book.md5, cards: imported).isEmpty)
     let deck = try db.createDeck(title: "Review")
     try db.addCardsToDeck(cardIds: [card.id], deckId: deck.id)
     XCTAssertEqual(try db.dueCardsForDeck(deckId: deck.id).count, 1)
@@ -351,5 +352,80 @@ extension StudyTests {
     pages.mark([])
     XCTAssertTrue(pages.hits(at: point).isEmpty)
     XCTAssertTrue(page.annotations.isEmpty)
+  }
+}
+
+extension StudyTests {
+  @MainActor func testImportDisjointPDFLinesAndNotes() async throws {
+    let url = library.root.appending(path: "lines.pdf")
+    let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590))
+    let data = renderer.pdfData { context in
+      context.beginPage()
+      for (index, text) in ["First passage", "Unrelated material", "Last passage"].enumerated() {
+        text.draw(
+          at: CGPoint(x: 55, y: 85 + index * 58),
+          withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+      }
+    }
+    let pdf = try XCTUnwrap(PDFDocument(data: data))
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let first = try XCTUnwrap(pdf.findString("First passage", withOptions: []).first).bounds(
+      for: page)
+    let last = try XCTUnwrap(pdf.findString("Last passage", withOptions: []).first).bounds(
+      for: page)
+    let bounds = first.union(last)
+    let mark = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
+    mark.color = .green
+    mark.contents = "Keep these"
+    mark.quadrilateralPoints = [last, first].flatMap { line -> [NSValue] in
+      let r = line.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+      return [
+        CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY),
+        CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+      ].map { NSValue(cgPoint: $0) }
+    }
+    page.addAnnotation(mark)
+    let sticky = PDFAnnotation(
+      bounds: CGRect(x: 30, y: 40, width: 20, height: 20), forType: .text, withProperties: nil)
+    sticky.contents = "Review later"
+    page.addAnnotation(sticky)
+    XCTAssertTrue(pdf.write(to: url))
+    let original = try Data(contentsOf: url)
+    let topic = UUID()
+    let scan = PDFImport()
+    let cards = try await scan.scan(url: url, topic: topic, hash: "book", cards: [])
+    XCTAssertEqual(cards.count, 2)
+    let excerpt = try XCTUnwrap(cards.first { $0.notesText == "Keep these" })
+    XCTAssertEqual(excerpt.highlightText, "First passage\nLast passage")
+    XCTAssertEqual(excerpt.highlightRects.count, 2)
+    XCTAssertEqual(excerpt.colorIndex, 1)
+    let note = try XCTUnwrap(cards.first { $0.notesText == "Review later" })
+    XCTAssertEqual(note.startPage, 0)
+    XCTAssertTrue(note.highlightRects.isEmpty)
+    let db = try Database(inMemory: true)
+    try db.insertTopic(Topic(id: topic, title: "Import"))
+    try db.insertCard(excerpt)
+    let saved = try XCTUnwrap(db.getCard(id: excerpt.id))
+    let remaining = try await scan.scan(url: url, topic: topic, hash: "book", cards: [saved])
+    XCTAssertEqual(remaining.map(\.notesText), ["Review later"])
+    let repeated = try await scan.scan(url: url, topic: topic, hash: "book", cards: [saved, note])
+    XCTAssertTrue(repeated.isEmpty)
+    let reopened = try XCTUnwrap(PDFDocument(url: url))
+    let storedMark = try XCTUnwrap(
+      reopened.page(at: 0)?.annotations.first { $0.type == "Highlight" })
+    let r = storedMark.bounds
+    var legacy = saved
+    legacy.highlightRects = [
+      HighlightRect(page: 0, x: r.minX, y: r.minY, width: r.width, height: r.height)
+    ]
+    XCTAssertTrue(
+      try PDFImport.extract(reopened, topic: topic, hash: "book", cards: [legacy, note]).isEmpty)
+    XCTAssertEqual(
+      try PDFImport.extract(reopened, topic: topic, hash: "other", cards: cards).count, 2)
+    storedMark.contents = "A different annotation at the same position"
+    XCTAssertEqual(
+      try PDFImport.extract(reopened, topic: topic, hash: "book", cards: cards).map(\.notesText),
+      [storedMark.contents!])
+    XCTAssertEqual(try Data(contentsOf: url), original)
   }
 }

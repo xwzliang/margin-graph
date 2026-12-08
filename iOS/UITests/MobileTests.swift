@@ -318,3 +318,55 @@ extension MobileTests {
     XCTAssertEqual(note.value as? String, "Remember this")
   }
 }
+
+extension MobileTests {
+  func testSelectivePDFImport() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleAnnotations"]
+    app.launch()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), name + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame))
+      button.tap()
+    }
+    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Annotated sample'"))
+      .firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 12), app.debugDescription)
+    book.tap()
+    func preview() {
+      tap("More")
+      tap("Import PDF highlights")
+      XCTAssertTrue(app.navigationBars["PDF annotations"].waitForExistence(timeout: 5))
+    }
+    preview()
+    tap("Cancel")
+    preview()
+    tap("Deselect all")
+    XCTAssertFalse(app.navigationBars["PDF annotations"].buttons["Import"].isEnabled)
+    let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'First comment'"))
+      .firstMatch
+    XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+    first.tap()
+    XCTAssertTrue(
+      app.navigationBars["PDF annotations"].buttons["Import"].isEnabled, app.debugDescription)
+    app.navigationBars["PDF annotations"].buttons["Import"].tap()
+    preview()
+    let second = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second comment'"))
+      .firstMatch
+    XCTAssertTrue(second.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(first.exists)
+    app.navigationBars["PDF annotations"].buttons["Import"].tap()
+    preview()
+    XCTAssertTrue(app.staticTexts["No new annotations"].waitForExistence(timeout: 5))
+    tap("Cancel")
+    tap("Outline")
+    tap("Active recall")
+    XCTAssertTrue(
+      app.navigationBars["Edit card"].waitForExistence(timeout: 5), app.debugDescription)
+    tap("Cancel")
+    tap("Field notes")
+    XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
+  }
+}
