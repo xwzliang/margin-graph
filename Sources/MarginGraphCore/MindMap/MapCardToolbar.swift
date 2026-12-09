@@ -1,0 +1,171 @@
+import SwiftUI
+
+enum MapCardAction {
+    case sibling, child, color(Int), edit, deck, delete
+}
+
+/// Both canvases pass the visible card rectangle in pane points, after zoom.
+struct MapCardToolbar: View {
+    let color: Int
+    let availableWidth: CGFloat
+    let perform: (MapCardAction) -> Void
+    @State private var choosingColor = false
+
+    static let colorNames = [
+        "Yellow", "Green", "Blue", "Coral", "Purple", "Orange", "Slate", "Teal",
+        "Pink", "Lime", "Aqua", "Indigo", "Peach", "Mint", "Periwinkle", "Ochre",
+    ]
+
+    #if os(iOS)
+    private static let fullWidth: CGFloat = 534
+    private static let swatchWidth: CGFloat = 44
+    private static let hit: CGFloat = 44
+    static let height: CGFloat = 44
+    private let spacing: CGFloat = 0
+    #else
+    private static let fullWidth: CGFloat = 410
+    private static let swatchWidth: CGFloat = 20
+    private static let hit: CGFloat = 26
+    static let height: CGFloat = 34
+    private let spacing: CGFloat = 4
+    #endif
+
+    static func size(in pane: CGSize) -> CGSize {
+        let available = max(0, pane.width - 24)
+        return CGSize(width: available >= fullWidth ? fullWidth : min(available, 320), height: height)
+    }
+
+    static func origin(card: CGRect, pane: CGSize, top: CGFloat) -> CGPoint {
+        let bar = size(in: pane)
+        let above = card.minY - bar.height - 8
+        let below = card.maxY + 8
+        let bottom = pane.height - bar.height - 12
+        let preferred = above >= top || below > bottom && card.minY - top > pane.height - card.maxY
+            ? above : below
+        return CGPoint(x: max(12, min(card.midX - bar.width / 2, pane.width - bar.width - 12)),
+                       y: max(top, min(preferred, bottom)))
+    }
+
+    private var compact: Bool { availableWidth < Self.fullWidth }
+    private var showTitles: Bool { !compact || availableWidth >= 126 + 4 * Self.hit + 5 * spacing + 8 }
+    private var compactWidth: CGFloat {
+        if choosingColor { return 7 * Self.hit + 5 * spacing }
+        return (showTitles ? 126 : 2 * Self.hit) + 4 * Self.hit + 5 * spacing
+    }
+
+    @ViewBuilder private var compactActions: some View {
+        if choosingColor {
+            HStack(spacing: 0) {
+                icon("Back to card actions", "chevron.left", "Back") { choosingColor = false }
+                palette
+            }
+        } else { actions }
+    }
+
+    var body: some View {
+        Group {
+            if !compact { actions }
+            else if compactWidth <= availableWidth { compactActions }
+            else {
+                ScrollView(.horizontal, showsIndicators: false) { compactActions }
+                    .contentShape(Rectangle())
+            }
+        }
+        .frame(width: availableWidth, height: Self.height)
+        .foregroundStyle(.white)
+        .background(Color(white: 0.17).opacity(0.96), in: RoundedRectangle(cornerRadius: 7))
+        .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .onChange(of: compact) { _, _ in choosingColor = false }
+        #if os(macOS)
+        .onHover { if $0 { NSCursor.arrow.set() } }
+        #endif
+    }
+
+    private var actions: some View {
+        HStack(spacing: spacing) {
+            branch("Sibling", "rectangle.stack.badge.plus", "Add Sibling Note (Return)", 68, .sibling)
+            branch("Child", "arrow.turn.down.right", "Add Child Note (Tab)", 58, .child)
+            if compact {
+                Button { choosingColor = true } label: {
+                    Circle().fill(MarginNoteTheme.cardColors(for: color).accent)
+                        .frame(width: 16, height: 16).overlay(Circle().stroke(.white, lineWidth: 1))
+                        .frame(width: Self.hit, height: Self.height).contentShape(Rectangle())
+                }
+                .mapHint("Change Color")
+                .accessibilityLabel("Change color")
+                .accessibilityValue(Self.colorNames.indices.contains(color) ? Self.colorNames[color] : "")
+            } else {
+                separator
+                palette
+                separator
+            }
+            icon("Edit selected card", "pencil", "Edit Note") { perform(.edit) }
+            icon("Add to Review Deck", "rectangle.stack.badge.play", "Add to Review Deck") { perform(.deck) }
+            icon("Delete note", "trash", "Delete Note (Delete)", destructive: true) { perform(.delete) }
+        }
+    }
+
+    private var separator: some View {
+        Color.white.opacity(0.25).frame(width: 1, height: 14).padding(.horizontal, 2)
+    }
+
+    private func branch(_ title: String, _ symbol: String, _ hint: String, _ width: CGFloat,
+                        _ action: MapCardAction) -> some View {
+        Button { perform(action) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                if showTitles { Text(title).font(.system(size: 11.5, weight: .medium)).fixedSize() }
+            }
+            .padding(.horizontal, 6).padding(.vertical, 3.5)
+            .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+            .frame(width: showTitles ? width : Self.hit, height: Self.height)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("New " + title.lowercased())
+        .mapHint(hint)
+    }
+
+    private var palette: some View {
+        HStack(spacing: spacing) {
+            ForEach(0..<6, id: \.self) { index in
+                Button {
+                    choosingColor = false
+                    perform(.color(index))
+                } label: {
+                    Circle().fill(MarginNoteTheme.cardColors(for: index).accent)
+                        .frame(width: 13, height: 13)
+                        .overlay(Circle().stroke(.white, lineWidth: color == index ? 2.2 : 0))
+                        .frame(width: compact ? Self.hit : Self.swatchWidth, height: Self.height)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Color " + Self.colorNames[index])
+                .accessibilityAddTraits(color == index ? .isSelected : [])
+                .mapHint("Change Color")
+            }
+        }
+    }
+
+    private func icon(_ name: String, _ symbol: String, _ hint: String, destructive: Bool = false,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11.5))
+                .foregroundStyle(destructive ? Color(red: 0.95, green: 0.4, blue: 0.4) : .white.opacity(0.9))
+                .frame(width: Self.hit, height: Self.height).contentShape(Rectangle())
+        }
+        .accessibilityLabel(name)
+        .mapHint(hint)
+    }
+}
+
+private extension View {
+    func mapHint(_ hint: String) -> some View {
+        #if os(macOS)
+        self.onHover { if $0 { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() } }
+            .marginNoteTooltip(hint)
+        #else
+        self
+        #endif
+    }
+}

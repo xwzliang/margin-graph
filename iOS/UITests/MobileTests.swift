@@ -200,7 +200,7 @@ final class MobileTests: XCTestCase {
     let line = app.otherElements["Active recall"].firstMatch
     XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
     line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
     tap("Cancel")
     // Holding a saved highlight must still allow a second, overlapping excerpt.
@@ -229,11 +229,11 @@ final class MobileTests: XCTestCase {
     tap("Delete card")
     tap("Map")
     tap("Active recall")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     tap("Cancel")
     tap("Outline")
     tap("Active recall")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     tap("Cancel")
     tap("More")
     tap("Review")
@@ -271,6 +271,7 @@ extension MobileTests {
     app.buttons["Map"].tap()
     app.buttons["Zoom out"].tap()
     app.buttons["First idea"].tap()
+    openSelectedEditor(app)
     app.buttons["Cancel"].tap()
     app.buttons["More"].tap()
     for label in ["Review", "Share Markdown", "Share OPML", "Share Org", "Share Anki TSV"] {
@@ -311,7 +312,7 @@ extension MobileTests {
     let card = app.buttons["Image · Page 1"]
     XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
     card.tap()
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     XCTAssertTrue(app.images["Image excerpt"].waitForExistence(timeout: 5), app.debugDescription)
   }
 }
@@ -484,7 +485,7 @@ extension MobileTests {
     tap("Save")
     tap("Outline")
     tap("Key idea")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     tap("Formatted notes")
     XCTAssertTrue(note.waitForExistence(timeout: 5))
     XCTAssertEqual(note.value as? String, "Remember this")
@@ -545,12 +546,12 @@ extension MobileTests {
     tap("Cancel")
     tap("Outline")
     tap("Active recall")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     XCTAssertTrue(
       app.navigationBars["Edit card"].waitForExistence(timeout: 5), app.debugDescription)
     tap("Cancel")
     tap("Field notes")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
   }
 }
@@ -610,14 +611,14 @@ extension MobileTests {
     tap("Cancel")
     tap("Outline")
     tap("Conclusion")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     tap("Card links")
     XCTAssertEqual(label.value as? String, edited)
     tap("Remove link")
     tap("Done")
     tap("Save")
     tap("Evidence")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     tap("Card links")
     XCTAssertTrue(app.staticTexts["No linked cards"].waitForExistence(timeout: 5))
   }
@@ -727,7 +728,7 @@ extension MobileTests {
     tap("Done")
     tap("Use tree layout")
     tap("Move me")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     tap("Cancel")
   }
 }
@@ -817,14 +818,14 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 6))
     tap("Outline")
     tap("Evidence")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     tap("Passages")
     tap("Remove passage")
     XCTAssertFalse(app.buttons["Save and read page 2"].exists)
     tap("Done")
     tap("Cancel")
     tap("Evidence")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     tap("Passages")
     tap("Save and read page 2")
     XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 6))
@@ -837,7 +838,7 @@ extension MobileTests {
     tap("Save")
     tap("Outline")
     tap("Evidence")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     tap("Passages")
     XCTAssertTrue(app.buttons["Save and read page 1"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["Save and read page 2"].exists)
@@ -956,7 +957,7 @@ extension MobileTests {
     XCTAssertTrue((field.value as? String ?? "").contains("proofreadscan"))
     tap("Save")
     tap("Image · Page 1")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     XCTAssertTrue(app.images["Image excerpt"].waitForExistence(timeout: 5))
     tap("Recognize text")
     XCTAssertTrue(again.waitForExistence(timeout: 60))
@@ -967,7 +968,7 @@ extension MobileTests {
     search.tap()
     search.typeText("proofreadscan\n")
     tap("Image · Page 1")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     // The outline behind the editor can expose a second, small thumbnail.
     // Check the full preview repeatedly after reopening the filtered card.
     let previews = app.images.matching(NSPredicate(format: "label == 'Image excerpt'"))
@@ -1094,7 +1095,7 @@ extension MobileTests {
     tap("Main map")
     tap("Outline")
     tap("Practice")
-    editSelectionIfSplit(app)
+    openSelectedEditor(app)
     tap("Cancel")
     tap("Map")
     XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
@@ -1175,12 +1176,15 @@ extension MobileTests {
 }
 
 
-private func editSelectionIfSplit(_ app: XCUIApplication) {
-  if app.buttons["Hide document"].exists {
-    let edit = app.buttons["Edit selected card"]
-    XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
-    edit.tap()
-  }
+private func openSelectedEditor(_ app: XCUIApplication) {
+  let editor = app.navigationBars["Edit card"]
+  let edit = app.buttons["Edit selected card"]
+  // PDFKit can deliver a highlight tap after the synthesized touch returns.
+  let ready = NSPredicate { _, _ in editor.exists || (edit.exists && edit.isHittable) }
+  let wait = XCTNSPredicateExpectation(predicate: ready, object: app)
+  XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 6), .completed, app.debugDescription)
+  if !editor.exists { edit.tap() }
+  XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
 }
 
 extension MobileTests {
@@ -1292,5 +1296,82 @@ extension MobileTests {
     app.buttons["Cancel"].firstMatch.tap()
     second.tap()
     XCTAssertTrue(app.buttons["More"].waitForExistence(timeout: 6), app.debugDescription)
+  }
+}
+
+
+extension MobileTests {
+  func testMapCardActions() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), label + app.debugDescription)
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), label + app.debugDescription)
+      button.tap()
+    }
+    tap("book-Field notes")
+    tap("Map")
+    tap("Active recall")
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let pencil = app.buttons["Edit selected card"]
+    XCTAssertTrue(pencil.waitForExistence(timeout: 5))
+    for name in ["New sibling", "New child", "Edit selected card", "Add to Review Deck", "Delete note"] {
+      XCTAssertTrue(canvas.frame.contains(app.buttons[name].frame), name)
+    }
+    let compact = app.buttons["Change color"].exists
+    if compact { tap("Change color") }
+    tap("Color Purple")
+    if compact {
+      XCTAssertEqual(app.buttons["Change color"].value as? String, "Purple")
+    } else {
+      XCTAssertTrue(app.buttons["Color Purple"].isSelected)
+    }
+    let width = pencil.frame.width
+    tap("Zoom in")
+    XCTAssertEqual(pencil.frame.width, width, accuracy: 1)
+    XCTAssertTrue(canvas.frame.contains(pencil.frame))
+    tap("Delete note")
+    app.alerts.buttons["Cancel"].tap()
+    tap("New child")
+    let title = app.textFields["Title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    title.tap()
+    app.typeText("Practice")
+    tap("Save")
+    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
+    tap("Fit map")
+    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.83)).tap()
+    XCTAssertFalse(pencil.exists)
+    tap("Active recall")
+    if compact {
+      XCTAssertEqual(app.buttons["Change color"].value as? String, "Purple")
+    } else {
+      XCTAssertTrue(app.buttons["Color Purple"].isSelected)
+    }
+    tap("Add to Review Deck")
+    XCTAssertTrue(app.buttons["Field notes, 2 cards"].waitForExistence(timeout: 5), app.debugDescription)
+    let scope = app.buttons["This note only (1 card)"]
+    XCTAssertTrue(scope.waitForExistence(timeout: 5))
+    scope.tap()
+    XCTAssertTrue(app.staticTexts["1 card will be added"].exists)
+    tap("This note and all its children (2 cards)")
+    XCTAssertTrue(app.staticTexts["2 cards will be added"].exists)
+    let name = app.textFields["New deck name"]
+    if !name.isHittable { app.swipeUp() }
+    name.tap()
+    app.typeText("Map practice")
+    tap("Add to Deck")
+    tap("Add to Review Deck")
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Map practice' AND label CONTAINS '2 cards'")).firstMatch.waitForExistence(timeout: 5),
+      app.debugDescription)
+    tap("Cancel")
+    tap("Delete note")
+    app.alerts.buttons["Delete card"].tap()
+    tap("Outline")
+    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Active recall"].exists)
   }
 }

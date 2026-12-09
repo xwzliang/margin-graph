@@ -3002,46 +3002,15 @@ final class AppModel: ObservableObject {
     }
 
     func availableDecksForAddToSheet() -> [ReviewDeckItem] {
-        var sheetDecks: [ReviewDeckItem] = customDecks.map { deck in
-            ReviewDeckItem(
-                id: deck.id,
-                title: deck.title,
-                dueCount: dueDeckCounts[deck.id] ?? 0,
-                totalCount: deckCardCounts[deck.id] ?? 0,
-                deckId: deck.id
-            )
-        }
-        let customIDs = Set(customDecks.map(\.id))
-        for topicDeck in reviewDecks where !customIDs.contains(topicDeck.id) {
-            sheetDecks.append(topicDeck)
-        }
-        return sheetDecks
+        ReviewDeckItem.choices(decks: customDecks, counts: deckCardCounts,
+                               notebooks: topics, notebookCounts: cardCounts)
     }
 
-    func addCardsToDeck(deckId: UUID?, newTitle: String?, cardIds: [UUID]) {
-        do {
-            let targetDeckId: UUID
-            if let deckId {
-                targetDeckId = deckId
-                if (try? database.getDeck(id: targetDeckId)) == nil,
-                   let topic = topics.first(where: { $0.id == targetDeckId }) {
-                    _ = try database.createDeck(id: targetDeckId, title: topic.title)
-                    let topicCards = (try? database.cardsForTopic(id: targetDeckId)) ?? []
-                    try database.addCardsToDeck(cardIds: topicCards.map(\.id), deckId: targetDeckId)
-                }
-            } else if let newTitle, !newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                let newDeck = try database.createDeck(title: trimmed)
-                targetDeckId = newDeck.id
-            } else {
-                return
-            }
-            try database.addCardsToDeck(cardIds: cardIds, deckId: targetDeckId)
-            reloadLibrary()
-            reloadStudySet()
-        } catch {
-            print("[AppModel] Failed to add cards to deck: \(error)")
-        }
+    func addCardsToDeck(topic: UUID, deckId: UUID?, newTitle: String?, cardIds: [UUID]) throws {
+        let notebook = deckId.flatMap { id in reviewDecks.first { $0.id == id }?.topicId }
+        try database.addBranch(cardIds, topic: topic, deck: deckId, title: newTitle, allowsNotebook: notebook != nil)
+        reloadLibrary()
+        reloadStudySet()
     }
 
     func deleteDeck(_ deckItem: ReviewDeckItem) {
@@ -3429,7 +3398,7 @@ struct StudyWorkspaceView: View {
                 allCards: model.mindMapCards,
                 existingDecks: model.availableDecksForAddToSheet(),
                 onAdd: { deckId, newTitle, cardIds in
-                    model.addCardsToDeck(deckId: deckId, newTitle: newTitle, cardIds: cardIds)
+                    try model.addCardsToDeck(topic: card.topicId, deckId: deckId, newTitle: newTitle, cardIds: cardIds)
                 },
                 onDismiss: {
                     model.cardForAddToDeck = nil

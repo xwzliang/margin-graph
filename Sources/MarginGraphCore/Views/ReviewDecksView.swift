@@ -1,25 +1,5 @@
 import SwiftUI
 
-public struct ReviewDeckItem: Identifiable {
-    public var id: UUID
-    public var title: String
-    public var dueCount: Int
-    public var totalCount: Int
-    public var topicId: UUID?
-    public var deckId: UUID?
-    public var lastReviewed: Date?
-
-    public init(id: UUID = UUID(), title: String, dueCount: Int, totalCount: Int, topicId: UUID? = nil, deckId: UUID? = nil, lastReviewed: Date? = nil) {
-        self.id = id
-        self.title = title
-        self.dueCount = dueCount
-        self.totalCount = totalCount
-        self.topicId = topicId
-        self.deckId = deckId
-        self.lastReviewed = lastReviewed
-    }
-}
-
 public struct ReviewDecksView: View {
     public var decks: [ReviewDeckItem]
     public var onStartReview: (ReviewDeckItem) -> Void

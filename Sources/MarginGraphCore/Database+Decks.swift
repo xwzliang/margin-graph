@@ -82,6 +82,35 @@ public extension Database {
         }
     }
 
+    /// The Mac deck picker also offers notebooks. Materialize that snapshot only
+    /// when the user chooses it, in the same transaction as the selected branch.
+    func addBranch(_ ids: [UUID], topic: UUID, deck: UUID?, title: String?, allowsNotebook: Bool = false) throws {
+        try transaction {
+            guard !ids.isEmpty else { throw DatabaseError.open("Choose a card to add.") }
+            for id in ids {
+                guard try getCard(id: id)?.topicId == topic else {
+                    throw DatabaseError.open("A card is no longer in this notebook. Reopen the map and try again.")
+                }
+            }
+            let target: UUID
+            if let deck {
+                if try getDeck(id: deck) == nil {
+                    guard allowsNotebook, let notebook = try getTopic(id: deck) else {
+                        throw DatabaseError.open("This deck is no longer available.")
+                    }
+                    _ = try createDeck(id: deck, title: notebook.title)
+                    try addCardsToDeck(cardIds: cardsForTopic(id: deck).map(\.id), deckId: deck)
+                }
+                target = deck
+            } else if let name = title?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                target = try createDeck(title: name).id
+            } else {
+                throw DatabaseError.open("Choose an existing deck or enter a new deck name.")
+            }
+            try addCardsToDeck(cardIds: ids, deckId: target)
+        }
+    }
+
     func removeCardsFromDeck(cardIds: [UUID], deckId: UUID) throws {
         for cardId in cardIds {
             try withStatement("DELETE FROM deck_cards WHERE deck_id = ? AND card_id = ?") { stmt in

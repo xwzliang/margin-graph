@@ -183,6 +183,15 @@ private struct PageCards: Identifiable {
       }
     }
   }
+  func recolor(_ id: UUID, index: Int) {
+    let key = "MarginGraph-" + id.uuidString
+    for mark in marks where mark.contents == key {
+      guard let page = mark.page else { continue }
+      page.removeAnnotation(mark)
+      mark.color = palette(index).withAlphaComponent(0.65)
+      page.addAnnotation(mark)
+    }
+  }
   func hits(at point: CGPoint) -> Set<UUID> {
     guard let pdf = view.document, let page = view.page(for: point, nearest: false) else {
       return []
@@ -301,6 +310,14 @@ struct Reader: View {
   @State private var rename = false
   @State private var title = ""
   @State private var selected: UUID?
+  @State private var toolbarID: UUID?
+  @State private var deletingCard: NoteCard?
+  private struct DeckRequest: Identifiable {
+    let card: NoteCard
+    let choices: [ReviewDeckItem]
+    var id: UUID { card.id }
+  }
+  @State private var deckRequest: DeckRequest?
   func refresh() throws {
     try store.refresh()
     books = try db.documentsForTopic(id: topic.id)
@@ -342,7 +359,7 @@ struct Reader: View {
 
   private func switchMap(_ id: UUID?) {
     let next = maps.anchors.first { $0.id == id }?.id
-    if next != layer { mapZoom = 1 }
+    if next != layer { mapZoom = 1; toolbarID = nil }
     layer = next
     displayed = maps.cards(in: next)
   }
@@ -373,23 +390,55 @@ struct Reader: View {
   }
 
   @ViewBuilder private func studyHeader(map: Bool) -> some View {
-    let visible = map ? displayed : cards
-    if let id = selected, visible.contains(where: { $0.id == id }),
-       let card = cards.first(where: { $0.id == id }) {
+    if map {
+      mapHeader
+    } else if let id = selected, let card = cards.first(where: { $0.id == id }) {
       HStack(spacing: 0) {
-        if map { mapHeader }
-        else {
-          Text(NoteTextLinks.displayText(card.heading)).font(.subheadline).lineLimit(1)
-            .padding(.leading, 12)
-          Spacer()
-        }
+        Text(NoteTextLinks.displayText(card.heading)).font(.subheadline).lineLimit(1)
+          .padding(.leading, 12)
+        Spacer()
         tool("Edit selected card", "square.and.pencil") { editing = card }
         if !MindMapLayers.isAnchor(card) {
           tool("New child", "arrow.turn.down.right") { branch(from: card, child: true) }
           tool("New sibling", "plus.square.on.square") { branch(from: card, child: false) }
         }
-      }.background { if map { MapPaper() } }
-    } else if map { mapHeader }
+      }
+    }
+  }
+
+  private func mapAction(_ id: UUID, _ action: MapCardAction) {
+    guard let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card) else { return }
+    switch action {
+    case .sibling: branch(from: card, child: false)
+    case .child: branch(from: card, child: true)
+    case .edit: editing = card
+    case .delete: deletingCard = card
+    case .color(let index):
+      guard index != card.colorIndex else { return }
+      store.run {
+        let saved = try db.transaction {
+          try db.setCardColor(id: id, colorIndex: index)
+          guard let saved = try db.getCard(id: id), saved.topicId == topic.id else {
+            throw DatabaseError.open("This card is no longer in the notebook.")
+          }
+          return saved
+        }
+        // Keep the projected hierarchy and update only this card's PDF highlights.
+        if let i = cards.firstIndex(where: { $0.id == id }) {
+          cards[i].colorIndex = saved.colorIndex
+          cards[i].updatedAt = saved.updatedAt
+        }
+        maps = MindMapLayers.Index(cards)
+        switchMap(layer)
+        pages.recolor(id, index: index)
+      }
+    case .deck:
+      store.run {
+        let choices = ReviewDeckItem.choices(decks: try db.allDecks(), counts: try db.deckCardCounts(),
+                                             notebooks: store.topics, notebookCounts: store.counts)
+        deckRequest = DeckRequest(card: card, choices: choices)
+      }
+    }
   }
 
   private func branch(from card: NoteCard, child: Bool) {
@@ -400,11 +449,12 @@ struct Reader: View {
   }
 
   func select(_ card: NoteCard) {
+    toolbarID = nil
     selected = card.id
     reveal(card)
     editing = card
   }
-  var body: some View {
+  private var workspace: some View {
     NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText,
                       revealSource: revealSource, tools: { documentTools }) { wide, split in
       VStack(spacing: 0) {
@@ -420,12 +470,15 @@ struct Reader: View {
             // Layout can infer a parent. Only the notebook card may enter the editor.
             guard let card = cards.first(where: { $0.id == projected.id }) else { return }
             if map && MindMapLayers.isAnchor(card) { switchMap(card.id) }
-            else if split {
+            else if map || split {
+              if map && toolbarID == card.id { editing = card; return }
               selected = card.id
+              toolbarID = map ? card.id : nil
               locate(card.id)
               reveal(card)
             } else { select(card) }
           },
+          toolbarID: $toolbarID, action: mapAction,
           move: { card, point in
             store.run {
               try db.setMapPosition(point, for: card)
@@ -449,6 +502,10 @@ struct Reader: View {
         ).id(map ? layer : nil)
       }
     }
+  }
+
+  private var notebook: some View {
+    workspace
     .overlayPreferenceValue(OptionsAnchor.self) { anchor in
       if let anchor, let options {
         GeometryReader { geometry in
@@ -460,6 +517,32 @@ struct Reader: View {
     .onChange(of: editing?.id) { _, id in
       if let id, cards.contains(where: { $0.id == id }) { locate(id) }
     }
+    .sheet(item: $deckRequest) { request in
+      AddToDeckSheet(card: request.card, allCards: cards, existingDecks: request.choices) { deck, name, ids in
+        let notebook = request.choices.first { $0.id == deck }?.topicId
+        try db.addBranch(ids, topic: topic.id, deck: deck, title: name, allowsNotebook: notebook != nil)
+        store.run { try store.refresh() }
+      } onDismiss: { deckRequest = nil }
+    }
+    .alert("Delete this card?", isPresented: Binding(
+      get: { deletingCard != nil }, set: { if !$0 { deletingCard = nil } }
+    ), presenting: deletingCard) { card in
+      Button("Delete card", role: .destructive) {
+        store.run {
+          try db.transaction { try db.removeNotebookCard(card) }
+          toolbarID = nil
+          selected = nil
+          try refresh()
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: { card in
+      Text(String(card.heading.prefix(100)) + "\nChild cards will be kept.")
+    }
+  }
+
+  var body: some View {
+    notebook
     .sheet(isPresented: $choosingMap) {
       LayerPicker(topic: topic.id, db: db, cards: cards, current: layer) { id in
         try refresh()
@@ -631,8 +714,9 @@ struct Reader: View {
         changed: {
           try refresh()
           pages.view.clearSelection()
-          selected = card.id
+          selected = cards.contains(where: { $0.id == card.id }) ? card.id : nil
           locate(card.id)
+          if toolbarID != nil { toolbarID = selected }
         }, read: { saved, line in
           pendingInitialPassage = nil
           reveal(saved, at: line)
@@ -965,6 +1049,7 @@ struct Reader: View {
           if matches.count == 1, let card = matches.first {
             selected = card.id
             locate(card.id)
+            toolbarID = card.id
             if !split { editing = card }
           } else if !matches.isEmpty {
             pageCards = PageCards(title: "Overlapping highlights", cards: matches)

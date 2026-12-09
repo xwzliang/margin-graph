@@ -110,11 +110,18 @@ device builds. The Mac app still builds through Swift Package Manager.
   adds a source. Closing a tab detaches that book from the notebook and
   keeps the book and cards. Reattach it from **More → Documents**. The tab
   strip is hidden for a single book in a narrow window.
-- With both panes visible, tap a card to jump to its source or tap a highlight
-  to select the card. The pencil opens the selected card for editing. With
-  one pane visible, tapping a card opens the editor directly. The arrow
-  beside the pencil creates a child. The overlapping squares create a
-  sibling. Both start with the selected card’s color.
+- Tap a map card to show the same floating toolbar as on Mac. Tap the
+  pencil or tap the selected card again to edit. Tap empty space to hide
+  the toolbar. With both panes visible, selection also jumps to the source.
+  In Outline, the pencil edits a selection in split view and a tap opens
+  the editor directly in a single pane.
+- **Sibling** and **Child** inherit the selected card’s color. The six
+  swatches update the card and its PDF highlights immediately. In a narrow
+  pane, tap the colored circle for the swatches. The editor has all 16 colors.
+- **Add to Review Deck** adds the note alone or its whole branch. Choose
+  a deck, create one, or select a notebook to make a deck containing its
+  current cards. Existing review progress is preserved. The trash button
+  asks before deleting a note and keeps its children.
 - The map uses the Mac grid and 16 card colors. **Fit map** shows the full
   map. Tap the percentage to return to 100%. The chevrons beside the divider
   collapse either pane. Use the split button to restore it.

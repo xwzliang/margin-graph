@@ -1659,3 +1659,10 @@ the same whitespace normalization used on save.
 - Draw cards and invert taps with the same aspect-fit projection, including padding and letterboxing. Keep the moving viewport separate from the card drawing.
 - On iOS, ScrollViewReader aligns the same fractional anchor in the content and viewport. Normalize by scrollable travel on each axis. Preserve the canvas point under the pinch anchor and use the measured scroll origin for the overview.
 - Keep overview visibility in the reader across Outline switches. Measure the footer before placing the overview beside it. Check narrow panes and distant freeform cards as well as compact trees.
+
+### Shared map card actions
+
+- Anchor the floating toolbar to the projected card in pane coordinates after zoom. Keep its buttons outside the scaled content and let only the overlay observe scroll position. Clamp above or below the card. Leave Mac hover hints unclipped and keep touch targets usable when the six swatches collapse into the color button.
+- Use the notebook card for edits and branching. Map layout may infer a different parent. Recolor only matching PDF annotations and keep overlapping excerpts independently navigable.
+- The deck sheet offers both explicit decks and notebooks. Only materialize a notebook snapshot when that destination was offered. Validate the source branch and commit deck creation, membership and review initialization together. Repeated additions must preserve scheduling history.
+- Pass the card and available destinations together in the sheet item. With separate state, the first mobile presentation showed an empty list even though the notebook was available. Check the first presentation before creating a deck.

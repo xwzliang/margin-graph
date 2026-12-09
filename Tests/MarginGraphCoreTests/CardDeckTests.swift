@@ -255,3 +255,30 @@ final class CardDeckTests: XCTestCase {
         XCTAssertEqual(fetchedTopic.updatedAt.timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 0.1)
     }
 }
+
+extension CardDeckTests {
+    func testNotebookDeckSnapshotAndBranchValidation() throws {
+        let db = try Database(inMemory: true)
+        let source = Topic(title: "Reading"), target = Topic(title: "Practice")
+        try db.insertTopic(source)
+        try db.insertTopic(target)
+        let card = NoteCard(topicId: source.id, title: "Add")
+        let existing = NoteCard(topicId: target.id, title: "Keep")
+        try db.insertCard(card)
+        try db.insertCard(existing)
+        let counts = [source.id: 1, target.id: 1]
+        let choices = ReviewDeckItem.choices(decks: [], counts: [:], notebooks: [target], notebookCounts: counts)
+        XCTAssertEqual(choices.first?.topicId, target.id)
+        XCTAssertThrowsError(try db.addBranch([card.id], topic: source.id, deck: target.id, title: nil))
+        XCTAssertThrowsError(try db.addBranch([existing.id], topic: source.id, deck: target.id,
+                                              title: nil, allowsNotebook: true))
+        XCTAssertTrue(try db.allDecks().isEmpty)
+        try db.addBranch([card.id], topic: source.id, deck: target.id, title: nil, allowsNotebook: true)
+        XCTAssertEqual(Set(try db.cardsForDeck(deckId: target.id).map(\.id)), [card.id, existing.id])
+        let refreshed = ReviewDeckItem.choices(decks: try db.allDecks(), counts: try db.deckCardCounts(),
+                                               notebooks: [target], notebookCounts: counts)
+        XCTAssertEqual(refreshed.count, 1)
+        XCTAssertEqual(refreshed.first?.deckId, target.id)
+        XCTAssertEqual(refreshed.first?.totalCount, 2)
+    }
+}

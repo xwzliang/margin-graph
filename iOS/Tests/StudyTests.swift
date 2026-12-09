@@ -562,6 +562,12 @@ extension StudyTests {
     let cards = [image, segmented, overlap, other]
     pages.mark(cards)
     XCTAssertEqual(page.annotations.count, 2)
+    let unchanged = try XCTUnwrap(page.annotations.first { $0.contents == "MarginGraph-" + overlap.id.uuidString })
+    let priorColor = unchanged.color
+    pages.recolor(segmented.id, index: 4)
+    XCTAssertTrue(page.annotations.contains { $0 === unchanged })
+    XCTAssertEqual(unchanged.color, priorColor)
+    XCTAssertEqual(page.annotations.first { $0 !== unchanged }?.color, palette(4).withAlphaComponent(0.65))
     XCTAssertEqual(
       pages.cardsOnPage(1, cards: cards).map(\.id), [overlap.id, segmented.id, image.id])
     XCTAssertTrue(pages.cardsOnPage(0, cards: cards).isEmpty)
@@ -1310,5 +1316,35 @@ extension StudyTests {
     try FileManager.default.removeItem(at: renamed)
     try Data("Unrelated".utf8).write(to: first.target)
     XCTAssertThrowsError(try ReferenceUpdate.preview(folder, kind: kind, citation: entry))
+  }
+}
+
+
+extension StudyTests {
+  func testMapBranchActionsPreserveChildrenAndReviewHistory() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Notebook")
+    try db.insertTopic(topic)
+    let parent = NoteCard(topicId: topic.id, title: "Parent")
+    let card = NoteCard(topicId: topic.id, title: "Branch", groupNoteId: parent.id)
+    let child = NoteCard(topicId: topic.id, title: "Child", groupNoteId: card.id)
+    for value in [parent, card, child] { try db.insertCard(value) }
+    try db.insertLink(CardLink(topicId: topic.id, sourceCardId: parent.id, targetCardId: card.id, label: "Old"))
+    try db.insertLink(CardLink(topicId: topic.id, sourceCardId: parent.id, targetCardId: child.id, label: "Keep"))
+    try db.insertReviewItem(ReviewItem(cardId: child.id, intervalDays: 8, repetitions: 3, dueDate: Date()))
+    let prior = try db.reviewItem(cardId: child.id)
+    XCTAssertThrowsError(try db.addBranch([card.id, UUID()], topic: topic.id, deck: nil, title: "Invalid"))
+    XCTAssertTrue(try db.allDecks().isEmpty)
+    try db.addBranch([card.id, child.id], topic: topic.id, deck: nil, title: "  Practice  ")
+    let deck = try XCTUnwrap(db.allDecks().first)
+    XCTAssertEqual(deck.title, "Practice")
+    try db.addBranch([child.id], topic: topic.id, deck: deck.id, title: nil)
+    XCTAssertEqual(try db.cardsForDeck(deckId: deck.id).count, 2)
+    XCTAssertEqual(try db.reviewItem(cardId: child.id), prior)
+    try db.transaction { try db.removeNotebookCard(card) }
+    XCTAssertNil(try db.getCard(id: card.id))
+    XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, parent.id)
+    XCTAssertEqual(try db.linksForTopic(id: topic.id).map(\.targetCardId), [child.id])
+    XCTAssertEqual(try db.cardsForDeck(deckId: deck.id).map(\.id), [child.id])
   }
 }

@@ -4,6 +4,24 @@ import SwiftUI
 @testable import MarginGraphCore
 
 final class MindMapTests: XCTestCase {
+    @MainActor
+    func testCardToolbarStaysInPaneAtEveryEdge() {
+        for width: CGFloat in [280, 320, 410, 434, 1024] {
+            let pane = CGSize(width: width, height: 250)
+            let size = MapCardToolbar.size(in: pane)
+            for x in [-80, width / 2, width - 2] {
+                for y: CGFloat in [-20, 110, 245] {
+                    let card = CGRect(x: x, y: y, width: 100, height: 50)
+                    let origin = MapCardToolbar.origin(card: card, pane: pane, top: 48)
+                    let bar = CGRect(origin: origin, size: size)
+                    XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(bar))
+                    XCTAssertGreaterThanOrEqual(bar.minY, 48)
+                    XCTAssertFalse(bar.intersects(card))
+                }
+            }
+        }
+    }
+
     func testOverviewProjectionRoundTrip() throws {
         XCTAssertNil(OverviewProjection(bounds: .null))
         for bounds in [CGRect(x: -400, y: 30, width: 1900, height: 260),

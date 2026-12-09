@@ -1,9 +1,6 @@
 import SwiftUI
 
-private let colorNames = [
-  "Yellow", "Green", "Blue", "Coral", "Purple", "Orange", "Slate", "Teal",
-  "Pink", "Lime", "Aqua", "Indigo", "Peach", "Mint", "Periwinkle", "Ochre",
-]
+private let colorNames = MapCardToolbar.colorNames
 func palette(_ index: Int) -> UIColor { UIColor(MarginNoteTheme.cardColors(for: index).accent) }
 
 struct MapPaper: View {
@@ -134,6 +131,16 @@ struct MobileMapLayout {
 }
 
 extension Database {
+  // The caller owns the transaction so the editor and toolbar remove the same graph edges.
+  func removeNotebookCard(_ card: NoteCard) throws {
+    try LayerDraft.detach(card.id, topic: card.topicId, db: self)
+    for link in try linksForTopic(id: card.topicId)
+    where link.sourceCardId == card.id || link.targetCardId == card.id {
+      try deleteLink(id: link.id)
+    }
+    try deleteCard(id: card.id)
+  }
+
   func setMapPosition(_ point: CGPoint?, for card: NoteCard) throws {
     try transaction {
       guard let current = try getCard(id: card.id), current.topicId == card.topicId,
@@ -162,6 +169,8 @@ struct Study: View {
   let map: Bool
   let selected: UUID?
   let select: (NoteCard) -> Void
+  @Binding var toolbarID: UUID?
+  let action: (UUID, MapCardAction) -> Void
   let move: (NoteCard, CGPoint?) -> Void
   let fold: (NoteCard) -> Void
   @AppStorage("freeformMap") private var freeform = false
@@ -186,7 +195,7 @@ struct Study: View {
         cards: rows.map(\.card), frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, zoom: $zoom, overviewExpanded: $overviewExpanded,
-        freeform: $freeform, arranging: $arranging
+        freeform: $freeform, arranging: $arranging, toolbarID: $toolbarID, action: action
       ) {
         scale in
         ZStack(alignment: .topLeading) {
@@ -205,7 +214,7 @@ struct Study: View {
                   Path(path), with: .color(.teal), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
               }
             }
-          }
+          }.allowsHitTesting(false)
           ForEach(rows) { row in
             if let r = layout.frames[row.id] {
               let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
@@ -321,12 +330,7 @@ struct Editor: View {
     do {
       try db.transaction {
         if delete {
-          try LayerDraft.detach(card.id, topic: card.topicId, db: db)
-          for link in try db.linksForTopic(id: card.topicId)
-          where link.sourceCardId == card.id || link.targetCardId == card.id {
-            try db.deleteLink(id: link.id)
-          }
-          try db.deleteCard(id: card.id)
+          try db.removeNotebookCard(card)
         } else {
           var saved = card
           saved.tags = saved.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter
@@ -598,6 +602,29 @@ private struct MobileOverview: View {
   }
 }
 
+// Only the floating controls follow scroll updates. Card layout stays in canvas points.
+private struct FloatingCardActions: View {
+  let card: CGRect
+  let color: Int
+  let geometry: MapScrollGeometry
+  let position: MapScrollPosition
+  let perform: (MapCardAction) -> Void
+
+  var body: some View {
+    let pane = geometry.viewport
+    let scale = geometry.scale
+    let screen = CGRect(x: position.origin.x + card.minX * scale,
+                        y: position.origin.y + card.minY * scale,
+                        width: card.width * scale, height: card.height * scale)
+    if pane.width >= 68, pane.height >= MapCardToolbar.height + 24,
+       screen.intersects(CGRect(origin: .zero, size: pane)) {
+      let origin = MapCardToolbar.origin(card: screen, pane: pane, top: 12)
+      MapCardToolbar(color: color, availableWidth: MapCardToolbar.size(in: pane).width, perform: perform)
+        .offset(x: origin.x, y: origin.y)
+    }
+  }
+}
+
 // Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
 private struct ZoomCanvas<Content: View>: View {
   let cards: [NoteCard]
@@ -610,6 +637,8 @@ private struct ZoomCanvas<Content: View>: View {
   @Binding var overviewExpanded: Bool?
   @Binding var freeform: Bool
   @Binding var arranging: Bool
+  @Binding var toolbarID: UUID?
+  let action: (UUID, MapCardAction) -> Void
   @ViewBuilder let content: (CGFloat) -> Content
   private struct Pinch: Equatable {
     let point: CGPoint
@@ -647,6 +676,9 @@ private struct ZoomCanvas<Content: View>: View {
             .frame(width: geometry.scrollSize.width, height: geometry.scrollSize.height, alignment: .topLeading)
             .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(scrollSpace)).origin } action: {
               position.origin = $0
+            }
+            .background {
+              Color.clear.contentShape(Rectangle()).onTapGesture { toolbarID = nil }
             }
             .id("Map origin")
           }
@@ -713,6 +745,15 @@ private struct ZoomCanvas<Content: View>: View {
           .padding(.trailing, 16)
           .padding(.bottom, besideControls ? 16 : max(0, pane.size.height - viewportSize.height) + 16)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        }
+      }
+      .overlay(alignment: .topLeading) {
+        if !arranging, let id = toolbarID, let frame = frames[id],
+          let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card)
+        {
+          FloatingCardActions(card: frame, color: card.colorIndex, geometry: geometry,
+                              position: position) { action(id, $0) }
+            .id(id)
         }
       }
     }.background(MapPaper())
