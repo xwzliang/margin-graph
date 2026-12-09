@@ -8,13 +8,21 @@ device builds. The Mac app still builds through Swift Package Manager.
 
 - Start with **Try a sample PDF**, import an unlocked PDF or playable audio
   or video from Files, or create an empty notebook with **+**.
-- Open **Browse folders** to see the Mac folder hierarchy, PDF covers and
+- The library uses the Mac destinations **Document**, **Study**, **Review**
+  and **Reference**. Wide windows put them on the left. Smaller windows
+  keep them along the bottom. The magnifying glass searches across sections.
+- **Study** shows notebook covers and card counts. Sort by title or update
+  date. **Reference** lists saved citations and notebooks without a citation.
+  Tap a row to manage its BibTeX entry or the book icon to open the notebook.
+- Open **Document** to see the Mac folder hierarchy, PDF covers and
   reading positions. Sort by title or recent opens. Use the folder menu
   to create a subfolder, import a book here, or rename, move or delete
   the current folder. Deleting a folder
   moves its contents up one level. Importing a duplicate keeps its location.
-- Swipe a book to rename or move it. Use **Select** to move several books.
-  Search spans all folders. These changes organize the library catalog and
+- Use the menu below a cover to rename or move a book. Use **Select** to
+  move books and folders together. Selecting a folder and its contents
+  preserves the nested structure. Use **Folder actions → Search documents**
+  to search all folders. These changes organize the library catalog and
   leave source filenames and notebook titles intact.
 - Search the shelf for indexed card text or tags across notebooks. Tap a
   match to open the card in its notebook. Use **Show more cards** for more
@@ -162,12 +170,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   destination card and use Back to return. Same-notebook text links also
   draw dashed map lines. Removing a text link leaves ordinary card links
   intact. Use **Formatted notes** to edit links in styled notes.
-- Open a deck on the shelf to see due cards and the last review. **Add cards**
+- Open a deck in **Review** to see due cards and the last review. **Add cards**
   lets you select across notebooks before saving. Search by text or tag and
   use **Select visible** for a batch. Tap a card to open its notebook and source. Swipe to remove
   it from the deck. Renaming
   or deleting a deck leaves notebook cards and schedules intact.
-- Open **Study schedule** on the shelf to review all due cards once, even
+- Open **Review → Study schedule** to review all due cards once, even
   across overlapping decks. See new and returning cards, expand the next
   seven scheduled days, or search notebooks and decks. Sort by name or
   last review and filter to groups with due cards. Pull down to refresh.

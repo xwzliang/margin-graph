@@ -194,7 +194,7 @@ public struct ReviewDecksView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 300)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 170), spacing: 24)], spacing: 28) {
+                    LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
                         ForEach(sortedDecks) { deck in
                             ReviewDeckCardView(
                                 deck: deck,
@@ -203,7 +203,7 @@ public struct ReviewDecksView: View {
                             )
                         }
                     }
-                    .padding(28)
+                    .padding(ShelfLayout.padding)
                 }
             }
         }
@@ -225,62 +225,7 @@ public struct ReviewDeckCardView: View {
     public var body: some View {
         Button(action: onStart) {
             VStack(alignment: .leading, spacing: 6) {
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(Color(red: 0.92, green: 0.90, blue: 0.85))
-                        .frame(height: 180)
-                        .shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
-
-                    // Flashcard deck preview
-                    VStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color(red: 0.99, green: 0.98, blue: 0.93))
-                            .frame(width: 120, height: 36)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 3)
-                                    .stroke(Color(red: 0.85, green: 0.82, blue: 0.76), lineWidth: 0.8)
-                            )
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color(red: 0.99, green: 0.98, blue: 0.93))
-                            .frame(width: 126, height: 42)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 3)
-                                    .stroke(Color(red: 0.85, green: 0.82, blue: 0.76), lineWidth: 0.8)
-                            )
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color(red: 0.99, green: 0.98, blue: 0.93))
-                            .frame(width: 132, height: 48)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 3)
-                                    .stroke(Color(red: 0.85, green: 0.82, blue: 0.76), lineWidth: 0.8)
-                            )
-                    }
-                    .padding(.top, 24)
-                    .frame(maxWidth: .infinity)
-
-                    // Top-Left Due Count Badge
-                    if deck.dueCount > 0 {
-                        Text("\(deck.dueCount)")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(Color(red: 0.85, green: 0.25, blue: 0.20), in: RoundedRectangle(cornerRadius: 2))
-                            .padding(5)
-                    }
-
-                    // Top-Right Total Count Badge
-                    HStack {
-                        Spacer()
-                        Text("\(deck.totalCount)")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(MarginNoteTheme.badgeGray.opacity(0.85), in: RoundedRectangle(cornerRadius: 2))
-                            .padding(5)
-                    }
-                }
+                ShelfDeckCover(dueCount: deck.dueCount, totalCount: deck.totalCount)
 
                 // Title
                 Text(deck.title)

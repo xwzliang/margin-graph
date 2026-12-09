@@ -423,7 +423,7 @@ public struct DocumentShelfView: View {
                             emptyFolderView
                         }
                     } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 170), spacing: 24)], spacing: 28) {
+                        LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
                             // Display folders in current scope (both at root and inside nested folders)
                             ForEach(sortedFolders) { folder in
                                 let isFolderSelected = selectedFolderIDs.contains(folder.id)
@@ -516,7 +516,7 @@ public struct DocumentShelfView: View {
                                 )
                             }
                         }
-                        .padding(28)
+                        .padding(ShelfLayout.padding)
                         .padding(.bottom, (isSelectionMode && totalSelectedCount > 0) ? 60 : 0)
                     }
                 }
@@ -2229,42 +2229,7 @@ public struct FolderCardView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     // Folder Cover Container
                     ZStack {
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.94, green: 0.94, blue: 0.96),
-                                        Color(red: 0.88, green: 0.89, blue: 0.92)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .frame(height: 180)
-                            .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
-
-                        VStack(spacing: 12) {
-                            Image(systemName: "folder.fill")
-                                .font(.system(size: 54))
-                                .foregroundStyle(
-                                    LinearGradient(
-                                        colors: [
-                                            Color(red: 0.28, green: 0.58, blue: 0.96),
-                                            Color(red: 0.16, green: 0.44, blue: 0.86)
-                                        ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                                .shadow(color: Color.blue.opacity(0.2), radius: 3, x: 0, y: 2)
-
-                            Text("\(itemCount) \(itemCount == 1 ? "item" : "items")")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.8), in: Capsule())
-                        }
+                        ShelfFolderCover(itemCount: itemCount)
 
                         // Selection Mode Checkbox (bottom-right circle indicator)
                         if isSelectionMode {

@@ -1,23 +1,5 @@
 import SwiftUI
 
-public enum MainNavigationTab: String, CaseIterable, Identifiable {
-    case document = "Document"
-    case study = "Study"
-    case review = "Review"
-    case reference = "Reference"
-
-    public var id: String { rawValue }
-
-    public var icon: String {
-        switch self {
-        case .document: return "doc.text.fill"
-        case .study: return "arrow.triangle.branch"
-        case .review: return "rectangle.stack.badge.play"
-        case .reference: return "books.vertical"
-        }
-    }
-}
-
 public struct MarginNoteSidebar: View {
     @Binding public var selectedTab: MainNavigationTab
     public var isSearchActive: Bool
@@ -140,24 +122,7 @@ public struct MarginNoteSidebar: View {
         return Button {
             selectedTab = tab
         } label: {
-            HStack(spacing: 0) {
-                // Left teal indicator line
-                Rectangle()
-                    .fill(isSelected ? MarginNoteTheme.sidebarActiveIndicator : Color.clear)
-                    .frame(width: 3)
-
-                VStack(spacing: 4) {
-                    Image(systemName: tab.icon)
-                        .font(.system(size: 19, weight: .medium))
-                    Text(tab.rawValue)
-                        .font(.system(size: 10, weight: isSelected ? .medium : .regular))
-                }
-                .foregroundStyle(isSelected ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-            }
-            .background(isSelected ? MarginNoteTheme.sidebarActiveBackground : Color.clear)
-            .contentShape(Rectangle())
+            ShelfTabLabel(tab: tab, isSelected: isSelected)
         }
         .buttonStyle(.plain)
     }

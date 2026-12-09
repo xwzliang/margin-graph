@@ -28,6 +28,7 @@ struct MobileApp: App {
   @Published var folders: [DocumentFolder] = []
   @Published var books: [Document] = []
   @Published var decks: [CardDeck] = []
+  @Published var documentCounts: [String: Int] = [:]
   @Published var counts: [UUID: Int] = [:]
   @Published var error: String?
   @Published var busy = false
@@ -106,6 +107,7 @@ struct MobileApp: App {
     let b = try db.allDocuments()
     let d = try db.allDecks()
     let c = try db.cardCountsByTopic()
+    documentCounts = try db.cardCountsByDocument()
     folders = try db.allFolders()
     topics = t
     books = b
@@ -187,7 +189,6 @@ struct MobileApp: App {
 
 struct Shelf: View {
   @EnvironmentObject var store: Store
-  @State private var query = ""
   @State private var picking = false
   private enum Selection {
     case source, snapshot, importFolder, exportFolder
@@ -204,131 +205,192 @@ struct Shelf: View {
   @State private var name = ""
   @State private var share: SharedFile?
   @State private var path: [UUID] = []
-  func matches(_ s: String) -> Bool { query.isEmpty || s.localizedCaseInsensitiveContains(query) }
-  var body: some View {
-    NavigationStack(path: $path) {
-      List {
-        if store.topics.isEmpty && query.isEmpty {
-          Section {
-            ContentUnavailableView(
-              "Start a notebook", systemImage: "books.vertical",
-              description: Text("Bring in a PDF, audio or video, or start with your own cards."))
-            Button("Import PDF or media", systemImage: "doc.badge.plus") {
-              selection = .source
-              picking = true
-            }
-            Button("Try a sample PDF") { store.run { store.load(try samplePDF()) } }
-          }
-        }
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let db = store.db {
-          CardMatches(db: db, query: query).id(store.library.id)
-        }
-        if query.isEmpty {
-          NavigationLink {
-            Bookshelf()
+  @State private var tab = MainNavigationTab.document
+  @State private var folder: UUID?
+  @State private var importingBook = false
+  @Environment(\.colorScheme) private var scheme
+
+  @Environment(\.verticalSizeClass) private var verticalSize
+
+  private func libraries(sidebar: Bool) -> some View {
+    Menu {
+      Section("Libraries") {
+        ForEach(store.libraries) { lib in
+          Button {
+            store.open(lib)
           } label: {
-            Label("Browse folders", systemImage: "folder")
-          }
-          NavigationLink {
-            ReviewLibrary()
-          } label: {
-            Label("Study schedule", systemImage: "calendar.badge.clock")
+            Label(
+              lib.name,
+              systemImage: lib.id == store.library.id ? "checkmark" : "books.vertical")
           }
         }
-        Section("Notebooks") {
-          ForEach(store.topics.filter { matches($0.title) }) { topic in
-            NavigationLink(value: topic.id) {
-              Label {
-                VStack(alignment: .leading) {
-                  Text(topic.title).font(.headline)
-                  let count = store.counts[topic.id, default: 0]
-                  Text(count == 1 ? "1 card" : "\(count) cards").font(.caption).foregroundStyle(
-                    .secondary)
-                }.padding(.vertical, 4)
-              } icon: {
-                Image(systemName: "book.closed.fill")
-              }
-            }
-          }
+        Button("New library") { creating = "library" }
+        Button("Import library folder") {
+          selection = .importFolder
+          picking = true
         }
-        Section("Review decks") {
-          ForEach(store.decks.filter { matches($0.title) }) { deck in
-            NavigationLink {
-              DeckDetail(id: deck.id)
-            } label: {
-              Label(deck.title, systemImage: "rectangle.stack")
-            }
-          }
-          Button("New deck", systemImage: "plus") { creating = "deck" }
+        Button("Export library with files") {
+          selection = .exportFolder
+          picking = true
         }
-        Section("Bookshelf") {
-          ForEach(store.books.filter { matches($0.title) }) { book in
-            Button {
-              store.run {
-                path.append(try store.openBook(book))
-              }
-            } label: {
-              Label(book.title, systemImage: "doc.richtext")
-            }
+        Button("Import SQLite snapshot") {
+          selection = .snapshot
+          picking = true
+        }
+        Button("Share database snapshot") {
+          store.run {
+            let file = try SharedFile("MarginGraph.sqlite")
+            try store.db?.writeSnapshot(to: file.url)
+            share = file
           }
         }
       }
-      .navigationTitle("MarginGraph")
-      .searchable(text: $query, prompt: "Search library")
+    } label: {
+      if sidebar {
+        Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold))
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      } else {
+        Label("Libraries", systemImage: "books.vertical")
+      }
+    }
+  }
+
+  private func navigation(wide: Bool) -> some View {
+    let layout = wide ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+    return layout {
+      NavigationLink { LibrarySearch() } label: {
+        Image(systemName: "magnifyingglass").font(.system(size: 17))
+          .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+      }.accessibilityLabel("Search library").padding(.top, wide ? 28 : 0)
+      if wide { Spacer(minLength: 0) }
+      ForEach(MainNavigationTab.allCases) { item in
+        Button { tab = item } label: {
+          if wide {
+            ShelfTabLabel(tab: item, isSelected: tab == item)
+          } else {
+            VStack(spacing: 4) {
+              Image(systemName: item.icon).font(.system(size: 19, weight: .medium))
+              Text(item.rawValue).font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
+            }.frame(maxWidth: .infinity, minHeight: 54)
+              .foregroundStyle(tab == item ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
+              .background(tab == item ? MarginNoteTheme.sidebarActiveBackground : .clear)
+              .overlay(alignment: .top) {
+                if tab == item { MarginNoteTheme.sidebarActiveIndicator.frame(height: 3) }
+              }.contentShape(Rectangle())
+          }
+        }.accessibilityLabel(item.rawValue).accessibilityIdentifier("library-" + item.rawValue)
+          .accessibilityAddTraits(tab == item ? .isSelected : []).padding(.vertical, wide ? 3 : 0)
+      }
+      if wide {
+        Spacer(minLength: 0)
+        NavigationLink {
+          List {
+            Text("Document opens books and folders. Use the menu under a cover to move or rename it.")
+            Text("Study opens notebooks. On a wide screen, select a card to see its source and use the pencil to edit it.")
+            Text("Review shows decks and the study schedule. Reference manages notebook citations.")
+            Text("Use the magnifying glass to search across the library.")
+          }.navigationTitle("Library help")
+        } label: {
+          Image(systemName: "questionmark").font(.system(size: 16, weight: .bold))
+            .frame(width: 44, height: 44)
+        }.accessibilityLabel("Library help")
+        libraries(sidebar: true).accessibilityLabel(tab == .document ? "Library options" : "Libraries").labelStyle(.iconOnly).frame(width: 44, height: 44).padding(.bottom, 10)
+      }
+    }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.sidebarTextInactive)
+      .frame(width: wide ? MarginNoteTheme.sidebarWidth : nil)
+      .background(MarginNoteTheme.sidebarBackground.ignoresSafeArea(edges: .bottom))
+  }
+
+  private func addMenu(wide: Bool) -> some View {
+    Menu {
+      Button("Import PDF or media") {
+        if tab == .document { importingBook = true }
+        else { selection = .source; picking = true }
+      }
+      Button("New notebook") { creating = "notebook" }
+      Button("New deck") { creating = "deck" }
+    } label: {
+      if wide {
+        Image(systemName: "plus").font(.body).frame(width: 44, height: 44).contentShape(Rectangle())
+      } else {
+        Label("Add", systemImage: "plus")
+      }
+    }.accessibilityLabel("Add")
+  }
+
+  @State private var filter = ""
+  @AppStorage("recentNotebooks") private var recent = true
+
+  private var wideHeader: some View {
+    HStack(spacing: 12) {
+      if tab == .study {
+        Button("New") { creating = "notebook" }.frame(minWidth: 44, minHeight: 44)
+      } else {
+        Text(tab.rawValue).fontWeight(.medium)
+      }
+      Spacer()
+      TextField("Search " + tab.rawValue, text: $filter).textFieldStyle(.roundedBorder)
+        .frame(maxWidth: 230)
+      Spacer()
+      if tab == .study {
+        Picker("Sort notebooks", selection: $recent) {
+          Text("Recent").tag(true)
+          Text("Name").tag(false)
+        }.pickerStyle(.segmented).frame(width: 130)
+      }
+      addMenu(wide: true)
+    }.font(.system(size: 13)).padding(.horizontal, 24).frame(minHeight: 54)
+  }
+
+  @ViewBuilder private func section(wide: Bool) -> some View {
+    switch tab {
+    case .document:
+      Bookshelf(current: $folder, importing: $importingBook, wide: wide) { libraries(sidebar: false) }
+    case .study:
+      NotebookShelf(query: $filter).navigationTitle("Study")
+    case .review:
+      ReviewShelf(query: $filter, create: { creating = "deck" }).navigationTitle("Review")
+    case .reference:
+      ReferenceShelf(query: $filter).navigationTitle("Reference")
+    }
+  }
+
+  var body: some View {
+    NavigationStack(path: $path) {
+      GeometryReader { geometry in
+        let wide = geometry.size.width >= 652 && verticalSize != .compact
+        HStack(spacing: 0) {
+          if wide { navigation(wide: true) }
+          VStack(spacing: 0) {
+            if tab != .document {
+              if wide { wideHeader }
+              else {
+                TextField("Search " + tab.rawValue, text: $filter)
+                  .textFieldStyle(.roundedBorder).padding(.horizontal, 16).padding(.vertical, 6)
+              }
+              Divider()
+            }
+            section(wide: wide).frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !wide { navigation(wide: false) }
+          }
+        }.toolbar(wide ? .hidden : .visible, for: .navigationBar)
+          .toolbar {
+            if !wide {
+              ToolbarItem(placement: .topBarLeading) { libraries(sidebar: false) }
+              ToolbarItem(placement: .primaryAction) { addMenu(wide: false) }
+            }
+          }
+          .onChange(of: tab) { _, _ in filter = "" }
+      }
+      .id(store.library.id)
+      .onChange(of: store.library.id) { _, _ in folder = nil; path = []; filter = "" }
+      .background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
+      .toolbarBackground(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.headerBarBackground, for: .navigationBar)
+      .toolbarBackground(.visible, for: .navigationBar)
+      .navigationBarTitleDisplayMode(.inline)
       .navigationDestination(for: UUID.self) { id in
         if let topic = store.topics.first(where: { $0.id == id }), let db = store.db {
           Reader(topic: topic, db: db)
-        }
-      }
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Menu {
-            Section("Libraries") {
-              ForEach(store.libraries) { lib in
-                Button {
-                  store.open(lib)
-                } label: {
-                  Label(
-                    lib.name,
-                    systemImage: lib.id == store.library.id ? "checkmark" : "books.vertical")
-                }
-              }
-              Button("New library") { creating = "library" }
-              Button("Import library folder") {
-                selection = .importFolder
-                picking = true
-              }
-              Button("Export library with files") {
-                selection = .exportFolder
-                picking = true
-              }
-              Button("Import SQLite snapshot") {
-                selection = .snapshot
-                picking = true
-              }
-              Button("Share database snapshot") {
-                store.run {
-                  let file = try SharedFile("MarginGraph.sqlite")
-                  try store.db?.writeSnapshot(to: file.url)
-                  share = file
-                }
-              }
-            }
-          } label: {
-            Label("Libraries", systemImage: "books.vertical")
-          }
-        }
-        ToolbarItem(placement: .primaryAction) {
-          Menu {
-            Button("Import PDF or media") {
-              selection = .source
-              picking = true
-            }
-            Button("New notebook") { creating = "notebook" }
-            Button("New deck") { creating = "deck" }
-          } label: {
-            Label("Add", systemImage: "plus")
-          }
         }
       }
       .disabled(store.busy).overlay {
@@ -370,16 +432,155 @@ struct Shelf: View {
               let lib = Library(id: UUID())
               UserDefaults.standard.set(name, forKey: lib.id.uuidString)
               store.open(lib)
-            case "deck": _ = try store.db?.createDeck(title: name)
+            case "deck":
+              _ = try store.db?.createDeck(title: name)
+              tab = .review
             default:
               let t = Topic(title: name)
               try store.db?.insertTopic(t)
+              tab = .study
               path.append(t.id)
             }
             try store.refresh()
           }
         }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         Button("Cancel", role: .cancel) {}
+      }
+    }
+  }
+}
+
+private struct ReviewShelf: View {
+  @EnvironmentObject private var store: Store
+  @Binding var query: String
+  let create: () -> Void
+  @State private var counts: [UUID: Int] = [:]
+  @State private var due: [UUID: Int] = [:]
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 12) {
+        Button("New deck", systemImage: "plus", action: create)
+        Spacer()
+        NavigationLink { ReviewLibrary() } label: {
+          Label("Study schedule", systemImage: "calendar.badge.clock")
+        }
+      }.font(.subheadline).frame(minHeight: 52).padding(.horizontal, 24)
+      Divider()
+      ShelfGrid {
+        ForEach(store.decks.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { deck in
+          NavigationLink { DeckDetail(id: deck.id) } label: {
+            VStack(spacing: 6) {
+              ShelfDeckCover(dueCount: due[deck.id, default: 0], totalCount: counts[deck.id, default: 0])
+              ShelfTitle(title: deck.title)
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityLabel(deck.title)
+            .accessibilityValue("\(due[deck.id, default: 0]) due, \(counts[deck.id, default: 0]) cards")
+        }
+      }.overlay {
+        if store.decks.isEmpty {
+          ContentUnavailableView("No decks", systemImage: MainNavigationTab.review.icon,
+            description: Text("Create a deck or open the study schedule to review cards across notebooks."))
+        }
+      }
+    }
+      .onAppear {
+        store.run {
+          guard let db = store.db else { return }
+          counts = try db.deckCardCounts()
+          due = try db.dueDeckCardCounts()
+        }
+      }
+  }
+}
+
+private struct NotebookShelf: View {
+  @EnvironmentObject private var store: Store
+  @Binding var query: String
+  @AppStorage("recentNotebooks") private var recent = true
+
+  var body: some View {
+    let books = Dictionary(store.books.map { ($0.md5, $0) }, uniquingKeysWith: { first, _ in first })
+    let topics = store.topics.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+      .sorted {
+        if recent && $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
+        return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+      }
+    ShelfGrid {
+      ForEach(topics) { topic in
+        let book = topic.lastDocumentMD5.flatMap { books[$0] }
+          ?? topic.bookMD5List.lazy.compactMap { books[$0] }.first
+        let count = store.counts[topic.id, default: 0]
+        let detail = count == 1 ? "1 card" : "\(count) cards"
+        NavigationLink(value: topic.id) {
+          VStack(spacing: 6) {
+            ShelfCover(book: book, notebookCount: count)
+            ShelfTitle(title: topic.title)
+          }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(topic.title + ", " + detail)
+      }
+    }.overlay {
+      if topics.isEmpty {
+        ContentUnavailableView(query.isEmpty ? "Create a notebook with +" : "No matching notebooks",
+                               systemImage: "book.closed")
+      }
+    }
+      .toolbar {
+        Menu {
+          Picker("Sort notebooks", selection: $recent) {
+            Text("Recently updated").tag(true)
+            Text("Title").tag(false)
+          }
+        } label: { Label("Sort notebooks", systemImage: "arrow.up.arrow.down") }
+      }
+  }
+}
+
+private struct LibrarySearch: View {
+  @EnvironmentObject private var store: Store
+  @State private var query = ""
+  private func matches(_ title: String) -> Bool { title.localizedCaseInsensitiveContains(query) }
+  var body: some View {
+    List {
+      if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let db = store.db {
+        CardMatches(db: db, query: query).id(store.library.id)
+        Section("Notebooks") {
+          ForEach(store.topics.filter { matches($0.title) }) { topic in
+            NavigationLink(topic.title, value: topic.id)
+          }
+        }
+        Section("Review decks") {
+          ForEach(store.decks.filter { matches($0.title) }) { deck in
+            NavigationLink(deck.title) { DeckDetail(id: deck.id) }
+          }
+        }
+        Section("Bookshelf") {
+          ForEach(store.books.filter { matches($0.title) }) { book in
+            NavigationLink {
+              BookDestination(book: book)
+            } label: { Text(book.title) }
+          }
+        }
+      }
+    }.navigationTitle("Search library")
+      .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                  prompt: "Cards, tags, notebooks, decks and books")
+  }
+}
+
+private struct BookDestination: View {
+  @EnvironmentObject private var store: Store
+  let book: Document
+  @State private var topic: Topic?
+  var body: some View {
+    Group {
+      if let topic, let db = store.db { Reader(topic: topic, db: db) }
+      else { ProgressView() }
+    }.task(id: book.id) {
+      guard topic == nil else { return }
+      store.run {
+        let id = try store.openBook(book)
+        topic = store.topics.first { $0.id == id }
       }
     }
   }

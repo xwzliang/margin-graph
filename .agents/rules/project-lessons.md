@@ -1635,3 +1635,10 @@ the same whitespace normalization used on save.
 - In a split workspace, selection navigates without covering the source. Resolve edit and branch actions against the stored notebook card. Keep the source visible on bookmark, chapter and passage jumps. Test both selection and editing.
 - Share MarginNoteTheme directly. Its AppKit cursor is platform-specific. Palette indices are persistent data, including purple at four and orange at five. Preserve all sixteen imported colors.
 - Bound a horizontal document strip to one row. Closing a tab uses the notebook exclusion table, leaves files and cards intact, and allows reattachment from the shelf.
+
+### Shared library shelves
+
+- Keep the sidebar labels, cover artwork, column bounds, gaps and margins in SharedShelf.swift, compiled by SwiftPM and the mobile Xcode target. Compare the rendered shelves at similar window sizes. Preserve two columns on narrower phones by reducing the outer margin first.
+- Use the native toolbar label size in compact windows. A fixed 44-point image inside an iPhone navigation bar menu produced a visible button with no usable hit point.
+- Resolve mixed folder and book moves against the current tree inside the transaction. Search can return both a parent and its descendants. Move the outermost selected folders and leave their selected contents attached.
+- On the iPad simulator, XCTest sometimes computed a hit point of (-1, -1) for visible SwiftUI menus after switching shelves. Verify a direct tap first. For those menus, check the enabled state and window bounds, tap the center relative to the measured element, and assert that the expected actions appear.

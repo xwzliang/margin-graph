@@ -56,39 +56,43 @@ struct FolderTree {
     ancestors(id).compactMap { folders[$0]?.name }.joined(separator: " / ")
   }
 
-  enum Items: Identifiable {
-    case books(Set<UUID>)
-    case folder(UUID)
-    var id: String {
-      switch self {
-      case .books: return "books"
-      case .folder(let id): return id.uuidString
-      }
-    }
+  struct Items: Identifiable {
+    let id = UUID()
+    var bookIDs = Set<UUID>()
+    var folderIDs = Set<UUID>()
+    static func books(_ ids: Set<UUID>) -> Self { Self(bookIDs: ids) }
+    static func folder(_ id: UUID) -> Self { Self(folderIDs: [id]) }
+
     func allows(_ destination: UUID?, in tree: FolderTree) -> Bool {
       guard let destination else { return true }
       guard tree.folders[destination] != nil else { return false }
-      if case .folder(let id) = self {
-        // Check original links as well, including malformed legacy cycles.
-        var seen = Set<UUID>()
-        var cursor: UUID? = destination
-        while let current = cursor {
-          guard current != id, seen.insert(current).inserted else { return false }
-          cursor = tree.folders[current]?.parentId
-        }
+      // Check original links as well, including malformed legacy cycles.
+      var seen = Set<UUID>()
+      var cursor: UUID? = destination
+      while let current = cursor {
+        guard !folderIDs.contains(current), seen.insert(current).inserted else { return false }
+        cursor = tree.folders[current]?.parentId
       }
       return true
     }
+
     func move(to destination: UUID?, db: Database) throws {
       try db.transaction {
         let tree = FolderTree(try db.allFolders())
         guard allows(destination, in: tree) else {
           throw DatabaseError.open("Choose a folder outside this branch.")
         }
-        switch self {
-        case .folder(let id): try db.updateFolderParent(folderID: id, parentID: destination)
-        case .books(let ids):
-          for id in ids { try db.updateDocumentFolder(documentID: id, folderID: destination) }
+        // Search can select a parent and its contents together. Keep the subtree intact.
+        for id in folderIDs {
+          guard tree.folders[id] != nil else { throw DatabaseError.open("A selected folder was removed.") }
+          if folderIDs.isDisjoint(with: tree.ancestors(id).dropLast()) {
+            try db.updateFolderParent(folderID: id, parentID: destination)
+          }
+        }
+        for id in bookIDs {
+          guard let book = try db.getDocument(id: id) else { throw DatabaseError.open("A selected book was removed.") }
+          if let parent = tree.location(book), !folderIDs.isDisjoint(with: tree.ancestors(parent)) { continue }
+          try db.updateDocumentFolder(documentID: id, folderID: destination)
         }
       }
     }
@@ -102,62 +106,104 @@ private actor Covers {
   func image(_ url: URL) -> UIImage? {
     if let image = cache.object(forKey: url as NSURL) { return image }
     guard !Task.isCancelled, let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
-    let image = page.thumbnail(of: CGSize(width: 132, height: 174), for: .cropBox)
+    let image = page.thumbnail(of: CGSize(width: 340, height: 420), for: .cropBox)
     cache.setObject(image, forKey: url as NSURL)
     return image
   }
 }
 
-private struct BookRow: View {
-  @EnvironmentObject var store: Store
-  let book: Document
-  @State private var cover: UIImage?
+struct ShelfTitle: View {
+  let title: String
+  @ScaledMetric(relativeTo: .caption) private var size: CGFloat = 11
   var body: some View {
-    let url = store.library.source(book)
-    HStack(spacing: 12) {
-      Group {
-        if let cover {
-          Image(uiImage: cover).resizable().scaledToFit()
-            .overlay { Rectangle().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
-        } else {
-          Image(
-            systemName: book.isMedia
-              ? (book.documentType == "audio" ? "waveform" : "film") : "doc.richtext"
-          ).font(.title2).foregroundStyle(.teal)
-        }
-      }.frame(width: 44, height: 58).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 4) {
-        Text(book.title).lineLimit(2).foregroundStyle(Color(uiColor: .label))
-        if !book.isMedia && book.totalPages > 0 {
-          Text("Page \(min(book.totalPages, max(1, book.lastPageIndex + 1))) of \(book.totalPages)")
-            .font(.caption).foregroundStyle(Color(uiColor: .secondaryLabel))
-        } else {
-          Text(book.documentType.uppercased()).font(.caption).foregroundStyle(
-            Color(uiColor: .secondaryLabel))
-        }
-      }
-    }.task(id: url) {
-      cover = nil
-      guard !book.isMedia else { return }
-      let image = await Covers.shared.image(url)
-      if !Task.isCancelled { cover = image }
-    }
+    Text(title).font(.system(size: size)).lineLimit(2).multilineTextAlignment(.center)
+      .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
   }
 }
 
-struct Bookshelf: View {
+struct ShelfGrid<Content: View>: View {
+  @Environment(\.colorScheme) private var scheme
+  @ViewBuilder let content: () -> Content
+  var body: some View {
+    GeometryReader { geometry in
+      // Retain two full columns on compact phones when only the margins need to shrink.
+      let margin = min(ShelfLayout.padding, max(8, (geometry.size.width - 320) / 2))
+      ScrollView {
+        LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
+          content()
+        }.padding(.horizontal, margin).padding(.vertical, ShelfLayout.padding)
+      }
+    }.background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
+  }
+}
+
+struct ShelfCover: View {
+  @EnvironmentObject private var store: Store
+  let book: Document?
+  var notebookCount: Int? = nil
+  @State private var cover: UIImage?
+  var body: some View {
+    let url = book.map { store.library.source($0) }
+    let icon = book?.documentType == "audio" ? "waveform.circle.fill"
+      : book?.isMedia == true ? "film.fill" : "book.closed.fill"
+    Group {
+      if let notebookCount {
+        ShelfNotebookCover(thumbnail: cover.map { Image(uiImage: $0) }, cardCount: notebookCount)
+      } else {
+        RoundedRectangle(cornerRadius: 4).fill(MarginNoteTheme.canvasBackground)
+          .frame(height: 180)
+          .overlay {
+            if let cover {
+              Image(uiImage: cover).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 4))
+            } else {
+              Image(systemName: icon).font(.system(size: 38)).foregroundStyle(.gray)
+            }
+          }
+          .overlay(alignment: .topLeading) {
+            if let book {
+              Text(book.documentType.uppercased()).font(.system(size: 8.5, weight: .bold)).foregroundStyle(.white)
+                .padding(.horizontal, 5).padding(.vertical, 3)
+                .background(book.isMedia ? Color.indigo : MarginNoteTheme.badgePDFRed, in: RoundedRectangle(cornerRadius: 4))
+                .padding(6)
+            }
+          }
+          .shadow(color: .black.opacity(0.12), radius: 4, y: 2).accessibilityHidden(true)
+          .overlay(alignment: .topTrailing) {
+            if let book, let count = store.documentCounts[book.md5], count > 0 {
+              Text(String(count)).font(.system(size: 9, weight: .semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 5).padding(.vertical, 3)
+                .background(MarginNoteTheme.badgeGray.opacity(0.85), in: RoundedRectangle(cornerRadius: 2))
+                .padding(5)
+            }
+          }
+      }
+    }.accessibilityHidden(true)
+      .task(id: url) {
+        cover = nil
+        guard let url, book?.isMedia == false else { return }
+        let image = await Covers.shared.image(url)
+        if !Task.isCancelled { cover = image }
+      }
+  }
+}
+
+struct Bookshelf<Libraries: View>: View {
   @EnvironmentObject var store: Store
-  @AppStorage("sortBooksByRecent") private var recent = false
-  @State private var current: UUID?
+  @AppStorage("sortBooksByRecent") private var recent = true
+  @Binding var current: UUID?
   @State private var opened: UUID?
   @State private var moving: FolderTree.Items?
   @State private var selected = Set<UUID>()
+  @State private var selectedFolders = Set<UUID>()
   @State private var selecting = false
   @State private var query = ""
   @State private var naming: Naming?
   @State private var name = ""
   @State private var removing: DocumentFolder?
-  @State private var importing = false
+  @Binding var importing: Bool
+  let wide: Bool
+  @ViewBuilder let libraries: () -> Libraries
+  @State private var finding = false
   private enum Naming {
     case create
     case folder(UUID)
@@ -170,10 +216,15 @@ struct Bookshelf: View {
       }
     }
   }
+  private func check(_ selected: Bool) -> some View {
+    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+      .font(.title).foregroundStyle(.teal).background(.background, in: Circle()).padding(5)
+  }
   private func navigate(_ id: UUID?) {
     current = id
     query = ""
     selected.removeAll()
+    selectedFolders.removeAll()
     selecting = false
   }
   private func edit(_ action: Naming, _ value: String = "") {
@@ -188,9 +239,88 @@ struct Bookshelf: View {
     }
   }
 
+  private var selectionButton: some View {
+    Button {
+      selecting.toggle()
+      selected.removeAll()
+      selectedFolders.removeAll()
+    } label: {
+      Label(selecting ? "Done" : "Select", systemImage: selecting ? "checkmark.circle.fill" : "checkmark.circle")
+        .frame(minWidth: wide ? 44 : nil, minHeight: wide ? 44 : nil).contentShape(Rectangle())
+    }.accessibilityLabel(selecting ? "Done" : "Select")
+  }
+
+  private func actions(_ folder: DocumentFolder?) -> some View {
+    Menu {
+      Button("Search documents", systemImage: "magnifyingglass") { finding = true }
+      if !wide {
+        Picker("Sort books", selection: $recent) {
+          Text("Title").tag(false)
+          Text("Recently opened").tag(true)
+        }
+      }
+      Button("New folder") { edit(.create) }
+      Button("Import PDF or media") { importing = true }
+      if let folder {
+        Button("Rename folder") { edit(.folder(folder.id), folder.name) }
+        Button("Move folder") { moving = .folder(folder.id) }
+        Button("Delete folder", role: .destructive) { removing = folder }
+      }
+    } label: {
+      if wide { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
+      else { Label("Folder actions", systemImage: "ellipsis.circle") }
+    }.accessibilityLabel("Folder actions")
+  }
+
+  private func header(_ folder: DocumentFolder?, tree: FolderTree) -> some View {
+    HStack(spacing: 12) {
+      ViewThatFits(in: .horizontal) {
+        headerActions(folder).fixedSize()
+        headerActions(folder).labelStyle(.iconOnly).fixedSize()
+      }
+      Spacer(minLength: 0)
+      if let folder {
+        Button { navigate(tree.parent(folder.id)) } label: {
+          Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel("Up one level")
+      }
+      Menu {
+        Button("All Documents") { navigate(nil) }
+        ForEach(store.folders) { item in
+          Button(tree.title(item.id)) { navigate(item.id) }
+        }
+      } label: {
+        HStack(spacing: 5) {
+          Text(folder?.name ?? "All Documents").lineLimit(1)
+          Image(systemName: "chevron.down")
+        }.frame(minWidth: 44, minHeight: 44)
+      }.accessibilityIdentifier("current-" + (folder?.name ?? "Bookshelf"))
+      Spacer(minLength: 0)
+      Picker("Sort books", selection: $recent) {
+        Text("Recent").tag(true)
+        Text("Name").tag(false)
+      }.pickerStyle(.segmented).frame(width: 130)
+      selectionButton.labelStyle(.iconOnly)
+      actions(folder)
+    }.font(.system(size: 13, weight: .medium)).buttonStyle(.plain)
+      .padding(.horizontal, 24).frame(minHeight: 54)
+  }
+
+  private func headerActions(_ folder: DocumentFolder?) -> some View {
+    HStack(spacing: 12) {
+      Button("Import", systemImage: "square.and.arrow.down") { importing = true }
+        .foregroundStyle(.teal)
+      Button(folder == nil ? "New Folder" : "New Subfolder", systemImage: "folder.badge.plus") { edit(.create) }
+      libraries()
+    }.buttonStyle(.bordered).controlSize(.small)
+  }
+
   var body: some View {
     let tree = FolderTree(store.folders)
     let folder = current.flatMap { tree.folders[$0] }
+    let locations = store.books.compactMap(tree.location) + store.folders.compactMap { tree.parent($0.id) }
+    let counts = Dictionary(locations.map { ($0, 1) }, uniquingKeysWith: +)
+    let total = selected.count + selectedFolders.count
     let searching = !query.isEmpty
     let folders = store.folders.filter {
       searching ? $0.name.localizedCaseInsensitiveContains(query) : tree.parent($0.id) == current
@@ -203,44 +333,99 @@ struct Bookshelf: View {
       }
       return $0.title.localizedStandardCompare($1.title) == .orderedAscending
     }
-    List {
-      if let folder, !selecting {
-        Button("Up one level", systemImage: "arrow.up") { navigate(tree.parent(folder.id)) }
+    VStack(spacing: 0) {
+      if wide {
+        header(folder, tree: tree)
+        Divider()
       }
-      if !selecting && !folders.isEmpty {
-        Section("Folders") {
-          ForEach(folders) { child in
+      if finding {
+        HStack {
+          Image(systemName: "magnifyingglass")
+          TextField("Search all folders and books", text: $query)
+          Button("Cancel") { query = ""; finding = false }
+        }.padding(.horizontal, 24).frame(minHeight: 44)
+      }
+      if let folder, !selecting && !wide {
+        Button("Up one level", systemImage: "arrow.up") { navigate(tree.parent(folder.id)) }
+          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal)
+      }
+      ShelfGrid {
+        ForEach(folders) { child in
+          VStack(spacing: 4) {
             Button {
-              navigate(child.id)
+              if selecting {
+                if !selectedFolders.insert(child.id).inserted { selectedFolders.remove(child.id) }
+              } else { navigate(child.id) }
             } label: {
-              Label(searching ? tree.title(child.id) : child.name, systemImage: "folder.fill")
+              VStack(spacing: 6) {
+                ShelfFolderCover(itemCount: counts[child.id, default: 0])
+                  .environment(\.colorScheme, .light)
+                  .overlay(alignment: .bottomTrailing) {
+                    if selecting { check(selectedFolders.contains(child.id)) }
+                  }
+                ShelfTitle(title: searching ? tree.title(child.id) : child.name)
+              }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("folder-" + child.name)
+              .accessibilityAddTraits(selectedFolders.contains(child.id) ? .isSelected : [])
+            if !selecting {
+              Menu {
+                Button("Move") { moving = .folder(child.id) }
+                Button("Rename") { edit(.folder(child.id), child.name) }
+                Button("Delete folder", role: .destructive) { removing = child }
+              } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+              }.accessibilityLabel("Actions for folder " + child.name)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
           }
         }
-      }
-      Section("Books (\(books.count))") {
-        if books.isEmpty { Text("No books here").foregroundStyle(.secondary) }
         ForEach(books) { book in
-          Button {
-            if selecting {
-              if !selected.insert(book.id).inserted { selected.remove(book.id) }
-            } else {
-              store.run { opened = try store.openBook(book) }
-            }
-          } label: {
-            HStack {
+          VStack(spacing: 4) {
+            Button {
               if selecting {
-                Image(systemName: selected.contains(book.id) ? "checkmark.circle.fill" : "circle")
+                if !selected.insert(book.id).inserted { selected.remove(book.id) }
+              } else {
+                store.run { opened = try store.openBook(book) }
               }
-              BookRow(book: book)
-            }
+            } label: {
+              VStack(spacing: 6) {
+                ShelfCover(book: book).overlay(alignment: .bottomTrailing) {
+                  if selecting { check(selected.contains(book.id)) }
+                }
+                ShelfTitle(title: book.title)
+              }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("book-" + book.title)
+              .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
+            HStack {
+              if !book.isMedia && book.totalPages > 0 {
+                let page = min(book.totalPages, max(1, book.lastPageIndex + 1))
+                VStack(alignment: .leading, spacing: 3) {
+                  Text("Page \(page) of \(book.totalPages)")
+                  ProgressView(value: Double(page), total: Double(book.totalPages))
+                }
+              } else { Text(book.documentType.uppercased()) }
+              Spacer(minLength: 0)
+              if !selecting {
+                Menu {
+                  Button("Move") { moving = .books([book.id]) }
+                  Button("Rename") { edit(.book(book.id), book.title) }
+                } label: {
+                  Image(systemName: "ellipsis").font(.body).frame(width: 44, height: 44)
+                }.accessibilityLabel("Actions for " + book.title)
+              }
+            }.font(.caption).foregroundStyle(.secondary)
           }
-          .accessibilityIdentifier("book-" + book.title)
-          .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
-          .swipeActions {
-            if !selecting {
-              Button("Move") { moving = .books([book.id]) }.tint(.teal)
-              Button("Rename") { edit(.book(book.id), book.title) }.tint(.indigo)
+        }
+      }.overlay {
+        if books.isEmpty && folders.isEmpty {
+          ContentUnavailableView {
+            Label(searching ? "No matches" : "No books here", systemImage: "books.vertical")
+          } actions: {
+            if !searching && !selecting {
+              Button("Import PDF or media") { importing = true }
+              if current == nil && store.books.isEmpty {
+                Button("Try a sample PDF") { store.run { store.load(try samplePDF()) } }
+              }
             }
           }
         }
@@ -251,39 +436,22 @@ struct Bookshelf: View {
     }
     .navigationTitle(folder?.name ?? "Bookshelf")
     .navigationBarTitleDisplayMode(.inline)
-    .searchable(text: $query, prompt: "Search all folders and books")
     .toolbar {
-      if selecting {
-        Button("Cancel") {
-          selecting = false
-          selected.removeAll()
-        }
-      } else {
-        Button("Select") { selecting = true }
-        Menu {
-          Picker("Sort books", selection: $recent) {
-            Text("Title").tag(false)
-            Text("Recently opened").tag(true)
-          }
-          Button("New folder") { edit(.create) }
-          Button("Import PDF or media") { importing = true }
-          if let folder {
-            Button("Rename folder") { edit(.folder(folder.id), folder.name) }
-            Button("Move folder") { moving = .folder(folder.id) }
-            Button("Delete folder", role: .destructive) { removing = folder }
-          }
-        } label: {
-          Label("Folder actions", systemImage: "ellipsis.circle")
-        }
+      if !wide {
+        selectionButton
+        actions(folder)
       }
     }
     .safeAreaInset(edge: .bottom) {
       if selecting {
         HStack {
-          Button("Select visible") { selected.formUnion(books.map(\.id)) }.disabled(books.isEmpty)
+          Button("Select visible") {
+            selected.formUnion(books.map(\.id))
+            selectedFolders.formUnion(folders.map(\.id))
+          }.disabled(books.isEmpty && folders.isEmpty)
           Spacer()
-          Button("Move (\(selected.count))") { moving = .books(selected) }
-            .buttonStyle(.borderedProminent).disabled(selected.isEmpty)
+          Button("Move (\(total))") { moving = .init(bookIDs: selected, folderIDs: selectedFolders) }
+            .buttonStyle(.borderedProminent).disabled(total == 0)
         }.padding().background(.bar)
       }
     }
@@ -356,8 +524,7 @@ struct Bookshelf: View {
         }
       }
     }
-    .disabled(store.busy)
-    .overlay { if store.busy { ProgressView("Importing…").padding().background(.regularMaterial) } }
+
   }
 }
 

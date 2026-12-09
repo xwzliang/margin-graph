@@ -260,7 +260,7 @@ public struct StudyNotebooksView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 300)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 148, maximum: 170), spacing: 24)], spacing: 28) {
+                    LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
                         ForEach(sortedTopics, id: \.id) { topic in
                             NotebookCardView(
                                 topic: topic,
@@ -285,7 +285,7 @@ public struct StudyNotebooksView: View {
                             }
                         }
                     }
-                    .padding(28)
+                    .padding(ShelfLayout.padding)
                 }
             }
         }
@@ -328,80 +328,7 @@ public struct NotebookCardView: View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 6) {
                 // Notebook Preview Cover
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(Color(red: 0.92, green: 0.90, blue: 0.85))
-                        .frame(height: 180)
-                        .shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
-
-                    // Mini preview representation of mindmap cards
-                    VStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                miniCard(color: Color(red: 0.99, green: 0.97, blue: 0.85),
-                                         stroke: Color(red: 0.90, green: 0.86, blue: 0.68),
-                                         width: 95)
-                                Spacer()
-                            }
-                            HStack {
-                                Spacer()
-                                miniCard(color: Color(red: 0.90, green: 0.94, blue: 0.99),
-                                         stroke: Color(red: 0.76, green: 0.85, blue: 0.96),
-                                         width: 85)
-                            }
-                            HStack {
-                                miniCard(color: Color(red: 0.91, green: 0.97, blue: 0.90),
-                                         stroke: Color(red: 0.78, green: 0.90, blue: 0.75),
-                                         width: 90)
-                                Spacer()
-                            }
-                        }
-                        .padding(.top, 24)
-                        .padding(.horizontal, 10)
-
-                        Spacer()
-                    }
-                    .frame(height: 180)
-
-                    // Top Left: Mini Document Cover Thumbnail (MarginNote 3 signature)
-                    if let thumb = loadedThumbnail {
-                        Image(nsImage: thumb)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 22, height: 30)
-                            .clipShape(RoundedRectangle(cornerRadius: 2))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 2)
-                                    .stroke(Color.white.opacity(0.9), lineWidth: 0.8)
-                            )
-                            .shadow(color: .black.opacity(0.25), radius: 2, x: 0, y: 1)
-                            .padding(6)
-                    } else {
-                        HStack(spacing: 0) {
-                            Image(systemName: "book.closed.fill")
-                                .font(.system(size: 9))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 3)
-                                .background(Color(red: 0.85, green: 0.35, blue: 0.25), in: RoundedRectangle(cornerRadius: 2))
-                        }
-                        .padding(6)
-                    }
-
-                    // Top Right: Card Count Badge
-                    if cardCount > 0 {
-                        HStack {
-                            Spacer()
-                            Text("\(cardCount)")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 3)
-                                .background(MarginNoteTheme.badgeGray.opacity(0.85), in: RoundedRectangle(cornerRadius: 2))
-                                .padding(5)
-                        }
-                    }
-                }
+                ShelfNotebookCover(thumbnail: loadedThumbnail.map { Image(nsImage: $0) }, cardCount: cardCount)
 
                 // Title Below
                 Text(topic.title)
@@ -479,26 +406,6 @@ public struct NotebookCardView: View {
                 loadedThumbnail = result.image
             }
         }
-    }
-
-    private func miniCard(color: Color, stroke: Color, width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            RoundedRectangle(cornerRadius: 1)
-                .fill(Color.black.opacity(0.35))
-                .frame(width: width * 0.55, height: 2.5)
-            RoundedRectangle(cornerRadius: 1)
-                .fill(Color.black.opacity(0.18))
-                .frame(width: width * 0.75, height: 2)
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
-        .frame(width: width, height: 24, alignment: .leading)
-        .background(color)
-        .clipShape(RoundedRectangle(cornerRadius: 2))
-        .overlay(
-            RoundedRectangle(cornerRadius: 2)
-                .stroke(stroke, lineWidth: 0.8)
-        )
     }
 
     private nonisolated static func loadMiniCoverThumbnail(path: String) -> NSImage? {

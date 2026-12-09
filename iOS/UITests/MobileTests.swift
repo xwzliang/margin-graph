@@ -6,6 +6,7 @@ final class MobileTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    openStudy(app)
     func tap(_ name: String) {
       let button = app.buttons[name].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 10), name + app.debugDescription)
@@ -25,8 +26,10 @@ final class MobileTests: XCTestCase {
     tap("Save")
     XCTAssertTrue(app.buttons["More"].waitForExistence(timeout: 5))
     app.navigationBars["Field notes"].buttons.element(boundBy: 0).tap()
-    XCTAssertTrue(notebook.waitForExistence(timeout: 5))
-    notebook.tap()
+    tap("library-Reference")
+    tap("citation-Field notes")
+    tap("Done")
+    tap("Open notebook Field notes")
     tap("More")
     tap("Citation · FieldNotes")
     XCTAssertTrue(app.buttons["Share BibTeX"].waitForExistence(timeout: 5))
@@ -58,6 +61,7 @@ final class MobileTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
@@ -118,6 +122,7 @@ final class MobileTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
@@ -156,6 +161,7 @@ final class MobileTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    openStudy(app)
     func tap(_ name: String) {
       let button = app.buttons[name].firstMatch
       XCTAssertTrue(
@@ -247,8 +253,8 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
-    XCTAssertTrue(app.buttons["Add"].waitForExistence(timeout: 12))
-    app.buttons["Add"].tap()
+    openStudy(app)
+    openShelfMenu("Add", in: app)
     app.buttons["New notebook"].tap()
     let name = app.textFields["Name"]
     name.tap()
@@ -281,10 +287,11 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    openStudy(app)
     let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'"))
       .firstMatch
     XCTAssertTrue(notebook.waitForExistence(timeout: 12))
-    app.buttons["Libraries"].tap()
+    openShelfMenu("Libraries", in: app)
     for label in ["Import library folder", "Export library with files"] {
       let item = app.buttons[label]
       XCTAssertTrue(item.waitForExistence(timeout: 5))
@@ -315,6 +322,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
@@ -327,7 +335,7 @@ extension MobileTests {
       input.tap()
       input.typeText(text)
     }
-    tap("Add")
+    openShelfMenu("Add", in: app)
     tap("New notebook")
     enter("Name", "Research")
     tap("Create")
@@ -335,6 +343,7 @@ extension MobileTests {
     enter("Title", "Recall")
     tap("Save")
     app.navigationBars["Research"].buttons.element(boundBy: 0).tap()
+    tap("library-Review")
     tap("Study schedule")
     tap("Review library (1)")
     tap("Show answer")
@@ -370,8 +379,8 @@ extension MobileTests {
     tap("Delete deck")
     tap("Delete")
     XCTAssertTrue(app.buttons["New deck"].waitForExistence(timeout: 5))
+    tap("Search library")
     let search = app.searchFields.firstMatch
-    if !search.exists { app.swipeDown() }
     search.tap()
     search.typeText("Recal")
     let result = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Recall'")).firstMatch
@@ -394,6 +403,11 @@ extension MobileTests {
       XCTAssertTrue(app.frame.contains(button.frame), label)
       button.tap()
     }
+    func verifyFolder(_ name: String) {
+      let title = app.buttons["library-Study"].frame.minX < app.buttons["library-Document"].frame.maxX
+        ? app.buttons["current-" + name] : app.navigationBars[name]
+      XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+    }
     func create(_ name: String) {
       tap("Folder actions")
       tap("New folder")
@@ -405,32 +419,32 @@ extension MobileTests {
     // The shelf appears before the asynchronous sample import enables navigation.
     let sample = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
     XCTAssertTrue(sample.waitForExistence(timeout: 12))
-    tap("Browse folders")
     create("Study")
-    tap("Study")
+    tap("folder-Study")
     create("Reading")
     tap("Up one level")
     tap("Select")
-    tap("Select visible")
+    tap("book-Field notes")
     tap("Move (1)")
     tap("Study / Reading")
-    XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 5))
+    verifyFolder("Reading")
     tap("Folder actions")
     tap("Rename folder")
     let field = app.textFields["Name"]
     field.tap()
     field.typeText(" list")
     tap("Save")
-    XCTAssertTrue(app.navigationBars["Reading list"].waitForExistence(timeout: 5))
+    verifyFolder("Reading list")
     tap("Folder actions")
     tap("Move folder")
     XCTAssertFalse(app.buttons["Study / Reading list"].exists)
     tap("Bookshelf root")
-    tap("Reading list")
+    tap("folder-Reading list")
+    verifyFolder("Reading list")
     tap("Folder actions")
     tap("Delete folder")
     tap("Delete")
-    XCTAssertTrue(app.navigationBars["Bookshelf"].waitForExistence(timeout: 5))
+    verifyFolder("Bookshelf")
     tap("book-Field notes")
     XCTAssertTrue(app.buttons["Excerpt"].waitForExistence(timeout: 5), app.debugDescription)
   }
@@ -442,6 +456,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
@@ -491,6 +506,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleAnnotations"]
     app.launch()
+    openStudy(app)
     func tap(_ name: String) {
       let button = app.buttons[name].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), name + app.debugDescription)
@@ -545,6 +561,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    openStudy(app)
     func tap(_ title: String) {
       let button = app.buttons[title].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 6), title + app.debugDescription)
@@ -613,6 +630,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), label)
@@ -662,6 +680,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), label + " " + app.debugDescription)
@@ -709,6 +728,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
@@ -771,6 +791,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleAnnotations"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 6), label + app.debugDescription)
@@ -845,6 +866,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
@@ -902,6 +924,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
@@ -909,7 +932,7 @@ extension MobileTests {
       XCTAssertTrue(app.frame.contains(button.frame), label)
       button.tap()
     }
-    tap("Add")
+    openShelfMenu("Add", in: app)
     tap("New notebook")
     let name = app.textFields["Name"]
     name.tap()
@@ -959,6 +982,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
@@ -1017,6 +1041,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 6), label + app.debugDescription)
@@ -1074,6 +1099,7 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
+    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
@@ -1120,4 +1146,61 @@ private func tapPresentedCard(_ title: String, in app: XCUIApplication) {
   }
   XCTAssertTrue(app.frame.contains(row.frame))
   row.tap()
+}
+
+
+// On iPad, XCTest can report (-1, -1) for a visible SwiftUI Menu after
+// changing shelves. Exercise the actual touch target and check its actions.
+private func openShelfMenu(_ name: String, in app: XCUIApplication) {
+  let menu = app.buttons[name]
+  XCTAssertTrue(menu.waitForExistence(timeout: 10))
+  XCTAssertTrue(menu.isEnabled && app.frame.contains(menu.frame))
+  menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+}
+
+private func openStudy(_ app: XCUIApplication) {
+  let study = app.buttons["library-Study"]
+  XCTAssertTrue(study.waitForExistence(timeout: 12))
+  let ready = NSPredicate(format: "enabled == true")
+  XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: study)], timeout: 12), .completed)
+  XCTAssertTrue(app.frame.contains(study.frame))
+  study.tap()
+}
+
+extension MobileTests {
+  func testLibraryLayoutAndBookActions() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launch()
+    let first = app.buttons["book-Companion"]
+    let second = app.buttons["book-Field notes"]
+    XCTAssertTrue(first.waitForExistence(timeout: 12))
+    XCTAssertTrue(second.waitForExistence(timeout: 6))
+    let document = app.buttons["library-Document"]
+    let study = app.buttons["library-Study"]
+    for control in [first, second, document, study, app.buttons["library-Reference"]] {
+      XCTAssertTrue(control.isHittable && app.frame.contains(control.frame), control.debugDescription)
+    }
+    XCTAssertTrue((147...171).contains(first.frame.width))
+    XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(abs(first.frame.midX - second.frame.midX), first.frame.width + 23)
+    if app.frame.width >= 652 {
+      XCTAssertEqual(document.frame.width, 72, accuracy: 1)
+      XCTAssertEqual(document.frame.midX, study.frame.midX, accuracy: 1)
+      XCTAssertLessThan(document.frame.midY, study.frame.midY)
+      XCTAssertGreaterThanOrEqual(first.frame.minX, document.frame.maxX + 27)
+    } else {
+      XCTAssertEqual(document.frame.midY, study.frame.midY, accuracy: 1)
+      XCTAssertGreaterThan(document.frame.minY, first.frame.maxY)
+    }
+    app.buttons["Actions for Companion"].firstMatch.tap()
+    let rename = app.buttons["Rename"].firstMatch
+    XCTAssertTrue(rename.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(rename.frame))
+    rename.tap()
+    app.buttons["Cancel"].firstMatch.tap()
+    second.tap()
+    XCTAssertTrue(app.buttons["More"].waitForExistence(timeout: 6), app.debugDescription)
+  }
 }

@@ -1,0 +1,264 @@
+import SwiftUI
+
+public enum MainNavigationTab: String, CaseIterable, Identifiable {
+    case document = "Document"
+    case study = "Study"
+    case review = "Review"
+    case reference = "Reference"
+
+    public var id: String { rawValue }
+
+    public var icon: String {
+        switch self {
+        case .document: return "doc.text.fill"
+        case .study: return "arrow.triangle.branch"
+        case .review: return "rectangle.stack.badge.play"
+        case .reference: return "books.vertical"
+        }
+    }
+}
+
+struct ShelfFolderCover: View {
+    let itemCount: Int
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.94, green: 0.94, blue: 0.96),
+                            Color(red: 0.88, green: 0.89, blue: 0.92)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .frame(height: 180)
+                .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
+
+            VStack(spacing: 12) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 54))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.28, green: 0.58, blue: 0.96),
+                                Color(red: 0.16, green: 0.44, blue: 0.86)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .shadow(color: Color.blue.opacity(0.2), radius: 3, x: 0, y: 2)
+
+                Text("\(itemCount) \(itemCount == 1 ? "item" : "items")")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.8), in: Capsule())
+            }
+        }
+    }
+}
+
+struct ShelfTabLabel: View {
+    let tab: MainNavigationTab
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            // Left teal indicator line
+            Rectangle()
+                .fill(isSelected ? MarginNoteTheme.sidebarActiveIndicator : Color.clear)
+                .frame(width: 3)
+
+            VStack(spacing: 4) {
+                Image(systemName: tab.icon)
+                    .font(.system(size: 19, weight: .medium))
+                Text(tab.rawValue)
+                    .font(.system(size: 10, weight: isSelected ? .medium : .regular))
+            }
+            .foregroundStyle(isSelected ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+        }
+        .background(isSelected ? MarginNoteTheme.sidebarActiveBackground : Color.clear)
+        .contentShape(Rectangle())
+    }
+}
+
+struct ShelfNotebookCover: View {
+    let thumbnail: Image?
+    let cardCount: Int
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(Color(red: 0.92, green: 0.90, blue: 0.85))
+                .frame(height: 180)
+                .shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
+
+            // Mini preview representation of mindmap cards
+            VStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        miniCard(color: Color(red: 0.99, green: 0.97, blue: 0.85),
+                                 stroke: Color(red: 0.90, green: 0.86, blue: 0.68),
+                                 width: 95)
+                        Spacer()
+                    }
+                    HStack {
+                        Spacer()
+                        miniCard(color: Color(red: 0.90, green: 0.94, blue: 0.99),
+                                 stroke: Color(red: 0.76, green: 0.85, blue: 0.96),
+                                 width: 85)
+                    }
+                    HStack {
+                        miniCard(color: Color(red: 0.91, green: 0.97, blue: 0.90),
+                                 stroke: Color(red: 0.78, green: 0.90, blue: 0.75),
+                                 width: 90)
+                        Spacer()
+                    }
+                }
+                .padding(.top, 24)
+                .padding(.horizontal, 10)
+
+                Spacer()
+            }
+            .frame(height: 180)
+
+            // Top Left: Mini Document Cover Thumbnail (MarginNote 3 signature)
+            if let thumb = thumbnail {
+                thumb
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 22, height: 30)
+                    .clipShape(RoundedRectangle(cornerRadius: 2))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 2)
+                            .stroke(Color.white.opacity(0.9), lineWidth: 0.8)
+                    )
+                    .shadow(color: .black.opacity(0.25), radius: 2, x: 0, y: 1)
+                    .padding(6)
+            } else {
+                HStack(spacing: 0) {
+                    Image(systemName: "book.closed.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(Color(red: 0.85, green: 0.35, blue: 0.25), in: RoundedRectangle(cornerRadius: 2))
+                }
+                .padding(6)
+            }
+
+            // Top Right: Card Count Badge
+            if cardCount > 0 {
+                HStack {
+                    Spacer()
+                    Text("\(cardCount)")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(MarginNoteTheme.badgeGray.opacity(0.85), in: RoundedRectangle(cornerRadius: 2))
+                        .padding(5)
+                }
+            }
+        }
+
+    }
+
+    private func miniCard(color: Color, stroke: Color, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            RoundedRectangle(cornerRadius: 1)
+                .fill(Color.black.opacity(0.35))
+                .frame(width: width * 0.55, height: 2.5)
+            RoundedRectangle(cornerRadius: 1)
+                .fill(Color.black.opacity(0.18))
+                .frame(width: width * 0.75, height: 2)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+        .frame(width: width, height: 24, alignment: .leading)
+        .background(color)
+        .clipShape(RoundedRectangle(cornerRadius: 2))
+        .overlay(
+            RoundedRectangle(cornerRadius: 2)
+                .stroke(stroke, lineWidth: 0.8)
+        )
+    }
+}
+
+struct ShelfDeckCover: View {
+    let dueCount: Int
+    let totalCount: Int
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(Color(red: 0.92, green: 0.90, blue: 0.85))
+                .frame(height: 180)
+                .shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
+
+            // Flashcard deck preview
+            VStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color(red: 0.99, green: 0.98, blue: 0.93))
+                    .frame(width: 120, height: 36)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3)
+                            .stroke(Color(red: 0.85, green: 0.82, blue: 0.76), lineWidth: 0.8)
+                    )
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color(red: 0.99, green: 0.98, blue: 0.93))
+                    .frame(width: 126, height: 42)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3)
+                            .stroke(Color(red: 0.85, green: 0.82, blue: 0.76), lineWidth: 0.8)
+                    )
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color(red: 0.99, green: 0.98, blue: 0.93))
+                    .frame(width: 132, height: 48)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3)
+                            .stroke(Color(red: 0.85, green: 0.82, blue: 0.76), lineWidth: 0.8)
+                    )
+            }
+            .padding(.top, 24)
+            .frame(maxWidth: .infinity)
+
+            // Top-Left Due Count Badge
+            if dueCount > 0 {
+                Text("\(dueCount)")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color(red: 0.85, green: 0.25, blue: 0.20), in: RoundedRectangle(cornerRadius: 2))
+                    .padding(5)
+            }
+
+            // Top-Right Total Count Badge
+            HStack {
+                Spacer()
+                Text("\(totalCount)")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(MarginNoteTheme.badgeGray.opacity(0.85), in: RoundedRectangle(cornerRadius: 2))
+                    .padding(5)
+            }
+        }
+
+    }
+}
+
+enum ShelfLayout {
+    static let padding: CGFloat = 28
+    static let rowSpacing: CGFloat = 28
+    static let columns = [GridItem(.adaptive(minimum: 148, maximum: 170), spacing: 24)]
+}

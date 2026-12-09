@@ -282,3 +282,106 @@ private struct CitationEditor: View {
       }
   }
 }
+
+extension Database {
+  func notebookCitations() throws -> [UUID: BibTeXEntry] {
+    let sources: [UUID: String] = try withStatement("SELECT topic_id, source FROM notebook_citations") { statement in
+      var rows: [UUID: String] = [:]
+      while true {
+        let result = sqlite3_step(statement)
+        if result == SQLITE_DONE { return rows }
+        guard result == SQLITE_ROW, let raw = text(statement, 0), let id = UUID(uuidString: raw),
+              let source = text(statement, 1) else {
+          throw DatabaseError.sqlite("Could not read notebook citations.")
+        }
+        rows[id] = source
+      }
+    }
+    return try sources.mapValues { try BibTeXLibrary.entry($0) }
+  }
+}
+
+struct ReferenceShelf: View {
+  @EnvironmentObject private var store: Store
+  @Binding var query: String
+  @State private var entries: [UUID: BibTeXEntry] = [:]
+  @State private var editing: Selection?
+  @State private var loading = true
+
+  private struct Selection: Identifiable {
+    let notebook: LiteratureNotebook
+    var id: UUID { notebook.topic.id }
+  }
+
+  private func edit(_ topic: Topic) {
+    store.run {
+      guard let db = store.db else { return }
+      let cards = NoteCard.filterMarginNoteDocumentRootCard(from: try db.notebookGraph(id: topic.id).cards)
+      editing = Selection(notebook: LiteratureNotebook(topic: topic, cards: cards,
+                                                       books: try db.documentsForTopic(id: topic.id)))
+    }
+  }
+
+  var body: some View {
+    let matches = store.topics.filter { topic in
+      query.isEmpty || topic.title.localizedCaseInsensitiveContains(query)
+        || entries[topic.id]?.source.localizedCaseInsensitiveContains(query) == true
+    }
+    List {
+      ForEach([true, false], id: \.self) { saved in
+        let topics = matches.filter { (entries[$0.id] != nil) == saved }
+        if !topics.isEmpty {
+          Section(saved ? "Notebook citations" : "Without a citation") {
+            ForEach(topics) { topic in
+              HStack {
+                Button { edit(topic) } label: {
+                  VStack(alignment: .leading, spacing: 5) {
+                    if let entry = entries[topic.id] {
+                      Text(entry.title.isEmpty ? entry.key : entry.title).font(.headline)
+                      Text([entry.author, entry.year, entry.key].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.subheadline)
+                      Text(topic.title).font(.caption).foregroundStyle(.secondary)
+                    } else {
+                      Label(topic.title, systemImage: "plus.circle")
+                    }
+                  }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("citation-" + topic.title)
+                NavigationLink(value: topic.id) {
+                  Image(systemName: "book").frame(width: 44, height: 44)
+                }.buttonStyle(.borderless).accessibilityLabel("Open notebook " + topic.title)
+              }
+            }
+          }
+        }
+      }
+    }.scrollContentBackground(.hidden).disabled(loading)
+      .overlay {
+        if loading { ProgressView() }
+        else if matches.isEmpty {
+          ContentUnavailableView(query.isEmpty ? "Create a notebook to add a citation" : "No matches",
+                                 systemImage: "books.vertical")
+        }
+      }
+      .task(id: store.library.id) {
+        guard let db = store.db else { return }
+        do {
+          let result = try await Task.detached(priority: .userInitiated) { try db.notebookCitations() }.value
+          guard !Task.isCancelled else { return }
+          entries = result
+          loading = false
+        } catch {
+          if !Task.isCancelled { store.error = error.localizedDescription }
+        }
+      }
+      .sheet(item: $editing) { selection in
+        let notebook = selection.notebook
+        let book = notebook.books.first { $0.md5 == notebook.topic.lastDocumentMD5 } ?? notebook.books.first
+        CitationPicker(notebook: notebook, reference: entries[selection.id],
+                       url: book.map { store.library.source($0) }, title: book?.title ?? notebook.topic.title) { entry in
+          guard let db = store.db else { throw DatabaseError.open("Open a library first.") }
+          try db.saveCitation(entry, topic: selection.id)
+          entries[selection.id] = entry
+        }
+      }
+  }
+}
