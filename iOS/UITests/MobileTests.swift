@@ -30,6 +30,16 @@ final class MobileTests: XCTestCase {
     tap("More")
     tap("Citation · FieldNotes")
     XCTAssertTrue(app.buttons["Share BibTeX"].waitForExistence(timeout: 5))
+    tap("Update reference files")
+    XCTAssertTrue(app.buttons["Choose bibliography"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Choose Org folder"].exists)
+    tap("Preview sample bibliography")
+    let write = app.buttons["Save changes"]
+    XCTAssertTrue(write.waitForExistence(timeout: 6))
+    if !write.isHittable { app.swipeUp() }
+    tap("Save changes")
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved '")).firstMatch.waitForExistence(timeout: 6))
+    app.navigationBars["Update reference files"].buttons.element(boundBy: 0).tap()
     tap("Edit citation")
     XCTAssertTrue(author.waitForExistence(timeout: 5))
     XCTAssertEqual(author.value as? String, "Study Author")

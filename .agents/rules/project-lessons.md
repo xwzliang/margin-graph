@@ -1622,3 +1622,9 @@ the same whitespace normalization used on save.
 - Preserve genuine child map anchors when filtering synthetic document roots. An anchor can be the only top-level card and still provide the only route into its branches.
 - Build layer membership from both stored parents and imported mind links. Prefer the active map for shared branches. Break inferred edges first when these sources create a cycle.
 - Use projected parents for layout only. Resolve edits, exports and PDF navigation against the full notebook. Update starting links in the same transaction as card creation or deletion, promoting surviving branches when a starting card disappears.
+
+### Updating reference files from iOS
+
+- Keep notebook citations independent of Files writes. Reacquire security-scoped access and coordinate each preview and save off the main actor. Re-resolve the Org destination and compare the original and proposed bytes inside the write operation. Reject stale previews.
+- Apply nonempty citation fields to a draft made from the destination entry. Its source ranges preserve field spelling, unchanged macros and attachment paths. Never replace the whole entry with the portable notebook copy.
+- A hidden undownloaded .org.icloud placeholder can hide the only matching note from an ordinary directory scan. Require a local copy before deciding to create a new Org node.

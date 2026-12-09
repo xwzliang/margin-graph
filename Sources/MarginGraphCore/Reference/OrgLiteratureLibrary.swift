@@ -19,18 +19,7 @@ public enum OrgLiteratureLibrary {
     @discardableResult
     public static func write(_ generated: String, reference: BibTeXEntry, filename: String,
                              directory: URL, replacementDocumentPaths: [String: String] = [:]) throws -> URL {
-        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey],
-                                                               options: [.skipsHiddenFiles])
-        let matches = try files.filter {
-            guard $0.pathExtension.lowercased() == "org",
-                  try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return false }
-            let handle = try FileHandle(forReadingFrom: $0)
-            defer { try? handle.close() }
-            let head = String(decoding: try handle.read(upToCount: 16_384) ?? Data(), as: UTF8.self)
-            return citationKeys(in: head).contains(reference.key)
-        }
-        guard matches.count <= 1 else { throw WriteError.duplicateReference(reference.key) }
-        let target = matches.first ?? directory.appendingPathComponent(filename)
+        let target = try destination(reference: reference, filename: filename, directory: directory)
         var fileError: NSError?
         var writeError: Error?
         NSFileCoordinator().coordinate(writingItemAt: target, options: .forReplacing, error: &fileError) { url in
@@ -53,6 +42,21 @@ public enum OrgLiteratureLibrary {
         if let writeError { throw writeError }
         if let fileError { throw fileError }
         return target
+    }
+
+    static func destination(reference: BibTeXEntry, filename: String, directory: URL) throws -> URL {
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey],
+                                                               options: [.skipsHiddenFiles])
+        let matches = try files.filter {
+            guard $0.pathExtension.lowercased() == "org",
+                  try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return false }
+            let handle = try FileHandle(forReadingFrom: $0)
+            defer { try? handle.close() }
+            let head = String(decoding: try handle.read(upToCount: 16_384) ?? Data(), as: UTF8.self)
+            return citationKeys(in: head).contains(reference.key)
+        }
+        guard matches.count <= 1 else { throw WriteError.duplicateReference(reference.key) }
+        return matches.first ?? directory.appendingPathComponent(filename)
     }
 
     static func citationKeys(in org: String) -> Set<String> {

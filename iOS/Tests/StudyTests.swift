@@ -1181,3 +1181,74 @@ extension StudyTests {
     XCTAssertNil(try db.getCard(id: child.id)?.groupNoteId)
   }
 }
+
+extension StudyTests {
+  func testBibliographyFilePreview() throws {
+    let url = library.root.appending(path: "reading.bib")
+    let original = """
+    % Keep this header
+    @string{press = "University Press"}
+    @book{reading, title={Draft}, publisher=press, file={original.pdf}, custom={keep}}
+    @article{other, title={Untouched}}
+    """
+    try Data(original.utf8).write(to: url)
+    let entry = try BibTeXLibrary.entry("@book{reading,title={New},publisher={University Press},year={2026},file={mobile.pdf}}")
+    let update = try ReferenceUpdate.preview(url, kind: .bibliography, citation: entry)
+    XCTAssertEqual(try Data(contentsOf: url), Data(original.utf8))
+    XCTAssertTrue(update.newText.contains("publisher=press"))
+    XCTAssertTrue(update.newText.contains("file={original.pdf}"))
+    XCTAssertTrue(update.newText.contains("custom={keep}"))
+    try update.commit()
+    let saved = try String(contentsOf: url, encoding: .utf8)
+    XCTAssertTrue(saved.hasPrefix("% Keep this header"))
+    XCTAssertTrue(saved.hasSuffix("@article{other, title={Untouched}}"))
+    XCTAssertEqual(try BibTeXLibrary.load(url).entries.first?.year, "2026")
+    let again = try ReferenceUpdate.preview(url, kind: .bibliography, citation: entry)
+    XCTAssertEqual(again.before, again.after)
+    let extra = try BibTeXLibrary.entry("@book{extra,title={More}}")
+    let append = try ReferenceUpdate.preview(url, kind: .bibliography, citation: extra)
+    XCTAssertNil(append.oldText)
+    try append.commit()
+    XCTAssertThrowsError(try again.commit())
+    XCTAssertEqual(try BibTeXLibrary.load(url).entries.count, 3)
+    try Data((saved + "\n" + entry.source).utf8).write(to: url)
+    XCTAssertThrowsError(try ReferenceUpdate.preview(url, kind: .bibliography, citation: entry))
+  }
+
+  func testOrgFolderPreview() throws {
+    let topic = Topic(title: "Reading")
+    let entry = try BibTeXLibrary.entry("@book{reading,title={Reading}}")
+    var card = NoteCard(topicId: topic.id)
+    card.title = "New idea"
+    let notebook = LiteratureNotebook(topic: topic, cards: [card], books: [])
+    let kind = notebook.org(entry)
+    let folder = library.root
+    let placeholder = folder.appending(path: ".remote.org.icloud")
+    try Data().write(to: placeholder)
+    XCTAssertThrowsError(try ReferenceUpdate.preview(folder, kind: kind, citation: entry))
+    try FileManager.default.removeItem(at: placeholder)
+    let first = try ReferenceUpdate.preview(folder, kind: kind, citation: entry)
+    XCTAssertNil(first.before)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: first.target.path))
+    try first.commit()
+    let renamed = folder.appending(path: "my-note.org")
+    try FileManager.default.moveItem(at: first.target, to: renamed)
+    let personal = ":PROPERTIES:\n:ROAM_REFS: cite:&reading\n:END:\n* My own heading\nHandwritten notes\n"
+    try Data(personal.utf8).write(to: renamed)
+    let update = try ReferenceUpdate.preview(folder, kind: kind, citation: entry)
+    XCTAssertEqual(update.target.lastPathComponent, renamed.lastPathComponent)
+    XCTAssertTrue(update.newText.contains("Handwritten notes"))
+    XCTAssertTrue(update.newText.contains("New idea"))
+    try update.commit()
+    let again = try ReferenceUpdate.preview(folder, kind: kind, citation: entry)
+    XCTAssertEqual(again.before, again.after)
+    try Data(personal.utf8).write(to: renamed)
+    XCTAssertThrowsError(try again.commit())
+    XCTAssertEqual(try String(contentsOf: renamed, encoding: .utf8), personal)
+    try Data(personal.utf8).write(to: first.target)
+    XCTAssertThrowsError(try ReferenceUpdate.preview(folder, kind: kind, citation: entry))
+    try FileManager.default.removeItem(at: renamed)
+    try Data("Unrelated".utf8).write(to: first.target)
+    XCTAssertThrowsError(try ReferenceUpdate.preview(folder, kind: kind, citation: entry))
+  }
+}

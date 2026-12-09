@@ -180,17 +180,21 @@ public struct BibTeXLibrary: Sendable {
     public static func save(_ entry: BibTeXEntry, replacing original: BibTeXEntry? = nil, in url: URL) throws {
         try coordinate(url) { actualURL in
             let current = try load(actualURL)
-            if let original {
-                guard entry.key == original.key else { throw BibTeXError.keyChanged }
-                return try current.replacing(original, with: entry.source)
-            }
-            guard !current.records.contains(where: { $0.entry.key == entry.key }) else {
-                throw BibTeXError.duplicate(entry.key)
-            }
-            if current.bytes.isEmpty { return Data((entry.source + "\n").utf8) }
-            let newline = current.bytes.last == 10 ? "\n" : "\n\n"
-            return Data(current.bytes + Array((newline + entry.source + "\n").utf8))
+            return try current.saving(entry, replacing: original)
         }
+    }
+
+    func saving(_ entry: BibTeXEntry, replacing original: BibTeXEntry?) throws -> Data {
+        if let original {
+            guard entry.key == original.key else { throw BibTeXError.keyChanged }
+            return try replacing(original, with: entry.source)
+        }
+        guard !records.contains(where: { $0.entry.key == entry.key }) else {
+            throw BibTeXError.duplicate(entry.key)
+        }
+        if bytes.isEmpty { return Data((entry.source + "\n").utf8) }
+        let newline = bytes.last == 10 ? "\n" : "\n\n"
+        return Data(bytes + Array((newline + entry.source + "\n").utf8))
     }
 
     public static func delete(_ entry: BibTeXEntry, from url: URL) throws {

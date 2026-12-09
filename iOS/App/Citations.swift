@@ -50,6 +50,7 @@ enum MobileCitation {
 }
 
 struct CitationPicker: View {
+  let notebook: LiteratureNotebook
   let reference: BibTeXEntry?
   let url: URL?
   let title: String
@@ -94,6 +95,9 @@ struct CitationPicker: View {
             Button("Edit citation") { draft = reference }
             Button("Share BibTeX") {
               attempt { share = try SharedFile("Citation.bib", text: reference.source + "\n") }
+            }
+            NavigationLink("Update reference files") {
+              ReferenceFiles(notebook: notebook, citation: reference)
             }
             Button("Clear citation", role: .destructive) {
               attempt {

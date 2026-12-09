@@ -641,7 +641,8 @@ struct Reader: View {
       }
     }
     .sheet(isPresented: $bibliography) {
-      CitationPicker(reference: reference, url: pages.book.map { store.library.source($0) },
+      CitationPicker(notebook: LiteratureNotebook(topic: topic, cards: cards, books: books),
+                     reference: reference, url: pages.book.map { store.library.source($0) },
                      title: pages.book?.title ?? topic.title) { entry in
         try db.saveCitation(entry, topic: topic.id)
         reference = entry

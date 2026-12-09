@@ -183,8 +183,20 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Edit the key, type and fields, then save a notebook copy for Org exports.
   Reopen the citation to edit, clear or share a standalone `.bib` file.
   The copy expands bibliography macros, omits the original attachment field
-  and travels with library transfers. Changes to the original bibliography
-  and the notebook copy are independent.
+  and travels with library transfers. Saving the notebook copy leaves the
+  original bibliography unchanged.
+- To write back, reopen the saved citation and tap **Update reference files**.
+  Choose a writable UTF-8 `.bib` or `.bibtex` file in Files. Review the
+  proposed entry and its current text, then append or save. The citation key
+  identifies the entry. Filled notebook fields and the entry type are applied.
+  Attachments, omitted fields, unchanged macros and unrelated entries stay intact.
+  Changing the key can add a separate entry.
+- **Choose Org folder** scans the selected folder’s top level for the citation
+  key in the file’s Org-roam references. Download cloud notes first. Review
+  the proposed note, then create it or save changes. Existing prose and IDs
+  stay in place. Missing cards and tags are added. Duplicate matches and
+  changes since preview require another review. Each write is a one-time
+  action. **Share Org** still exports a complete standalone copy.
 
 ## Transfer an existing library
 
@@ -261,7 +273,7 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for native MarginNote archives and
 legacy metadata recovery, ebook conversion, complex rich text such as
-tables, and bibliography or Org-roam file updates. Mobile supports automatic and freeform
+tables, and desktop reference library management. Mobile supports automatic and freeform
 maps with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.
 
