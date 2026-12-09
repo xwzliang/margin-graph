@@ -202,10 +202,16 @@ final class MobileTests: XCTestCase {
     tap("Second excerpt")
     XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
     XCTAssertEqual(app.textFields["Title"].value as? String, "Second excerpt")
-    if !app.buttons["Delete card"].firstMatch.isHittable {
-      app.buttons["Formatted notes"].swipeUp()
+    // On the Mini the first swipe can expand the sheet without scrolling
+    // to the last row. Scroll within the form until the action is reachable.
+    let remove = app.buttons["Delete card"].firstMatch
+    let form = app.collectionViews.containing(.button, identifier: "Formatted notes").firstMatch
+    for _ in 0..<4 {
+      if remove.exists && remove.isHittable { break }
+      form.swipeUp()
     }
-    tap("Delete card")
+    XCTAssertTrue(remove.isHittable, app.debugDescription)
+    remove.tap()
     tap("Delete card")
     tap("Map")
     tap("Active recall")
