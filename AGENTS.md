@@ -2,6 +2,26 @@
 
 Instructions and guidelines for AI coding agents (Antigravity, Codex, etc.) working in this repository.
 
+## Cross-platform UI and behavior
+
+Use the macOS app as the reference for iPhone and iPad. Keep features,
+navigation, terminology, action order, interaction results, and visual
+layout consistent wherever the OS supports them. Match control placement,
+spacing, padding, alignment, typography, colors, icon sizes, pane ratios,
+and the relative sizes of cards, covers, and toolbars.
+
+Share views, layout constants, and behavior across targets where possible.
+Adapt the layout only when the available window cannot fit the Mac layout.
+Base that decision on usable space, including rotation and split windows.
+Restore the Mac arrangement when space returns. Keep displaced actions
+accessible and preserve the user's selection and work during resizing.
+Document any unavoidable OS limitation or size-specific difference.
+
+For UI changes, compare the running Mac and mobile screens with equivalent
+content. Check both appearance and interactions, including menu bounds,
+touch targets, and transitions between compact and wide layouts. Exercise
+the iPhone and iPad simulators before validating on physical devices.
+
 ## Build and Test Commands
 - **Build**: `swift build`
 - **Run Tests**: `swift test`
@@ -29,6 +49,7 @@ Use `cua_repl` for UI interaction and screenshots. The bundle workflow satisfies
 ## Architecture Overview
 - **MarginGraphCore**: Core data models, SQLite storage layer, PDFKit interaction engine, and mindmap graph models.
 - **MarginGraphApp**: Native macOS SwiftUI / AppKit application interface.
+- **iOS**: Universal SwiftUI / UIKit app. See `iOS/README.md` for Xcode builds and simulator tests. Shared Swift files must also belong to the mobile Xcode target.
 
 ## Mandatory Rules & Lessons Learned
 All agents working in this repository must strictly adhere to the guidelines and traps documented in:
