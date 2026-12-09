@@ -1375,3 +1375,52 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Active recall"].exists)
   }
 }
+
+extension MobileTests {
+  func testReaderRotationKeepsSource() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    device.orientation = .portrait
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.waitForExistence(timeout: 10))
+    book.tap()
+    let pad = app.frame.width >= 652
+    if pad {
+      app.buttons["Map"].tap()
+      app.buttons["Active recall"].tap()
+    } else {
+      app.buttons["Next page"].tap()
+    }
+    let passage = app.otherElements["Active recall"].firstMatch
+    func checkOrientation(landscape: Bool) {
+      let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        (app.frame.width > app.frame.height) == landscape
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 5), .completed)
+    }
+    func checkPage() {
+      XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertTrue(passage.waitForExistence(timeout: 4))
+      XCTAssertTrue(app.frame.intersects(passage.frame))
+      if pad { XCTAssertTrue(app.buttons["Edit selected card"].isHittable) }
+    }
+    checkPage()
+    device.orientation = .landscapeLeft
+    checkOrientation(landscape: true)
+    checkPage()
+    device.orientation = .portrait
+    checkOrientation(landscape: false)
+    checkPage()
+    // Manual page navigation takes precedence over the earlier card selection.
+    app.buttons["Previous page"].tap()
+    XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 5))
+    device.orientation = .landscapeLeft
+    checkOrientation(landscape: true)
+    XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 5))
+  }
+}

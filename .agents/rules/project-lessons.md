@@ -1666,3 +1666,8 @@ the same whitespace normalization used on save.
 - Use the notebook card for edits and branching. Map layout may infer a different parent. Recolor only matching PDF annotations and keep overlapping excerpts independently navigable.
 - The deck sheet offers both explicit decks and notebooks. Only materialize a notebook snapshot when that destination was offered. Validate the source branch and commit deck creation, membership and review initialization together. Repeated additions must preserve scheduling history.
 - Pass the card and available destinations together in the sheet item. With separate state, the first mobile presentation showed an empty list even though the notebook was available. Check the first presentation before creating a deck.
+
+### PDF reading position during mobile resize
+
+- Rotating a split notebook could move continuous scrolling from the selected passage on page two back to page one. Capture the visible corner in page coordinates before changing PDFView's frame, then restore it after layout. Use the actual visible page because the reader can navigate away from a selected card.
+- Exercise rotation in both directions and after manual navigation. Check a manually zoomed PDF with a text selection separately, since a correct page number alone can hide a lost reading position.

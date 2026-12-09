@@ -36,7 +36,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   the bookmark button in wide windows or beside Find below the PDF in
   compact windows. The checkmark shows **Continuous Scroll** or **Single
   Page**. The choice applies across tabs in the open reader. Switching
-  modes keeps the page and text selection. The same panel imports PDF
+  modes keeps the page and text selection. In Continuous Scroll, rotating
+  the device or resizing the reader keeps your place in the PDF, even if
+  you have moved away from the selected card. The same panel imports PDF
   highlights and opens replacement, restore and redo previews. Restore
   and redo appear only when the corresponding version exists.
 - To reuse selected text, choose **More → Use selection in card**. Choose

@@ -19,18 +19,53 @@ private final class HighlightTap: UITapGestureRecognizer {
   }
 }
 
+// SwiftUI can resize both axes at once when rotating a split notebook. Capture
+// the reading position before PDFKit sees the new bounds and repaginates.
+final class ReaderPDFHost: UIView {
+  let pdf: PDFView
+
+  init(_ pdf: PDFView) {
+    self.pdf = pdf
+    super.init(frame: .zero)
+    clipsToBounds = true
+    addSubview(pdf)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard pdf.superview === self, !bounds.isEmpty, pdf.frame != bounds else { return }
+    let destination = readingPosition()
+    pdf.frame = bounds
+    guard let destination, destination.page?.document === pdf.document else { return }
+    pdf.layoutIfNeeded()
+    pdf.go(to: destination)
+  }
+
+  private func readingPosition() -> PDFDestination? {
+    guard !pdf.bounds.isEmpty, pdf.displayMode == .singlePageContinuous,
+          let page = pdf.currentPage else { return nil }
+    let visible = pdf.convert(page.bounds(for: pdf.displayBox), from: page).intersection(pdf.bounds)
+    guard !visible.isEmpty else { return nil }
+    let point = pdf.convert(visible.origin, to: page)
+    return PDFDestination(page: page, at: point)
+  }
+}
+
 struct PDFSurface: UIViewRepresentable {
   let view: PDFView
   let tapped: (CGPoint) -> Void
   func makeCoordinator() -> Coordinator { Coordinator(tapped) }
-  func makeUIView(context: Context) -> PDFView {
+  func makeUIView(context: Context) -> ReaderPDFHost {
     let tap = context.coordinator.tap
     view.addGestureRecognizer(tap)
-    return view
+    return ReaderPDFHost(view)
   }
-  func updateUIView(_ uiView: PDFView, context: Context) { context.coordinator.action = tapped }
-  static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
-    view.removeGestureRecognizer(coordinator.tap)
+  func updateUIView(_ uiView: ReaderPDFHost, context: Context) { context.coordinator.action = tapped }
+  static func dismantleUIView(_ host: ReaderPDFHost, coordinator: Coordinator) {
+    host.pdf.removeGestureRecognizer(coordinator.tap)
     coordinator.action = { _ in }
   }
   @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
