@@ -628,27 +628,49 @@ struct CardImage: View {
   @EnvironmentObject var store: Store
   let key: String?
   let limit: CGFloat
-  @State private var image: UIImage?
+  private struct Request: Equatable {
+    let libraryID: UUID
+    let key: String
+    let pixels: Int
+  }
+
+  // A completed request with a nil image is a real lookup failure. While
+  // loading, never show an error or reuse another library's preview.
+  private struct Preview {
+    let request: Request
+    let image: UIImage?
+  }
+
+  @State private var preview: Preview?
+
   var body: some View {
-    if let key {
-      Group {
-        if let image {
-          Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: limit)
-            .accessibilityLabel("Image excerpt")
+    if let key, !key.isEmpty {
+      let library = store.library
+      let request = Request(libraryID: library.id, key: key, pixels: Int(limit * 3))
+      // Group forwards task to its changing child. In a Form, replacing
+      // the placeholder with the image can then restart the load forever.
+      VStack(spacing: 0) {
+        if let preview, preview.request == request {
+          if let image = preview.image {
+            Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: limit)
+              .accessibilityLabel("Image excerpt")
+          } else {
+            Text("Image unavailable").font(.caption).foregroundStyle(.secondary)
+          }
         } else {
-          Text("Image unavailable").font(.caption).foregroundStyle(.secondary)
+          ProgressView().accessibilityLabel("Loading image")
         }
-      }.task(id: key) {
-        image = nil
-        let library = store.library
-        let pixels = Int(limit * 3)
-        let preview = await Task.detached(priority: .utility) { () -> UIImage? in
+      }
+      .task(id: request) {
+        guard preview?.request != request else { return }
+        let image = await Task.detached(priority: .utility) { () -> UIImage? in
           guard let url = library.imageURL(key),
-            let cg = try? ExcerptImage.saved(url).pixels(limit: pixels)
+            let cg = try? ExcerptImage.saved(url).pixels(limit: request.pixels)
           else { return nil }
           return UIImage(cgImage: cg)
         }.value
-        if !Task.isCancelled { image = preview }
+        guard !Task.isCancelled else { return }
+        preview = Preview(request: request, image: image)
       }
     }
   }

@@ -1647,3 +1647,9 @@ the same whitespace normalization used on save.
 
 - Share the document options rows and mode enum across platforms. Resolve the mobile toolbar anchor in the workspace so the menu can extend over the PDF without being clipped by the toolbar. Open above the compact controls and below the wide ones.
 - Capture the page and selection before changing PDFKit display mode. Layout can publish intermediate page changes. Restore both on the existing document and verify tab round trips and version previews.
+
+### Image cards in SwiftUI forms
+
+- Attach the asynchronous thumbnail task to a stable container. Group can forward the task to the conditional child. Replacing a placeholder with an image then restarts the task, and clearing the image on entry can repeat the cycle.
+- Key completed previews by library, media key and pixel limit. Keep an already loaded preview when the row reappears, discard cancelled results, and reserve “Image unavailable” for completed failures.
+- Reopen the whole-page image card from a filtered outline on the landscape Mini. The thumbnail behind the editor can satisfy a simple existence check. Verify the large image stays in place across repeated observations and that the error row never replaces it.

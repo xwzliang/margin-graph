@@ -910,6 +910,21 @@ extension MobileTests {
     search.typeText("proofreadscan\n")
     tap("Image · Page 1")
     editSelectionIfSplit(app)
+    // The outline behind the editor can expose a second, small thumbnail.
+    // Check the full preview repeatedly after reopening the filtered card.
+    let previews = app.images.matching(NSPredicate(format: "label == 'Image excerpt'"))
+    func editorImage() -> CGRect? {
+      previews.allElementsBoundByIndex.map(\.frame).first { $0.height > 100 }
+    }
+    let loaded = NSPredicate { _, _ in editorImage() != nil }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: loaded, object: app)],
+                                  timeout: 8), .completed)
+    guard let initial = editorImage() else { return XCTFail("Missing editor preview") }
+    let deadline = Date().addingTimeInterval(3)
+    repeat {
+      XCTAssertFalse(app.staticTexts["Image unavailable"].exists)
+      XCTAssertEqual(editorImage(), initial, "The image row collapsed or moved while idle")
+    } while Date() < deadline
     tap("Recognize text")
     XCTAssertTrue(again.waitForExistence(timeout: 60))
     tap("Replace")
