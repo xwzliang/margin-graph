@@ -11,16 +11,25 @@ enum OutlineHierarchy {
             }
         }
 
+        breakCycles(in: &parents, ids: ordered.map(\.id))
+        return Dictionary(grouping: ordered, by: { parents[$0.id] })
+    }
+
+    static func breakCycles(in parents: inout [UUID: UUID], ids: [UUID], inferred: Set<UUID> = []) {
         // A parent chain can end at a root or enter a cycle. Break one edge
         // inside each cycle so attached branches retain their real parent.
         var resolved = Set<UUID>()
-        for card in ordered where !resolved.contains(card.id) {
+        for startID in ids where !resolved.contains(startID) {
             var path: [UUID] = []
             var positions: [UUID: Int] = [:]
-            var next: UUID? = card.id
+            var next: UUID? = startID
             while let id = next, !resolved.contains(id) {
                 if let start = positions[id] {
-                    let root = path[start...].min { $0.uuidString < $1.uuidString }!
+                    // Prefer dropping a display-only edge to displacing a stored parent.
+                    let root = path[start...].min {
+                        if inferred.contains($0) != inferred.contains($1) { return inferred.contains($0) }
+                        return $0.uuidString < $1.uuidString
+                    }!
                     parents.removeValue(forKey: root)
                     break
                 }
@@ -30,7 +39,6 @@ enum OutlineHierarchy {
             }
             resolved.formUnion(path)
         }
-        return Dictionary(grouping: ordered, by: { parents[$0.id] })
     }
 
     nonisolated private static func cardOrder(_ lhs: NoteCard, _ rhs: NoteCard) -> Bool {

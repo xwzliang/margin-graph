@@ -1079,3 +1079,105 @@ extension StudyTests {
     XCTAssertEqual(edges.map(\.targetCardId), [target.id])
   }
 }
+
+extension StudyTests {
+  func testLayerRoundTrip() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Notebook")
+    try db.insertTopic(topic)
+    let leaf = NoteCard(topicId: topic.id, title: "Evidence")
+    let root = NoteCard(topicId: topic.id, title: "Idea", mindLinks: [leaf.id])
+    try db.insertCard(root)
+    try db.insertCard(leaf)
+    var draft = LayerDraft()
+    draft.name = " Research "
+    draft.roots = [root.id]
+    let id = try XCTUnwrap(draft.save(topic: topic.id, db: db))
+    let anchor = try XCTUnwrap(db.getCard(id: id))
+    XCTAssertEqual(anchor.title, "Child Map Research")
+    let child = NoteCard(topicId: topic.id, title: "Child", groupNoteId: root.id)
+    let extra = NoteCard(topicId: topic.id, title: "Another")
+    for card in [child, extra] {
+      try db.transaction {
+        try db.insertCard(card)
+        try LayerDraft.include(card, in: id, db: db)
+      }
+    }
+    XCTAssertEqual(try db.getCard(id: id)?.mindLinks, [root.id, extra.id])
+    XCTAssertThrowsError(try LayerDraft(anchor).save(topic: topic.id, db: db))
+    let graph = try db.notebookGraph(id: topic.id)
+    let projected = MindMapLayers.cards(in: id, all: graph.cards)
+    XCTAssertEqual(Set(projected.map(\.id)), [child.id, extra.id, leaf.id, root.id])
+    XCTAssertEqual(projected.first { $0.id == leaf.id }?.groupNoteId, root.id)
+    try db.setMapPosition(CGPoint(x: 123, y: 234), for: XCTUnwrap(projected.first { $0.id == leaf.id }))
+    XCTAssertNil(try db.getCard(id: leaf.id)?.groupNoteId)
+    var updated = LayerDraft(try XCTUnwrap(db.getCard(id: id)))
+    updated.name = "Results"
+    updated.roots.reverse()
+    XCTAssertEqual(try updated.save(topic: topic.id, db: db), id)
+    var stored = try XCTUnwrap(db.getCard(id: id))
+    XCTAssertEqual(stored.mindLinks, [extra.id, root.id])
+    XCTAssertFalse(try StudySchedule.load(db).ids.contains(id))
+    let deck = try db.createDeck(title: "Explicit")
+    try db.addCardsToDeck(cardIds: [id], deckId: deck.id)
+    XCTAssertEqual(try StudySchedule.load(db, deck: deck.id).ids, [id])
+    let (folder, _) = try library.exportFolder(db: db, into: library.root)
+    let destination = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: destination.root) }
+    let (copy, _) = try destination.importFolder(folder)
+    let transferred = try copy.notebookGraph(id: topic.id).cards
+    XCTAssertEqual(MindMapLayers.anchors(in: transferred).first?.mindLinks, stored.mindLinks)
+    XCTAssertEqual(MindMapLayers.layer(for: leaf.id, cards: transferred), id)
+    XCTAssertEqual(try copy.getCard(id: leaf.id)?.mindPos, CGPoint(x: 123, y: 234))
+    stored.notesText = "Keep this note"
+    try db.updateCard(stored)
+    XCTAssertNil(try LayerDraft(stored).save(topic: topic.id, db: db, dissolve: true))
+    XCTAssertEqual(try db.getCard(id: id)?.notesText, stored.notesText)
+    XCTAssertEqual(try db.getCard(id: root.id)?.mindLinks, [leaf.id])
+    XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, root.id)
+    let all = try db.cardsForTopic(id: topic.id)
+    XCTAssertEqual(MindMapLayers.cards(in: nil, all: all).count, 5)
+  }
+
+  func testLayerRejectsInvalidRootsAndRollsBack() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Notebook"), other = Topic(title: "Other")
+    try db.insertTopic(topic)
+    try db.insertTopic(other)
+    let foreign = NoteCard(topicId: other.id, title: "External")
+    try db.insertCard(foreign)
+    var draft = LayerDraft()
+    draft.name = "Map"
+    for roots in [[], [UUID()], [foreign.id]] {
+      draft.roots = roots
+      XCTAssertThrowsError(try draft.save(topic: topic.id, db: db))
+    }
+    let card = NoteCard(topicId: topic.id, title: "Draft")
+    XCTAssertThrowsError(try db.transaction {
+      try db.insertCard(card)
+      try LayerDraft.include(card, in: UUID(), db: db)
+    })
+    XCTAssertTrue(try db.cardsForTopic(id: topic.id).isEmpty)
+  }
+}
+
+extension StudyTests {
+  func testDeletingMapRootPromotesBranchesOnlyInAnchors() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Imported")
+    try db.insertTopic(topic)
+    let linked = NoteCard(topicId: topic.id, title: "Linked")
+    let root = NoteCard(topicId: topic.id, title: "Root", mindLinks: [linked.id])
+    let child = NoteCard(topicId: topic.id, title: "Child", groupNoteId: root.id)
+    let anchor = NoteCard(topicId: topic.id, title: "Child Map 1", mindLinks: [root.id])
+    let ordinary = NoteCard(topicId: topic.id, title: "Ordinary", mindLinks: [root.id])
+    for card in [linked, root, child, anchor, ordinary] { try db.insertCard(card) }
+    try db.transaction {
+      try LayerDraft.detach(root.id, topic: topic.id, db: db)
+      try db.deleteCard(id: root.id)
+    }
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [linked.id, child.id])
+    XCTAssertEqual(try db.getCard(id: ordinary.id)?.mindLinks, [])
+    XCTAssertNil(try db.getCard(id: child.id)?.groupNoteId)
+  }
+}

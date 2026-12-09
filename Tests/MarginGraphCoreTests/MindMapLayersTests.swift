@@ -94,3 +94,52 @@ final class MindMapLayersTests: XCTestCase {
         XCTAssertEqual(TreeLayout.layout(cards: child).visibleCardIDs.count, 3)
     }
 }
+
+extension MindMapLayersTests {
+    func testLargeChildMapIsNotASyntheticDocumentRoot() {
+        let topic = UUID()
+        let roots = (0..<20).map { NoteCard(topicId: topic, title: "Root \($0)") }
+        let anchor = NoteCard(topicId: topic, title: "Child Map 1", mindLinks: roots.map(\.id))
+        let visible = NoteCard.filterMarginNoteDocumentRootCard(from: [anchor] + roots)
+        XCTAssertEqual(visible.count, 21)
+        let index = MindMapLayers.Index(visible)
+        XCTAssertEqual(index.cards(in: nil).map(\.id), [anchor.id])
+        XCTAssertEqual(index.cards(in: anchor.id).map(\.id), roots.map(\.id))
+    }
+
+    func testMixedBranchesSharedOwnershipAndMissingTargets() throws {
+        let topic = UUID()
+        let main = NoteCard(topicId: topic, title: "Main")
+        let root = NoteCard(topicId: topic, title: "Root", groupNoteId: main.id)
+        let leaf = NoteCard(topicId: topic, title: "Leaf", mindLinks: [root.id])
+        let branch = NoteCard(topicId: topic, title: "Branch", groupNoteId: root.id, mindLinks: [leaf.id])
+        let other = NoteCard(topicId: UUID(), title: "Other notebook")
+        let first = NoteCard(topicId: topic, title: "Child Map 2", mindLinks: [root.id, UUID(), other.id])
+        let second = NoteCard(topicId: topic, title: "Child Map 10", mindLinks: [leaf.id, first.id])
+        let index = MindMapLayers.Index([main, root, branch, leaf, second, first, other])
+        XCTAssertEqual(index.anchors.map(\.id), [first.id, second.id])
+        XCTAssertEqual(index.members(of: first), Set([root.id, branch.id, leaf.id]))
+        XCTAssertEqual(index.layer(for: leaf.id), first.id)
+        XCTAssertEqual(index.layer(for: leaf.id, preferring: second.id), second.id)
+        let projection = index.cards(in: first.id)
+        XCTAssertNil(try XCTUnwrap(projection.first { $0.id == root.id }).groupNoteId)
+        XCTAssertEqual(projection.first { $0.id == leaf.id }?.groupNoteId, branch.id)
+        XCTAssertEqual(root.groupNoteId, main.id)
+        XCTAssertNil(leaf.groupNoteId)
+        XCTAssertEqual(Set(index.cards(in: nil).map(\.id)), [main.id, first.id, second.id, other.id])
+        XCTAssertEqual(index.cards(in: UUID()), index.cards(in: nil))
+    }
+}
+
+extension MindMapLayersTests {
+    func testMixedCycleDropsOnlyInferredParent() throws {
+        let topic = UUID()
+        let parent = NoteCard(topicId: topic, title: "Stored parent")
+        let child = NoteCard(topicId: topic, title: "Child", groupNoteId: parent.id, mindLinks: [parent.id])
+        let anchor = NoteCard(topicId: topic, title: "Child Map 1", mindLinks: [child.id])
+        let projected = MindMapLayers.cards(in: anchor.id, all: [anchor, parent, child])
+        XCTAssertEqual(projected.first { $0.id == child.id }?.groupNoteId, parent.id)
+        XCTAssertNil(try XCTUnwrap(projected.first { $0.id == parent.id }).groupNoteId)
+        XCTAssertEqual(TreeLayout.layout(cards: projected).visibleCardIDs.count, 2)
+    }
+}

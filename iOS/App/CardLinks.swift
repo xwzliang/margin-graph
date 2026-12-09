@@ -178,7 +178,7 @@ enum LinkField: String, CaseIterable, Identifiable {
     self == .notes ? \.notesText : \.highlightText
   }
   func editable(_ card: NoteCard) -> Bool {
-    self != .notes || (card.richComments ?? []).isEmpty
+    self == .notes ? (card.richComments ?? []).isEmpty : !MindMapLayers.isAnchor(card)
   }
   func references(_ card: NoteCard) -> [NoteTextLinks.Reference] {
     NoteTextLinks.references(in: card[keyPath: path])

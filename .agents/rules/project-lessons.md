@@ -1616,3 +1616,9 @@ the same whitespace normalization used on save.
 - A left-to-right connector crosses the text of stacked cards. Route mobile reference lines around the trailing edge inside the canvas inset, and back translucent card tints with an opaque surface.
 - On the physical Mini, PDFKit accepted an initial jump before layout but stayed on page one behind the editor. Navigate to the page before its rectangle and replay the initial passage once on dismissal unless the user chose another. Verify the passage intersects the screen in addition to checking the page counter.
 - In the Mini card editor, a swipe on an individual row can leave the last action unreachable. Scroll the containing form with a bounded retry and assert the button is hittable before tapping it and its confirmation.
+
+### Child mind maps across Mac and mobile
+
+- Preserve genuine child map anchors when filtering synthetic document roots. An anchor can be the only top-level card and still provide the only route into its branches.
+- Build layer membership from both stored parents and imported mind links. Prefer the active map for shared branches. Break inferred edges first when these sources create a cycle.
+- Use projected parents for layout only. Resolve edits, exports and PDF navigation against the full notebook. Update starting links in the same transaction as card creation or deletion, promoting surviving branches when a starting card disappears.

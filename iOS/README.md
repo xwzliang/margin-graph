@@ -117,6 +117,20 @@ device builds. The Mac app still builds through Swift Package Manager.
   plain text when markup needs to be removed.
 - Edit titles, excerpts, notes, tags, parents and colors. Fold branches,
   search the outline, and assign cards to decks.
+- In **Map**, tap the map name or use **More → Mind maps**. The main map
+  shows a title card for each child map. Tap it to enter, or use the arrow
+  beside the map name to return. **Outline** spans the full notebook.
+  Opening a card selects its map, keeping the current map for shared cards.
+- **New child map** takes a name and one or more existing starting cards.
+  Their descendants and imported branches follow them. The pencil beside
+  a map lets you rename it, reorder starting cards, add branches or remove
+  them. **Dissolve map** keeps the title card and all notes. Branches still
+  used by another map remain there.
+- New cards default to the active child map. Turn off **Include in** to
+  skip adding a starting link. A card under an existing branch still belongs
+  to that branch. Image captures also join the active map. Map titles use
+  the Mac’s **Child Map** prefix and travel with library folder transfers.
+  A title card without study content stays out of review unless enrolled.
 - Open **Card links** in the card editor to see references in either
   direction. **Add link** searches other cards in the same notebook by
   text or tag. Give each reference a label and choose **Outgoing**

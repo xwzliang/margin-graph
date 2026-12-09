@@ -227,6 +227,10 @@ struct Reader: View {
   @State private var books: [Document] = []
   @State private var cards: [NoteCard] = []
   @State private var links: [CardLink] = []
+  @State private var maps = MindMapLayers.Index([])
+  @State private var layer: UUID?
+  @State private var displayed: [NoteCard] = []
+  @State private var choosingMap = false
   @State private var textLines: [CardLink] = []
   @State private var destination: LinkedDestination?
   @State private var mode = "Read"
@@ -262,6 +266,8 @@ struct Reader: View {
     books = try db.documentsForTopic(id: topic.id)
     let graph = try db.notebookGraph(id: topic.id)
     cards = NoteCard.filterMarginNoteDocumentRootCard(from: graph.cards)
+    maps = MindMapLayers.Index(cards)
+    switchMap(layer)
     links = graph.links
     textLines = NoteTextLinks.connections(in: cards)
     pages.mark(cards)
@@ -294,6 +300,35 @@ struct Reader: View {
     }
   }
 
+  private func switchMap(_ id: UUID?) {
+    let next = maps.anchors.first { $0.id == id }?.id
+    if next != layer { mapZoom = 1 }
+    layer = next
+    displayed = maps.cards(in: next)
+  }
+
+  private func locate(_ id: UUID) {
+    let next = maps.layer(for: id, preferring: layer)
+    if next != layer { switchMap(next) }
+  }
+
+  private var mapHeader: some View {
+    HStack {
+      if layer != nil {
+        Button("Main map", systemImage: "arrow.up.left") { switchMap(nil) }
+          .labelStyle(.iconOnly).frame(width: 44, height: 44)
+      }
+      Button { choosingMap = true } label: {
+        HStack {
+          Image(systemName: "square.3.layers.3d")
+          Text(maps.anchors.first { $0.id == layer }?.title ?? "Main map").lineLimit(1)
+          Image(systemName: "chevron.down").font(.caption)
+        }.frame(minHeight: 44)
+      }.accessibilityLabel("Mind maps")
+        .accessibilityValue(maps.anchors.first { $0.id == layer }?.title ?? "Main map")
+    }.padding(.horizontal, 8)
+  }
+
   func select(_ card: NoteCard) {
     selected = card.id
     reveal(card)
@@ -303,24 +338,48 @@ struct Reader: View {
     NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText) {
       reader
     } cards: { map in
-      Study(
-        cards: cards, links: links + textLines, map: map, selected: selected, select: select,
-        move: { card, point in
-          store.run {
-            try db.setMapPosition(point, for: card)
-            cards = NoteCard.filterMarginNoteDocumentRootCard(
-              from: try db.notebookGraph(id: topic.id).cards)
-          }
-        },
-        fold: { card in
-          store.run {
-            guard var c = try db.getCard(id: card.id) else { return }
-            c.isFolded.toggle()
-            try db.updateCard(c)
-            try refresh()
-          }
-        }, zoom: $mapZoom, query: $outlineQuery
-      )
+      VStack(spacing: 0) {
+        if map { mapHeader }
+        Study(
+          cards: map ? displayed : cards, links: links + textLines, map: map, selected: selected,
+          select: { projected in
+            // Layout can infer a parent. Only the notebook card may enter the editor.
+            guard let card = cards.first(where: { $0.id == projected.id }) else { return }
+            if map && MindMapLayers.isAnchor(card) { switchMap(card.id) }
+            else { select(card) }
+          },
+          move: { card, point in
+            store.run {
+              try db.setMapPosition(point, for: card)
+              if let index = cards.firstIndex(where: { $0.id == card.id }),
+                let stored = try db.getCard(id: card.id) {
+                cards[index].mindPos = stored.mindPos
+                cards[index].updatedAt = stored.updatedAt
+                maps = MindMapLayers.Index(cards)
+                switchMap(layer)
+              }
+            }
+          },
+          fold: { card in
+            store.run {
+              guard var c = try db.getCard(id: card.id) else { return }
+              c.isFolded.toggle()
+              try db.updateCard(c)
+              try refresh()
+            }
+          }, zoom: $mapZoom, query: $outlineQuery
+        ).id(map ? layer : nil)
+      }
+    }
+    .onChange(of: editing?.id) { _, id in
+      if let id, cards.contains(where: { $0.id == id }) { locate(id) }
+    }
+    .sheet(isPresented: $choosingMap) {
+      LayerPicker(topic: topic.id, db: db, cards: cards, current: layer) { id in
+        try refresh()
+        switchMap(id)
+        mode = "Map"
+      }
     }
     .navigationTitle(topic.title).navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -333,6 +392,7 @@ struct Reader: View {
       }
       Menu {
         Button("Review", systemImage: "rectangle.stack") { review = true }
+        Button("Mind maps", systemImage: "square.3.layers.3d") { choosingMap = true }
         Button("Rename notebook") {
           title = topic.title
           rename = true
@@ -505,12 +565,13 @@ struct Reader: View {
       }
     ) { card in
       Editor(
-        card: card, cards: cards, db: db, relations: LinkDraft(card: card, links: links),
+        card: card, cards: cards, db: db, layer: layer, relations: LinkDraft(card: card, links: links),
         follow: { followID = $0 },
         changed: {
           try refresh()
           pages.view.clearSelection()
           selected = card.id
+          locate(card.id)
         }, read: { saved, line in
           pendingInitialPassage = nil
           reveal(saved, at: line)
@@ -569,7 +630,10 @@ struct Reader: View {
           let card = NoteCard(
             topicId: topic.id, bookMD5: book.md5, title: "Image · Page " + String(index + 1),
             highlightText: text, startPage: index, endPage: index, highlightPicHash: key)
-          try db.insertCard(card)
+          try db.transaction {
+            try db.insertCard(card)
+            try LayerDraft.include(card, in: layer, db: db)
+          }
           try refresh()
           selected = card.id
           mode = "Outline"

@@ -350,7 +350,7 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
             removedAny = false
             let currentCards = result
             let candidates = currentCards.filter { card in
-                card.groupNoteId == nil &&
+                card.groupNoteId == nil && !MindMapLayers.isAnchor(card) &&
                 card.highlightText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                 card.notesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                 card.highlightRects.isEmpty &&

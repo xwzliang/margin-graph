@@ -240,6 +240,9 @@ struct Study: View {
         select(card)
       } label: {
         VStack(alignment: .leading, spacing: 3) {
+          if map && MindMapLayers.isAnchor(card) {
+            Label("Open map", systemImage: "square.3.layers.3d").font(.caption).foregroundStyle(.teal)
+          }
           CardImage(key: card.highlightPicHash, limit: 100)
           if card.heading == card.notesText, !(card.richComments ?? []).isEmpty {
             NotePreview(card: card, compact: true).lineLimit(3)
@@ -267,6 +270,7 @@ struct Editor: View {
   @State var card: NoteCard
   let cards: [NoteCard]
   let db: Database
+  let layer: UUID?
   @State var relations: LinkDraft
   let follow: (UUID) -> Void
   let changed: () throws -> Void
@@ -276,6 +280,7 @@ struct Editor: View {
   @State private var deck: UUID?
   @State private var formatting = false
   @State private var deleting = false
+  @State private var addToLayer = true
   @State private var error: String?
   private var original: NoteCard? { cards.first { $0.id == card.id } }
   private var parents: [NoteCard] {
@@ -289,13 +294,7 @@ struct Editor: View {
     do {
       try db.transaction {
         if delete {
-          let storedParent = try db.getCard(id: card.id)?.groupNoteId
-          for var neighbor in try db.cardsForTopic(id: card.topicId)
-          where neighbor.groupNoteId == card.id || neighbor.mindLinks.contains(card.id) {
-            if neighbor.groupNoteId == card.id { neighbor.groupNoteId = storedParent }
-            neighbor.mindLinks.removeAll { $0 == card.id }
-            try db.updateCard(neighbor)
-          }
+          try LayerDraft.detach(card.id, topic: card.topicId, db: db)
           for link in try db.linksForTopic(id: card.topicId)
           where link.sourceCardId == card.id || link.targetCardId == card.id {
             try db.deleteLink(id: link.id)
@@ -316,6 +315,9 @@ struct Editor: View {
               stored.highlightRects == original.highlightRects,
               stored.notesText == original.notesText, stored.title == original.title
             else { throw DatabaseError.open("This card changed. Reopen it before editing.") }
+            if MindMapLayers.isAnchor(stored), saved.title != stored.title || !saved.highlightText.isEmpty {
+              throw DatabaseError.open("Use Mind maps to rename or dissolve this map before changing its title or excerpt.")
+            }
             if original.groupNoteId == card.groupNoteId { saved.groupNoteId = stored.groupNoteId }
             saved.mindLinks = stored.mindLinks
             saved.mindPos = stored.mindPos
@@ -326,6 +328,7 @@ struct Editor: View {
           }
           saved.updatedAt = Date()
           try db.updateCard(saved)
+          if original == nil && addToLayer { try LayerDraft.include(saved, in: layer, db: db) }
           try relations.apply(to: db)
           if textLink, let opening { _ = try LinkedDestination(opening, db: db) }
           if let deck { try db.addCardsToDeck(cardIds: [card.id], deckId: deck) }
@@ -353,23 +356,31 @@ struct Editor: View {
             }
           }
           CardImage(key: card.highlightPicHash, limit: 520)
-          TextField("Title", text: $card.title, axis: .vertical)
-            .accessibilityLabel("Title").accessibilityIdentifier("Title")
-          if !card.usesPassageEditor {
-            TextField("Excerpt", text: $card.highlightText, axis: .vertical)
+          if original == nil, let layer, let anchor = cards.first(where: { $0.id == layer }) {
+            Toggle("Include in " + anchor.title, isOn: $addToLayer)
+          }
+          if original.map(MindMapLayers.isAnchor) == true {
+            Label(card.title, systemImage: "square.3.layers.3d")
+            Text("Use Mind maps to rename this map or change its starting cards.").font(.caption)
           } else {
-            NavigationLink {
-              PassageEditor(card: $card, canSave: canSave) { line in
-                commit()
-                if error == nil { read(card, line) }
-              }
-            } label: {
-              VStack(alignment: .leading, spacing: 4) {
-                Text("Passages (\(card.effectiveSegments.count))")
-                Text(card.highlightText.isEmpty ? card.passageText : card.highlightText)
-                  .font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
-              }
-            }.accessibilityLabel("Passages")
+            TextField("Title", text: $card.title, axis: .vertical)
+              .accessibilityLabel("Title").accessibilityIdentifier("Title")
+            if !card.usesPassageEditor {
+              TextField("Excerpt", text: $card.highlightText, axis: .vertical)
+            } else {
+              NavigationLink {
+                PassageEditor(card: $card, canSave: canSave) { line in
+                  commit()
+                  if error == nil { read(card, line) }
+                }
+              } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                  Text("Passages (\(card.effectiveSegments.count))")
+                  Text(card.highlightText.isEmpty ? card.passageText : card.highlightText)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
+                }
+              }.accessibilityLabel("Passages")
+            }
           }
           if (card.richComments ?? []).isEmpty {
             TextField("Notes or answer", text: $card.notesText, axis: .vertical).lineLimit(3...12)

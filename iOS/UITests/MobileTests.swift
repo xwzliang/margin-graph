@@ -926,3 +926,59 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Save and open linked card"].waitForExistence(timeout: 6))
   }
 }
+
+extension MobileTests {
+  func testChildMaps() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      if !button.isHittable { app.swipeUp() }
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 12))
+    notebook.tap()
+    tap("Map")
+    tap("Mind maps")
+    tap("New child map")
+    let field = app.textFields["Map name"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+    field.tap()
+    field.typeText("Learning\n")
+    tap("Include Active recall")
+    tap("Save map")
+    XCTAssertTrue(app.buttons["Active recall"].waitForExistence(timeout: 6), app.debugDescription)
+    tap("New card")
+    XCTAssertTrue(app.navigationBars["New card"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.switches["Include in Child Map Learning"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+    let title = app.textFields["Title"]
+    title.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+    app.typeText("Practice")
+    XCTAssertEqual(title.value as? String, "Practice")
+    tap("Save")
+    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 6))
+    tap("Main map")
+    XCTAssertTrue(app.buttons["Child Map Learning"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Practice"].exists)
+    tap("Child Map Learning")
+    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
+    tap("Main map")
+    tap("Outline")
+    tap("Practice")
+    tap("Cancel")
+    tap("Map")
+    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
+    tap("Mind maps")
+    tap("Edit Child Map Learning")
+    tap("Dissolve map")
+    tap("Dissolve")
+    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Active recall"].exists)
+    XCTAssertFalse(app.buttons["Main map"].exists)
+  }
+}

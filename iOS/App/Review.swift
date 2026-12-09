@@ -58,7 +58,13 @@ struct StudySchedule: Sendable {
     for id in topics {
       try Task.checkCancellation()
       let cards = NoteCard.filterMarginNoteDocumentRootCard(from: try db.cardsForTopic(id: id))
-      let ids = cards.map(\.id)
+      // A map navigation card alone is not a new study prompt. Preserve
+      // explicit deck enrollment, existing schedules and annotated anchors.
+      let ids = try cards.compactMap { card -> UUID? in
+        if MindMapLayers.isAnchor(card), card.notesText.isEmpty, card.startPage == nil,
+          card.videoStartTime == nil, try db.reviewItem(cardId: card.id) == nil { return nil }
+        return card.id
+      }
       result.groups[id] = ids
       result.ids += ids
     }
