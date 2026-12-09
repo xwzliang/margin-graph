@@ -10,13 +10,6 @@ public enum PDFSelectionTool: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-public enum PDFReaderDisplayMode: String, CaseIterable, Identifiable, Sendable {
-    case singlePage
-    case continuous
-
-    public var id: String { rawValue }
-}
-
 public struct PDFJumpTarget: Equatable, Sendable {
     public var id: UUID
     public var pageIndex: Int

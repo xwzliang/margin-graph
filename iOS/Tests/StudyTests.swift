@@ -14,6 +14,25 @@ final class StudyTests: XCTestCase {
     try FileManager.default.removeItem(at: library.root)
   }
 
+  @MainActor func testDisplayModeKeepsPageAndSelection() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+    pages.show(book, library: library, cards: [], page: 1)
+    let pdf = try XCTUnwrap(pages.view.document)
+    let second = try XCTUnwrap(pdf.page(at: 1))
+    let selection = try XCTUnwrap(second.selection(for: second.bounds(for: .cropBox)))
+    pages.view.setCurrentSelection(selection, animate: false)
+    for mode in [PDFReaderDisplayMode.singlePage, .continuous] {
+      pages.setDisplayMode(mode)
+      XCTAssertEqual(pages.displayMode, mode)
+      XCTAssertEqual(pages.page, 1)
+      XCTAssertTrue(pages.view.document === pdf)
+      XCTAssertEqual(pages.view.currentSelection?.string, selection.string)
+    }
+  }
+
   @MainActor func testInkVersionsAndTransfer() async throws {
     let db = try Database(inMemory: true)
     let input = try annotatedSample(samplePDF(), in: library.root)

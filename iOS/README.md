@@ -30,8 +30,15 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Use **More → Bookmarks** to save the current PDF page, return to a saved
   page, or swipe to remove a bookmark. Bookmarks travel with the database.
 - Select text in a PDF and tap **Excerpt**. Search results also work as
-  selections. Tap the page counter to jump. More offers single-page reading,
-  a table of contents when available, and sharing an annotated copy.
+  selections. Tap the page counter to jump. **More** offers a table of
+  contents when available and sharing an annotated copy.
+- **Document Options** uses the Mac reader's ellipsis panel. Look beside
+  the bookmark button in wide windows or beside Find below the PDF in
+  compact windows. The checkmark shows **Continuous Scroll** or **Single
+  Page**. The choice applies across tabs in the open reader. Switching
+  modes keeps the page and text selection. The same panel imports PDF
+  highlights and opens replacement, restore and redo previews. Restore
+  and redo appear only when the corresponding version exists.
 - To reuse selected text, choose **More → Use selection in card**. Choose
   **Passage** to add another highlight from the same PDF, or attach the first
   passage to an unassigned card. **Title** replaces the title and **Notes**

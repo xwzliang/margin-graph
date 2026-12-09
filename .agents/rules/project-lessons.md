@@ -1642,3 +1642,8 @@ the same whitespace normalization used on save.
 - Use the native toolbar label size in compact windows. A fixed 44-point image inside an iPhone navigation bar menu produced a visible button with no usable hit point.
 - Resolve mixed folder and book moves against the current tree inside the transaction. Search can return both a parent and its descendants. Move the outermost selected folders and leave their selected contents attached.
 - On the iPad simulator, XCTest sometimes computed a hit point of (-1, -1) for visible SwiftUI menus after switching shelves. Verify a direct tap first. For those menus, check the enabled state and window bounds, tap the center relative to the measured element, and assert that the expected actions appear.
+
+### Reader document options
+
+- Share the document options rows and mode enum across platforms. Resolve the mobile toolbar anchor in the workspace so the menu can extend over the PDF without being clipped by the toolbar. Open above the compact controls and below the wide ones.
+- Capture the page and selection before changing PDFKit display mode. Layout can publish intermediate page changes. Restore both on the existing document and verify tab round trips and version previews.

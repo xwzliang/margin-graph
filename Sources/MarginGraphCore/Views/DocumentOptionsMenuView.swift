@@ -1,5 +1,14 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
+
+public enum PDFReaderDisplayMode: String, CaseIterable, Identifiable, Sendable {
+    case singlePage
+    case continuous
+
+    public var id: String { rawValue }
+}
 
 public struct DocumentOptionsMenuView: View {
     public var isReflowable: Bool
@@ -10,6 +19,14 @@ public struct DocumentOptionsMenuView: View {
     public var onReplacePDF: (() -> Void)?
     public var onRestorePreviousPDF: (() -> Void)?
     public var onRedoPDFReplacement: (() -> Void)?
+
+    private var hoverColor: Color {
+        #if os(macOS)
+        Color(NSColor.selectedContentBackgroundColor)
+        #else
+        Color.accentColor
+        #endif
+    }
 
     @State private var hoveredItem: String? = nil
 
@@ -89,7 +106,7 @@ public struct DocumentOptionsMenuView: View {
                 menuRow(
                     id: "replace_pdf",
                     title: "Replace PDF…",
-                    icon: "arrow.trianglehead.clockwise",
+                    icon: "arrow.clockwise",
                     isSelected: false,
                     action: onReplacePDF
                 )
@@ -150,13 +167,18 @@ public struct DocumentOptionsMenuView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #endif
             .background(
                 RoundedRectangle(cornerRadius: 5)
-                    .fill(isHovered ? Color(NSColor.selectedContentBackgroundColor).opacity(0.15) : Color.clear)
+                    .fill(isHovered ? hoverColor.opacity(0.15) : Color.clear)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onHover { hovering in
             if hovering {
                 hoveredItem = id

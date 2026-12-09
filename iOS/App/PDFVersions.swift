@@ -207,7 +207,9 @@ struct PDFVersions: View {
   let library: Library
   let db: Database
   let initialPage: Int
+  let initialAction: PDFRevision.Action?
   let changed: (Document) -> Void
+  @State private var started = false
   @Environment(\.dismiss) private var dismiss
   @State private var previous: String?
   @State private var next: String?
@@ -311,7 +313,17 @@ struct PDFVersions: View {
       .disabled(busy).overlay { if busy { ProgressView() } }
       .interactiveDismissDisabled(busy)
       .task {
-        do { (previous, next) = try library.versions(book, db: db) } catch {
+        guard !started else { return }
+        started = true
+        do {
+          (previous, next) = try library.versions(book, db: db)
+          switch initialAction {
+          case .replace: picking = true
+          case .restore: if let previous { prepare(.restore, library.root.appending(path: previous)) }
+          case .redo: if let next { prepare(.redo, library.root.appending(path: next)) }
+          case nil: break
+          }
+        } catch {
           self.error = error.localizedDescription
         }
       }

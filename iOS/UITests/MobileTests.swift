@@ -709,15 +709,16 @@ extension MobileTests {
     tap("Preview annotated sample")
     tap("Use this PDF")
     XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
-    versions()
-    tap("Restore previous PDF")
+    tap("Document Options")
+    XCTAssertFalse(app.buttons["Redo PDF Replacement"].exists)
+    tap("Restore Previous PDF")
     tap("Use this PDF")
-    versions()
-    tap("Redo PDF replacement")
+    tap("Document Options")
+    tap("Redo PDF Replacement")
     tap("Use this PDF")
     XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
-    tap("More")
-    tap("Import PDF highlights")
+    tap("Document Options")
+    tap("Import PDF Highlights…")
     XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second comment'")).firstMatch.waitForExistence(timeout: 5))
   }
 }
@@ -1070,9 +1071,25 @@ extension MobileTests {
       XCTAssertFalse(app.buttons["Mind maps"].exists)
     }
     tap("Next page")
+    tap("Document Options")
+    let continuous = app.buttons["Continuous Scroll"]
+    let single = app.buttons["Single Page"]
+    XCTAssertTrue(continuous.waitForExistence(timeout: 5))
+    XCTAssertTrue(continuous.isSelected)
+    for item in [continuous, single, app.buttons["Import PDF Highlights…"], app.buttons["Replace PDF…"]] {
+      XCTAssertTrue(item.isHittable && app.frame.contains(item.frame), item.debugDescription)
+    }
+    XCTAssertFalse(app.buttons["Restore Previous PDF"].exists)
+    tap("Single Page")
+    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
     tap("Document tab Companion")
     XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 5))
     tap("Document tab Field notes")
+    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    tap("Document Options")
+    XCTAssertTrue(single.waitForExistence(timeout: 5))
+    XCTAssertTrue(single.isSelected)
+    tap("Continuous Scroll")
     XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
     tap("Close tab Companion")
     tap("Remove from notebook")

@@ -76,6 +76,25 @@ extension HighlightRect {
   var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
+private struct OptionsAnchor: PreferenceKey {
+  static var defaultValue: Anchor<CGRect>? { nil }
+  static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+    value = nextValue() ?? value
+  }
+}
+
+private struct VersionRequest: Identifiable {
+  let book: Document
+  var action: PDFRevision.Action?
+  var id: UUID { book.id }
+}
+
+private struct DocumentOptions {
+  let book: Document
+  let restore: Bool
+  let redo: Bool
+}
+
 private struct PageCards: Identifiable {
   let id = UUID()
   let title: String
@@ -91,6 +110,22 @@ private struct PageCards: Identifiable {
   @Published var message = ""
   private var anchors: [Int: [(id: UUID, bounds: CGRect)]] = [:]
   private var marks: [PDFAnnotation] = []
+  var displayMode: PDFReaderDisplayMode {
+    view.displayMode == .singlePage ? .singlePage : .continuous
+  }
+
+  func setDisplayMode(_ mode: PDFReaderDisplayMode) {
+    guard mode != displayMode else { return }
+    // PDFKit may publish a different current page while rebuilding its layout.
+    let target = page
+    let selection = view.currentSelection
+    view.displayMode = mode == .continuous ? .singlePageContinuous : .singlePage
+    view.autoScales = true
+    view.layoutDocumentView()
+    go(target)
+    if let selection { view.setCurrentSelection(selection, animate: false) }
+  }
+
   init() {
     view.autoScales = true
     view.displayMode = .singlePageContinuous
@@ -251,7 +286,8 @@ struct Reader: View {
   @FocusState private var findingText: Bool
   @State private var crop = false
   @State private var ink: Document?
-  @State private var versions: Document?
+  @State private var versions: VersionRequest?
+  @State private var options: DocumentOptions?
   @State private var importing: Document?
   @State private var contents = false
   @State private var bookmarks = false
@@ -412,6 +448,14 @@ struct Reader: View {
         ).id(map ? layer : nil)
       }
     }
+    .overlayPreferenceValue(OptionsAnchor.self) { anchor in
+      if let anchor, let options {
+        GeometryReader { geometry in
+          optionsPanel(options, button: geometry[anchor], size: geometry.size)
+        }
+      }
+    }
+    .onChange(of: pages.book?.filePath) { options = nil }
     .onChange(of: editing?.id) { _, id in
       if let id, cards.contains(where: { $0.id == id }) { locate(id) }
     }
@@ -443,10 +487,8 @@ struct Reader: View {
           Button("Table of contents") { contents = true }
         }
         if let pdf = pages.view.document {
-          Button(pages.view.displayMode == .singlePage ? "Continuous scroll" : "Single page") {
-            pages.view.displayMode =
-              pages.view.displayMode == .singlePage ? .singlePageContinuous : .singlePage
-            pages.view.autoScales = true
+          Button(pages.displayMode == .singlePage ? "Continuous Scroll" : "Single Page") {
+            pages.setDisplayMode(pages.displayMode == .singlePage ? .continuous : .singlePage)
           }
           Button("Bookmarks", systemImage: "bookmark") { bookmarks = true }
           Button("Cards on this page", systemImage: "rectangle.stack") { showPageCards() }
@@ -456,7 +498,9 @@ struct Reader: View {
           Button("Import PDF highlights") {
             importing = pages.book
           }
-          Button("Replace PDF or restore version") { versions = pages.book }
+          Button("Replace PDF or restore version") {
+            if let book = pages.book { versions = VersionRequest(book: book) }
+          }
           Button("Share highlighted PDF") {
             store.run {
               let file = try SharedFile("Highlighted.pdf")
@@ -685,8 +729,9 @@ struct Reader: View {
         show(updated, page: page)
       }
     }
-    .sheet(item: $versions) { book in
-      PDFVersions(book: book, library: store.library, db: db, initialPage: pages.page) { updated in
+    .sheet(item: $versions) { request in
+      PDFVersions(book: request.book, library: store.library, db: db, initialPage: pages.page,
+                  initialAction: request.action) { updated in
         let page = pages.page
         store.run { try refresh() }
         show(updated, page: page)
@@ -777,6 +822,54 @@ struct Reader: View {
     }.accessibilityLabel(title).help(title)
   }
 
+  private var optionsButton: some View {
+    tool("Document Options", "ellipsis") {
+      guard let book = pages.book else { return }
+      findingText = false
+      store.run {
+        let history = try store.library.versions(book, db: db)
+        options = DocumentOptions(book: book, restore: history.previous != nil, redo: history.next != nil)
+      }
+    }
+    .accessibilityValue(pages.displayMode == .continuous ? "Continuous Scroll" : "Single Page")
+    .anchorPreference(key: OptionsAnchor.self, value: .bounds) { $0 }
+  }
+
+  private func optionsPanel(_ menu: DocumentOptions, button: CGRect, size: CGSize) -> some View {
+    let below = button.midY <= size.height / 2
+    let x = max(6, min(button.maxX - 205, size.width - 211))
+    let panel = DocumentOptionsMenuView(
+      isReflowable: false, displayMode: pages.displayMode,
+      onSelectDisplayMode: { options = nil; pages.setDisplayMode($0) },
+      onOpenReadingAppearance: {},
+      onImportHighlights: { options = nil; importing = menu.book },
+      onReplacePDF: { openVersion(menu.book, .replace) },
+      onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,
+      onRedoPDFReplacement: menu.redo ? { openVersion(menu.book, .redo) } : nil)
+    return ZStack(alignment: below ? .topLeading : .bottomLeading) {
+      Color.clear.contentShape(Rectangle()).onTapGesture { options = nil }
+        .accessibilityHidden(true)
+      ViewThatFits(in: .vertical) {
+        panel.fixedSize(horizontal: false, vertical: true)
+        ScrollView { panel }
+      }
+      .frame(width: 205)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+      .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+      .accessibilityElement(children: .contain)
+      .accessibilityAddTraits(.isModal)
+      .accessibilityAction(.escape) { options = nil }
+      .padding(.top, below ? button.maxY + 2 : 6)
+      .padding(.bottom, below ? 6 : size.height - button.minY + 2)
+      .padding(.leading, x)
+    }.clipped()
+  }
+
+  private func openVersion(_ book: Document, _ action: PDFRevision.Action) {
+    options = nil
+    versions = VersionRequest(book: book, action: action)
+  }
+
   @ViewBuilder private var documentTools: some View {
     if pages.view.document != nil {
       HStack(spacing: 0) {
@@ -789,6 +882,7 @@ struct Reader: View {
         }
         tool("Page cards", "rectangle.stack") { showPageCards() }
         tool("Open bookmarks", "bookmark") { bookmarks = true }
+        optionsButton
       }
     }
   }
@@ -875,8 +969,11 @@ struct Reader: View {
             pageCards = PageCards(title: "Overlapping highlights", cards: matches)
           }
         }
-        HStack {
-          if !wide { tool("Find", "magnifyingglass") { search.toggle() } }
+        HStack(spacing: 2) {
+          if !wide {
+            tool("Find", "magnifyingglass") { search.toggle() }
+            optionsButton
+          }
           Spacer()
           Button("Previous page", systemImage: "chevron.left") { pages.go(pages.page - 1) }
             .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(pages.page == 0)
