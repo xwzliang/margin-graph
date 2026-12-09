@@ -59,7 +59,7 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Repeat scans skip matching regions and comments, including older single
   bounding boxes. Identical page notes on the same page are combined.
   Editing imported comments can make the originals appear again.
-- Tap a saved highlight to open its card without leaving the current page.
+- Tap a saved highlight to select its card without leaving the current page.
   When highlights overlap, choose a card from the list. **More → Cards on
   this page** also includes page notes and image excerpts. Opening a card
   from the map or outline brings its first highlighted line into view.
@@ -86,10 +86,23 @@ device builds. The Mac app still builds through Swift Package Manager.
   misses words, choose a supported language and tap **Recognize again**.
   Check reading order on multi-column pages. Smaller crops often help.
 - Add timestamp cards during playback. Open a card to return to its source.
-- Use **More → Documents** to switch books or add another source. On wide
-  screens the map or outline appears beside the source. On a narrow phone,
-  open **Map** or **Outline** and tap the split icon to show the document
-  above your cards when there is enough height.
+- A window wide enough for two 320-point panes opens like the Mac, with the
+  mind map on the left and the document on the right. The toolbar gives
+  direct access to capture, ink, search, contents when available, page cards
+  and bookmarks. Narrow windows open the document first. Choose **Map** or
+  **Outline** and tap the split icon to stack panes when height permits.
+- Switch documents with the tabs above the page. The **+** beside the tabs
+  adds a source. Closing a tab detaches that book from the notebook and
+  keeps the book and cards. Reattach it from **More → Documents**. The tab
+  strip is hidden for a single book in a narrow window.
+- With both panes visible, tap a card to jump to its source or tap a highlight
+  to select the card. The pencil opens the selected card for editing. With
+  one pane visible, tapping a card opens the editor directly. The arrow
+  beside the pencil creates a child. The overlapping squares create a
+  sibling. Both start with the selected card’s color.
+- The map uses the Mac grid and 16 card colors. **Fit map** shows the full
+  map. Tap the percentage to return to 100%. The chevrons beside the divider
+  collapse either pane. Use the split button to restore it.
 - Drag the center grip and release to resize. Double-tap it to restore equal
   panes. VoiceOver users can adjust **Resize panes** or select **Equal panes**.
   The arrows swap the document and cards. When both layouts fit, the split

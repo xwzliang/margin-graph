@@ -119,7 +119,7 @@ actor PDFImport {
       saturation > 0.08
     else { return 0 }
     // Match hue even for pale, translucent highlighter colors.
-    let hues: [CGFloat] = [52, 130, 210, 350, 28, 278]
+    let hues: [CGFloat] = [52, 130, 210, 350, 278, 28]
     func distance(_ degrees: CGFloat) -> CGFloat {
       let delta = abs(hue * 360 - degrees)
       return min(delta, 360 - delta)

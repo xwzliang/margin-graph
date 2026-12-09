@@ -909,6 +909,10 @@ extension StudyTests {
   func testWorkspaceBoundsAndRotation() {
     let phone = CGSize(width: 393, height: 690)
     let pad = CGSize(width: 744, height: 990)
+    XCTAssertEqual(PaneSplit.initialMode(size: phone, hasSource: true), "Read")
+    XCTAssertEqual(PaneSplit.initialMode(size: pad, hasSource: true), "Map")
+    XCTAssertEqual(PaneSplit.initialMode(size: pad, hasSource: false), "Outline")
+    XCTAssertEqual(PaneSplit.initialMode(size: CGSize(width: 700, height: 300), hasSource: true), "Map")
     XCTAssertFalse(PaneSplit.fits(phone, across: true))
     XCTAssertTrue(PaneSplit.fits(phone, across: false))
     XCTAssertTrue(PaneSplit.fits(pad, across: true))

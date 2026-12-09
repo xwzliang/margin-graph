@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(AppKit)
 import AppKit
+#endif
 
 public struct MarginNoteTheme {
     // Navigation Sidebar
@@ -24,7 +26,9 @@ public struct MarginNoteTheme {
     public static let cardBorder = Color(red: 0.84, green: 0.81, blue: 0.74)
     public static let cursorBlue = Color(red: 18/255.0, green: 101/255.0, blue: 221/255.0) // #1265dd
     public static let cursorBlueHex = "#1265dd"
+    #if canImport(AppKit)
     public static let nsCursorColor = NSColor(srgbRed: 18/255.0, green: 101/255.0, blue: 221/255.0, alpha: 1.0)
+    #endif
     public static let cardEditingBoxBackground = Color(white: 0.94).opacity(0.55)
 
     public static let cardPastels: [(background: Color, border: Color, accent: Color)] = [

@@ -21,6 +21,7 @@
 		707178261AEE8293EAC5C384 /* OrgExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ACBEA604FDA31DC5736388E /* OrgExporter.swift */; };
 		7CB55D2B9B8351F06FBC83A8 /* Database+StudySet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AC8C06AC01A88B76CF9771 /* Database+StudySet.swift */; };
 		83AAEB606801C65F3FE271F4 /* BibTeXLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F43AF2C17D2798C9D79B22A /* BibTeXLibrary.swift */; };
+		E0142A17DC114AF98A479FBE /* MarginNoteTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D211268918247EA9A178091 /* MarginNoteTheme.swift */; };
 		5C99F1DCFA6F4DFA9D7BFA9B /* OrgLiteratureLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2589A4994FEE4A889FBE7C41 /* OrgLiteratureLibrary.swift */; };
 		931360AAE1C540CDA47B4A01 /* BibTeXEntryDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13084B4D2EAB400092079C45 /* BibTeXEntryDraft.swift */; };
 		F7E95E5912864F57BF708533 /* Citations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 978A9244D7214C07B71FFE3A /* Citations.swift */; };
@@ -99,6 +100,7 @@
 		5962F0B2B8717105D8263386 /* OPMLExporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OPMLExporter.swift; path = ../Sources/MarginGraphCore/Export/OPMLExporter.swift; sourceTree = "<group>"; };
 		5BF7BD26FF47843B1509C895 /* StudyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudyTests.swift; path = Tests/StudyTests.swift; sourceTree = "<group>"; };
 		5F43AF2C17D2798C9D79B22A /* BibTeXLibrary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BibTeXLibrary.swift; path = ../Sources/MarginGraphCore/Reference/BibTeXLibrary.swift; sourceTree = "<group>"; };
+		1D211268918247EA9A178091 /* MarginNoteTheme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarginNoteTheme.swift; path = ../Sources/MarginGraphCore/Views/MarginNoteTheme.swift; sourceTree = "<group>"; };
 		2589A4994FEE4A889FBE7C41 /* OrgLiteratureLibrary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OrgLiteratureLibrary.swift; path = ../Sources/MarginGraphCore/Reference/OrgLiteratureLibrary.swift; sourceTree = "<group>"; };
 		13084B4D2EAB400092079C45 /* BibTeXEntryDraft.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BibTeXEntryDraft.swift; path = ../Sources/MarginGraphCore/Reference/BibTeXEntryDraft.swift; sourceTree = "<group>"; };
 		978A9244D7214C07B71FFE3A /* Citations.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Citations.swift; path = App/Citations.swift; sourceTree = "<group>"; };
@@ -247,6 +249,7 @@
 				10337409AFBD2762A4F54EBF /* MarginNoteTags.swift */,
 				6ACBEA604FDA31DC5736388E /* OrgExporter.swift */,
 				5F43AF2C17D2798C9D79B22A /* BibTeXLibrary.swift */,
+				1D211268918247EA9A178091 /* MarginNoteTheme.swift */,
 				2589A4994FEE4A889FBE7C41 /* OrgLiteratureLibrary.swift */,
 				13084B4D2EAB400092079C45 /* BibTeXEntryDraft.swift */,
 				978A9244D7214C07B71FFE3A /* Citations.swift */,
@@ -416,6 +419,7 @@
 				C731B2610D069F55B3C2A610 /* Transfer.swift in Sources */,
 				707178261AEE8293EAC5C384 /* OrgExporter.swift in Sources */,
 				83AAEB606801C65F3FE271F4 /* BibTeXLibrary.swift in Sources */,
+				E0142A17DC114AF98A479FBE /* MarginNoteTheme.swift in Sources */,
 				5C99F1DCFA6F4DFA9D7BFA9B /* OrgLiteratureLibrary.swift in Sources */,
 				931360AAE1C540CDA47B4A01 /* BibTeXEntryDraft.swift in Sources */,
 				F7E95E5912864F57BF708533 /* Citations.swift in Sources */,

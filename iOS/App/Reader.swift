@@ -142,7 +142,7 @@ private struct PageCards: Identifiable {
           bounds: r.bounds, forType: .highlight,
           withProperties: nil)
         a.contents = "MarginGraph-" + card.id.uuidString
-        a.color = palette(card.colorIndex).withAlphaComponent(0.45)
+        a.color = palette(card.colorIndex).withAlphaComponent(0.65)
         pdf.page(at: r.page)?.addAnnotation(a)
         marks.append(a)
       }
@@ -233,7 +233,9 @@ struct Reader: View {
   @State private var choosingMap = false
   @State private var textLines: [CardLink] = []
   @State private var destination: LinkedDestination?
-  @State private var mode = "Read"
+  @State private var mode = "Automatic"
+  @State private var revealSource = 0
+  @Environment(\.colorScheme) private var scheme
   @State private var mapZoom: CGFloat = 1
   @State private var outlineQuery = ""
   @State private var editing: NoteCard?
@@ -241,6 +243,7 @@ struct Reader: View {
   @State private var selectionDraft: NoteCard?
   @State private var followID: UUID?
   @State private var picking = false
+  @State private var closing: Document?
   @State private var reconnect: Document?
   @State private var review = false
   @State private var share: SharedFile?
@@ -320,13 +323,43 @@ struct Reader: View {
       }
       Button { choosingMap = true } label: {
         HStack {
-          Image(systemName: "square.3.layers.3d")
-          Text(maps.anchors.first { $0.id == layer }?.title ?? "Main map").lineLimit(1)
+          Text(maps.anchors.first { $0.id == layer }?.title ?? "Main MindMap").lineLimit(1).font(.subheadline.bold())
           Image(systemName: "chevron.down").font(.caption)
-        }.frame(minHeight: 44)
+        }.padding(.horizontal, 10).frame(minHeight: 32)
+          .background(.background, in: RoundedRectangle(cornerRadius: 7))
+          .foregroundStyle(scheme == .dark ? Color.blue : MarginNoteTheme.cursorBlue)
+          .frame(minHeight: 44).contentShape(Rectangle())
       }.accessibilityLabel("Mind maps")
         .accessibilityValue(maps.anchors.first { $0.id == layer }?.title ?? "Main map")
-    }.padding(.horizontal, 8)
+    }.padding(.horizontal, 8).frame(maxWidth: .infinity)
+      .background(MapPaper())
+  }
+
+  @ViewBuilder private func studyHeader(map: Bool) -> some View {
+    let visible = map ? displayed : cards
+    if let id = selected, visible.contains(where: { $0.id == id }),
+       let card = cards.first(where: { $0.id == id }) {
+      HStack(spacing: 0) {
+        if map { mapHeader }
+        else {
+          Text(NoteTextLinks.displayText(card.heading)).font(.subheadline).lineLimit(1)
+            .padding(.leading, 12)
+          Spacer()
+        }
+        tool("Edit selected card", "square.and.pencil") { editing = card }
+        if !MindMapLayers.isAnchor(card) {
+          tool("New child", "arrow.turn.down.right") { branch(from: card, child: true) }
+          tool("New sibling", "plus.square.on.square") { branch(from: card, child: false) }
+        }
+      }.background { if map { MapPaper() } }
+    } else if map { mapHeader }
+  }
+
+  private func branch(from card: NoteCard, child: Bool) {
+    var draft = NoteCard(topicId: topic.id)
+    draft.groupNoteId = child ? card.id : card.groupNoteId
+    draft.colorIndex = card.colorIndex
+    editing = draft
   }
 
   func select(_ card: NoteCard) {
@@ -335,18 +368,26 @@ struct Reader: View {
     editing = card
   }
   var body: some View {
-    NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText) {
-      reader
-    } cards: { map in
+    NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText,
+                      revealSource: revealSource, tools: { documentTools }) { wide, split in
       VStack(spacing: 0) {
-        if map { mapHeader }
+        if !books.isEmpty && (wide || books.count > 1) { documentTabs }
+        reader(wide: wide, split: split)
+      }
+    } cards: { map, split in
+      VStack(spacing: 0) {
+        studyHeader(map: map)
         Study(
           cards: map ? displayed : cards, links: links + textLines, map: map, selected: selected,
           select: { projected in
             // Layout can infer a parent. Only the notebook card may enter the editor.
             guard let card = cards.first(where: { $0.id == projected.id }) else { return }
             if map && MindMapLayers.isAnchor(card) { switchMap(card.id) }
-            else { select(card) }
+            else if split {
+              selected = card.id
+              locate(card.id)
+              reveal(card)
+            } else { select(card) }
           },
           move: { card, point in
             store.run {
@@ -397,27 +438,7 @@ struct Reader: View {
           title = topic.title
           rename = true
         }
-        Menu("Documents") {
-          ForEach(books) { book in
-            Button(book.title) {
-              show(book)
-              mode = "Read"
-            }
-          }
-          Button("Import PDF or media") {
-            reconnect = nil
-            picking = true
-          }
-          ForEach(store.books.filter { !books.contains($0) }) { book in
-            Button("Add " + book.title) {
-              store.run {
-                try db.addDocument(to: topic.id, md5: book.md5)
-                try refresh()
-                show(book)
-              }
-            }
-          }
-        }
+        Menu("Documents") { documentChoices }
         if pages.view.document?.outlineRoot != nil {
           Button("Table of contents") { contents = true }
         }
@@ -428,11 +449,7 @@ struct Reader: View {
             pages.view.autoScales = true
           }
           Button("Bookmarks", systemImage: "bookmark") { bookmarks = true }
-          Button("Cards on this page", systemImage: "rectangle.stack") {
-            pageCards = PageCards(
-              title: "Page " + String(pages.page + 1),
-              cards: pages.cardsOnPage(pages.page, cards: cards))
-          }
+          Button("Cards on this page", systemImage: "rectangle.stack") { showPageCards() }
           Button("Use selection in card") { store.run { selection = try pages.excerpt(topic: topic.id) } }
           Button("Capture image excerpt") { crop = true }
           Button("Draw on PDF", systemImage: "pencil.tip") { ink = pages.book }
@@ -497,7 +514,6 @@ struct Reader: View {
         try refresh()
         if pages.book == nil { show(books.first { $0.md5 == topic.lastDocumentMD5 } ?? books.first) }
         reference = try db.citation(topic: topic.id)
-        if books.isEmpty { mode = "Outline" }
         if !openedInitialCard, let initialCard {
           openedInitialCard = true
           // Opening a legacy notebook can merge fragments and create aliases.
@@ -575,7 +591,7 @@ struct Reader: View {
         }, read: { saved, line in
           pendingInitialPassage = nil
           reveal(saved, at: line)
-          mode = "Read"
+          revealSource += 1
         })
     }
     .onDisappear { pages.player?.pause() }
@@ -618,7 +634,7 @@ struct Reader: View {
     .sheet(isPresented: $bookmarks) {
       if let book = pages.book, let pdf = pages.view.document {
         Bookmarks(db: db, hash: book.md5, page: pages.page, count: pdf.pageCount) { index in
-          mode = "Read"
+          revealSource += 1
           pages.go(index)
         }
       }
@@ -653,7 +669,7 @@ struct Reader: View {
         List(chapters(pages.view.document?.outlineRoot)) { chapter in
           Button(chapter.title) {
             pages.view.go(to: chapter.destination)
-            mode = "Read"
+            revealSource += 1
             contents = false
           }.padding(.leading, CGFloat(min(chapter.depth, 6)) * 14)
         }.navigationTitle("Contents").toolbar { Button("Done") { contents = false } }
@@ -682,6 +698,25 @@ struct Reader: View {
         store.run { try refresh() }
       }
     }
+    .alert("Remove document from notebook?", isPresented: Binding(
+      get: { closing != nil }, set: { if !$0 { closing = nil } }), presenting: closing
+    ) { book in
+      Button("Remove from notebook") {
+        store.run {
+          try db.transaction {
+            guard try db.documentsForTopic(id: topic.id).count > 1 else {
+              throw DatabaseError.open("Keep at least one document in this notebook.")
+            }
+            try db.removeDocument(from: topic.id, md5: book.md5)
+          }
+          try refresh()
+          if pages.book?.id == book.id { show(books.first) }
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: { book in
+      Text("“" + book.title + "” stays on the bookshelf. Its cards stay in this notebook. Add the document again to follow their source links.")
+    }
     .alert("Go to page", isPresented: $jump) {
       TextField("Page", text: $pageInput).keyboardType(.numberPad)
       Button("Go") { if let n = Int(pageInput) { pages.go(n - 1) } }
@@ -702,17 +737,110 @@ struct Reader: View {
         store.load(try result.get(), book: reconnect, topic: topic.id) { imported in
           try refresh()
           show(imported)
+          revealSource += 1
         }
       }
     }
     .disabled(store.busy).overlay { if store.busy { ProgressView() } }
   }
+  private func showPageCards() {
+    pageCards = PageCards(title: "Page " + String(pages.page + 1),
+                          cards: pages.cardsOnPage(pages.page, cards: cards))
+  }
+
+  @ViewBuilder private var documentChoices: some View {
+    ForEach(books) { book in
+      Button(book.title) {
+        if pages.book?.id != book.id { show(book) }
+        revealSource += 1
+      }
+    }
+    Button("Import PDF or media") {
+      reconnect = nil
+      picking = true
+    }
+    ForEach(store.books.filter { !books.contains($0) }) { book in
+      Button("Add " + book.title) {
+        store.run {
+          try db.addDocument(to: topic.id, md5: book.md5)
+          try refresh()
+          show(book)
+          revealSource += 1
+        }
+      }
+    }
+  }
+
+  private func tool(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
+    }.accessibilityLabel(title).help(title)
+  }
+
+  @ViewBuilder private var documentTools: some View {
+    if pages.view.document != nil {
+      HStack(spacing: 0) {
+        tool("Capture area", "rectangle.dashed") { crop = true }
+        tool("Pen and marker", "pencil.tip") { ink = pages.book }
+        Divider().frame(height: 24)
+        tool("Find", "magnifyingglass") { search.toggle() }
+        if pages.view.document?.outlineRoot != nil {
+          tool("Open contents", "list.bullet") { contents = true }
+        }
+        tool("Page cards", "rectangle.stack") { showPageCards() }
+        tool("Open bookmarks", "bookmark") { bookmarks = true }
+      }
+    }
+  }
+
+  private var documentTabs: some View {
+    HStack(spacing: 0) {
+      ScrollViewReader { proxy in
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 2) {
+            ForEach(books) { book in
+              let active = pages.book?.id == book.id
+              HStack(spacing: 0) {
+                Button {
+                  if !active { show(book) }
+                } label: {
+                  HStack(spacing: 6) {
+                    Image(systemName: book.isMedia ? "play.rectangle" : "doc.fill")
+                      .foregroundStyle(book.isMedia ? Color.secondary : MarginNoteTheme.badgePDFRed)
+                    Text(book.title).lineLimit(1).truncationMode(.middle)
+                      .font(.subheadline.weight(active ? .semibold : .regular))
+                  }.padding(.horizontal, 10).frame(maxWidth: 200, minHeight: 44)
+                    .background(active ? Color(uiColor: .systemBackground) : .clear)
+                    .overlay(alignment: .top) {
+                      if active { MarginNoteTheme.cursorBlue.frame(height: 2) }
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                  .accessibilityLabel("Document tab " + book.title)
+                  .accessibilityAddTraits(active ? .isSelected : [])
+                if books.count > 1 {
+                  tool("Close tab " + book.title, "xmark") { closing = book }.font(.caption)
+                }
+              }.id(book.id)
+            }
+          }
+        }.onChange(of: pages.book?.id, initial: true) { _, id in
+          if let id { proxy.scrollTo(id, anchor: .center) }
+        }
+      }
+      Menu { documentChoices } label: {
+        Image(systemName: "plus").frame(width: 44, height: 44)
+      }.accessibilityLabel("Add or switch document")
+    }.frame(height: 44)
+      .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.shelfBackground)
+      .overlay(alignment: .bottom) { Divider() }
+  }
+
   private var excerptButton: some View {
     Button("Excerpt") { store.run { editing = try pages.excerpt(topic: topic.id) } }
       .buttonStyle(.borderedProminent)
   }
 
-  @ViewBuilder var reader: some View {
+  @ViewBuilder private func reader(wide: Bool, split: Bool) -> some View {
     if let player = pages.player {
       VStack {
         VideoPlayer(player: player)
@@ -741,14 +869,14 @@ struct Reader: View {
           let matches = cards.filter { ids.contains($0.id) }
           if matches.count == 1, let card = matches.first {
             selected = card.id
-            editing = card
+            locate(card.id)
+            if !split { editing = card }
           } else if !matches.isEmpty {
             pageCards = PageCards(title: "Overlapping highlights", cards: matches)
           }
         }
         HStack {
-          Button("Find", systemImage: "magnifyingglass") { search.toggle() }.labelStyle(.iconOnly)
-            .frame(minWidth: 44, minHeight: 44)
+          if !wide { tool("Find", "magnifyingglass") { search.toggle() } }
           Spacer()
           Button("Previous page", systemImage: "chevron.left") { pages.go(pages.page - 1) }
             .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(pages.page == 0)

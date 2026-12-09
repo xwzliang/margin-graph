@@ -1628,3 +1628,10 @@ the same whitespace normalization used on save.
 - Keep notebook citations independent of Files writes. Reacquire security-scoped access and coordinate each preview and save off the main actor. Re-resolve the Org destination and compare the original and proposed bytes inside the write operation. Reject stale previews.
 - Apply nonempty citation fields to a draft made from the destination entry. Its source ranges preserve field spelling, unchanged macros and attachment paths. Never replace the whole entry with the portable notebook copy.
 - A hidden undownloaded .org.icloud placeholder can hide the only matching note from an ordinary directory scan. Require a local copy before deciding to create a new Org node.
+
+### Matching the Mac study workspace on mobile
+
+- Resolve the initial workspace from usable window width. A wide window can show the map on the left and the source on the right, including a landscape phone. Keep explicit mode choices and independent pane orders through resizing.
+- In a split workspace, selection navigates without covering the source. Resolve edit and branch actions against the stored notebook card. Keep the source visible on bookmark, chapter and passage jumps. Test both selection and editing.
+- Share MarginNoteTheme directly. Its AppKit cursor is platform-specific. Palette indices are persistent data, including purple at four and orange at five. Preserve all sixteen imported colors.
+- Bound a horizontal document strip to one row. Closing a tab uses the notebook exclusion table, leaves files and cards intact, and allows reattachment from the shelf.

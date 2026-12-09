@@ -1,9 +1,30 @@
 import SwiftUI
 
-private let colors: [UIColor] = [
-  .systemYellow, .systemGreen, .systemBlue, .systemPink, .systemOrange, .systemPurple,
+private let colorNames = [
+  "Yellow", "Green", "Blue", "Coral", "Purple", "Orange", "Slate", "Teal",
+  "Pink", "Lime", "Aqua", "Indigo", "Peach", "Mint", "Periwinkle", "Ochre",
 ]
-func palette(_ index: Int) -> UIColor { colors.indices.contains(index) ? colors[index] : colors[0] }
+func palette(_ index: Int) -> UIColor { UIColor(MarginNoteTheme.cardColors(for: index).accent) }
+
+struct MapPaper: View {
+  @Environment(\.colorScheme) private var scheme
+  var body: some View {
+    Canvas { context, size in
+      var grid = Path()
+      for x in stride(from: CGFloat.zero, to: size.width, by: 20) {
+        grid.move(to: CGPoint(x: x, y: 0))
+        grid.addLine(to: CGPoint(x: x, y: size.height))
+      }
+      for y in stride(from: CGFloat.zero, to: size.height, by: 20) {
+        grid.move(to: CGPoint(x: 0, y: y))
+        grid.addLine(to: CGPoint(x: size.width, y: y))
+      }
+      context.stroke(grid, with: .color(.primary.opacity(0.045)), lineWidth: 0.5)
+    }.background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.canvasBackground)
+      .allowsHitTesting(false).accessibilityHidden(true)
+  }
+}
+
 extension NoteCard {
   var heading: String {
     [title, highlightText, notesText].first { !$0.isEmpty } ?? "Untitled card"
@@ -170,7 +191,7 @@ struct Study: View {
               if let parent = row.card.groupNoteId,
                 let path = layout.connectorPath(parentID: parent, childID: row.id)
               {
-                context.stroke(Path(path), with: .color(.secondary), lineWidth: 2)
+                context.stroke(Path(path), with: .color(MarginNoteTheme.cardColors(for: row.card.colorIndex).border), lineWidth: 2)
               }
             }
             for link in links {
@@ -183,6 +204,8 @@ struct Study: View {
           }
           ForEach(rows) { row in
             if let r = layout.frames[row.id] {
+              let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
+              let shape = RoundedRectangle(cornerRadius: 7)
               Group {
                 if freeform && arranging {
                   MovableCard(
@@ -199,15 +222,11 @@ struct Study: View {
                 }
               }
               .padding(6).frame(width: r.width, height: r.height, alignment: .leading)
-              .background(
-                Color(uiColor: palette(row.card.colorIndex)).opacity(0.18),
-                in: RoundedRectangle(cornerRadius: 10)
-              )
-              .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
-              .overlay(
-                RoundedRectangle(cornerRadius: 10).stroke(
-                  selected == row.id ? Color.teal : Color.secondary.opacity(0.4))
-              )
+              .environment(\.colorScheme, .light)
+              .background(tint.accent, in: shape)
+              .overlay(shape.stroke(selected == row.id ? MarginNoteTheme.cursorBlue : tint.border,
+                                    lineWidth: selected == row.id ? 2 : 1))
+              .shadow(color: .black.opacity(0.12), radius: 2, y: 2)
               .offset(x: r.minX, y: r.minY).id(row.id)
             }
           }
@@ -224,6 +243,7 @@ struct Study: View {
         ) { row in
           node(row.card, branch: parents.contains(row.id)).padding(
             .leading, CGFloat(min(row.depth, 6)) * 14)
+            .listRowBackground(selected == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
         }.listStyle(.plain)
       }
     }
@@ -256,6 +276,9 @@ struct Study: View {
           }
           if !card.notesText.isEmpty && card.notesText != card.heading {
             NotePreview(card: card, compact: true).font(.caption).lineLimit(3)
+              .padding(map ? 4 : 0).frame(maxWidth: .infinity, alignment: .leading)
+              .background(map ? MarginNoteTheme.cardBodyBackground : Color.clear,
+                          in: RoundedRectangle(cornerRadius: 4))
           }
           if !card.tags.isEmpty {
             Text(card.tags.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
@@ -325,6 +348,16 @@ struct Editor: View {
           }
           if let opening, !textLink, try db.getCard(id: opening)?.topicId != card.topicId {
             throw DatabaseError.open("The linked card is no longer in this notebook.")
+          }
+          if original == nil, let parentID = saved.groupNoteId {
+            guard var parent = try db.getCard(id: parentID), parent.topicId == saved.topicId else {
+              throw DatabaseError.open("The parent is unavailable. Choose another parent.")
+            }
+            if parent.isFolded {
+              parent.isFolded = false
+              parent.updatedAt = Date()
+              try db.updateCard(parent)
+            }
           }
           saved.updatedAt = Date()
           try db.updateCard(saved)
@@ -412,8 +445,12 @@ struct Editor: View {
             }))
           }.accessibilityLabel("Text links")
           Picker("Highlight", selection: $card.colorIndex) {
-            ForEach(colors.indices, id: \.self) { i in
-              Text(["Yellow", "Green", "Blue", "Pink", "Orange", "Purple"][i]).tag(i)
+            ForEach(colorNames.indices, id: \.self) { i in
+              Label {
+                Text(colorNames[i])
+              } icon: {
+                Image(systemName: "circle.fill").foregroundStyle(MarginNoteTheme.cardColors(for: i).accent)
+              }.tag(i)
             }
           }
           Picker("Add to deck", selection: $deck) {
@@ -504,8 +541,19 @@ private struct ZoomCanvas<Content: View>: View {
   @Binding var arranging: Bool
   @ViewBuilder let content: (CGFloat) -> Content
   @GestureState private var pinch: CGFloat = 1
+  @State private var viewportSize = CGSize.zero
+  @State private var fitRequest = 0
+
+  private var minimumZoom: CGFloat {
+    min(0.3, fitScale)
+  }
+
+  private var fitScale: CGFloat {
+    guard viewportSize.width > 0, viewportSize.height > 0 else { return 1 }
+    return min(1, viewportSize.width / max(1, width), viewportSize.height / max(1, height))
+  }
   var body: some View {
-    let scale = min(2, max(0.3, zoom * pinch))
+    let scale = min(2, max(minimumZoom, zoom * pinch))
     VStack {
       ScrollViewReader { proxy in
         GeometryReader { viewport in
@@ -516,8 +564,10 @@ private struct ZoomCanvas<Content: View>: View {
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
             .frame(
               minWidth: viewport.size.width, minHeight: viewport.size.height, alignment: .topLeading
-            )
+            ).id("Map origin")
           }
+          .onChange(of: viewport.size, initial: true) { _, size in viewportSize = size }
+          .onChange(of: fitRequest) { _, _ in proxy.scrollTo("Map origin", anchor: .topLeading) }
         }
         .onChange(of: freeform, initial: true) { _, _ in
           if let focus { proxy.scrollTo(focus, anchor: .center) }
@@ -528,7 +578,7 @@ private struct ZoomCanvas<Content: View>: View {
       }.scrollDisabled(freeform && arranging).clipped().contentShape(Rectangle())
         .simultaneousGesture(
           MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
-            .onEnded { zoom = min(2, max(0.3, zoom * $0.magnification)) })
+            .onEnded { zoom = min(2, max(minimumZoom, zoom * $0.magnification)) })
       if freeform && arranging {
         Text("Drag a card by its title. Tap Done to pan.").font(.caption).foregroundStyle(
           .secondary)
@@ -542,8 +592,9 @@ private struct ZoomCanvas<Content: View>: View {
           layoutControls
           zoomControls(scale)
         }
-      }.padding(.horizontal, 8)
-    }
+      }.padding(.horizontal, 6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 4).padding(.bottom, 4)
+    }.background(MapPaper())
   }
 
   private var layoutControls: some View {
@@ -560,11 +611,15 @@ private struct ZoomCanvas<Content: View>: View {
 
   private func zoomControls(_ scale: CGFloat) -> some View {
     HStack(spacing: 0) {
-      Button("Zoom out", systemImage: "minus.magnifyingglass") { zoom = max(0.3, zoom - 0.2) }
+      Button("Zoom out", systemImage: "minus") { zoom = max(minimumZoom, zoom - 0.2) }
         .frame(minWidth: 44, minHeight: 44)
-      Button("\(Int((scale * 100).rounded()))%") { zoom = 1 }.monospacedDigit()
-      Button("Zoom in", systemImage: "plus.magnifyingglass") { zoom = min(2, zoom + 0.2) }
+      Button("\(Int((scale * 100).rounded()))%") { zoom = 1 }.monospacedDigit().lineLimit(1).fixedSize()
+      Button("Zoom in", systemImage: "plus") { zoom = min(2, zoom + 0.2) }
         .frame(minWidth: 44, minHeight: 44)
+      Button("Fit map", systemImage: "arrow.up.left.and.arrow.down.right") {
+        zoom = fitScale
+        fitRequest += 1
+      }.frame(minWidth: 44, minHeight: 44)
     }.labelStyle(.iconOnly)
   }
 }

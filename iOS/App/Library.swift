@@ -43,7 +43,19 @@ struct MobileApp: App {
           try FileManager.default.createDirectory(
             at: library.root, withIntermediateDirectories: true)
           let sample = try samplePDF()
-          if CommandLine.arguments.contains("-sampleAnnotations") {
+          if CommandLine.arguments.contains("-sampleTabs") {
+            load(sample) { first in
+              guard let topic = try fixture.allTopics().first else { return }
+              let second = Document(title: "Companion", filePath: "Companion.pdf",
+                                    md5: UUID().uuidString, totalPages: 2)
+              let annotated = try annotatedSample(sample, in: self.library.root)
+              try FileManager.default.copyItem(at: annotated, to: self.library.source(second))
+              try fixture.insertDocument(second)
+              try fixture.addDocument(to: topic.id, md5: second.md5)
+              try fixture.updateTopicLastDocument(id: topic.id, md5: first.md5)
+              try self.refresh()
+            }
+          } else if CommandLine.arguments.contains("-sampleAnnotations") {
             load(try annotatedSample(sample, in: library.root))
           } else if CommandLine.arguments.contains("-sampleReview") {
             load(sample) { book in
