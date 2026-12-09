@@ -39,6 +39,18 @@ final class NoteTextLinksTests: XCTestCase {
         XCTAssertEqual(try db.getCard(id: card.id)?.notesText, "🧠 Context\n\n")
     }
 
+    func testBareExcerptLinkCannotConsumeFirstNoteLink() {
+        let topic = UUID()
+        let first = NoteCard(topicId: topic, title: "First")
+        let second = NoteCard(topicId: topic, title: "Second")
+        var source = NoteCard(topicId: topic, title: "Source")
+        source.highlightText = first.deepLinkURL.absoluteString
+        source.notesText = NoteTextLinks.markup(label: "Other", target: second.id)
+        let edges = NoteTextLinks.connections(in: [source, first, second])
+        XCTAssertEqual(edges.map(\.targetCardId), [first.id, second.id])
+        XCTAssertEqual(edges.map(\.label), ["Open linked note", "Other"])
+    }
+
     func testConnectionsRequireBothCardsAndDeduplicateTargets() {
         let topic = UUID()
         let target = NoteCard(id: destination, topicId: topic, title: "Basal Ganglia")

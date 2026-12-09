@@ -126,6 +126,15 @@ device builds. The Mac app still builds through Swift Package Manager.
   both cards and their parent branches. **Save and open card** saves the
   draft and follows the reference, including its PDF or media position
   when available. Map reference lines remain dashed.
+- **Text links** in the card editor connects notes and excerpts to cards in
+  any notebook in this library. Choose a notebook, search its cards, then
+  rename the label or change its destination. **Copy card link** gives you Markdown to
+  paste at a specific position. Save the card to keep edits.
+- **Save and open linked card** follows MarginGraph and imported MarginNote
+  links, including merged note fragments. For another notebook, close the
+  destination card and use Back to return. Same-notebook text links also
+  draw dashed map lines. Removing a text link leaves ordinary card links
+  intact. Use **Formatted notes** to edit links in styled notes.
 - Open a deck on the shelf to see due cards and the last review. **Add cards**
   lets you select across notebooks before saving. Search by text or tag and
   use **Select visible** for a batch. Tap a card to open its notebook and source. Swipe to remove

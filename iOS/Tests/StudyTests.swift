@@ -1014,3 +1014,68 @@ extension StudyTests {
     XCTAssertFalse(text.localizedCaseInsensitiveContains("Outside"))
   }
 }
+
+extension StudyTests {
+  func testReferenceLinesClearStackedCardsAndStayInsideCanvas() {
+    let a = CGRect(x: 20, y: 20, width: 220, height: 70)
+    let b = a.offsetBy(dx: 0, dy: 130)
+    for path in [MobileMapLayout.referencePath(a, b), MobileMapLayout.referencePath(b, a)] {
+      XCTAssertEqual(path.boundingBoxOfPath.minX, a.maxX, accuracy: 0.01)
+      XCTAssertGreaterThan(path.boundingBoxOfPath.maxX, a.maxX)
+      XCTAssertLessThan(path.boundingBoxOfPath.maxX, a.maxX + 40)
+    }
+    let right = a.offsetBy(dx: 280, dy: 0)
+    let reverse = MobileMapLayout.referencePath(right, a).boundingBoxOfPath
+    XCTAssertEqual(reverse.minX, a.maxX, accuracy: 0.01)
+    XCTAssertEqual(reverse.maxX, right.minX, accuracy: 0.01)
+  }
+
+  func testTextLinksAcrossNotebooks() throws {
+    let db = try Database(inMemory: true)
+    let a = Topic(title: "A"), b = Topic(title: "B")
+    try db.insertTopic(a)
+    try db.insertTopic(b)
+    let target = NoteCard(topicId: b.id, title: "Evidence")
+    try db.insertCard(target)
+    let fragment = UUID()
+    try db.recordImportedNoteAlias(fragment: fragment, owner: target.id)
+    var source = NoteCard(topicId: a.id, notesText: "📖 中文 marginnote3app://note/\(fragment)")
+    LinkField.notes.append(target, to: &source)
+    let links = LinkField.notes.references(source)
+    XCTAssertEqual(links.map(\.target), [fragment, target.id])
+    LinkField.notes.replace(links[1], label: "参考", in: &source)
+    LinkField.notes.replace(links[1], label: nil, in: &source) // stale range
+    XCTAssertEqual(NoteTextLinks.displayText(source.notesText), "📖 中文 Open linked note\n参考")
+    LinkField.notes.replace(links[0], label: nil, in: &source)
+    XCTAssertEqual(LinkField.notes.references(source).map(\.label), ["参考"])
+    LinkField.excerpt.append(target, to: &source)
+    try db.insertCard(source)
+    XCTAssertEqual(try db.getCard(id: source.id)?.highlightText, source.highlightText)
+    XCTAssertTrue(try db.linksForTopic(id: a.id).isEmpty)
+    XCTAssertTrue(NoteTextLinks.connections(in: [source, target]).isEmpty)
+    let route = try LinkedDestination(fragment, db: db)
+    XCTAssertEqual(route.topic.id, b.id)
+    XCTAssertEqual(route.cardID, target.id)
+    let old = try XCTUnwrap(LinkField.notes.references(source).first)
+    LinkField.notes.replace(old, label: old.label, target: fragment, in: &source)
+    XCTAssertEqual(LinkField.notes.references(source).first?.target, fragment)
+    XCTAssertEqual(LinkField.notes.references(source).first?.label, "参考")
+    try db.deleteCard(id: target.id)
+    XCTAssertThrowsError(try LinkedDestination(fragment, db: db))
+    XCTAssertThrowsError(try LinkedDestination(target.id, db: db))
+  }
+
+  func testTextLinesStaySeparateFromRelationsAndFormatting() throws {
+    let topic = UUID()
+    let target = NoteCard(topicId: topic, title: "Reference")
+    var source = NoteCard(topicId: topic, notesText: target.deepLinkURL.absoluteString)
+    source.richComments = [RichNoteComment(text: source.notesText, rtf: Data([1, 2]))]
+    let original = source.notesText
+    LinkField.notes.append(target, to: &source)
+    LinkField.notes.replace(try XCTUnwrap(LinkField.notes.references(source).first), label: nil, in: &source)
+    XCTAssertEqual(source.notesText, original)
+    LinkField.excerpt.append(target, to: &source)
+    let edges = NoteTextLinks.connections(in: [source, target])
+    XCTAssertEqual(edges.map(\.targetCardId), [target.id])
+  }
+}

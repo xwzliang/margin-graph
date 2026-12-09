@@ -370,12 +370,12 @@ struct Review: View {
         Text("Card \(changes.count+1) of \(queue.count)").foregroundStyle(.secondary)
         ScrollView {
           VStack(spacing: 18) {
-            let prompt = [card.title, card.highlightText].filter { !$0.isEmpty }.joined(
+            let prompt = [card.title, NoteTextLinks.displayText(card.highlightText)].filter { !$0.isEmpty }.joined(
               separator: "\n\n")
             Text(
               revealed
                 ? ClozeParser.revealed(prompt)
-                : ClozeParser.masked(prompt.isEmpty ? card.notesText : prompt)
+                : ClozeParser.masked(prompt.isEmpty ? NoteTextLinks.displayText(card.notesText) : prompt)
             ).font(.title2)
             CardImage(key: card.highlightPicHash, limit: 440)
             if revealed {
@@ -384,7 +384,7 @@ struct Review: View {
                 if ClozeParser.revealed(card.notesText) == card.notesText {
                   NotePreview(card: card)
                 } else {
-                  Text(ClozeParser.revealed(card.notesText))
+                  Text(ClozeParser.revealed(NoteTextLinks.displayText(card.notesText)))
                 }
               }
               if !card.tags.isEmpty {

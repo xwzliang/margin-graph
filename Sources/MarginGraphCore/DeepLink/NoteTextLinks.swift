@@ -72,7 +72,9 @@ public enum NoteTextLinks {
         let topics = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0.topicId) })
         return cards.flatMap { card in
             var seen = Set<UUID>()
-            return references(in: card.highlightText + "\n" + card.notesText).compactMap { reference -> CardLink? in
+            // A legacy URL may take its label from the next line in the same field.
+            let links = references(in: card.highlightText) + references(in: card.notesText)
+            return links.compactMap { reference -> CardLink? in
                 guard reference.target != card.id, topics[reference.target] == card.topicId, seen.insert(reference.target).inserted else { return nil }
                 return CardLink(id: Document.stableUUID("text-link-\(card.id)-\(reference.target)"), topicId: card.topicId,
                                 sourceCardId: card.id, targetCardId: reference.target, label: reference.label)

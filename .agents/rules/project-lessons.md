@@ -1607,3 +1607,11 @@ the same whitespace normalization used on save.
 - Convert touches through PDFView into page space, then translate the path into annotation-local coordinates. Use the inverse translation for eraser hit tests. Test off-origin crop boxes, rotation and a saved/reopened stroke.
 - Preview transient input in a shape layer. Keep temporary notebook highlights out of the saved source by replaying net changes against a separately opened PDF. Use the existing validated revision switch, preserve unrelated annotations and skip a version when all edits cancel out.
 - PDFKit can return an opaque annotation color after reopening a translucent stroke. Verify actual output by rendering a known marker over white and checking the blended pixel. The color component alone does not establish the displayed opacity.
+
+### Mobile links between notebooks
+
+- Parse excerpt and note references independently. A legacy bare URL can take its label from the following line, so joining fields first can swallow a separate destination. Apply replacements to the original UTF-16 ranges and keep styled preview edits separate from stored RTF.
+- Derived text connections are for map rendering only. Passing them into the explicit link draft would mix two independent kinds of relationship.
+- Resolve imported fragment IDs through cardForNoteLink, including after notebook recovery can merge cards. Dismiss the source editor before pushing a different notebook. Keep the source reader alive for Back and verify both the destination page and the return trip.
+- A left-to-right connector crosses the text of stacked cards. Route mobile reference lines around the trailing edge inside the canvas inset, and back translucent card tints with an opaque surface.
+- On the physical Mini, PDFKit accepted an initial jump before layout but stayed on page one behind the editor. Navigate to the page before its rectangle and replay the initial passage once on dismissal unless the user chose another. Verify the passage intersects the screen in addition to checking the page counter.

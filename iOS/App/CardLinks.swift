@@ -167,3 +167,230 @@ private struct LinkPicker: View {
     }
   }
 }
+
+// Text references travel in the card itself. Never add their derived map
+// lines to LinkDraft, which owns only persisted database relationships.
+enum LinkField: String, CaseIterable, Identifiable {
+  case notes = "Notes"
+  case excerpt = "Excerpt"
+  var id: Self { self }
+  var path: WritableKeyPath<NoteCard, String> {
+    self == .notes ? \.notesText : \.highlightText
+  }
+  func editable(_ card: NoteCard) -> Bool {
+    self != .notes || (card.richComments ?? []).isEmpty
+  }
+  func references(_ card: NoteCard) -> [NoteTextLinks.Reference] {
+    NoteTextLinks.references(in: card[keyPath: path])
+  }
+  func append(_ target: NoteCard, to card: inout NoteCard) {
+    guard editable(card), target.id != card.id else { return }
+    let text = card[keyPath: path]
+    let label = String(NoteTextLinks.displayText(target.heading).prefix(100))
+    // A bare legacy URL consumes a following line as its label. Give it
+    // an explicit label before appending another reference.
+    var prefix = text
+    if let last = references(card).last,
+      (text as NSString).substring(from: NSMaxRange(last.range)).trimmingCharacters(
+        in: .whitespacesAndNewlines
+      ).isEmpty,
+      !(text as NSString).substring(with: last.range).hasPrefix("["),
+      last.label == "Open linked note"
+    {
+      prefix = NoteTextLinks.replacing(
+        in: text,
+        edits: [
+          (last.range, NoteTextLinks.markup(label: last.label, target: last.target))
+        ])
+    }
+    card[keyPath: path] =
+      prefix + (prefix.isEmpty || prefix.hasSuffix("\n") ? "" : "\n")
+      + NoteTextLinks.markup(label: label, target: target.id)
+  }
+  func replace(
+    _ reference: NoteTextLinks.Reference, label: String?, target: UUID? = nil,
+    in card: inout NoteCard
+  ) {
+    guard editable(card), references(card).contains(reference) else { return }
+    let value =
+      label.map { NoteTextLinks.markup(label: $0, target: target ?? reference.target) } ?? ""
+    card[keyPath: path] = NoteTextLinks.replacing(
+      in: card[keyPath: path], edits: [(reference.range, value)])
+  }
+}
+
+struct LinkedDestination {
+  let topic: Topic
+  let cardID: UUID
+
+  init(_ id: UUID, db: Database) throws {
+    guard let card = try db.cardForNoteLink(id: id), let topic = try db.getTopic(id: card.topicId)
+    else {
+      throw DatabaseError.open("This linked card is unavailable in the current library.")
+    }
+    self.topic = topic
+    cardID = card.id
+  }
+}
+
+struct TextLinksEditor: View {
+  @Binding var card: NoteCard
+  let db: Database
+  let open: (UUID) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var picking: Selection?
+  @State private var copied = false
+  @State private var rename: Rename?
+  @State private var label = ""
+  private struct Selection: Identifiable {
+    let id = UUID()
+    let field: LinkField
+    let reference: NoteTextLinks.Reference?
+  }
+  private struct Rename {
+    let field: LinkField
+    let reference: NoteTextLinks.Reference
+  }
+
+  var body: some View {
+    Form {
+      if !LinkField.notes.editable(card) {
+        Text(
+          "Use Formatted notes to change links inside styled text. You can still open them here.")
+      }
+      ForEach(LinkField.allCases) { field in
+        Section(field.rawValue) {
+          if field.editable(card) {
+            Button("Add link to " + field.rawValue.lowercased(), systemImage: "plus") {
+              picking = Selection(field: field, reference: nil)
+            }
+          }
+          ForEach(field.references(card)) { reference in
+            VStack(alignment: .leading, spacing: 8) {
+              Text(reference.label).font(.headline)
+              Button("Save and open linked card", systemImage: "arrow.right.circle") {
+                open(reference.target)
+              }
+              if field.editable(card) {
+                Button("Change destination", systemImage: "arrow.triangle.swap") {
+                  picking = Selection(field: field, reference: reference)
+                }
+                HStack {
+                  Button("Rename") {
+                    label = reference.label
+                    rename = Rename(field: field, reference: reference)
+                  }
+                  Spacer()
+                  Button("Remove", role: .destructive) {
+                    field.replace(reference, label: nil, in: &card)
+                  }
+                }
+              }
+            }.buttonStyle(.borderless).padding(.vertical, 4)
+          }
+        }
+      }
+      Section {
+        Button(copied ? "Copied card link" : "Copy card link", systemImage: "doc.on.doc") {
+          UIPasteboard.general.string = NoteTextLinks.markup(
+            label: String(NoteTextLinks.displayText(card.heading).prefix(100)), target: card.id)
+          copied = true
+        }
+      } footer: {
+        Text(
+          "Paste the link into another card’s notes or excerpt. Both cards must be in the same library. Save the card to keep changes and make new links available."
+        )
+      }
+    }
+    .navigationTitle("Text links").navigationBarTitleDisplayMode(.inline)
+    .toolbar { Button("Done") { dismiss() } }
+    .sheet(item: $picking) { selection in
+      TextLinkPicker(db: db, owner: card.id) { target in
+        if let reference = selection.reference {
+          selection.field.replace(reference, label: reference.label, target: target.id, in: &card)
+        } else {
+          selection.field.append(target, to: &card)
+        }
+        picking = nil
+      }
+    }
+    .alert(
+      "Rename link", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }),
+      presenting: rename
+    ) { edit in
+      TextField("Label", text: $label)
+      Button("Apply") { edit.field.replace(edit.reference, label: label, in: &card) }
+      Button("Cancel", role: .cancel) {}
+    }
+  }
+}
+
+private struct TextLinkPicker: View {
+  let db: Database
+  let owner: UUID
+  let choose: (NoteCard) -> Void
+  @EnvironmentObject private var store: Store
+  @Environment(\.dismiss) private var dismiss
+  @State private var query = ""
+  var body: some View {
+    NavigationStack {
+      List(
+        store.topics.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+      ) { topic in
+        NavigationLink(topic.title) {
+          TextLinkTargets(topic: topic, db: db, owner: owner, choose: choose)
+        }
+      }
+      .navigationTitle("Choose notebook").navigationBarTitleDisplayMode(.inline)
+      .searchable(text: $query, prompt: "Find notebook")
+      .toolbar { Button("Cancel") { dismiss() } }
+    }
+  }
+}
+
+private struct TextLinkTargets: View {
+  let topic: Topic
+  let db: Database
+  let owner: UUID
+  let choose: (NoteCard) -> Void
+  @State private var query = ""
+  @State private var cards: [NoteCard]?
+  @State private var problem: String?
+  var body: some View {
+    let matches = (cards ?? []).filter {
+      query.isEmpty || $0.searchableText.localizedCaseInsensitiveContains(query)
+    }
+    List(matches) { target in
+      Button {
+        choose(target)
+      } label: {
+        VStack(alignment: .leading) {
+          Text(NoteTextLinks.displayText(target.heading)).lineLimit(4)
+          if let page = target.startPage {
+            Text("Page \(page + 1)").font(.caption).foregroundStyle(.secondary)
+          }
+        }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityLabel(NoteTextLinks.displayText(target.heading))
+    }
+    .navigationTitle(topic.title).navigationBarTitleDisplayMode(.inline)
+    .searchable(text: $query, prompt: "Find card or tag")
+    .overlay {
+      if let problem {
+        Text(problem).padding()
+      } else if cards == nil {
+        ProgressView()
+      } else if matches.isEmpty {
+        ContentUnavailableView("No matching cards", systemImage: "rectangle.stack")
+      }
+    }
+    .task(id: topic.id) {
+      do {
+        let visible = try await Task.detached(priority: .userInitiated) { [topic, db, owner] in
+          NoteCard.filterMarginNoteDocumentRootCard(from: try db.notebookGraph(id: topic.id).cards)
+            .filter { $0.id != owner }
+        }.value
+        if !Task.isCancelled { cards = visible }
+      } catch { problem = error.localizedDescription }
+    }
+  }
+}

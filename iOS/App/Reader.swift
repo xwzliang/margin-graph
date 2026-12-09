@@ -187,6 +187,7 @@ private struct PageCards: Identifiable {
     let lines = card.lines(in: pdf)
     if let line = target.flatMap({ lines.contains($0) ? $0 : nil }) ?? lines.first,
       let page = pdf.page(at: line.page) {
+      if view.currentPage !== page { view.go(to: page) }
       view.go(to: line.bounds.insetBy(dx: -12, dy: -16), on: page)
       self.page = line.page
     } else if let index = card.startPage {
@@ -220,11 +221,14 @@ struct Reader: View {
   let db: Database
   var initialCard: UUID? = nil
   @State private var openedInitialCard = false
+  @State private var pendingInitialPassage: UUID?
   @EnvironmentObject var store: Store
   @StateObject private var pages = Pages()
   @State private var books: [Document] = []
   @State private var cards: [NoteCard] = []
   @State private var links: [CardLink] = []
+  @State private var textLines: [CardLink] = []
+  @State private var destination: LinkedDestination?
   @State private var mode = "Read"
   @State private var mapZoom: CGFloat = 1
   @State private var outlineQuery = ""
@@ -259,6 +263,7 @@ struct Reader: View {
     let graph = try db.notebookGraph(id: topic.id)
     cards = NoteCard.filterMarginNoteDocumentRootCard(from: graph.cards)
     links = graph.links
+    textLines = NoteTextLinks.connections(in: cards)
     pages.mark(cards)
   }
   func show(_ book: Document?, page: Int? = nil) {
@@ -299,7 +304,7 @@ struct Reader: View {
       reader
     } cards: { map in
       Study(
-        cards: cards, links: links, map: map, selected: selected, select: select,
+        cards: cards, links: links + textLines, map: map, selected: selected, select: select,
         move: { card, point in
           store.run {
             try db.setMapPosition(point, for: card)
@@ -420,16 +425,27 @@ struct Reader: View {
         Label("More", systemImage: "ellipsis.circle")
       }
     }
+    .navigationDestination(isPresented: Binding(
+      get: { destination != nil }, set: { if !$0 { destination = nil } }
+    )) {
+      if let destination {
+        LinkedReader(destination: destination, db: db)
+      }
+    }
     .task(id: topic.id) {
       store.run {
         try refresh()
-        show(books.first { $0.md5 == topic.lastDocumentMD5 } ?? books.first)
+        if pages.book == nil { show(books.first { $0.md5 == topic.lastDocumentMD5 } ?? books.first) }
         reference = try db.citation(topic: topic.id)
         if books.isEmpty { mode = "Outline" }
-        if !openedInitialCard, let initialCard,
-          let card = cards.first(where: { $0.id == initialCard })
-        {
+        if !openedInitialCard, let initialCard {
           openedInitialCard = true
+          // Opening a legacy notebook can merge fragments and create aliases.
+          let current = try LinkedDestination(initialCard, db: db)
+          guard let card = cards.first(where: { $0.id == current.cardID }) else {
+            throw DatabaseError.open("The linked card is hidden in this notebook.")
+          }
+          pendingInitialPassage = card.id
           select(card)
         }
       }
@@ -467,9 +483,25 @@ struct Reader: View {
     .sheet(
       item: $editing,
       onDismiss: {
+        // A pushed reader can present its editor before PDFKit has a viewport.
+        // Replay once after dismissal, unless the user chose another passage.
+        if let id = pendingInitialPassage {
+          pendingInitialPassage = nil
+          if followID == nil, let card = cards.first(where: { $0.id == id }),
+            card.videoStartTime == nil
+          {
+            pages.view.layoutIfNeeded()
+            reveal(card)
+          }
+        }
         guard let id = followID else { return }
         followID = nil
-        if let target = cards.first(where: { $0.id == id }) { select(target) }
+        store.run {
+          let route = try LinkedDestination(id, db: db)
+          if route.topic.id != topic.id { destination = route }
+          else if let target = cards.first(where: { $0.id == route.cardID }) { select(target) }
+          else { throw DatabaseError.open("The linked card is hidden in this notebook.") }
+        }
       }
     ) { card in
       Editor(
@@ -480,6 +512,7 @@ struct Reader: View {
           pages.view.clearSelection()
           selected = card.id
         }, read: { saved, line in
+          pendingInitialPassage = nil
           reveal(saved, at: line)
           mode = "Read"
         })
@@ -856,5 +889,13 @@ private struct Bookmarks: View {
         }
       }
     }
+  }
+}
+
+private struct LinkedReader: View {
+  let destination: LinkedDestination
+  let db: Database
+  var body: some View {
+    Reader(topic: destination.topic, db: db, initialCard: destination.cardID)
   }
 }

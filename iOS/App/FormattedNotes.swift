@@ -64,7 +64,7 @@ struct NotePreview: View {
   @State private var styled: AttributedString?
   var body: some View {
     Group {
-      if let styled { Text(styled) } else { Text(card.notesText) }
+      if let styled { Text(styled) } else { Text(NoteTextLinks.displayText(card.notesText)) }
     }
     .task(id: Content(text: card.notesText, comments: card.richComments)) {
       styled = nil
@@ -99,6 +99,10 @@ private actor PreviewRenderer {
             range: run)
         }
       }
+    }
+    // Replace from the end after styling so all UTF-16 ranges still refer to the original.
+    for reference in NoteTextLinks.references(in: text).reversed() {
+      value.replaceCharacters(in: reference.range, with: reference.label)
     }
     return try? AttributedString(value, including: \.uiKit)
   }

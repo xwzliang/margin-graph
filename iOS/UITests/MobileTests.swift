@@ -863,3 +863,60 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Image · Page 1"].exists)
   }
 }
+
+extension MobileTests {
+  func testTextLinksAcrossNotebooks() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
+      if !button.isHittable { app.swipeUp() }
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    tap("Add")
+    tap("New notebook")
+    let name = app.textFields["Name"]
+    name.tap()
+    name.typeText("Research")
+    tap("Create")
+    tap("New card")
+    let title = app.textFields["Title"]
+    title.tap()
+    title.typeText("Question")
+    tap("Text links")
+    tap("Add link to notes")
+    tap("Field notes")
+    tap("Active recall")
+    tap("Rename")
+    let label = app.alerts.textFields.firstMatch
+    label.tap()
+    label.typeText(" source")
+    tap("Apply")
+    tap("Change destination")
+    tap("Field notes")
+    tap("Active recall")
+    tap("Save and open linked card")
+    XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 10), app.debugDescription)
+    tap("Cancel")
+    XCTAssertTrue(app.navigationBars["Field notes"].waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5), app.debugDescription)
+    let passage = app.otherElements["Active recall"].firstMatch
+    XCTAssertTrue(passage.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.intersects(passage.frame), "Linked passage must be on screen")
+    app.navigationBars["Field notes"].buttons.element(boundBy: 0).tap()
+    tap("Question")
+    tap("Text links")
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'source'"))
+      .firstMatch.waitForExistence(timeout: 5))
+    tap("Remove")
+    tap("Done")
+    tap("Cancel")
+    tap("Question")
+    tap("Text links")
+    XCTAssertTrue(app.buttons["Save and open linked card"].waitForExistence(timeout: 6))
+  }
+}

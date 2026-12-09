@@ -87,6 +87,24 @@ struct MobileMapLayout {
     }
   }
 
+  // Reference lines have no arrowhead. Join facing edges when possible.
+  // Stacked cards share a lane inside the canvas’s 40-point trailing inset.
+  static func referencePath(_ a: CGRect, _ b: CGRect) -> CGPath {
+    let (left, right) = a.minX < b.minX ? (a, b) : (b, a)
+    if right.minX - left.maxX >= 30 {
+      return TreeLayout.connectorPath(from: left, to: right)
+    }
+    let lane = max(a.maxX, b.maxX) + 24
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: a.maxX, y: a.midY))
+    path.addArc(tangent1End: CGPoint(x: lane, y: a.midY),
+      tangent2End: CGPoint(x: lane, y: b.midY), radius: 10)
+    path.addArc(tangent1End: CGPoint(x: lane, y: b.midY),
+      tangent2End: CGPoint(x: b.maxX, y: b.midY), radius: 10)
+    path.addLine(to: CGPoint(x: b.maxX, y: b.midY))
+    return path
+  }
+
   func destination(from origin: CGPoint, drag: CGSize, scale: CGFloat) -> CGPoint {
     CGPoint(
       x: max(20, origin.x + drag.width / scale) - inset.x,
@@ -156,9 +174,8 @@ struct Study: View {
               }
             }
             for link in links {
-              if let path = layout.relationPath(
-                sourceID: link.sourceCardId, targetID: link.targetCardId)
-              {
+              if let a = layout.frames[link.sourceCardId], let b = layout.frames[link.targetCardId] {
+                let path = MobileMapLayout.referencePath(a, b)
                 context.stroke(
                   Path(path), with: .color(.teal), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
               }
@@ -186,6 +203,7 @@ struct Study: View {
                 Color(uiColor: palette(row.card.colorIndex)).opacity(0.18),
                 in: RoundedRectangle(cornerRadius: 10)
               )
+              .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
               .overlay(
                 RoundedRectangle(cornerRadius: 10).stroke(
                   selected == row.id ? Color.teal : Color.secondary.opacity(0.4))
@@ -226,12 +244,12 @@ struct Study: View {
           if card.heading == card.notesText, !(card.richComments ?? []).isEmpty {
             NotePreview(card: card, compact: true).lineLimit(3)
           } else {
-            Text(card.heading).font(map ? .caption.bold() : .headline).lineLimit(2)
+            Text(NoteTextLinks.displayText(card.heading)).font(map ? .caption.bold() : .headline).lineLimit(2)
           }
           if !map, card.highlightPicHash != nil, !card.highlightText.isEmpty,
             card.highlightText != card.heading
           {
-            Text(card.highlightText).font(.subheadline).lineLimit(3)
+            Text(NoteTextLinks.displayText(card.highlightText)).font(.subheadline).lineLimit(3)
           }
           if !card.notesText.isEmpty && card.notesText != card.heading {
             NotePreview(card: card, compact: true).font(.caption).lineLimit(3)
@@ -240,7 +258,7 @@ struct Study: View {
             Text(card.tags.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
           }
         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-      }.accessibilityLabel(card.heading)
+      }.accessibilityLabel(NoteTextLinks.displayText(card.heading))
     }.buttonStyle(.plain)
   }
 }
@@ -267,7 +285,7 @@ struct Editor: View {
   private var canSave: Bool {
     !card.searchableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
-  func commit(delete: Bool = false, opening: UUID? = nil) {
+  func commit(delete: Bool = false, opening: UUID? = nil, textLink: Bool = false) {
     do {
       try db.transaction {
         if delete {
@@ -303,12 +321,13 @@ struct Editor: View {
             saved.mindPos = stored.mindPos
             saved.isFolded = stored.isFolded
           }
-          if let opening, try db.getCard(id: opening)?.topicId != card.topicId {
+          if let opening, !textLink, try db.getCard(id: opening)?.topicId != card.topicId {
             throw DatabaseError.open("The linked card is no longer in this notebook.")
           }
           saved.updatedAt = Date()
           try db.updateCard(saved)
           try relations.apply(to: db)
+          if textLink, let opening { _ = try LinkedDestination(opening, db: db) }
           if let deck { try db.addCardsToDeck(cardIds: [card.id], deckId: deck) }
         }
       }
@@ -374,6 +393,13 @@ struct Editor: View {
           } label: {
             LabeledContent("Card links", value: String(relations.links.count))
           }.accessibilityLabel("Card links")
+          NavigationLink {
+            TextLinksEditor(card: $card, db: db) { commit(opening: $0, textLink: true) }
+          } label: {
+            LabeledContent("Text links", value: String(LinkField.allCases.reduce(0) {
+              $0 + $1.references(card).count
+            }))
+          }.accessibilityLabel("Text links")
           Picker("Highlight", selection: $card.colorIndex) {
             ForEach(colors.indices, id: \.self) { i in
               Text(["Yellow", "Green", "Blue", "Pink", "Orange", "Purple"][i]).tag(i)
