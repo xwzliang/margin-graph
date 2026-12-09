@@ -1653,3 +1653,9 @@ the same whitespace normalization used on save.
 - Attach the asynchronous thumbnail task to a stable container. Group can forward the task to the conditional child. Replacing a placeholder with an image then restarts the task, and clearing the image on entry can repeat the cycle.
 - Key completed previews by library, media key and pixel limit. Keep an already loaded preview when the row reappears, discard cancelled results, and reserve “Image unavailable” for completed failures.
 - Reopen the whole-page image card from a filtered outline on the landscape Mini. The thumbnail behind the editor can satisfy a simple existence check. Verify the large image stays in place across repeated observations and that the error row never replaces it.
+
+### Shared mind map overview
+
+- Draw cards and invert taps with the same aspect-fit projection, including padding and letterboxing. Keep the moving viewport separate from the card drawing.
+- On iOS, ScrollViewReader aligns the same fractional anchor in the content and viewport. Normalize by scrollable travel on each axis. Preserve the canvas point under the pinch anchor and use the measured scroll origin for the overview.
+- Keep overview visibility in the reader across Outline switches. Measure the footer before placing the overview beside it. Check narrow panes and distant freeform cards as well as compact trees.

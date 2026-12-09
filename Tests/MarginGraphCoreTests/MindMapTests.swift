@@ -4,6 +4,21 @@ import SwiftUI
 @testable import MarginGraphCore
 
 final class MindMapTests: XCTestCase {
+    func testOverviewProjectionRoundTrip() throws {
+        XCTAssertNil(OverviewProjection(bounds: .null))
+        for bounds in [CGRect(x: -400, y: 30, width: 1900, height: 260),
+                       CGRect(x: 42, y: -800, width: 180, height: 3100)] {
+            let projection = try XCTUnwrap(OverviewProjection(bounds: bounds))
+            let frame = projection.project(bounds)
+            XCTAssertEqual(frame.midX, 75, accuracy: 0.001)
+            XCTAssertEqual(frame.midY, 50, accuracy: 0.001)
+            XCTAssertTrue(CGRect(origin: .zero, size: OverviewProjection.size).contains(frame))
+            let point = projection.canvasPoint(CGPoint(x: frame.maxX, y: frame.minY))
+            XCTAssertEqual(point.x, bounds.maxX, accuracy: 0.001)
+            XCTAssertEqual(point.y, bounds.minY, accuracy: 0.001)
+        }
+    }
+
     @MainActor
     func testShortCardConnectorFrameMatchesRenderedHeight() throws {
         for title in ["Simplify", "the best number of concepts you hold in mind at once"] {

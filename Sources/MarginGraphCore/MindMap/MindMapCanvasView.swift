@@ -493,47 +493,27 @@ public struct MindMapCanvasView: View {
         }
         // Anchor the overview to the viewport, independently of zoomed card bounds.
         .overlay(alignment: .bottomTrailing) {
-            // MiniMapView at bottom-right (toggleable)
-            if showMiniMap {
-                MiniMapView(
-                    cards: visibleCards,
-                    frames: frames,
-                    bounds: contentBounds,
-                    viewport: $viewport,
-                    canvasSize: proxy.size,
-                    onClose: {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showMiniMap = false
-                        }
+            Group {
+                if showMiniMap {
+                    let origin = viewport.screenToCanvas(.zero)
+                    let visible = CGRect(origin: origin, size: CGSize(
+                        width: proxy.size.width / viewport.zoomScale,
+                        height: proxy.size.height / viewport.zoomScale))
+                    MapOverview(cards: visibleCards, frames: frames, bounds: contentBounds, visible: visible) { point in
+                        viewport.panOffset = CGPoint(
+                            x: proxy.size.width / 2 - point.x * viewport.zoomScale,
+                            y: proxy.size.height / 2 - point.y * viewport.zoomScale)
+                    } close: {
+                        withAnimation(.easeInOut(duration: 0.2)) { showMiniMap = false }
                     }
-                )
-                .frame(width: 150, height: 100)
-                .padding(16)
-                .zIndex(150)
-            } else {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showMiniMap = true
+                } else {
+                    ShowOverviewButton {
+                        withAnimation(.easeInOut(duration: 0.2)) { showMiniMap = true }
                     }
-                } label: {
-                    Image(systemName: "map")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.15, green: 0.45, blue: 0.85))
-                        .frame(width: 32, height: 32)
-                        .background(
-                            Circle()
-                                .fill(Color(white: 0.98).opacity(0.95))
-                                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                                .overlay(
-                                    Circle().stroke(Color.black.opacity(0.08), lineWidth: 1)
-                                )
-                        )
                 }
-                .buttonStyle(.plain)
-                .help("Show Overview Window")
-                .padding(16)
-                .zIndex(150)
             }
+            .padding(16)
+            .zIndex(150)
 
         }
     }
@@ -1630,115 +1610,6 @@ public struct MindMapCanvasView: View {
                 return distA < distB
             })?.id
         }
-    }
-}
-
-/// The overview's card image does not depend on the viewport. Keep it out of
-/// pan/zoom redraws; only the inexpensive blue viewport rectangle moves.
-private struct MiniMapCardDrawing: View, Equatable {
-    let cards: [NoteCard]
-    let frames: [UUID: CGRect]
-    let bounds: CGRect
-
-    var body: some View {
-        Canvas { context, size in
-            guard !bounds.isNull else { return }
-            let scale = min(size.width / max(1, bounds.width), size.height / max(1, bounds.height))
-            let offsetX = (size.width - bounds.width * scale) / 2
-            let offsetY = (size.height - bounds.height * scale) / 2
-            let cardColorsByID = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, NSColor(MarginNoteTheme.cardColors(for: $0.colorIndex).accent)) })
-
-            for (cardID, frame) in frames {
-                let rect = CGRect(
-                    x: offsetX + (frame.minX - bounds.minX) * scale,
-                    y: offsetY + (frame.minY - bounds.minY) * scale,
-                    width: max(2, frame.width * scale),
-                    height: max(2, frame.height * scale)
-                )
-                let accent = cardColorsByID[cardID].map { Color(nsColor: $0) } ?? Color(red: 0.65, green: 0.60, blue: 0.52)
-                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(accent.opacity(0.8)))
-            }
-
-        }
-    }
-}
-
-private struct MiniMapView: View {
-    let cards: [NoteCard]
-    let frames: [UUID: CGRect]
-    let bounds: CGRect
-    @Binding var viewport: CanvasViewport
-    let canvasSize: CGSize
-    var onClose: (() -> Void)? = nil
-
-    var body: some View {
-        let bounds = bounds.insetBy(dx: -40, dy: -40)
-        Canvas { context, size in
-            guard !bounds.isNull else { return }
-            let sx = size.width / max(1, bounds.width)
-            let sy = size.height / max(1, bounds.height)
-            let scale = min(sx, sy)
-
-            let contentWidth = bounds.width * scale
-            let contentHeight = bounds.height * scale
-            let offsetX = (size.width - contentWidth) / 2.0
-            let offsetY = (size.height - contentHeight) / 2.0
-
-            let visibleOrigin = viewport.screenToCanvas(.zero)
-            let visibleEnd = viewport.screenToCanvas(CGPoint(x: canvasSize.width, y: canvasSize.height))
-            let visible = CGRect(
-                x: offsetX + (visibleOrigin.x - bounds.minX) * scale,
-                y: offsetY + (visibleOrigin.y - bounds.minY) * scale,
-                width: (visibleEnd.x - visibleOrigin.x) * scale,
-                height: (visibleEnd.y - visibleOrigin.y) * scale
-            )
-            context.fill(Path(visible), with: .color(Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.12)))
-            context.stroke(Path(visible), with: .color(Color(red: 0.15, green: 0.45, blue: 0.85)), lineWidth: 1.5)
-        }
-        .background {
-            MiniMapCardDrawing(cards: cards, frames: frames, bounds: bounds)
-                .equatable()
-                .background(Color(white: 0.96), in: RoundedRectangle(cornerRadius: 6))
-        }
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(red: 0.80, green: 0.76, blue: 0.70), lineWidth: 0.8))
-        .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
-        .overlay(alignment: .topTrailing) {
-            if let onClose {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Color(white: 0.45))
-                        .frame(width: 16, height: 16)
-                        .background(Circle().fill(Color.white.opacity(0.85)))
-                }
-                .buttonStyle(.plain)
-                .padding(4)
-                .help("Hide Overview Window")
-            }
-        }
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { gesture in
-                    guard !bounds.isNull else { return }
-                    let sx = 150.0 / max(1, bounds.width)
-                    let sy = 100.0 / max(1, bounds.height)
-                    let scale = min(sx, sy)
-                    guard scale > 0 else { return }
-
-                    let contentWidth = bounds.width * scale
-                    let contentHeight = bounds.height * scale
-                    let offsetX = (150.0 - contentWidth) / 2.0
-                    let offsetY = (100.0 - contentHeight) / 2.0
-
-                    let canvasX = bounds.minX + (gesture.location.x - offsetX) / scale
-                    let canvasY = bounds.minY + (gesture.location.y - offsetY) / scale
-                    viewport.panOffset = CGPoint(
-                        x: canvasSize.width / 2 - canvasX * viewport.zoomScale,
-                        y: canvasSize.height / 2 - canvasY * viewport.zoomScale
-                    )
-                }
-        )
     }
 }
 

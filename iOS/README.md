@@ -118,6 +118,14 @@ device builds. The Mac app still builds through Swift Package Manager.
 - The map uses the Mac grid and 16 card colors. **Fit map** shows the full
   map. Tap the percentage to return to 100%. The chevrons beside the divider
   collapse either pane. Use the split button to restore it.
+- The overview in the lower right shows the current map and outlines the
+  visible area in blue. Tap or drag inside it to navigate. Use the × to
+  hide it and the map icon to reopen it. VoiceOver offers four pan actions.
+  Narrow panes place the overview above the zoom controls. Short panes
+  start with the map icon and very small panes hide it until space returns.
+- The minus and plus buttons zoom around the center in the same steps as
+  on Mac. Pinch to zoom around your fingers. At the edge of the map,
+  scrolling stops when the canvas reaches its limit.
 - Drag the center grip and release to resize. Double-tap it to restore equal
   panes. VoiceOver users can adjust **Resize panes** or select **Equal panes**.
   The arrows swap the document and cards. When both layouts fit, the split

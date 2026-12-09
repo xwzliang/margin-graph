@@ -58,6 +58,17 @@ struct MobileApp: App {
             }
           } else if CommandLine.arguments.contains("-sampleAnnotations") {
             load(try annotatedSample(sample, in: library.root))
+          } else if CommandLine.arguments.contains("-sampleOverview") {
+            load(sample) { _ in
+              guard let topic = try fixture.allTopics().first else { return }
+              for (index, title) in ["Start", "Middle", "Finish"].enumerated() {
+                let point = CGPoint(x: index * 1200 - 250, y: index * 800 - 100)
+                var card = NoteCard(topicId: topic.id, title: title, mindPos: point)
+                card.colorIndex = index
+                try fixture.insertCard(card)
+              }
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleReview") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }

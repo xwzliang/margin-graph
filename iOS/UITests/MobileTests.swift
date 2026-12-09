@@ -625,6 +625,64 @@ extension MobileTests {
 
 
 extension MobileTests {
+  func testMapOverview() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleOverview"]
+    app.launch()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), name + app.debugDescription)
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name)
+      button.tap()
+    }
+    tap("book-Field notes")
+    tap("Map")
+    if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
+    var overview: XCUIElement { app.descendants(matching: .any).matching(identifier: "Map overview").element }
+    XCTAssertTrue(overview.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(overview.frame.width, 150, accuracy: 1)
+    XCTAssertEqual(overview.frame.height, 100, accuracy: 1)
+    XCTAssertTrue(app.frame.contains(overview.frame))
+    let middle = app.buttons["Middle"]
+    let center = overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    center.tap()
+    XCTAssertTrue(middle.isHittable, app.debugDescription)
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let originalCenter = overview.value as? String
+    XCTAssertNotNil(originalCenter)
+    let pan = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
+    pan.press(forDuration: 0.1, thenDragTo: pan.withOffset(CGVector(dx: 0, dy: 95)))
+    XCTAssertNotEqual(overview.value as? String, originalCenter)
+    center.tap()
+    let initialWidth = middle.frame.width
+    canvas.pinch(withScale: 1.4, velocity: 1)
+    XCTAssertGreaterThan(middle.frame.width, initialWidth)
+    XCTAssertTrue(middle.isHittable)
+    let before = middle.frame
+    tap("Zoom in")
+    XCTAssertTrue(middle.isHittable)
+    XCTAssertEqual(middle.frame.midX, before.midX, accuracy: 32)
+    XCTAssertEqual(middle.frame.midY, before.midY, accuracy: 32)
+    let last = overview.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.95))
+    center.press(forDuration: 0.15, thenDragTo: last)
+    XCTAssertTrue(app.buttons["Finish"].isHittable, app.debugDescription)
+    overview.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.06)).tap()
+    XCTAssertTrue(app.buttons["Start"].isHittable, app.debugDescription)
+    tap("Fit map")
+    tap("Hide Overview Window")
+    for title in ["Start", "Middle", "Finish"] {
+      XCTAssertTrue(app.frame.contains(app.buttons[title].frame), title)
+    }
+    tap("Outline")
+    tap("Map")
+    XCTAssertFalse(overview.exists)
+    tap("Show Overview Window")
+    XCTAssertTrue(overview.waitForExistence(timeout: 4), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(overview.frame))
+    tap("Use tree layout")
+  }
+
   func testFreeformMap() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -661,7 +719,7 @@ extension MobileTests {
     XCTAssertEqual(moved.midX - original.midX, 24, accuracy: 10)
     tap("Outline")
     tap("Map")
-    XCTAssertTrue(app.buttons["80%"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["83%"].waitForExistence(timeout: 4))
     tap("Move cards")
     tap("Reset position")
     XCTAssertFalse(app.buttons["Reset position"].exists)
@@ -836,7 +894,7 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Find"].waitForExistence(timeout: 4))
     XCTAssertFalse(app.buttons["Zoom in"].exists, app.debugDescription)
     tap("Map")
-    XCTAssertTrue(app.buttons["80%"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["83%"].waitForExistence(timeout: 4))
     tap("Show document")
     XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
     if wide {

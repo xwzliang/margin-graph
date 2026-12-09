@@ -1,5 +1,6 @@
 import AVFoundation
 import PDFKit
+import SwiftUI
 import XCTest
 
 @testable import MarginGraph
@@ -732,6 +733,32 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testOverviewScrollAnchorAndVisibleArea() {
+    for scale: CGFloat in [0.25, 1, 2.4] {
+      let map = MapScrollGeometry(content: CGSize(width: 4000, height: 3200),
+                                  viewport: CGSize(width: 390, height: 430), scale: scale)
+      let target = CGPoint(x: 2000, y: 1600)
+      let anchor = map.anchor(center: target)
+      let origin = CGPoint(x: -anchor.x * (map.scrollSize.width - map.viewport.width),
+                           y: -anchor.y * (map.scrollSize.height - map.viewport.height))
+      let visible = map.visible(origin: origin)
+      XCTAssertEqual(visible.midX, target.x, accuracy: 0.001)
+      XCTAssertEqual(visible.midY, target.y, accuracy: 0.001)
+      XCTAssertEqual(visible.width, 390 / scale, accuracy: 0.001)
+      let touch = UnitPoint(x: 0.2, y: 0.7)
+      let pinch = map.anchor(center: target, at: touch)
+      XCTAssertEqual(pinch.x * (map.scrollSize.width - map.viewport.width) + touch.x * map.viewport.width,
+                     target.x * scale, accuracy: 0.001)
+      XCTAssertEqual(pinch.y * (map.scrollSize.height - map.viewport.height) + touch.y * map.viewport.height,
+                     target.y * scale, accuracy: 0.001)
+      XCTAssertEqual(map.anchor(center: CGPoint(x: -10, y: 5000)), UnitPoint(x: 0, y: 1))
+    }
+    let small = MapScrollGeometry(content: CGSize(width: 100, height: 100),
+                                  viewport: CGSize(width: 400, height: 400), scale: 1)
+    XCTAssertEqual(small.anchor(center: CGPoint(x: 50, y: 50)), .topLeading)
+    XCTAssertEqual(small.scrollSize, small.viewport)
+  }
+
   func testFreeformPositionsAndReset() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Map")

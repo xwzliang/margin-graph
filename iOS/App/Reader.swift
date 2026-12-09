@@ -272,6 +272,7 @@ struct Reader: View {
   @State private var revealSource = 0
   @Environment(\.colorScheme) private var scheme
   @State private var mapZoom: CGFloat = 1
+  @State private var overviewExpanded: Bool?
   @State private var outlineQuery = ""
   @State private var editing: NoteCard?
   @State private var selection: NoteCard?
@@ -444,7 +445,7 @@ struct Reader: View {
               try db.updateCard(c)
               try refresh()
             }
-          }, zoom: $mapZoom, query: $outlineQuery
+          }, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery
         ).id(map ? layer : nil)
       }
     }

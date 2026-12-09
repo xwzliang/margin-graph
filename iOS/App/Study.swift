@@ -166,6 +166,7 @@ struct Study: View {
   let fold: (NoteCard) -> Void
   @AppStorage("freeformMap") private var freeform = false
   @Binding var zoom: CGFloat
+  @Binding var overviewExpanded: Bool?
   @Binding var query: String
   @State private var arranging = false
   var body: some View {
@@ -182,7 +183,10 @@ struct Study: View {
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
       let focus = selected.flatMap { layout.frames[$0] == nil ? nil : $0 } ?? rows.first?.id
       ZoomCanvas(
-        width: width, height: height, focus: focus, zoom: $zoom, freeform: $freeform, arranging: $arranging
+        cards: rows.map(\.card), frames: layout.frames,
+        bounds: layout.frames.values.reduce(.null) { $0.union($1) },
+        width: width, height: height, focus: focus, zoom: $zoom, overviewExpanded: $overviewExpanded,
+        freeform: $freeform, arranging: $arranging
       ) {
         scale in
         ZStack(alignment: .topLeading) {
@@ -531,21 +535,97 @@ private struct MovableCard: View {
   }
 }
 
+// ScrollViewReader aligns the same fractional point in the content and
+// viewport. Divide the desired offset by the scrollable distance on each axis.
+struct MapScrollGeometry {
+  let content: CGSize
+  let viewport: CGSize
+  let scale: CGFloat
+
+  // Leave room to bring the final card out from under the overview.
+  var scrollSize: CGSize {
+    func extent(_ length: CGFloat, _ window: CGFloat) -> CGFloat {
+      length * scale > window ? length * scale + window / 2 : window
+    }
+    return CGSize(width: extent(content.width, viewport.width),
+                  height: extent(content.height, viewport.height))
+  }
+
+  func anchor(center: CGPoint, at location: UnitPoint = .center) -> UnitPoint {
+    func fraction(_ point: CGFloat, length: CGFloat, window: CGFloat, alignment: CGFloat) -> CGFloat {
+      let travel = length - window
+      guard travel > 0 else { return 0 }
+      return min(1, max(0, (point * scale - window * alignment) / travel))
+    }
+    return UnitPoint(x: fraction(center.x, length: scrollSize.width, window: viewport.width, alignment: location.x),
+                     y: fraction(center.y, length: scrollSize.height, window: viewport.height, alignment: location.y))
+  }
+
+  func visible(origin: CGPoint) -> CGRect {
+    CGRect(x: -origin.x / scale, y: -origin.y / scale,
+           width: viewport.width / scale, height: viewport.height / scale)
+  }
+}
+
+// Only the overview observes scrolling. Moving the viewport must not rebuild
+// the tree, its connectors or the card views on each frame.
+@Observable private final class MapScrollPosition {
+  var origin = CGPoint.zero
+}
+
+private struct MobileOverview: View {
+  let cards: [NoteCard]
+  let frames: [UUID: CGRect]
+  let bounds: CGRect
+  let geometry: MapScrollGeometry
+  let position: MapScrollPosition
+  let expanded: Bool?
+  let setExpanded: (Bool) -> Void
+  let center: (CGPoint) -> Void
+
+  var body: some View {
+    let size = geometry.viewport
+    let fits = size.width >= OverviewProjection.size.width + 32
+      && size.height >= OverviewProjection.size.height + 32
+    if fits && (expanded ?? (size.height >= 260)) {
+      MapOverview(cards: cards, frames: frames, bounds: bounds,
+                  visible: geometry.visible(origin: position.origin), center: center) {
+        setExpanded(false)
+      }
+    } else if fits {
+      ShowOverviewButton { setExpanded(true) }
+    }
+  }
+}
+
 // Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
 private struct ZoomCanvas<Content: View>: View {
+  let cards: [NoteCard]
+  let frames: [UUID: CGRect]
+  let bounds: CGRect
   let width: CGFloat
   let height: CGFloat
   let focus: UUID?
   @Binding var zoom: CGFloat
+  @Binding var overviewExpanded: Bool?
   @Binding var freeform: Bool
   @Binding var arranging: Bool
   @ViewBuilder let content: (CGFloat) -> Content
-  @GestureState private var pinch: CGFloat = 1
+  private struct Pinch: Equatable {
+    let point: CGPoint
+    let location: UnitPoint
+    var factor: CGFloat
+  }
+  @GestureState private var pinch: Pinch?
   @State private var viewportSize = CGSize.zero
+  @State private var controlsWidth: CGFloat = .infinity
   @State private var fitRequest = 0
+  @State private var position = MapScrollPosition()
+  @State private var zoomCenter: CGPoint?
+  @Namespace private var scrollSpace
 
   private var minimumZoom: CGFloat {
-    min(0.3, fitScale)
+    min(0.1, fitScale)
   }
 
   private var fitScale: CGFloat {
@@ -553,47 +633,88 @@ private struct ZoomCanvas<Content: View>: View {
     return min(1, viewportSize.width / max(1, width), viewportSize.height / max(1, height))
   }
   var body: some View {
-    let scale = min(2, max(minimumZoom, zoom * pinch))
-    VStack {
-      ScrollViewReader { proxy in
+    let scale = min(3, max(minimumZoom, zoom * (pinch?.factor ?? 1)))
+    let geometry = MapScrollGeometry(content: CGSize(width: width, height: height),
+                                     viewport: viewportSize, scale: scale)
+    ScrollViewReader { proxy in
+      VStack(spacing: 0) {
         GeometryReader { viewport in
           ScrollView([.horizontal, .vertical]) {
             content(scale).frame(width: width, height: height).scaleEffect(
               scale, anchor: .topLeading
             )
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
-            .frame(
-              minWidth: viewport.size.width, minHeight: viewport.size.height, alignment: .topLeading
-            ).id("Map origin")
+            .frame(width: geometry.scrollSize.width, height: geometry.scrollSize.height, alignment: .topLeading)
+            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(scrollSpace)).origin } action: {
+              position.origin = $0
+            }
+            .id("Map origin")
+          }
+          .accessibilityIdentifier("Mind map canvas")
+          .coordinateSpace(name: scrollSpace)
+          .scrollDisabled(freeform && arranging).clipped().contentShape(Rectangle())
+          .simultaneousGesture(
+            MagnifyGesture().updating($pinch) { value, state, _ in
+              if state == nil {
+                let start = value.startAnchor
+                let visible = geometry.visible(origin: position.origin)
+                let point = CGPoint(x: visible.minX + start.x * visible.width,
+                                    y: visible.minY + start.y * visible.height)
+                state = Pinch(point: point, location: start, factor: value.magnification)
+              }
+              state?.factor = value.magnification
+            }.onEnded { zoom = min(3, max(minimumZoom, zoom * $0.magnification)) })
+          .onChange(of: pinch) { old, new in
+            // Also restore the anchor if the system cancels the gesture.
+            if let gesture = new ?? old {
+              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: gesture.point, at: gesture.location))
+            }
           }
           .onChange(of: viewport.size, initial: true) { _, size in viewportSize = size }
           .onChange(of: fitRequest) { _, _ in proxy.scrollTo("Map origin", anchor: .topLeading) }
+          .onChange(of: scale) { _, _ in
+            if let zoomCenter {
+              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: zoomCenter))
+              self.zoomCenter = nil
+            }
+          }
+          .onChange(of: freeform, initial: true) { _, _ in
+            if let focus { proxy.scrollTo(focus, anchor: .center) }
+          }
+          .onChange(of: focus) { _, id in
+            if let id { proxy.scrollTo(id, anchor: .center) }
+          }
         }
-        .onChange(of: freeform, initial: true) { _, _ in
-          if let focus { proxy.scrollTo(focus, anchor: .center) }
+        if freeform && arranging {
+          Text("Drag a card by its title. Tap Done to pan.").font(.caption).foregroundStyle(.secondary)
         }
-        .onChange(of: focus) { _, id in
-          if let id { proxy.scrollTo(id, anchor: .center) }
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 10) {
+            layoutControls
+            zoomControls(geometry)
+          }
+          VStack(spacing: 0) {
+            layoutControls
+            zoomControls(geometry)
+          }
         }
-      }.scrollDisabled(freeform && arranging).clipped().contentShape(Rectangle())
-        .simultaneousGesture(
-          MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
-            .onEnded { zoom = min(2, max(minimumZoom, zoom * $0.magnification)) })
-      if freeform && arranging {
-        Text("Drag a card by its title. Tap Done to pan.").font(.caption).foregroundStyle(
-          .secondary)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { controlsWidth = $0 }
+        .padding(.horizontal, 16).padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 16) {
-          layoutControls
-          zoomControls(scale)
+      .overlay(alignment: .bottomTrailing) {
+        GeometryReader { pane in
+          let besideControls = !arranging && pane.size.width >= controlsWidth + OverviewProjection.size.width + 48
+          MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
+                         position: position, expanded: overviewExpanded,
+                         setExpanded: { overviewExpanded = $0 }) { point in
+            proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
+          }
+          .padding(.trailing, 16)
+          .padding(.bottom, besideControls ? 16 : max(0, pane.size.height - viewportSize.height) + 16)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
-        VStack(spacing: 0) {
-          layoutControls
-          zoomControls(scale)
-        }
-      }.padding(.horizontal, 6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, 4).padding(.bottom, 4)
+      }
     }.background(MapPaper())
   }
 
@@ -609,18 +730,40 @@ private struct ZoomCanvas<Content: View>: View {
     }.font(.subheadline).frame(minHeight: 44)
   }
 
-  private func zoomControls(_ scale: CGFloat) -> some View {
-    HStack(spacing: 0) {
-      Button("Zoom out", systemImage: "minus") { zoom = max(minimumZoom, zoom - 0.2) }
-        .frame(minWidth: 44, minHeight: 44)
-      Button("\(Int((scale * 100).rounded()))%") { zoom = 1 }.monospacedDigit().lineLimit(1).fixedSize()
-      Button("Zoom in", systemImage: "plus") { zoom = min(2, zoom + 0.2) }
-        .frame(minWidth: 44, minHeight: 44)
-      Button("Fit map", systemImage: "arrow.up.left.and.arrow.down.right") {
+  private func zoomControls(_ geometry: MapScrollGeometry) -> some View {
+    let scale = geometry.scale
+    func change(_ target: CGFloat) {
+      let next = min(3, max(minimumZoom, target))
+      guard next != scale else { return }
+      let visible = geometry.visible(origin: position.origin)
+      zoomCenter = CGPoint(x: visible.midX, y: visible.midY)
+      zoom = next
+    }
+    func icon(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+      Button(action: action) {
+        Image(systemName: symbol).font(.system(size: 11, weight: .bold))
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }.accessibilityLabel(label)
+    }
+    return HStack(spacing: 0) {
+      icon("Zoom out", "minus") { change(scale / 1.2) }
+      Button { change(1) } label: {
+        Text(scale < 0.01 ? "<1%" : "\(Int(scale * 100))%").monospacedDigit().lineLimit(1).fixedSize()
+          .font(.system(size: 12, weight: .medium))
+          .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      }
+      icon("Zoom in", "plus") { change(scale * 1.2) }
+      Divider().frame(height: 12)
+      icon("Fit map", "arrow.up.left.and.arrow.down.right") {
+        zoomCenter = nil
         zoom = fitScale
         fitRequest += 1
-      }.frame(minWidth: 44, minHeight: 44)
-    }.labelStyle(.iconOnly)
+      }
+    }
+    .buttonStyle(.plain).foregroundStyle(.primary)
+    .background(.regularMaterial, in: Capsule())
+    .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
+    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
   }
 }
 
