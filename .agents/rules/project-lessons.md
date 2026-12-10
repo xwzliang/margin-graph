@@ -1749,3 +1749,20 @@ the same whitespace normalization used on save.
   keyed archive and topic hashtag catalog too. Check missing images, nested
   folders, notes without documents and replaced PDFs by reopening the file.
   Keep the original archive separate for metadata the writer cannot rebuild.
+
+### Importing into an existing library
+
+- Match notebook IDs before comparing trimmed titles. Reject ambiguous
+  matches before any replacement. Show all conflicts, require an explicit
+  choice for each and recheck the destination when applying the choices.
+- Stage native inputs and images outside the live library. Keep each original
+  under a different directory even when the user imports the same filename.
+  Install complete files without overwriting local bytes. Track only newly
+  installed paths for cleanup if the shared database transaction fails.
+- Mobile catalog hashes and native sampled hashes differ. Reuse an active
+  source by exact content when there is one match, remap card and notebook
+  hashes together, and keep distinct same-title sources separate. A missing
+  package attachment is insufficient reason to retire a local source.
+- Exercise cancellation after choosing Replace, mixed decisions, rotation,
+  and a forced SQLite failure after file installation. Verify the real Files
+  picker separately from the injected package used by UI automation.

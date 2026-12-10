@@ -1639,6 +1639,7 @@ extension MobileTests {
     }
     openShelfMenu("Add", in: app)
     tap("Import MarginNote 3…")
+    tap("New Library")
     tap("Next page")
     tap("Outline")
     XCTAssertTrue(app.descendants(matching: .any).matching(
@@ -1663,5 +1664,42 @@ extension MobileTests {
     let save = app.descendants(matching: .any).matching(
       NSPredicate(format: "label == 'Save to Files'")).firstMatch
     XCTAssertTrue(save.waitForExistence(timeout: 12), app.debugDescription)
+  }
+}
+
+extension MobileTests {
+  func testCurrentLibraryImport() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMarginNote", "-sampleConflict"]
+    app.launch()
+    openStudy(app)
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), name + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame))
+      button.tap()
+    }
+    func start() {
+      openShelfMenu("Add", in: app)
+      tap("Import MarginNote 3…")
+      tap("Current Library")
+      XCTAssertTrue(app.buttons["Merge"].waitForExistence(timeout: 10))
+      XCTAssertFalse(app.navigationBars.buttons["Import"].isEnabled)
+    }
+    start()
+    tap("Replace")
+    tap("Import")
+    XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+    app.alerts.buttons["Cancel"].tap()
+    tap("Cancel")
+    start()
+    tap("Merge")
+    tap("Import")
+    tap("Outline")
+    for title in ["Archive card", "Local card"] {
+      XCTAssertTrue(app.descendants(matching: .any).matching(
+        NSPredicate(format: "label CONTAINS %@", title)).firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+    }
   }
 }

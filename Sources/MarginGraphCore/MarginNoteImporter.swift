@@ -779,49 +779,16 @@ public final class MarginNoteImporter {
                       retainingPackageAt packageURL: URL? = nil,
                       beforeCommit: ((MarginNoteImportResult) throws -> Void)? = nil,
                       conflictResolver: ((_ existingTopic: Topic, _ importedTopic: Topic) -> NotebookConflictResolution)?) throws -> MarginNoteImportResult? {
-        let existingTopics = try database.allTopics()
+        let matches = try notebookMatches(result.topics, against: database.allTopics())
         var decisions: [(Topic, Topic?, NotebookConflictResolution)] = []
         for imported in result.topics {
-            let existing = existingTopics.first {
-                $0.id == imported.id || $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .localizedCaseInsensitiveCompare(imported.title.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
-            }
+            let existing = matches[imported.id]
             let resolution = existing.map { conflictResolver?($0, imported) ?? .replace } ?? .replace
             if case .cancel = resolution { return nil }
             decisions.append((imported, existing, resolution))
         }
-        var mapping: [UUID: UUID] = [:]
-        var replacementHashes = Set<String>()
-        var retiredCandidates = Set<UUID>()
         return try database.transaction {
-            let existingDocuments = try database.allDocuments()
-            for (imported, existing, resolution) in decisions {
-                if let existing, case .merge = resolution {
-                    _ = try database.restoreMarginNoteHierarchy(in: existing.id)
-                    var merged = existing
-                    for hash in imported.bookMD5List where !merged.bookMD5List.contains(hash) { merged.bookMD5List.append(hash) }
-                    merged.updatedAt = Date()
-                    try database.updateTopic(merged)
-                    mapping[imported.id] = existing.id
-                } else {
-                    if let existing {
-                        let oldHashes = Set(existing.bookMD5List + (try database.cardsForTopic(id: existing.id)).compactMap(\.bookMD5))
-                        let newHashes = Set(imported.bookMD5List + result.cards.filter { $0.topicId == imported.id }.compactMap(\.bookMD5))
-                        replacementHashes.formUnion(newHashes)
-                        // A notes-only import has no replacement PDF to retire a document for.
-                        if result.documents.contains(where: { newHashes.contains($0.md5) }) {
-                            retiredCandidates.formUnion(existingDocuments.filter { oldHashes.contains($0.md5) && !newHashes.contains($0.md5) }.map(\.id))
-                        }
-                        try database.deleteTopic(id: existing.id)
-                    }
-                    try database.insertTopic(imported)
-                    mapping[imported.id] = imported.id
-                }
-            }
-            // Remove only unused catalog entries, never shared documents or physical source files.
-            // Do this before insertDocument's legacy same-title deduplication can adopt the old hash.
-            for id in retiredCandidates { _ = try database.retireUnreferencedImportDocument(id: id) }
-            let applied = try insertContents(result, into: database, mapping: mapping, replacementHashes: replacementHashes)
+            let applied = try applyDecisions(decisions, result: result, database: database)
             if let packageURL {
                 try ImportedPackageStore.retain(url: packageURL, result: applied, database: database)
             }
@@ -839,6 +806,69 @@ public final class MarginNoteImporter {
     }
 
     #endif
+
+    // A renamed notebook still owns its ID. A title match must never shadow
+    // that identity or cause two replacement decisions to delete one notebook.
+    static func notebookMatches(_ incoming: [Topic], against current: [Topic]) throws -> [UUID: Topic] {
+        var matches = [UUID: Topic]()
+        var used = Set<UUID>()
+        for topic in incoming {
+            let title = topic.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let exact = current.filter { $0.id == topic.id }
+            let candidates = exact.isEmpty ? current.filter {
+                !title.isEmpty && $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .localizedCaseInsensitiveCompare(title) == .orderedSame
+            } : exact
+            guard let existing = candidates.first else { continue }
+            guard candidates.count == 1, used.insert(existing.id).inserted else {
+                throw DatabaseError.open("Ambiguous notebook match for “" + title + "”. Rename the notebook or use a separate library.")
+            }
+            matches[topic.id] = existing
+        }
+        return matches
+    }
+
+    // The caller owns the transaction so platform-specific file installation
+    // and catalog changes can succeed or roll back together.
+    static func applyDecisions(
+        _ decisions: [(Topic, Topic?, NotebookConflictResolution)],
+        result: MarginNoteImportResult, database: Database, distinctBooks: Set<String> = [],
+        bundledBooks: Set<String>? = nil
+    ) throws -> MarginNoteImportResult {
+        var mapping: [UUID: UUID] = [:]
+        var replacementHashes = Set<String>()
+        var retiredCandidates = Set<UUID>()
+        let existingDocuments = try database.allDocuments()
+        let available = bundledBooks ?? Set(result.documents.map(\.md5))
+        for (imported, existing, resolution) in decisions {
+            guard resolution != .cancel else { throw CancellationError() }
+            if let existing, case .merge = resolution {
+                _ = try database.restoreMarginNoteHierarchy(in: existing.id)
+                var merged = existing
+                for hash in imported.bookMD5List where !merged.bookMD5List.contains(hash) { merged.bookMD5List.append(hash) }
+                merged.updatedAt = Date()
+                try database.updateTopic(merged)
+                mapping[imported.id] = existing.id
+            } else {
+                if let existing {
+                    let oldHashes = Set(existing.bookMD5List + (try database.cardsForTopic(id: existing.id)).compactMap(\.bookMD5))
+                    let newHashes = Set(imported.bookMD5List + result.cards.filter { $0.topicId == imported.id }.compactMap(\.bookMD5))
+                    replacementHashes.formUnion(newHashes)
+                    // A notes-only import has no replacement PDF to retire a document for.
+                    if !available.isDisjoint(with: newHashes) {
+                        retiredCandidates.formUnion(existingDocuments.filter { oldHashes.contains($0.md5) && !newHashes.contains($0.md5) }.map(\.id))
+                    }
+                    try database.deleteTopic(id: existing.id)
+                }
+                try database.insertTopic(imported)
+                mapping[imported.id] = imported.id
+            }
+        }
+        // Remove only unused catalog entries, never shared documents or physical source files.
+        // Do this before insertDocument's legacy same-title deduplication can adopt the old hash.
+        for id in retiredCandidates { _ = try database.retireUnreferencedImportDocument(id: id) }
+        return try insertContents(result, into: database, mapping: mapping, replacementHashes: replacementHashes.union(distinctBooks))
+    }
 
     static func insertIntoNewLibrary(_ result: MarginNoteImportResult, database: Database) throws {
         try database.transaction {

@@ -345,22 +345,37 @@ python3 scripts/mobile-library.py restore "/path/to/MarginGraph-export" "/path/t
 ### Import MarginNote 3 directly
 
 Choose **Add → Import MarginNote 3…** or the same action under **Libraries**.
-Select a trusted `.marginpkg`, a ZIP-based backup with one notes database,
+Choose **Current Library** or **New Library**, then select a trusted
+`.marginpkg`, a ZIP-based backup with one notes database,
 or a standalone `.marginnotes` or MarginNote `.sqlite` file in Files. The
 first Xcode build resolves ZIPFoundation 0.9.20. Imports run locally.
 
-Each import opens a separate library. A single notebook opens in the reader.
-Use Libraries to switch back. Mobile reads the same cards, hierarchy, links,
+**Current Library** adds new notebooks and checks each existing match by
+ID first, then by title. Review the local and incoming card counts and
+choose **Merge** or **Replace** for each match. Merge keeps other local
+cards and applies incoming versions of matching cards and review records.
+Replace removes the existing notebook, including local edits, deck
+memberships and review history, before importing its replacement. Confirm
+replacement only if you want to lose those changes. Cancel leaves the
+library unchanged. All notebook decisions apply together.
+
+Mobile reuses matching source files and keeps distinct books with the same
+title separate. If identities conflict or notebook titles are ambiguous,
+use **New Library** to inspect the package independently. A single imported
+notebook opens in the reader. Use Libraries to switch between libraries.
+
+Mobile reads the same cards, hierarchy, links,
 tags, formatted comments and review data as the Mac importer. Bundled PDFs,
 supported videos and available card images are copied into mobile storage.
 Use **Locate source** for a missing book. A standalone database cannot grant
 access to other files named in its records.
 
 **Share original MarginNote file** returns the exact input, including native
-metadata. It excludes subsequent edits. Use **Export library with files**
+metadata. If several files were imported, select the original from the
+submenu. Originals exclude subsequent edits. Use **Export library with files**
 to transfer edits and share the original separately if needed. Allow space
 for the retained input, unpacked contents and working database. Use the Mac
-for merging into existing notebooks and directory backups.
+for directory backups.
 
 ### Export edits to MarginNote 3
 

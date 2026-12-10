@@ -52,35 +52,6 @@ public extension Database {
         }
     }
 
-    /// Catalog-only retirement after an explicit Replace. Source bytes and bookmarks remain intact.
-    @discardableResult
-    func retireUnreferencedImportDocument(id: UUID) throws -> Bool {
-        guard let doc = try getDocument(id: id), !doc.md5.isEmpty,
-              try cardsForDocument(md5: doc.md5).isEmpty else { return false }
-        func matches(_ hash: String) -> Bool {
-            !hash.isEmpty && (hash == doc.md5 || hash.hasPrefix(doc.md5) || doc.md5.hasPrefix(hash))
-        }
-        guard try !allTopics().contains(where: { topic in
-            topic.bookMD5List.contains(where: matches) || topic.lastDocumentMD5.map(matches) == true
-        }) else { return false }
-        if !doc.filePath.isEmpty {
-            try recordRetiredDocumentPath(doc.filePath, md5: doc.md5)
-        }
-        try withStatement("DELETE FROM documents WHERE id = ?") { statement in
-            bind(id.uuidString, to: 1, in: statement)
-            try requireDone(statement)
-        }
-        return true
-    }
-
-    internal func recordRetiredDocumentPath(_ path: String, md5: String) throws {
-        try withStatement("INSERT OR REPLACE INTO retired_import_documents(file_path,md5) VALUES(?,?)") { statement in
-            bind(URL(fileURLWithPath: path).standardizedFileURL.path, to: 1, in: statement)
-            bind(md5, to: 2, in: statement)
-            try requireDone(statement)
-        }
-    }
-
     func deleteDocument(id: UUID) throws {
         // First find the document's md5 to clean up associated cards
         if let doc = try allDocuments().first(where: { $0.id == id }) {

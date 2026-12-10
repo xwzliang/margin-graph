@@ -3,6 +3,27 @@ import PDFKit
 @testable import MarginGraphCore
 
 final class ImportReplacementTests: XCTestCase {
+    func testReplacementPrefersIdentityAndRejectsAmbiguousTitles() throws {
+        let db = try Database(inMemory: true)
+        let sameTitle = Topic(title: "A")
+        let sameID = Topic(title: "Z")
+        try db.insertTopic(sameTitle)
+        try db.insertTopic(sameID)
+        let local = NoteCard(topicId: sameTitle.id, title: "Keep")
+        try db.insertCard(local)
+        let incoming = Topic(id: sameID.id, title: sameTitle.title)
+        let result = MarginNoteImportResult(topics: [incoming], documents: [], cards: [])
+        _ = try MarginNoteImporter.apply(result, to: db) { existing, _ in
+            XCTAssertEqual(existing.id, sameID.id)
+            return .replace
+        }
+        XCTAssertNotNil(try db.getCard(id: local.id))
+        let ambiguous = MarginNoteImportResult(topics: [Topic(title: " a ")], documents: [], cards: [])
+        XCTAssertThrowsError(try MarginNoteImporter.apply(ambiguous, to: db, conflictResolver: nil))
+        XCTAssertEqual(try db.allTopics().count, 2)
+        XCTAssertNotNil(try db.getCard(id: local.id))
+    }
+
     func testBeforeCommitReadsMergedNotebookAndRollsBackOnFailure() throws {
         let db = try Database(inMemory: true)
         let existing = Topic(title: "Notebook")

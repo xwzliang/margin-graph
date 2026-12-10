@@ -24,18 +24,39 @@ public struct MediaStorage {
 }
 
 extension Library {
-  var originalPackage: URL? {
-    let directory = root.appending(path: "Original")
-    return (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles))?.first
+  var originals: URL { root.appending(path: "Original") }
+
+  // Older libraries store a single input directly in Original. Each additional
+  // import gets its own directory so identical filenames never overwrite it.
+  var originalPackages: [URL] {
+    func children(_ directory: URL) -> [URL] {
+      (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
+                                                   options: .skipsHiddenFiles)) ?? []
+    }
+    return children(originals).flatMap { url in
+      url.hasDirectoryPath ? children(url) : [url]
+    }.sorted { $0.path < $1.path }
   }
 
-  // Only a fresh library may be removed on failure. Never merge by title
-  // without asking the user how to resolve notebook and document conflicts.
+  var originalPackage: URL? { originalPackages.first }
+
   func importMarginNote(_ input: URL) throws -> (Database, Int) {
+    let (result, missing) = try stageMarginNote(input)
+    do {
+      let db = try open()
+      try MarginNoteImporter.insertIntoNewLibrary(result, database: db)
+      return (db, missing)
+    } catch {
+      try? FileManager.default.removeItem(at: root)
+      throw error
+    }
+  }
+
+  // Only a newly created directory belongs to this operation on failure.
+  func stageMarginNote(_ input: URL) throws -> (MarginNoteImportResult, Int) {
     let fm = FileManager.default
     try fm.createDirectory(at: root, withIntermediateDirectories: false)
     do {
-      let originals = root.appending(path: "Original")
       try fm.createDirectory(at: originals, withIntermediateDirectories: false)
       let original = originals.appending(path: input.lastPathComponent)
       try ReferenceUpdate.coordinated(input, writing: false) { try Self.copyFile($0, to: original) }
@@ -77,11 +98,9 @@ extension Library {
         }
         result.documents[i].filePath = destination.lastPathComponent
       }
-      let db = try open()
-      try MarginNoteImporter.insertIntoNewLibrary(result, database: db)
       let missing = Set(result.cards.compactMap(\.bookMD5) + result.topics.flatMap(\.bookMD5List)).union(hashes).subtracting(available)
       let images = Set(result.cards.compactMap(\.highlightPicHash)).filter { !$0.isEmpty && imageURL($0) == nil }
-      return (db, missing.count + images.count)
+      return (result, missing.count + images.count)
     } catch {
       try? fm.removeItem(at: root)
       throw error
@@ -127,6 +146,177 @@ extension Library {
       files.append(output)
     }
     return files
+  }
+}
+
+// A pending import owns a fresh staging directory until the last prompt closes.
+// The live library is untouched during parsing, conflict review and cancellation.
+final class PendingMarginNote: Identifiable {
+  struct Match: Identifiable, Equatable {
+    let incoming: Topic
+    let existing: Topic
+    let localCount: Int
+    let incomingCount: Int
+    var id: UUID { incoming.id }
+  }
+
+  let target: Library
+  let matches: [Match]
+  private let staging: Library
+  private let parsed: MarginNoteImportResult
+
+  init(_ url: URL, into target: Library, db: Database) throws {
+    let staging = Library(stagingIn: .temporaryDirectory)
+    let (parsed, _) = try staging.stageMarginNote(url)
+    do {
+      matches = try Self.match(parsed, db: db)
+      self.staging = staging
+      self.target = target
+      self.parsed = parsed
+    } catch {
+      try? FileManager.default.removeItem(at: staging.root)
+      throw error
+    }
+  }
+
+  deinit { try? FileManager.default.removeItem(at: staging.root) }
+
+  private static func match(_ parsed: MarginNoteImportResult, db: Database) throws -> [Match] {
+    let matched = try MarginNoteImporter.notebookMatches(parsed.topics, against: db.allTopics())
+    let local = try db.cardCountsByTopic()
+    let incoming = Dictionary(grouping: parsed.cards, by: \.topicId)
+    return parsed.topics.compactMap { topic in
+      guard let existing = matched[topic.id] else { return nil }
+      return Match(incoming: topic, existing: existing, localCount: local[existing.id] ?? 0,
+                   incomingCount: incoming[topic.id]?.count ?? 0)
+    }
+  }
+
+  func apply(db: Database, choices: [UUID: NotebookConflictResolution]) throws -> (UUID?, Int) {
+    let fm = FileManager.default
+    var installed = [URL]()
+    var committed = false
+    defer {
+      if !committed {
+        for file in installed.reversed() { try? fm.removeItem(at: file) }
+      }
+    }
+    // Both libraries reside on the same volume. A hard link publishes complete
+    // bytes without copying large PDFs again or replacing an existing file.
+    func install(_ input: URL, _ output: URL) throws {
+      if fm.fileExists(atPath: output.path) {
+        guard fm.contentsEqual(atPath: input.path, andPath: output.path) else {
+          throw DatabaseError.open("A different file already uses the same identity. Import into a new library.")
+        }
+        return
+      }
+      try fm.linkItem(at: input, to: output)
+      installed.append(output)
+    }
+    let outcome = try db.transaction(immediate: true) { () -> (UUID?, Int) in
+      guard try Self.match(parsed, db: db) == matches else {
+        throw DatabaseError.open("The destination notebooks changed. Start the import again.")
+      }
+      let matched = Dictionary(uniqueKeysWithValues: matches.map { ($0.id, $0.existing) })
+      for match in matches {
+        guard let choice = choices[match.id], choice != .cancel else { throw CancellationError() }
+      }
+      // A card ID is global. Never move a card out of an unrelated notebook.
+      for card in parsed.cards {
+        if let old = try db.cardForNoteLink(id: card.id), old.topicId != matched[card.topicId]?.id {
+          throw DatabaseError.open("A card belongs to another notebook. Import into a new library.")
+        }
+      }
+      var result = parsed
+      let owners = Dictionary(uniqueKeysWithValues: parsed.cards.map { ($0.id, $0.topicId) })
+      // Native activity tables can contain history for deleted notes. Never
+      // apply those rows to an unrelated local card with the same identifier.
+      result.reviewItems.removeAll { owners[$0.cardId] == nil }
+      for (fragment, owner) in parsed.mergedNoteOwners {
+        if let old = try db.cardForNoteLink(id: fragment),
+           old.topicId != owners[owner].flatMap({ matched[$0]?.id }) {
+          throw DatabaseError.open("A merged note belongs to another notebook. Import into a new library.")
+        }
+      }
+      // Native reference edges receive fresh IDs each time they are parsed.
+      // Match endpoints when merging so a second import cannot duplicate them.
+      var existingLinks = [UUID: Set<UUID>]()
+      for match in matches where choices[match.id] == .merge {
+        for link in try db.linksForTopic(id: match.existing.id) where link.label == nil && !link.isBidirectional {
+          existingLinks[link.sourceCardId, default: []].insert(link.targetCardId)
+        }
+      }
+      result.links.removeAll { existingLinks[$0.sourceCardId]?.contains($0.targetCardId) == true }
+      let folderIDs = Set(try db.allFolders().map(\.id))
+      result.folders.removeAll { folderIDs.contains($0.id) }
+      let books = try db.allDocuments()
+      let byHash = Dictionary(books.map { ($0.md5, $0) }, uniquingKeysWith: { first, _ in first })
+      let bySize = Dictionary(grouping: books) { book in
+        try? target.source(book).resourceValues(forKeys: [.fileSizeKey]).fileSize
+      }
+      var hashes = [String: String]()
+      var bundled = Set<String>()
+      var used = Set<UUID>()
+      for index in result.documents.indices {
+        let incoming = result.documents[index]
+        let input = staging.source(incoming)
+        let present = fm.fileExists(atPath: input.path)
+        var existing = byHash[incoming.md5]
+        // Locally imported PDFs use a different hash from native packages.
+        // Reuse a local identity only when the complete active source matches.
+        if existing == nil, present {
+          let size = try input.resourceValues(forKeys: [.fileSizeKey]).fileSize
+          let identical = (bySize[size] ?? []).filter {
+            $0.isMedia == incoming.isMedia && fm.contentsEqual(atPath: input.path, andPath: target.source($0).path)
+          }
+          // Multiple local copies may belong to independent notebooks.
+          if identical.count == 1 { existing = identical[0] }
+        }
+        var book = existing ?? incoming
+        if existing == nil, books.contains(where: { $0.id == book.id }) {
+          book.id = UUID()
+          book.filePath = target.source(book).lastPathComponent
+        }
+        guard used.insert(book.id).inserted, book.isMedia == incoming.isMedia else {
+          throw DatabaseError.open("Ambiguous document identities. Import into a new library.")
+        }
+        if present {
+          try install(input, target.source(book))
+          bundled.insert(book.md5)
+        }
+        hashes[incoming.md5] = book.md5
+        result.documents[index] = book
+      }
+      for i in result.topics.indices {
+        result.topics[i].bookMD5List = result.topics[i].bookMD5List.map { hashes[$0] ?? $0 }
+      }
+      for i in result.cards.indices {
+        if let hash = result.cards[i].bookMD5 { result.cards[i].bookMD5 = hashes[hash] ?? hash }
+      }
+      if fm.fileExists(atPath: staging.media.path) {
+        try fm.createDirectory(at: target.media, withIntermediateDirectories: true)
+        for image in try fm.contentsOfDirectory(at: staging.media, includingPropertiesForKeys: nil) {
+          try install(image, target.media.appending(path: image.lastPathComponent))
+        }
+      }
+      guard let original = staging.originalPackage else { throw DatabaseError.open("Missing original package.") }
+      let stamp = Date.now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))
+      let directory = target.originals.appending(path: stamp + "_" + UUID().uuidString)
+      try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+      installed.append(directory)
+      try install(original, directory.appending(path: original.lastPathComponent))
+
+      let decisions = result.topics.map { ($0, matched[$0.id], choices[$0.id] ?? .replace) }
+      let applied = try MarginNoteImporter.applyDecisions(
+        decisions, result: result, database: db, distinctBooks: Set(result.documents.map(\.md5)),
+        bundledBooks: bundled)
+      let available = Set(try db.allDocuments().filter { fm.fileExists(atPath: target.source($0).path) }.map(\.md5))
+      let required = Set(result.topics.flatMap(\.bookMD5List) + result.cards.compactMap(\.bookMD5) + result.documents.map(\.md5))
+      let images = Set(result.cards.compactMap(\.highlightPicHash)).filter { !$0.isEmpty && target.imageURL($0) == nil }
+      return (applied.topics.count == 1 ? applied.topics[0].id : nil, required.subtracting(available).count + images.count)
+    }
+    committed = true
+    return outcome
   }
 }
 

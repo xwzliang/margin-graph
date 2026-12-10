@@ -1767,3 +1767,162 @@ extension StudyTests {
     XCTAssertEqual(try twice.cardsForTopic(id: topic.id).count, 4)
   }
 }
+
+extension StudyTests {
+  @MainActor func testMergeAndReplaceNativeNotebook() throws {
+    let input = try sampleMarginNote(in: library.root)
+    let db = try Database(inMemory: true)
+    let existing = Topic(title: "  ARCHIVE notebook ")
+    let unrelated = Topic(title: "Keep")
+    for topic in [existing, unrelated] { try db.insertTopic(topic) }
+    let local = NoteCard(topicId: existing.id, title: "Local")
+    let other = NoteCard(topicId: unrelated.id, title: "Unrelated")
+    for card in [local, other] { try db.insertCard(card) }
+
+    let pending = try PendingMarginNote(input, into: library, db: db)
+    let match = try XCTUnwrap(pending.matches.first)
+    XCTAssertEqual(match.existing.id, existing.id)
+    XCTAssertThrowsError(try pending.apply(db: db, choices: [:]))
+    XCTAssertThrowsError(try pending.apply(db: db, choices: [match.id: .cancel]))
+    XCTAssertTrue(library.originalPackages.isEmpty)
+    XCTAssertTrue(try db.allDocuments().isEmpty)
+    let (opened, missing) = try pending.apply(db: db, choices: [match.id: .merge])
+    XCTAssertEqual(opened, existing.id)
+    XCTAssertEqual(missing, 0)
+    let cards = try db.cardsForTopic(id: existing.id)
+    XCTAssertEqual(cards.count, 3)
+    let imported = try XCTUnwrap(cards.first { $0.title == "Archive card" })
+    XCTAssertEqual(try db.reviewItem(cardId: imported.id)?.repetitions, 3)
+    XCTAssertEqual(cards.first { $0.title == "Linked card" }?.groupNoteId, imported.id)
+    XCTAssertNotNil(library.imageURL(try XCTUnwrap(imported.highlightPicHash)))
+    let book = try XCTUnwrap(db.allDocuments().first)
+    XCTAssertEqual(PDFDocument(url: library.source(book))?.pageCount, 2)
+    try db.renameDocument(id: book.id, newTitle: "Local title")
+    let next = try PendingMarginNote(input, into: library, db: db)
+    let replaced = try next.apply(db: db, choices: [match.id: .replace])
+    XCTAssertEqual(replaced.0, match.id)
+    XCTAssertNil(try db.getCard(id: local.id))
+    XCTAssertNil(try db.getTopic(id: existing.id))
+    XCTAssertEqual(try db.getCard(id: other.id)?.title, "Unrelated")
+    XCTAssertEqual(try db.allDocuments().map(\.title), ["Local title"])
+    XCTAssertEqual(try db.cardsForTopic(id: match.id).count, 2)
+    XCTAssertEqual(library.originalPackages.count, 2)
+    for original in library.originalPackages {
+      XCTAssertEqual(try Data(contentsOf: original), try Data(contentsOf: input))
+    }
+  }
+
+  @MainActor func testCurrentImportRollsBackFilesAndCatalog() throws {
+    let input = try sampleMarginNote(in: library.root)
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Archive notebook")
+    try db.insertTopic(topic)
+    let card = NoteCard(topicId: topic.id, title: "Keep me")
+    try db.insertCard(card)
+    let pending = try PendingMarginNote(input, into: library, db: db)
+    let match = try XCTUnwrap(pending.matches.first)
+    try db.execute("CREATE TRIGGER fail_import BEFORE INSERT ON cards BEGIN SELECT RAISE(ABORT, 'test rollback'); END")
+    XCTAssertThrowsError(try pending.apply(db: db, choices: [match.id: .replace])) { error in
+      XCTAssertTrue(error.localizedDescription.contains("test rollback"), String(describing: error))
+    }
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, card.title)
+    XCTAssertTrue(try db.allDocuments().isEmpty)
+    XCTAssertTrue(library.originalPackages.isEmpty)
+    let files = try FileManager.default.contentsOfDirectory(at: library.root, includingPropertiesForKeys: nil)
+    XCTAssertFalse(files.contains { $0.pathExtension == "pdf" })
+    XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: library.media.path).isEmpty)
+    try db.execute("DROP TRIGGER fail_import")
+    var renamed = topic
+    renamed.title = "Changed while reviewing"
+    try db.updateTopic(renamed)
+    XCTAssertThrowsError(try pending.apply(db: db, choices: [match.id: .replace]))
+    XCTAssertNotNil(try db.getCard(id: card.id))
+  }
+
+  @MainActor func testCurrentImportReusesActiveBytesAndRejectsUnrelatedCardCollision() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Original")
+    try db.insertCard(card)
+    let file = try library.exportPackage(.notebook(topic.id), db: db)
+    defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+    var renamed = topic
+    renamed.title = "Renamed locally"
+    try db.updateTopic(renamed)
+    let incoming = try PendingMarginNote(file.url, into: library, db: db)
+    XCTAssertEqual(incoming.matches.first?.existing.id, topic.id)
+    let (_, missing) = try incoming.apply(db: db, choices: [topic.id: .merge])
+    XCTAssertEqual(missing, 0)
+    XCTAssertEqual(try db.allDocuments().map(\.id), [book.id])
+    XCTAssertEqual(try db.getTopic(id: topic.id)?.bookMD5List, [book.md5])
+    XCTAssertEqual(try db.getCard(id: card.id)?.bookMD5, book.md5)
+    let other = Topic(title: "Other")
+    try db.insertTopic(other)
+    var moved = card
+    moved.topicId = other.id
+    try db.updateCard(moved)
+    let collision = try PendingMarginNote(file.url, into: library, db: db)
+    XCTAssertThrowsError(try collision.apply(db: db, choices: [topic.id: .merge]))
+    XCTAssertEqual(try db.getCard(id: card.id)?.topicId, other.id)
+    XCTAssertEqual(library.originalPackages.count, 1)
+  }
+}
+
+extension StudyTests {
+  @MainActor func testMixedNotebookDecisionsAreAtomic() async throws {
+    let source = try Database(inMemory: true)
+    let folder = DocumentFolder(name: "Course")
+    try source.insertFolder(folder)
+    let book = try await library.importSource(samplePDF(), db: source, folder: folder.id)
+    let first = try XCTUnwrap(source.allTopics().first)
+    let second = Topic(title: "Second", bookMD5List: [book.md5])
+    try source.insertTopic(second)
+    for topic in [first, second] {
+      try source.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Incoming"))
+    }
+    let input = try library.exportPackage(.folder(folder.id), db: source)
+    let target = Library(id: UUID())
+    defer {
+      try? FileManager.default.removeItem(at: target.root)
+      try? FileManager.default.removeItem(at: input.url.deletingLastPathComponent())
+    }
+    try FileManager.default.createDirectory(at: target.root, withIntermediateDirectories: true)
+    let db = try Database(inMemory: true)
+    let old = Topic(title: first.title)
+    let keep = Topic(title: second.title)
+    for topic in [old, keep] {
+      try db.insertTopic(topic)
+      try db.insertCard(NoteCard(topicId: topic.id, title: "Local"))
+    }
+    let pending = try PendingMarginNote(input.url, into: target, db: db)
+    XCTAssertEqual(pending.matches.count, 2)
+    XCTAssertThrowsError(try pending.apply(db: db, choices: [first.id: .replace, second.id: .cancel]))
+    XCTAssertEqual(try db.cardsForTopic(id: old.id).map(\.title), ["Local"])
+    XCTAssertTrue(target.originalPackages.isEmpty)
+    let (opened, missing) = try pending.apply(db: db, choices: [first.id: .replace, second.id: .merge])
+    XCTAssertNil(opened)
+    XCTAssertEqual(missing, 0)
+    XCTAssertNil(try db.getTopic(id: old.id))
+    XCTAssertEqual(try db.cardsForTopic(id: first.id).map(\.title), ["Incoming"])
+    XCTAssertEqual(Set(try db.cardsForTopic(id: keep.id).map(\.title)), ["Local", "Incoming"])
+    XCTAssertEqual(try db.allDocuments().count, 1)
+  }
+
+  @MainActor func testCurrentImportKeepsDifferentSameTitleSource() throws {
+    let input = try sampleMarginNote(in: library.root)
+    let db = try Database(inMemory: true)
+    let book = Document(title: "Field notes", filePath: "local.pdf", md5: "local", totalPages: 2)
+    try db.insertDocument(book)
+    let bytes = try Data(contentsOf: annotatedSample(samplePDF(), in: library.root))
+    try bytes.write(to: library.source(book))
+    let staged = try PendingMarginNote(input, into: library, db: db)
+    XCTAssertTrue(staged.matches.isEmpty)
+    let (opened, missing) = try staged.apply(db: db, choices: [:])
+    XCTAssertNotNil(opened)
+    XCTAssertEqual(missing, 0)
+    XCTAssertEqual(try db.allDocuments().count, 2)
+    XCTAssertEqual(try Data(contentsOf: library.source(book)), bytes)
+    XCTAssertEqual(try db.getDocument(id: book.id)?.md5, book.md5)
+  }
+}

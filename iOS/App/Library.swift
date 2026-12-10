@@ -47,7 +47,12 @@ struct MobileApp: App {
           try FileManager.default.createDirectory(
             at: library.root, withIntermediateDirectories: true)
           let sample = try samplePDF()
-          if CommandLine.arguments.contains("-sampleTabs") {
+          if CommandLine.arguments.contains("-sampleConflict") {
+            let topic = Topic(title: "Archive notebook")
+            try fixture.insertTopic(topic)
+            try fixture.insertCard(NoteCard(topicId: topic.id, title: "Local card"))
+            try refresh()
+          } else if CommandLine.arguments.contains("-sampleTabs") {
             load(sample) { first in
               guard let topic = try fixture.allTopics().first else { return }
               let second = Document(title: "Companion", filePath: "Companion.pdf",
@@ -262,18 +267,20 @@ struct Shelf: View {
         }
         Button("New library") { creating = "library" }
         marginNoteImport
-        if let original = store.library.originalPackage {
-          Button("Share original MarginNote file") {
-            store.busy = true
-            Task {
-              defer { store.busy = false }
-              do {
-                share = try await Task.detached(priority: .userInitiated) {
-                  let file = try SharedFile(original.lastPathComponent)
-                  try Library.copyFile(original, to: file.url)
-                  return file
-                }.value
-              } catch { store.error = error.localizedDescription }
+        let originals = store.library.originalPackages
+        if originals.count == 1, let original = originals.first {
+          Button("Share original MarginNote file") { shareOriginal(original) }
+        } else if !originals.isEmpty {
+          Menu("Share original MarginNote file") {
+            ForEach(originals, id: \.self) { original in
+              let parent = original.deletingLastPathComponent().lastPathComponent
+              let label = parent == "Original" ? "First import" : String(parent.prefix(19)).replacingOccurrences(of: "T", with: " ") + " UTC"
+              Button {
+                shareOriginal(original)
+              } label: {
+                Text(verbatim: original.lastPathComponent)
+                Text(verbatim: label)
+              }
             }
           }
         }
@@ -355,23 +362,85 @@ struct Shelf: View {
 
   @State private var importedTopic: UUID?
 
-  private var marginNoteImport: some View {
-    Button("Import MarginNote 3…") {
-      #if DEBUG
-      if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-sampleMarginNote") {
-        store.run { openPackage(try sampleMarginNote(in: store.library.root)) }
-        return
-      }
-      #endif
-      selection = .marginNote
-      picking = true
+  @State private var choosingDestination = false
+  @State private var intoCurrent = false
+  @State private var pending: PendingMarginNote?
+
+  private func shareOriginal(_ original: URL) {
+    store.busy = true
+    Task {
+      defer { store.busy = false }
+      do {
+        share = try await Task.detached(priority: .userInitiated) {
+          let file = try SharedFile(original.lastPathComponent)
+          try Library.copyFile(original, to: file.url)
+          return file
+        }.value
+      } catch { store.error = error.localizedDescription }
     }
   }
 
-  private func openPackage(_ url: URL) {
-    store.importMarginNote(url) { id in
-      tab = .study
-      importedTopic = id
+  private var marginNoteImport: some View {
+    Button("Import MarginNote 3…") { choosingDestination = true }
+  }
+
+  private func choosePackage(current: Bool) {
+    intoCurrent = current
+    #if DEBUG
+    if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-sampleMarginNote") {
+      store.run { openPackage(try sampleMarginNote(in: store.library.root), current: current) }
+      return
+    }
+    #endif
+    selection = .marginNote
+    picking = true
+  }
+
+  private func openPackage(_ url: URL, current: Bool) {
+    guard current else {
+      store.importMarginNote(url) { id in
+        tab = .study
+        importedTopic = id
+      }
+      return
+    }
+    guard let db = store.db, !store.busy else { return }
+    let target = store.library
+    store.busy = true
+    Task {
+      do {
+        let staged = try await Task.detached(priority: .userInitiated) {
+          try PendingMarginNote(url, into: target, db: db)
+        }.value
+        store.busy = false
+        if staged.matches.isEmpty { finishImport(staged, choices: [:]) }
+        else { pending = staged }
+      } catch {
+        store.busy = false
+        store.error = error.localizedDescription
+      }
+    }
+  }
+
+  private func finishImport(_ staged: PendingMarginNote, choices: [UUID: NotebookConflictResolution]) {
+    pending = nil
+    guard let db = store.db, store.library.id == staged.target.id, !store.busy else {
+      store.error = "The active library changed. Start the import again."
+      return
+    }
+    store.busy = true
+    Task {
+      defer { store.busy = false }
+      do {
+        let (id, missing) = try await Task.detached(priority: .userInitiated) {
+          try staged.apply(db: db, choices: choices)
+        }.value
+        try store.refresh()
+        tab = .study
+        filter = ""
+        path = id.map { [$0] } ?? []
+        if missing > 0 { store.error = "Imported into this library. Unavailable documents or images: " + String(missing) + "." }
+      } catch { store.error = error.localizedDescription }
     }
   }
 
@@ -481,6 +550,16 @@ struct Shelf: View {
         }
       }
       .sheet(item: $share) { ShareSheet(file: $0) }
+      .alert("Import MarginNote 3", isPresented: $choosingDestination) {
+        Button("Current Library") { choosePackage(current: true) }
+        Button("New Library") { choosePackage(current: false) }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("Add notebooks to “" + store.library.name + "” or open a separate library. You can review matching notebooks before importing.")
+      }
+      .sheet(item: $pending) { staged in
+        NotebookConflicts(matches: staged.matches) { choices in finishImport(staged, choices: choices) }
+      }
       .fileImporter(
         isPresented: $picking, allowedContentTypes: selection.types
       ) {
@@ -488,7 +567,7 @@ struct Shelf: View {
         store.run {
           let url = try result.get()
           switch selection {
-          case .marginNote: openPackage(url)
+          case .marginNote: openPackage(url, current: intoCurrent)
           case .source, .snapshot: store.load(url, snapshot: selection == .snapshot)
           case .importFolder, .exportFolder:
             store.transfer(url, exporting: selection == .exportFolder)
@@ -527,6 +606,61 @@ struct Shelf: View {
           }
         }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         Button("Cancel", role: .cancel) {}
+      }
+    }
+  }
+}
+
+private struct NotebookConflicts: View {
+  let matches: [PendingMarginNote.Match]
+  let apply: ([UUID: NotebookConflictResolution]) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var choices: [UUID: NotebookConflictResolution] = [:]
+  @State private var confirming = false
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          Text("Merge keeps other cards and imports updates to matching cards and their review records. Replace removes the existing notebook, including its local cards and review history.")
+        }
+        ForEach(matches) { match in
+          Section(match.existing.title) {
+            if match.incoming.title != match.existing.title {
+              Text("Incoming notebook: " + match.incoming.title)
+            }
+            Text("Local cards: \(match.localCount) · Incoming cards: \(match.incomingCount)")
+              .font(.subheadline).foregroundStyle(.secondary)
+            ForEach([NotebookConflictResolution.merge, .replace], id: \.self) { choice in
+              Button {
+                choices[match.id] = choice
+              } label: {
+                HStack {
+                  Text(choice == .merge ? "Merge" : "Replace")
+                  Spacer()
+                  if choices[match.id] == choice { Image(systemName: "checkmark") }
+                }.contentShape(Rectangle())
+              }.accessibilityAddTraits(choices[match.id] == choice ? .isSelected : [])
+            }
+          }
+        }
+      }
+      .navigationTitle("Notebook Already Exists")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Import") {
+            if choices.values.contains(.replace) { confirming = true }
+            else { apply(choices) }
+          }.disabled(choices.count != matches.count)
+        }
+      }
+      .alert("Replace selected notebooks?", isPresented: $confirming) {
+        Button("Replace", role: .destructive) { apply(choices) }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("Local changes in these notebooks will be lost. This cannot be undone.")
       }
     }
   }

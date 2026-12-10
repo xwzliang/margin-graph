@@ -8,7 +8,19 @@ import UniformTypeIdentifiers
 // Keep files keyed by stable document IDs. iOS may move the entire sandbox on update.
 struct Library: Identifiable {
   let id: UUID
-  var root: URL { URL.applicationSupportDirectory.appending(path: id.uuidString) }
+  let root: URL
+
+  init(id: UUID) {
+    self.id = id
+    root = URL.applicationSupportDirectory.appending(path: id.uuidString)
+  }
+
+  // A terminated import must not leave an unregistered permanent library.
+  init(stagingIn directory: URL) {
+    id = UUID()
+    root = directory.appending(path: id.uuidString)
+  }
+
   var database: URL { root.appending(path: "MarginGraph.sqlite") }
   func source(_ book: Document) -> URL {
     if !book.isMedia, book.ownsPDF(book.filePath) { return root.appending(path: book.filePath) }
