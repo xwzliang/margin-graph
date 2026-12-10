@@ -22,38 +22,6 @@ public final class MediaStorage: @unchecked Sendable {
     private var cachedDbPointer: OpaquePointer?
     private var cachedDbURL: URL?
 
-    public static func extractImageData(from rawData: Data) -> Data? {
-        if isImageBytes(rawData) {
-            return rawData
-        }
-        if rawData.starts(with: [0x62, 0x70, 0x6C, 0x69, 0x73, 0x74]) {
-            if let plist = try? PropertyListSerialization.propertyList(from: rawData, options: [], format: nil) as? [String: Any],
-               let objects = plist["$objects"] as? [Any] {
-                for obj in objects {
-                    if let d = obj as? Data, isImageBytes(d) {
-                        return d
-                    }
-                }
-            }
-        }
-        return nil
-    }
-
-    private static func isImageBytes(_ data: Data) -> Bool {
-        if data.count < 8 { return false }
-        // PNG
-        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return true }
-        // JPEG
-        if data.starts(with: [0xFF, 0xD8, 0xFF]) { return true }
-        // GIF
-        if data.starts(with: [0x47, 0x49, 0x46]) { return true }
-        // TIFF (Intel / Motorola)
-        if data.starts(with: [0x49, 0x49, 0x2A, 0x00]) || data.starts(with: [0x4D, 0x4D, 0x00, 0x2A]) { return true }
-        // HEIC / AVIF
-        if data.count >= 12 && data[4...7] == Data([0x66, 0x74, 0x79, 0x70]) { return true }
-        return false
-    }
-
     public init(directoryURL: URL? = nil, fileManager: FileManager = .default) throws {
         self.fileManager = fileManager
         if let directoryURL {
@@ -68,6 +36,10 @@ public final class MediaStorage: @unchecked Sendable {
     }
 
     @discardableResult
+    func saveImportedImage(_ data: Data) throws -> String {
+        try saveImage(data, format: "heic", quality: 0.85)
+    }
+
     public func saveImage(_ data: Data, format: String = "heic", quality: Double = 0.82) throws -> String {
         let requestedExt = format.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
 

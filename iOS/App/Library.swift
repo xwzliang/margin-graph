@@ -111,6 +111,7 @@ struct MobileApp: App {
     }
     library = next
     if !libraries.contains(where: { $0.id == next.id }) { libraries.append(next) }
+    guard !CommandLine.arguments.contains("-isolatedStudyTest") else { return }
     defaults.set(libraries.map { $0.id.uuidString }, forKey: "libraries")
     defaults.set(next.id.uuidString, forKey: "active")
   }
@@ -127,6 +128,27 @@ struct MobileApp: App {
     decks = d
     counts = c
   }
+  func importMarginNote(_ url: URL, opened: @escaping (UUID?) -> Void) {
+    guard !busy else { return }
+    busy = true
+    let next = Library(id: UUID())
+    Task {
+      defer { busy = false }
+      do {
+        let (connection, missing) = try await Task.detached(priority: .userInitiated) {
+          try next.importMarginNote(url)
+        }.value
+        try activate(next, connection)
+        if !CommandLine.arguments.contains("-isolatedStudyTest") {
+          defaults.set(url.deletingPathExtension().lastPathComponent + " · " + next.id.uuidString.prefix(4),
+                       forKey: next.id.uuidString)
+        }
+        opened(topics.count == 1 ? topics.first?.id : nil)
+        if missing > 0 { error = "Opened a separate library. Unavailable documents or images: " + String(missing) + "." }
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+
   func transfer(_ folder: URL, exporting: Bool) {
     guard let db, !busy else { return }
     let current = library
@@ -204,11 +226,11 @@ struct Shelf: View {
   @EnvironmentObject var store: Store
   @State private var picking = false
   private enum Selection {
-    case source, snapshot, importFolder, exportFolder
+    case source, snapshot, marginNote, importFolder, exportFolder
     var types: [UTType] {
       switch self {
       case .source: return [.pdf, .movie, .audio]
-      case .snapshot: return [.data]
+      case .snapshot, .marginNote: return [.data]
       default: return [.folder]
       }
     }
@@ -238,6 +260,22 @@ struct Shelf: View {
           }
         }
         Button("New library") { creating = "library" }
+        marginNoteImport
+        if let original = store.library.originalPackage {
+          Button("Share original MarginNote file") {
+            store.busy = true
+            Task {
+              defer { store.busy = false }
+              do {
+                share = try await Task.detached(priority: .userInitiated) {
+                  let file = try SharedFile(original.lastPathComponent)
+                  try Library.copyFile(original, to: file.url)
+                  return file
+                }.value
+              } catch { store.error = error.localizedDescription }
+            }
+          }
+        }
         Button("Import library folder") {
           selection = .importFolder
           picking = true
@@ -314,12 +352,35 @@ struct Shelf: View {
       .background(MarginNoteTheme.sidebarBackground.ignoresSafeArea(edges: .bottom))
   }
 
+  @State private var importedTopic: UUID?
+
+  private var marginNoteImport: some View {
+    Button("Import MarginNote 3…") {
+      #if DEBUG
+      if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-sampleMarginNote") {
+        store.run { openPackage(try sampleMarginNote(in: store.library.root)) }
+        return
+      }
+      #endif
+      selection = .marginNote
+      picking = true
+    }
+  }
+
+  private func openPackage(_ url: URL) {
+    store.importMarginNote(url) { id in
+      tab = .study
+      importedTopic = id
+    }
+  }
+
   private func addMenu(wide: Bool) -> some View {
     Menu {
       Button("Import PDF or media") {
         if tab == .document { importingBook = true }
         else { selection = .source; picking = true }
       }
+      marginNoteImport
       Button("New notebook") { creating = "notebook" }
       Button("New deck") { creating = "deck" }
     } label: {
@@ -397,7 +458,12 @@ struct Shelf: View {
           .onChange(of: tab) { _, _ in filter = "" }
       }
       .id(store.library.id)
-      .onChange(of: store.library.id) { _, _ in folder = nil; path = []; filter = "" }
+      .onChange(of: store.library.id) { _, _ in
+        folder = nil
+        path = importedTopic.map { [$0] } ?? []
+        importedTopic = nil
+        filter = ""
+      }
       .background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
       .toolbarBackground(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.headerBarBackground, for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)
@@ -421,6 +487,7 @@ struct Shelf: View {
         store.run {
           let url = try result.get()
           switch selection {
+          case .marginNote: openPackage(url)
           case .source, .snapshot: store.load(url, snapshot: selection == .snapshot)
           case .importFolder, .exportFolder:
             store.transfer(url, exporting: selection == .exportFolder)

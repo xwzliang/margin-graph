@@ -1623,3 +1623,28 @@ extension MobileTests {
     tap("Done")
   }
 }
+
+extension MobileTests {
+  func testImportMarginNote() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMarginNote"]
+    app.launch()
+    openStudy(app)
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), name + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame))
+      button.tap()
+    }
+    openShelfMenu("Add", in: app)
+    tap("Import MarginNote 3…")
+    tap("Next page")
+    tap("Outline")
+    XCTAssertTrue(app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS 'Archive card'")).firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    openShelfMenu("Libraries", in: app)
+    XCTAssertTrue(app.buttons["Share original MarginNote file"].waitForExistence(timeout: 5))
+  }
+}

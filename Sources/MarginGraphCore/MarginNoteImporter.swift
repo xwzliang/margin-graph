@@ -64,6 +64,7 @@ public final class MarginNoteImporter {
         self.documentsDestinationDirectory = documentsDestinationDirectory ?? Self.defaultDocumentsDirectory
     }
 
+    #if os(macOS)
     public func read() throws -> MarginNoteImportResult {
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
@@ -170,12 +171,14 @@ public final class MarginNoteImporter {
             throw DatabaseError.open("Failed to extract .marginpkg archive (exit code \(unzipProcess.terminationStatus))")
         }
     }
+    #endif
 
-    private func readDatabase(from dbURL: URL, extractedDocuments: [URL]) throws -> MarginNoteImportResult {
+    func readDatabase(from dbURL: URL, extractedDocuments: [URL]) throws -> MarginNoteImportResult {
         var source: OpaquePointer?
-        let uriPath = "file:\(dbURL.path)?immutable=1"
+        let uriPath = dbURL.absoluteString + "?immutable=1"
         let openFlags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI
         if sqlite3_open_v2(uriPath, &source, openFlags, nil) != SQLITE_OK {
+            sqlite3_close(source)
             if sqlite3_open_v2(dbURL.path, &source, SQLITE_OPEN_READONLY, nil) != SQLITE_OK {
                 let message = source.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown error"
                 sqlite3_close(source)
@@ -187,7 +190,12 @@ public final class MarginNoteImporter {
         }
         defer { sqlite3_close(source) }
 
+        #if os(iOS)
+        sqlite3_exec(source, "PRAGMA trusted_schema=OFF", nil, nil, nil)
+        let noteRows = try rows(in: source, table: "ZBOOKNOTE")
+        #else
         let noteRows = (try? rows(in: source, table: "ZBOOKNOTE")) ?? []
+        #endif
         var noteKeyMap: [String: UUID] = [:]
         var topicToBookMD5s: [String: Set<String>] = [:]
         var noteMaxPages: [String: Int] = [:]
@@ -206,6 +214,7 @@ public final class MarginNoteImporter {
             }
         }
 
+        #if os(macOS)
         let dbDir = dbURL.deletingLastPathComponent()
         let documentSearchPaths: [URL] = [
             dbDir,
@@ -216,6 +225,7 @@ public final class MarginNoteImporter {
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/QReader.MarginStudyMac/Documents")
         ]
 
+        #endif
         var rawBookRows = (try? rows(in: source, table: "ZBOOK")) ?? []
         if rawBookRows.isEmpty {
             rawBookRows = (try? rows(in: source, table: "ZBOOKCONFIG")) ?? []
@@ -230,15 +240,22 @@ public final class MarginNoteImporter {
             let cleanTitle = rawTitle.hasSuffix(".pdf") ? String(rawTitle.dropLast(4)) : rawTitle
             var filePath = first(row, ["ZFILEPATH", "ZPATH", "ZLOCALPATH"]) ?? ""
             let rawOriginalPath = filePath
-            let subPath = first(row, ["ZPATH", "ZLOCALPATH"]) ?? ""
             let fileName = first(row, ["ZFILE", "ZPATH"]) ?? ""
             let originalFilename = (rawOriginalPath as NSString).lastPathComponent
-            let packagedDocument = extractedDocuments.first { document in
+            let matches = extractedDocuments.filter { document in
                 let name = document.lastPathComponent
                 return name == fileName || name == originalFilename || name == rawTitle || name == (cleanTitle + ".pdf")
                     || document.deletingPathExtension().lastPathComponent.localizedCaseInsensitiveCompare(cleanTitle) == .orderedSame
-            } ?? (extractedDocuments.count == 1 && rawBookRows.count == 1 ? extractedDocuments[0] : nil)
+            }
+            #if os(iOS)
+            guard matches.count <= 1 else {
+                throw DatabaseError.open("Several packaged files match " + cleanTitle + ".")
+            }
+            #endif
+            let packagedDocument = matches.first ?? (extractedDocuments.count == 1 && rawBookRows.count == 1 ? extractedDocuments[0] : nil)
 
+            #if os(macOS)
+            let subPath = first(row, ["ZPATH", "ZLOCALPATH"]) ?? ""
             if let packagedDocument {
                 filePath = packagedDocument.path
             } else if filePath.isEmpty || !FileManager.default.fileExists(atPath: filePath) {
@@ -289,6 +306,14 @@ public final class MarginNoteImporter {
                 }
             }
 
+            #else
+            // An archive must never direct the mobile importer to sandbox files.
+            // Keep missing books available for Locate without trusting their paths.
+            let ext = (fileName as NSString).pathExtension.lowercased()
+            let suffix = ["mp4", "mov", "m4v"].contains(ext) ? ext : "pdf"
+            filePath = (packagedDocument ?? documentsDestinationDirectory
+                .appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)).path
+            #endif
             // Only add documents that have a file path
             guard !filePath.isEmpty else {
                 continue
@@ -306,10 +331,12 @@ public final class MarginNoteImporter {
                 }
             }
 
+            #if os(macOS)
             if copyDocuments && FileManager.default.fileExists(atPath: filePath) {
                 let sidecar = URL(fileURLWithPath: filePath).appendingPathExtension("md5")
                 try? md5.write(to: sidecar, atomically: true, encoding: .utf8)
             }
+            #endif
 
             let lowerExt = (filePath as NSString).pathExtension.lowercased()
             let docType: String
@@ -371,10 +398,12 @@ public final class MarginNoteImporter {
                 let cleanTitle = docURL.deletingPathExtension().lastPathComponent
                 let totalPages = PDFKit.PDFDocument(url: docURL)?.pageCount ?? 0
                 let md5 = topicToBookMD5s.values.first?.first ?? UUID().uuidString
+                #if os(macOS)
                 let sidecar = docURL.appendingPathExtension("md5")
                 if !FileManager.default.fileExists(atPath: sidecar.path) {
                     try? md5.write(to: sidecar, atomically: true, encoding: .utf8)
                 }
+                #endif
                 let lowerExt = docURL.pathExtension.lowercased()
                 let docType: String
                 if ["mp4", "mov", "m4v", "mkv", "avi", "webm"].contains(lowerExt) {
@@ -444,14 +473,14 @@ public final class MarginNoteImporter {
         ]
 
         var mediaHashCache: [String: String] = [:]
-        func convertMediaToHEIC(_ md5: String) -> String? {
+        func importImage(_ md5: String) -> String? {
             guard copyMedia else { return md5 }
             if let cached = mediaHashCache[md5] {
                 return cached
             }
             if let storage = self.mediaStorage {
                 if let data = self.fetchMediaBlob(from: source, md5: md5) ?? self.findMediaInFiles(md5: md5, candidateDirs: mediaSearchDirs) {
-                    if let newHash = try? storage.saveImage(data, format: "heic", quality: 0.85) {
+                    if let newHash = try? storage.saveImportedImage(data) {
                         mediaHashCache[md5] = newHash
                         return newHash
                     }
@@ -510,10 +539,7 @@ public final class MarginNoteImporter {
             let highlightPicRaw = first(row, ["ZHIGHLIGHT_PIC", "ZHIGHLIGHTPIC", "ZHIGHLIGHT_PHOTO", "ZPIC"])
             let picInfo = parseHighlightPic(highlightPicRaw)
 
-            var picHash = first(row, ["ZHIGHLIGHTPICHASH"])
-            if picHash == nil, let paintMD5 = picInfo.paintMD5 {
-                picHash = convertMediaToHEIC(paintMD5)
-            }
+            var picHash = (first(row, ["ZHIGHLIGHTPICHASH"]) ?? picInfo.paintMD5).flatMap(importImage)
 
             var highlightRects = parseHighlightRects(first(row, ["ZHIGHLIGHTS"]))
             if highlightRects.isEmpty && !picInfo.rects.isEmpty {
@@ -632,6 +658,10 @@ public final class MarginNoteImporter {
             }
         }
 
+        guard Set(cards.map(\.id)).count == cards.count, Set(topics.map(\.id)).count == topics.count else {
+            throw DatabaseError.open("Duplicate notebook or card identifiers in MarginNote data.")
+        }
+
         // For MarginNote libraries, backups, or exports, filter out the top-level document root note
         // that is the father of all other cards in each topic, promoting its direct children to roots.
         let cardsByTopic = Dictionary(grouping: cards, by: \.topicId)
@@ -717,6 +747,7 @@ public final class MarginNoteImporter {
         return result
     }
 
+    #if os(macOS)
     @discardableResult
     public func importInto(
         _ database: Database,
@@ -775,37 +806,7 @@ public final class MarginNoteImporter {
             // Remove only unused catalog entries, never shared documents or physical source files.
             // Do this before insertDocument's legacy same-title deduplication can adopt the old hash.
             for id in retiredCandidates { _ = try database.retireUnreferencedImportDocument(id: id) }
-            for folder in result.folders { try database.insertFolder(folder) }
-            for document in result.documents {
-                try database.insertDocument(document, deduplicateByTitle: !replacementHashes.contains(document.md5))
-            }
-            var applied = result
-            applied.documents = try result.documents.map { try database.getDocumentByPath(filePath: $0.filePath) ?? $0 }
-            let remappedHashes = Dictionary(zip(result.documents.map(\.md5), applied.documents.map(\.md5)),
-                                            uniquingKeysWith: { _, latest in latest })
-            applied.cards = try result.cards.map { card in
-                var card = card
-                card.topicId = mapping[card.topicId] ?? card.topicId
-                if let hash = card.bookMD5, let canonical = remappedHashes[hash] {
-                    card.bookMD5 = canonical
-                }
-                try database.insertCard(card)
-                return card
-            }
-            applied.links = try result.links.map { link in
-                var link = link
-                link.topicId = mapping[link.topicId] ?? link.topicId
-                try database.insertLink(link)
-                return link
-            }
-            for item in result.reviewItems { try database.upsertReviewItem(item) }
-            for (fragment, owner) in result.mergedNoteOwners {
-                try database.recordImportedNoteAlias(fragment: fragment, owner: owner)
-            }
-            applied.topics = try result.topics.map { try database.getTopic(id: mapping[$0.id] ?? $0.id) ?? $0 }
-            for topic in applied.topics {
-                try database.markImportedNoteMergesResolved(in: topic.id)
-            }
+            let applied = try insertContents(result, into: database, mapping: mapping, replacementHashes: replacementHashes)
             if let packageURL {
                 try ImportedPackageStore.retain(url: packageURL, result: applied, database: database)
             }
@@ -822,6 +823,54 @@ public final class MarginNoteImporter {
         return result
     }
 
+    #endif
+
+    static func insertIntoNewLibrary(_ result: MarginNoteImportResult, database: Database) throws {
+        try database.transaction {
+            guard try database.allTopics().isEmpty, try database.allDocuments().isEmpty else {
+                throw DatabaseError.open("Import requires an empty library.")
+            }
+            for topic in result.topics { try database.insertTopic(topic) }
+            _ = try insertContents(result, into: database, mapping: [:], replacementHashes: Set(result.documents.map(\.md5)))
+        }
+    }
+
+    private static func insertContents(_ result: MarginNoteImportResult, into database: Database,
+                                       mapping: [UUID: UUID], replacementHashes: Set<String>) throws -> MarginNoteImportResult {
+        for folder in result.folders { try database.insertFolder(folder) }
+        for document in result.documents {
+            try database.insertDocument(document, deduplicateByTitle: !replacementHashes.contains(document.md5))
+        }
+        var applied = result
+        applied.documents = try result.documents.map { try database.getDocumentByPath(filePath: $0.filePath) ?? $0 }
+        let remappedHashes = Dictionary(zip(result.documents.map(\.md5), applied.documents.map(\.md5)),
+                                        uniquingKeysWith: { _, latest in latest })
+        applied.cards = try result.cards.map { card in
+            var card = card
+            card.topicId = mapping[card.topicId] ?? card.topicId
+            if let hash = card.bookMD5, let canonical = remappedHashes[hash] {
+                card.bookMD5 = canonical
+            }
+            try database.insertCard(card)
+            return card
+        }
+        applied.links = try result.links.map { link in
+            var link = link
+            link.topicId = mapping[link.topicId] ?? link.topicId
+            try database.insertLink(link)
+            return link
+        }
+        for item in result.reviewItems { try database.upsertReviewItem(item) }
+        for (fragment, owner) in result.mergedNoteOwners {
+            try database.recordImportedNoteAlias(fragment: fragment, owner: owner)
+        }
+        applied.topics = try result.topics.map { try database.getTopic(id: mapping[$0.id] ?? $0.id) ?? $0 }
+        for topic in applied.topics {
+            try database.markImportedNoteMergesResolved(in: topic.id)
+        }
+        return applied
+    }
+
     private static func rows(in db: OpaquePointer, table: String, columns: String = "*") throws -> [[String: String?]] {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT \(columns) FROM \(table)", -1, &statement, nil) == SQLITE_OK,
@@ -831,7 +880,8 @@ public final class MarginNoteImporter {
         defer { sqlite3_finalize(statement) }
 
         var result: [[String: String?]] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
+        var status = sqlite3_step(statement)
+        while status == SQLITE_ROW {
             var row: [String: String?] = [:]
             for index in 0..<sqlite3_column_count(statement) {
                 let name = String(cString: sqlite3_column_name(statement, index)).uppercased()
@@ -850,7 +900,9 @@ public final class MarginNoteImporter {
                 }
             }
             result.append(row)
+            status = sqlite3_step(statement)
         }
+        guard status == SQLITE_DONE else { throw DatabaseError.sqlite(String(cString: sqlite3_errmsg(db))) }
         return result
     }
 
@@ -896,6 +948,7 @@ public final class MarginNoteImporter {
         }
     }
 
+    #if os(macOS)
     struct ArchivedNoteMetadata {
         var richComments: [UUID: [RichNoteComment]] = [:]
         var tags: [UUID: MarginNoteTags.Assignment] = [:]
@@ -949,6 +1002,12 @@ public final class MarginNoteImporter {
         return metadata
     }
 
+    #endif
+    private static func decodeSelection(_ data: Data) -> Any? {
+        let classes: [AnyClass] = [NSArray.self, NSDictionary.self, NSString.self, NSNumber.self, NSData.self, NSValue.self, NSNull.self, NSDate.self]
+        return try? NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: data)
+    }
+
     private func parsePoint(_ raw: String?) -> CGPoint? {
         guard let raw else { return nil }
         let values = raw
@@ -962,7 +1021,7 @@ public final class MarginNoteImporter {
 
     private func zeroBasedPage(_ raw: String?) -> Int? {
         guard let raw, let page = Int(raw) else { return nil }
-        return max(0, page - 1)
+        return page > 0 ? page - 1 : 0
     }
 
     private func parseHighlightRects(_ raw: String?) -> [HighlightRect] {
@@ -975,7 +1034,7 @@ public final class MarginNoteImporter {
         func addRect(page: Int, rect: CGRect) {
             guard rect.width > 0, rect.height > 0 else { return }
             result.append(HighlightRect(
-                page: max(0, page - 1),
+                page: page > 0 ? page - 1 : 0,
                 x: rect.origin.x,
                 y: rect.origin.y,
                 width: rect.size.width,
@@ -983,7 +1042,8 @@ public final class MarginNoteImporter {
             ))
         }
 
-        func walk(_ value: Any) {
+        func walk(_ value: Any, depth: Int = 0) {
+            guard depth < 64 else { return }
             if let dict = value as? [String: Any] {
                 if let gzData = dict["textSelData"] as? Data,
                    let decompressed = decompressGzip(gzData),
@@ -1021,18 +1081,15 @@ public final class MarginNoteImporter {
                     }
                 }
                 for child in dict.values {
-                    walk(child)
+                    walk(child, depth: depth + 1)
                 }
             } else if let array = value as? [Any] {
-                for child in array { walk(child) }
+                for child in array { walk(child, depth: depth + 1) }
             }
         }
 
-        if let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) {
-            unarchiver.requiresSecureCoding = false
-            if let root = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) {
-                walk(root)
-            }
+        if let root = Self.decodeSelection(data) {
+            walk(root)
         } else if let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
             walk(plist)
         }
@@ -1040,6 +1097,7 @@ public final class MarginNoteImporter {
         var seen = Set<String>()
         var unique: [HighlightRect] = []
         for r in result {
+            guard [r.x, r.y, r.width, r.height].allSatisfy({ abs($0) < 1e12 }) else { continue }
             let key = "\(r.page)_\(Int((r.y / 2).rounded()))_\(Int((r.x / 4).rounded()))_\(Int((r.width / 4).rounded()))"
             if seen.insert(key).inserted {
                 unique.append(r)
@@ -1072,6 +1130,7 @@ public final class MarginNoteImporter {
                     break
                 }
                 let count = bufferSize - Int(stream.avail_out)
+                guard decompressed.count + count <= 32 * 1024 * 1024 else { decompressed.removeAll(); break }
                 decompressed.append(buffer, count: count)
                 if status == Z_STREAM_END { break }
                 if stream.avail_out > 0 { break }
@@ -1083,7 +1142,12 @@ public final class MarginNoteImporter {
 
     private func parseRect(_ raw: Any) -> CGRect? {
         if let val = raw as? NSValue {
+            guard String(cString: val.objCType).hasPrefix("{CGRect=") else { return nil }
+            #if os(iOS)
+            return val.cgRectValue
+            #else
             return val.rectValue
+            #endif
         }
         if let dict = raw as? [String: Any] {
             if let x = (dict["x"] as? NSNumber)?.doubleValue,
@@ -1158,6 +1222,7 @@ public final class MarginNoteImporter {
     }
 
     private func findMediaInFiles(md5: String, candidateDirs: [URL]) -> Data? {
+        guard !md5.contains("/"), !md5.contains("\0"), md5 != ".", md5 != ".." else { return nil }
         let fileManager = FileManager.default
         for dir in candidateDirs {
             let direct = dir.appendingPathComponent(md5)
@@ -1210,7 +1275,8 @@ public final class MarginNoteImporter {
         var paintMD5: String?
         var rects: [HighlightRect] = []
 
-        func inspect(_ root: Any) {
+        func inspect(_ root: Any, depth: Int = 0) {
+            guard depth < 64 else { return }
             if let dict = root as? [String: Any] {
                 if let paint = dict["paint"] as? String, !paint.isEmpty {
                     paintMD5 = paint
@@ -1229,7 +1295,7 @@ public final class MarginNoteImporter {
                             }
                             if let page, let rObj = selDict["rect"], let r = parseRect(rObj) {
                                 rects.append(HighlightRect(
-                                    page: max(0, page - 1),
+                                    page: page > 0 ? page - 1 : 0,
                                     x: r.origin.x,
                                     y: r.origin.y,
                                     width: r.size.width,
@@ -1241,25 +1307,56 @@ public final class MarginNoteImporter {
                 }
                 for v in dict.values {
                     if !(v is String) && !(v is NSNumber) {
-                        inspect(v)
+                        inspect(v, depth: depth + 1)
                     }
                 }
             } else if let arr = root as? [Any] {
                 for v in arr {
-                    inspect(v)
+                    inspect(v, depth: depth + 1)
                 }
             }
         }
 
-        if let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) {
-            unarchiver.requiresSecureCoding = false
-            if let root = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) {
-                inspect(root)
-            }
+        if let root = Self.decodeSelection(data) {
+            inspect(root)
         } else if let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
             inspect(plist)
         }
 
         return HighlightPicInfo(paintMD5: paintMD5, rects: rects)
+    }
+}
+
+extension MediaStorage {
+    public static func extractImageData(from rawData: Data) -> Data? {
+        if isImageBytes(rawData) {
+            return rawData
+        }
+        if rawData.starts(with: [0x62, 0x70, 0x6C, 0x69, 0x73, 0x74]) {
+            if let plist = try? PropertyListSerialization.propertyList(from: rawData, options: [], format: nil) as? [String: Any],
+               let objects = plist["$objects"] as? [Any] {
+                for obj in objects {
+                    if let d = obj as? Data, isImageBytes(d) {
+                        return d
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func isImageBytes(_ data: Data) -> Bool {
+        if data.count < 8 { return false }
+        // PNG
+        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return true }
+        // JPEG
+        if data.starts(with: [0xFF, 0xD8, 0xFF]) { return true }
+        // GIF
+        if data.starts(with: [0x47, 0x49, 0x46]) { return true }
+        // TIFF (Intel / Motorola)
+        if data.starts(with: [0x49, 0x49, 0x2A, 0x00]) || data.starts(with: [0x4D, 0x4D, 0x00, 0x2A]) { return true }
+        // HEIC / AVIF
+        if data.count >= 12 && data[4...7] == Data([0x66, 0x74, 0x79, 0x70]) { return true }
+        return false
     }
 }

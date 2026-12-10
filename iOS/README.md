@@ -342,6 +342,27 @@ previous paths and may need relinking.
 python3 scripts/mobile-library.py restore "/path/to/MarginGraph-export" "/path/to/Restored study"
 ```
 
+### Import MarginNote 3 directly
+
+Choose **Add → Import MarginNote 3…** or the same action under **Libraries**.
+Select a trusted `.marginpkg`, a ZIP-based backup with one notes database,
+or a standalone `.marginnotes` or MarginNote `.sqlite` file in Files. The
+first Xcode build resolves ZIPFoundation 0.9.20. Imports run locally.
+
+Each import opens a separate library. A single notebook opens in the reader.
+Use Libraries to switch back. Mobile reads the same cards, hierarchy, links,
+tags, formatted comments and review data as the Mac importer. Bundled PDFs,
+supported videos and available card images are copied into mobile storage.
+Use **Locate source** for a missing book. A standalone database cannot grant
+access to other files named in its records.
+
+**Share original MarginNote file** returns the exact input, including native
+metadata. It excludes subsequent edits. Use **Export library with files**
+to transfer edits and share the original separately if needed. Allow space
+for the retained input, unpacked contents and working database. Use the Mac
+for merging into existing notebooks, directory backups and generating
+edited MarginNote packages.
+
 ### Transfer only the database
 
 Use a **trusted standalone snapshot**. On the Mac, SQLite's backup command
@@ -365,7 +386,7 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 ## Scope
 
 The mobile target compiles shared database, model, layout, review and
-export sources directly. Use the Mac for native MarginNote archives and
+export sources directly. Use the Mac for edited MarginNote package export,
 legacy metadata recovery, ebook conversion and complex rich text such as
 tables. Mobile supports automatic and freeform
 maps with reference lines. External media assets embedded in desktop

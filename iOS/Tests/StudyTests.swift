@@ -1596,3 +1596,65 @@ extension StudyTests {
     XCTAssertEqual(try LiteratureNote.open(in: folder, entry: entry, kind: .book).bytes, note.bytes)
   }
 }
+
+extension StudyTests {
+  @MainActor func testNativePackageKeepsSourceCardsImagesAndReview() throws {
+    let input = try sampleMarginNote(in: library.root)
+    let bytes = try Data(contentsOf: input)
+    let next = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: next.root) }
+    let (_, missing) = try next.importMarginNote(input)
+    XCTAssertEqual(missing, 0)
+    let db = try next.open()
+    let topic = try XCTUnwrap(db.allTopics().first)
+    XCTAssertEqual(topic.title, "Archive notebook")
+    let book = try XCTUnwrap(db.allDocuments().first)
+    XCTAssertEqual(PDFDocument(url: next.source(book))?.pageCount, 2)
+    XCTAssertEqual(book.filePath, next.source(book).lastPathComponent)
+    let cards = try db.cardsForTopic(id: topic.id)
+    XCTAssertEqual(cards.count, 2)
+    let card = try XCTUnwrap(cards.first { $0.title == "Archive card" })
+    XCTAssertEqual(card.startPage, 1)
+    XCTAssertEqual(try db.reviewItem(cardId: card.id)?.repetitions, 3)
+    XCTAssertEqual(cards.first { $0.title == "Linked card" }?.groupNoteId, card.id)
+    XCTAssertTrue(try db.linksForTopic(id: topic.id).isEmpty)
+    let image = try XCTUnwrap(next.imageURL(XCTUnwrap(card.highlightPicHash)))
+    XCTAssertNotNil(UIImage(contentsOfFile: image.path))
+    XCTAssertThrowsError(try next.importMarginNote(input))
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(next.originalPackage)), bytes)
+    XCTAssertEqual(try Data(contentsOf: input), bytes)
+  }
+
+  @MainActor func testNativePackageRejectsTraversalAndAmbiguousDatabases() throws {
+    for path in ["../escape", "/absolute", "duplicate.sqlite", "Notebook/Field notes.pdf"] {
+      let input = try sampleMarginNote(in: library.root, extraPath: path)
+      let next = Library(id: UUID())
+      XCTAssertThrowsError(try next.importMarginNote(input))
+      XCTAssertFalse(FileManager.default.fileExists(atPath: next.root.path))
+    }
+  }
+
+  @MainActor func testNativePackageRejectsCorruptDocument() throws {
+    let package = try sampleMarginNote(in: library.root)
+    var bytes = try Data(contentsOf: package)
+    let pdf = try XCTUnwrap(bytes.range(of: Data("%PDF-".utf8)))
+    bytes[pdf.lowerBound] ^= 1
+    try bytes.write(to: package)
+    let next = Library(id: UUID())
+    XCTAssertThrowsError(try next.importMarginNote(package))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: next.root.path))
+  }
+
+  @MainActor func testNativeNotesIgnoreExternalPathsAndKeepRelinkableBook() throws {
+    let package = try sampleMarginNote(in: library.root)
+    let notes = package.deletingLastPathComponent().appending(path: "Notes.marginnotes")
+    let next = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: next.root) }
+    let (db, missing) = try next.importMarginNote(notes)
+    XCTAssertEqual(missing, 2)
+    let book = try XCTUnwrap(db.allDocuments().first)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: next.source(book).path))
+    XCTAssertEqual(book.filePath, book.originalPDFName)
+    XCTAssertEqual(try db.allTopics().first?.bookMD5List, ["book"])
+  }
+}

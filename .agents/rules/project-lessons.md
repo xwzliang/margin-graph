@@ -1718,3 +1718,19 @@ the same whitespace normalization used on save.
   Recheck the name and exact bytes before replacing it and keep a conflicting
   draft available to share. Exercise the nested Files picker separately
   from tests that provide a temporary directory.
+
+### Native MarginNote import on mobile
+
+- Use the shared SQLite parser and hierarchy restoration. A native mind link
+  can become a parent relationship and disappear from the reference list.
+  Assert both the restored parent and the absence of a duplicate reference.
+- Unpack only regular entries into a fresh staging directory. Check paths,
+  sizes and CRCs. Never resolve a database-supplied absolute path on mobile.
+  Register absent books under their own mobile IDs for Locate source. Ahrens
+  contains two book records and only one PDF.
+- Keep the original input separate from edited library exports. Activate a
+  new library only after its files and transaction succeed. Isolated UI tests
+  must leave the user's saved library list and active selection intact.
+- Check both Add and Libraries. Open Outline on compact screens before
+  looking for cards. Exercise the Files picker separately from fixture tests
+  by saving a sample original locally and importing it again.
