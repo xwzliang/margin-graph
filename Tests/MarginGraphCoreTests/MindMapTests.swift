@@ -1341,3 +1341,147 @@ final class MindMapTests: XCTestCase {
     }
 }
 
+
+extension MindMapTests {
+    func testMapDropHitZonesExcludeEntireBranch() {
+        let topic = UUID()
+        let root = NoteCard(topicId: topic)
+        let child = NoteCard(topicId: topic, groupNoteId: root.id)
+        let other = NoteCard(topicId: topic)
+        let frames = [root.id: CGRect(x: 0, y: 0, width: 220, height: 60),
+                      child.id: CGRect(x: 300, y: 0, width: 220, height: 60),
+                      other.id: CGRect(x: 0, y: 130, width: 220, height: 80)]
+        let targets = MindMapDragTargets(draggedID: root.id, cards: [root, child, other],
+                                         frames: frames, visible: Set(frames.keys))
+        func drop(_ x: CGFloat, _ y: CGFloat) -> MapDrop? {
+            targets.drop(at: CGPoint(x: x, y: y), frames: frames, scale: 1.5)
+        }
+        XCTAssertNil(drop(10, 15))
+        XCTAssertNil(drop(310, 15))
+        XCTAssertEqual(drop(100, 130), .beside(other.id, after: false))
+        XCTAssertEqual(drop(100, 170), .child(other.id))
+        XCTAssertEqual(drop(100, 214), .beside(other.id, after: true))
+        XCTAssertEqual(drop(600, 400), .root(CGPoint(x: 600, y: 400)))
+    }
+
+    func testMapMoveMigrationOrderingAndUndo() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Order")
+        try db.insertTopic(topic)
+        let first = NoteCard(topicId: topic.id, title: "First", startPage: 1)
+        let last = NoteCard(topicId: topic.id, title: "Last", startPage: 9)
+        for card in [first, last] { try db.insertCard(card) }
+        try db.execute("ALTER TABLE cards DROP COLUMN map_order; PRAGMA user_version = 15;")
+        try db.initializeSchema()
+        let cards = try db.cardsForTopic(id: topic.id)
+        XCTAssertTrue(cards.allSatisfy { $0.mapOrder == nil })
+        let move = try XCTUnwrap(db.moveBranch(last.id, to: .beside(first.id, after: false),
+            layer: nil, snapshot: cards, frames: TreeLayout.layout(cards: cards).frames))
+        let reopened = try db.notebookGraph(id: topic.id).cards
+        XCTAssertEqual(OutlineHierarchy.group(reopened)[nil]?.map(\.id), [last.id, first.id])
+        let frames = TreeLayout.layout(cards: reopened).frames
+        XCTAssertLessThan(try XCTUnwrap(frames[last.id]).minY, try XCTUnwrap(frames[first.id]).minY)
+        var edited = try XCTUnwrap(db.getCard(id: last.id))
+        edited.notesText = "Keep my notes"
+        try db.updateCard(edited)
+        try db.applyMapMove(move.reversed)
+        let restored = try XCTUnwrap(db.getCard(id: last.id))
+        XCTAssertNil(restored.mapOrder)
+        XCTAssertNil(restored.mindPos)
+        XCTAssertEqual(restored.notesText, edited.notesText)
+        XCTAssertEqual(restored.startPage, 9)
+        try db.applyMapMove(move)
+        XCTAssertThrowsError(try db.moveBranch(first.id, to: .child(last.id), layer: nil,
+                                                snapshot: cards, frames: frames))
+    }
+
+    func testMapMoveFoldCycleRollbackAndTitleOnlyRoot() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Branches")
+        try db.insertTopic(topic)
+        let parent = NoteCard(topicId: topic.id, title: "Real parent", isFolded: true)
+        let branch = NoteCard(topicId: topic.id, title: "Branch", startPage: 1)
+        let leaf = NoteCard(topicId: topic.id, title: "Leaf", groupNoteId: branch.id)
+        let cards = [parent, branch, leaf]
+        for card in cards { try db.insertCard(card) }
+        let frames = TreeLayout.layout(cards: cards).frames
+        XCTAssertNil(try db.moveBranch(branch.id, to: .child(leaf.id), layer: nil, snapshot: cards, frames: frames))
+        try db.execute("CREATE TRIGGER reject_branch BEFORE UPDATE ON cards WHEN NEW.group_note_id IS NOT NULL BEGIN SELECT RAISE(ABORT, 'rollback'); END;")
+        XCTAssertThrowsError(try db.moveBranch(branch.id, to: .child(parent.id), layer: nil, snapshot: cards, frames: frames))
+        XCTAssertEqual(try db.getCard(id: parent.id)?.isFolded, true)
+        XCTAssertNil(try db.getCard(id: branch.id)?.groupNoteId)
+        try db.execute("DROP TRIGGER reject_branch")
+        let move = try XCTUnwrap(db.moveBranch(branch.id, to: .child(parent.id), layer: nil, snapshot: cards, frames: frames))
+        let reopened = NoteCard.filterMarginNoteDocumentRootCard(from: try db.notebookGraph(id: topic.id).cards)
+        XCTAssertEqual(reopened.count, 3)
+        XCTAssertEqual(try db.getCard(id: parent.id)?.isFolded, false)
+        XCTAssertEqual(try db.getCard(id: leaf.id)?.groupNoteId, branch.id)
+        try db.applyMapMove(move.reversed)
+        XCTAssertEqual(try db.getCard(id: parent.id)?.isFolded, true)
+        XCTAssertNil(try db.getCard(id: branch.id)?.groupNoteId)
+    }
+
+    func testMapMoveChildLayerAndSiblingOrder() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Layer")
+        try db.insertTopic(topic)
+        let a = NoteCard(topicId: topic.id, title: "A", startPage: 1)
+        let b = NoteCard(topicId: topic.id, title: "B", startPage: 2)
+        let parent = NoteCard(topicId: topic.id, title: "Parent", mindLinks: [a.id, b.id], startPage: 0)
+        let layer = NoteCard(topicId: topic.id, title: "Child Map Test", mindLinks: [parent.id])
+        let cards = [a, b, parent, layer]
+        for card in cards { try db.insertCard(card) }
+        let projected = MindMapLayers.cards(in: layer.id, all: cards)
+        let frames = TreeLayout.layout(cards: projected).frames
+        _ = try db.moveBranch(b.id, to: .beside(a.id, after: false), layer: layer.id, snapshot: cards, frames: frames)
+        XCTAssertNil(try db.getCard(id: b.id)?.groupNoteId)
+        let reordered = try db.cardsForTopic(id: topic.id)
+        let layout = TreeLayout.layout(cards: MindMapLayers.cards(in: layer.id, all: reordered))
+        XCTAssertLessThan(try XCTUnwrap(layout.frames[b.id]).minY, try XCTUnwrap(layout.frames[a.id]).minY)
+        let move = try XCTUnwrap(db.moveBranch(b.id, to: .root(CGPoint(x: 900, y: 200)),
+            layer: layer.id, snapshot: reordered, frames: layout.frames))
+        let current = try db.cardsForTopic(id: topic.id)
+        let detached = MindMapLayers.cards(in: layer.id, all: current)
+        XCTAssertNil(try XCTUnwrap(detached.first { $0.id == b.id }).groupNoteId)
+        XCTAssertEqual(try db.getCard(id: parent.id)?.mindLinks, [a.id, b.id])
+        XCTAssertEqual(try db.getCard(id: layer.id)?.mindLinks, [parent.id, b.id])
+        try db.applyMapMove(move.reversed)
+        XCTAssertEqual(try db.getCard(id: layer.id)?.mindLinks, [parent.id])
+    }
+}
+
+extension MindMapTests {
+    func testOutlineReorderAfterMapDropAndConcurrentFold() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Shared ordering")
+        try db.insertTopic(topic)
+        let a = NoteCard(topicId: topic.id, title: "A", startPage: 1)
+        let b = NoteCard(topicId: topic.id, title: "B", startPage: 2)
+        let cards = [a, b]
+        for card in cards { try db.insertCard(card) }
+        _ = try db.moveBranch(b.id, to: .beside(a.id, after: false), layer: nil,
+                              snapshot: cards, frames: TreeLayout.layout(cards: cards).frames)
+        let move = try XCTUnwrap(db.reorderCard(id: b.id, before: nil))
+        try db.setCardFolded(id: a.id, folded: true)
+        XCTAssertEqual(try db.cardsForTopic(id: topic.id).sorted(by: TreeLayout.cardOrder).map(\.id), [a.id, b.id])
+        try db.applyMapMove(move.reversed)
+        XCTAssertTrue(try XCTUnwrap(db.getCard(id: a.id)).isFolded)
+        XCTAssertEqual(try db.cardsForTopic(id: topic.id).sorted(by: TreeLayout.cardOrder).map(\.id), [b.id, a.id])
+    }
+
+    func testMapUndoRejectsNewAncestorCycle() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Concurrent edits")
+        try db.insertTopic(topic)
+        let a = NoteCard(topicId: topic.id, startPage: 0)
+        let b = NoteCard(topicId: topic.id, groupNoteId: a.id, startPage: 1)
+        let c = NoteCard(topicId: topic.id, startPage: 2)
+        let cards = [a, b, c]
+        for card in cards { try db.insertCard(card) }
+        let move = try XCTUnwrap(db.moveBranch(b.id, to: .child(c.id), layer: nil,
+            snapshot: cards, frames: TreeLayout.layout(cards: cards).frames))
+        try db.reparentCard(id: a.id, to: b.id)
+        XCTAssertThrowsError(try db.applyMapMove(move.reversed))
+        XCTAssertEqual(try db.getCard(id: b.id)?.groupNoteId, c.id)
+    }
+}

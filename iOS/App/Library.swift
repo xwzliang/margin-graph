@@ -71,6 +71,16 @@ struct MobileApp: App {
             }
           } else if CommandLine.arguments.contains("-sampleAnnotations") {
             load(try annotatedSample(sample, in: library.root))
+          } else if CommandLine.arguments.contains("-sampleMapDrag") {
+            load(sample) { book in
+              guard let topic = try fixture.allTopics().first else { return }
+              for (index, title) in ["Observe", "Practice", "Review"].enumerated() {
+                let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: title,
+                  notesText: "Stage \(index + 1)", startPage: index == 2 ? 1 : 0)
+                try fixture.insertCard(card)
+              }
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleMapSearch") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }

@@ -193,6 +193,17 @@ device builds. The Mac app still builds through Swift Package Manager.
   bring the document back. **Read** fills the window with the document.
   Map zoom and outline search stay in the open notebook when switching
   views. Pinch the map or use its zoom controls.
+- In **Tree**, touch and hold a card, then drag it. Drop on the center
+  of another card to become its child. A blue line at the top or bottom
+  inserts the branch before or after that card. Drop on empty paper to
+  return to the top level. Dropping beyond the last column starts a new
+  column. The map opens the destination branch and follows the moved card.
+  The curved arrows undo and redo moves while the notebook stays open.
+  VoiceOver offers move up, move down, indent and outdent where applicable.
+  Manual order takes precedence over source pages in the affected group.
+  Mac and mobile read the same order from the library. Older versions
+  ignore the extra order field. Use the + or − beside a branch to fold it
+  or show its children.
 - In **Map**, tap **Freeform** to see saved card positions. Tap **Move cards**,
   drag a title, then tap **Done** to pan or open cards again. Each drop saves
   immediately. **Reset position** clears that card’s saved coordinates.

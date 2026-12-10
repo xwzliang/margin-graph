@@ -49,6 +49,7 @@
 		FDC112B71F6C426ABBB89301 /* AddToDeckSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDC112B71F6C426ABBB89302 /* AddToDeckSheet.swift */; };
 		FDC112B71F6C426ABBB89201 /* MapCardToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDC112B71F6C426ABBB89202 /* MapCardToolbar.swift */; };
 		1235CD736E794358825CCA64 /* MindMapSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A908E3DD96324752A40EE0FF /* MindMapSearch.swift */; };
+		BE421A736E794358825CCA64 /* MindMapDragTargets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD12E3DD96324752A40EE0FF /* MindMapDragTargets.swift */; };
 		942D686A2AC02C3B0F6BE374 /* DeepLinkHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33EB03A78DA3D83DA85E1ECA /* DeepLinkHandler.swift */; };
 		98BBA0C557B34D12A9C56383 /* MarginNoteHierarchy.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADE71DA92AF292C94AFEC80F /* MarginNoteHierarchy.swift */; };
 		A66BC8795EEA2F9772C7C475 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A07B208A9A1F0EEA701DAE46 /* Foundation.framework */; };
@@ -72,6 +73,7 @@
 		CA87DB17EC214FBBBA819AA1 /* PDFVersions.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA87DB17EC214FBBBA819AA2 /* PDFVersions.swift */; };
 		F5779EE4197B926AEF28AE4C /* Study.swift in Sources */ = {isa = PBXBuildFile; fileRef = 240C906DE69124532482D01D /* Study.swift */; };
 		272C7934BDEC4150AEE4170F /* MapSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CD9CE8424B04D47BEDBB4BA /* MapSearch.swift */; };
+		AD2C7934BDEC4150AEE4170F /* MapDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */; };
 		17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5185D85647492E88AB84F0 /* Review.swift */; };
 		75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27F9504C0AD420DA38F6F7A /* Ink.swift */; };
 		5E602FE6076244D59D4DEDF1 /* MapLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335FF5AA658D40BCBFCA4A47 /* MapLayers.swift */; };
@@ -110,6 +112,7 @@
 		CA87DB17EC214FBBBA819AA2 /* PDFVersions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFVersions.swift; path = App/PDFVersions.swift; sourceTree = "<group>"; };
 		240C906DE69124532482D01D /* Study.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Study.swift; path = App/Study.swift; sourceTree = "<group>"; };
 		1CD9CE8424B04D47BEDBB4BA /* MapSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapSearch.swift; path = App/MapSearch.swift; sourceTree = "<group>"; };
+		ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapDrag.swift; path = App/MapDrag.swift; sourceTree = "<group>"; };
 		EB5185D85647492E88AB84F0 /* Review.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Review.swift; path = App/Review.swift; sourceTree = "<group>"; };
 		C27F9504C0AD420DA38F6F7A /* Ink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Ink.swift; path = App/Ink.swift; sourceTree = "<group>"; };
 		335FF5AA658D40BCBFCA4A47 /* MapLayers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapLayers.swift; path = App/MapLayers.swift; sourceTree = "<group>"; };
@@ -158,6 +161,7 @@
 		FDC112B71F6C426ABBB89302 /* AddToDeckSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AddToDeckSheet.swift; path = ../Sources/MarginGraphCore/Views/AddToDeckSheet.swift; sourceTree = "<group>"; };
 		FDC112B71F6C426ABBB89202 /* MapCardToolbar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapCardToolbar.swift; path = ../Sources/MarginGraphCore/MindMap/MapCardToolbar.swift; sourceTree = "<group>"; };
 		A908E3DD96324752A40EE0FF /* MindMapSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MindMapSearch.swift; path = ../Sources/MarginGraphCore/MindMap/MindMapSearch.swift; sourceTree = "<group>"; };
+		BD12E3DD96324752A40EE0FF /* MindMapDragTargets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MindMapDragTargets.swift; path = ../Sources/MarginGraphCore/MindMap/MindMapDragTargets.swift; sourceTree = "<group>"; };
 		8C2C28428148AFA85D281B62 /* Models.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Models.swift; path = ../Sources/MarginGraphCore/Models.swift; sourceTree = "<group>"; };
 		A06DD4666557659EF39D38D8 /* MarginGraph.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MarginGraph.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A07B208A9A1F0EEA701DAE46 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS14.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
@@ -251,6 +255,7 @@
 				CA87DB17EC214FBBBA819AA2 /* PDFVersions.swift */,
 				240C906DE69124532482D01D /* Study.swift */,
 				1CD9CE8424B04D47BEDBB4BA /* MapSearch.swift */,
+				ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */,
 				EB5185D85647492E88AB84F0 /* Review.swift */,
 				C27F9504C0AD420DA38F6F7A /* Ink.swift */,
 				335FF5AA658D40BCBFCA4A47 /* MapLayers.swift */,
@@ -291,6 +296,7 @@
 				FDC112B71F6C426ABBB89302 /* AddToDeckSheet.swift */,
 				FDC112B71F6C426ABBB89202 /* MapCardToolbar.swift */,
 				A908E3DD96324752A40EE0FF /* MindMapSearch.swift */,
+				BD12E3DD96324752A40EE0FF /* MindMapDragTargets.swift */,
 				0737C10B2C9D432DBA7A1E9A /* OutlineHierarchy.swift */,
 				7E4C623ACABBE50654DEDC1D /* MarkdownExporter.swift */,
 				B521D6AC681C4D87BA1B6173 /* AnkiExporter.swift */,
@@ -478,6 +484,7 @@
 				FDC112B71F6C426ABBB89301 /* AddToDeckSheet.swift in Sources */,
 				FDC112B71F6C426ABBB89201 /* MapCardToolbar.swift in Sources */,
 				1235CD736E794358825CCA64 /* MindMapSearch.swift in Sources */,
+				BE421A736E794358825CCA64 /* MindMapDragTargets.swift in Sources */,
 				42AEE74FC1EB40CE49BAAD6C /* OutlineHierarchy.swift in Sources */,
 				DF560646671F8A3DEA8E26EF /* MarkdownExporter.swift in Sources */,
 				AD2B955670CD412EA8487411 /* AnkiExporter.swift in Sources */,
@@ -497,6 +504,7 @@
 				CA87DB17EC214FBBBA819AA1 /* PDFVersions.swift in Sources */,
 				F5779EE4197B926AEF28AE4C /* Study.swift in Sources */,
 				272C7934BDEC4150AEE4170F /* MapSearch.swift in Sources */,
+				AD2C7934BDEC4150AEE4170F /* MapDrag.swift in Sources */,
 				17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */,
 				75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */,
 				5E602FE6076244D59D4DEDF1 /* MapLayers.swift in Sources */,

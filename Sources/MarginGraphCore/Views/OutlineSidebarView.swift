@@ -172,13 +172,13 @@ public struct OutlineSidebarView: View {
             result.append(OutlineRowModel(card: card, depth: depth))
 
             if !card.isFolded {
-                for child in (grouped[card.id] ?? []).sorted(by: sortCards) {
+                for child in (grouped[card.id] ?? []).sorted(by: OutlineHierarchy.cardOrder) {
                     append(child, depth: depth + 1, ancestorMatched: ancestorMatched || directMatch)
                 }
             }
         }
 
-        for root in (grouped[nil] ?? []).sorted(by: sortCards) {
+        for root in (grouped[nil] ?? []).sorted(by: OutlineHierarchy.cardOrder) {
             append(root, depth: 0, ancestorMatched: false)
         }
 
@@ -204,7 +204,7 @@ public struct OutlineSidebarView: View {
     private func previousSibling(of card: NoteCard) -> NoteCard? {
         let siblings = cards
             .filter { $0.groupNoteId == card.groupNoteId }
-            .sorted(by: sortCards)
+            .sorted(by: OutlineHierarchy.cardOrder)
 
         guard let index = siblings.firstIndex(where: { $0.id == card.id }),
               index > 0 else {
@@ -214,11 +214,6 @@ public struct OutlineSidebarView: View {
         return siblings[index - 1]
     }
 
-    nonisolated private func sortCards(_ lhs: NoteCard, _ rhs: NoteCard) -> Bool {
-        let ly = lhs.mindPos?.y ?? CGFloat(lhs.createdAt.timeIntervalSince1970)
-        let ry = rhs.mindPos?.y ?? CGFloat(rhs.createdAt.timeIntervalSince1970)
-        return ly < ry
-    }
 }
 
 private struct OutlineRowModel {

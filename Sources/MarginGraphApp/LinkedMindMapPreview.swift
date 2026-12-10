@@ -51,7 +51,6 @@ struct LinkedMindMapPreview: View {
                 topics: model.topics, selectedTopic: topic,
                 onSelectTopic: { load(topic: $0) },
                 onSelect: { selectedID = $0?.id },
-                onMove: { _, _ in }, onReparent: { _, _ in },
                 onToggleFold: { id, folded in
                     if let index = cards.firstIndex(where: { $0.id == id }) { cards[index].isFolded = folded }
                 },

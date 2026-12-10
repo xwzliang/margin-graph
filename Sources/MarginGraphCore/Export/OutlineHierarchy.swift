@@ -41,7 +41,10 @@ enum OutlineHierarchy {
         }
     }
 
-    nonisolated private static func cardOrder(_ lhs: NoteCard, _ rhs: NoteCard) -> Bool {
+    nonisolated static func cardOrder(_ lhs: NoteCard, _ rhs: NoteCard) -> Bool {
+        if lhs.mapOrder != rhs.mapOrder {
+            return (lhs.mapOrder ?? .max) < (rhs.mapOrder ?? .max)
+        }
         let ly = lhs.mindPos?.y ?? CGFloat(lhs.createdAt.timeIntervalSince1970)
         let ry = rhs.mindPos?.y ?? CGFloat(rhs.createdAt.timeIntervalSince1970)
         return ly == ry ? lhs.createdAt < rhs.createdAt : ly < ry

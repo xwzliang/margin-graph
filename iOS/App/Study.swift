@@ -194,6 +194,10 @@ struct Study: View {
   @Binding var zoom: CGFloat
   @Binding var overviewExpanded: Bool?
   @Binding var query: String
+  let dropBranch: (UUID, MapDrop, [UUID: CGRect]) -> Void
+  let history: MapHistory
+  let reverseMove: (Bool) -> Void
+  @State private var drag = MapDrag()
   @State private var arranging = false
   var body: some View {
     let searching = map && search.presented && !search.query.isEmpty
@@ -204,13 +208,16 @@ struct Study: View {
         "No cards yet", systemImage: "rectangle.stack",
         description: Text("Tap + to write a card, or select PDF text and tap Excerpt."))
     } else if map {
-      let placement = MobileMapLayout(rows.map(\.card), freeform: freeform)
+      let visibleCards = rows.map(\.card)
+      let placement = MobileMapLayout(visibleCards, freeform: freeform)
       let layout = placement.tree
       let width = (layout.frames.values.map(\.maxX).max() ?? 0) + 40
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
       let focus = selected.flatMap { layout.frames[$0] == nil ? nil : $0 } ?? rows.first?.id
+      let commit: (UUID, MapDrop) -> Void = { dropBranch($0, $1, layout.frames) }
       ZoomCanvas(
-        cards: rows.map(\.card), frames: layout.frames,
+        drag: drag, commit: commit, history: history, reverseMove: reverseMove,
+        cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: $freeform, arranging: $arranging, toolbarID: $toolbarID, action: action
@@ -249,7 +256,7 @@ struct Study: View {
                         delta.map { placement.destination(from: r.origin, drag: $0, scale: scale) })
                     }, scale: scale)
                 } else {
-                  node(row.card, branch: parents.contains(row.id), requiredForSearch: row.requiredForSearch)
+                  node(row.card, branch: freeform && parents.contains(row.id), requiredForSearch: row.requiredForSearch)
                     .frame(width: r.width - 12, height: r.height - 12).clipped().contentShape(
                       Rectangle())
                 }
@@ -266,7 +273,24 @@ struct Study: View {
                 }
               }
               .opacity(searching && !matchIDs.contains(row.id) ? 0.28 : 1)
+              .modifier(BranchDragSource(enabled: !freeform, card: row.card, cards: visibleCards,
+                                         frames: layout.frames, drag: drag, commit: commit))
               .offset(x: r.minX, y: r.minY).id(row.id)
+              if !freeform && parents.contains(row.id) {
+                // Keep the fold target independent of the card drag recognizer.
+                let hit = min(72, max(26, 44 / scale))
+                Button { fold(row.card) } label: {
+                  MapFoldSymbol(accentColor: tint.accent, isFolded: row.card.isFolded, scale: scale)
+                    .scaleEffect(1 / scale)
+                    .frame(width: hit, height: hit).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(row.card.isFolded ? "Expand" : "Collapse")
+                .disabled(row.requiredForSearch)
+                .accessibilityHint(row.requiredForSearch ? "Expanded to show search matches" : "")
+                .offset(x: r.maxX + 14 - hit / 2, y: r.midY - hit / 2)
+                .zIndex(1)
+              }
             }
           }
         }
@@ -290,10 +314,10 @@ struct Study: View {
   func node(_ card: NoteCard, branch: Bool, requiredForSearch: Bool = false) -> some View {
     HStack(spacing: 5) {
       if branch {
-        Button(
-          card.isFolded ? "Expand" : "Collapse",
-          systemImage: card.isFolded ? "chevron.right" : "chevron.down"
-        ) { fold(card) }.labelStyle(.iconOnly)
+        Button { fold(card) } label: {
+          Image(systemName: card.isFolded ? "chevron.right" : "chevron.down")
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel(card.isFolded ? "Expand" : "Collapse")
           .disabled(requiredForSearch)
           .accessibilityHint(requiredForSearch ? "Expanded to show search matches" : "")
       }
@@ -379,6 +403,7 @@ struct Editor: View {
             }
             if original.groupNoteId == card.groupNoteId { saved.groupNoteId = stored.groupNoteId }
             saved.mindLinks = stored.mindLinks
+            saved.mapOrder = saved.groupNoteId == stored.groupNoteId ? stored.mapOrder : nil
             saved.mindPos = stored.mindPos
             saved.isFolded = stored.isFolded
           }
@@ -655,6 +680,10 @@ private struct FloatingCardActions: View {
 
 // Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
 private struct ZoomCanvas<Content: View>: View {
+  let drag: MapDrag
+  let commit: (UUID, MapDrop) -> Void
+  let history: MapHistory
+  let reverseMove: (Bool) -> Void
   let cards: [NoteCard]
   let frames: [UUID: CGRect]
   let bounds: CGRect
@@ -709,6 +738,9 @@ private struct ZoomCanvas<Content: View>: View {
             .background {
               Color.clear.contentShape(Rectangle()).onTapGesture { toolbarID = nil }
             }
+            .overlay { MapDropMarker(drag: drag, frames: frames, scale: scale) }
+            .onDrop(of: freeform ? [] : [MapDrag.type],
+                    delegate: MapDropDelegate(drag: drag, frames: frames, scale: scale, commit: commit))
             .id("Map origin")
           }
           .accessibilityIdentifier("Mind map canvas")
@@ -745,6 +777,7 @@ private struct ZoomCanvas<Content: View>: View {
           .onChange(of: focus) { _, id in
             if id != search.current { center(id, proxy, geometry) }
           }
+          .onChange(of: history.revision) { center(focus, proxy, geometry) }
           .onChange(of: search.jump) { center(search.current, proxy, geometry) }
           .onChange(of: viewportSize) { center(search.current, proxy, geometry) }
         }
@@ -796,12 +829,23 @@ private struct ZoomCanvas<Content: View>: View {
     proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center))
   }
 
+  private func historyButton(redo: Bool) -> some View {
+    Button { reverseMove(redo) } label: {
+      Image(systemName: redo ? "arrow.uturn.forward" : "arrow.uturn.backward")
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }.accessibilityLabel(redo ? "Redo map move" : "Undo map move")
+  }
+
   private var layoutControls: some View {
     HStack {
       Button(freeform ? "Tree" : "Freeform") {
         arranging = false
         freeform.toggle()
       }.accessibilityLabel(freeform ? "Use tree layout" : "Use freeform layout")
+      if !freeform {
+        if !history.undo.isEmpty { historyButton(redo: false) }
+        if !history.redo.isEmpty { historyButton(redo: true) }
+      }
       if freeform {
         Button(arranging ? "Done" : "Move cards") { arranging.toggle() }
       }

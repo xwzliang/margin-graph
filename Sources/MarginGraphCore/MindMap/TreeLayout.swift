@@ -390,6 +390,9 @@ public enum TreeLayout {
     }
 
     public static func cardOrder(_ lhs: NoteCard, _ rhs: NoteCard) -> Bool {
+        if lhs.mapOrder != rhs.mapOrder {
+            return (lhs.mapOrder ?? .max) < (rhs.mapOrder ?? .max)
+        }
         let lp = lhs.startPage ?? 0
         let rp = rhs.startPage ?? 0
         if lp != rp && lhs.startPage != nil && rhs.startPage != nil {

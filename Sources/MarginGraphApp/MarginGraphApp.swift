@@ -2168,26 +2168,19 @@ final class AppModel: ObservableObject {
         objectWillChange.send()
     }
 
-    private func registerBatchMoveUndo(oldPositions: [(id: UUID, position: CGPoint)], newPositions: [(id: UUID, position: CGPoint)]) {
+    private func registerMapUndo(_ move: MapMove) {
         undoManager.registerUndo(withTarget: self) { target in
             MainActor.assumeIsolated {
-                target.restoreBatchMove(positionsToRestore: oldPositions, oppositePositions: newPositions)
+                do {
+                    try target.database.applyMapMove(move)
+                    target.registerMapUndo(move.reversed)
+                    target.reloadStudySet()
+                    target.cardIDToCenter = move.card
+                    target.select(cardID: move.card)
+                } catch { NSAlert(error: error).runModal() }
             }
         }
         undoManager.setActionName("Move Notes")
-        objectWillChange.send()
-    }
-
-    private func restoreBatchMove(positionsToRestore: [(id: UUID, position: CGPoint)], oppositePositions: [(id: UUID, position: CGPoint)]) {
-        undoManager.registerUndo(withTarget: self) { target in
-            MainActor.assumeIsolated {
-                target.restoreBatchMove(positionsToRestore: oppositePositions, oppositePositions: positionsToRestore)
-            }
-        }
-        undoManager.setActionName("Move Notes")
-        try? database.updateCardPositions(positionsToRestore)
-        reloadStudySet()
-        objectWillChange.send()
     }
 
     func updateHighlight(
@@ -2520,48 +2513,15 @@ final class AppModel: ObservableObject {
         jumpTarget = nil
     }
 
-    func move(cardID: UUID, to position: CGPoint) {
-        if var card = try? database.getCard(id: cardID) {
-            let oldCard = card
-            card.mindPos = position
-            registerCardUndo(oldCard: oldCard, newCard: card, actionName: "Move Card")
-        }
-        try? database.moveCard(id: cardID, to: position)
-        reloadStudySet()
-        objectWillChange.send()
-    }
-
-    func moveCardsBatch(_ updates: [(id: UUID, position: CGPoint)]) {
-        let currentLayout = TreeLayout.layout(cards: mindMapCards)
-        var oldPositions: [(id: UUID, position: CGPoint)] = []
-        for u in updates {
-            if let card = try? database.getCard(id: u.id) {
-                let pos = card.mindPos ?? currentLayout.frames[card.id]?.origin ?? CGPoint(x: 40, y: 40)
-                oldPositions.append((id: u.id, position: pos))
-            }
-        }
-
-        let didChange = updates.contains { u in
-            guard let old = oldPositions.first(where: { $0.id == u.id }) else { return false }
-            return abs(old.position.x - u.position.x) > 0.5 || abs(old.position.y - u.position.y) > 0.5
-        }
-        if didChange {
-            registerBatchMoveUndo(oldPositions: oldPositions, newPositions: updates)
-        }
-
-        try? database.updateCardPositions(updates)
-        reloadStudySet()
-        objectWillChange.send()
-    }
-
-    func reparent(cardID: UUID, to parentID: UUID?) {
-        guard let oldCard = try? database.getCard(id: cardID) else { return }
-        if oldCard.groupNoteId == parentID { return }
-        try? database.reparentCard(id: cardID, to: parentID)
-        guard let newCard = try? database.getCard(id: cardID) else { return }
-        registerCardUndo(oldCard: oldCard, newCard: newCard, actionName: "Reparent Note")
-        reloadStudySet()
-        objectWillChange.send()
+    func dropBranch(_ id: UUID, _ drop: MapDrop, _ layer: UUID?, _ frames: [UUID: CGRect]) {
+        do {
+            guard let move = try database.moveBranch(id, to: drop, layer: layer,
+                                                     snapshot: mindMapCards, frames: frames) else { return }
+            registerMapUndo(move.reversed)
+            cardIDToCenter = id
+            reloadStudySet()
+            select(cardID: id)
+        } catch { NSAlert(error: error).runModal() }
     }
 
     func toggleFold(cardID: UUID, folded: Bool) {
@@ -2829,12 +2789,12 @@ final class AppModel: ObservableObject {
     }
 
     func reorder(cardID: UUID, before siblingID: UUID?) {
-        guard let oldCard = try? database.getCard(id: cardID) else { return }
-        try? database.reorderCard(id: cardID, before: siblingID)
-        guard let newCard = try? database.getCard(id: cardID) else { return }
-        registerCardUndo(oldCard: oldCard, newCard: newCard, actionName: "Reorder Note")
-        reloadStudySet()
-        objectWillChange.send()
+        do {
+            guard let move = try database.reorderCard(id: cardID, before: siblingID) else { return }
+            registerMapUndo(move.reversed)
+            reloadStudySet()
+            objectWillChange.send()
+        } catch { NSAlert(error: error).runModal() }
     }
 
     func importMarginNote() {
@@ -3724,9 +3684,7 @@ struct StudyWorkspaceView: View {
                 onSelect: { card in
                     if let card { model.select(card: card) } else { model.deselect() }
                 },
-                onMove: model.move,
-                onMoveBatch: model.moveCardsBatch,
-                onReparent: model.reparent,
+                onDropBranch: model.dropBranch,
                 onToggleFold: model.toggleFold,
                 onChangeColor: { cardID, colorIdx in
                     model.changeCardColor(cardID: cardID, colorIndex: colorIdx)

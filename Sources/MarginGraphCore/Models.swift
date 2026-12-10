@@ -224,6 +224,8 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
     public var notesText: String
     public var richComments: [RichNoteComment]?
     public var groupNoteId: UUID?
+    /// Explicit sibling order overrides source-page order only after a manual move.
+    public var mapOrder: Int?
     public var mindPos: CGPoint?
     public var mindLinks: [UUID]
     public var isFolded: Bool
@@ -350,7 +352,7 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
             removedAny = false
             let currentCards = result
             let candidates = currentCards.filter { card in
-                card.groupNoteId == nil && !MindMapLayers.isAnchor(card) &&
+                card.groupNoteId == nil && card.mapOrder == nil && !MindMapLayers.isAnchor(card) &&
                 card.highlightText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                 card.notesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                 card.highlightRects.isEmpty &&

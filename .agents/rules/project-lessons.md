@@ -1816,3 +1816,25 @@ the same whitespace normalization used on save.
   and both simulators timed out opening the editor. Keep testManageDeck in
   reader regression checks alongside direct map entry. Observation tracks
   individual search fields independently of StateObject ownership.
+
+### Moving branches across Mac and mobile
+
+- Resolve the final drop against resting frames. Reject the dragged branch
+  and its descendants before considering empty paper. Convert the mobile
+  drop point through the canvas scale once. Keep hover state in a separate
+  overlay and let the system handle the drag preview and edge scrolling.
+- Source-page sorting can silently reverse a manual cross-page move. Schema
+  16 stores optional sibling order independently of source pages and freeform
+  coordinates. Leave untouched groups on their existing fallback order.
+  Tree and outline must both honor explicit ranks, including after undo.
+- Compare the displayed snapshot with a freshly filtered notebook. Build
+  writes from stored rows, since synthetic wrapper removal and child maps
+  can project different parents. Preserve ordinary links, keep detached
+  roots reachable in their layer, and check the stored ancestor chain on
+  undo. Commit parent, fold, order and position changes atomically.
+- A genuine title-only root can start looking like a legacy wrapper after
+  adopting the last branch. Protect deliberately arranged roots. Test
+  reopening, rollback, nested inferred links, concurrent edits and cycles.
+- On iPad the small inline fold chevron could miss a tap inside the drag
+  source. Keep the tree fold control separate on the right, like the Mac,
+  and verify the child reappears before navigating away.

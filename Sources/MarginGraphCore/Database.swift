@@ -163,7 +163,7 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 15
+    private static let currentSchemaVersion: Int32 = 16
 
     func initializeSchema() throws {
         var version: Int32 = 0
@@ -212,6 +212,9 @@ public final class Database: @unchecked Sendable {
             try execute("ALTER TABLE cards ADD COLUMN rich_comments TEXT;")
         }
         try transaction {
+            if try !hasColumn("map_order", in: "cards") {
+                try execute("ALTER TABLE cards ADD COLUMN map_order INTEGER;")
+            }
             if version < 13 { try createPDFReplacementHistory() }
             if version < 14 { try createPDFReplacementRedoHistory(recoverLegacy: version == 13) }
             try execute("PRAGMA user_version = \(Self.currentSchemaVersion);")
@@ -989,7 +992,7 @@ public final class Database: @unchecked Sendable {
             "start_page", "end_page", "start_x", "start_y", "end_x", "end_y",
             "color_index", "tags", "highlight_pic_hash", "created_at", "updated_at",
             "highlight_rects", "emphasis_list", "excerpt_segments", "emphasis_rects",
-            "media_type", "video_start_time", "video_end_time", "rich_comments"
+            "media_type", "video_start_time", "video_end_time", "rich_comments", "map_order"
         ]
         let values = Array(repeating: "?", count: columns.count).joined(separator: ",")
         let updates = columns.dropFirst().map { "\($0) = excluded.\($0)" }.joined(separator: ",")
@@ -1036,6 +1039,7 @@ public final class Database: @unchecked Sendable {
             bind(card.videoStartTime, to: 28, in: statement)
             bind(card.videoEndTime, to: 29, in: statement)
             bind(richComments, to: 30, in: statement)
+            bind(card.mapOrder, to: 31, in: statement)
             try requireDone(statement)
         }
     }
@@ -1318,7 +1322,7 @@ public final class Database: @unchecked Sendable {
         let excerptSegments = (try? decodeJSON([ExcerptSegment].self, text(statement, 24))) ?? []
         let emphasisRects = (try? decodeJSON([HighlightRect].self, text(statement, 25))) ?? []
 
-        return NoteCard(
+        var card = NoteCard(
             id: id,
             topicId: topicId,
             bookMD5: text(statement, 2),
@@ -1347,6 +1351,8 @@ public final class Database: @unchecked Sendable {
             updatedAt: Date(timeIntervalSince1970: double(statement, 21) ?? 0),
             richComments: try? decodeJSON([RichNoteComment].self, text(statement, 29))
         )
+        card.mapOrder = int(statement, 30)
+        return card
     }
 
     public func insertLink(_ link: CardLink) throws {

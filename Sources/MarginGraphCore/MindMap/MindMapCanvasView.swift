@@ -12,9 +12,7 @@ public struct MindMapCanvasView: View {
     public var onSelectTopic: ((Topic) -> Void)?
     public var onNewTopic: (() -> Void)?
     public var onSelect: (NoteCard?) -> Void
-    public var onMove: (UUID, CGPoint) -> Void
-    public var onMoveBatch: (([(id: UUID, position: CGPoint)]) -> Void)?
-    public var onReparent: (UUID, UUID?) -> Void
+    public var onDropBranch: ((UUID, MapDrop, UUID?, [UUID: CGRect]) -> Void)?
     public var onToggleFold: (UUID, Bool) -> Void
     public var onChangeColor: ((UUID, Int) -> Void)?
     public var onDeleteCard: ((UUID) -> Void)?
@@ -60,7 +58,11 @@ public struct MindMapCanvasView: View {
     @State private var selectedMapLayerID: UUID?
     @State private var showingMapLayers = false
     @State private var draggingCardID: UUID? = nil
-    @State private var hoverTargetCardID: UUID? = nil
+    @State private var hoverDrop: MapDrop?
+    private var hoverTargetCardID: UUID? {
+        if case .child(let id) = hoverDrop { return id }
+        return nil
+    }
     @State private var layoutResult: TreeLayoutResult
     @State private var hasInitialFitted = false
     @State private var lastHoverLocation: CGPoint? = nil
@@ -83,9 +85,7 @@ public struct MindMapCanvasView: View {
         onSelectTopic: ((Topic) -> Void)? = nil,
         onNewTopic: (() -> Void)? = nil,
         onSelect: @escaping (NoteCard?) -> Void,
-        onMove: @escaping (UUID, CGPoint) -> Void,
-        onMoveBatch: (([(id: UUID, position: CGPoint)]) -> Void)? = nil,
-        onReparent: @escaping (UUID, UUID?) -> Void,
+        onDropBranch: ((UUID, MapDrop, UUID?, [UUID: CGRect]) -> Void)? = nil,
         onToggleFold: @escaping (UUID, Bool) -> Void,
         onChangeColor: ((UUID, Int) -> Void)? = nil,
         onDeleteCard: ((UUID) -> Void)? = nil,
@@ -119,9 +119,7 @@ public struct MindMapCanvasView: View {
         self.onSelectTopic = onSelectTopic
         self.onNewTopic = onNewTopic
         self.onSelect = onSelect
-        self.onMove = onMove
-        self.onMoveBatch = onMoveBatch
-        self.onReparent = onReparent
+        self.onDropBranch = onDropBranch
         self.onToggleFold = onToggleFold
         self.onChangeColor = onChangeColor
         self.onDeleteCard = onDeleteCard
@@ -273,7 +271,7 @@ public struct MindMapCanvasView: View {
                     dragTargets = nil
                     dragLocations = [:]
                     draggingCardID = nil
-                    hoverTargetCardID = nil
+                    hoverDrop = nil
                     viewportDebounceWorkItem?.perform()
                     viewportDebounceWorkItem = nil
                 }
@@ -619,20 +617,17 @@ public struct MindMapCanvasView: View {
             }
         }
 
+        if case .beside(let id, let after) = hoverDrop, let r = frames[id] {
+            let origin = viewport.canvasToScreen(CGPoint(x: r.minX, y: after ? r.maxY : r.minY))
+            Capsule().fill(Color.blue).frame(width: r.width * viewport.zoomScale, height: 4)
+                .offset(x: origin.x, y: origin.y - 2).zIndex(200).allowsHitTesting(false)
+        }
+
         // Red "Become child" floating banner (MarginNote 3 signature)
         if let targetID = hoverTargetCardID,
            let targetFrame = frames[targetID] {
             let targetCenter = viewport.canvasToScreen(CGPoint(x: targetFrame.midX, y: targetFrame.midY))
-            Text("Become child")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 3.5)
-                        .fill(Color(red: 0.95, green: 0.20, blue: 0.20))
-                        .shadow(color: Color.black.opacity(0.35), radius: 4, y: 2)
-                )
+            MapChildBanner()
                 .scaleEffect(viewport.zoomScale)
                 .frame(width: 140, height: 32)
                 .offset(x: targetCenter.x - 70, y: targetCenter.y - 16)
@@ -645,35 +640,15 @@ public struct MindMapCanvasView: View {
     private func branchFoldButton(card: NoteCard, frame: CGRect) -> some View {
         let accentColor = MarginNoteTheme.cardColors(for: card.colorIndex).accent
         let isFolded = card.isFolded
-        let buttonDiameter: CGFloat = max(13.0, 15.0 * viewport.zoomScale)
-        let hitSize: CGFloat = max(26.0, buttonDiameter + 10.0)
+        let hitSize: CGFloat = max(26.0, 15 * viewport.zoomScale + 10)
         let screenCenter = viewport.canvasToScreen(CGPoint(x: frame.maxX + 14, y: frame.midY))
 
         Button {
             onToggleFold(card.id, !isFolded)
         } label: {
-            ZStack {
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: buttonDiameter, height: buttonDiameter)
-                Circle()
-                    .stroke(accentColor, lineWidth: max(1.2, 1.5 * viewport.zoomScale))
-                    .frame(width: buttonDiameter, height: buttonDiameter)
-
-                // Minus "-" horizontal line
-                Rectangle()
-                    .fill(accentColor)
-                    .frame(width: max(5.0, 7.0 * viewport.zoomScale), height: max(1.2, 1.5 * viewport.zoomScale))
-
-                // Plus "+" vertical line if folded
-                if isFolded {
-                    Rectangle()
-                        .fill(accentColor)
-                        .frame(width: max(1.2, 1.5 * viewport.zoomScale), height: max(5.0, 7.0 * viewport.zoomScale))
-                }
-            }
-            .frame(width: hitSize, height: hitSize)
-            .contentShape(Rectangle())
+            MapFoldSymbol(accentColor: accentColor, isFolded: isFolded, scale: viewport.zoomScale)
+                .frame(width: hitSize, height: hitSize)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .frame(width: hitSize, height: hitSize)
@@ -987,8 +962,8 @@ public struct MindMapCanvasView: View {
                     if now - lastDropTargetCheck >= 1.0 / 30.0 {
                         lastDropTargetCheck = now
                         let mouseCanvasPoint = viewport.screenToCanvas(value.location)
-                        let target = findMouseOverlapTarget(draggedID: card.id, mousePoint: mouseCanvasPoint, frames: staticFrames)
-                        if hoverTargetCardID != target { hoverTargetCardID = target }
+                        let drop = dragTargets?.drop(at: mouseCanvasPoint, frames: staticFrames, scale: viewport.zoomScale)
+                        if hoverDrop != drop { hoverDrop = drop }
                     }
                 }
             }
@@ -1002,163 +977,19 @@ public struct MindMapCanvasView: View {
                 let distance = hypot(value.translation.width, value.translation.height)
                 if distance < 4 {
                     draggingCardID = nil
-                    hoverTargetCardID = nil
+                    hoverDrop = nil
                     return
                 }
 
-                let finalOrigin = CGPoint(x: initialFrame.minX + value.translation.width / viewport.zoomScale,
-                                          y: initialFrame.minY + value.translation.height / viewport.zoomScale)
-                let mouseCanvasPoint = viewport.screenToCanvas(value.location)
-                let overlapTarget = findMouseOverlapTarget(draggedID: card.id, mousePoint: mouseCanvasPoint, frames: staticFrames)
-
-                if let overlapTarget {
-                    // 1. Mouse overlaps another card's area: Become child of target card
-                    cardIDToCenter = card.id
-                    onReparent(card.id, overlapTarget)
-                    onToggleFold(overlapTarget, false)
-                    onSelect(card)
-                    if let targetFrame = staticFrames[overlapTarget] {
-                        let approxFrame = CGRect(x: targetFrame.maxX + 40, y: targetFrame.minY, width: initialFrame.width, height: initialFrame.height)
-                        withAnimation(.easeInOut(duration: 0.25)) { viewport.center(on: approxFrame) }
-                    }
-                } else {
-                    // 2. Mouse does NOT overlap other cards: Drop into Column Container Grid
-                    let rootCards = cards.filter { $0.groupNoteId == nil }
-                    let childrenByParent = Dictionary(grouping: cards.filter { $0.groupNoteId != nil }, by: { $0.groupNoteId! })
-                    func subtreeMaxX(_ rootID: UUID, initialMax: CGFloat) -> CGFloat {
-                        var maxVal = initialMax
-                        var q = [rootID]
-                        var visited: Set<UUID> = [rootID]
-                        while !q.isEmpty {
-                            let p = q.removeFirst()
-                            if let kids = childrenByParent[p] {
-                                for k in kids where !visited.contains(k.id) {
-                                    visited.insert(k.id)
-                                    if let kf = staticFrames[k.id] {
-                                        maxVal = max(maxVal, kf.maxX)
-                                    }
-                                    q.append(k.id)
-                                }
-                            }
-                        }
-                        return maxVal
-                    }
-
-                    var colMap: [(baseX: CGFloat, maxX: CGFloat, cards: [NoteCard])] = []
-
-                    for r in rootCards.sorted(by: { (staticFrames[$0.id]?.minX ?? 0) < (staticFrames[$1.id]?.minX ?? 0) }) {
-                        guard let f = staticFrames[r.id] else { continue }
-                        let branchMaxX = subtreeMaxX(r.id, initialMax: f.maxX)
-                        if let idx = colMap.firstIndex(where: { abs($0.baseX - f.minX) < 140 }) {
-                            colMap[idx].cards.append(r)
-                            colMap[idx].baseX = min(colMap[idx].baseX, f.minX)
-                            colMap[idx].maxX = max(colMap[idx].maxX, branchMaxX)
-                        } else {
-                            colMap.append((baseX: f.minX, maxX: branchMaxX, cards: [r]))
-                        }
-                    }
-                    colMap.sort(by: { $0.baseX < $1.baseX })
-
-                    let dropCenterX = finalOrigin.x + initialFrame.width / 2.0
-                    let dropCenterY = finalOrigin.y + initialFrame.height / 2.0
-
-                    let targetColIdx: Int
-                    let targetBaseX: CGFloat
-
-                    if colMap.isEmpty {
-                        targetColIdx = 0
-                        targetBaseX = 40.0
-                    } else if let last = colMap.last, dropCenterX > last.maxX + 40 {
-                        // Dragged beyond rightmost column: Create new column!
-                        targetColIdx = colMap.count
-                        targetBaseX = last.maxX + 80.0
-                    } else {
-                        var bestIdx = 0
-                        var minDiff = CGFloat.greatestFiniteMagnitude
-                        for (i, col) in colMap.enumerated() {
-                            let colCenterX = col.baseX + initialFrame.width / 2.0
-                            let diff = abs(dropCenterX - colCenterX)
-                            if diff < minDiff {
-                                minDiff = diff
-                                bestIdx = i
-                            }
-                        }
-                        targetColIdx = bestIdx
-                        targetBaseX = colMap[bestIdx].baseX
-                    }
-
-                    // Build ordered list of cards in target column
-                    var targetColumnCards: [NoteCard] = []
-                    if targetColIdx < colMap.count {
-                        targetColumnCards = colMap[targetColIdx].cards.filter { $0.id != card.id }
-                        targetColumnCards.sort(by: { (staticFrames[$0.id]?.minY ?? 0) < (staticFrames[$1.id]?.minY ?? 0) })
-                    }
-
-                    // Find insertion index in target column
-                    var insertIdx = targetColumnCards.count
-                    for (i, c) in targetColumnCards.enumerated() {
-                        if let f = staticFrames[c.id], dropCenterY < f.midY {
-                            insertIdx = i
-                            break
-                        }
-                    }
-
-                    targetColumnCards.insert(card, at: insertIdx)
-
-                    var batchUpdates: [(id: UUID, position: CGPoint)] = []
-                    var curY: CGFloat = 40.0
-                    for c in targetColumnCards {
-                        let cardH = TreeLayout.estimatedCardHeight(for: c, width: 220)
-                        batchUpdates.append((id: c.id, position: CGPoint(x: targetBaseX, y: curY)))
-                        curY += cardH + 56.0
-                    }
-
-                    // If card was moved from another column, re-pack that source column as well
-                    if let srcColIdx = colMap.firstIndex(where: { $0.cards.contains(where: { $0.id == card.id }) }),
-                       srcColIdx != targetColIdx {
-                        let srcBaseX = colMap[srcColIdx].baseX
-                        let remainingSrcCards = colMap[srcColIdx].cards.filter { $0.id != card.id }
-                            .sorted(by: { (staticFrames[$0.id]?.minY ?? 0) < (staticFrames[$1.id]?.minY ?? 0) })
-                        var srcY: CGFloat = 40.0
-                        for sc in remainingSrcCards {
-                            let scH = TreeLayout.estimatedCardHeight(for: sc, width: 220)
-                            batchUpdates.append((id: sc.id, position: CGPoint(x: srcBaseX, y: srcY)))
-                            srcY += scH + 56.0
-                        }
-                    }
-
-                    // If it was a child card, detach it to root
-                    if card.groupNoteId != nil {
-                        onReparent(card.id, nil)
-                    }
-
-                    let targetSlotY = batchUpdates.first(where: { $0.id == card.id })?.position.y ?? curY
-                    let cardH = TreeLayout.estimatedCardHeight(for: card, width: 220)
-                    let predictedFrame = CGRect(x: targetBaseX, y: targetSlotY, width: 220, height: cardH)
-
-                    cardIDToCenter = card.id
-                    if let onMoveBatch, !batchUpdates.isEmpty {
-                        onMoveBatch(batchUpdates)
-                    } else {
-                        onMove(card.id, CGPoint(x: targetBaseX, y: targetSlotY))
-                    }
-                    onSelect(card)
-
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        viewport.center(on: predictedFrame)
-                    }
+                let point = viewport.screenToCanvas(value.location)
+                if let drop = dragTargets?.drop(at: point, frames: staticFrames, scale: viewport.zoomScale),
+                   let onDropBranch {
+                    onDropBranch(card.id, drop, selectedMapLayerID, staticFrames)
                 }
-
                 dragLocations[card.id] = nil
                 draggingCardID = nil
-                hoverTargetCardID = nil
+                hoverDrop = nil
             }
-    }
-
-    private func findMouseOverlapTarget(draggedID: UUID, mousePoint: CGPoint, frames: [UUID: CGRect]) -> UUID? {
-        let targets = dragTargets ?? MindMapDragTargets(draggedID: draggedID, cards: layerCards,
-                                                       frames: frames, visible: layoutResult.visibleCardIDs)
-        return targets.target(at: mousePoint)
     }
 
     private func drawConnectors(

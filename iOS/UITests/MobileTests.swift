@@ -1820,3 +1820,50 @@ extension MobileTests {
     }
   }
 }
+
+extension MobileTests {
+  func testDragMapBranches() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapDrag"]
+    app.launch()
+    func button(_ name: String) -> XCUIElement {
+      let element = app.buttons[name].firstMatch
+      XCTAssertTrue(element.waitForExistence(timeout: 8), name + app.debugDescription)
+      return element
+    }
+    func drag(_ name: String, onto target: String, edge: CGFloat = 0.5) {
+      let start = button(name).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      let end = button(target).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: edge))
+      start.press(forDuration: 0.9, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+    }
+    button("book-Field notes").tap()
+    button("Map").tap()
+    if app.buttons["Use tree layout"].exists { button("Use tree layout").tap() }
+    button("Fit map").tap()
+    drag("Review", onto: "Observe", edge: 0.03)
+    XCTAssertTrue(button("Undo map move").isHittable)
+    XCTAssertLessThan(button("Review").frame.midY, button("Observe").frame.midY)
+    button("Undo map move").tap()
+    XCTAssertGreaterThan(button("Review").frame.midY, button("Observe").frame.midY)
+    button("Redo map move").tap()
+    XCTAssertLessThan(button("Review").frame.midY, button("Observe").frame.midY)
+    drag("Practice", onto: "Observe")
+    button("Fit map").tap()
+    XCTAssertGreaterThan(button("Practice").frame.midX, button("Observe").frame.midX)
+    button("Collapse").tap()
+    XCTAssertFalse(app.buttons["Practice"].exists)
+    button("Expand").tap()
+    XCTAssertTrue(button("Practice").isHittable)
+    app.navigationBars["Field notes"].buttons.element(boundBy: 0).tap()
+    button("book-Field notes").tap()
+    button("Map").tap()
+    button("Fit map").tap()
+    XCTAssertLessThan(button("Review").frame.midY, button("Observe").frame.midY)
+    XCTAssertGreaterThan(button("Practice").frame.midX, button("Observe").frame.midX)
+    drag("Practice", onto: "Review", edge: 0.97)
+    button("Fit map").tap()
+    XCTAssertEqual(button("Practice").frame.midX, button("Review").frame.midX, accuracy: 12)
+    XCTAssertLessThan(button("Practice").frame.midY, button("Observe").frame.midY)
+  }
+}

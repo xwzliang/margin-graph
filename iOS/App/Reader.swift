@@ -321,6 +321,7 @@ struct Reader: View {
   @State private var overviewExpanded: Bool?
   @State private var outlineQuery = ""
   @StateObject private var mapSearch = MapSearch()
+  @State private var mapHistory = MapHistory()
   @State private var editing: NoteCard?
   @State private var selection: NoteCard?
   @State private var selectionDraft: NoteCard?
@@ -405,6 +406,15 @@ struct Reader: View {
   private func locate(_ id: UUID) {
     let next = maps.layer(for: id, preferring: layer)
     if next != layer { switchMap(next) }
+  }
+
+  private func finishMove(_ id: UUID) throws {
+    toolbarID = nil
+    mapSearch.close()
+    try refresh()
+    selected = id
+    locate(id)
+    if let card = cards.first(where: { $0.id == id }) { reveal(card) }
   }
 
   private var mapHeader: some View {
@@ -548,7 +558,19 @@ struct Reader: View {
               try db.updateCard(c)
               try refresh()
             }
-          }, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery
+          }, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery,
+          dropBranch: { id, drop, frames in
+            store.run {
+              if let move = try db.moveBranch(id, to: drop, layer: layer, snapshot: cards, frames: frames) {
+                mapHistory.record(move)
+                try finishMove(id)
+              }
+            }
+          }, history: mapHistory, reverseMove: { redo in
+            store.run {
+              if let id = try mapHistory.reverse(redoing: redo, db: db) { try finishMove(id) }
+            }
+          }
         ).id(map ? layer : nil)
           .overlay {
             if map && mapSearch.panel != nil {
