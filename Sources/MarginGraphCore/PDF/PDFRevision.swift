@@ -45,6 +45,34 @@ enum PDFRevision {
         }
     }
 
+    // Called under both catalog transactions for each reachable mobile filename.
+    // Transfer only validated edges and remove them so a later move back is safe.
+    static func moveLinks(at path: String, previous: String?, next: String?, hash: String,
+                          from source: Database, to target: Database) throws {
+        let existing = try history(path, hash: hash, in: target)
+        guard existing.previous == nil, existing.next == nil else { throw ReplacementError.documentChanged }
+        if let previous {
+            try recordPredecessor(previous, for: path, in: target)
+            try source.withStatement("DELETE FROM pdf_replacement_history WHERE replacement_path = ?") { statement in
+                source.bind(path, to: 1, in: statement)
+                try source.requireDone(statement)
+            }
+        }
+        if let next {
+            try target.withStatement("INSERT INTO pdf_replacement_redo(document_md5,previous_path,replacement_path) VALUES(?,?,?)") { statement in
+                target.bind(hash, to: 1, in: statement)
+                target.bind(path, to: 2, in: statement)
+                target.bind(next, to: 3, in: statement)
+                try target.requireDone(statement)
+            }
+            try source.withStatement("DELETE FROM pdf_replacement_redo WHERE document_md5 = ? AND previous_path = ?") { statement in
+                source.bind(hash, to: 1, in: statement)
+                source.bind(path, to: 2, in: statement)
+                try source.requireDone(statement)
+            }
+        }
+    }
+
     // Call inside the same transaction as the document path update.
     static func switchVersion(_ action: Action, from path: String, to target: String,
                               hash: String, in database: Database) throws {

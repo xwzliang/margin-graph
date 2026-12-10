@@ -66,6 +66,16 @@ device builds. The Mac app still builds through Swift Package Manager.
   preserves the nested structure. Use **Folder actions → Search documents**
   to search all folders. These changes organize the library catalog and
   leave source filenames and notebook titles intact.
+- Choose **Move to Library…** below a cover, or use **Select** and the
+  selection menu for several books. Create a destination with **Libraries →
+  New library** first. Books arrive at the top level. The source shelf stays
+  open. Switch libraries to see the moved books.
+  PDFs, media, reachable mobile PDF versions, bookmarks, card images, deck
+  membership and review schedules travel with the books. Shared notebooks
+  split by document. Unassigned cards in shared notebooks stay behind, and
+  links across libraries are removed. Original import archives and shared
+  image files stay in the source. Missing files or conflicts stop the move.
+  The mobile picker uses a scrollable system sheet with touch-sized rows.
 - Search the shelf for indexed card text or tags across notebooks. Tap a
   match to open the card in its notebook. Use **Show more cards** for more
   results. Search uses the same word and prefix index as the Mac.

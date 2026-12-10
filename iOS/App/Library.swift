@@ -52,7 +52,20 @@ struct MobileApp: App {
             return
           }
           let sample = try samplePDF()
-          if CommandLine.arguments.contains("-sampleConflict") {
+          if CommandLine.arguments.contains("-sampleLibraryMove") {
+            let other = Library(id: UUID())
+            defaults.set("Archive", forKey: other.id.uuidString)
+            try activate(other, other.open())
+            let source = Library(id: UUID())
+            defaults.set("Reading", forKey: source.id.uuidString)
+            let connection = try source.open()
+            try activate(source, connection)
+            load(sample) { book in
+              guard let topic = try connection.allTopics().first else { return }
+              try connection.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Travel notes", startPage: 0))
+              try self.refresh()
+            }
+          } else if CommandLine.arguments.contains("-sampleConflict") {
             let topic = Topic(title: "Archive notebook")
             try fixture.insertTopic(topic)
             try fixture.insertCard(NoteCard(topicId: topic.id, title: "Local card"))
@@ -292,7 +305,7 @@ struct Shelf: View {
             store.open(lib)
           } label: {
             Label(
-              lib.name,
+              lib.displayName(in: store.libraries),
               systemImage: lib.id == store.library.id ? "checkmark" : "books.vertical")
           }
         }

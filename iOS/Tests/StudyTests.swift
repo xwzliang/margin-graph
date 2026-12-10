@@ -2075,3 +2075,91 @@ extension StudyTests {
     XCTAssertEqual(try db.getDocument(id: book.id)?.md5, book.md5)
   }
 }
+
+extension StudyTests {
+  func testLibraryMoveRejectsMissingSourceAndStaleSelection() throws {
+    let db = try Database(inMemory: true), target = try Database(inMemory: true)
+    let other = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: other.root) }
+    try FileManager.default.createDirectory(at: other.root, withIntermediateDirectories: true)
+    XCTAssertNotEqual(library.displayName(in: [library, other]), other.displayName(in: [library, other]))
+    let book = Document(title: "Missing", filePath: "/old/Missing.pdf", md5: "missing", totalPages: 1)
+    try db.insertDocument(book)
+    XCTAssertThrowsError(try library.move([book], db: db, to: other, target: target))
+    try Data("local".utf8).write(to: library.source(book))
+    var stale = book
+    stale.filePath = "old.pdf"
+    XCTAssertThrowsError(try library.move([stale], db: db, to: other, target: target))
+    XCTAssertTrue(try target.allDocuments().isEmpty)
+    try target.insertDocument(book)
+    XCTAssertThrowsError(try library.move([book], db: db, to: other, target: target))
+    XCTAssertEqual(try db.getDocument(id: book.id)?.filePath, book.filePath)
+    XCTAssertEqual(try Data(contentsOf: library.source(book)), Data("local".utf8))
+  }
+
+  @MainActor func testLibraryMoveRoundTripPreservesFilesAndHistory() async throws {
+    let db = try Database(inMemory: true), target = try Database(inMemory: true)
+    let other = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: other.root) }
+    try FileManager.default.createDirectory(at: other.root, withIntermediateDirectories: true)
+    let input = try samplePDF()
+    let book = try await library.importSource(input, db: db)
+    let edited = try annotatedSample(input, in: library.root)
+    let first = try PendingPDF(book: book, library: library, action: .replace, url: edited).apply(db: db)
+    let second = try PendingPDF(book: first, library: library, action: .replace, url: input).apply(db: db)
+    let active = try PendingPDF(book: second, library: library, action: .restore,
+                                url: library.source(first)).apply(db: db)
+    let media = Document(title: "Audio", filePath: "/old/container/audio.m4a", md5: "audio",
+                         totalPages: 0, documentType: "audio")
+    try db.insertDocument(media)
+    try Data("recording".utf8).write(to: library.source(media))
+    let topic = Topic(title: "Together", bookMD5List: [book.md5, media.md5])
+    try db.insertTopic(topic)
+    let image = try library.saveImage(Data("shared image".utf8))
+    let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Notes", highlightPicHash: image)
+    try db.insertCard(card)
+    try db.setBookmark(md5: book.md5, pageIndex: 1, isBookmarked: true)
+    XCTAssertTrue(try library.move([active, media], db: db, to: other, target: target).isEmpty)
+    XCTAssertTrue(try db.allDocuments().isEmpty)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: library.source(active).path))
+    XCTAssertEqual(try target.getDocument(id: media.id)?.filePath, other.source(media).lastPathComponent)
+    XCTAssertEqual(try Data(contentsOf: other.source(media)), Data("recording".utf8))
+    XCTAssertEqual(try Data(contentsOf: other.source(active)), try Data(contentsOf: edited))
+    XCTAssertEqual(try target.getBookmarks(for: book.md5), [1])
+    XCTAssertEqual(try target.getCard(id: card.id)?.highlightPicHash, image)
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(other.imageURL(image))), Data("shared image".utf8))
+    XCTAssertNotNil(library.imageURL(image))
+    XCTAssertEqual(try other.versions(active, db: target).previous, book.originalPDFName)
+    XCTAssertEqual(try other.versions(active, db: target).next, second.filePath)
+    XCTAssertTrue(try other.move(target.allDocuments(), db: target, to: library, target: db).isEmpty)
+    let redone = try PendingPDF(book: active, library: library, action: .redo, url: library.source(second)).apply(db: db)
+    XCTAssertEqual(redone.filePath, second.filePath)
+    XCTAssertEqual(try library.versions(redone, db: db).previous, active.filePath)
+  }
+
+  @MainActor func testLibraryMoveRollsBackAssetsAndCatalogOnConflict() async throws {
+    let db = try Database(inMemory: true), target = try Database(inMemory: true)
+    let other = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: other.root) }
+    try FileManager.default.createDirectory(at: other.media, withIntermediateDirectories: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let topic = Topic(title: "Source", bookMD5List: [book.md5])
+    try db.insertTopic(topic)
+    let image = try library.saveImage(Data("source".utf8))
+    let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Keep", highlightPicHash: image)
+    try db.insertCard(card)
+    let collision = other.media.appending(path: image)
+    try Data("different".utf8).write(to: collision)
+    XCTAssertThrowsError(try library.move([book], db: db, to: other, target: target))
+    XCTAssertEqual(try Data(contentsOf: collision), Data("different".utf8))
+    try FileManager.default.removeItem(at: collision)
+    try target.insertTopic(topic)
+    XCTAssertThrowsError(try library.move([book], db: db, to: other, target: target))
+    XCTAssertNil(other.imageURL(image))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: other.source(book).path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: library.source(book).path))
+    XCTAssertNotNil(try db.getCard(id: card.id))
+    XCTAssertTrue(try target.allDocuments().isEmpty)
+    XCTAssertThrowsError(try library.move([book], db: db, to: library, target: db))
+  }
+}

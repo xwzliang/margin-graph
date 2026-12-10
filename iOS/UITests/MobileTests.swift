@@ -1867,3 +1867,46 @@ extension MobileTests {
     XCTAssertLessThan(button("Practice").frame.midY, button("Observe").frame.midY)
   }
 }
+
+extension MobileTests {
+  func testMoveToLibraryAndBack() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleLibraryMove"]
+    app.launch()
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 12), name + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(item.frame), name)
+      return item
+    }
+    func libraries() {
+      openShelfMenu(app.buttons["Library options"].exists ? "Library options" : "Libraries", in: app)
+    }
+    _ = button("book-Field notes")
+    openShelfMenu("Actions for Field notes", in: app)
+    button("Move to Library…").tap()
+    XCTAssertFalse(button("Move").isEnabled)
+    button("Cancel").tap()
+    button("Select").tap()
+    button("book-Field notes").tap()
+    openShelfMenu("Selection actions", in: app)
+    button("Move to Library…").tap()
+    button("Archive").tap()
+    button("Move").tap()
+    XCTAssertTrue(button("Try a sample PDF").isHittable)
+    libraries()
+    button("Archive").tap()
+    _ = button("book-Field notes")
+    openShelfMenu("Actions for Field notes", in: app)
+    button("Move to Library…").tap()
+    button("Reading").tap()
+    button("Move").tap()
+    _ = button("Try a sample PDF")
+    libraries()
+    button("Reading").tap()
+    button("book-Field notes").tap()
+    button("Map").tap()
+    _ = button("Travel notes")
+  }
+}

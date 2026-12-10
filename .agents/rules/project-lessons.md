@@ -1838,3 +1838,18 @@ the same whitespace normalization used on save.
 - On iPad the small inline fold chevron could miss a tap inside the drag
   source. Keep the tree fold control separate on the right, like the Mac,
   and verify the child reappears before navigating away.
+
+## Mobile moves between libraries
+
+- Resolve each source through the mobile library and store only its stable
+  filename in the destination. A snapshot may contain an absolute Mac path.
+  Carry both directions of reachable PDF history and remove transferred
+  edges in the source transaction so a return move can restore them.
+- Share notebook splitting and catalog commit order with Mac. Copy deck
+  memberships before deleting source cards, since deletion cascades.
+  Keep the deck identity when later batches join the same destination.
+- Mobile images belong to each library. Check existing bytes, publish only
+  complete files, and track newly installed files separately for rollback.
+  Once the destination commits, retain its files even if source commit fails.
+  Leave shared images and original import archives in place. Check identity
+  before cleaning up document files after both commits.

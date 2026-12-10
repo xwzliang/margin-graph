@@ -26,6 +26,9 @@ final class DocumentLibraryMoveTests: XCTestCase {
         parent.mindLinks = [child.id, retained.id]
         retained.mindLinks = [parent.id]
         for card in [parent, child, retained, unlinked, exclusiveNote] { try source.insertCard(card) }
+        let deck = try source.createDeck(title: "Shared review")
+        try source.addCardsToDeck(cardIds: [parent.id, child.id, retained.id], deckId: deck.id)
+        try source.recordDeckReview(id: deck.id)
         let savedExclusiveNote = try source.getCard(id: exclusiveNote.id)
         let internalLink = CardLink(topicId: shared.id, sourceCardId: parent.id, targetCardId: child.id, label: "Kept")
         let crossLink = CardLink(topicId: shared.id, sourceCardId: child.id, targetCardId: retained.id)
@@ -61,6 +64,9 @@ final class DocumentLibraryMoveTests: XCTestCase {
         XCTAssertNil(try source.reviewItem(cardId: parent.id))
         XCTAssertEqual(try source.getBookmarks(for: first.md5), [])
 
+        XCTAssertEqual(try source.cardsForDeck(deckId: deck.id).map(\.id), [retained.id])
+        XCTAssertEqual(Set(try target.cardsForDeck(deckId: deck.id).map(\.id)), [parent.id, child.id])
+        XCTAssertEqual(try target.allDeckReviews()[deck.id], try source.allDeckReviews()[deck.id])
         let newDocument = try XCTUnwrap(target.getDocument(id: first.id))
         XCTAssertEqual(newDocument.lastPageOffsetY, first.lastPageOffsetY)
         XCTAssertNil(newDocument.folderId)

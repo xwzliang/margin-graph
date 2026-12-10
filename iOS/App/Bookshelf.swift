@@ -194,6 +194,11 @@ struct Bookshelf<Libraries: View>: View {
   @State private var opened: UUID?
   @State private var share: SharedFile?
   @State private var moving: FolderTree.Items?
+  private struct LibrarySelection: Identifiable {
+    let id = UUID()
+    let books: [Document]
+  }
+  @State private var libraryMove: LibrarySelection?
   @State private var selected = Set<UUID>()
   @State private var selectedFolders = Set<UUID>()
   @State private var selecting = false
@@ -415,6 +420,9 @@ struct Bookshelf<Libraries: View>: View {
               if !selecting {
                 Menu {
                   Button("Move") { moving = .books([book.id]) }
+                  Button("Move to Library…", systemImage: "externaldrive") {
+                    libraryMove = LibrarySelection(books: [book])
+                  }
                   Button("Rename") { edit(.book(book.id), book.title) }
                   Button("Export to MarginNote Package (.marginpkg)…") {
                     store.exportPackage(.document(book.id)) { share = $0 }
@@ -460,6 +468,13 @@ struct Bookshelf<Libraries: View>: View {
             selectedFolders.formUnion(folders.map(\.id))
           }.disabled(books.isEmpty && folders.isEmpty)
           Spacer()
+          Menu {
+            Button("Move to Library…", systemImage: "externaldrive") {
+              libraryMove = LibrarySelection(books: store.books.filter { selected.contains($0.id) })
+            }.disabled(selected.isEmpty || !selectedFolders.isEmpty)
+          } label: {
+            Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+          }.accessibilityLabel("Selection actions")
           Button("Move (\(total))") { moving = .init(bookIDs: selected, folderIDs: selectedFolders) }
             .buttonStyle(.borderedProminent).disabled(total == 0)
         }.padding().background(.bar)
@@ -473,6 +488,13 @@ struct Bookshelf<Libraries: View>: View {
       }
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
+    .sheet(item: $libraryMove) { selection in
+      LibraryMoveSheet(books: selection.books) {
+        selected.removeAll()
+        selectedFolders.removeAll()
+        selecting = false
+      }
+    }
     .sheet(item: $moving) { items in
       DestinationPicker(items: items) { target in
         guard let db = store.db else { throw DatabaseError.open("Open a library first.") }

@@ -40,6 +40,7 @@ public enum DocumentLibraryMove {
         let links: [CardLink]
     }
 
+    #if os(macOS)
     @discardableResult
     public static func move(
         documentIDs: Set<UUID>, from source: Database, to target: Database,
@@ -94,72 +95,25 @@ public enum DocumentLibraryMove {
             destinations[document.id] = document
         }
 
-        do {
-            try source.transaction(immediate: true) {
-                let catalog = try source.allDocuments()
-                let current = catalog.filter { documentIDs.contains($0.id) }
-                let byID = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
-                guard originals.allSatisfy({ byID[$0.id]?.filePath == $0.filePath && byID[$0.id]?.md5 == $0.md5 })
-                else { throw MoveError.documentChanged }
-
-                let hashes = Set(catalog.map(\.md5))
-                let selectedHashes = Set(current.map(\.md5))
-                func movedHash(_ hash: String) -> String? {
-                    if hashes.contains(hash) { return selectedHashes.contains(hash) ? hash : nil }
-                    let matches = hashes.filter { Database.bookHashesMatch($0, hash) }
-                    guard matches.count == 1, let match = matches.first, selectedHashes.contains(match) else { return nil }
-                    return match
+        try transfer(originals, from: source, to: target, destinationSaved: &destinationSaved) { _, cards in
+            if let mediaStorage {
+                for hash in Set(cards.compactMap(\.highlightPicHash)) {
+                    try mediaStorage.retainImageForLibraryMove(hash: hash)
                 }
-
-                let notebooks = try notebookMoves(in: source, hashes: selectedHashes, movedHash: movedHash)
-                let movingCards = notebooks.flatMap(\.movingCards)
-                let movingIDs = Set(movingCards.map(\.id))
-                let otherPaths = Set(catalog.filter { !documentIDs.contains($0.id) }.map {
-                    URL(fileURLWithPath: $0.filePath).resolvingSymlinksInPath().standardizedFileURL.path
-                })
-                if let mediaStorage {
-                    // The app uses one media directory. Materialize images otherwise supplied by the source backup.
-                    for hash in Set(movingCards.compactMap(\.highlightPicHash)) {
-                        try mediaStorage.retainImageForLibraryMove(hash: hash)
-                    }
-                }
-
-                try target.transaction(immediate: true) {
-                    try target.checkDocumentMoveConflicts(current)
-                    for var document in current {
-                        guard let destination = destinations[document.id] else { throw MoveError.documentChanged }
-                        document.filePath = destination.filePath
-                        document.folderId = nil
-                        try target.insertDocument(document, deduplicateByTitle: false)
-                        try source.transferMoveRows(
-                            "SELECT * FROM document_bookmarks WHERE document_md5 = ?",
-                            "INSERT INTO document_bookmarks VALUES (?, ?, ?)", document.md5, to: target
-                        )
-                    }
-
-                    for notebook in notebooks {
-                        if !notebook.destination.bookMD5List.isEmpty {
-                            try copyNotebook(notebook, movingIDs: movingIDs, source: source, target: target, movedHash: movedHash)
-                        }
-                        try removeMovedNotes(notebook, movingIDs: movingIDs, from: source, movedHash: movedHash)
-                    }
-                    for document in current {
-                        for path in retiredPaths[document.id, default: []] {
-                            let canonical = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
-                            guard !otherPaths.contains(canonical) else { continue }
-                            try source.recordRetiredDocumentPath(path, md5: document.md5)
-                            if path != canonical { try source.recordRetiredDocumentPath(canonical, md5: document.md5) }
-                        }
-                        try source.changeMoveRows("DELETE FROM document_bookmarks WHERE document_md5 = ?", document.md5)
-                        try source.changeMoveRows("DELETE FROM documents WHERE id = ?", document.id.uuidString)
-                    }
-                }
-                // The target commits first. A failed source commit leaves a complete copy in each library.
-                destinationSaved = true
             }
-        } catch {
-            if destinationSaved { throw MoveError.sourceCommitFailed }
-            throw error
+            return destinations.mapValues(\.filePath)
+        } retire: { documents, catalog in
+            let otherPaths = Set(catalog.filter { !documentIDs.contains($0.id) }.map {
+                URL(fileURLWithPath: $0.filePath).resolvingSymlinksInPath().standardizedFileURL.path
+            })
+            for document in documents {
+                for path in retiredPaths[document.id, default: []] {
+                    let canonical = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+                    guard !otherPaths.contains(canonical) else { continue }
+                    try source.recordRetiredDocumentPath(path, md5: document.md5)
+                    if path != canonical { try source.recordRetiredDocumentPath(canonical, md5: document.md5) }
+                }
+            }
         }
         return removeOriginalPDFs(originalPDFs, source: source, target: target,
                                   sourceFolders: sourceFolders, otherLibraryDatabases: otherLibraryDatabases)
@@ -223,6 +177,71 @@ public enum DocumentLibraryMove {
         return (copy, paths)
     }
 
+    #endif
+
+    // Both catalogs are locked while platform storage resolves and installs assets.
+    // The caller may roll back new files only until the destination commits.
+    static func transfer(
+        _ originals: [Document], from source: Database, to target: Database, destinationSaved: inout Bool,
+        prepare: ([Document], [NoteCard]) throws -> [UUID: String],
+        retire: ([Document], [Document]) throws -> Void = { _, _ in }
+    ) throws {
+        let documentIDs = Set(originals.map(\.id))
+        do {
+            try source.transaction(immediate: true) {
+                let catalog = try source.allDocuments()
+                let current = catalog.filter { documentIDs.contains($0.id) }
+                let byID = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+                guard originals.allSatisfy({ byID[$0.id]?.filePath == $0.filePath && byID[$0.id]?.md5 == $0.md5 })
+                else { throw MoveError.documentChanged }
+
+                let hashes = Set(catalog.map(\.md5))
+                let selectedHashes = Set(current.map(\.md5))
+                func movedHash(_ hash: String) -> String? {
+                    if hashes.contains(hash) { return selectedHashes.contains(hash) ? hash : nil }
+                    let matches = hashes.filter { Database.bookHashesMatch($0, hash) }
+                    guard matches.count == 1, let match = matches.first, selectedHashes.contains(match) else { return nil }
+                    return match
+                }
+
+                let notebooks = try notebookMoves(in: source, hashes: selectedHashes, movedHash: movedHash)
+                let movingCards = notebooks.flatMap(\.movingCards)
+                let movingIDs = Set(movingCards.map(\.id))
+                try target.transaction(immediate: true) {
+                    try target.checkDocumentMoveConflicts(current)
+                    let paths = try prepare(current, movingCards)
+                    for var document in current {
+                        guard let path = paths[document.id] else { throw MoveError.documentChanged }
+                        document.filePath = path
+                        document.folderId = nil
+                        try target.insertDocument(document, deduplicateByTitle: false)
+                        try source.transferMoveRows(
+                            "SELECT * FROM document_bookmarks WHERE document_md5 = ?",
+                            "INSERT INTO document_bookmarks VALUES (?, ?, ?)", document.md5, to: target
+                        )
+                    }
+
+                    for notebook in notebooks {
+                        if !notebook.destination.bookMD5List.isEmpty {
+                            try copyNotebook(notebook, movingIDs: movingIDs, source: source, target: target, movedHash: movedHash)
+                        }
+                        try removeMovedNotes(notebook, movingIDs: movingIDs, from: source, movedHash: movedHash)
+                    }
+                    try retire(current, catalog)
+                    for document in current {
+                        try source.changeMoveRows("DELETE FROM document_bookmarks WHERE document_md5 = ?", document.md5)
+                        try source.changeMoveRows("DELETE FROM documents WHERE id = ?", document.id.uuidString)
+                    }
+                }
+                // The target commits first. A failed source commit leaves a complete copy in each library.
+                destinationSaved = true
+            }
+        } catch {
+            if destinationSaved { throw MoveError.sourceCommitFailed }
+            throw error
+        }
+    }
+
     private static func notebookMoves(
         in database: Database, hashes: Set<String>, movedHash: (String) -> String?
     ) throws -> [NotebookMove] {
@@ -271,6 +290,11 @@ public enum DocumentLibraryMove {
         let topic = notebook.destination
         guard try target.getTopic(id: topic.id) == nil else { throw MoveError.existingNote }
         try target.insertTopic(topic)
+        try source.transferMoveRows(
+            "SELECT source FROM notebook_citations WHERE topic_id = ?",
+            "INSERT INTO notebook_citations(source, topic_id) VALUES (?, ?)",
+            notebook.original.id.uuidString, extra: topic.id.uuidString, to: target
+        )
         for var card in notebook.movingCards {
             guard try target.getCard(id: card.id) == nil else { throw MoveError.existingNote }
             card.topicId = topic.id
@@ -278,6 +302,26 @@ public enum DocumentLibraryMove {
             if let parent = card.groupNoteId, !movingIDs.contains(parent) { card.groupNoteId = nil }
             card.mindLinks.removeAll { !movingIDs.contains($0) }
             try target.insertCard(card)
+            // A deck may span both libraries. Preserve its identity and the
+            // membership timestamp, including when another batch rejoins it.
+            try source.transferMoveRows(
+                "SELECT d.id,d.title,d.created_at,d.updated_at FROM card_decks d JOIN deck_cards c ON c.deck_id=d.id WHERE c.card_id=?",
+                "INSERT INTO card_decks(id,title,created_at,updated_at) VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                card.id.uuidString, to: target
+            )
+            try source.transferMoveRows(
+                "SELECT r.deck_id,r.last_reviewed FROM deck_reviews r JOIN deck_cards c ON c.deck_id=r.deck_id WHERE c.card_id=?",
+                """
+                INSERT INTO deck_reviews(deck_id,last_reviewed) VALUES (?,?)
+                ON CONFLICT(deck_id) DO UPDATE SET last_reviewed=max(last_reviewed,excluded.last_reviewed)
+                """,
+                card.id.uuidString, to: target
+            )
+            try source.transferMoveRows(
+                "SELECT deck_id,card_id,created_at FROM deck_cards WHERE card_id=?",
+                "INSERT INTO deck_cards(deck_id,card_id,created_at) VALUES (?,?,?)",
+                card.id.uuidString, to: target
+            )
             try source.transferMoveRows(
                 "SELECT * FROM review_items WHERE card_id = ?",
                 "INSERT INTO review_items VALUES (?, ?, ?, ?, ?, ?)", card.id.uuidString, to: target
