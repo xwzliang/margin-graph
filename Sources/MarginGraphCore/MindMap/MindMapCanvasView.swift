@@ -1,39 +1,6 @@
 import SwiftUI
 import CoreGraphics
 
-public enum MindMapSearchScope: String, CaseIterable, Identifiable, Sendable {
-    case all = "All"
-    case title = "Title"
-    case content = "Content"
-
-    public var id: String { rawValue }
-}
-
-public enum MindMapSearchMatcher {
-    public static func matches(card: NoteCard, query: String, scope: MindMapSearchScope = .all) -> Bool {
-        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return true }
-
-        let inTitle = card.title.localizedCaseInsensitiveContains(clean)
-            || (card.title.isEmpty && card.highlightText.localizedCaseInsensitiveContains(clean))
-
-        let inNotes = card.notesText.localizedCaseInsensitiveContains(clean)
-        let inHighlight = card.highlightText.localizedCaseInsensitiveContains(clean)
-        let inSegments = card.excerptSegments.contains { $0.text.localizedCaseInsensitiveContains(clean) }
-        let inTags = card.tags.contains { $0.localizedCaseInsensitiveContains(clean) }
-        let inContent = inNotes || inHighlight || inSegments || inTags
-
-        switch scope {
-        case .all:
-            return inTitle || inContent
-        case .title:
-            return inTitle
-        case .content:
-            return inContent
-        }
-    }
-}
-
 public struct MindMapCanvasView: View {
     public var cards: [NoteCard]
     public var links: [CardLink]
@@ -613,14 +580,9 @@ public struct MindMapCanvasView: View {
                 .frame(width: frame.width, height: frame.height + extraHeight, alignment: .top)
                 .overlay {
                     if isCurrentMatch {
-                        // Striking gold/amber selection ring for the active search match
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color(red: 0.95, green: 0.55, blue: 0.10), lineWidth: 3.5)
-                            .shadow(color: Color.orange.opacity(0.6), radius: 5)
+                        MindMapMatchRing(current: true)
                     } else if isSearching && isMatch {
-                        // Blue highlight ring for all matching cards
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color(red: 0.15, green: 0.50, blue: 0.95), lineWidth: 2.2)
+                        MindMapMatchRing(current: false)
                     } else if isTargeted {
                         // Bright blue selection border on target card (MarginNote 3 style)
                         RoundedRectangle(cornerRadius: 6)

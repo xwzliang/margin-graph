@@ -173,43 +173,7 @@ struct MindMapSearchResultsPopover: View {
                         Button {
                             onSelect(card)
                         } label: {
-                            HStack(alignment: .top, spacing: 8) {
-                                Circle()
-                                    .fill(MarginNoteTheme.cardColors(for: card.colorIndex).accent)
-                                    .frame(width: 8, height: 8)
-                                    .padding(.top, 4)
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(cardDisplayTitle(card))
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-
-                                    if let snippet = cardSnippet(card) {
-                                        Text(snippet)
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(2)
-                                    }
-                                }
-
-                                Spacer()
-
-                                if let page = card.startPage {
-                                    Text("p. \(page + 1)")
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(Color.secondary.opacity(0.8))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 2)
-                                        .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 3))
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .fill(isSelected ? Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.12) : Color.clear)
-                            )
+                            MindMapResultRow(card: card, query: model.mindMapSearchQuery, isSelected: isSelected)
                         }
                         .buttonStyle(.plain)
                     }
@@ -219,37 +183,5 @@ struct MindMapSearchResultsPopover: View {
             .frame(maxHeight: 280)
         }
         .frame(width: 320)
-    }
-
-    private func cardDisplayTitle(_ card: NoteCard) -> String {
-        if !card.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return card.title
-        }
-        if !card.highlightText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return card.highlightText
-        }
-        return "Untitled Note"
-    }
-
-    private func cardSnippet(_ card: NoteCard) -> String? {
-        let clean = model.mindMapSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !clean.isEmpty {
-            if card.notesText.localizedCaseInsensitiveContains(clean) {
-                return card.notesText
-            }
-            if card.highlightText.localizedCaseInsensitiveContains(clean) && !card.title.isEmpty {
-                return card.highlightText
-            }
-            for seg in card.excerptSegments where seg.text.localizedCaseInsensitiveContains(clean) {
-                return seg.text
-            }
-        }
-        if !card.notesText.isEmpty {
-            return card.notesText
-        }
-        if !card.highlightText.isEmpty && !card.title.isEmpty {
-            return card.highlightText
-        }
-        return nil
     }
 }

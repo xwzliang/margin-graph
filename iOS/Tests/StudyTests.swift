@@ -1768,6 +1768,50 @@ extension StudyTests {
     XCTAssertThrowsError(try source.exportPackage(.document(book.id), db: db))
   }
 
+  func testMapSearchScopesAndTemporaryFolds() throws {
+    let topic = UUID()
+    var root = NoteCard(topicId: topic, title: "Recall")
+    root.isFolded = true
+    var child = NoteCard(topicId: topic, highlightText: "Practice")
+    child.groupNoteId = root.id
+    child.isFolded = true
+    var leaf = NoteCard(topicId: topic, title: "Details", notesText: "Active recall")
+    leaf.groupNoteId = child.id
+    leaf.tags = ["Memory"]
+    leaf.excerptSegments = [ExcerptSegment(text: "Second passage")]
+    var other = NoteCard(topicId: topic, title: "Other")
+    other.isFolded = true
+    var hidden = NoteCard(topicId: topic, title: "Unrelated")
+    hidden.groupNoteId = other.id
+    let cards = [root, child, leaf, other, hidden]
+    let search = MapSearch()
+    search.presented = true
+    search.query = "RECALL"
+    let both = search.matches(in: cards)
+    XCTAssertEqual(both.map(\.id), [root.id, leaf.id])
+    search.choose(root.id)
+    search.step(-1, in: both)
+    XCTAssertEqual(search.current, leaf.id)
+    search.step(1, in: both)
+    XCTAssertEqual(search.current, root.id)
+    search.scope = .title
+    XCTAssertEqual(search.matches(in: cards), [root])
+    search.query = "practice"
+    XCTAssertEqual(search.matches(in: cards), [child])
+    search.scope = .content
+    for term in ["recall", "memory", "passage"] {
+      search.query = term
+      XCTAssertEqual(search.matches(in: cards), [leaf])
+    }
+    let rows = Branch.rows(cards, expanded: false, revealing: [leaf.id])
+    XCTAssertEqual(Set(rows.map(\.id)), [root.id, child.id, leaf.id, other.id])
+    XCTAssertNotNil(MobileMapLayout(rows.map(\.card), freeform: false).tree.frames[leaf.id])
+    search.close()
+    XCTAssertTrue(search.matches(in: cards).isEmpty)
+    XCTAssertNil(search.current)
+    XCTAssertEqual(Set(Branch.rows(cards, expanded: false).map(\.id)), [root.id, other.id])
+  }
+
   func testLegacySnapshotRecovery() throws {
     let snapshot = try sampleLegacySnapshot(in: library)
     let original = try Data(contentsOf: snapshot)

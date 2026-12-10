@@ -169,6 +169,13 @@ device builds. The Mac app still builds through Swift Package Manager.
 - The map uses the Mac grid and 16 card colors. **Fit map** shows the full
   map. Tap the percentage to return to 100%. The chevrons beside the divider
   collapse either pane. Use the split button to restore it.
+- Tap the magnifying glass in **Map** or press Command-F to search the
+  current map. Choose **Title Only**, **Content Only** or **Title & Content**.
+  Content includes notes, highlights, excerpt segments and tags. Use the
+  arrows or the matching cards list to jump to a result and its source page.
+  Orange marks the current match and blue marks other matches. Search
+  temporarily opens folded paths. Closing it restores the saved folds.
+  Narrow panes put navigation below the search field.
 - The overview in the lower right shows the current map and outlines the
   visible area in blue. Tap or drag inside it to navigate. Use the × to
   hide it and the map icon to reopen it. VoiceOver offers four pan actions.

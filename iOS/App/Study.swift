@@ -32,17 +32,32 @@ extension NoteCard {
 }
 
 // Normalize missing parents and cycles exactly as the desktop outline exports do.
-private struct Branch: Identifiable {
+struct Branch: Identifiable {
   let card: NoteCard
   let depth: Int
+  let requiredForSearch: Bool
   var id: UUID { card.id }
-  static func rows(_ cards: [NoteCard], expanded: Bool) -> [Branch] {
+  static func rows(_ cards: [NoteCard], expanded: Bool, revealing matches: Set<UUID> = []) -> [Branch] {
     let groups = OutlineHierarchy.group(cards)
+    // Use the same normalized edges as layout, including its cycle repairs.
+    // Only unfold ancestors on the projected copies. TreeLayout reads isFolded too.
+    var reveal = Set<UUID>()
+    if !matches.isEmpty {
+      var parents = [UUID: UUID]()
+      for (parent, children) in groups {
+        for child in children { parents[child.id] = parent }
+      }
+      for id in matches {
+        var next = parents[id]
+        while let parent = next, reveal.insert(parent).inserted { next = parents[parent] }
+      }
+    }
     var rows: [Branch] = []
     func visit(_ parent: UUID?, depth: Int) {
       for var card in groups[parent] ?? [] {
         card.groupNoteId = parent
-        rows.append(Branch(card: card, depth: depth))
+        if reveal.contains(card.id) { card.isFolded = false }
+        rows.append(Branch(card: card, depth: depth, requiredForSearch: reveal.contains(card.id)))
         if expanded || !card.isFolded { visit(card.id, depth: depth + 1) }
       }
     }
@@ -168,6 +183,8 @@ struct Study: View {
   let links: [CardLink]
   let map: Bool
   let selected: UUID?
+  let matchIDs: Set<UUID>
+  let search: MapSearch
   let select: (NoteCard) -> Void
   @Binding var toolbarID: UUID?
   let action: (UUID, MapCardAction) -> Void
@@ -179,7 +196,8 @@ struct Study: View {
   @Binding var query: String
   @State private var arranging = false
   var body: some View {
-    let rows = Branch.rows(cards, expanded: !map && !query.isEmpty)
+    let searching = map && search.presented && !search.query.isEmpty
+    let rows = Branch.rows(cards, expanded: !map && !query.isEmpty, revealing: matchIDs)
     let parents = Set(cards.compactMap(\.groupNoteId))
     if cards.isEmpty {
       ContentUnavailableView(
@@ -194,7 +212,7 @@ struct Study: View {
       ZoomCanvas(
         cards: rows.map(\.card), frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
-        width: width, height: height, focus: focus, zoom: $zoom, overviewExpanded: $overviewExpanded,
+        width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: $freeform, arranging: $arranging, toolbarID: $toolbarID, action: action
       ) {
         scale in
@@ -204,7 +222,9 @@ struct Study: View {
               if let parent = row.card.groupNoteId,
                 let path = layout.connectorPath(parentID: parent, childID: row.id)
               {
-                context.stroke(Path(path), with: .color(MarginNoteTheme.cardColors(for: row.card.colorIndex).border), lineWidth: 2)
+                let dim = searching && !matchIDs.contains(parent) && !matchIDs.contains(row.id)
+                let color = MarginNoteTheme.cardColors(for: row.card.colorIndex).border
+                context.stroke(Path(path), with: .color(color.opacity(dim ? 0.18 : 1)), lineWidth: 2)
               }
             }
             for link in links {
@@ -229,7 +249,7 @@ struct Study: View {
                         delta.map { placement.destination(from: r.origin, drag: $0, scale: scale) })
                     }, scale: scale)
                 } else {
-                  node(row.card, branch: parents.contains(row.id))
+                  node(row.card, branch: parents.contains(row.id), requiredForSearch: row.requiredForSearch)
                     .frame(width: r.width - 12, height: r.height - 12).clipped().contentShape(
                       Rectangle())
                 }
@@ -240,6 +260,12 @@ struct Study: View {
               .overlay(shape.stroke(selected == row.id ? MarginNoteTheme.cursorBlue : tint.border,
                                     lineWidth: selected == row.id ? 2 : 1))
               .shadow(color: .black.opacity(0.12), radius: 2, y: 2)
+              .overlay {
+                if matchIDs.contains(row.id) {
+                  MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
+                }
+              }
+              .opacity(searching && !matchIDs.contains(row.id) ? 0.28 : 1)
               .offset(x: r.minX, y: r.minY).id(row.id)
             }
           }
@@ -261,13 +287,15 @@ struct Study: View {
       }
     }
   }
-  func node(_ card: NoteCard, branch: Bool) -> some View {
+  func node(_ card: NoteCard, branch: Bool, requiredForSearch: Bool = false) -> some View {
     HStack(spacing: 5) {
       if branch {
         Button(
           card.isFolded ? "Expand" : "Collapse",
           systemImage: card.isFolded ? "chevron.right" : "chevron.down"
         ) { fold(card) }.labelStyle(.iconOnly)
+          .disabled(requiredForSearch)
+          .accessibilityHint(requiredForSearch ? "Expanded to show search matches" : "")
       }
       Button {
         select(card)
@@ -633,6 +661,7 @@ private struct ZoomCanvas<Content: View>: View {
   let width: CGFloat
   let height: CGFloat
   let focus: UUID?
+  let search: MapSearch
   @Binding var zoom: CGFloat
   @Binding var overviewExpanded: Bool?
   @Binding var freeform: Bool
@@ -710,12 +739,14 @@ private struct ZoomCanvas<Content: View>: View {
               self.zoomCenter = nil
             }
           }
-          .onChange(of: freeform, initial: true) { _, _ in
-            if let focus { proxy.scrollTo(focus, anchor: .center) }
-          }
+          // ScrollViewReader ignores the canvas scale transform. Use the same
+          // scaled anchor when a hidden result folds away and focus returns.
+          .onChange(of: freeform, initial: true) { center(search.current ?? focus, proxy, geometry) }
           .onChange(of: focus) { _, id in
-            if let id { proxy.scrollTo(id, anchor: .center) }
+            if id != search.current { center(id, proxy, geometry) }
           }
+          .onChange(of: search.jump) { center(search.current, proxy, geometry) }
+          .onChange(of: viewportSize) { center(search.current, proxy, geometry) }
         }
         if freeform && arranging {
           Text("Drag a card by its title. Tap Done to pan.").font(.caption).foregroundStyle(.secondary)
@@ -757,6 +788,12 @@ private struct ZoomCanvas<Content: View>: View {
         }
       }
     }.background(MapPaper())
+  }
+
+  private func center(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {
+    guard let id, let rect = frames[id] else { return }
+    let center = CGPoint(x: rect.midX, y: rect.midY)
+    proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center))
   }
 
   private var layoutControls: some View {

@@ -71,6 +71,22 @@ struct MobileApp: App {
             }
           } else if CommandLine.arguments.contains("-sampleAnnotations") {
             load(try annotatedSample(sample, in: library.root))
+          } else if CommandLine.arguments.contains("-sampleMapSearch") {
+            load(sample) { book in
+              guard let topic = try fixture.allTopics().first else { return }
+              var root = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Recall plan", startPage: 0)
+              root.isFolded = true
+              root.mindPos = .zero
+              try fixture.insertCard(root)
+              var child = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Practice", startPage: 1)
+              child.groupNoteId = root.id
+              child.notesText = "Use active recall"
+              child.tags = ["memory"]
+              child.mindPos = CGPoint(x: 1400, y: 900)
+              try fixture.insertCard(child)
+              try fixture.insertCard(NoteCard(topicId: topic.id, title: "Other topic"))
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleOverview") {
             load(sample) { _ in
               guard let topic = try fixture.allTopics().first else { return }

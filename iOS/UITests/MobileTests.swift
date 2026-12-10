@@ -708,6 +708,71 @@ extension MobileTests {
 
 
 extension MobileTests {
+  func testFindInMindMap() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapSearch"]
+    app.launch()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), name)
+      XCTAssertTrue(app.frame.contains(button.frame), name)
+      button.tap()
+    }
+    func count(_ value: String) {
+      let label = app.staticTexts["map.find.count"]
+      let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", value), object: label)
+      XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 6), .completed, app.debugDescription)
+    }
+    tap("book-Field notes")
+    tap("Map")
+    if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
+    tap("Zoom in")
+    XCTAssertFalse(app.buttons["Practice"].exists)
+    tap("Find in MindMap")
+    let field = app.textFields["map.find.query"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("recall")
+    count("1 of 2")
+    tap("Previous Match")
+    count("2 of 2")
+    XCTAssertTrue(app.buttons["Practice"].firstMatch.isHittable, app.debugDescription)
+    tap("Next Match")
+    count("1 of 2")
+    tap("Matching Notes List")
+    let list = app.staticTexts["Matching Cards (2)"]
+    XCTAssertTrue(list.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(list.frame))
+    let result = app.buttons.matching(NSPredicate(
+      format: "identifier BEGINSWITH 'map.result.' AND label CONTAINS 'Practice'")).firstMatch
+    XCTAssertTrue(result.isHittable && app.frame.contains(result.frame), app.debugDescription)
+    result.tap()
+    count("2 of 2")
+    XCTAssertFalse(list.exists)
+    tap("Search Scope")
+    tap("Title Only")
+    count("1 of 1")
+    XCTAssertFalse(app.buttons["Practice"].exists)
+    tap("Search Scope")
+    tap("Content Only")
+    count("1 of 1")
+    XCTAssertTrue(app.buttons["Practice"].firstMatch.isHittable)
+    XCUIDevice.shared.orientation = .landscapeLeft
+    defer { XCUIDevice.shared.orientation = .portrait }
+    count("1 of 1")
+    XCTAssertEqual(field.value as? String, "recall")
+    field.tap()
+    field.typeText("missing")
+    XCTAssertTrue(app.staticTexts["No matches"].waitForExistence(timeout: 5))
+    tap("Close Search")
+    XCTAssertFalse(field.exists)
+    XCTAssertFalse(app.buttons["Practice"].exists)
+    tap("Find in MindMap")
+    XCTAssertFalse(app.staticTexts["map.find.count"].exists)
+    tap("Close Search")
+  }
+
   func testMapOverview() {
     continueAfterFailure = false
     let app = XCUIApplication()

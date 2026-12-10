@@ -320,6 +320,7 @@ struct Reader: View {
   @State private var mapZoom: CGFloat = 1
   @State private var overviewExpanded: Bool?
   @State private var outlineQuery = ""
+  @StateObject private var mapSearch = MapSearch()
   @State private var editing: NoteCard?
   @State private var selection: NoteCard?
   @State private var selectionDraft: NoteCard?
@@ -396,7 +397,7 @@ struct Reader: View {
 
   private func switchMap(_ id: UUID?) {
     let next = maps.anchors.first { $0.id == id }?.id
-    if next != layer { mapZoom = 1; toolbarID = nil }
+    if next != layer { mapZoom = 1; toolbarID = nil; mapSearch.close() }
     layer = next
     displayed = maps.cards(in: next)
   }
@@ -422,12 +423,21 @@ struct Reader: View {
           .frame(minHeight: 44).contentShape(Rectangle())
       }.accessibilityLabel("Mind maps")
         .accessibilityValue(maps.anchors.first { $0.id == layer }?.title ?? "Main map")
-    }.padding(.horizontal, 8).frame(maxWidth: .infinity)
+    }.padding(.horizontal, 48).frame(maxWidth: .infinity)
+      .overlay(alignment: .trailing) {
+        tool("Find in MindMap", "magnifyingglass") {
+          toolbarID = nil
+          mode = "Map"
+          mapSearch.presented = true
+        }.keyboardShortcut("f", modifiers: .command)
+      }
       .background(MapPaper())
   }
 
-  @ViewBuilder private func studyHeader(map: Bool) -> some View {
-    if map {
+  @ViewBuilder private func studyHeader(map: Bool, matches: [NoteCard]) -> some View {
+    if map && mapSearch.presented {
+      MapSearchBar(search: mapSearch, matches: matches)
+    } else if map {
       mapHeader
     } else if let id = selected, let card = cards.first(where: { $0.id == id }) {
       HStack(spacing: 0) {
@@ -500,10 +510,12 @@ struct Reader: View {
         reader(wide: wide, split: split)
       }
     } cards: { map, split in
+      let matches = map ? mapSearch.matches(in: displayed) : []
       VStack(spacing: 0) {
-        studyHeader(map: map)
+        studyHeader(map: map, matches: matches)
         Study(
           cards: map ? displayed : cards, links: links + textLines, map: map, selected: selected,
+          matchIDs: Set(matches.map(\.id)), search: mapSearch,
           select: { projected in
             // Layout can infer a parent. Only the notebook card may enter the editor.
             guard let card = cards.first(where: { $0.id == projected.id }) else { return }
@@ -538,6 +550,17 @@ struct Reader: View {
             }
           }, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery
         ).id(map ? layer : nil)
+          .overlay {
+            if map && mapSearch.panel != nil {
+              MapSearchPanel(search: mapSearch, matches: matches)
+            }
+          }
+          .onChange(of: mapSearch.jump) {
+            guard map, let card = matches.first(where: { $0.id == mapSearch.current }) else { return }
+            toolbarID = nil
+            selected = card.id
+            reveal(card)
+          }
       }
     }
   }

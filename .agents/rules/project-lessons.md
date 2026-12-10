@@ -1797,3 +1797,22 @@ the same whitespace normalization used on save.
   and opening another notebook on the same document first. For visual font
   assertions use RTF with an explicit font from a real writer. A minimal
   fontless bold fragment can retain its bytes without showing a bold trait.
+
+### Finding cards in a folded or zoomed map
+
+- Match the active layer before pruning folded branches. Walk the normalized
+  hierarchy and unfold only the projected ancestors required by the matches.
+  Disable folding those ancestors during search. Keep the stored cards intact.
+- Scroll to the scaled map origin using the viewport anchor calculation.
+  Scrolling directly to a card ID ignores the canvas transform. Check distant
+  matches at non-unit zoom, including the return to a visible ancestor.
+- The iPhone scope Menu reported a valid frame but had no accessible hit
+  point after selecting a result. A button with a scrollable chooser bounded
+  by the map pane worked through the same sequence. Test actual selection
+  and rotation in addition to checking frames.
+- Keep the reader's search object lazy with StateObject. Eagerly allocating
+  it in State made a deck NavigationLink repeatedly rebuild DeckDetail and
+  Reader when entering a card. A main-thread sample caught the loop on iPad
+  and both simulators timed out opening the editor. Keep testManageDeck in
+  reader regression checks alongside direct map entry. Observation tracks
+  individual search fields independently of StateObject ownership.
