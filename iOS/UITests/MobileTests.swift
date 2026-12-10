@@ -1574,3 +1574,52 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Open PDF & Mind Map"].exists)
   }
 }
+
+extension MobileTests {
+  func testOpenLiteratureNote() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-sampleLiterature"]
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    device.orientation = .portrait
+    app.launch()
+    openStudy(app)
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    tap("library-Reference")
+    tap("Open sample bibliography")
+    tap("reference-reading")
+    tap("Open Literature Note…")
+    tap("Book / PDF Note")
+    let editor = app.textViews["literature-text"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue((editor.value as? String)?.contains("cite:&reading") == true)
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+    editor.typeText("\nPersonal observation")
+    device.orientation = .landscapeLeft
+    XCTAssertTrue((editor.value as? String)?.contains("Personal observation") == true)
+    tap("Save")
+    device.orientation = .portrait
+    tap("Open Literature Note…")
+    tap("Video Note")
+    XCTAssertTrue(editor.waitForExistence(timeout: 6))
+    let saved = editor.value as? String
+    XCTAssertTrue(saved?.contains("Personal observation") == true)
+    XCTAssertTrue(saved?.contains(":reading:book:literature:") == true)
+    editor.tap()
+    editor.typeText("discard this")
+    tap("Cancel")
+    tap("Discard changes")
+    tap("Open Literature Note…")
+    tap("Book / PDF Note")
+    XCTAssertTrue(editor.waitForExistence(timeout: 6))
+    XCTAssertEqual(editor.value as? String, saved)
+    tap("Done")
+  }
+}

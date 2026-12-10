@@ -104,18 +104,7 @@ struct ReferenceUpdate: Sendable {
         after: try library.saving(entry, replacing: original),
         oldText: original?.source, newText: entry.source)
     case let .org(filename, generated):
-      // Hidden iCloud placeholders are skipped by the desktop directory scan.
-      // Treating an undownloaded note as absent could create a second Org ID.
-      let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
-      if names.contains(where: { $0.lowercased().hasSuffix(".org.icloud") }) {
-        throw DatabaseError.open("Download the Org notes in Files before updating this folder.")
-      }
-      let target = try OrgLiteratureLibrary.destination(
-        reference: citation, filename: filename, directory: url)
-      let existing = FileManager.default.fileExists(atPath: target.path) ? try read(target) : nil
-      if let existing, !OrgLiteratureLibrary.citationKeys(in: existing.1).contains(citation.key) {
-        throw OrgLiteratureLibrary.WriteError.filenameOccupied(target.lastPathComponent)
-      }
+      let (target, existing) = try orgDestination(in: url, citation: citation, filename: filename)
       let output =
         existing.map { OrgLiteratureLibrary.merge(existing: $0.1, generated: generated) }
         ?? generated
@@ -123,6 +112,24 @@ struct ReferenceUpdate: Sendable {
         selection: selection, kind: kind, citation: citation, target: target,
         before: existing?.0, after: Data(output.utf8), oldText: existing?.1, newText: output)
     }
+  }
+
+  static func orgDestination(in url: URL, citation: BibTeXEntry, filename: String) throws
+    -> (URL, (Data, String)?)
+  {
+    // Hidden iCloud placeholders are skipped by the desktop directory scan.
+    // Treating an undownloaded note as absent could create a second Org ID.
+    let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
+    if names.contains(where: { $0.lowercased().hasSuffix(".org.icloud") }) {
+      throw DatabaseError.open("Download the Org notes in Files before updating this folder.")
+    }
+    let target = try OrgLiteratureLibrary.destination(
+      reference: citation, filename: filename, directory: url)
+    let existing = FileManager.default.fileExists(atPath: target.path) ? try read(target) : nil
+    if let existing, !OrgLiteratureLibrary.citationKeys(in: existing.1).contains(citation.key) {
+      throw OrgLiteratureLibrary.WriteError.filenameOccupied(target.lastPathComponent)
+    }
+    return (target, existing)
   }
 
   func commit() throws {

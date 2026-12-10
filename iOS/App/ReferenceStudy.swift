@@ -109,7 +109,7 @@ struct ReferenceStudySection: View {
         revision += 1
       }
     }
-    .referencePDFPicker(isPresented: $locating) { url in
+    .referenceFilePicker(.pdf, isPresented: $locating) { url in
       if let target { importPDF(url, target: target) }
     }
   }

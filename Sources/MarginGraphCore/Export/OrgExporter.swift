@@ -6,6 +6,11 @@ public enum OrgExporter {
         case video
     }
 
+    public static func literatureNote(for entry: BibTeXEntry, kind: ReferenceKind) -> (filename: String, text: String) {
+        let topic = Topic(title: entry.title.isEmpty ? entry.key : entry.title)
+        return (suggestedFilename(for: topic), export(topic: topic, cards: [], reference: entry, referenceKind: kind))
+    }
+
     /// Use the notebook's creation time so subsequent exports suggest the same filename.
     public static func suggestedFilename(for topic: Topic, timeZone: TimeZone = .current) -> String {
         let stamp = formatter("yyyyMMddHHmmss", timeZone: timeZone).string(from: topic.createdAt)

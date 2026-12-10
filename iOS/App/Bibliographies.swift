@@ -245,6 +245,7 @@ struct ReferenceShelf<Add: View>: View {
   @ObservedObject var files: Bibliographies
   @Binding var query: String
   let wide: Bool
+  let short: Bool
   @ViewBuilder let add: () -> Add
   @EnvironmentObject private var store: Store
   @State private var destination: ReferenceDestination?
@@ -256,11 +257,13 @@ struct ReferenceShelf<Add: View>: View {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
           if wide { Text("Reference").font(.title2.bold()) }
+          if short { LiteratureFolderButton(compact: true) }
           Spacer(minLength: 0)
           Button("Open Bibliography…") { opening = true }
           Button("New Bibliography…") { creating = true }
           if wide { add() }
         }.font(.subheadline).buttonStyle(.bordered)
+        if !short { LiteratureFolderButton(compact: false) }
         #if DEBUG
         if CommandLine.arguments.contains("-sampleBibliography") {
           Button("Open sample bibliography") {
@@ -269,6 +272,9 @@ struct ReferenceShelf<Add: View>: View {
               try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
               let url = dir.appendingPathComponent("Reading.bib")
               try Data("@book{reading, title={Field notes}, author={Study Author}, year={2024}, file={book.pdf}}\n".utf8).write(to: url)
+              if CommandLine.arguments.contains("-sampleLiterature") {
+                await store.literatureFolder.choose(dir)
+              }
               try await files.open(url)
             }
           }
@@ -313,6 +319,7 @@ struct ReferenceShelf<Add: View>: View {
     .onChange(of: files.active) { _, _ in query = "" }
     .disabled(files.busy)
     .overlay { if files.busy { ProgressView().padding().background(.regularMaterial) } }
+    .task { await store.literatureFolder.restore() }
     .task { if files.active != nil { files.run { try await files.select(files.active) } } }
     .sheet(isPresented: $opening) {
       ReferencePicker(types: [.data], multiple: true) { urls in
@@ -359,6 +366,7 @@ private struct BibliographyBrowser: View {
     var pdf: URL? = nil
   }
   @State private var edit: Edit?
+  @State private var literature: BibTeXEntry?
   @State private var deletion: BibTeXEntry?
   @State private var copying: BibTeXEntry?
   @State private var choosingPDF = false
@@ -387,6 +395,7 @@ private struct BibliographyBrowser: View {
         }
       }
     }
+    .sheet(item: $literature) { LiteratureNoteSheet(entry: $0) }
     .sheet(item: $copying) { entry in NotebookCopyPicker(entry: entry) }
     .alert("Delete reference?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
            presenting: deletion) { entry in
@@ -408,7 +417,7 @@ private struct BibliographyBrowser: View {
         files.run { try await propose(ISBNLookup.fetch(isbn)) }
       }.disabled(ISBN.canonical(isbn) == nil)
     } message: { Text("Send the ISBN to Open Library and review the result before saving.") }
-    .referencePDFPicker(isPresented: $choosingPDF) { url in
+    .referenceFilePicker(.pdf, isPresented: $choosingPDF) { url in
       files.run {
         let metadata = try await Task.detached(priority: .userInitiated) {
           try ReferenceUpdate.coordinated(url, writing: false) { actual in
@@ -474,6 +483,15 @@ private struct BibliographyBrowser: View {
     }
   }
 
+  @ViewBuilder private func editActions(_ entry: BibTeXEntry) -> some View {
+    Button("Edit…") {
+      do { edit = Edit(snapshot: file, original: entry, draft: try BibTeXEntryDraft(entry)) }
+      catch { files.message = error.localizedDescription }
+    }
+    Button("Open Literature Note…") { literature = entry }
+    Button("Delete…", role: .destructive) { deletion = entry }
+  }
+
   private func detail(_ entry: BibTeXEntry, wide: Bool) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
@@ -482,13 +500,11 @@ private struct BibliographyBrowser: View {
         }
         Text(entry.title.isEmpty ? entry.key : entry.title).font(.title3.bold())
         Text(entry.key).font(.callout.monospaced()).foregroundStyle(.secondary)
-        HStack {
-          Button("Edit…") {
-            do { edit = Edit(snapshot: file, original: entry, draft: try BibTeXEntryDraft(entry)) }
-            catch { files.message = error.localizedDescription }
-          }
-          Button("Delete…", role: .destructive) { deletion = entry }
-        }.buttonStyle(.bordered)
+        ViewThatFits(in: .horizontal) {
+          HStack { editActions(entry) }.buttonStyle(.bordered).fixedSize()
+          HStack(spacing: 6) { editActions(entry) }.buttonStyle(CompactReferenceButton()).fixedSize()
+          VStack(alignment: .leading) { editActions(entry) }.buttonStyle(.bordered)
+        }
         Divider()
         ReferenceStudySection(entry: entry, file: file.url, destination: $destination).id(entry.source)
         Button("Copy to notebook…") { copying = entry }.buttonStyle(.bordered)
@@ -583,7 +599,7 @@ private struct CompactReferenceButton: ButtonStyle {
 
 // UIKit can deliver the document before or after SwiftUI dismisses the sheet.
 // Keep each presentation independent and present the next screen only once.
-@MainActor final class ReferencePDFDelivery {
+@MainActor final class ReferenceFileDelivery {
   private var dismissed = false
   private var pending: (() -> Void)?
 
@@ -599,18 +615,19 @@ private struct CompactReferenceButton: ButtonStyle {
   }
 }
 
-private struct ReferencePDFPicker: ViewModifier {
+private struct ReferenceFilePicker: ViewModifier {
+  let type: UTType
   @Binding var isPresented: Bool
   let picked: (URL) -> Void
-  @State private var delivery = ReferencePDFDelivery()
+  @State private var delivery = ReferenceFileDelivery()
 
   func body(content: Content) -> some View {
     let current = delivery
     content.sheet(isPresented: $isPresented, onDismiss: {
-      delivery = ReferencePDFDelivery()
+      delivery = ReferenceFileDelivery()
       current.didDismiss()
     }) {
-      ReferencePicker(types: [.pdf], multiple: false) { urls in
+      ReferencePicker(types: [type], multiple: false) { urls in
         guard let url = urls.first else { return }
         current.selected { picked(url) }
       }
@@ -619,7 +636,7 @@ private struct ReferencePDFPicker: ViewModifier {
 }
 
 extension View {
-  func referencePDFPicker(isPresented: Binding<Bool>, picked: @escaping (URL) -> Void) -> some View {
-    modifier(ReferencePDFPicker(isPresented: isPresented, picked: picked))
+  func referenceFilePicker(_ type: UTType, isPresented: Binding<Bool>, picked: @escaping (URL) -> Void) -> some View {
+    modifier(ReferenceFilePicker(type: type, isPresented: isPresented, picked: picked))
   }
 }

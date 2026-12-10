@@ -133,20 +133,9 @@ struct ReferencePage: View {
             Text("MarginGraph sends the ISBN to Open Library to fetch citation details.")
         }
         .sheet(item: $pendingNote, onDismiss: openPendingNote) { entry in
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Open Literature Note").font(.headline)
-                Text(entry.title.isEmpty ? entry.key : entry.title)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                HStack {
-                    Button("Cancel") { pendingNote = nil }.keyboardShortcut(.cancelAction)
-                    Spacer()
-                    Button("Book / PDF Note") { queueNote(entry, kind: .book) }
-                    Button("Video Note") { queueNote(entry, kind: .video) }
-                }
+            LiteratureNoteChoice(entry: entry, cancel: { pendingNote = nil }) { kind in
+                queueNote(entry, kind: kind)
             }
-            .padding(20)
-            .frame(minWidth: 420)
         }
         .alert("Delete reference?", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }

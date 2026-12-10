@@ -138,3 +138,51 @@ public struct ReferenceNotebookPicker: View {
         catch { errorMessage = error.localizedDescription }
     }
 }
+
+public struct LiteratureNoteChoice: View {
+    let entry: BibTeXEntry
+    let cancel: () -> Void
+    let choose: (OrgExporter.ReferenceKind) -> Void
+
+    public init(entry: BibTeXEntry, cancel: @escaping () -> Void,
+                choose: @escaping (OrgExporter.ReferenceKind) -> Void) {
+        self.entry = entry
+        self.cancel = cancel
+        self.choose = choose
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Open Literature Note").font(.headline)
+            Text(entry.title.isEmpty ? entry.key : entry.title)
+                .foregroundStyle(.secondary).lineLimit(2)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    cancelButton
+                    Spacer()
+                    choices
+                }
+                VStack(alignment: .leading) {
+                    cancelButton
+                    choices
+                }
+            }
+        }
+        .padding(20)
+        #if os(macOS)
+        .frame(minWidth: 420)
+        #else
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        #endif
+    }
+
+    private var cancelButton: some View {
+        Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+    }
+
+    @ViewBuilder private var choices: some View {
+        Button("Book / PDF Note") { choose(.book) }
+        Button("Video Note") { choose(.video) }
+    }
+}

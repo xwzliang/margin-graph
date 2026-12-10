@@ -32,6 +32,15 @@ device builds. The Mac app still builds through Swift Package Manager.
   copy any unsaved text, cancel, then **Reload** before trying again.
   **Copy to notebook…** saves an independent citation without attachment
   paths. Later file edits leave that copy unchanged.
+- In a bibliography entry, **Open Literature Note…** offers the same book/PDF
+  and video templates as the Mac. Choose **Literature Folder…** in Reference
+  or pick a folder in Files on first use. Download its Org files first and
+  select the folder again if access expires. Choosing a template creates a
+  file immediately if no note matches the citation in `ROAM_REFS`.
+  Mobile opens an existing match unchanged, even after a rename, and edits
+  it in the app. Keep the citation property when saving. If another editor
+  changes the file, use **Share a copy** to preserve your draft before
+  reopening. Duplicate matches must be resolved in Files.
 - In a bibliography entry, **Study** uses the same matching rules as the Mac.
   **Link Notebook…** saves your choice. **Change Link…** lets you choose
   another notebook or **Use Automatic Match**. Opening a match remembers
@@ -357,8 +366,8 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for native MarginNote archives and
-legacy metadata recovery, ebook conversion, complex rich text such as
-tables, and direct links from bibliography entries to Org literature notes. Mobile supports automatic and freeform
+legacy metadata recovery, ebook conversion and complex rich text such as
+tables. Mobile supports automatic and freeform
 maps with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.
 

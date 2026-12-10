@@ -230,9 +230,9 @@ final class ReferenceWorkspace: ObservableObject {
     func literatureNote(for entry: BibTeXEntry, kind: OrgExporter.ReferenceKind) async throws -> URL? {
         if literatureDirectory == nil, !(await chooseLiteratureDirectory()) { return nil }
         guard let directory = literatureDirectory else { return nil }
-        let title = entry.title.isEmpty ? entry.key : entry.title
         return try await Task.detached {
-            try Self.writeNote(topic: Topic(title: title), cards: [], documents: [], entry: entry, directory: directory, kind: kind)
+            let note = OrgExporter.literatureNote(for: entry, kind: kind)
+            return try OrgLiteratureLibrary.write(note.text, reference: entry, filename: note.filename, directory: directory)
         }.value
     }
 
@@ -309,12 +309,12 @@ final class ReferenceWorkspace: ObservableObject {
     }
 
     nonisolated private static func writeNote(topic: Topic, cards: [NoteCard], documents: [Document],
-                                              entry: BibTeXEntry, directory: URL, kind: OrgExporter.ReferenceKind? = nil,
+                                              entry: BibTeXEntry, directory: URL,
                                               replacementDocumentPaths: [String: String] = [:]) throws -> URL {
         var namedTopic = topic
         if !entry.title.isEmpty { namedTopic.title = entry.title }
         let content = OrgExporter.export(topic: namedTopic, cards: cards, documents: documents,
-                                         reference: entry, referenceKind: kind)
+                                         reference: entry)
         return try OrgLiteratureLibrary.write(content, reference: entry,
             filename: OrgExporter.suggestedFilename(for: namedTopic), directory: directory,
             replacementDocumentPaths: replacementDocumentPaths)

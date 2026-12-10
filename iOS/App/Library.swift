@@ -22,6 +22,7 @@ struct MobileApp: App {
 
 @MainActor final class Store: ObservableObject {
   let bibliographies = Bibliographies()
+  let literatureFolder = LiteratureFolder()
   @Published var libraries: [Library] = []
   @Published var library = Library(id: UUID())
   @Published var db: Database?
@@ -354,7 +355,7 @@ struct Shelf: View {
     }.font(.system(size: 13)).padding(.horizontal, 24).frame(minHeight: 54)
   }
 
-  @ViewBuilder private func section(wide: Bool) -> some View {
+  @ViewBuilder private func section(wide: Bool, short: Bool) -> some View {
     switch tab {
     case .document:
       Bookshelf(current: $folder, importing: $importingBook, wide: wide) { libraries(sidebar: false) }
@@ -363,7 +364,8 @@ struct Shelf: View {
     case .review:
       ReviewShelf(query: $filter, create: { creating = "deck" }).navigationTitle("Review")
     case .reference:
-      ReferenceShelf(files: store.bibliographies, query: $filter, wide: wide) { addMenu(wide: true) }.navigationTitle("Reference")
+      ReferenceShelf(files: store.bibliographies, query: $filter, wide: wide, short: short) { addMenu(wide: true) }
+        .environmentObject(store.literatureFolder).navigationTitle("Reference")
     }
   }
 
@@ -382,7 +384,7 @@ struct Shelf: View {
               }
               Divider()
             }
-            section(wide: wide).frame(maxWidth: .infinity, maxHeight: .infinity)
+            section(wide: wide, short: geometry.size.height < 500).frame(maxWidth: .infinity, maxHeight: .infinity)
             if !wide { navigation(wide: false) }
           }
         }.toolbar(wide ? .hidden : .visible, for: .navigationBar)

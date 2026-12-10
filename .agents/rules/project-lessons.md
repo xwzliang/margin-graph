@@ -1706,3 +1706,15 @@ the same whitespace normalization used on save.
   Join selection and dismissal per presentation in either order. Exercise
   both From PDF and Locate PDF in Files, since a temporary URL in a unit test
   skips UIKit's delegate and SwiftUI presentation lifecycle.
+
+### Opening Org literature notes from Files
+
+- Bookmark the selected directory and resolve the citation through ROAM_REFS
+  on each coordinated open and save. A timestamped filename can change.
+  Stop for duplicate matches or hidden iCloud placeholders before creating
+  a note. Hold security-scoped access only during file operations.
+- Apply the selected template only when creating a mobile note. Opening an
+  existing note must preserve handwritten headings and the original Org ID.
+  Recheck the name and exact bytes before replacing it and keep a conflicting
+  draft available to share. Exercise the nested Files picker separately
+  from tests that provide a temporary directory.

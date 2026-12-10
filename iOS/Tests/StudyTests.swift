@@ -1536,17 +1536,63 @@ extension StudyTests {
 extension StudyTests {
   @MainActor func testPDFSelectionOnEitherSideOfDismissal() {
     var events: [String] = []
-    let early = ReferencePDFDelivery()
+    let early = ReferenceFileDelivery()
     early.selected { events.append("early") }
     XCTAssertTrue(events.isEmpty)
     early.didDismiss()
     early.didDismiss()
     XCTAssertEqual(events, ["early"])
-    let cancelled = ReferencePDFDelivery()
+    let cancelled = ReferenceFileDelivery()
     cancelled.didDismiss()
-    let late = ReferencePDFDelivery()
+    let late = ReferenceFileDelivery()
     late.didDismiss()
     late.selected { events.append("late") }
     XCTAssertEqual(events, ["early", "late"])
+  }
+}
+
+extension StudyTests {
+  func testLiteratureNoteCreationRenameAndConflicts() throws {
+    let entry = try BibTeXLibrary.entry("@book{reading,title={Field notes}}")
+    let note = try LiteratureNote.open(in: library.root, entry: entry, kind: .book)
+    XCTAssertTrue(note.name.hasSuffix("-field_notes.org"))
+    XCTAssertTrue(note.text.contains(":reading:book:literature:"))
+    XCTAssertTrue(note.text.contains(":ROAM_REFS: cite:&reading"))
+    let original = library.root.appending(path: note.name)
+    let renamed = library.root.appending(path: "handwritten.org")
+    let personal = ":PROPERTIES:\r\n:ROAM_REFS: cite:&reading\r\n:END:\r\nMy notes\r\n"
+    try note.save(personal)
+    try FileManager.default.moveItem(at: original, to: renamed)
+    XCTAssertThrowsError(try note.save(note.text))
+    let reopened = try LiteratureNote.open(in: library.root, entry: entry, kind: .video)
+    XCTAssertEqual(reopened.name, "handwritten.org")
+    XCTAssertEqual(reopened.text, personal)
+    XCTAssertEqual(try Data(contentsOf: renamed), Data(personal.utf8))
+    XCTAssertThrowsError(try reopened.save("Lost the citation"))
+    try reopened.save(personal + "More\n")
+    let edited = try Data(contentsOf: renamed)
+    XCTAssertEqual(edited, Data((personal + "More\r\n").utf8))
+    XCTAssertThrowsError(try reopened.save(personal + "Stale"))
+    XCTAssertEqual(try Data(contentsOf: renamed), edited)
+    try edited.write(to: original)
+    XCTAssertThrowsError(try LiteratureNote.open(in: library.root, entry: entry, kind: .book))
+    try FileManager.default.removeItem(at: original)
+    try Data().write(to: library.root.appending(path: ".remote.org.icloud"))
+    XCTAssertThrowsError(try LiteratureNote.open(in: library.root, entry: entry, kind: .book))
+  }
+
+  @MainActor func testLiteratureFolderRestoresVideoNote() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    await LiteratureFolder(defaults: defaults).choose(library.root)
+    let restored = LiteratureFolder(defaults: defaults)
+    await restored.restore()
+    let folder = try XCTUnwrap(restored.url)
+    let entry = try BibTeXLibrary.entry("@misc{lecture,title={Lecture}}")
+    let note = try LiteratureNote.open(in: folder, entry: entry, kind: .video)
+    XCTAssertTrue(note.text.contains(":lecture:video:literature:"))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: library.root.appending(path: note.name).path))
+    XCTAssertEqual(try LiteratureNote.open(in: folder, entry: entry, kind: .book).bytes, note.bytes)
   }
 }
