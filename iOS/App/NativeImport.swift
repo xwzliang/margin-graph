@@ -107,7 +107,7 @@ extension Library {
     }
   }
 
-  private static func unpack(_ url: URL, into directory: URL) throws -> [URL] {
+  static func unpack(_ url: URL, into directory: URL, notesOnly: Bool = false) throws -> [URL] {
     let archive = try Archive(url: url, accessMode: .read)
     let fm = FileManager.default
     let capacity = try directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
@@ -122,6 +122,11 @@ extension Library {
       }
       guard entry.type == .file, !parts.contains("__MACOSX"), !entry.path.contains("/._"),
             !entry.path.hasPrefix("._") else { continue }
+      if notesOnly {
+        let ext = (entry.path as NSString).pathExtension.lowercased()
+        guard ["sqlite", "marginnotes"].contains(ext) else { continue }
+        guard files.isEmpty else { throw DatabaseError.open("Ambiguous retained notes database.") }
+      }
       guard !parts.isEmpty, parts.last != "", files.count < 100_000,
             entry.uncompressedSize <= UInt64(remaining) else {
         throw DatabaseError.open("The package is too large or incomplete. Check available storage.")
@@ -349,5 +354,32 @@ final class PendingMarginNote: Identifiable {
   try archive.addEntry(with: "Notebook/files/picture.png", fileURL: image)
   if let extraPath { try archive.addEntry(with: extraPath, fileURL: image) }
   return package
+}
+
+// Model an older Mac snapshot whose retained package is the only copy of
+// formatting and assigned tags. The visible text has since been edited.
+func sampleLegacySnapshot(in library: Library) throws -> URL {
+  let db = try Database(inMemory: true)
+  let topic = Topic(title: "Legacy notebook")
+  try db.insertTopic(topic)
+  var card = NoteCard(topicId: topic.id, title: "Recovered card", notesText: "Original")
+  card.richComments = try FormattedNote.encode(NSAttributedString(
+    string: "Original", attributes: [.font: UIFont.boldSystemFont(ofSize: 17)]))
+  card.tags = ["archived"]
+  try db.insertCard(card)
+  let file = try library.exportPackage(.notebook(topic.id), db: db)
+  defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+  let bytes = try Data(contentsOf: file.url)
+  let hex = bytes.map { String(format: "%02x", $0) }.joined()
+  card.notesText = "Original with local edits"
+  card.richComments = nil
+  card.tags = ["local"]
+  try db.updateCard(card)
+  try db.execute("""
+    INSERT INTO imported_packages VALUES('book', '["\(topic.id)"]', X'', X'\(hex)')
+    """)
+  let snapshot = library.root.appending(path: "Legacy.sqlite")
+  try db.writeSnapshot(to: snapshot)
+  return snapshot
 }
 #endif

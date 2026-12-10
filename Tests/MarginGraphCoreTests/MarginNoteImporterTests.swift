@@ -143,6 +143,13 @@ final class MarginNoteImporterTests: XCTestCase {
             _ = bytes.withUnsafeBytes { sqlite3_bind_blob(statement, 1, $0.baseAddress, Int32(bytes.count), transient) }
             try db.requireDone(statement)
         }
+        // Opening a different notebook on the same book must not consume the
+        // document-wide marker before the checklist has been recovered.
+        let other = Topic(title: "Other", bookMD5List: ["book"])
+        try db.insertTopic(other)
+        try db.insertCard(NoteCard(topicId: other.id, bookMD5: "book", title: "Other"))
+        _ = try db.notebookGraph(id: other.id)
+        XCTAssertEqual(try db.getCard(id: card.id)?.richComments, expected)
         XCTAssertEqual(try db.notebookGraph(id: topic.id).cards.first?.richComments, expected)
         XCTAssertEqual(try db.getCard(id: card.id)?.notesText, text)
 

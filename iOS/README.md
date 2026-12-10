@@ -326,6 +326,18 @@ add `--documents "/path/to/Documents"`. Open an unconverted ebook on Mac
 first. Mobile keeps the rendered pagination. Keep the original ebook on Mac
 for future typography changes.
 
+When a snapshot or library folder contains a retained MarginNote package
+with pending recovery, mobile restores matching formatted comments, assigned
+tags and tag comments in the imported copy. Existing mobile libraries also
+check for pending recovery when you open a notebook. The original snapshot
+stays unchanged. Recovery needs temporary space for the package and its
+notes database. An unreadable or ambiguous archive stays pending.
+
+Completed recovery records are respected so opening a notebook again cannot
+reapply tags you removed. If an older build already marked a shared document
+as recovered before restoring every notebook, compare against the original
+package in a separate library. Mobile preserves complex RTF for Mac editing.
+
 Check the missing-file count. Images available only
 inside a legacy database or archive are not extracted.
 
@@ -423,7 +435,7 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for
-legacy metadata recovery, ebook conversion and complex rich text such as
+ebook conversion and editing complex rich text such as
 tables. Mobile supports automatic and freeform
 maps with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.

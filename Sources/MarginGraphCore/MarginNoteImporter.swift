@@ -993,21 +993,29 @@ public final class MarginNoteImporter {
         }
     }
 
-    #if os(macOS)
     struct ArchivedNoteMetadata {
         var richComments: [UUID: [RichNoteComment]] = [:]
         var tags: [UUID: MarginNoteTags.Assignment] = [:]
     }
 
     static func archivedNoteMetadata(in archive: Data) throws -> ArchivedNoteMetadata {
+        try archivedNoteMetadata { try archive.write(to: $0) }
+    }
+
+    static func archivedNoteMetadata(writePackage: (URL) throws -> Void) throws -> ArchivedNoteMetadata {
         let fm = FileManager.default
         let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: directory) }
         let package = directory.appendingPathComponent("source.marginpkg")
-        try archive.write(to: package)
+        try writePackage(package)
 
         // The PDF and media in a retained package are unnecessary for comment recovery.
+        #if os(iOS)
+        guard let notes = try Library.unpack(package, into: directory, notesOnly: true).first else {
+            throw DatabaseError.open("No notes database in retained MarginNote archive")
+        }
+        #else
         let unzip = Process()
         unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
         unzip.arguments = ["-qq", "-o", package.path, "*.marginnotes", "*.sqlite", "-d", directory.path]
@@ -1019,11 +1027,13 @@ public final class MarginNoteImporter {
             guard let url = item as? URL else { return false }
             return ["marginnotes", "sqlite"].contains(url.pathExtension.lowercased())
         }) as? URL else { throw DatabaseError.open("No notes database in retained MarginNote archive") }
+        #endif
 
         var source: OpaquePointer?
         let status = sqlite3_open_v2(notes.path, &source, SQLITE_OPEN_READONLY, nil)
         defer { sqlite3_close(source) }
         guard status == SQLITE_OK, let source else { throw DatabaseError.open("Unable to read retained MarginNote notes") }
+        sqlite3_exec(source, "PRAGMA trusted_schema=OFF", nil, nil, nil)
         let topics = (try? rows(in: source, table: "ZTOPIC", columns: "ZTOPICID, ZHASHTAGS")) ?? []
         var catalogs = [String: [String: String]]()
         for topic in topics {
@@ -1031,8 +1041,8 @@ public final class MarginNoteImporter {
                 catalogs[id] = MarginNoteTags.catalog(topic["ZHASHTAGS"] ?? nil)
             }
         }
-        let records = (try? rows(in: source, table: "ZBOOKNOTE", columns: "ZNOTEID, ZTOPICID, ZNOTES"))
-            ?? (try? rows(in: source, table: "ZBOOKNOTE", columns: "ZNOTEID, ZNOTES")) ?? []
+        let records = try (try? rows(in: source, table: "ZBOOKNOTE", columns: "ZNOTEID, ZTOPICID, ZNOTES"))
+            ?? rows(in: source, table: "ZBOOKNOTE", columns: "ZNOTEID, ZNOTES")
         var metadata = ArchivedNoteMetadata()
         for record in records {
             guard let id = (record["ZNOTEID"] ?? nil).flatMap(UUID.init(uuidString:)) else { continue }
@@ -1047,7 +1057,6 @@ public final class MarginNoteImporter {
         return metadata
     }
 
-    #endif
     private static func decodeSelection(_ data: Data) -> Any? {
         let classes: [AnyClass] = [NSArray.self, NSDictionary.self, NSString.self, NSNumber.self, NSData.self, NSValue.self, NSNull.self, NSDate.self]
         return try? NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: data)

@@ -46,6 +46,11 @@ struct MobileApp: App {
           db = fixture
           try FileManager.default.createDirectory(
             at: library.root, withIntermediateDirectories: true)
+          if CommandLine.arguments.contains("-sampleLegacySnapshot") {
+            let snapshot = try sampleLegacySnapshot(in: library)
+            try activate(library, library.open(copy: snapshot))
+            return
+          }
           let sample = try samplePDF()
           if CommandLine.arguments.contains("-sampleConflict") {
             let topic = Topic(title: "Archive notebook")

@@ -5,6 +5,7 @@ import SQLite3
 /// Retains native fields that are not represented by MarginGraph's editing model.
 /// The original ZIP is returned only while the imported notebook is unchanged.
 enum ImportedPackageStore {
+    #if os(macOS)
     private struct Snapshot: Codable {
         var documentMD5: String
         var documentTitle: String
@@ -19,6 +20,8 @@ enum ImportedPackageStore {
         var tagCommentsCaptured: Bool?
     }
 
+    #endif
+
     private enum TagRecovery {
         case assignmentsAndComments, comments, complete
 
@@ -27,6 +30,7 @@ enum ImportedPackageStore {
         }
     }
 
+    #if os(macOS)
     private static func snapshot(document: Document, topicIDs: [UUID], database: Database,
                                  originalComments: [UUID: [RichNoteComment]] = [:],
                                  originalTags: [UUID: MarginNoteTags.Assignment] = [:],
@@ -38,8 +42,9 @@ enum ImportedPackageStore {
             .sorted { $0.id.uuidString < $1.id.uuidString }
         var links = try topics.flatMap { try database.linksForTopic(id: $0.id) }
             .sorted { $0.id.uuidString < $1.id.uuidString }
-        installRichComments(originalComments, in: &cards)
-        installTags(originalTags, in: &cards, recovery: tagRecovery)
+        for index in cards.indices {
+            install(originalComments, originalTags, recovery: tagRecovery, in: &cards[index])
+        }
         let groups = try database.legacyMergedNoteGroups(in: cards)
         _ = MarginNoteMergedNotes.combine(cards: &cards, links: &links, groups: groups)
         MarginNoteHierarchy.restore(cards: &cards, links: &links)
@@ -73,12 +78,12 @@ enum ImportedPackageStore {
                                           originalTags: [UUID: MarginNoteTags.Assignment]) throws -> Data {
         var state = snapshot
         for index in state.topics.indices { state.topics[index].bookMD5List.sort() }
-        if state.richCommentsCaptured != true {
-            installRichComments(originalComments, in: &state.cards)
-            state.richCommentsCaptured = true
-        }
         let tagRecovery = TagRecovery(assignments: state.noteTagsCaptured == true, comments: state.tagCommentsCaptured == true)
-        installTags(originalTags, in: &state.cards, recovery: tagRecovery)
+        let comments = state.richCommentsCaptured == true ? [:] : originalComments
+        for index in state.cards.indices {
+            install(comments, originalTags, recovery: tagRecovery, in: &state.cards[index])
+        }
+        state.richCommentsCaptured = true
         state.noteTagsCaptured = true
         state.tagCommentsCaptured = true
         if state.mergesResolved != true {
@@ -117,53 +122,82 @@ enum ImportedPackageStore {
         }
     }
 
-    static func recoverNoteMetadata(in cards: inout [NoteCard], database: Database) throws {
-        let hashes = Set(cards.compactMap(\.bookMD5))
-        for md5 in hashes {
-            let pending: (archive: Data, richComments: Bool, tags: TagRecovery)? = try database.withStatement("""
-                SELECT p.archive, c.document_md5 IS NULL, t.document_md5 IS NOT NULL, tc.document_md5 IS NOT NULL
-                FROM imported_packages p
-                LEFT JOIN imported_comment_recovery c ON c.document_md5 = p.document_md5
-                LEFT JOIN imported_tag_assignment_recovery t ON t.document_md5 = p.document_md5
-                LEFT JOIN imported_tag_comment_recovery tc ON tc.document_md5 = p.document_md5
-                WHERE p.document_md5 = ? AND (c.document_md5 IS NULL OR t.document_md5 IS NULL OR tc.document_md5 IS NULL)
-                """) { statement in
-                database.bind(md5, to: 1, in: statement)
-                guard sqlite3_step(statement) == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 0) else { return nil }
-                return (Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0))),
-                        sqlite3_column_int(statement, 1) != 0,
-                        TagRecovery(assignments: sqlite3_column_int(statement, 2) != 0,
-                                    comments: sqlite3_column_int(statement, 3) != 0))
-            }
-            guard let pending, let metadata = try? MarginNoteImporter.archivedNoteMetadata(in: pending.archive) else { continue }
-            if pending.richComments { installRichComments(metadata.richComments, in: &cards) }
-            installTags(metadata.tags, in: &cards, recovery: pending.tags)
-            try markMetadataRecovered(md5: md5, database: database)
-        }
-    }
+    #endif
 
-    private static func installRichComments(_ comments: [UUID: [RichNoteComment]], in cards: inout [NoteCard]) {
-        for index in cards.indices where cards[index].richComments == nil {
-            if let blocks = comments[cards[index].id] {
-                cards[index].richComments = RichNoteComment.matching(blocks, in: cards[index].notesText)
-            }
+    // The caller owns the transaction. Markers cover an entire document, so all
+    // matching notebooks must be updated before any marker can be committed.
+    static func recoverNoteMetadata(database: Database, topicID: UUID? = nil) throws {
+        struct Pending {
+            let row: Int64
+            let hash: String
+            let topics: Set<UUID>
+            let rich: Bool
+            let tags: TagRecovery
         }
-    }
-
-    private static func installTags(_ tags: [UUID: MarginNoteTags.Assignment], in cards: inout [NoteCard],
-                                    recovery: TagRecovery) {
-        guard recovery != .complete, !tags.isEmpty else { return }
-        for index in cards.indices {
-            if let imported = tags[cards[index].id] {
-                let needsAssignments = recovery == .assignmentsAndComments
-                if needsAssignments {
-                    cards[index].tags = MarginNoteTags.adding(imported.tags, to: cards[index].tags)
+        let pending = try database.withStatement("""
+            SELECT p.rowid, p.document_md5, p.topic_ids, c.document_md5 IS NULL,
+                   t.document_md5 IS NOT NULL, tc.document_md5 IS NOT NULL,
+                   EXISTS (SELECT 1 FROM cards WHERE topic_id = ? AND book_md5 = p.document_md5)
+            FROM imported_packages p
+            LEFT JOIN imported_comment_recovery c ON c.document_md5 = p.document_md5
+            LEFT JOIN imported_tag_assignment_recovery t ON t.document_md5 = p.document_md5
+            LEFT JOIN imported_tag_comment_recovery tc ON tc.document_md5 = p.document_md5
+            WHERE c.document_md5 IS NULL OR t.document_md5 IS NULL OR tc.document_md5 IS NULL
+            """) { statement in
+            database.bind(topicID?.uuidString, to: 1, in: statement)
+            var result: [Pending] = []
+            var status = sqlite3_step(statement)
+            while status == SQLITE_ROW {
+                defer { status = sqlite3_step(statement) }
+                guard let hash = database.text(statement, 1) else { continue }
+                let ids = Data((database.text(statement, 2) ?? "").utf8)
+                let topics = (try? JSONDecoder().decode(Set<UUID>.self, from: ids)) ?? []
+                if let topicID, !topics.contains(topicID), sqlite3_column_int(statement, 6) == 0 { continue }
+                result.append(Pending(row: sqlite3_column_int64(statement, 0), hash: hash, topics: topics,
+                    rich: sqlite3_column_int(statement, 3) != 0,
+                    tags: TagRecovery(assignments: sqlite3_column_int(statement, 4) != 0,
+                                      comments: sqlite3_column_int(statement, 5) != 0)))
+            }
+            guard status == SQLITE_DONE else { throw DatabaseError.sqlite("Cannot read pending note recovery") }
+            return result
+        }
+        for item in pending {
+            try Task.checkCancellation()
+            // Unreadable archives stay pending. Never prevent opening the existing notes.
+            let metadata: MarginNoteImporter.ArchivedNoteMetadata
+            do {
+                metadata = try MarginNoteImporter.archivedNoteMetadata {
+                    try database.copyRetainedArchive(row: item.row, to: $0)
                 }
-                cards[index].notesText = imported.appendingComments(
-                    to: cards[index].notesText, activeTags: cards[index].tags, moveArchivedEntries: needsAssignments
-                )
+            } catch {
+                try Task.checkCancellation()
+                continue
             }
+            let ids = Set(metadata.richComments.keys).union(metadata.tags.keys)
+            for id in ids {
+                guard let card = try database.getCard(id: id),
+                      card.bookMD5 == item.hash || (card.bookMD5 == nil && item.topics.contains(card.topicId)) else { continue }
+                var updated = card
+                install(item.rich ? metadata.richComments : [:], metadata.tags, recovery: item.tags, in: &updated)
+                if updated != card { try database.updateCard(updated) }
+            }
+            try markMetadataRecovered(md5: item.hash, database: database)
         }
+    }
+
+    private static func install(_ comments: [UUID: [RichNoteComment]], _ tags: [UUID: MarginNoteTags.Assignment],
+                                recovery: TagRecovery, in card: inout NoteCard) {
+        if card.richComments == nil, let blocks = comments[card.id] {
+            card.richComments = RichNoteComment.matching(blocks, in: card.notesText)
+        }
+        guard recovery != .complete, let imported = tags[card.id] else { return }
+        let needsAssignments = recovery == .assignmentsAndComments
+        if needsAssignments {
+            card.tags = MarginNoteTags.adding(imported.tags, to: card.tags)
+        }
+        card.notesText = imported.appendingComments(
+            to: card.notesText, activeTags: card.tags, moveArchivedEntries: needsAssignments
+        )
     }
 
     private static func markMetadataRecovered(md5: String, database: Database) throws {
@@ -175,6 +209,7 @@ enum ImportedPackageStore {
         }
     }
 
+    #if os(macOS)
     private static func remainingTagRecovery(md5: String, database: Database) throws -> TagRecovery {
         try database.withStatement("""
             SELECT EXISTS (SELECT 1 FROM imported_tag_assignment_recovery WHERE document_md5 = ?1),
@@ -213,4 +248,5 @@ enum ImportedPackageStore {
                                                 originalTags: metadata.tags)) else { return nil }
         return archive
     }
+    #endif
 }

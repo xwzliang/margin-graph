@@ -1768,6 +1768,51 @@ extension StudyTests {
     XCTAssertThrowsError(try source.exportPackage(.document(book.id), db: db))
   }
 
+  func testLegacySnapshotRecovery() throws {
+    let snapshot = try sampleLegacySnapshot(in: library)
+    let original = try Data(contentsOf: snapshot)
+    let db = try library.open(copy: snapshot)
+    XCTAssertEqual(try Data(contentsOf: snapshot), original)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    var card = try XCTUnwrap(db.cardsForTopic(id: topic.id).first)
+    XCTAssertEqual(Set(card.tags), ["local", "archived"])
+    XCTAssertEqual(card.notesText, "Original with local edits\n#archived")
+    XCTAssertEqual(card.richComments?.first?.text, "Original")
+    let decoded = try FormattedNote.decode(card.notesText, XCTUnwrap(card.richComments))
+    let font = try XCTUnwrap(decoded.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+    XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.traitBold))
+    XCTAssertEqual(try db.searchCards(query: "archived").map(\.id), [card.id])
+    card.tags = []
+    card.notesText = "Original with local edits"
+    card.richComments = nil
+    try db.updateCard(card)
+    let reopened = try library.open()
+    XCTAssertEqual(try reopened.notebookGraph(id: topic.id).cards, [card])
+  }
+
+  func testLegacyRecoveryRetriesAndRollsBack() throws {
+    let snapshot = try sampleLegacySnapshot(in: library)
+    let db = try Database(url: snapshot)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let before = try db.cardsForTopic(id: topic.id)
+    try db.execute("""
+      CREATE TEMP TABLE saved AS SELECT archive FROM imported_packages;
+      UPDATE imported_packages SET archive = X'0001';
+      """)
+    XCTAssertEqual(try db.notebookGraph(id: topic.id).cards, before)
+    try db.execute("""
+      UPDATE imported_packages SET archive = (SELECT archive FROM saved);
+      CREATE TEMP TRIGGER fail_marker BEFORE INSERT ON imported_tag_comment_recovery
+      BEGIN SELECT RAISE(ABORT, 'forced recovery failure'); END;
+      """)
+    XCTAssertThrowsError(try db.notebookGraph(id: topic.id))
+    XCTAssertEqual(try db.cardsForTopic(id: topic.id), before)
+    try db.execute("DROP TRIGGER fail_marker")
+    let recovered = try XCTUnwrap(db.notebookGraph(id: topic.id).cards.first)
+    XCTAssertTrue(recovered.tags.contains("archived"))
+    XCTAssertEqual(recovered.richComments?.first?.text, "Original")
+  }
+
   func testNotesOnlyPackage() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Ideas")

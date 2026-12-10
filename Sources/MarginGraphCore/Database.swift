@@ -450,6 +450,42 @@ public final class Database: @unchecked Sendable {
         }
     }
 
+    // A retained package can contain entire books. Stream SQLite pages to the
+    // temporary ZIP instead of materializing the archive in mobile memory.
+    func copyRetainedArchive(row: Int64, to url: URL) throws {
+        try withDatabaseLock {
+            var blob: OpaquePointer?
+            guard sqlite3_blob_open(db, "main", "imported_packages", "archive",
+                                    row, 0, &blob) == SQLITE_OK, let blob else {
+                throw DatabaseError.sqlite("Cannot open retained archive")
+            }
+            defer { sqlite3_blob_close(blob) }
+            let length = sqlite3_blob_bytes(blob)
+            #if os(iOS)
+            let directory = url.deletingLastPathComponent()
+            if let free = try directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity,
+               free < Int(length) + 64_000_000 {
+                throw DatabaseError.open("Insufficient space to stage the retained package")
+            }
+            #endif
+            try Data().write(to: url)
+            let file = try FileHandle(forWritingTo: url)
+            defer { try? file.close() }
+            var offset: Int32 = 0
+            var buffer = Data(count: 256 * 1024)
+            while offset < length {
+                try Task.checkCancellation()
+                let count = min(Int32(buffer.count), length - offset)
+                let status = buffer.withUnsafeMutableBytes {
+                    sqlite3_blob_read(blob, $0.baseAddress, count, offset)
+                }
+                guard status == SQLITE_OK else { throw DatabaseError.sqlite("Cannot read retained archive") }
+                try file.write(contentsOf: buffer.prefix(Int(count)))
+                offset += count
+            }
+        }
+    }
+
     private func withDatabaseLock<T>(_ block: () throws -> T) rethrows -> T {
         lock.lock()
         defer { lock.unlock() }
@@ -1105,14 +1141,11 @@ public final class Database: @unchecked Sendable {
 
     // Also called inside the import transaction before merging into an older notebook.
     func restoreMarginNoteHierarchy(in topicID: UUID) throws -> (cards: [NoteCard], links: [CardLink]) {
+        try ImportedPackageStore.recoverNoteMetadata(database: self, topicID: topicID)
         let storedCards = try cardsForTopic(id: topicID)
         let storedLinks = try linksForTopic(id: topicID)
         var cards = storedCards
         var links = storedLinks
-        #if os(macOS)
-        // Recovery reads retained MarginNote archives using desktop extraction tools.
-        try ImportedPackageStore.recoverNoteMetadata(in: &cards, database: self)
-        #endif
         let groups = try legacyMergedNoteGroups(in: cards)
         let owners = MarginNoteMergedNotes.combine(cards: &cards, links: &links, groups: groups)
         MarginNoteHierarchy.restore(cards: &cards, links: &links)

@@ -48,7 +48,13 @@ struct Library: Identifiable {
         throw DatabaseError.open("Choose a standalone MarginGraph SQLite snapshot.")
       }
     }
-    return try Database(url: database)
+    let db = try Database(url: database)
+    // Snapshot and folder imports run off the main thread. Recover before the
+    // first search, review or export, even if no notebook has been opened yet.
+    if copy != nil {
+      try db.transaction { try ImportedPackageStore.recoverNoteMetadata(database: db) }
+    }
+    return db
   }
 
   @discardableResult func importSource(

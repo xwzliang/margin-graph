@@ -1657,6 +1657,26 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testLegacySnapshot() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleLegacySnapshot"]
+    app.launch()
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Legacy notebook'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 10), app.debugDescription)
+    notebook.tap()
+    app.buttons["Outline"].firstMatch.tap()
+    app.buttons["Recovered card"].firstMatch.tap()
+    openSelectedEditor(app)
+    app.buttons["Formatted notes"].firstMatch.tap()
+    let note = app.textViews["Note text"]
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    XCTAssertEqual(note.value as? String, "Original with local edits\n#archived")
+    app.buttons["note.selectAll"].tap()
+    XCTAssertEqual(app.buttons["note.format.bold"].value as? String, "On")
+  }
+
   func testImportMarginNote() {
     continueAfterFailure = false
     let app = XCUIApplication()

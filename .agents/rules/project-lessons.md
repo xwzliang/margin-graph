@@ -1782,3 +1782,18 @@ the same whitespace normalization used on save.
   report its value to accessibility. Render menu swatches as original
   images to avoid uniform template tint. On iPad the underlying card form
   also exposes Highlight, so scope palette taps to the visible toolbar row.
+
+### Recovering retained notebook metadata
+
+- Recovery markers belong to a document. Update matching cards across its
+  notebooks in the same transaction before recording success. A marker
+  written after updating only the open notebook strands the others. Respect
+  existing markers because missing tags can also mean deliberate deletion.
+- On mobile, recover in the copied snapshot before exposing search or review.
+  Keep notebook-open recovery for existing libraries. Stream the SQLite blob
+  into temporary storage and use the checked ZIP reader for just the notes
+  database. Leave unreadable or ambiguous packages pending for retry.
+- Test rollback at the final marker, retry, reopening after a deliberate edit,
+  and opening another notebook on the same document first. For visual font
+  assertions use RTF with an explicit font from a real writer. A minimal
+  fontless bold fragment can retain its bytes without showing a bold trait.
