@@ -1766,3 +1766,19 @@ the same whitespace normalization used on save.
 - Exercise cancellation after choosing Replace, mixed decisions, rotation,
   and a forced SQLite failure after file installation. Verify the real Files
   picker separately from the injected package used by UI automation.
+
+### Mobile formatted note selections
+
+- Keep one UITextView across toolbar width changes. Use typing attributes at
+  the caret and transform the selected attributed runs independently. UTF-16
+  selection offsets belong to the full note, while fragment offsets start at
+  zero. Register the previous fragment with the text view’s undo manager.
+- RTF may encode default black in a different color space. Compare color
+  components before adapting ordinary text to the card theme. Keep explicit
+  ink and paper together so highlights survive previews in dark mode.
+- Check a mixed-size selection spanning emoji, save and reopen, then cancel
+  another edit. Exercise both the inline controls and the narrow second row.
+- Give the size label its intrinsic width. A compressed label can still
+  report its value to accessibility. Render menu swatches as original
+  images to avoid uniform template tint. On iPad the underlying card form
+  also exposes Highlight, so scope palette taps to the visible toolbar row.

@@ -531,6 +531,36 @@ extension MobileTests {
     tap("note.format.bold")
     tap("note.format.italic")
     tap("note.format.underline")
+    func revealStyles() {
+      if app.buttons["More formatting"].exists && !app.buttons["Strikethrough"].exists {
+        tap("More formatting")
+      }
+    }
+    revealStyles()
+    let size = app.staticTexts["Font size"]
+    XCTAssertGreaterThan(size.frame.width, 0)
+    let initialSize = size.value as? String
+    tap("Increase font size")
+    let updatedSize = size.value as? String
+    XCTAssertNotNil(updatedSize)
+    XCTAssertNotEqual(initialSize, updatedSize)
+    tap("Strikethrough")
+    // The underlying card form also has a Highlight button on iPad. Target
+    // the palette beside the size controls and tap its visible center, since
+    // XCTest can try to scroll the nested SwiftUI menu button instead.
+    func openPalette(_ label: String) {
+      let matches = app.buttons.matching(NSPredicate(format: "label == %@", label))
+      let row = size.frame.midY
+      guard let menu = matches.allElementsBoundByIndex.first(where: {
+        $0.frame.minY <= row && $0.frame.maxY >= row
+      }) else { return XCTFail("Missing formatting menu " + label) }
+      XCTAssertTrue(app.frame.contains(menu.frame))
+      menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+    openPalette("Highlight")
+    tap("Yellow")
+    openPalette("Text color")
+    tap("Blue")
     tap("Apply")
     tap("Save")
     tap("Outline")
@@ -540,7 +570,9 @@ extension MobileTests {
     XCTAssertTrue(note.waitForExistence(timeout: 5))
     XCTAssertEqual(note.value as? String, "Remember this")
     tap("note.selectAll")
-    for name in ["note.format.bold", "note.format.italic", "note.format.underline"] {
+    revealStyles()
+    XCTAssertEqual(size.value as? String, updatedSize)
+    for name in ["note.format.bold", "note.format.italic", "note.format.underline", "Strikethrough"] {
       XCTAssertEqual(app.buttons[name].firstMatch.value as? String, "On", name + app.debugDescription)
     }
     note.typeText("Discard this")

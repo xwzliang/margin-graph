@@ -193,14 +193,20 @@ device builds. The Mac app still builds through Swift Package Manager.
   remembers the view across notebooks. Overlapping cards are spaced apart
   on screen. The Mac tree uses positions as layout hints, so spacing can differ.
 - In a card, open **Formatted notes** to type or select text and apply bold,
-  italic or underline. Tap **Apply** to update the draft and **Save** to
+  italic, underline, strikethrough, font size changes, text color or a
+  highlight. In narrow windows, tap **More formatting** (…) for the extra
+  controls. With no selection, formatting applies to what you type next.
+  The size shown is the first selected character’s size. The plus and minus
+  buttons adjust each selected font by one point, keeping relative sizes.
+  Tap **Apply** to update the draft and **Save** to
   store the card. Cancel inside the editor to discard that round of edits.
   The library keeps searchable text alongside Mac-compatible RTF.
 - Mobile shows a read-only text preview for detected tables, embedded
   objects, unreadable RTF or comments that no longer match the note.
   Use the Mac for complex formatting. Applying edits combines supported
   fragments into one RTF block and may normalize fonts and spacing.
-  Compact previews use adaptive colors. Review reveals cloze answers as
+  Previews keep colored text and highlights together and adapt ordinary
+  black text to the surrounding theme. Review reveals cloze answers as
   plain text when markup needs to be removed.
 - Edit titles, excerpts, notes, tags, parents and colors. Fold branches,
   search the outline, and assign cards to decks.

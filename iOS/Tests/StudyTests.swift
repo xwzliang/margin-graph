@@ -464,6 +464,66 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testMixedNoteStyles() async throws {
+    var card = NoteCard(topicId: UUID(), title: "Mixed", notesText: "A🌿BC")
+    let draft = NoteDraft(card: card)
+    let storage = draft.view.textStorage
+    storage.addAttribute(
+      .font, value: UIFont.boldSystemFont(ofSize: 15),
+      range: NSRange(location: 1, length: 2))
+    storage.addAttribute(
+      .font, value: UIFont.italicSystemFont(ofSize: 19),
+      range: NSRange(location: 3, length: 1))
+    let selection = NSRange(location: 1, length: 3)
+    draft.view.selectedRange = selection
+    draft.resize(by: 1)
+    draft.toggleStrike()
+    draft.color(.foregroundColor, .blue)
+    draft.color(.backgroundColor, .yellow)
+    XCTAssertEqual(draft.view.selectedRange, selection)
+    try draft.apply(to: &card)
+    let preview = await PreviewRenderer.shared.render(
+      card.notesText, comments: try XCTUnwrap(card.richComments), compact: true)
+    let rendered = try NSAttributedString(XCTUnwrap(preview), including: \.uiKit)
+    XCTAssertNil(rendered.attribute(.foregroundColor, at: 0, effectiveRange: nil))
+    XCTAssertNil(rendered.attribute(.backgroundColor, at: 0, effectiveRange: nil))
+    for (key, expected) in [(NSAttributedString.Key.foregroundColor, UIColor.blue),
+                            (.backgroundColor, UIColor.yellow)] {
+      let color = try XCTUnwrap(rendered.attribute(key, at: 1, effectiveRange: nil) as? UIColor)
+      XCTAssertEqual(CIColor(color: color).red, CIColor(color: expected).red, accuracy: 0.01)
+      XCTAssertEqual(CIColor(color: color).green, CIColor(color: expected).green, accuracy: 0.01)
+      XCTAssertEqual(CIColor(color: color).blue, CIColor(color: expected).blue, accuracy: 0.01)
+    }
+    let saved = NoteDraft(card: card)
+    XCTAssertFalse(saved.readOnly)
+    let text = saved.view.textStorage
+    XCTAssertEqual(text.string, "A🌿BC")
+    for (index, size, trait) in [
+      (1, 16, UIFontDescriptor.SymbolicTraits.traitBold), (3, 20, .traitItalic),
+    ] {
+      let attrs = text.attributes(at: index, effectiveRange: nil)
+      let font = try XCTUnwrap(attrs[.font] as? UIFont)
+      XCTAssertEqual(font.pointSize, CGFloat(size))
+      XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(trait))
+      XCTAssertEqual(attrs[.strikethroughStyle] as? Int, 1)
+      XCTAssertNotNil(attrs[.foregroundColor])
+      XCTAssertNotNil(attrs[.backgroundColor])
+    }
+    for index in [0, 4] {
+      XCTAssertNil(text.attribute(.backgroundColor, at: index, effectiveRange: nil))
+    }
+    saved.view.selectedRange = selection
+    saved.refreshStyle()
+    saved.toggleStrike()
+    saved.color(.backgroundColor, nil)
+    XCTAssertNil(text.attribute(.backgroundColor, at: 1, effectiveRange: nil))
+    XCTAssertFalse(saved.struck)
+    let empty = NoteDraft(card: NoteCard(topicId: UUID(), title: "Empty"))
+    empty.toggleStrike()
+    XCTAssertEqual(empty.view.typingAttributes[.strikethroughStyle] as? Int, 1)
+    XCTAssertFalse(empty.changed)
+  }
+
   @MainActor func testFormattedNotesRoundTrip() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Research")

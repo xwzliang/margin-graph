@@ -80,17 +80,34 @@ struct NotePreview: View {
   }
 }
 
+private extension UIColor {
+  func isGray(_ level: CGFloat) -> Bool {
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
+    return getRed(&r, green: &g, blue: &b, alpha: &alpha)
+      && r == level && g == level && b == level && alpha == 1
+  }
+}
+
 // Serialize RTF decoding away from the main thread when a large map opens.
-private actor PreviewRenderer {
+actor PreviewRenderer {
   static let shared = PreviewRenderer()
   func render(_ text: String, comments: [RichNoteComment], compact: Bool) -> AttributedString? {
     guard !Task.isCancelled, let decoded = try? FormattedNote.decode(text, comments)
     else { return nil }
     let value = NSMutableAttributedString(attributedString: decoded)
     let range = NSRange(location: 0, length: value.length)
-    // Use adaptive foreground colors outside the white RTF editing surface.
-    value.removeAttribute(.foregroundColor, range: range)
-    value.removeAttribute(.backgroundColor, range: range)
+    // Keep explicit ink and paper together on dark cards. Ordinary black text
+    // on white can inherit the surrounding adaptive foreground and background.
+    decoded.enumerateAttributes(in: range) { attrs, run, _ in
+      let ink = attrs[.foregroundColor] as? UIColor ?? .black
+      let paper = attrs[.backgroundColor] as? UIColor ?? .white
+      if ink.isGray(0), paper.isGray(1) {
+        value.removeAttribute(.foregroundColor, range: run)
+        value.removeAttribute(.backgroundColor, range: run)
+      } else {
+        value.addAttributes([.foregroundColor: ink, .backgroundColor: paper], range: run)
+      }
+    }
     if compact {
       decoded.enumerateAttribute(.font, in: range) { font, run, _ in
         if let font = font as? UIFont {
@@ -116,6 +133,9 @@ private actor PreviewRenderer {
   @Published private(set) var bold = false
   @Published private(set) var italic = false
   @Published private(set) var underline = false
+
+  @Published private(set) var struck = false
+  @Published private(set) var size: CGFloat = 0
 
   init(card: NoteCard) {
     super.init()
@@ -154,6 +174,9 @@ private actor PreviewRenderer {
       range.length > 0 && range.location < view.textStorage.length
       ? view.textStorage.attributes(at: range.location, effectiveRange: nil) : view.typingAttributes
     let traits = (attrs[.font] as? UIFont)?.fontDescriptor.symbolicTraits ?? []
+    struck = (attrs[.strikethroughStyle] as? NSNumber)?.intValue ?? 0 != 0
+    size =
+      (attrs[.font] as? UIFont)?.pointSize ?? UIFont.preferredFont(forTextStyle: .body).pointSize
     bold = traits.contains(.traitBold)
     italic = traits.contains(.traitItalic)
     underline = (attrs[.underlineStyle] as? NSNumber)?.intValue ?? 0 != 0
@@ -165,6 +188,66 @@ private actor PreviewRenderer {
     UIApplication.shared.sendAction(action, to: view, from: nil, for: nil)
     if view.selectedRange.length > 0 { changed = true }
     refreshStyle()
+  }
+
+  typealias Attributes = [NSAttributedString.Key: Any]
+
+  func resize(by delta: CGFloat) {
+    format { attrs in
+      let font = attrs[.font] as? UIFont ?? .preferredFont(forTextStyle: .body)
+      attrs[.font] = font.withSize(max(1, font.pointSize + delta))
+    }
+  }
+
+  func toggleStrike() {
+    let remove = struck
+    format { attrs in
+      if remove {
+        attrs.removeValue(forKey: .strikethroughStyle)
+      } else {
+        attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+      }
+    }
+  }
+
+  func color(_ key: NSAttributedString.Key, _ value: UIColor?) {
+    format { $0[key] = value }
+  }
+
+  // Transform each run independently so resizing a mixed selection keeps its faces and links.
+  private func format(_ edit: (inout Attributes) -> Void) {
+    guard !readOnly else { return }
+    view.becomeFirstResponder()
+    let range = view.selectedRange
+    guard range.location != NSNotFound else { return }
+    if range.length == 0 {
+      var attrs = view.typingAttributes
+      edit(&attrs)
+      view.typingAttributes = attrs
+      refreshStyle()
+      return
+    }
+    let source = view.textStorage.attributedSubstring(from: range)
+    let result = NSMutableAttributedString(attributedString: source)
+    source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) { attrs, run, _ in
+      var updated = attrs
+      edit(&updated)
+      result.setAttributes(updated, range: run)
+    }
+    if !result.isEqual(to: source) { restore(result, in: range) }
+  }
+
+  private func restore(_ value: NSAttributedString, in range: NSRange) {
+    guard NSMaxRange(range) <= view.textStorage.length else { return }
+    let previous = view.textStorage.attributedSubstring(from: range)
+    // UITextView invokes its undo handlers synchronously on the main thread.
+    let undo: @MainActor @Sendable (NoteDraft) -> Void = { $0.restore(previous, in: range) }
+    view.undoManager?.registerUndo(withTarget: self) { draft in
+      MainActor.assumeIsolated { undo(draft) }
+    }
+    view.textStorage.replaceCharacters(in: range, with: value)
+    view.selectedRange = range
+    textViewDidChange(view)
   }
 
   func apply(to card: inout NoteCard) throws {
@@ -188,6 +271,7 @@ struct FormattedEditor: View {
   @Binding private var card: NoteCard
   @StateObject private var draft: NoteDraft
   @Environment(\.dismiss) private var dismiss
+  @State private var expanded = false
   @State private var error: String?
 
   init(card: Binding<NoteCard>) {
@@ -208,6 +292,63 @@ struct FormattedEditor: View {
       .accessibilityIdentifier("note.format." + icon)
   }
 
+  private func palette(_ title: String, _ icon: String, _ key: NSAttributedString.Key) -> some View
+  {
+    Menu {
+      Button(key == .foregroundColor ? "Black" : "Remove highlight") {
+        draft.color(key, key == .foregroundColor ? .black : nil)
+      }
+      let colors: [(name: String, value: UIColor)] = [
+        ("Red", .systemRed), ("Orange", .systemOrange), ("Yellow", .systemYellow),
+        ("Green", .systemGreen), ("Blue", .systemBlue), ("Purple", .systemPurple),
+      ]
+      ForEach(colors, id: \.name) { swatch in
+        let color = swatch.value.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        Button {
+          draft.color(key, color)
+        } label: {
+          Label {
+            Text(swatch.name)
+          } icon: {
+            // Native menus otherwise tint every swatch with the same label color.
+            if let dot = UIImage(systemName: "circle.fill") {
+              Image(uiImage: dot.withTintColor(color, renderingMode: .alwaysOriginal))
+                .renderingMode(.original)
+            }
+          }
+        }
+      }
+    } label: {
+      Image(systemName: icon).frame(width: 44, height: 44)
+    }.accessibilityLabel(title)
+  }
+
+  private var extraStyles: some View {
+    HStack(spacing: 0) {
+      Button {
+        draft.toggleStrike()
+      } label: {
+        Image(systemName: "strikethrough").frame(width: 44, height: 44)
+          .background(
+            draft.struck ? Color.teal.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 8))
+      }.accessibilityLabel("Strikethrough").accessibilityValue(draft.struck ? "On" : "Off")
+      Button {
+        draft.resize(by: -1)
+      } label: {
+        Image(systemName: "minus").frame(width: 44, height: 44)
+      }.accessibilityLabel("Decrease font size")
+      Text(draft.size.formatted()).monospacedDigit().fixedSize().accessibilityLabel("Font size")
+        .accessibilityValue(draft.size.formatted())
+      Button {
+        draft.resize(by: 1)
+      } label: {
+        Image(systemName: "plus").frame(width: 44, height: 44)
+      }.accessibilityLabel("Increase font size")
+      palette("Text color", "a.circle", .foregroundColor)
+      palette("Highlight", "highlighter", .backgroundColor)
+    }
+  }
+
   var body: some View {
     NavigationStack {
       VStack(spacing: 0) {
@@ -215,21 +356,27 @@ struct FormattedEditor: View {
           Text("Plain text preview. Edit this note on Mac to preserve its original formatting.")
             .font(.callout).padding()
         } else {
-          HStack {
-            style(
-              "Bold", "bold", draft.bold,
-              #selector(UIResponderStandardEditActions.toggleBoldface(_:)))
-            style(
-              "Italic", "italic", draft.italic,
-              #selector(UIResponderStandardEditActions.toggleItalics(_:)))
-            style(
-              "Underline", "underline", draft.underline,
-              #selector(UIResponderStandardEditActions.toggleUnderline(_:)))
-            Spacer()
-            Button("Select all") {
-              draft.view.becomeFirstResponder()
-              draft.view.selectAll(nil)
-            }.accessibilityIdentifier("note.selectAll")
+          ViewThatFits(in: .horizontal) {
+            HStack {
+              basicStyles
+              extraStyles.fixedSize(horizontal: true, vertical: false)
+              Spacer()
+              selectAll
+            }
+            VStack(spacing: 0) {
+              HStack(spacing: 0) {
+                basicStyles
+                Button {
+                  expanded.toggle()
+                } label: {
+                  Image(systemName: expanded ? "chevron.up" : "ellipsis").frame(
+                    width: 44, height: 44)
+                }.accessibilityLabel("More formatting")
+                Spacer()
+                selectAll
+              }
+              if expanded { ScrollView(.horizontal) { extraStyles } }
+            }
           }.padding(.horizontal)
         }
         Divider()
@@ -263,5 +410,24 @@ struct FormattedEditor: View {
         Text(error ?? "")
       }
     }
+  }
+  private var basicStyles: some View {
+    Group {
+      style(
+        "Bold", "bold", draft.bold,
+        #selector(UIResponderStandardEditActions.toggleBoldface(_:)))
+      style(
+        "Italic", "italic", draft.italic,
+        #selector(UIResponderStandardEditActions.toggleItalics(_:)))
+      style(
+        "Underline", "underline", draft.underline,
+        #selector(UIResponderStandardEditActions.toggleUnderline(_:)))
+    }
+  }
+  private var selectAll: some View {
+    Button("Select all") {
+      draft.view.becomeFirstResponder()
+      draft.view.selectAll(nil)
+    }.accessibilityIdentifier("note.selectAll")
   }
 }
