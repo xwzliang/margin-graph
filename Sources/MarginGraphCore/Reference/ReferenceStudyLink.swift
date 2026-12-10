@@ -113,6 +113,11 @@ public enum ReferenceStudyMatcher {
 
     public static func document(for entry: BibTeXEntry, attachments: [URL], in documents: [Document],
                                 isReadable: (String) -> Bool = { FileManager.default.isReadableFile(atPath: $0) }) -> Document? {
+        document(for: entry, attachments: attachments, in: documents, readableDocument: { isReadable($0.filePath) })
+    }
+
+    fileprivate static func document(for entry: BibTeXEntry, attachments: [URL], in documents: [Document],
+                                     readableDocument: (Document) -> Bool) -> Document? {
         let candidates = documents.filter {
             !$0.filePath.isEmpty && ($0.documentType == "pdf" ||
                                     URL(fileURLWithPath: $0.filePath).pathExtension.lowercased() == "pdf")
@@ -130,7 +135,7 @@ public enum ReferenceStudyMatcher {
         }
         // Check only candidates with positive evidence. A shelf can hold many files on a network share.
         for rank in [4, 3, 2, 1] {
-            let matches = ranked.filter { $0.1 == rank && isReadable($0.0.filePath) }.map(\.0)
+            let matches = ranked.filter { $0.1 == rank && readableDocument($0.0) }.map(\.0)
             if !matches.isEmpty { return matches.count == 1 ? matches.first : nil }
         }
         return nil
@@ -167,5 +172,86 @@ public enum ReferenceStudyMatcher {
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
+    }
+}
+
+public struct ReferenceStudyTarget: Sendable {
+    public var topic: Topic?
+    public var document: Document?
+    public var attachment: URL?
+    public var isSaved = false
+
+    public init(topic: Topic? = nil, document: Document? = nil, attachment: URL? = nil, isSaved: Bool = false) {
+        self.topic = topic
+        self.document = document
+        self.attachment = attachment
+        self.isSaved = isSaved
+    }
+
+    public var title: String? { topic?.title ?? document?.title ?? attachment?.deletingPathExtension().lastPathComponent }
+}
+
+public enum ReferenceStudyError: LocalizedError {
+    case cannotOpenPDF
+    case cannotOpenNotebook
+
+    public var errorDescription: String? {
+        switch self {
+        case .cannotOpenPDF: "MarginGraph couldn’t open this PDF. Choose its current location and try again."
+        case .cannotOpenNotebook: "This study notebook is no longer available in the current library."
+        }
+    }
+}
+
+public extension Database {
+    /// Reconfirming the same notebook must preserve its explicitly opened PDF.
+    func chooseStudyNotebook(_ topicID: UUID?, bibliography: URL, key: String) throws {
+        guard let topicID else {
+            try removeReferenceStudyLink(bibliography: bibliography, key: key)
+            return
+        }
+        guard try getTopic(id: topicID) != nil else { throw ReferenceStudyError.cannotOpenNotebook }
+        if try referenceStudyLink(bibliography: bibliography, key: key)?.topicID != topicID {
+            try saveReferenceStudyLink(.init(topicID: topicID), bibliography: bibliography, key: key)
+        }
+    }
+
+    // A bibliography path may identify a library document without granting access
+    // to that path. Each platform supplies its own local and external access rules.
+    func resolveStudyTarget(for entry: BibTeXEntry, bibliography: URL, topics: [Topic], documents: [Document],
+                            readablePDF: (Document) -> Bool, canOpenAttachment: (URL) -> Bool) throws -> ReferenceStudyTarget {
+        let saved = try referenceStudyLink(bibliography: bibliography, key: entry.key)
+        let attachments = ReferenceStudyMatcher.pdfAttachments(for: entry, bibliography: bibliography)
+        let attachment = attachments.first(where: canOpenAttachment)
+        if let saved, let topic = topics.first(where: { $0.id == saved.topicID }) {
+            let notebookDocuments = try documentsForTopic(id: topic.id).filter(readablePDF)
+            let preferred = saved.bookMD5.flatMap { hash in
+                notebookDocuments.first { Database.bookHashesMatch(hash, $0.md5) }
+            }
+            let matched = preferred ?? ReferenceStudyMatcher.document(for: entry, attachments: attachments,
+                                                                    in: notebookDocuments, readableDocument: readablePDF)
+            let defaultPDF = saved.bookMD5 == nil
+                ? topic.lastDocumentMD5.flatMap { hash in
+                    notebookDocuments.first { Database.bookHashesMatch(hash, $0.md5) }
+                } ?? notebookDocuments.first
+                : nil
+            return ReferenceStudyTarget(topic: topic, document: matched ?? defaultPDF,
+                                        attachment: attachment, isSaved: true)
+        }
+
+        let document = ReferenceStudyMatcher.document(for: entry, attachments: attachments,
+                                                      in: documents, readableDocument: readablePDF)
+        if let document {
+            let topic = try preferredTopic(for: document, topics: topics)
+            return ReferenceStudyTarget(topic: topic, document: document, attachment: attachment)
+        }
+        if let topic = ReferenceStudyMatcher.topic(for: entry, in: topics) {
+            let notebookDocuments = try documentsForTopic(id: topic.id).filter(readablePDF)
+            if notebookDocuments.count <= 1 {
+                return ReferenceStudyTarget(topic: topic, document: notebookDocuments.first, attachment: attachment)
+            }
+            // A title match alone cannot choose a PDF within a multi-document notebook.
+        }
+        return ReferenceStudyTarget(attachment: attachment)
     }
 }

@@ -46,3 +46,95 @@ public struct ReferenceRow: View {
         .padding(.vertical, 4)
     }
 }
+
+public struct ReferenceNotebookPicker: View {
+    let topics: [Topic]
+    let cardCounts: [UUID: Int]
+    let canReset: Bool
+    let save: (Topic?) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedID: UUID?
+    @State private var search = ""
+    @State private var errorMessage: String?
+
+    public init(topics: [Topic], cardCounts: [UUID: Int], selectedID: UUID?, canReset: Bool,
+         save: @escaping (Topic?) throws -> Void) {
+        self.topics = topics
+        self.cardCounts = cardCounts
+        self.canReset = canReset
+        self.save = save
+        _selectedID = State(initialValue: selectedID)
+    }
+
+    private var matchingTopics: [Topic] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return topics.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+            .sorted { lhs, rhs in
+                let titleOrder = lhs.title.localizedStandardCompare(rhs.title)
+                if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+                return lhs.createdAt < rhs.createdAt
+            }
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Link Study Notebook").font(.headline)
+            TextField("Search notebooks", text: $search)
+            #if os(iOS)
+                .textFieldStyle(.roundedBorder)
+            #endif
+            List(selection: $selectedID) {
+                ForEach(matchingTopics) { topic in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(topic.title)
+                        Text("Cards: \(cardCounts[topic.id, default: 0]) · Created \(topic.createdAt.formatted(date: .abbreviated, time: .omitted))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 3)
+                    #if os(iOS)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                    #endif
+                    .tag(topic.id)
+                    .accessibilityIdentifier("link-notebook-" + topic.title)
+                }
+            }
+            if let errorMessage {
+                Text(errorMessage).font(.callout).foregroundStyle(.secondary)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack { resetButton; Spacer(); confirmation }
+                VStack(alignment: .leading) {
+                    resetButton
+                    HStack { Spacer(); confirmation }
+                }
+            }
+        }
+        .padding(20)
+        #if os(macOS)
+        .frame(width: 480, height: 420)
+        #else
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        #endif
+    }
+
+    @ViewBuilder private var resetButton: some View {
+        if canReset { Button("Use Automatic Match") { finish(nil) } }
+    }
+
+    @ViewBuilder private var confirmation: some View {
+        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Save Link") {
+            if let topic = topics.first(where: { $0.id == selectedID }) { finish(topic) }
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(selectedID == nil)
+    }
+
+    private func finish(_ topic: Topic?) {
+        do { try save(topic) }
+        catch { errorMessage = error.localizedDescription }
+    }
+}

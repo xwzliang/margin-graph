@@ -126,11 +126,11 @@ struct NotebookWorkspace<Source: View, Cards: View, Tools: View>: View {
   let hasSource: Bool
   var findingText: FocusState<Bool>.Binding
   let revealSource: Int
+  @State var showWide = true
+  @State var showNarrow = false
   @ViewBuilder let tools: () -> Tools
   @ViewBuilder let source: (Bool, Bool) -> Source
   @ViewBuilder let cards: (Bool, Bool) -> Cards
-  @State private var showWide = true
-  @State private var showNarrow = false
   @AppStorage("documentRight") private var documentRight = true
   @AppStorage("documentBelow") private var documentBelow = false
   @State private var lastStudy = "Map"

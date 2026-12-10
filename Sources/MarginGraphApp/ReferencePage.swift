@@ -109,11 +109,8 @@ struct ReferencePage: View {
                 guard match.request.library == ObjectIdentifier(model.database) else {
                     throw ReferenceStudyError.cannotOpenNotebook
                 }
-                if let topic {
-                    try model.saveReferenceStudyTarget(topic, for: match.request.entry, bibliography: match.request.file)
-                } else {
-                    try model.database.removeReferenceStudyLink(bibliography: match.request.file, key: match.request.entry.key)
-                }
+                try model.database.chooseStudyNotebook(topic?.id, bibliography: match.request.file,
+                                                       key: match.request.entry.key)
                 linkRevision += 1
                 linkEditor = nil
             }
@@ -364,74 +361,5 @@ struct ReferencePage: View {
             return
         }
         editor = Editor(file: file, original: nil, draft: try BibTeXEntryDraft(proposal.entry))
-    }
-}
-
-private struct ReferenceNotebookPicker: View {
-    let topics: [Topic]
-    let cardCounts: [UUID: Int]
-    let canReset: Bool
-    let save: (Topic?) throws -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var selectedID: UUID?
-    @State private var search = ""
-    @State private var errorMessage: String?
-
-    init(topics: [Topic], cardCounts: [UUID: Int], selectedID: UUID?, canReset: Bool,
-         save: @escaping (Topic?) throws -> Void) {
-        self.topics = topics
-        self.cardCounts = cardCounts
-        self.canReset = canReset
-        self.save = save
-        _selectedID = State(initialValue: selectedID)
-    }
-
-    private var matchingTopics: [Topic] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return topics.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
-            .sorted { lhs, rhs in
-                let titleOrder = lhs.title.localizedStandardCompare(rhs.title)
-                if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
-                return lhs.createdAt < rhs.createdAt
-            }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Link Study Notebook").font(.headline)
-            TextField("Search notebooks", text: $search)
-            List(selection: $selectedID) {
-                ForEach(matchingTopics) { topic in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(topic.title)
-                        Text("Cards: \(cardCounts[topic.id, default: 0]) · Created \(topic.createdAt.formatted(date: .abbreviated, time: .omitted))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 3)
-                    .tag(topic.id)
-                }
-            }
-            if let errorMessage {
-                Text(errorMessage).font(.callout).foregroundStyle(.secondary)
-            }
-            HStack {
-                if canReset { Button("Use Automatic Match") { finish(nil) } }
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save Link") {
-                    if let topic = topics.first(where: { $0.id == selectedID }) { finish(topic) }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(selectedID == nil)
-            }
-        }
-        .padding(20)
-        .frame(width: 480, height: 420)
-    }
-
-    private func finish(_ topic: Topic?) {
-        do { try save(topic) }
-        catch { errorMessage = error.localizedDescription }
     }
 }

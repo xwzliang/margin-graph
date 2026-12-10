@@ -66,6 +66,9 @@ struct BibliographyFile: Sendable {
   private let defaults: UserDefaults?
   private let key = "Reference.openBibliographies"
   private var urls: [UUID: URL] = [:]
+  private let attachmentKey = "Reference.pdfBookmarks"
+  private var attachments: [String: [String: Data]] = [:]
+  private var sessionPDFs: [String: [String: URL]] = [:]
   @Published private(set) var tabs: [Tab] = []
   @Published private(set) var active: UUID?
   @Published private(set) var file: BibliographyFile?
@@ -74,6 +77,7 @@ struct BibliographyFile: Sendable {
 
   init(defaults: UserDefaults? = CommandLine.arguments.contains("-isolatedStudyTest") ? nil : .standard) {
     self.defaults = defaults
+    attachments = defaults?.dictionary(forKey: attachmentKey) as? [String: [String: Data]] ?? [:]
     if let data = defaults?.data(forKey: key), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
       tabs = saved.tabs
       active = saved.active
@@ -107,6 +111,31 @@ struct BibliographyFile: Sendable {
 
   private nonisolated static func bookmark(for url: URL) -> Data? {
     withFile(url) { try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) }
+  }
+
+  // Keep provider grants local. A desktop file field can help match a book,
+  // but cannot authorize opening a path supplied by an imported bibliography.
+  func attachment(in file: URL, key: String) async -> URL? {
+    let path = file.standardizedFileURL.path
+    if let url = sessionPDFs[path]?[key] { return url }
+    guard let data = attachments[path]?[key] else { return nil }
+    let resolved = await Task.detached(priority: .userInitiated) { () -> (URL, Data?)? in
+      var stale = false
+      guard let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI], relativeTo: nil,
+                               bookmarkDataIsStale: &stale) else { return nil }
+      return (url, stale ? Self.bookmark(for: url) : nil)
+    }.value
+    guard attachments[path]?[key] == data, let (url, refreshed) = resolved else { return nil }
+    if let refreshed { remember(url, bookmark: refreshed, in: file, key: key) }
+    return url
+  }
+
+  private func remember(_ url: URL?, bookmark: Data?, in file: URL, key: String) {
+    let path = file.standardizedFileURL.path
+    sessionPDFs[path, default: [:]][key] = url
+    attachments[path, default: [:]][key] = bookmark
+    if attachments[path]?.isEmpty == true { attachments[path] = nil }
+    defaults?.set(attachments, forKey: attachmentKey)
   }
 
   func open(_ url: URL, replacing id: UUID? = nil) async throws {
@@ -172,16 +201,25 @@ struct BibliographyFile: Sendable {
     try await select(tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id)
   }
 
-  func apply(_ change: BibliographyFile.Change, to snapshot: BibliographyFile) async throws {
+  func apply(_ change: BibliographyFile.Change, to snapshot: BibliographyFile, pdf: URL? = nil) async throws {
     guard let id = active, file?.url == snapshot.url else { throw DatabaseError.open("Reopen this bibliography.") }
     if case let .save(entry, nil) = change,
        try await catalog().contains(where: { $0.1.key == entry.key }) {
       throw BibTeXError.duplicate(entry.key)
     }
-    let (updated, bookmark) = try await Task.detached(priority: .userInitiated) {
+    let (updated, bookmark, pdfBookmark) = try await Task.detached(priority: .userInitiated) {
       let updated = try snapshot.applying(change)
-      return (updated, Self.bookmark(for: updated.url))
+      return (updated, Self.bookmark(for: updated.url), pdf.flatMap { Self.bookmark(for: $0) })
     }.value
+    switch change {
+    case let .save(entry, _):
+      if let pdf {
+        remember(pdf, bookmark: pdfBookmark, in: snapshot.url, key: entry.key)
+        if pdfBookmark == nil { message = "PDF access is temporary. Use Locate PDF to reconnect it later." }
+      }
+    case let .delete(entry):
+      remember(nil, bookmark: nil, in: snapshot.url, key: entry.key)
+    }
     guard active == id, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
     // Atomic replacement can change the identity recorded by a Files provider.
     if let bookmark { tabs[index].bookmark = bookmark }
@@ -208,6 +246,8 @@ struct ReferenceShelf<Add: View>: View {
   @Binding var query: String
   let wide: Bool
   @ViewBuilder let add: () -> Add
+  @EnvironmentObject private var store: Store
+  @State private var destination: ReferenceDestination?
   @State private var opening = false
   @State private var creating = false
 
@@ -258,11 +298,17 @@ struct ReferenceShelf<Add: View>: View {
           .padding(.horizontal, 16).padding(.top, 6)
         NotebookCitations(query: $query)
       }
-      else if let file = files.file { BibliographyBrowser(files: files, file: file, query: $query).id(files.active) }
+      else if let file = files.file { BibliographyBrowser(files: files, file: file, query: $query, destination: $destination).id(files.active) }
       else if !files.busy {
         ContentUnavailableView("Reopen the bibliography in Files", systemImage: "folder",
                                description: Text("Close the unavailable tab and choose Open Bibliography."))
       } else { Spacer() }
+    }
+    .navigationDestination(item: $destination) { route in
+      if route.library == store.library.id, let db = store.db,
+         let topic = store.topics.first(where: { $0.id == route.topic }) {
+        Reader(topic: topic, db: db, initialStudySplit: route.split)
+      }
     }
     .onChange(of: files.active) { _, _ in query = "" }
     .disabled(files.busy)
@@ -302,6 +348,7 @@ private struct BibliographyBrowser: View {
   @ObservedObject var files: Bibliographies
   let file: BibliographyFile
   @Binding var query: String
+  @Binding var destination: ReferenceDestination?
   @FocusState private var searching: Bool
 
   private struct Edit: Identifiable {
@@ -309,11 +356,11 @@ private struct BibliographyBrowser: View {
     let snapshot: BibliographyFile
     let original: BibTeXEntry?
     let draft: BibTeXEntryDraft
+    var pdf: URL? = nil
   }
   @State private var edit: Edit?
   @State private var deletion: BibTeXEntry?
   @State private var copying: BibTeXEntry?
-  @State private var pickedPDF: URL?
   @State private var choosingPDF = false
   @State private var askingISBN = false
   @State private var isbn = ""
@@ -335,7 +382,7 @@ private struct BibliographyBrowser: View {
     .sheet(item: $edit) { item in
       NavigationStack {
         ReferenceEntryEditor(draft: item.draft, isEditing: item.original != nil) { entry in
-          try await files.apply(.save(entry, replacing: item.original), to: item.snapshot)
+          try await files.apply(.save(entry, replacing: item.original), to: item.snapshot, pdf: item.pdf)
           if !entry.matchesReferenceSearch(query) { query = "" }
         }
       }
@@ -344,7 +391,13 @@ private struct BibliographyBrowser: View {
     .alert("Delete reference?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
            presenting: deletion) { entry in
       Button("Cancel", role: .cancel) {}
-      Button("Delete", role: .destructive) { files.run { try await files.apply(.delete(entry), to: file) } }
+      Button("Delete", role: .destructive) {
+        let db = store.db
+        files.run {
+          try await files.apply(.delete(entry), to: file)
+          try db?.removeReferenceStudyLink(bibliography: file.url, key: entry.key)
+        }
+      }
     } message: { entry in
       Text("Remove “\(entry.key)” from \(file.url.lastPathComponent)? Existing Org notes may still cite this key. Notebook copies stay unchanged.")
     }
@@ -355,9 +408,7 @@ private struct BibliographyBrowser: View {
         files.run { try await propose(ISBNLookup.fetch(isbn)) }
       }.disabled(ISBN.canonical(isbn) == nil)
     } message: { Text("Send the ISBN to Open Library and review the result before saving.") }
-    .sheet(isPresented: $choosingPDF, onDismiss: {
-      guard let url = pickedPDF else { return }
-      pickedPDF = nil
+    .referencePDFPicker(isPresented: $choosingPDF) { url in
       files.run {
         let metadata = try await Task.detached(priority: .userInitiated) {
           try ReferenceUpdate.coordinated(url, writing: false) { actual in
@@ -366,8 +417,6 @@ private struct BibliographyBrowser: View {
         }.value
         try await propose(metadata, pdf: url)
       }
-    }) {
-      ReferencePicker(types: [.pdf], multiple: false) { pickedPDF = $0.first }
     }
   }
 
@@ -376,7 +425,7 @@ private struct BibliographyBrowser: View {
       query = ""
       return
     }
-    edit = Edit(snapshot: file, original: nil, draft: draft)
+    edit = Edit(snapshot: file, original: nil, draft: draft, pdf: pdf)
   }
 
   @ViewBuilder private var entryActions: some View {
@@ -441,7 +490,7 @@ private struct BibliographyBrowser: View {
           Button("Delete…", role: .destructive) { deletion = entry }
         }.buttonStyle(.bordered)
         Divider()
-        Text("Study").font(.headline)
+        ReferenceStudySection(entry: entry, file: file.url, destination: $destination).id(entry.source)
         Button("Copy to notebook…") { copying = entry }.buttonStyle(.bordered)
         Divider()
         Text(entry.source).font(.system(.body, design: .monospaced)).textSelection(.enabled)
@@ -529,5 +578,48 @@ private struct CompactReferenceButton: ButtonStyle {
       .background(Color.accentColor.opacity(configuration.isPressed ? 0.24 : 0.12),
                   in: RoundedRectangle(cornerRadius: 6))
       .frame(minHeight: 44).contentShape(Rectangle())
+  }
+}
+
+// UIKit can deliver the document before or after SwiftUI dismisses the sheet.
+// Keep each presentation independent and present the next screen only once.
+@MainActor final class ReferencePDFDelivery {
+  private var dismissed = false
+  private var pending: (() -> Void)?
+
+  func selected(_ action: @escaping () -> Void) {
+    if dismissed { action() } else { pending = action }
+  }
+
+  func didDismiss() {
+    dismissed = true
+    let action = pending
+    pending = nil
+    action?()
+  }
+}
+
+private struct ReferencePDFPicker: ViewModifier {
+  @Binding var isPresented: Bool
+  let picked: (URL) -> Void
+  @State private var delivery = ReferencePDFDelivery()
+
+  func body(content: Content) -> some View {
+    let current = delivery
+    content.sheet(isPresented: $isPresented, onDismiss: {
+      delivery = ReferencePDFDelivery()
+      current.didDismiss()
+    }) {
+      ReferencePicker(types: [.pdf], multiple: false) { urls in
+        guard let url = urls.first else { return }
+        current.selected { picked(url) }
+      }
+    }
+  }
+}
+
+extension View {
+  func referencePDFPicker(isPresented: Binding<Bool>, picked: @escaping (URL) -> Void) -> some View {
+    modifier(ReferencePDFPicker(isPresented: isPresented, picked: picked))
   }
 }

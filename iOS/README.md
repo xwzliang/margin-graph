@@ -32,6 +32,21 @@ device builds. The Mac app still builds through Swift Package Manager.
   copy any unsaved text, cancel, then **Reload** before trying again.
   **Copy to notebook…** saves an independent citation without attachment
   paths. Later file edits leave that copy unchanged.
+- In a bibliography entry, **Study** uses the same matching rules as the Mac.
+  **Link Notebook…** saves your choice. **Change Link…** lets you choose
+  another notebook or **Use Automatic Match**. Opening a match remembers
+  the notebook and PDF in this library. These links are separate from
+  notebook citation copies and are keyed by bibliography path and citation
+  key. After moving a bibliography or importing a desktop library, you may
+  need to link it again.
+- **Open PDF & Mind Map** shows both panes when they fit. **Open Mind Map**
+  works without a PDF. **Locate PDF…** lets Files grant access and copies
+  the selected PDF into the library, adding it to the matched notebook
+  when one is shown. Desktop attachment paths alone cannot grant iOS access.
+- Saving a new **From PDF…** entry remembers the selected PDF locally when
+  its provider allows it. **Add PDF & Open Study** imports it on demand.
+  Use **Locate PDF…** if access expires. Deleting the entry clears its local
+  PDF bookmark and current library link, leaving the PDF and notebook intact.
 - Open **Document** to see the Mac folder hierarchy, PDF covers and
   reading positions. Sort by title or recent opens. Use the folder menu
   to create a subfolder, import a book here, or rename, move or delete
@@ -343,8 +358,7 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for native MarginNote archives and
 legacy metadata recovery, ebook conversion, complex rich text such as
-tables, and persistent links between bibliography entries, PDF attachments
-and Org literature notes. Mobile supports automatic and freeform
+tables, and direct links from bibliography entries to Org literature notes. Mobile supports automatic and freeform
 maps with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.
 

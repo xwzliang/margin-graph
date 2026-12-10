@@ -299,6 +299,8 @@ struct Reader: View {
   let topic: Topic
   let db: Database
   var initialCard: UUID? = nil
+  var initialStudySplit: Bool? = nil
+  @State private var appliedStudyLayout = false
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
   @EnvironmentObject var store: Store
@@ -491,7 +493,8 @@ struct Reader: View {
   }
   private var workspace: some View {
     NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText,
-                      revealSource: revealSource, tools: { documentTools }) { wide, split in
+                      revealSource: revealSource, showWide: initialStudySplit ?? true,
+                      showNarrow: initialStudySplit ?? false, tools: { documentTools }) { wide, split in
       VStack(spacing: 0) {
         if !books.isEmpty && (wide || books.count > 1) { documentTabs }
         reader(wide: wide, split: split)
@@ -675,6 +678,10 @@ struct Reader: View {
     .task(id: topic.id) {
       store.run {
         try refresh()
+        if initialStudySplit != nil && !appliedStudyLayout {
+          mode = "Map"
+          appliedStudyLayout = true
+        }
         if pages.book == nil { show(books.first { $0.md5 == topic.lastDocumentMD5 } ?? books.first) }
         reference = try db.citation(topic: topic.id)
         if !openedInitialCard, let initialCard {

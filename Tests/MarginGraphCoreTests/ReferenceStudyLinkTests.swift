@@ -102,3 +102,35 @@ final class ReferenceStudyLinkTests: XCTestCase {
                                                            includesNotebookLink: false).isEmpty)
     }
 }
+
+extension ReferenceStudyLinkTests {
+    func testManualChoiceOverridesAutomaticMatchAndResetRestoresIt() throws {
+        let db = try Database(inMemory: true)
+        let entry = try BibTeXLibrary.entry("@book{study,title={Field notes},file={notes.pdf}}")
+        let first = Document(title: "Field notes", filePath: "/local/notes.pdf", md5: "first", totalPages: 1)
+        let second = Document(title: "Other", filePath: "/local/other.pdf", md5: "second", totalPages: 1)
+        let automatic = Topic(title: "Field notes", bookMD5List: [first.md5])
+        let manual = Topic(title: "Other", bookMD5List: [second.md5, first.md5])
+        for book in [first, second] { try db.insertDocument(book) }
+        for topic in [automatic, manual] { try db.insertTopic(topic) }
+        func resolve() throws -> ReferenceStudyTarget {
+            try db.resolveStudyTarget(for: entry, bibliography: bibliography, topics: [automatic, manual],
+                                      documents: [first, second], readablePDF: { _ in true },
+                                      canOpenAttachment: { $0.path == "/sample/notes.pdf" })
+        }
+        XCTAssertEqual(try resolve().attachment?.path, "/sample/notes.pdf")
+        XCTAssertEqual(try resolve().document?.id, first.id)
+        try db.saveReferenceStudyLink(.init(topicID: manual.id, bookMD5: second.md5),
+                                      bibliography: bibliography, key: entry.key)
+        try db.chooseStudyNotebook(manual.id, bibliography: bibliography, key: entry.key)
+        XCTAssertThrowsError(try db.chooseStudyNotebook(UUID(), bibliography: bibliography, key: entry.key))
+        XCTAssertEqual(try resolve().document?.id, second.id)
+        try db.chooseStudyNotebook(automatic.id, bibliography: bibliography, key: entry.key)
+        XCTAssertTrue(try resolve().isSaved)
+        XCTAssertEqual(try resolve().topic?.id, automatic.id)
+        XCTAssertEqual(try resolve().document?.id, first.id)
+        try db.chooseStudyNotebook(nil, bibliography: bibliography, key: entry.key)
+        XCTAssertFalse(try resolve().isSaved)
+        XCTAssertEqual(try resolve().document?.id, first.id)
+    }
+}

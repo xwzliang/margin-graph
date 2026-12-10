@@ -34,6 +34,7 @@
 		F7E95E5912864F57BF708533 /* Citations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 978A9244D7214C07B71FFE3A /* Citations.swift */; };
 		3DF4009E5E90454EAEFA6B54 /* ReferenceFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E4C569AA6E64975962E9CA7 /* ReferenceFiles.swift */; };
 		8236F882828860CA2CD5FCC7 /* Bibliographies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4782A1484E6B00C74581CB /* Bibliographies.swift */; };
+		A259B39EA0184618B083E29F /* ReferenceStudy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9184544107184CAB8BB7D777 /* ReferenceStudy.swift */; };
 		1B9FAAC93B4A4D6E8A2ADD29 /* ReferenceMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B2238B3CCA34D4DB443B343 /* ReferenceMetadata.swift */; };
 		8B2536F7AA0881AD1A5A31EB /* MarginNoteTags.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10337409AFBD2762A4F54EBF /* MarginNoteTags.swift */; };
 		8DF949EA26AD5ACA3E2EF009 /* TreeLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A856C234967BB5EEDBA4533 /* TreeLayout.swift */; };
@@ -125,6 +126,7 @@
 		978A9244D7214C07B71FFE3A /* Citations.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Citations.swift; path = App/Citations.swift; sourceTree = "<group>"; };
 		9E4C569AA6E64975962E9CA7 /* ReferenceFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReferenceFiles.swift; path = App/ReferenceFiles.swift; sourceTree = "<group>"; };
 		7D4782A1484E6B00C74581CB /* Bibliographies.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Bibliographies.swift; path = App/Bibliographies.swift; sourceTree = "<group>"; };
+		9184544107184CAB8BB7D777 /* ReferenceStudy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReferenceStudy.swift; path = App/ReferenceStudy.swift; sourceTree = "<group>"; };
 		1B2238B3CCA34D4DB443B343 /* ReferenceMetadata.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReferenceMetadata.swift; path = ../Sources/MarginGraphCore/Reference/ReferenceMetadata.swift; sourceTree = "<group>"; };
 		143881E76BAB45CC96F23221 /* Bookshelf.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Bookshelf.swift; path = App/Bookshelf.swift; sourceTree = "<group>"; };
 		603A408AB9AC617C98E9B16C /* Library.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Library.swift; path = App/Library.swift; sourceTree = "<group>"; };
@@ -290,6 +292,7 @@
 				978A9244D7214C07B71FFE3A /* Citations.swift */,
 				9E4C569AA6E64975962E9CA7 /* ReferenceFiles.swift */,
 				7D4782A1484E6B00C74581CB /* Bibliographies.swift */,
+				9184544107184CAB8BB7D777 /* ReferenceStudy.swift */,
 				1B2238B3CCA34D4DB443B343 /* ReferenceMetadata.swift */,
 				BC984FED8AB4C4CBAFE590FB /* ReferenceStudyLink.swift */,
 			);
@@ -472,6 +475,7 @@
 				F7E95E5912864F57BF708533 /* Citations.swift in Sources */,
 				3DF4009E5E90454EAEFA6B54 /* ReferenceFiles.swift in Sources */,
 				8236F882828860CA2CD5FCC7 /* Bibliographies.swift in Sources */,
+				A259B39EA0184618B083E29F /* ReferenceStudy.swift in Sources */,
 				1B9FAAC93B4A4D6E8A2ADD29 /* ReferenceMetadata.swift in Sources */,
 				284D28743992135ED65F9FF6 /* ReferenceStudyLink.swift in Sources */,
 			);

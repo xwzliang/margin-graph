@@ -1,71 +1,16 @@
 import Foundation
 import MarginGraphCore
 
-struct ReferenceStudyTarget: Sendable {
-    var topic: Topic?
-    var document: Document?
-    var attachment: URL?
-    var isSaved = false
-
-    var title: String? { topic?.title ?? document?.title ?? attachment?.deletingPathExtension().lastPathComponent }
-}
-
-enum ReferenceStudyError: LocalizedError {
-    case cannotOpenPDF
-    case cannotOpenNotebook
-
-    var errorDescription: String? {
-        switch self {
-        case .cannotOpenPDF: "MarginGraph couldn’t open this PDF. Choose its current location and try again."
-        case .cannotOpenNotebook: "This study notebook is no longer available in the current library."
-        }
-    }
-}
-
 extension AppModel {
     func referenceStudyTarget(for entry: BibTeXEntry, bibliography: URL) async throws -> ReferenceStudyTarget {
         let database = database
         let topics = topics
         let documents = documents
         return try await Task.detached {
-            let saved = try database.referenceStudyLink(bibliography: bibliography, key: entry.key)
-            let attachments = ReferenceStudyMatcher.pdfAttachments(for: entry, bibliography: bibliography)
-            let attachment = attachments.first { FileManager.default.isReadableFile(atPath: $0.path) }
-            if let saved, let topic = topics.first(where: { $0.id == saved.topicID }) {
-                let notebookDocuments = try database.documentsForTopic(id: topic.id).filter(Self.isReadablePDF)
-                let preferred = saved.bookMD5.flatMap { hash in
-                    notebookDocuments.first { Database.bookHashesMatch(hash, $0.md5) }
-                }
-                let matched = preferred ?? ReferenceStudyMatcher.document(for: entry, attachments: attachments, in: notebookDocuments)
-                let defaultPDF = saved.bookMD5 == nil
-                    ? topic.lastDocumentMD5.flatMap { hash in
-                        notebookDocuments.first { Database.bookHashesMatch(hash, $0.md5) }
-                    } ?? notebookDocuments.first
-                    : nil
-                return ReferenceStudyTarget(topic: topic, document: matched ?? defaultPDF,
-                                            attachment: attachment, isSaved: true)
-            }
-
-            let document = ReferenceStudyMatcher.document(for: entry, attachments: attachments, in: documents)
-            if let document {
-                let topic = try database.preferredTopic(for: document, topics: topics)
-                return ReferenceStudyTarget(topic: topic, document: document, attachment: attachment)
-            }
-            if let topic = ReferenceStudyMatcher.topic(for: entry, in: topics) {
-                let notebookDocuments = try database.documentsForTopic(id: topic.id).filter(Self.isReadablePDF)
-                if notebookDocuments.count <= 1 {
-                    return ReferenceStudyTarget(topic: topic, document: notebookDocuments.first, attachment: attachment)
-                }
-                // A title match alone cannot choose a PDF within a multi-document notebook.
-            }
-            return ReferenceStudyTarget(attachment: attachment)
+            try database.resolveStudyTarget(for: entry, bibliography: bibliography, topics: topics,
+                                            documents: documents, readablePDF: Self.isReadablePDF,
+                                            canOpenAttachment: { FileManager.default.isReadableFile(atPath: $0.path) })
         }.value
-    }
-
-    func saveReferenceStudyTarget(_ topic: Topic, for entry: BibTeXEntry, bibliography: URL) throws {
-        guard topics.contains(where: { $0.id == topic.id }) else { throw ReferenceStudyError.cannotOpenNotebook }
-        if try database.referenceStudyLink(bibliography: bibliography, key: entry.key)?.topicID == topic.id { return }
-        try database.saveReferenceStudyLink(ReferenceStudyLink(topicID: topic.id), bibliography: bibliography, key: entry.key)
     }
 
     func openReferenceStudy(_ target: ReferenceStudyTarget, entry: BibTeXEntry, bibliography: URL,

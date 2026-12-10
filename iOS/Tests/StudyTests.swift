@@ -1465,3 +1465,88 @@ extension StudyTests {
     XCTAssertEqual(try BibliographyFile.open(first).entries.count, 1)
   }
 }
+
+extension StudyTests {
+  @MainActor func testReferencePDFGrantFollowsSavedEntry() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let file = library.root.appending(path: "reading.bib")
+    let pdf = try samplePDF()
+    try Data().write(to: file)
+    let files = Bibliographies(defaults: defaults)
+    try await files.open(file)
+    let original = try XCTUnwrap(files.file)
+    let entry = try BibTeXLibrary.entry("@book{reading,title={Reading}}")
+    try await files.apply(.save(entry, replacing: nil), to: original, pdf: pdf)
+    XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains(pdf.path))
+    let restored = Bibliographies(defaults: defaults)
+    try await restored.select(restored.active)
+    let resolved = await restored.attachment(in: file, key: entry.key)
+    XCTAssertEqual(resolved?.standardizedFileURL, pdf.standardizedFileURL)
+    let other = await restored.attachment(in: library.root.appending(path: "other.bib"), key: entry.key)
+    XCTAssertNil(other)
+    let snapshot = try XCTUnwrap(restored.file)
+    try await restored.apply(.delete(XCTUnwrap(snapshot.entries.first)), to: snapshot)
+    let removed = await Bibliographies(defaults: defaults).attachment(in: file, key: entry.key)
+    XCTAssertNil(removed)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: pdf.path))
+  }
+
+  @MainActor func testReferenceStudyNavigation() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let store = Store()
+    store.library = library
+    store.db = db
+    let empty = Topic(title: "Separate map")
+    try db.insertTopic(empty)
+    try store.refresh()
+    let entry = try BibTeXLibrary.entry("@book{key,title={Field notes},file={/desktop/private.pdf}}")
+    let file = library.root.appending(path: "reading.bib")
+    let automatic = try await store.studyTarget(entry, in: file)
+    XCTAssertEqual(automatic.document?.id, book.id)
+    XCTAssertNil(automatic.attachment)
+    XCTAssertFalse(automatic.isSaved)
+    let opened = try store.openReference(entry, in: file, target: automatic)
+    XCTAssertTrue(opened.split)
+    XCTAssertEqual(try db.referenceStudyLink(bibliography: file, key: entry.key)?.bookMD5, book.md5)
+    XCTAssertNil(try db.citation(topic: opened.topic))
+
+    try db.saveReferenceStudyLink(.init(topicID: empty.id), bibliography: file, key: entry.key)
+    let map = try await store.studyTarget(entry, in: file)
+    XCTAssertTrue(map.isSaved)
+    XCTAssertNil(map.document)
+    XCTAssertFalse(try store.openReference(entry, in: file, target: map).split)
+    let located = try await library.importSource(samplePDF(), db: db, topic: empty.id)
+    let route = try store.openReference(entry, in: file, target: map, imported: located)
+    XCTAssertEqual(route.topic, empty.id)
+    XCTAssertTrue(route.split)
+    XCTAssertEqual(try db.getTopic(id: empty.id)?.lastDocumentMD5, located.md5)
+    let remembered = try await store.studyTarget(entry, in: file)
+    XCTAssertEqual(remembered.document?.id, located.id)
+    try FileManager.default.removeItem(at: library.source(located))
+    let missing = try await store.studyTarget(entry, in: file)
+    XCTAssertNil(missing.document)
+    XCTAssertFalse(try store.openReference(entry, in: file, target: missing).split)
+    XCTAssertEqual(try db.referenceStudyLink(bibliography: file, key: entry.key)?.bookMD5, located.md5)
+  }
+}
+
+extension StudyTests {
+  @MainActor func testPDFSelectionOnEitherSideOfDismissal() {
+    var events: [String] = []
+    let early = ReferencePDFDelivery()
+    early.selected { events.append("early") }
+    XCTAssertTrue(events.isEmpty)
+    early.didDismiss()
+    early.didDismiss()
+    XCTAssertEqual(events, ["early"])
+    let cancelled = ReferencePDFDelivery()
+    cancelled.didDismiss()
+    let late = ReferencePDFDelivery()
+    late.didDismiss()
+    late.selected { events.append("late") }
+    XCTAssertEqual(events, ["early", "late"])
+  }
+}

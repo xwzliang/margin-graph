@@ -1541,3 +1541,36 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Reading.bib"].exists)
   }
 }
+
+extension MobileTests {
+  func testReferenceStudyNavigation() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-sampleReview"]
+    app.launch()
+    openStudy(app)
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    tap("library-Reference")
+    tap("Open sample bibliography")
+    tap("reference-reading")
+    tap("Link Notebook…")
+    XCTAssertTrue(app.textFields["Search notebooks"].waitForExistence(timeout: 5))
+    tap("Save Link")
+    tap("Reload")
+    XCTAssertTrue(app.buttons["Change Link…"].waitForExistence(timeout: 5))
+    tap("Open PDF & Mind Map")
+    let bar = app.navigationBars["Field notes"]
+    XCTAssertTrue(bar.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue(app.buttons["Hide document"].waitForExistence(timeout: 5), app.debugDescription)
+    bar.buttons.element(boundBy: 0).tap()
+    tap("Change Link…")
+    tap("Use Automatic Match")
+    XCTAssertTrue(app.buttons["Link Notebook…"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Open PDF & Mind Map"].exists)
+  }
+}

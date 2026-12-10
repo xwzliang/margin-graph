@@ -1689,3 +1689,20 @@ the same whitespace normalization used on save.
   even when attached to its button. Use a separately presented document picker
   for references. Exercise creation and reopening in Files as well as testing
   saved tabs, external edits and rotation with temporary bibliographies.
+
+### Reference study links across platforms
+- Resolve saved notebook and document choices before automatic guesses. Share
+  ranking and ambiguity handling, but check readability at the mobile library
+  source URL because a stored desktop path may point outside the iOS sandbox.
+- Treat BibTeX attachment paths as matching hints on iOS. Keep Files bookmarks
+  for explicitly selected PDFs local to the app. Import only on the user's
+  study action and keep the original bibliography portable.
+- A study link belongs to a bibliography path and key in one library. Opening
+  a map with a missing PDF must retain the preferred book hash. Reconfirming
+  the same notebook must retain it too. Test returning to the entry and
+  resetting to automatic matching independently of notebook citation copies.
+- A real Files selection on the iOS 18.1 simulator returned to the list with
+  no draft when only the sheet dismissal handler consumed a selected URL.
+  Join selection and dismissal per presentation in either order. Exercise
+  both From PDF and Locate PDF in Files, since a temporary URL in a unit test
+  skips UIKit's delegate and SwiftUI presentation lifecycle.
