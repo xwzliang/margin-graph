@@ -14,6 +14,24 @@ device builds. The Mac app still builds through Swift Package Manager.
 - **Study** shows notebook covers and card counts. Sort by title or update
   date. **Reference** lists saved citations and notebooks without a citation.
   Tap a row to manage its BibTeX entry or the book icon to open the notebook.
+- In **Reference**, choose **Open Bibliography…** for one or more UTF-8
+  `.bib` or `.bibtex` files, or **New Bibliography…** to create one in Files.
+  Switch files with the tabs. **Close** removes a tab and leaves the file
+  intact. The app remembers tabs and selected keys when the provider grants
+  continuing access. Reopen a file in Files if access expires.
+- Search by title, author, key, type, year or ISBN. Wide windows show the
+  Mac list and detail panes side by side. In narrow windows, tap an entry
+  for details and **References** to return to the list. When height is limited,
+  the plus beside search opens the entry actions.
+- **Add Entry…**, **From ISBN…** and **From PDF…** prepare entries for review.
+  ISBN lookup sends the number to Open Library. PDF inspection runs locally
+  and omits temporary Files paths. A matching entry in an open tab is selected
+  automatically. Close unavailable tabs before checking for duplicate keys.
+- **Save Entry** and confirmed deletions in a bibliography change the file
+  directly. Existing keys stay fixed. If another editor changes the file,
+  copy any unsaved text, cancel, then **Reload** before trying again.
+  **Copy to notebook…** saves an independent citation without attachment
+  paths. Later file edits leave that copy unchanged.
 - Open **Document** to see the Mac folder hierarchy, PDF covers and
   reading positions. Sort by title or recent opens. Use the folder menu
   to create a subfolder, import a book here, or rename, move or delete
@@ -325,7 +343,8 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for native MarginNote archives and
 legacy metadata recovery, ebook conversion, complex rich text such as
-tables, and desktop reference library management. Mobile supports automatic and freeform
+tables, and persistent links between bibliography entries, PDF attachments
+and Org literature notes. Mobile supports automatic and freeform
 maps with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.
 

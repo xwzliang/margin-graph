@@ -8,6 +8,7 @@ struct ReferenceEntryEditor: View {
     @FocusState private var focus: EditorFocus?
     @State var draft: BibTeXEntryDraft
     let isEditing: Bool
+    var notebookCopy = false
     let save: (BibTeXEntry) async throws -> Void
     @State private var error: String?
     @State private var busy = false
@@ -24,11 +25,9 @@ struct ReferenceEntryEditor: View {
     @State private var preview: BibTeXEntry?
     private let removeHeight: CGFloat = 44
     private let removeWidth: CGFloat = 44
-    private var locksKey: Bool { false } // A notebook stores an independent copy.
     #else
     private let removeHeight: CGFloat = 22
     private let removeWidth: CGFloat = 28
-    private var locksKey: Bool { isEditing }
     #endif
 
     var body: some View {
@@ -104,7 +103,7 @@ struct ReferenceEntryEditor: View {
                 ZStack {
                     Rectangle().fill(.black.opacity(0.14))
                         .accessibilityHidden(true)
-                    ReferenceFieldPicker(draft: draft, short: short, add: addField) {
+                    ReferenceFieldPicker(draft: draft, short: short, notebookCopy: notebookCopy, add: addField) {
                         isChoosingField = false
                         focus = .addField
                     }
@@ -135,7 +134,7 @@ struct ReferenceEntryEditor: View {
                 .frame(width: nameWidth)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Citation key").font(.caption.weight(.medium))
-                    if locksKey {
+                    if isEditing && !notebookCopy {
                         Text(draft.key)
                             .font(.system(.body, design: .monospaced))
                             .textSelection(.enabled)
@@ -296,9 +295,7 @@ struct ReferenceEntryEditor: View {
                 defer { busy = false }
                 do {
                     try await save(entry)
-                    #if os(macOS)
-                    dismiss()
-                    #endif
+                    if !notebookCopy { dismiss() }
                 } catch {
                     self.error = error.localizedDescription
                 }

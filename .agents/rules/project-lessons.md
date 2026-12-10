@@ -1677,3 +1677,15 @@ the same whitespace normalization used on save.
 - Keep the editable draft and field picker in the same view hierarchy through rotation. On a landscape phone the keyboard can leave only 130 points for the editor. Measure the available space and move confirmation beside search so filtered rows stay tappable. Restore the full layout when the keyboard closes.
 - The editor and picker both expose Add Field. Use the picker confirmation identifier in UI tests and check an actual suggestion remains hittable after rotating with a query in progress.
 - Preserve the original source ranges and locked key for desktop bibliography edits. Independent notebook copies expand macros, allow key edits, and omit attachment paths. Validate renamed fields too, since renaming bypasses picker filtering.
+
+### Editing bibliographies in Files
+- A notebook citation is an independent copy. Only that editor may freely change
+  an existing key and omit desktop attachment paths. Direct bibliography edits
+  lock existing keys and preserve source fields, comments and macros.
+- Compare the complete original bytes inside the coordinated write. A macro
+  outside an entry can change its meaning. Refresh the bookmark after atomic
+  replacement and allow reopening through Files when a provider loses access.
+- On the iOS 18.1 library screen, a nested SwiftUI fileImporter did not present
+  even when attached to its button. Use a separately presented document picker
+  for references. Exercise creation and reopening in Files as well as testing
+  saved tabs, external edits and rotation with temporary bibliographies.

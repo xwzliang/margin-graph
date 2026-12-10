@@ -198,7 +198,11 @@ public struct BibTeXLibrary: Sendable {
     }
 
     public static func delete(_ entry: BibTeXEntry, from url: URL) throws {
-        try coordinate(url) { try load($0).replacing(entry, with: "") }
+        try coordinate(url) { try load($0).deleting(entry) }
+    }
+
+    func deleting(_ entry: BibTeXEntry) throws -> Data {
+        try replacing(entry, with: "")
     }
 
     private static func coordinate(_ url: URL, edit: (URL) throws -> Data) throws {

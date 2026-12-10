@@ -1474,3 +1474,70 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 5))
   }
 }
+
+extension MobileTests {
+  func testBibliographyWorkspace() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography"]
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    device.orientation = .portrait
+    app.launch()
+    openStudy(app)
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), name + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), name)
+      button.tap()
+    }
+    tap("library-Reference")
+    tap("Open sample bibliography")
+    tap("reference-reading")
+    tap("Edit…")
+    XCTAssertTrue(app.staticTexts["Citation key, reading"].waitForExistence(timeout: 5))
+    let title = app.textFields["citation-field-title"]
+    title.tap()
+    title.typeText(" revised")
+    let revised = (title.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    XCTAssertTrue(revised.contains("revised"))
+    tap("Save Entry")
+    tap("Reload")
+    XCTAssertTrue(app.staticTexts[revised].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+    device.orientation = .landscapeLeft
+    XCTAssertTrue(app.buttons["reference-reading"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Edit…"].firstMatch.exists)
+    device.orientation = .portrait
+    tap("Copy to notebook…")
+    tap("Field notes")
+    tap("Save copy")
+    tap("Notebook citations")
+    tap("citation-Field notes")
+    XCTAssertTrue(app.buttons["Edit citation"].waitForExistence(timeout: 5))
+    tap("Done")
+    tap("Reading.bib")
+    if app.buttons["References"].waitForExistence(timeout: 2) { tap("References") }
+    tap("Add Entry…")
+    let key = app.textFields["Citation key"]
+    XCTAssertTrue(key.waitForExistence(timeout: 5))
+    key.tap()
+    key.typeText("extra")
+    tap("Save Entry")
+    tap("Delete…")
+    tap("Cancel")
+    tap("Delete…")
+    tap("Delete")
+    XCTAssertTrue(app.staticTexts["1 reference"].waitForExistence(timeout: 5))
+    let search = app.textFields["Search title, author, citation key, or ISBN"]
+    search.tap()
+    search.typeText("absent")
+    XCTAssertTrue(app.staticTexts["0 references"].waitForExistence(timeout: 5))
+    tap("Clear search")
+    XCTAssertTrue(app.buttons["reference-reading"].waitForExistence(timeout: 5))
+    tap("reference-reading")
+    tap("Close")
+    XCTAssertTrue(app.buttons["citation-Field notes"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Reading.bib"].exists)
+  }
+}

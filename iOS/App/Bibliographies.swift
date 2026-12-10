@@ -1,0 +1,533 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+// A bibliography edit targets the exact file version shown in the editor.
+// Even a change outside the entry can change the expansion of a BibTeX macro.
+struct BibliographyFile: Sendable {
+  let url: URL
+  let bytes: Data
+  let entries: [BibTeXEntry]
+
+  static func open(_ url: URL) throws -> Self {
+    guard ["bib", "bibtex"].contains(url.pathExtension.lowercased()) else {
+      throw DatabaseError.open("Choose a .bib or .bibtex bibliography.")
+    }
+    return try ReferenceUpdate.coordinated(url, writing: false) { actual in
+      let (bytes, text) = try ReferenceUpdate.read(actual)
+      return Self(url: url, bytes: bytes, entries: try BibTeXLibrary(source: text).entries)
+    }
+  }
+
+  enum Change: Sendable {
+    case save(BibTeXEntry, replacing: BibTeXEntry?)
+    case delete(BibTeXEntry)
+  }
+
+  func applying(_ change: Change) throws -> Self {
+    try ReferenceUpdate.coordinated(url, writing: true) { actual in
+      let (current, text) = try ReferenceUpdate.read(actual)
+      guard current == bytes else {
+        throw DatabaseError.open("This bibliography changed in Files. Reload it before editing again.")
+      }
+      let library = try BibTeXLibrary(source: text)
+      let updated: Data
+      switch change {
+      case let .save(entry, original): updated = try library.saving(entry, replacing: original)
+      case let .delete(entry): updated = try library.deleting(entry)
+      }
+      let parsed = try BibTeXLibrary(source: String(decoding: updated, as: UTF8.self))
+      if updated != current { try updated.write(to: actual, options: .atomic) }
+      return Self(url: url, bytes: updated, entries: parsed.entries)
+    }
+  }
+}
+
+@MainActor final class Bibliographies: ObservableObject {
+  struct Tab: Codable, Identifiable {
+    let id: UUID
+    var name: String
+    var bookmark: Data?
+    var selectedKey: String?
+
+    func resolve(_ current: URL?) throws -> URL {
+      if let current { return current }
+      guard let bookmark else { throw DatabaseError.open("Reopen " + name + " in Files.") }
+      var stale = false
+      return try URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil,
+                     bookmarkDataIsStale: &stale)
+    }
+  }
+
+  private struct Saved: Codable {
+    var tabs: [Tab]
+    var active: UUID?
+  }
+
+  private let defaults: UserDefaults?
+  private let key = "Reference.openBibliographies"
+  private var urls: [UUID: URL] = [:]
+  @Published private(set) var tabs: [Tab] = []
+  @Published private(set) var active: UUID?
+  @Published private(set) var file: BibliographyFile?
+  @Published private(set) var busy = false
+  @Published var message: String?
+
+  init(defaults: UserDefaults? = CommandLine.arguments.contains("-isolatedStudyTest") ? nil : .standard) {
+    self.defaults = defaults
+    if let data = defaults?.data(forKey: key), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
+      tabs = saved.tabs
+      active = saved.active
+    }
+  }
+
+  private func persist() {
+    let remembered = tabs.filter { $0.bookmark != nil }
+    let selected = remembered.contains { $0.id == active } ? active : nil
+    defaults?.set(try? JSONEncoder().encode(Saved(tabs: remembered, active: selected)), forKey: key)
+  }
+
+  var selectedKey: String? {
+    get { tabs.first { $0.id == active }?.selectedKey }
+    set {
+      guard let index = tabs.firstIndex(where: { $0.id == active }) else { return }
+      tabs[index].selectedKey = newValue
+      persist()
+    }
+  }
+
+  func run(_ operation: @escaping @MainActor () async throws -> Void) {
+    guard !busy else { return }
+    busy = true
+    message = nil
+    Task {
+      defer { busy = false }
+      do { try await operation() } catch { message = error.localizedDescription }
+    }
+  }
+
+  private nonisolated static func bookmark(for url: URL) -> Data? {
+    withFile(url) { try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) }
+  }
+
+  func open(_ url: URL, replacing id: UUID? = nil) async throws {
+    let (loaded, bookmark) = try await Task.detached(priority: .userInitiated) {
+      let file = try BibliographyFile.open(url)
+      let bookmark = Self.bookmark(for: url)
+      return (file, bookmark)
+    }.value
+    let existing = urls.first { $0.value.standardizedFileURL == url.standardizedFileURL }?.key
+    let target = id ?? existing ?? tabs.first(where: { bookmark != nil && $0.bookmark == bookmark })?.id ?? UUID()
+    var tab = Tab(id: target, name: url.lastPathComponent, bookmark: bookmark)
+    if let index = tabs.firstIndex(where: { $0.id == target }) {
+      let previous = tabs[index].selectedKey
+      let matches = loaded.entries.filter { $0.key == previous }
+      tab.selectedKey = matches.count == 1 ? previous : nil
+      tabs[index] = tab
+    } else { tabs.append(tab) }
+    urls[target] = url
+    active = target
+    file = loaded
+    persist()
+    if bookmark == nil { message = "This provider only allowed access for this session. Reopen the file next time." }
+  }
+
+  func select(_ id: UUID?) async throws {
+    active = id
+    file = nil
+    persist()
+    guard let id else { return }
+    guard let tab = tabs.first(where: { $0.id == id }) else { return }
+    let url = try await Task.detached(priority: .userInitiated) { [current = urls[id]] in
+      try tab.resolve(current)
+    }.value
+    try await open(url, replacing: id)
+  }
+
+  private func catalog() async throws -> [(UUID, BibTeXEntry)] {
+    try await Task.detached(priority: .userInitiated) { [tabs, urls] in
+      try tabs.flatMap { tab in
+        let url = try tab.resolve(urls[tab.id])
+        return try BibliographyFile.open(url).entries.map { (tab.id, $0) }
+      }
+    }.value
+  }
+
+  func proposal(_ metadata: ReferenceMetadata, pdf: URL? = nil) async throws -> BibTeXEntryDraft? {
+    let records = try await catalog()
+    let entries = records.map { $0.1 }
+    if let match = ReferenceMetadata.match(metadata, in: entries, fileURL: pdf),
+       let tab = records.first(where: { $0.1 == match })?.0 {
+      try await select(tab)
+      selectedKey = match.key
+      message = "Already in this bibliography — " + match.key
+      return nil
+    }
+    return try BibTeXEntryDraft(metadata.entry(avoiding: Set(entries.map(\.key))))
+  }
+
+  func close() async throws {
+    guard let active, let index = tabs.firstIndex(where: { $0.id == active }) else { return }
+    tabs.remove(at: index)
+    urls[active] = nil
+    try await select(tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id)
+  }
+
+  func apply(_ change: BibliographyFile.Change, to snapshot: BibliographyFile) async throws {
+    guard let id = active, file?.url == snapshot.url else { throw DatabaseError.open("Reopen this bibliography.") }
+    if case let .save(entry, nil) = change,
+       try await catalog().contains(where: { $0.1.key == entry.key }) {
+      throw BibTeXError.duplicate(entry.key)
+    }
+    let (updated, bookmark) = try await Task.detached(priority: .userInitiated) {
+      let updated = try snapshot.applying(change)
+      return (updated, Self.bookmark(for: updated.url))
+    }.value
+    guard active == id, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+    // Atomic replacement can change the identity recorded by a Files provider.
+    if let bookmark { tabs[index].bookmark = bookmark }
+    file = updated
+    switch change {
+    case let .save(entry, _): selectedKey = entry.key
+    case .delete: selectedKey = nil
+    }
+  }
+}
+
+private struct EmptyBibliography: FileDocument {
+  static let type = UTType(filenameExtension: "bib") ?? .plainText
+  static var readableContentTypes: [UTType] { [type] }
+  init() {}
+  init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+    FileWrapper(regularFileWithContents: Data())
+  }
+}
+
+struct ReferenceShelf<Add: View>: View {
+  @ObservedObject var files: Bibliographies
+  @Binding var query: String
+  let wide: Bool
+  @ViewBuilder let add: () -> Add
+  @State private var opening = false
+  @State private var creating = false
+
+  var body: some View {
+    VStack(spacing: 0) {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack {
+          if wide { Text("Reference").font(.title2.bold()) }
+          Spacer(minLength: 0)
+          Button("Open Bibliography…") { opening = true }
+          Button("New Bibliography…") { creating = true }
+          if wide { add() }
+        }.font(.subheadline).buttonStyle(.bordered)
+        #if DEBUG
+        if CommandLine.arguments.contains("-sampleBibliography") {
+          Button("Open sample bibliography") {
+            files.run {
+              let dir = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+              try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+              let url = dir.appendingPathComponent("Reading.bib")
+              try Data("@book{reading, title={Field notes}, author={Study Author}, year={2024}, file={book.pdf}}\n".utf8).write(to: url)
+              try await files.open(url)
+            }
+          }
+        }
+        #endif
+        if !files.tabs.isEmpty {
+          HStack(spacing: 6) {
+            ScrollView(.horizontal) {
+              HStack(spacing: 6) {
+                tab("Notebook citations", id: nil)
+                ForEach(files.tabs) { item in tab(item.name, id: item.id) }
+              }
+            }.scrollIndicators(.hidden)
+            if files.active != nil {
+              Button("Close") { files.run { try await files.close() } }.frame(minHeight: 44)
+              Button("Reload") { files.run { try await files.select(files.active) } }.frame(minHeight: 44)
+            }
+          }
+        }
+        if let message = files.message {
+          Text(message).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+      }.padding(.horizontal, 16).padding(.vertical, 6)
+      Divider()
+      if files.active == nil {
+        TextField("Search Reference", text: $query).textFieldStyle(.roundedBorder)
+          .padding(.horizontal, 16).padding(.top, 6)
+        NotebookCitations(query: $query)
+      }
+      else if let file = files.file { BibliographyBrowser(files: files, file: file, query: $query).id(files.active) }
+      else if !files.busy {
+        ContentUnavailableView("Reopen the bibliography in Files", systemImage: "folder",
+                               description: Text("Close the unavailable tab and choose Open Bibliography."))
+      } else { Spacer() }
+    }
+    .onChange(of: files.active) { _, _ in query = "" }
+    .disabled(files.busy)
+    .overlay { if files.busy { ProgressView().padding().background(.regularMaterial) } }
+    .task { if files.active != nil { files.run { try await files.select(files.active) } } }
+    .sheet(isPresented: $opening) {
+      ReferencePicker(types: [.data], multiple: true) { urls in
+        files.run {
+          var failures: [String] = []
+          for url in urls {
+            do { try await files.open(url) }
+            catch { failures.append(url.lastPathComponent + " — " + error.localizedDescription) }
+          }
+          if !failures.isEmpty { files.message = failures.joined(separator: "\n") }
+        }
+      }
+    }
+    .fileExporter(isPresented: $creating, document: EmptyBibliography(), contentType: EmptyBibliography.type,
+                  defaultFilename: "References.bib") { result in
+      files.run {
+        let url = try result.get()
+        do { try await files.open(url) }
+        catch { files.message = "Created " + url.lastPathComponent + ". Choose Open Bibliography to grant access in Files." }
+      }
+    }
+  }
+
+  private func tab(_ name: String, id: UUID?) -> some View {
+    Button { files.run { try await files.select(id) } } label: {
+      ReferenceTabLabel(name: name, selected: files.active == id).frame(minHeight: 44)
+    }.buttonStyle(.plain).accessibilityAddTraits(files.active == id ? .isSelected : [])
+  }
+}
+
+private struct BibliographyBrowser: View {
+  @EnvironmentObject private var store: Store
+  @ObservedObject var files: Bibliographies
+  let file: BibliographyFile
+  @Binding var query: String
+  @FocusState private var searching: Bool
+
+  private struct Edit: Identifiable {
+    let id = UUID()
+    let snapshot: BibliographyFile
+    let original: BibTeXEntry?
+    let draft: BibTeXEntryDraft
+  }
+  @State private var edit: Edit?
+  @State private var deletion: BibTeXEntry?
+  @State private var copying: BibTeXEntry?
+  @State private var pickedPDF: URL?
+  @State private var choosingPDF = false
+  @State private var askingISBN = false
+  @State private var isbn = ""
+
+  var body: some View {
+    GeometryReader { space in
+      let wide = space.size.width >= 600
+      let matches = file.entries.filter { $0.matchesReferenceSearch(query) }
+      let selected = matches.first { $0.key == files.selectedKey }
+      HStack(spacing: 0) {
+        if wide || selected == nil {
+          list(matches, short: space.size.height < 260).frame(width: wide ? space.size.width * ReferenceLayout.listFraction : nil)
+        }
+        if wide { Divider() }
+        if let selected { detail(selected, wide: wide) }
+        else if wide { ContentUnavailableView("Select a reference", systemImage: "doc.text") }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .sheet(item: $edit) { item in
+      NavigationStack {
+        ReferenceEntryEditor(draft: item.draft, isEditing: item.original != nil) { entry in
+          try await files.apply(.save(entry, replacing: item.original), to: item.snapshot)
+          if !entry.matchesReferenceSearch(query) { query = "" }
+        }
+      }
+    }
+    .sheet(item: $copying) { entry in NotebookCopyPicker(entry: entry) }
+    .alert("Delete reference?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+           presenting: deletion) { entry in
+      Button("Cancel", role: .cancel) {}
+      Button("Delete", role: .destructive) { files.run { try await files.apply(.delete(entry), to: file) } }
+    } message: { entry in
+      Text("Remove “\(entry.key)” from \(file.url.lastPathComponent)? Existing Org notes may still cite this key. Notebook copies stay unchanged.")
+    }
+    .alert("From ISBN", isPresented: $askingISBN) {
+      TextField("ISBN", text: $isbn)
+      Button("Cancel", role: .cancel) {}
+      Button("Look up ISBN") {
+        files.run { try await propose(ISBNLookup.fetch(isbn)) }
+      }.disabled(ISBN.canonical(isbn) == nil)
+    } message: { Text("Send the ISBN to Open Library and review the result before saving.") }
+    .sheet(isPresented: $choosingPDF, onDismiss: {
+      guard let url = pickedPDF else { return }
+      pickedPDF = nil
+      files.run {
+        let metadata = try await Task.detached(priority: .userInitiated) {
+          try ReferenceUpdate.coordinated(url, writing: false) { actual in
+            MobileCitation.inspect(actual, title: actual.deletingPathExtension().lastPathComponent)
+          }
+        }.value
+        try await propose(metadata, pdf: url)
+      }
+    }) {
+      ReferencePicker(types: [.pdf], multiple: false) { pickedPDF = $0.first }
+    }
+  }
+
+  private func propose(_ metadata: ReferenceMetadata, pdf: URL? = nil) async throws {
+    guard let draft = try await files.proposal(metadata, pdf: pdf) else {
+      query = ""
+      return
+    }
+    edit = Edit(snapshot: file, original: nil, draft: draft)
+  }
+
+  @ViewBuilder private var entryActions: some View {
+    Button("Add Entry…") { edit = Edit(snapshot: file, original: nil, draft: BibTeXEntryDraft()) }
+    Button("From ISBN…") { askingISBN = true }
+    Button("From PDF…") { choosingPDF = true }
+  }
+
+  private func list(_ matches: [BibTeXEntry], short: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack {
+        ReferenceSearchBar(text: $query, focus: $searching) {
+          TextField("Search title, author, citation key, or ISBN", text: $query)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
+        if short {
+          Menu { entryActions } label: {
+            Image(systemName: "plus.circle").frame(width: 44, height: 44)
+          }.accessibilityLabel("Add reference")
+        }
+      }.padding([.horizontal, .top], 12)
+      if !short {
+        ViewThatFits(in: .horizontal) {
+          HStack { entryActions }.buttonStyle(.bordered).font(.subheadline).fixedSize()
+          HStack(spacing: 6) { entryActions }
+            .buttonStyle(CompactReferenceButton()).fixedSize()
+          Menu("Add reference") { entryActions }.buttonStyle(.bordered)
+        }.frame(minHeight: 44).padding(.horizontal, 10)
+      }
+      List(Array(matches.enumerated()), id: \.offset) { _, entry in
+        Button {
+          guard file.entries.filter({ $0.key == entry.key }).count == 1 else {
+            files.message = BibTeXError.duplicate(entry.key).localizedDescription
+            return
+          }
+          searching = false
+          files.selectedKey = entry.key
+        } label: {
+          ReferenceRow(entry: entry).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("reference-" + entry.key)
+          .accessibilityAddTraits(files.selectedKey == entry.key ? .isSelected : [])
+          .listRowBackground(files.selectedKey == entry.key ? Color.accentColor.opacity(0.13) : Color.clear)
+      }.listStyle(.plain)
+      Text(matches.count == 1 ? "1 reference" : "\(matches.count) references").font(.caption).foregroundStyle(.secondary).padding(8)
+    }
+  }
+
+  private func detail(_ entry: BibTeXEntry, wide: Bool) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 12) {
+        if !wide {
+          Button { files.selectedKey = nil } label: { Label("References", systemImage: "chevron.left") }
+        }
+        Text(entry.title.isEmpty ? entry.key : entry.title).font(.title3.bold())
+        Text(entry.key).font(.callout.monospaced()).foregroundStyle(.secondary)
+        HStack {
+          Button("Edit…") {
+            do { edit = Edit(snapshot: file, original: entry, draft: try BibTeXEntryDraft(entry)) }
+            catch { files.message = error.localizedDescription }
+          }
+          Button("Delete…", role: .destructive) { deletion = entry }
+        }.buttonStyle(.bordered)
+        Divider()
+        Text("Study").font(.headline)
+        Button("Copy to notebook…") { copying = entry }.buttonStyle(.bordered)
+        Divider()
+        Text(entry.source).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+      }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+}
+
+private struct NotebookCopyPicker: View {
+  @EnvironmentObject private var store: Store
+  @Environment(\.dismiss) private var dismiss
+  let entry: BibTeXEntry
+  @State private var search = ""
+  @State private var selected: Topic?
+  @State private var failure = ""
+
+  var body: some View {
+    NavigationStack {
+      List(store.topics.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { topic in
+        Button(topic.title) { selected = topic }
+      }
+      .searchable(text: $search)
+      .navigationTitle("Copy to notebook")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("Cancel") { dismiss() } }
+      .alert("Save notebook citation?", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
+             presenting: selected) { topic in
+        Button("Cancel", role: .cancel) {}
+        Button("Save copy") {
+          do {
+            guard let db = store.db else { throw DatabaseError.open("Open a library first.") }
+            try db.saveCitation(MobileCitation.editable(entry).entry(), topic: topic.id)
+            dismiss()
+          } catch { failure = error.localizedDescription }
+        }
+      } message: { topic in
+        Text("Use “\(entry.key)” for \(topic.title)? This replaces any saved citation with an independent copy without attachment paths.")
+      }
+      .alert("Cannot save citation", isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })) {
+        Button("OK", role: .cancel) {}
+      } message: { Text(failure) }
+    }
+  }
+}
+
+// The library already owns a SwiftUI fileImporter. Present a separate picker
+// here so the enclosing importer cannot swallow a reference request.
+private struct ReferencePicker: UIViewControllerRepresentable {
+  let types: [UTType]
+  let multiple: Bool
+  let picked: ([URL]) -> Void
+  @Environment(\.dismiss) private var dismiss
+
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+  func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+    picker.allowsMultipleSelection = multiple
+    picker.delegate = context.coordinator
+    return picker
+  }
+
+  func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+
+  final class Coordinator: NSObject, UIDocumentPickerDelegate {
+    let owner: ReferencePicker
+    init(_ owner: ReferencePicker) { self.owner = owner }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+      owner.picked(urls)
+      owner.dismiss()
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+      owner.dismiss()
+    }
+  }
+}
+
+private struct CompactReferenceButton: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.font(.subheadline)
+      .foregroundStyle(Color.accentColor)
+      .padding(.horizontal, 6).padding(.vertical, 7)
+      .background(Color.accentColor.opacity(configuration.isPressed ? 0.24 : 0.12),
+                  in: RoundedRectangle(cornerRadius: 6))
+      .frame(minHeight: 44).contentShape(Rectangle())
+  }
+}

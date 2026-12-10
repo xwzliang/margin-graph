@@ -1392,3 +1392,76 @@ extension StudyTests {
     XCTAssertEqual(view.currentSelection?.string, selection.string)
   }
 }
+
+extension StudyTests {
+  func testBibliographyFileRoundTripAndConflict() throws {
+    let url = library.root.appendingPathComponent("library.bib")
+    let source = "% keep this comment\r\n@string{press = \"Test Press\"}\r\n"
+      + "@book{reading, title={{TeX} notes}, publisher=press, file={book.pdf}}\r\n"
+    try Data(source.utf8).write(to: url)
+    let snapshot = try BibliographyFile.open(url)
+    let original = try XCTUnwrap(snapshot.entries.first)
+    var draft = try BibTeXEntryDraft(original)
+    draft.fields.append(.init(name: "year", value: "2026"))
+    let edited = try snapshot.applying(.save(draft.entry(), replacing: original))
+    let saved = try XCTUnwrap(edited.entries.first)
+    XCTAssertEqual(saved.fields["publisher"], "Test Press")
+    XCTAssertEqual(saved.fields["file"], "book.pdf")
+    XCTAssertTrue(saved.source.contains("publisher=press"))
+    XCTAssertTrue(saved.source.contains("title={{TeX} notes}"))
+    XCTAssertTrue(saved.matchesReferenceSearch("  2026 "))
+    XCTAssertThrowsError(try edited.applying(.save(saved, replacing: nil)))
+    let second = try BibTeXLibrary.entry("@article{second,title={Second}}")
+    let added = try edited.applying(.save(second, replacing: nil))
+    XCTAssertEqual(added.entries.map(\.key), ["reading", "second"])
+    XCTAssertThrowsError(try edited.applying(.delete(saved)))
+    let removed = try added.applying(.delete(second))
+    XCTAssertEqual(removed.entries, [saved])
+    XCTAssertTrue(String(decoding: removed.bytes, as: UTF8.self).hasPrefix("% keep this comment\r\n"))
+    let external = Data(source.replacingOccurrences(of: "Test Press", with: "Other Press").utf8)
+    try external.write(to: url)
+    XCTAssertThrowsError(try removed.applying(.save(original, replacing: saved)))
+    XCTAssertEqual(try Data(contentsOf: url), external)
+    let pdf = library.root.appendingPathComponent("wrong.pdf")
+    try external.write(to: pdf)
+    XCTAssertThrowsError(try BibliographyFile.open(pdf))
+  }
+
+  @MainActor func testBibliographyTabsRestoreAndClose() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let first = library.root.appendingPathComponent("first.bib")
+    let second = library.root.appendingPathComponent("second.bibtex")
+    try Data("@book{first,title={One}}".utf8).write(to: first)
+    try Data().write(to: second)
+    let files = Bibliographies(defaults: defaults)
+    try await files.open(first)
+    files.selectedKey = "first"
+    try await files.open(second)
+    let empty = try XCTUnwrap(files.file)
+    XCTAssertTrue(empty.entries.isEmpty)
+    do {
+      try await files.apply(.save(BibTeXLibrary.entry("@book{first,title={Duplicate}}"), replacing: nil), to: empty)
+      XCTFail("A key in another open tab must be reserved.")
+    } catch BibTeXError.duplicate(let key) { XCTAssertEqual(key, "first") }
+    try await files.apply(.save(BibTeXLibrary.entry("@book{new,title={New}}"), replacing: nil), to: empty)
+    XCTAssertEqual(files.selectedKey, "new")
+    let proposal = try await files.proposal(ReferenceMetadata(fields: ["title": "One"]))
+    XCTAssertNil(proposal)
+    XCTAssertEqual(files.selectedKey, "first")
+    try await files.open(first)
+    XCTAssertEqual(files.tabs.count, 2)
+    let restored = Bibliographies(defaults: defaults)
+    try await restored.select(restored.active)
+    XCTAssertEqual(restored.selectedKey, "first")
+    XCTAssertEqual(restored.file?.entries.first?.title, "One")
+    try await restored.close()
+    XCTAssertEqual(restored.selectedKey, "new")
+    XCTAssertEqual(restored.file?.entries.first?.title, "New")
+    try await restored.close()
+    XCTAssertNil(restored.active)
+    XCTAssertTrue(Bibliographies(defaults: defaults).tabs.isEmpty)
+    XCTAssertEqual(try BibliographyFile.open(first).entries.count, 1)
+  }
+}

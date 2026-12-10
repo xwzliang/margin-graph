@@ -179,7 +179,7 @@ struct CitationPicker: View {
           isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } })
         ) {
           if let editor = draft {
-            ReferenceEntryEditor(draft: editor.draft, isEditing: editor.editing) { value in
+            ReferenceEntryEditor(draft: editor.draft, isEditing: editor.editing, notebookCopy: true) { value in
               try editor.validate(value, in: entries)
               try save(value)
               dismiss()
@@ -249,7 +249,7 @@ extension Database {
   }
 }
 
-struct ReferenceShelf: View {
+struct NotebookCitations: View {
   @EnvironmentObject private var store: Store
   @Binding var query: String
   @State private var entries: [UUID: BibTeXEntry] = [:]

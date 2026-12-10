@@ -6,6 +6,7 @@ import SwiftUI
 struct ReferenceFieldPicker: View {
     let draft: BibTeXEntryDraft
     let short: Bool
+    let notebookCopy: Bool
     let add: (String) -> Void
     let cancel: () -> Void
 
@@ -107,12 +108,7 @@ struct ReferenceFieldPicker: View {
     }
 
     private func accepts(_ name: String) -> Bool {
-        #if os(iOS)
-        // Notebook copies intentionally omit desktop attachment paths.
-        return name.lowercased() != "file"
-        #else
-        return true
-        #endif
+        !notebookCopy || name.lowercased() != "file"
     }
 
     private func customChoice(excluding suggestions: [BibTeXFieldSuggestion]) -> String? {

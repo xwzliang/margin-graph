@@ -21,6 +21,7 @@ struct MobileApp: App {
 }
 
 @MainActor final class Store: ObservableObject {
+  let bibliographies = Bibliographies()
   @Published var libraries: [Library] = []
   @Published var library = Library(id: UUID())
   @Published var db: Database?
@@ -298,7 +299,7 @@ struct Shelf: View {
           List {
             Text("Document opens books and folders. Use the menu under a cover to move or rename it.")
             Text("Study opens notebooks. On a wide screen, select a card to see its source and use the pencil to edit it.")
-            Text("Review shows decks and the study schedule. Reference manages notebook citations.")
+            Text("Review shows decks and the study schedule. Reference manages bibliographies and notebook citations.")
             Text("Use the magnifying glass to search across the library.")
           }.navigationTitle("Library help")
         } label: {
@@ -362,7 +363,7 @@ struct Shelf: View {
     case .review:
       ReviewShelf(query: $filter, create: { creating = "deck" }).navigationTitle("Review")
     case .reference:
-      ReferenceShelf(query: $filter).navigationTitle("Reference")
+      ReferenceShelf(files: store.bibliographies, query: $filter, wide: wide) { addMenu(wide: true) }.navigationTitle("Reference")
     }
   }
 
@@ -373,7 +374,7 @@ struct Shelf: View {
         HStack(spacing: 0) {
           if wide { navigation(wide: true) }
           VStack(spacing: 0) {
-            if tab != .document {
+            if tab != .document && tab != .reference {
               if wide { wideHeader }
               else {
                 TextField("Search " + tab.rawValue, text: $filter)

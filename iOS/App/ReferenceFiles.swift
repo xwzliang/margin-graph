@@ -31,7 +31,7 @@ struct ReferenceUpdate: Sendable {
   let oldText: String?
   let newText: String
 
-  private static func coordinated<T>(_ url: URL, writing: Bool, _ action: (URL) throws -> T) throws
+  static func coordinated<T>(_ url: URL, writing: Bool, _ action: (URL) throws -> T) throws
     -> T
   {
     try withFile(url) {
@@ -59,7 +59,7 @@ struct ReferenceUpdate: Sendable {
     }
   }
 
-  private static func read(_ url: URL) throws -> (Data, String) {
+  static func read(_ url: URL) throws -> (Data, String) {
     let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
     guard info.isRegularFile == true, info.isSymbolicLink != true else {
       throw DatabaseError.open("Choose a regular file.")

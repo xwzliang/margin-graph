@@ -47,11 +47,7 @@ struct ReferencePage: View {
     }
 
     private var matchingEntries: [BibTeXEntry] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return workspace.entries.filter {
-            query.isEmpty || [$0.title, $0.author, $0.year, $0.type, $0.key, $0.fields["isbn"] ?? ""]
-                .contains { $0.localizedCaseInsensitiveContains(query) }
-        }
+        workspace.entries.filter { $0.matchesReferenceSearch(search) }
     }
 
     private var selected: BibTeXEntry? {
@@ -73,7 +69,7 @@ struct ReferencePage: View {
             } else {
                 GeometryReader { geometry in
                     HStack(alignment: .top, spacing: 0) {
-                        entryList.frame(width: geometry.size.width * 0.48)
+                        entryList.frame(width: geometry.size.width * ReferenceLayout.listFraction)
                         Divider()
                         entryDetail.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
@@ -192,14 +188,7 @@ struct ReferencePage: View {
                         ForEach(workspace.files, id: \.self) { file in
                             let selected = workspace.selectedFile == file
                             Button { workspace.select(file) } label: {
-                                Text(file.lastPathComponent)
-                                    .foregroundStyle(selected ? Color.accentColor : Color.primary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        selected ? Color.accentColor.opacity(0.13) : Color.secondary.opacity(0.10),
-                                        in: RoundedRectangle(cornerRadius: 5)
-                                    )
+                                ReferenceTabLabel(name: file.lastPathComponent, selected: selected)
                             }
                             .buttonStyle(.plain)
                             .help(file.path)
@@ -247,14 +236,8 @@ struct ReferencePage: View {
 
             List(selection: $workspace.selectedEntryKey) {
                 ForEach(Array(matchingEntries.enumerated()), id: \.offset) { _, entry in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(entry.title.isEmpty ? entry.key : entry.title)
-                            .font(.body.weight(.medium)).lineLimit(2)
-                        Text([entry.author, entry.year, entry.key].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    .padding(.vertical, 4)
-                    .tag(entry.key)
+                    ReferenceRow(entry: entry)
+                        .tag(entry.key)
                 }
             }
             Text("\(matchingEntries.count) references")
