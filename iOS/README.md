@@ -225,7 +225,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   The app reads PDF metadata and checks selected front and end pages locally,
   including text recognition for scanned pages. Review any suggested match.
   **Look up ISBN** optionally sends the ISBN to Open Library.
-- Edit the key, type and fields, then save a notebook copy for Org exports.
+- Choose **Add Entry…** to start from scratch. The Mac and mobile editors
+  share the entry type, citation key and editable field rows. **Add Field**
+  searches by name or description and accepts custom names. Rename a field
+  in the left column or remove it with the minus button. Check **BibTeX
+  preview**, then choose **Save Entry** to keep a notebook copy for Org exports.
+  The key remains editable on independent notebook copies.
+  When the keyboard leaves little height in landscape, the picker moves
+  its buttons beside search to keep matching fields visible.
   Reopen the citation to edit, clear or share a standalone `.bib` file.
   The copy expands bibliography macros, omits the original attachment field
   and travels with library transfers. Saving the notebook copy leaves the

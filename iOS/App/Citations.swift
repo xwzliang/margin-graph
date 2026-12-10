@@ -29,6 +29,27 @@ extension Database {
 }
 
 enum MobileCitation {
+  struct Editor {
+    let originalKey: String?
+    let draft: BibTeXEntryDraft
+    let editing: Bool
+
+    init(_ entry: BibTeXEntry? = nil, editing: Bool = false) {
+      originalKey = entry?.key
+      draft = entry.map(MobileCitation.editable) ?? BibTeXEntryDraft()
+      self.editing = editing
+    }
+
+    func validate(_ value: BibTeXEntry, in entries: [BibTeXEntry]) throws {
+      if value.key != originalKey && entries.contains(where: { $0.key == value.key }) {
+        throw BibTeXError.duplicate(value.key)
+      }
+      guard value.fields["file"] == nil else {
+        throw DatabaseError.open("Notebook citations omit attachment paths. Remove the file field before saving.")
+      }
+    }
+  }
+
   static func inspect(_ url: URL?, title: String) -> ReferenceMetadata {
     var metadata =
       url.map { ReferenceMetadata.inspect($0, titleHint: title) }
@@ -66,7 +87,7 @@ struct CitationPicker: View {
   @State private var matchRequest = UUID()
   @State private var isbn = ""
   @State private var lookup = false
-  @State private var draft: BibTeXEntry?
+  @State private var draft: MobileCitation.Editor?
   @State private var share: SharedFile?
 
   private func attempt(_ action: () throws -> Void) {
@@ -76,7 +97,7 @@ struct CitationPicker: View {
     } catch { failure = error.localizedDescription }
   }
   private func generate(_ data: ReferenceMetadata) {
-    attempt { draft = try data.entry(avoiding: Set(entries.map(\.key))) }
+    attempt { draft = .init(try data.entry(avoiding: Set(entries.map(\.key)))) }
   }
   private func row(_ entry: BibTeXEntry) -> some View {
     VStack(alignment: .leading) {
@@ -92,7 +113,7 @@ struct CitationPicker: View {
         if let reference {
           Section("Saved for Org exports") {
             row(reference)
-            Button("Edit citation") { draft = reference }
+            Button("Edit citation") { draft = .init(reference, editing: true) }
             Button("Share BibTeX") {
               attempt { share = try SharedFile("Citation.bib", text: reference.source + "\n") }
             }
@@ -110,11 +131,12 @@ struct CitationPicker: View {
         Section {
           Button(loading ? "Opening bibliography…" : "Open bibliography") { picking = true }
             .disabled(loading)
+          Button("Add Entry…") { draft = .init() }
           if let metadata {
             Button("Create citation from document") { generate(metadata) }
             if let match {
               Button {
-                draft = match
+                draft = .init(match)
               } label: {
                 VStack(alignment: .leading) {
                   Text("Suggested match").font(.caption)
@@ -146,7 +168,7 @@ struct CitationPicker: View {
           id: \.source
         ) { entry in
           Button {
-            draft = entry
+            draft = .init(entry)
           } label: {
             row(entry)
           }
@@ -156,8 +178,9 @@ struct CitationPicker: View {
         .navigationDestination(
           isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } })
         ) {
-          if let entry = draft {
-            CitationEditor(entry: entry, entries: entries) { value in
+          if let editor = draft {
+            ReferenceEntryEditor(draft: editor.draft, isEditing: editor.editing) { value in
+              try editor.validate(value, in: entries)
               try save(value)
               dismiss()
             }
@@ -205,81 +228,6 @@ struct CitationPicker: View {
           } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
     }
-  }
-}
-
-private struct CitationEditor: View {
-  let entry: BibTeXEntry
-  let entries: [BibTeXEntry]
-  let save: (BibTeXEntry) throws -> Void
-  @State private var fields: BibTeXEntryDraft
-  @State private var newField = ""
-  @State private var failure = ""
-
-  init(entry: BibTeXEntry, entries: [BibTeXEntry], save: @escaping (BibTeXEntry) throws -> Void) {
-    self.entry = entry
-    self.entries = entries
-    self.save = save
-    _fields = State(initialValue: MobileCitation.editable(entry))
-  }
-
-  var body: some View {
-    Form {
-      Section("Notebook citation") {
-        LabeledContent("Citation key") {
-          TextField("Citation key", text: $fields.key).multilineTextAlignment(.trailing)
-        }
-        LabeledContent("Entry type") {
-          TextField("Entry type", text: $fields.type).multilineTextAlignment(.trailing)
-        }
-      }
-      Section("Bibliography fields") {
-        ForEach($fields.fields) { $field in
-          VStack(alignment: .leading, spacing: 4) {
-            Text(field.name.uppercased()).font(.caption).foregroundStyle(.secondary)
-            TextField("Optional", text: $field.value, axis: .vertical)
-              .accessibilityLabel(field.name)
-              .accessibilityIdentifier("citation-field-" + field.name)
-              .frame(minHeight: 36)
-          }
-        }
-        .onDelete { fields.fields.remove(atOffsets: $0) }
-        HStack {
-          TextField("Additional field name", text: $newField)
-          Button("Add field") {
-            do {
-              let name = try fields.fieldNameForAddition(newField)
-              fields.fields.append(.init(name: name))
-              newField = ""
-            } catch { failure = error.localizedDescription }
-          }.disabled(newField.isEmpty)
-        }
-      }
-      Section("BibTeX preview") {
-        if let preview = try? fields.entry() {
-          Text(preview.source).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-        }
-      }
-    }.textInputAutocapitalization(.never).autocorrectionDisabled()
-      .alert(
-        "Check citation",
-        isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })
-      ) {
-        Button("OK", role: .cancel) {}
-      } message: {
-        Text(failure)
-      }
-      .navigationTitle("Review citation").toolbar {
-        Button("Save") {
-          do {
-            let edited = try fields.entry()
-            if edited.key != entry.key && entries.contains(where: { $0.key == edited.key }) {
-              throw BibTeXError.duplicate(edited.key)
-            }
-            try save(edited)
-          } catch { failure = error.localizedDescription }
-        }
-      }
   }
 }
 

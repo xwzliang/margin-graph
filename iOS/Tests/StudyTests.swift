@@ -217,6 +217,18 @@ final class StudyTests: XCTestCase {
     let copy = try MobileCitation.editable(match).entry()
     XCTAssertEqual(copy.fields["publisher"], "Test Press")
     XCTAssertNil(copy.fields["file"])
+    let blank = MobileCitation.Editor()
+    XCTAssertTrue(blank.draft.key.isEmpty)
+    XCTAssertThrowsError(try blank.validate(copy, in: catalog.entries))
+    let editor = MobileCitation.Editor(match, editing: true)
+    XCTAssertNoThrow(try editor.validate(copy, in: catalog.entries))
+    XCTAssertThrowsError(try editor.validate(match, in: catalog.entries))
+    var draft = editor.draft
+    XCTAssertEqual(draft.fieldSuggestions(matching: "place of publication").map(\.name), ["location"])
+    draft.fields.append(.init(name: "Location", value: "Shanghai"))
+    XCTAssertTrue(draft.fieldSuggestions(matching: "place of publication").isEmpty)
+    draft.fields[draft.fields.count - 1].name = "readinggroup"
+    XCTAssertEqual(try draft.entry().fields["readinggroup"], "Shanghai")
     XCTAssertNil(try db.citation(topic: topic.id))
     try db.saveCitation(copy, topic: topic.id)
     let saved = try db.citation(topic: topic.id)

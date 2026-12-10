@@ -5,6 +5,16 @@ struct ReferenceSearchBar<Field: View>: View {
     let focus: FocusState<Bool>.Binding
     @ViewBuilder let field: () -> Field
 
+    #if os(iOS)
+    private let clearSize: CGFloat = 44
+    private let background = Color(uiColor: .secondarySystemBackground)
+    private let border = Color(uiColor: .separator)
+    #else
+    private let clearSize: CGFloat = 20
+    private let background = Color(nsColor: .textBackgroundColor)
+    private let border = Color(nsColor: .separatorColor)
+    #endif
+
     var body: some View {
         HStack(spacing: 4) {
             field()
@@ -19,7 +29,7 @@ struct ReferenceSearchBar<Field: View>: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 20)
+                        .frame(width: clearSize, height: clearSize)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -29,11 +39,11 @@ struct ReferenceSearchBar<Field: View>: View {
         }
         .padding(.leading, 7)
         .padding(.trailing, 3)
-        .frame(minHeight: 22)
-        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+        .frame(minHeight: max(22, clearSize))
+        .background(background, in: RoundedRectangle(cornerRadius: 5))
         .overlay {
             RoundedRectangle(cornerRadius: 5)
-                .strokeBorder(focus.wrappedValue ? Color.accentColor : Color(nsColor: .separatorColor),
+                .strokeBorder(focus.wrappedValue ? Color.accentColor : border,
                               lineWidth: focus.wrappedValue ? 2 : 1)
                 .allowsHitTesting(false)
         }

@@ -1,8 +1,11 @@
+#if os(macOS)
 import MarginGraphCore
+#endif
 import SwiftUI
 
 struct ReferenceFieldPicker: View {
     let draft: BibTeXEntryDraft
+    let short: Bool
     let add: (String) -> Void
     let cancel: () -> Void
 
@@ -11,22 +14,36 @@ struct ReferenceFieldPicker: View {
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
-        let suggestions = draft.fieldSuggestions(matching: query)
+        let suggestions = draft.fieldSuggestions(matching: query).filter { accepts($0.name) }
         let customName = customChoice(excluding: suggestions)
         let choices = suggestions.map(\.name) + [customName].compactMap { $0 }
         let entryType = draft.type.trimmingCharacters(in: .whitespacesAndNewlines)
         let selected = selection.flatMap { choices.contains($0) ? $0 : nil }
             ?? preferredChoice(suggestions: suggestions, customName: customName)
 
-        VStack(alignment: .leading, spacing: 10) {
-            Text(entryType.isEmpty ? "Add Field" : "Add Field to @\(entryType)")
-                .font(.headline)
-                .lineLimit(1)
-            ReferenceSearchBar(text: $query, focus: $isSearchFocused) {
-                TextField("Search fields or enter a custom name", text: $query)
-                    .onKeyPress(.downArrow) { moveSelection(from: selected, by: 1, choices: choices) }
-                    .onKeyPress(.upArrow) { moveSelection(from: selected, by: -1, choices: choices) }
-                    .onSubmit { if let selected { add(selected) } }
+        let actions = HStack {
+            if !short { Spacer() }
+            Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+            Button("Add Field") { if let selected { add(selected) } }
+                .accessibilityIdentifier("confirm-reference-field")
+                .keyboardShortcut(.defaultAction)
+                .disabled(selected == nil)
+        }
+
+        return VStack(alignment: .leading, spacing: short ? 3 : 10) {
+            if !short {
+                Text(entryType.isEmpty ? "Add Field" : "Add Field to @\(entryType)")
+                    .font(.headline)
+                    .lineLimit(1)
+            }
+            HStack {
+                ReferenceSearchBar(text: $query, focus: $isSearchFocused) {
+                    TextField("Search fields or enter a custom name", text: $query)
+                        .onKeyPress(.downArrow) { moveSelection(from: selected, by: 1, choices: choices) }
+                        .onKeyPress(.upArrow) { moveSelection(from: selected, by: -1, choices: choices) }
+                        .onSubmit { if let selected { add(selected) } }
+                }
+                if short { actions }
             }
 
             if choices.isEmpty {
@@ -52,23 +69,28 @@ struct ReferenceFieldPicker: View {
                                 .id(customName)
                         }
                     }
+                    #if os(macOS)
                     .listStyle(.bordered)
+                    #else
+                    .listStyle(.plain)
+                    .scrollDismissesKeyboard(.interactively)
+                    #endif
                     .onChange(of: selected) { _, name in
                         if let name { scroll.scrollTo(name) }
                     }
                 }
             }
 
-            HStack {
-                Spacer()
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button("Add Field") { if let selected { add(selected) } }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(selected == nil)
-            }
+            if !short { actions }
         }
-        .padding(18)
+        .padding(short ? 4 : 18)
+        #if os(iOS)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .buttonStyle(.bordered)
+        #else
         .defaultFocus($isSearchFocused, true, priority: .userInitiated)
+        #endif
         .task {
             await Task.yield()
             if !Task.isCancelled { isSearchFocused = true }
@@ -84,8 +106,17 @@ struct ReferenceFieldPicker: View {
             ?? suggestions.first?.name ?? customName
     }
 
+    private func accepts(_ name: String) -> Bool {
+        #if os(iOS)
+        // Notebook copies intentionally omit desktop attachment paths.
+        return name.lowercased() != "file"
+        #else
+        return true
+        #endif
+    }
+
     private func customChoice(excluding suggestions: [BibTeXFieldSuggestion]) -> String? {
-        guard let name = try? draft.fieldNameForAddition(query),
+        guard let name = try? draft.fieldNameForAddition(query), accepts(name),
               !suggestions.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return nil }
         return name
     }
@@ -95,7 +126,8 @@ struct ReferenceFieldPicker: View {
             return "All suggested fields are already in this entry."
         }
         do {
-            _ = try draft.fieldNameForAddition(query)
+            let name = try draft.fieldNameForAddition(query)
+            if !accepts(name) { return "Notebook citations omit attachment paths." }
             return "No matching fields."
         } catch {
             return error.localizedDescription

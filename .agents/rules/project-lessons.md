@@ -1671,3 +1671,9 @@ the same whitespace normalization used on save.
 
 - Rotating a split notebook could move continuous scrolling from the selected passage on page two back to page one. Capture the visible corner in page coordinates before changing PDFView's frame, then restore it after layout. Use the actual visible page because the reader can navigate away from a selected card.
 - Exercise rotation in both directions and after manual navigation. Check a manually zoomed PDF with a text selection separately, since a correct page number alone can hide a lost reading position.
+
+### Shared reference editing
+
+- Keep the editable draft and field picker in the same view hierarchy through rotation. On a landscape phone the keyboard can leave only 130 points for the editor. Measure the available space and move confirmation beside search so filtered rows stay tappable. Restore the full layout when the keyboard closes.
+- The editor and picker both expose Add Field. Use the picker confirmation identifier in UI tests and check an actual suggestion remains hittable after rotating with a query in progress.
+- Preserve the original source ranges and locked key for desktop bibliography edits. Independent notebook copies expand macros, allow key edits, and omit attachment paths. Validate renamed fields too, since renaming bypasses picker filtering.

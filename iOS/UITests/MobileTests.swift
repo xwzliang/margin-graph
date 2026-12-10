@@ -3,6 +3,10 @@ import XCTest
 final class MobileTests: XCTestCase {
   func testNotebookCitation() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    device.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
@@ -23,7 +27,32 @@ final class MobileTests: XCTestCase {
     XCTAssertTrue(author.waitForExistence(timeout: 5))
     author.tap()
     author.typeText("Study Author")
-    tap("Save")
+    tap("Add Field")
+    let search = app.textFields["Search fields or enter a custom name"]
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(search.frame))
+    search.tap()
+    search.typeText("place of publication")
+    let add = app.buttons["confirm-reference-field"]
+    XCTAssertTrue(add.isEnabled, app.debugDescription)
+    device.orientation = .landscapeLeft
+    XCTAssertGreaterThan(app.frame.width, app.frame.height)
+    let result = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'location'")).firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(result.isHittable)
+    XCTAssertTrue(app.frame.contains(result.frame))
+    XCTAssertEqual(search.value as? String, "place of publication")
+    tap("confirm-reference-field")
+    let location = app.textFields["citation-field-location"]
+    XCTAssertTrue(location.waitForExistence(timeout: 5))
+    location.tap()
+    location.typeText("Shanghai")
+    device.orientation = .portrait
+    XCTAssertEqual(location.value as? String, "Shanghai")
+    tap("BibTeX preview")
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Shanghai'")).firstMatch.waitForExistence(timeout: 5))
+    tap("Done")
+    tap("Save Entry")
     XCTAssertTrue(app.buttons["More"].waitForExistence(timeout: 5))
     app.navigationBars["Field notes"].buttons.element(boundBy: 0).tap()
     tap("library-Reference")
@@ -46,12 +75,33 @@ final class MobileTests: XCTestCase {
     tap("Edit citation")
     XCTAssertTrue(author.waitForExistence(timeout: 5))
     XCTAssertEqual(author.value as? String, "Study Author")
-    tap("Save")
+    XCTAssertEqual(location.value as? String, "Shanghai")
+    let remove = app.buttons["Remove location"]
+    if !remove.isHittable { author.swipeUp() }
+    tap("Remove location")
+    XCTAssertFalse(location.exists)
+    tap("Save Entry")
     tap("More")
     tap("Citation · FieldNotes")
     tap("Clear citation")
     tap("More")
     tap("Choose BibTeX citation")
+    XCTAssertFalse(app.buttons["Clear citation"].exists)
+    tap("Add Entry…")
+    let key = app.textFields["Citation key"]
+    XCTAssertTrue(key.waitForExistence(timeout: 5))
+    key.tap()
+    key.typeText("newEntry")
+    tap("Add Field")
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    search.tap()
+    search.typeText("AUTHOR")
+    XCTAssertFalse(add.isEnabled)
+    tap("Clear search")
+    search.typeText("readinggroup")
+    tap("confirm-reference-field")
+    XCTAssertTrue(app.textFields["citation-field-readinggroup"].waitForExistence(timeout: 5))
+    tap("Cancel")
     XCTAssertFalse(app.buttons["Clear citation"].exists)
     tap("Done")
   }
