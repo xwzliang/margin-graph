@@ -34,6 +34,7 @@ struct MobileApp: App {
   @Published var counts: [UUID: Int] = [:]
   @Published var error: String?
   @Published var busy = false
+  @Published var exportingPackage = false
   private var defaults: UserDefaults { .standard }
 
   func start() {
@@ -475,7 +476,7 @@ struct Shelf: View {
       }
       .disabled(store.busy).overlay {
         if store.busy {
-          ProgressView("Copying…").padding().background(
+          ProgressView(store.exportingPackage ? "Creating package…" : "Copying…").padding().background(
             .regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         }
       }

@@ -1734,3 +1734,18 @@ the same whitespace normalization used on save.
 - Check both Add and Libraries. Open Outline on compact screens before
   looking for cards. Exercise the Files picker separately from fixture tests
   by saving a sample original locally and importing it again.
+
+### Edited MarginNote packages on mobile
+
+- Resolve the active version of each source through Library.source before
+  staging. Snapshot the selected notebook or shelf records in a read
+  transaction and release SQLite before copying and compressing files.
+  Finish the temporary archive before presenting it for sharing.
+- A native notebook needs a navigation root even when it has no excerpts.
+  Distinguish the generated root from a user's title-only heading. Keep
+  per-book branches and reuse their IDs based on packaged file hashes.
+  Test two successive exports because the catalog hash can change on import.
+- Flattened comments alone lose RTF and tag assignments. Write the ordered
+  keyed archive and topic hashtag catalog too. Check missing images, nested
+  folders, notes without documents and replaced PDFs by reopening the file.
+  Keep the original archive separate for metadata the writer cannot rebuild.

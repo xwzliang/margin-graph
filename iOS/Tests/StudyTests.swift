@@ -834,6 +834,17 @@ extension StudyTests {
     XCTAssertThrowsError(try pending.apply(db: db))
     XCTAssertEqual(updated.id, book.id)
     XCTAssertEqual(updated.md5, book.md5)
+    let native = try library.exportPackage(.document(book.id), db: db)
+    let imported = Library(id: UUID())
+    defer {
+      try? FileManager.default.removeItem(at: native.url.deletingLastPathComponent())
+      try? FileManager.default.removeItem(at: imported.root)
+    }
+    let (nativeDB, missingNative) = try imported.importMarginNote(native.url)
+    XCTAssertEqual(missingNative, 0)
+    let active = try XCTUnwrap(nativeDB.allDocuments().first)
+    XCTAssertEqual(try Data(contentsOf: imported.source(active)), revised)
+    XCTAssertEqual(try nativeDB.getCard(id: card.id)?.bookMD5, active.md5)
     XCTAssertEqual(updated.lastPageIndex, 1)
     XCTAssertEqual(try Data(contentsOf: library.source(updated)), revised)
     XCTAssertEqual(try Data(contentsOf: library.source(book)), original)
@@ -1656,5 +1667,103 @@ extension StudyTests {
     XCTAssertFalse(FileManager.default.fileExists(atPath: next.source(book).path))
     XCTAssertEqual(book.filePath, book.originalPDFName)
     XCTAssertEqual(try db.allTopics().first?.bookMD5List, ["book"])
+  }
+}
+
+extension StudyTests {
+  @MainActor func testEditedPackage() throws {
+    let input = try sampleMarginNote(in: library.root)
+    let source = Library(id: UUID()), copy = Library(id: UUID())
+    defer {
+      for item in [source, copy] { try? FileManager.default.removeItem(at: item.root) }
+    }
+    let (db, _) = try source.importMarginNote(input)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let book = try XCTUnwrap(db.allDocuments().first)
+    var card = try XCTUnwrap(db.cardsForTopic(id: topic.id).first { $0.title == "Archive card" })
+    card.title = "Edited"
+    card.notesText = "Before\nBold\nAfter\n#study"
+    card.tags = ["study", "later"]
+    card.richComments = [RichNoteComment(text: "Bold", rtf: Data("{\\rtf1\\b Bold}".utf8))]
+    card.isFolded = true
+    try db.updateCard(card)
+    let file = try source.exportPackage(.notebook(topic.id), db: db)
+    defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+    let (restored, missing) = try copy.importMarginNote(file.url)
+    XCTAssertEqual(missing, 0)
+    let cards = try restored.cardsForTopic(id: topic.id)
+    XCTAssertEqual(cards.count, 2)
+    let edited = try XCTUnwrap(cards.first { $0.id == card.id })
+    XCTAssertEqual(edited.title, card.title)
+    XCTAssertEqual(edited.richComments, card.richComments)
+    XCTAssertEqual(edited.notesText, card.notesText + "\n#later")
+    XCTAssertEqual(edited.tags, card.tags)
+    XCTAssertTrue(edited.isFolded)
+    XCTAssertEqual(cards.first { $0.title == "Linked card" }?.groupNoteId, edited.id)
+    XCTAssertNotNil(copy.imageURL(try XCTUnwrap(edited.highlightPicHash)))
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(source.originalPackage)), try Data(contentsOf: input))
+    try FileManager.default.removeItem(at: XCTUnwrap(source.imageURL(XCTUnwrap(card.highlightPicHash))))
+    XCTAssertThrowsError(try source.exportPackage(.document(book.id), db: db))
+    try FileManager.default.removeItem(at: source.source(book))
+    XCTAssertThrowsError(try source.exportPackage(.document(book.id), db: db))
+  }
+
+  func testNotesOnlyPackage() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Ideas")
+    try db.insertTopic(topic)
+    let card = NoteCard(topicId: topic.id, title: "Standalone", notesText: "Keep me")
+    try db.insertCard(card)
+    let file = try library.exportPackage(.notebook(topic.id), db: db)
+    let copy = Library(id: UUID())
+    defer {
+      try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent())
+      try? FileManager.default.removeItem(at: copy.root)
+    }
+    let (restored, missing) = try copy.importMarginNote(file.url)
+    XCTAssertEqual(missing, 0)
+    XCTAssertTrue(try restored.allDocuments().isEmpty)
+    XCTAssertEqual(try restored.cardsForTopic(id: topic.id).map(\.id), [card.id])
+  }
+
+  @MainActor func testFolderPackage() throws {
+    let db = try Database(inMemory: true)
+    let root = DocumentFolder(name: "..")
+    let child = DocumentFolder(parentId: root.id, name: "One/Two")
+    try db.insertFolder(root)
+    try db.insertFolder(child)
+    let pdf = try samplePDF()
+    let topic = Topic(title: "Both", bookMD5List: ["a", "b"])
+    try db.insertTopic(topic)
+    for hash in ["a", "b", "outside"] {
+      var book = Document(title: hash, filePath: hash + ".pdf", md5: hash, totalPages: 2)
+      book.folderId = hash == "outside" ? nil : child.id
+      try db.insertDocument(book)
+      let url = hash == "b" ? try annotatedSample(pdf, in: library.root) : pdf
+      try FileManager.default.copyItem(at: url, to: library.source(book))
+    }
+    let parent = NoteCard(topicId: topic.id, title: "Heading")
+    try db.insertCard(parent)
+    try db.insertCard(NoteCard(topicId: topic.id, bookMD5: "a", title: "Child", groupNoteId: parent.id))
+    let file = try library.exportPackage(.folder(root.id), db: db)
+    let copy = Library(id: UUID())
+    defer {
+      try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent())
+      try? FileManager.default.removeItem(at: copy.root)
+    }
+    let (restored, missing) = try copy.importMarginNote(file.url)
+    XCTAssertEqual(missing, 0)
+    XCTAssertEqual(Set(try restored.allDocuments().map(\.title)), ["a", "b"])
+    XCTAssertTrue(try restored.allFolders().contains { $0.name == "One_Two" })
+    XCTAssertEqual(try restored.cardsForTopic(id: topic.id).count, 4)
+    XCTAssertNil(try XCTUnwrap(restored.getCard(id: parent.id)).bookMD5)
+    let again = try copy.exportPackage(.notebook(topic.id), db: restored)
+    let reopened = Library(id: UUID())
+    defer {
+      try? FileManager.default.removeItem(at: again.url.deletingLastPathComponent())
+      try? FileManager.default.removeItem(at: reopened.root)
+    }
+    let (twice, _) = try reopened.importMarginNote(again.url)
+    XCTAssertEqual(try twice.cardsForTopic(id: topic.id).count, 4)
   }
 }

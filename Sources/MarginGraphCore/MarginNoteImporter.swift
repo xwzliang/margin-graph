@@ -599,7 +599,7 @@ public final class MarginNoteImporter {
                 groupNoteId: parentId,
                 mindPos: parsePoint(first(row, ["ZMINDPOS"])),
                 mindLinks: mindLinks,
-                isFolded: (Int(first(row, ["ZISFOLDED", "ZFOLDED"]) ?? "0") ?? 0) != 0,
+                isFolded: (Int(first(row, ["ZMINDCLOSE", "ZISFOLDED", "ZFOLDED"]) ?? "0") ?? 0) != 0,
                 startPage: zeroBasedPage(first(row, ["ZSTARTPAGE"])),
                 endPage: zeroBasedPage(first(row, ["ZENDPAGE"])),
                 startPos: parsePoint(startPosRaw),
@@ -668,8 +668,23 @@ public final class MarginNoteImporter {
         var filteredCards: [NoteCard] = []
         var ignoredCardIDs = Set<UUID>()
 
-        for (_, topicCards) in cardsByTopic {
-            let processed = NoteCard.filterMarginNoteDocumentRootCard(from: topicCards)
+        for (topic, topicCards) in cardsByTopic {
+            // Generated packages have an explicit navigation root even for empty
+            // books. Keep the per-book branches and real title-only headings.
+            let root = Document.stableUUID("marginpkg-root-" + topic.uuidString)
+            let processed: [NoteCard]
+            if let card = topicCards.first(where: { $0.id == root }),
+               card.notesText.isEmpty, card.highlightText.isEmpty, card.highlightPicHash == nil,
+               card.highlightRects.isEmpty, card.tags.isEmpty, card.startPage == nil {
+                processed = topicCards.filter { $0.id != root }.map { original in
+                    var card = original
+                    if card.groupNoteId == root { card.groupNoteId = nil }
+                    card.mindLinks.removeAll { $0 == root }
+                    return card
+                }
+            } else {
+                processed = NoteCard.filterMarginNoteDocumentRootCard(from: topicCards)
+            }
             if processed.count < topicCards.count {
                 let processedIDs = Set(processed.map(\.id))
                 for original in topicCards where !processedIDs.contains(original.id) {

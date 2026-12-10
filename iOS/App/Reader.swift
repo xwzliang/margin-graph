@@ -636,6 +636,9 @@ struct Reader: View {
         Button(reference.map { "Citation · " + $0.key } ?? "Choose BibTeX citation") {
           bibliography = true
         }
+        Button("Export to MarginNote Package (.marginpkg)…") {
+          store.exportPackage(.notebook(topic.id)) { share = $0 }
+        }
         Button("Share Org") {
           store.run {
             share = try SharedFile(

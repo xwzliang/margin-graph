@@ -98,6 +98,7 @@ public enum MarginPackageExporter {
         return "mbooks-annotation" + String(nativeColors[index], radix: 16)
     }
 
+    #if os(macOS)
     public static func exportDocument(
         document: Document,
         database: Database,
@@ -130,7 +131,6 @@ public enum MarginPackageExporter {
             relativePaths: [document.id: (document.filePath as NSString).lastPathComponent],
             topics: targetTopics,
             cards: matchingCards,
-            database: database,
             mediaStorage: mediaStorage,
             destinationURL: destinationURL,
             hiddenPageNumberDocumentMD5s: hideNumbers ? [document.md5] : []
@@ -211,7 +211,6 @@ public enum MarginPackageExporter {
             relativePaths: relativePaths,
             topics: topics,
             cards: matchingCards,
-            database: database,
             mediaStorage: mediaStorage,
             destinationURL: destinationURL,
             hiddenPageNumberDocumentMD5s: hiddenPageNumberDocumentMD5s
@@ -219,13 +218,14 @@ public enum MarginPackageExporter {
         )
     }
 
-    private static func exportPackage(
+    #endif
+
+    static func exportPackage(
         baseName: String,
         documents: [Document],
         relativePaths: [UUID: String],
         topics: [Topic],
         cards: [NoteCard],
-        database: Database,
         mediaStorage: MediaStorage,
         destinationURL: URL,
         hiddenPageNumberDocumentMD5s: Set<String>
@@ -254,12 +254,13 @@ public enum MarginPackageExporter {
 
         var cleanedCards = cards
         var packagedDocuments = documents
-        var usedPaths = Set<String>()
+        var usedTitles = Set<String>()
         var convertedEPUBHashes = Set<String>()
         for index in packagedDocuments.indices {
             let doc = documents[index]
             let currentURL = URL(fileURLWithPath: doc.filePath)
             let sourceURL: URL
+            #if os(macOS)
             if doc.documentType == "epub", currentURL.pathExtension.lowercased() != "epub" {
                 guard let original = MediaDocumentHelper.resolveSourceURL(for: currentURL),
                       original.pathExtension.lowercased() == "epub" else {
@@ -270,19 +271,27 @@ public enum MarginPackageExporter {
             } else {
                 sourceURL = currentURL
             }
+            #else
+            sourceURL = currentURL
+            #endif
             guard fileManager.fileExists(atPath: sourceURL.path) else {
                 throw MarginPackageExportError.documentNotFound(sourceURL.path)
             }
-            let folder = ((relativePaths[doc.id] ?? "") as NSString).deletingLastPathComponent
-            var filename = sanitizeFilename(doc.title) + "." + sourceURL.pathExtension
-            var rel = folder.isEmpty ? filename : folder + "/" + filename
-            if usedPaths.contains(rel) {
-                filename = sanitizeFilename(doc.title) + "-" + doc.id.uuidString + "." + sourceURL.pathExtension
-                rel = folder.isEmpty ? filename : folder + "/" + filename
+            let folder = (relativePaths[doc.id] ?? "").split(separator: "/").dropLast()
+                .map { sanitizeFilename(String($0)) }.joined(separator: "/")
+            // The native catalog matches books by title across the entire archive.
+            let base = sanitizeFilename(doc.title)
+            var title = base
+            var suffix = 2
+            while !usedTitles.insert(title.lowercased()).inserted {
+                title = base + "-" + String(suffix)
+                suffix += 1
             }
-            usedPaths.insert(rel)
+            let filename = title + "." + sourceURL.pathExtension
+            let rel = folder.isEmpty ? filename : folder + "/" + filename
             let targetURL = stagingDir.appendingPathComponent(rel)
             try fileManager.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            #if os(macOS)
             if sourceURL.pathExtension.lowercased() == "pdf", hiddenPageNumberDocumentMD5s.contains(doc.md5) {
                 if let pdf = PDFDocument(url: sourceURL) {
                     let cleaner = PDFNotePageNumberCleaner(document: pdf)
@@ -296,7 +305,23 @@ public enum MarginPackageExporter {
             } else {
                 try fileManager.copyItem(at: sourceURL, to: targetURL)
             }
+            #else
+            try fileManager.copyItem(at: sourceURL, to: targetURL)
+            #endif
             packagedDocuments[index].filePath = targetURL.path
+        }
+
+        // Reconstructed packages must identify the actual bundled bytes using
+        // MarginNote's sampled-file identity, independently of local catalog hashes.
+        var nativeHashes: [String: String] = [:]
+        for index in packagedDocuments.indices {
+            let oldHash = packagedDocuments[index].md5
+            let newHash = try nativeBookHash(url: URL(fileURLWithPath: packagedDocuments[index].filePath))
+            nativeHashes[oldHash] = newHash
+            packagedDocuments[index].md5 = newHash
+        }
+        guard Set(nativeHashes.values).count == documents.count else {
+            throw MarginPackageExportError.archiveCreationFailed("Two books have the same MarginNote file identity.")
         }
 
         // MarginNote enters a notebook through ZTOPIC.ZMINDLINKS, rather than
@@ -322,7 +347,8 @@ public enum MarginPackageExporter {
             let childrenByParent = Dictionary(grouping: topicCards, by: \.groupNoteId)
             let roots = topicCards.filter { $0.groupNoteId == nil || !cardIDs.contains($0.groupNoteId!) }
                 .sorted(by: TreeLayout.cardOrder)
-            let rootID = Document.stableUUID("marginpkg-root-" + topic.id.uuidString)
+            let preferredRoot = Document.stableUUID("marginpkg-root-" + topic.id.uuidString)
+            let rootID = cardIDs.contains(preferredRoot) ? UUID() : preferredRoot
             topicRoots[topic.id] = rootID
             var root = NoteCard(id: rootID, topicId: topic.id,
                                 bookMD5: documents.first?.md5, title: topic.title)
@@ -337,11 +363,20 @@ public enum MarginPackageExporter {
                 root.bookMD5 = nil
                 root.mindLinks = roots.filter { $0.bookMD5 == nil }.map(\.id)
                 for (index, book) in books.enumerated() {
-                    let bookRootID = Document.stableUUID("marginpkg-book-root-" + topic.id.uuidString + book.md5)
-                    var bookRoot = NoteCard(id: bookRootID, topicId: topic.id, bookMD5: book.md5, title: book.title)
-                    bookRoot.mindLinks = roots.filter { $0.bookMD5 == book.md5 }.map(\.id)
-                    bookRoot.mindPos = CGPoint(x: 10300, y: 10000 + index * 300)
-                    exportCards.append(bookRoot)
+                    // Reuse a branch retained by a previous import. Base its ID on
+                    // the bundled bytes so a local catalog hash change cannot nest it.
+                    let hash = nativeHashes[book.md5] ?? book.md5
+                    let bookRootID = Document.stableUUID("marginpkg-book-root-" + topic.id.uuidString + hash)
+                    let children = roots.filter { $0.bookMD5 == book.md5 && $0.id != bookRootID }.map(\.id)
+                    if let existing = exportCards.firstIndex(where: { $0.id == bookRootID }) {
+                        let linked = Set(exportCards[existing].mindLinks)
+                        exportCards[existing].mindLinks += children.filter { !linked.contains($0) }
+                    } else {
+                        var bookRoot = NoteCard(id: bookRootID, topicId: topic.id, bookMD5: book.md5, title: book.title)
+                        bookRoot.mindLinks = children
+                        bookRoot.mindPos = CGPoint(x: 10300, y: 10000 + index * 300)
+                        exportCards.append(bookRoot)
+                    }
                     root.mindLinks.append(bookRootID)
                     bookRoots[topic.id, default: [:]][book.md5] = bookRootID
                 }
@@ -361,15 +396,6 @@ public enum MarginPackageExporter {
             }
         }
 
-        // Reconstructed packages must identify the actual bundled bytes using
-        // MarginNote's sampled-file identity, independently of local catalog hashes.
-        var nativeHashes: [String: String] = [:]
-        for index in packagedDocuments.indices {
-            let oldHash = packagedDocuments[index].md5
-            let newHash = try nativeBookHash(url: URL(fileURLWithPath: packagedDocuments[index].filePath))
-            nativeHashes[oldHash] = newHash
-            packagedDocuments[index].md5 = newHash
-        }
         for index in exportCards.indices {
             if let oldHash = exportCards[index].bookMD5 { exportCards[index].bookMD5 = nativeHashes[oldHash] ?? oldHash }
         }
@@ -395,6 +421,7 @@ public enum MarginPackageExporter {
         )
 
         try fileManager.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #if os(macOS)
         if fileManager.fileExists(atPath: destinationURL.path) {
             try? fileManager.removeItem(at: destinationURL)
         }
@@ -408,6 +435,11 @@ public enum MarginPackageExporter {
         if ditto.terminationStatus != 0 {
             throw MarginPackageExportError.archiveCreationFailed("ditto failed with exit code \(ditto.terminationStatus)")
         }
+        #else
+        let archive = tempDir.appendingPathComponent("export.zip")
+        try zipDirectory(stagingDir, to: archive)
+        try fileManager.moveItem(at: archive, to: destinationURL)
+        #endif
     }
 
     private static func populateDatabase(
@@ -427,6 +459,12 @@ public enum MarginPackageExporter {
         guard let db else { throw MarginPackageExportError.sqliteError("Cannot open db") }
         defer { sqlite3_close(db) }
 
+        func execute(_ sql: String) throws {
+            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+                throw MarginPackageExportError.sqliteError(String(cString: sqlite3_errmsg(db)))
+            }
+        }
+        try execute("BEGIN")
         // Each export is a new Core Data store, not the template's store.
         let storeUUID = UUID().uuidString
         if sqlite3_exec(db, "UPDATE Z_METADATA SET Z_UUID = '\(storeUUID)'", nil, nil, nil) != SQLITE_OK {
@@ -465,8 +503,8 @@ public enum MarginPackageExporter {
         let topicSql = """
         INSERT INTO ZTOPIC (
             Z_PK, Z_ENT, Z_OPT, ZISCHINA, ZISLINK, ZPRIVATEFORUM, ZSYNCDIRTY, ZSYNCMODE, ZUSN,
-            ZDATE, ZHISTORYDATE, ZLASTVISIT, ZBOOKLIST, ZLOCALBOOKMD5, ZTITLE, ZTOPICID, ZMINDLINKS, ZFORUMOWNER
-        ) VALUES (?, 11, 1, 0, 0, 0, 0, 0, 0, ?, NULL, ?, ?, ?, ?, ?, ?, ?);
+            ZDATE, ZHISTORYDATE, ZLASTVISIT, ZBOOKLIST, ZLOCALBOOKMD5, ZTITLE, ZTOPICID, ZMINDLINKS, ZFORUMOWNER, ZHASHTAGS
+        ) VALUES (?, 11, 1, 0, 0, 0, 0, 0, 0, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?);
         """
         if sqlite3_prepare_v2(db, topicSql, -1, &topicStmt, nil) != SQLITE_OK {
             throw MarginPackageExportError.sqliteError(String(cString: sqlite3_errmsg(db)))
@@ -493,6 +531,9 @@ public enum MarginPackageExporter {
             let groups = (bookRoots[topic.id] ?? [:]).mapValues { ["noteid": $0.uuidString] }
             let ownerData = try JSONSerialization.data(withJSONObject: ["bookGroupNotes": groups, "enableTextLinks": true], options: [.sortedKeys])
             sqlite3_bind_text(topicStmt, 9, String(decoding: ownerData, as: UTF8.self), -1, transient)
+            let tags = Set(cards.lazy.filter { $0.topicId == topic.id }.flatMap { hashtags($0) })
+            let catalog = tags.sorted().joined(separator: "|")
+            sqlite3_bind_text(topicStmt, 10, catalog, -1, transient)
             if sqlite3_step(topicStmt) != SQLITE_DONE {
                 throw MarginPackageExportError.sqliteError(String(cString: sqlite3_errmsg(db)))
             }
@@ -506,13 +547,13 @@ public enum MarginPackageExporter {
             ZHIGHLIGHT_DATE, ZNOTE_DATE, ZBOOKMD5, ZENDPOS, ZGROUPNOTEID,
             ZHIGHLIGHT_STYLE, ZHIGHLIGHT_TEXT, ZMEDIA_LIST, ZMINDLINKS, ZMINDPOS,
             ZNOTEID, ZNOTES_TEXT, ZNOTETITLE, ZSTARTPOS, ZTOPICID,
-            ZHIGHLIGHT_PIC, ZHIGHLIGHTS, ZZINDEX
+            ZHIGHLIGHT_PIC, ZHIGHLIGHTS, ZZINDEX, ZNOTES
         ) VALUES (
             ?, 5, 1, ?, ?, ?, 0,
             ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?,
-            ?, ?, ?
+            ?, ?, ?, ?
         );
         """
         if sqlite3_prepare_v2(db, noteSql, -1, &noteStmt, nil) != SQLITE_OK {
@@ -545,7 +586,7 @@ public enum MarginPackageExporter {
             sqlite3_bind_double(noteStmt, 5, card.createdAt.timeIntervalSinceReferenceDate)
             sqlite3_bind_double(noteStmt, 6, card.updatedAt.timeIntervalSinceReferenceDate)
 
-            let bookMD5 = card.bookMD5 ?? documents.first?.md5 ?? ""
+            let bookMD5 = card.bookMD5 ?? ""
             sqlite3_bind_text(noteStmt, 7, bookMD5, -1, transient)
 
             var startPosStr = ""
@@ -572,7 +613,7 @@ public enum MarginPackageExporter {
             sqlite3_bind_text(noteStmt, 10, styleStr, -1, transient)
             sqlite3_bind_text(noteStmt, 11, card.highlightText, -1, transient)
 
-            if let picHash = card.highlightPicHash {
+            if let picHash = card.highlightPicHash, !picHash.isEmpty {
                 mediaToExport.insert(picHash)
                 sqlite3_bind_text(noteStmt, 12, "\(picHash)-", -1, transient)
             } else {
@@ -599,7 +640,7 @@ public enum MarginPackageExporter {
             sqlite3_bind_text(noteStmt, 19, card.topicId.uuidString, -1, transient)
 
             // ZHIGHLIGHT_PIC
-            if let picHash = card.highlightPicHash {
+            if let picHash = card.highlightPicHash, !picHash.isEmpty {
                 var picDict: [String: Any] = ["paint": picHash]
                 if let st = card.videoStartTime {
                     picDict["video_offset"] = st
@@ -647,6 +688,13 @@ public enum MarginPackageExporter {
                 sqlite3_bind_null(noteStmt, 21)
             }
 
+            if let data = try archivedComments(card) {
+                _ = data.withUnsafeBytes {
+                    sqlite3_bind_blob(noteStmt, 23, $0.baseAddress, Int32(data.count), transient)
+                }
+            } else {
+                sqlite3_bind_null(noteStmt, 23)
+            }
             if sqlite3_step(noteStmt) != SQLITE_DONE {
                 throw MarginPackageExportError.sqliteError(String(cString: sqlite3_errmsg(db)))
             }
@@ -669,9 +717,12 @@ public enum MarginPackageExporter {
                 _ = data.withUnsafeBytes { rawBuf in
                     sqlite3_bind_blob(mediaStmt, 3, rawBuf.baseAddress, Int32(data.count), transient)
                 }
-                if sqlite3_step(mediaStmt) == SQLITE_DONE {
-                    mediaCount += 1
+                guard sqlite3_step(mediaStmt) == SQLITE_DONE else {
+                    throw MarginPackageExportError.sqliteError(String(cString: sqlite3_errmsg(db)))
                 }
+                mediaCount += 1
+            } else {
+                throw MarginPackageExportError.documentNotFound("Card image " + hash)
             }
         }
 
@@ -680,18 +731,53 @@ public enum MarginPackageExporter {
         if sqlite3_prepare_v2(db, "UPDATE Z_PRIMARYKEY SET Z_MAX = ? WHERE Z_NAME = ?;", -1, &pkStmt, nil) == SQLITE_OK, let pkStmt {
             defer { sqlite3_finalize(pkStmt) }
 
-            func updateMax(entity: String, max: Int) {
+            func updateMax(entity: String, max: Int) throws {
                 sqlite3_reset(pkStmt)
                 sqlite3_bind_int(pkStmt, 1, Int32(max))
                 sqlite3_bind_text(pkStmt, 2, entity, -1, transient)
-                sqlite3_step(pkStmt)
+                guard sqlite3_step(pkStmt) == SQLITE_DONE else {
+                    throw MarginPackageExportError.sqliteError(String(cString: sqlite3_errmsg(db)))
+                }
             }
 
-            updateMax(entity: "BookConfig", max: documents.count)
-            updateMax(entity: "Topic", max: topics.count)
-            updateMax(entity: "BookNote", max: cards.count)
-            updateMax(entity: "Media", max: mediaCount)
+            try updateMax(entity: "BookConfig", max: documents.count)
+            try updateMax(entity: "Topic", max: topics.count)
+            try updateMax(entity: "BookNote", max: cards.count)
+            try updateMax(entity: "Media", max: mediaCount)
+        } else {
+            throw MarginPackageExportError.sqliteError(String(cString: sqlite3_errmsg(db)))
         }
+        try execute("COMMIT")
+    }
+
+    private static func hashtags(_ card: NoteCard) -> [String] {
+        card.tags.map { $0.hasPrefix("#") ? $0 : "#" + $0 }
+    }
+
+    // Native readers use ordered comment records for formatting and tag assignments.
+    // Keep the flattened text alongside them for search and plain-text readers.
+    static func archivedComments(_ card: NoteCard) throws -> Data? {
+        let tags = hashtags(card)
+        let assigned = Set(tags.map { $0.lowercased() })
+        var entries = [[String: Any]]()
+        func plain(_ value: Substring) {
+            let lines = value.components(separatedBy: "\n").filter {
+                !assigned.contains($0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            }
+            let text = lines.joined(separator: "\n").trimmingCharacters(in: .newlines)
+            if !text.isEmpty { entries.append(["type": "TextNote", "text": text]) }
+        }
+        var rest = card.notesText[...]
+        for comment in card.richComments ?? [] where !comment.text.isEmpty {
+            guard let range = rest.range(of: comment.text) else { continue }
+            plain(rest[..<range.lowerBound])
+            entries.append(["type": "HtmlNote", "text": comment.text, "rtf": comment.rtf])
+            rest = rest[range.upperBound...]
+        }
+        plain(rest)
+        for tag in tags { entries.append(["type": "TextNote", "text": tag]) }
+        guard !entries.isEmpty else { return nil }
+        return try NSKeyedArchiver.archivedData(withRootObject: entries, requiringSecureCoding: true)
     }
 
     private static func gzip(_ data: Data) throws -> Data {
@@ -719,9 +805,15 @@ public enum MarginPackageExporter {
     }
 
     public static func sanitizeFilename(_ name: String) -> String {
-        let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
+        let invalid = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:\\?%*|\"<>"))
         let cleaned = name.components(separatedBy: invalid).joined(separator: "_")
         let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Notes" : trimmed
+        let visible = trimmed.drop(while: { $0 == "." })
+        var safe = ""
+        for character in visible {
+            guard safe.utf8.count + String(character).utf8.count <= 180 else { break }
+            safe.append(character)
+        }
+        return safe.isEmpty || safe == "__MACOSX" ? "Notes" : safe
     }
 }

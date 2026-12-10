@@ -1648,3 +1648,20 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Share original MarginNote file"].waitForExistence(timeout: 5))
   }
 }
+
+extension MobileTests {
+  func testExportMarginNote() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    openShelfMenu("Actions for Field notes", in: app)
+    let export = app.buttons["Export to MarginNote Package (.marginpkg)…"].firstMatch
+    XCTAssertTrue(export.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(export.frame))
+    export.tap()
+    let save = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == 'Save to Files'")).firstMatch
+    XCTAssertTrue(save.waitForExistence(timeout: 12), app.debugDescription)
+  }
+}

@@ -66,7 +66,7 @@ final class MarginPackageExporterTests: XCTestCase {
         )
         try db.insertTopic(topic)
 
-        let card = NoteCard(
+        var card = NoteCard(
             id: UUID(),
             topicId: topic.id,
             bookMD5: docMD5,
@@ -81,6 +81,8 @@ final class MarginPackageExporterTests: XCTestCase {
             excerptSegments: [ExcerptSegment(text: "First selection", rects: [HighlightRect(page: 2, x: 50, y: 100, width: 200, height: 18)]),
                               ExcerptSegment(text: "Second selection", rects: [HighlightRect(page: 3, x: 50, y: 200, width: 200, height: 18)])]
         )
+        card.tags = ["Important"]
+        card.richComments = [RichNoteComment(text: "personal", rtf: Data("{\\rtf1 personal}".utf8))]
         try db.insertCard(card)
 
         let exportURL = tempDir.appendingPathComponent("SampleBook_Export.marginpkg")
@@ -173,7 +175,12 @@ final class MarginPackageExporterTests: XCTestCase {
         let importedCard = result.cards.first(where: { $0.title == "Concept A" })
         XCTAssertNotNil(importedCard)
         XCTAssertEqual(importedCard?.highlightText, "This is highlighted text in the document.")
-        XCTAssertEqual(importedCard?.notesText, "My personal study commentary.")
+        XCTAssertEqual(importedCard?.notesText, "My personal study commentary.\n#Important")
+        XCTAssertEqual(importedCard?.richComments, card.richComments)
+        XCTAssertEqual(importedCard?.tags, card.tags)
+        XCTAssertEqual(result.cards.map(\.id), [card.id])
+        XCTAssertEqual(scalar("SELECT ZHASHTAGS FROM ZTOPIC"), "#Important")
+        XCTAssertEqual(scalar("SELECT count(*) FROM ZBOOKNOTE WHERE ZNOTES IS NOT NULL"), "1")
         XCTAssertEqual(importedCard?.startPage, 2)
     }
 

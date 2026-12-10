@@ -192,6 +192,7 @@ struct Bookshelf<Libraries: View>: View {
   @AppStorage("sortBooksByRecent") private var recent = true
   @Binding var current: UUID?
   @State private var opened: UUID?
+  @State private var share: SharedFile?
   @State private var moving: FolderTree.Items?
   @State private var selected = Set<UUID>()
   @State private var selectedFolders = Set<UUID>()
@@ -264,6 +265,9 @@ struct Bookshelf<Libraries: View>: View {
       if let folder {
         Button("Rename folder") { edit(.folder(folder.id), folder.name) }
         Button("Move folder") { moving = .folder(folder.id) }
+        Button("Export Folder to MarginNote Package (.marginpkg)…") {
+          store.exportPackage(.folder(folder.id)) { share = $0 }
+        }
         Button("Delete folder", role: .destructive) { removing = folder }
       }
     } label: {
@@ -371,6 +375,9 @@ struct Bookshelf<Libraries: View>: View {
               Menu {
                 Button("Move") { moving = .folder(child.id) }
                 Button("Rename") { edit(.folder(child.id), child.name) }
+                Button("Export to MarginNote Package (.marginpkg)…") {
+                  store.exportPackage(.folder(child.id)) { share = $0 }
+                }
                 Button("Delete folder", role: .destructive) { removing = child }
               } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44)
@@ -409,6 +416,9 @@ struct Bookshelf<Libraries: View>: View {
                 Menu {
                   Button("Move") { moving = .books([book.id]) }
                   Button("Rename") { edit(.book(book.id), book.title) }
+                  Button("Export to MarginNote Package (.marginpkg)…") {
+                    store.exportPackage(.document(book.id)) { share = $0 }
+                  }
                 } label: {
                   Image(systemName: "ellipsis").font(.body).frame(width: 44, height: 44)
                 }.accessibilityLabel("Actions for " + book.title)
@@ -462,6 +472,7 @@ struct Bookshelf<Libraries: View>: View {
         Reader(topic: topic, db: db)
       }
     }
+    .sheet(item: $share) { ShareSheet(file: $0) }
     .sheet(item: $moving) { items in
       DestinationPicker(items: items) { target in
         guard let db = store.db else { throw DatabaseError.open("Open a library first.") }

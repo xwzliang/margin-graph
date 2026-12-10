@@ -360,8 +360,23 @@ access to other files named in its records.
 metadata. It excludes subsequent edits. Use **Export library with files**
 to transfer edits and share the original separately if needed. Allow space
 for the retained input, unpacked contents and working database. Use the Mac
-for merging into existing notebooks, directory backups and generating
-edited MarginNote packages.
+for merging into existing notebooks and directory backups.
+
+### Export edits to MarginNote 3
+
+Choose **Export to MarginNote Package (.marginpkg)…** from a book or folder
+menu, or use the current folder’s actions. A folder includes its subfolders.
+These exports include cards for the selected books and unanchored notes from
+their notebooks. To include every linked book in a notebook, use the same
+command in the reader’s More menu. Choose **Save to Files** in the share sheet.
+
+The new package includes current PDFs or supported videos, highlights,
+card images, map branches, tags and matching formatted comments. Relink
+missing sources before exporting. Colors use the nearest available native
+palette entry. Keep a full library export for review history, decks, reference
+links, PDF revision history and other MarginGraph data. The original file
+remains available separately. Reopening generated files in MarginGraph is
+tested. Compatibility with the MarginNote app still needs direct verification.
 
 ### Transfer only the database
 
@@ -386,7 +401,7 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 ## Scope
 
 The mobile target compiles shared database, model, layout, review and
-export sources directly. Use the Mac for edited MarginNote package export,
+export sources directly. Use the Mac for
 legacy metadata recovery, ebook conversion and complex rich text such as
 tables. Mobile supports automatic and freeform
 maps with reference lines. External media assets embedded in desktop
