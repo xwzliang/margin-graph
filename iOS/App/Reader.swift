@@ -1324,7 +1324,7 @@ struct Reader: View {
       }
     }
     .sheet(isPresented: $review) {
-      NavigationStack { Review(topic: topic.id).toolbar { Button("Done") { review = false } } }
+      Review(topic: topic.id).sheetContent
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
     .fullScreenCover(item: $ink) { book in

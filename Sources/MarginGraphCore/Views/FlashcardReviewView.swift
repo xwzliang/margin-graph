@@ -59,28 +59,14 @@ public struct FlashcardReviewView: View {
 
             Spacer(minLength: 8)
 
-            VStack(spacing: 18) {
-                Text(card.title.isEmpty ? "Flashcard" : card.title)
-                    .font(.largeTitle.bold())
-                    .multilineTextAlignment(.center)
-
+            ReviewCardFace(title: card.title, passage: showingAnswer
+                           ? ClozeParser.revealed(card.highlightText) : ClozeParser.masked(card.highlightText)) {
                 if let image = image(for: card) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFit()
+                    Image(nsImage: image).resizable().scaledToFit()
                         .frame(maxWidth: 520, maxHeight: 190)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
-
-                Text(showingAnswer
-                     ? ClozeParser.revealed(card.highlightText)
-                     : ClozeParser.masked(card.highlightText))
-                    .font(.title3)
-                    .multilineTextAlignment(.center)
-                    .padding()
-                    .frame(maxWidth: 620)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-
+            } answer: {
                 if showingAnswer {
                     if !card.notesText.isEmpty {
                         Text(card.notesText)
@@ -135,31 +121,9 @@ public struct FlashcardReviewView: View {
     }
 
     private var summaryView: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "party.popper.fill")
-                .font(.system(size: 58))
-                .foregroundStyle(.tint)
-            Text("Review Complete")
-                .font(.largeTitle.bold())
-            Text("\(reviewedCount) cards reviewed")
-                .font(.title3)
-
-            let accuracy = reviewedCount == 0
-                ? 0
-                : Int((Double(successfulCount) / Double(reviewedCount) * 100).rounded())
-            Text("Accuracy: \(accuracy)%")
-                .foregroundStyle(.secondary)
-
-            if let next = nextDueDates.min() {
-                Text("Next due: \(next.formatted(date: .abbreviated, time: .shortened))")
-                    .foregroundStyle(.secondary)
-            }
-
-            Button("Done", action: onDismiss)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ReviewCompletion(reviewed: reviewedCount, successful: successfulCount,
+                         next: nextDueDates.min(), done: onDismiss)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func gradeButton(_ rating: ReviewGrade, shortcut: KeyEquivalent) -> some View {

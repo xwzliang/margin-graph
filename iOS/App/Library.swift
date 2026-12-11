@@ -722,8 +722,6 @@ struct Shelf: View {
       .navigationBarTitleDisplayMode(.inline)
       .navigationDestination(for: ReviewShelfDestination.self) { destination in
         switch destination {
-        case .review(.deck(let id)): Review(deck: id)
-        case .review(.notebook(let id)): Review(topic: id)
         case .manage(let id): DeckDetail(id: id)
         case .decks: DeckDirectory()
         case .schedule: ReviewLibrary()
@@ -890,7 +888,7 @@ private struct NotebookConflicts: View {
 }
 
 private enum ReviewShelfDestination: Hashable {
-  case review(StudyGroup), manage(UUID), decks, schedule
+  case manage(UUID), decks, schedule
 }
 
 private struct DeckDirectory: View {
@@ -913,6 +911,7 @@ private struct ReviewShelf<NewDeck: View>: View {
   @ViewBuilder let newDeck: () -> NewDeck
   @AppStorage("reviewSortByName") private var byName = false
   @State private var items: [ReviewDeckItem]?
+  @State private var reviewing: ReviewDeckItem?
   @State private var searching = false
   @State private var onlyDue = false
   @State private var revision = UUID()
@@ -957,7 +956,8 @@ private struct ReviewShelf<NewDeck: View>: View {
         ReviewDeckGrid(decks: onlyDue ? items.filter { $0.dueCount > 0 } : items, query: query, byName: $byName,
                        emptyTitle: onlyDue ? "No decks due" : "No Flashcard Decks") { item in
           ReviewDeckTile(deck: item, start: {
-            open(.review(item.deckId.map(StudyGroup.deck) ?? .notebook(item.id)))
+            focus = false
+            reviewing = item
           }) {
             if let id = item.deckId {
               Button { open(.manage(id)) } label: { moreIcon }
@@ -971,6 +971,9 @@ private struct ReviewShelf<NewDeck: View>: View {
       } else {
         ProgressView("Loading review decks…").frame(maxWidth: .infinity, maxHeight: .infinity)
       }
+    }
+    .sheet(item: $reviewing, onDismiss: { revision = UUID() }) { item in
+      Review(topic: item.topicId, deck: item.deckId).sheetContent
     }
     .onChange(of: phase) { _, next in if next == .active { revision = UUID() } }
     .task(id: revision) {

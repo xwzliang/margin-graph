@@ -332,6 +332,7 @@ struct Review: View {
   @State private var early = false
   @State private var loadFailed = false
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.colorScheme) private var scheme
 
   private func loadCard(_ id: UUID?, db: Database) throws {
     guard let id else {
@@ -375,114 +376,140 @@ struct Review: View {
       revealed = true
     } catch { self.error = error.localizedDescription }
   }
-  var body: some View {
-    VStack(spacing: 12) {
-      if !changes.isEmpty {
-        Button("Undo last grade", systemImage: "arrow.uturn.backward", action: undo)
+  @Environment(\.dismiss) private var dismiss
+
+  @ViewBuilder var sheetContent: some View {
+    let session = self.frame(idealWidth: 692, idealHeight: 600)
+    if #available(iOS 18, *) { session.presentationSizing(.fitted) }
+    else { session }
+  }
+
+  @ViewBuilder private func face(_ card: NoteCard) -> some View {
+    let title = NoteTextLinks.displayText(card.title)
+    let excerpt = NoteTextLinks.displayText(card.highlightText)
+    let prompt = !revealed && title.isEmpty && excerpt.isEmpty
+      ? NoteTextLinks.displayText(card.notesText) : excerpt
+    ReviewCardFace(title: revealed ? ClozeParser.revealed(title) : ClozeParser.masked(title),
+                   passage: revealed ? ClozeParser.revealed(prompt) : ClozeParser.masked(prompt)) {
+      if let key = card.highlightPicHash, !key.isEmpty {
+        CardImage(key: key, limit: 190).frame(maxWidth: 520).clipShape(RoundedRectangle(cornerRadius: 8))
       }
-      if let card {
+    } answer: {
+      if revealed {
+        if !card.notesText.isEmpty {
+          Group {
+            if ClozeParser.revealed(card.notesText) == card.notesText { NotePreview(card: card) }
+            else { Text(ClozeParser.revealed(NoteTextLinks.displayText(card.notesText))) }
+          }.foregroundStyle(.secondary).frame(maxWidth: 620, alignment: .leading)
+        }
+        if !card.tags.isEmpty {
+          Text(card.tags.map { "#" + $0 }.joined(separator: "  ")).font(.caption).foregroundStyle(.secondary)
+        }
+        let book = card.reviewSource(in: store.books)
+        let notebook = store.topics.first { $0.id == card.topicId }?.title
+        let location = [notebook == book?.title ? nil : notebook, book?.title,
+                        card.startPage.map { "Page \($0 + 1)" },
+                        card.videoStartTime.map { "At \($0.formatted()) seconds" }].compactMap { $0 }
+        if !location.isEmpty { Text(location.joined(separator: " · ")).font(.caption).foregroundStyle(.tertiary) }
+        if let book {
+          Button(book.isMedia ? "Open source" : "Jump to PDF") { source = book }.buttonStyle(.bordered)
+        }
+      }
+    }
+  }
+
+  private func grades(_ current: ReviewItem, width: CGFloat) -> some View {
+    let count = typeSize.isAccessibilitySize ? (width < 320 ? 1 : 2) : (width < 280 ? 2 : 4)
+    return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count), spacing: 12) {
+      ForEach(Array(ReviewGrade.allCases.enumerated()), id: \.element) { index, rating in
+        let days = SRSEngine.calculate(item: current, quality: rating.rawValue).intervalDays
+        let interval = days == 1 ? "1 day" : "\(days) days"
+        Button { grade(rating) } label: {
+          VStack(spacing: 2) {
+            Text(rating.title)
+            Text(interval).font(.caption)
+          }.frame(maxWidth: .infinity, minHeight: 36)
+        }.buttonStyle(.borderedProminent).accessibilityLabel(rating.title).accessibilityValue(interval)
+          .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
+      }
+    }.frame(maxWidth: 436)
+      .background {
+        Button("Grade good") { grade(.good) }.keyboardShortcut(.space, modifiers: [])
+          .frame(width: 0, height: 0).clipped().accessibilityHidden(true).allowsHitTesting(false)
+      }
+  }
+
+  @ViewBuilder private func session(width: CGFloat, height: CGFloat) -> some View {
+    if let card {
+      VStack(spacing: 22) {
+        HStack {
+          Text("Card \(changes.count + 1) of \(queue.count)").font(.headline)
+          Spacer()
+          if !changes.isEmpty { undoButton.labelStyle(.iconOnly) }
+          Button("Close") { dismiss() }.buttonStyle(.bordered).frame(minHeight: 44)
+        }
         ProgressView(value: Double(changes.count), total: Double(max(1, queue.count)))
-        Text("Card \(changes.count+1) of \(queue.count)").foregroundStyle(.secondary)
-        ScrollView {
-          VStack(spacing: 18) {
-            let prompt = [card.title, NoteTextLinks.displayText(card.highlightText)].filter { !$0.isEmpty }.joined(
-              separator: "\n\n")
-            Text(
-              revealed
-                ? ClozeParser.revealed(prompt)
-                : ClozeParser.masked(prompt.isEmpty ? NoteTextLinks.displayText(card.notesText) : prompt)
-            ).font(.title2)
-            CardImage(key: card.highlightPicHash, limit: 440)
-            if revealed {
-              Divider()
-              if !card.notesText.isEmpty {
-                if ClozeParser.revealed(card.notesText) == card.notesText {
-                  NotePreview(card: card)
-                } else {
-                  Text(ClozeParser.revealed(NoteTextLinks.displayText(card.notesText)))
-                }
-              }
-              if !card.tags.isEmpty {
-                Text(card.tags.map { "#" + $0 }.joined(separator: "  ")).foregroundStyle(.secondary)
-              }
-              let sourceBook = card.reviewSource(in: store.books)
-              if let name = store.topics.first(where: { $0.id == card.topicId })?.title,
-                name != sourceBook?.title
-              {
-                Text(name).font(.caption)
-              }
-              if let book = sourceBook {
-                Text(book.title).font(.headline)
-                if let page = card.startPage { Text("Page \(page+1)") }
-                if let time = card.videoStartTime { Text("At \(time.formatted()) seconds") }
-                Button("Open source") { source = book }.buttonStyle(.bordered)
-              }
-            }
-          }.textSelection(.enabled).padding()
-        }.id(card.id)
-        if revealed, let current {
-          LazyVGrid(
-            columns: Array(
-              repeating: GridItem(.flexible()), count: typeSize.isAccessibilitySize ? 2 : 4)
-          ) {
-            ForEach(Array(ReviewGrade.allCases.enumerated()), id: \.element) { index, rating in
-              let days = SRSEngine.calculate(item: current, quality: rating.rawValue).intervalDays
-              let shortcut = index + 1
-              let interval = days == 1 ? "1 day" : "\(days) days"
-              Button {
-                grade(rating)
-              } label: {
-                VStack {
-                  Text(rating.title)
-                  Text(interval).font(.caption)
-                }.frame(maxWidth: .infinity)
-              }.buttonStyle(.bordered).accessibilityLabel(rating.title).accessibilityValue(interval)
-                .keyboardShortcut(KeyEquivalent(Character(String(shortcut))), modifiers: [])
-            }
-          }
-          .background {
-            Button("Grade good") { grade(.good) }.keyboardShortcut(.space, modifiers: [])
-              .frame(width: 0, height: 0).clipped().accessibilityHidden(true).allowsHitTesting(
-                false)
-          }
+        Spacer(minLength: 8)
+        face(card).textSelection(.enabled)
+        Spacer(minLength: 8)
+        if revealed, let current { grades(current, width: width) }
+        else {
+          Button("Show Answer") { revealed = true }.buttonStyle(.borderedProminent)
+            .controlSize(.large).keyboardShortcut(.space, modifiers: [])
+        }
+      }.frame(minHeight: height)
+    } else if changes.count < queue.count {
+      ContentUnavailableView("Review interrupted", systemImage: "exclamationmark.circle",
+        description: Text("Reopen Review to load the remaining cards. Saved grades are kept."))
+      closeButton
+    } else if let schedule {
+      VStack(spacing: 16) {
+        if changes.isEmpty {
+          Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.tint)
+          Text("No cards due").font(.largeTitle.bold())
+          if let next = schedule.dates.values.min() { Text("Next due \(next.formatted())").foregroundStyle(.secondary) }
+          closeButton
         } else {
-          Button("Show answer") { revealed = true }.buttonStyle(.borderedProminent)
-            .keyboardShortcut(.space, modifiers: [])
-        }
-      } else if changes.count < queue.count {
-        ContentUnavailableView(
-          "Review interrupted", systemImage: "exclamationmark.circle",
-          description: Text("Reopen Review to load the remaining cards. Saved grades are kept."))
-      } else if let schedule {
-        ScrollView {
-          VStack(spacing: 16) {
-            Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.tint)
-            Text("No cards due").font(.title.bold())
-            if !changes.isEmpty {
-              let passed = changes.filter { $0.grade.successful }.count
-              let percent = Int((Double(passed) * 100 / Double(changes.count)).rounded())
-              Text("\(changes.count) reviewed · \(percent)% recalled").font(
-                .headline)
-              ForEach(ReviewGrade.allCases, id: \.self) { rating in
-                LabeledContent(
-                  rating.title, value: String(changes.filter { $0.grade == rating }.count))
-              }
-              Text("Good and Easy count as recalled.").font(.caption)
+          ReviewCompletion(reviewed: changes.count, successful: changes.filter { $0.grade.successful }.count,
+                           next: schedule.dates.values.min()) { dismiss() }
+          DisclosureGroup("Grade details") {
+            ForEach(ReviewGrade.allCases, id: \.self) { rating in
+              LabeledContent(rating.title, value: String(changes.filter { $0.grade == rating }.count))
             }
-            if let next = schedule.dates.values.min() { Text("Next due \(next.formatted())") }
-            if !schedule.ids.isEmpty {
-              Button("Review all cards early") { early = true }.buttonStyle(.bordered)
-            }
-          }.frame(maxWidth: 460).padding()
+            Text("Good and Easy count as recalled.").font(.caption)
+          }.frame(maxWidth: 300)
+          undoButton
         }
-      } else if loadFailed {
-        ContentUnavailableView(
-          "Review unavailable", systemImage: "exclamationmark.circle",
+        if !schedule.ids.isEmpty { Button("Review all cards early") { early = true } }
+      }.frame(minHeight: height)
+    } else {
+      if loadFailed {
+        ContentUnavailableView("Review unavailable", systemImage: "exclamationmark.circle",
           description: Text("Reopen Review to try again."))
-      } else {
-        ProgressView("Loading cards…")
-      }
-    }.padding().navigationTitle("Review").navigationBarTitleDisplayMode(.inline)
+      } else { ProgressView("Loading cards…") }
+      closeButton
+    }
+  }
+
+  private var undoButton: some View {
+    Button("Undo last grade", systemImage: "arrow.uturn.backward", action: undo)
+  }
+
+  private var closeButton: some View { Button("Close") { dismiss() }.buttonStyle(.bordered) }
+
+  var body: some View {
+    GeometryReader { geometry in
+      let inset: CGFloat = geometry.size.width >= 600 ? 36 : 16
+      let height = max(0, geometry.size.height - 2 * inset)
+      ScrollView {
+        VStack(spacing: 16) {
+          session(width: geometry.size.width - 2 * inset, height: min(height, 560))
+        }.frame(maxWidth: 620).frame(maxWidth: .infinity, minHeight: height)
+          .padding(inset)
+      }.scrollBounceBehavior(.basedOnSize).id(card?.id)
+    }.background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.925))
+      .tint(Color(uiColor: .systemBlue))
+      .toolbar(.hidden, for: .navigationBar)
       .sheet(item: $source) { book in
         if let card { ReviewSource(book: book, card: card) }
       }

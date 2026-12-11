@@ -166,6 +166,9 @@ final class MobileTests: XCTestCase {
 
   func testReviewSourceAndUndo() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
@@ -176,13 +179,28 @@ final class MobileTests: XCTestCase {
       XCTAssertTrue(app.frame.contains(button.frame), label)
       button.tap()
     }
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = "Review session " + name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
     let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes, 1 card'")).firstMatch
     XCTAssertTrue(notebook.waitForExistence(timeout: 12), app.debugDescription)
     notebook.tap()
     openNotebookSettings(app)
     tap("Review")
-    tap("Show answer")
-    tap("Open source")
+    XCTAssertTrue(app.staticTexts["Card 1 of 1"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Close"].isHittable)
+    capture("question")
+    tap("Show Answer")
+    let grades = ["Again", "Hard", "Good", "Easy"].map { app.buttons[$0] }
+    for (left, right) in zip(grades, grades.dropFirst()) {
+      XCTAssertLessThan(left.frame.midX, right.frame.midX)
+      XCTAssertTrue(app.frame.contains(right.frame))
+    }
+    capture("answer")
+    tap("Jump to PDF")
     XCTAssertTrue(app.otherElements["Active recall"].firstMatch.waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["Page 2 of 2"].waitForExistence(timeout: 5), app.debugDescription)
     tap("Review previous page")
@@ -191,16 +209,21 @@ final class MobileTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Page 2 of 2"].waitForExistence(timeout: 5), app.debugDescription)
     tap("Return to review")
     tap("Hard")
-    XCTAssertTrue(app.staticTexts["1 reviewed · 0% recalled"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Accuracy: 0%"].waitForExistence(timeout: 5))
     tap("Undo last grade")
     tap("Good")
-    XCTAssertTrue(app.staticTexts["1 reviewed · 100% recalled"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Accuracy: 100%"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["1 card reviewed"].exists)
+    capture("completion")
+    tap("Grade details")
+    XCTAssertTrue(app.staticTexts["Good and Easy count as recalled."].waitForExistence(timeout: 5))
+    tap("Grade details")
     tap("Review all cards early")
     tap("Start review")
-    tap("Show answer")
+    tap("Show Answer")
     XCTAssertEqual(app.buttons["Good"].value as? String, "6 days")
     tap("Good")
-    XCTAssertTrue(app.staticTexts["No cards due"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Review Complete"].waitForExistence(timeout: 5))
   }
 
   func testStudy() {
@@ -243,7 +266,7 @@ final class MobileTests: XCTestCase {
     let line = app.otherElements["Active recall"].firstMatch
     XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
     line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    openSelectedEditor(app)
+    tapSelectionAction("Edit Card", in: app, toolbar: "Saved PDF highlight actions")
     XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
     tap("Cancel")
     // Holding a saved highlight must still allow a second, overlapping excerpt.
@@ -258,6 +281,7 @@ final class MobileTests: XCTestCase {
     word.tap()
     XCTAssertTrue(app.navigationBars["Overlapping highlights"].waitForExistence(timeout: 5), app.debugDescription)
     tapPresentedCard("Second excerpt", in: app)
+    tapSelectionAction("Edit Card", in: app, toolbar: "Saved PDF highlight actions")
     XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
     XCTAssertEqual(app.textFields["Title"].value as? String, "Second excerpt")
     // On the Mini the first swipe can expand the sheet without scrolling
@@ -285,9 +309,9 @@ final class MobileTests: XCTestCase {
     tap("Cancel")
     openNotebookSettings(app)
     tap("Review")
-    tap("Show answer")
+    tap("Show Answer")
     tap("Good")
-    XCTAssertTrue(app.staticTexts["No cards due"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Review Complete"].waitForExistence(timeout: 5))
     tap("Done")
     openNotebookSettings(app)
     tap("Review")
@@ -426,17 +450,28 @@ extension MobileTests {
     tapVisibleCenter(app.buttons["Cancel"], in: app)
     XCTAssertTrue(deck.waitForExistence(timeout: 5) && deck.isHittable)
     XCTAssertLessThan(notebook.frame.midX, deck.frame.midX)
+    tapVisibleCenter(app.buttons["Search review decks"], in: app)
+    query.tap()
+    query.typeText("Prac")
+    XCTAssertFalse(notebook.exists)
     deck.tap()
-    let answer = app.buttons["Show answer"]
+    let answer = app.buttons["Show Answer"]
     XCTAssertTrue(answer.waitForExistence(timeout: 5))
+    let sessionShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    sessionShot.name = "Review from shelf"
+    sessionShot.lifetime = .keepAlways
+    add(sessionShot)
     answer.tap()
     app.buttons["Good"].tap()
-    app.navigationBars["Review"].buttons.element(boundBy: 0).tap()
+    app.buttons["Done"].tap()
     let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0 due, 1 card'"), object: deck)
     XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 6), .completed)
+    XCTAssertEqual(query.value as? String, "Prac")
+    XCTAssertFalse(notebook.exists)
+    tapVisibleCenter(app.buttons["Cancel"], in: app)
     notebook.tap()
     XCTAssertTrue(app.staticTexts["No cards due"].waitForExistence(timeout: 5))
-    app.navigationBars["Review"].buttons.element(boundBy: 0).tap()
+    app.buttons["Close"].tap()
     app.buttons["Filter review decks"].tap()
     app.buttons["Due"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["No decks due"].waitForExistence(timeout: 5))
@@ -477,10 +512,10 @@ extension MobileTests {
     tap("library-Review")
     tap("Study schedule")
     tap("Review library (1)")
-    tap("Show answer")
+    tap("Show Answer")
     tap("Again")
     tap("Undo last grade")
-    app.navigationBars["Review"].buttons.element(boundBy: 0).tap()
+    tap("Close")
     XCTAssertTrue(app.buttons["Review library (1)"].waitForExistence(timeout: 5))
     app.navigationBars["Study schedule"].buttons.element(boundBy: 0).tap()
     tap("New deck")
@@ -492,9 +527,9 @@ extension MobileTests {
     tap("Select visible")
     tap("Add selected (1)")
     tap("Review due cards (1)")
-    tap("Show answer")
+    tap("Show Answer")
     tap("Good")
-    app.navigationBars["Review"].buttons.element(boundBy: 0).tap()
+    tap("Done")
     XCTAssertTrue(app.buttons["Review due cards (0)"].waitForExistence(timeout: 5))
     let member = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Recall'")).firstMatch
     XCTAssertTrue(member.waitForExistence(timeout: 5))
@@ -3150,8 +3185,8 @@ private func openDocumentActions(_ app: XCUIApplication) {
   }
 }
 
-private func tapSelectionAction(_ label: String, in app: XCUIApplication) {
-  let bar = app.scrollViews["PDF selection actions"].firstMatch
+private func tapSelectionAction(_ label: String, in app: XCUIApplication, toolbar: String = "PDF selection actions") {
+  let bar = app.scrollViews[toolbar].firstMatch
   XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
   let button = bar.buttons["pdf-selection-" + label].firstMatch
   for _ in 0..<5 {

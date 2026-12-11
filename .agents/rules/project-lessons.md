@@ -2284,3 +2284,13 @@ accessible for adding cards through deck management.
 A shelf cover starts a review. Its separate action opens deck management
 or the source notebook. Keep membership, review history and sorting
 intact when the reader refreshes the library after opening a member.
+
+### Flashcard review sessions
+
+Deck covers and notebooks present the same fitted review sheet. Refresh
+shelf counts on dismissal while preserving its search, sort and filter.
+Deck management and the study schedule can also push a review screen. Attach dismissal to the session itself so Close
+and Done return to the correct caller in both paths. Keep the no-due
+state distinct from a completed grading session, where undo still
+applies. Share card typography and completion metrics across platforms
+while leaving queue changes and scheduling with the active session.
