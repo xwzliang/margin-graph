@@ -1939,3 +1939,8 @@ the same whitespace normalization used on save.
   Character counts miss word wrapping and wide glyphs. When a crop replaces
   OCR on the map, reserve only the image slot. Check rendered heights for
   title-only, untitled, mixed-script and annotated cards.
+- On a physical iPhone running iOS 26, a map with one card can expose that
+  card as a button covering the entire drop canvas. Group the canvas
+  children in an explicit accessibility container and hide the clear
+  deselection background from accessibility. At 100% zoom, check the
+  button width against the 220-point card and tap it to open its actions.

@@ -1501,6 +1501,9 @@ extension MobileTests {
     }
     tap("book-Field notes")
     tap("Map")
+    let card = app.buttons["Active recall"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 6))
+    XCTAssertEqual(card.frame.width, 220, accuracy: 2, "A single card must keep its own hit target")
     tap("Active recall")
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
     let pencil = app.buttons["Edit selected card"]

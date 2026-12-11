@@ -794,7 +794,11 @@ private struct ZoomCanvas<Content: View>: View {
       VStack(spacing: 0) {
         GeometryReader { viewport in
           ScrollView([.horizontal, .vertical]) {
-            content(scale).frame(width: width, height: height).scaleEffect(
+            content(scale)
+              // Keep the canvas as a separate accessibility container. On
+              // iOS 26 a lone card otherwise inherits the drop area's bounds.
+              .accessibilityElement(children: .contain)
+              .frame(width: width, height: height).scaleEffect(
               scale, anchor: .topLeading
             )
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
@@ -804,6 +808,7 @@ private struct ZoomCanvas<Content: View>: View {
             }
             .background {
               Color.clear.contentShape(Rectangle()).onTapGesture { toolbarID = nil }
+                .accessibilityHidden(true)
             }
             .overlay { MapDropMarker(drag: drag, frames: frames, scale: scale) }
             .onDrop(of: freeform ? [] : [MapDrag.type],
