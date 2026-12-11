@@ -52,6 +52,27 @@ extension MindMapInteractionPerformanceTests {
         XCTAssertTrue(MindMapBranchGeometry.build(cards: cards, frames: frames, visible: [parent]).isEmpty)
     }
 
+    func testFoldedBranchUsesParentColorAndFollowsMovedParent() throws {
+        let topic = UUID()
+        var parent = NoteCard(topicId: topic, title: "Parent", colorIndex: 2)
+        var child = NoteCard(topicId: topic, title: "Child", groupNoteId: parent.id, colorIndex: 4)
+        let frame = CGRect(x: 40, y: 30, width: 220, height: 60)
+        let frames = [parent.id: frame, child.id: frame.offsetBy(dx: 300, dy: 60)]
+        let expanded = MindMapBranchGeometry.build(cards: [parent, child], frames: frames, visible: Set(frames.keys))
+        XCTAssertEqual(expanded.map(\.targetID), [child.id])
+        XCTAssertEqual(expanded.first?.colorIndex, parent.colorIndex)
+        parent.isFolded = true
+        child.isFolded = true
+        let folded = MindMapBranchGeometry.build(cards: [parent, child], frames: frames, visible: [parent.id])
+        XCTAssertEqual(folded.count, 1)
+        let stem = try XCTUnwrap(folded.first)
+        XCTAssertNil(stem.targetID)
+        XCTAssertEqual(stem.path.boundingBoxOfPath, CGRect(x: frame.maxX, y: frame.midY, width: 14, height: 0))
+        let moved = frame.offsetBy(dx: 45, dy: -20)
+        XCTAssertEqual(stem.moving(frames: [parent.id: moved]).path.currentPoint, MindMapBranchGeometry.foldCenter(moved))
+        XCTAssertTrue(MindMapBranchGeometry.build(cards: [child], frames: frames, visible: [child.id]).isEmpty)
+    }
+
     @MainActor
     func testDisplayImagesReuseDecodedRepresentationWithoutCachingFailures() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

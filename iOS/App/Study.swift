@@ -70,8 +70,10 @@ struct Branch: Identifiable {
 struct MobileMapLayout {
   var tree: TreeLayoutResult
   var inset = CGPoint.zero
+  // Space for the fold control around its usual center in a pinned layout.
+  private var foldClearance: [UUID: CGFloat] = [:]
 
-  init(_ cards: [NoteCard], freeform: Bool, extraHeights: [UUID: CGFloat] = [:]) {
+  init(_ cards: [NoteCard], freeform: Bool, extraHeights: [UUID: CGFloat] = [:], foldable: Set<UUID> = []) {
     tree = TreeLayout.layout(cards: cards, extraHeights: extraHeights)
     guard freeform else { return }
     let pins = Dictionary(
@@ -117,6 +119,28 @@ struct MobileMapLayout {
       }
       tree.frames[card.id] = frame
     }
+    // Test the largest touch target against nearby packed frames once during layout.
+    for id in foldable {
+      guard let frame = tree.frames[id] else { continue }
+      let center = MindMapBranchGeometry.foldCenter(frame)
+      for x in tiles(center.x - 36, center.x + 36) {
+        for y in tiles(center.y - 36, center.y + 36) {
+          for other in occupied[x]?[y] ?? [] where other != frame {
+            let dx = max(other.minX - center.x, center.x - other.maxX)
+            let dy = max(other.minY - center.y, center.y - other.maxY)
+            let distance = max(0, dx, dy)
+            if distance < 36 { foldClearance[id] = min(foldClearance[id] ?? 36, distance) }
+          }
+        }
+      }
+    }
+  }
+
+  func foldCenter(for id: UUID, frame: CGRect, hitSize: CGFloat) -> CGPoint {
+    if let clearance = foldClearance[id], clearance < hitSize / 2 {
+      return CGPoint(x: frame.maxX, y: frame.minY)
+    }
+    return MindMapBranchGeometry.foldCenter(frame)
   }
 
   func destination(from origin: CGPoint, drag: CGSize, scale: CGFloat) -> CGPoint {
@@ -204,7 +228,7 @@ struct Study: View {
       let fitsDock = cardWidth >= MapCardDock.requiredWidth(buttons: 3, scale: zoom)
       let dockID = arranging || !fitsDock ? nil : toolbarID
       let extra = dockID.map { [$0: MapCardDock.height(scale: zoom)] } ?? [:]
-      let placement = MobileMapLayout(visibleCards, freeform: freeform, extraHeights: extra)
+      let placement = MobileMapLayout(visibleCards, freeform: freeform, extraHeights: extra, foldable: parents)
       let layout = placement.tree
       let width = (layout.frames.values.map(\.maxX).max() ?? 0) + 40
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
@@ -222,7 +246,7 @@ struct Study: View {
       ) {
         scale in
         ZStack(alignment: .topLeading) {
-          MapConnectors(rows: rows, links: links, frames: layout.frames, drag: freeformDrag, scale: scale,
+          MapConnectors(nodes: visibleCards.map { MindMapBranchGeometry.Node($0, parents: parents) }, links: links, frames: layout.frames, drag: freeformDrag, scale: scale,
                         searching: searching, matches: matchIDs)
           ForEach(rows) { row in
             if let r = layout.frames[row.id] {
@@ -276,6 +300,7 @@ struct Study: View {
               if !(freeform && arranging) && parents.contains(row.id) {
                 // Keep the fold target independent of the card drag recognizer.
                 let hit = min(72, max(26, 44 / scale))
+                let center = placement.foldCenter(for: row.id, frame: r, hitSize: hit)
                 Button { fold(row.card) } label: {
                   MapFoldSymbol(accentColor: tint.accent, isFolded: row.card.isFolded, scale: scale)
                     .scaleEffect(1 / scale)
@@ -285,10 +310,7 @@ struct Study: View {
                 .accessibilityLabel(row.card.isFolded ? "Expand" : "Collapse")
                 .disabled(row.requiredForSearch)
                 .accessibilityHint(row.requiredForSearch ? "Expanded to show search matches" : "")
-                // Freeform neighbors can sit close to either side. Keep the
-                // fold badge at the corner so it never covers body text.
-                .offset(x: r.maxX + (freeform ? 0 : 14) - hit / 2,
-                        y: (freeform ? r.minY : r.midY) - hit / 2)
+                .offset(x: center.x - hit / 2, y: center.y - hit / 2)
                 .zIndex(1)
               }
             }
@@ -683,11 +705,16 @@ struct Editor: View {
 }
 
 private struct MapConnectors: View {
-  let rows: [Branch]
+  let nodes: [MindMapBranchGeometry.Node]
   let links: [CardLink]
   let frames: [UUID: CGRect]
   let drag: FreeformDrag
   let scale: CGFloat
+  @State private var branches: [MindMapBranchGeometry] = []
+  private struct BranchLayout: Equatable {
+    let nodes: [MindMapBranchGeometry.Node]
+    let frames: [UUID: CGRect]
+  }
   @State private var restingPaths: [UUID: ReferenceLinkGeometry.Geometry] = [:]
   private struct ReferenceLayout: Equatable {
     let links: [CardLink]
@@ -702,27 +729,30 @@ private struct MapConnectors: View {
       if let moving {
         // Keep the resting connectors in their own drawing layer. Only
         // edges incident on this card redraw as the finger moves.
-        layer(rows.filter { $0.id != moving && $0.card.groupNoteId != moving },
+        layer(branches.filter { $0.sourceID != moving && $0.targetID != moving },
               links.filter { $0.sourceCardId != moving && $0.targetCardId != moving })
-        layer(rows.filter { $0.id == moving || $0.card.groupNoteId == moving },
+        layer(branches.filter { $0.sourceID == moving || $0.targetID == moving },
               links.filter { $0.sourceCardId == moving || $0.targetCardId == moving }, drag: drag)
       } else {
-        layer(rows, links)
+        layer(branches, links)
       }
     }.allowsHitTesting(false)
+    .onChange(of: BranchLayout(nodes: nodes, frames: frames), initial: true) { _, layout in
+      branches = MindMapBranchGeometry.build(nodes: layout.nodes, frames: layout.frames)
+    }
     .onChange(of: ReferenceLayout(links: links, frames: frames), initial: true) { _, layout in
       restingPaths = ReferenceLinkGeometry.paths(links: layout.links, frames: layout.frames)
     }
   }
 
-  private func layer(_ rows: [Branch], _ links: [CardLink], drag: FreeformDrag? = nil) -> some View {
-    MapConnectorLayer(rows: rows, links: links, peers: self.links, frames: frames, drag: drag,
+  private func layer(_ branches: [MindMapBranchGeometry], _ links: [CardLink], drag: FreeformDrag? = nil) -> some View {
+    MapConnectorLayer(branches: branches, links: links, peers: self.links, frames: frames, drag: drag,
                       restingPaths: restingPaths, scale: scale, searching: searching, matches: matches)
   }
 }
 
 private struct MapConnectorLayer: View {
-  let rows: [Branch]
+  let branches: [MindMapBranchGeometry]
   let links: [CardLink]
   let peers: [CardLink]
   let frames: [UUID: CGRect]
@@ -740,13 +770,10 @@ private struct MapConnectorLayer: View {
       return id == moving ? card.offsetBy(dx: offset.width, dy: offset.height) : card
     }
     return Canvas { context, _ in
-      for row in rows {
-        if let parent = row.card.groupNoteId, let a = frame(parent), let b = frame(row.id) {
-          let dim = searching && !matches.contains(parent) && !matches.contains(row.id)
-          let color = MarginNoteTheme.cardColors(for: row.card.colorIndex).border
-          context.stroke(Path(TreeLayout.connectorPath(from: a, to: b)),
-                         with: .color(color.opacity(dim ? 0.18 : 1)), lineWidth: 2)
-        }
+      for branch in branches {
+        let path = moving == nil ? branch : branch.moving(frameFor: frame)
+        let dimmed = searching && branch.targetID.map { !matches.contains($0) && !matches.contains(branch.sourceID) } == true
+        path.draw(in: context, scale: scale, dimmed: dimmed)
       }
       for link in links {
         let geometry = moving == nil ? restingPaths[link.id]

@@ -641,7 +641,7 @@ public struct MindMapCanvasView: View {
         let accentColor = MarginNoteTheme.cardColors(for: card.colorIndex).accent
         let isFolded = card.isFolded
         let hitSize: CGFloat = max(26.0, 15 * viewport.zoomScale + 10)
-        let screenCenter = viewport.canvasToScreen(CGPoint(x: frame.maxX + 14, y: frame.midY))
+        let screenCenter = viewport.canvasToScreen(MindMapBranchGeometry.foldCenter(frame))
 
         Button {
             onToggleFold(card.id, !isFolded)
@@ -963,12 +963,10 @@ public struct MindMapCanvasView: View {
             let moving = draggingCardID == resting.sourceID || (draggingCardID != nil && draggingCardID == resting.targetID)
             let branch = moving ? resting.moving(frames: frames) : resting
             guard branch.intersects(visibleRect) else { continue }
-            let baseColor = MarginNoteTheme.cardColors(for: branch.colorIndex).accent
             let sourceMatch = isSearching && (cardIndex[branch.sourceID].map { MindMapSearchMatcher.matches(card: $0, query: searchQuery, scope: searchScope) } ?? false)
             let targetMatch = isSearching && (branch.targetID.flatMap { cardIndex[$0] }.map { MindMapSearchMatcher.matches(card: $0, query: searchQuery, scope: searchScope) } ?? false)
             let dimmed = isSearching && branch.targetID != nil && !sourceMatch && !targetMatch
-            context.stroke(Path(branch.path), with: .color(dimmed ? baseColor.opacity(0.18) : baseColor),
-                           style: StrokeStyle(lineWidth: 1.8 / viewport.zoomScale, lineCap: .round))
+            branch.draw(in: context, scale: viewport.zoomScale, dimmed: dimmed)
         }
 
         // Geometry is independent of pan/zoom. Rebuild only incident links while dragging.

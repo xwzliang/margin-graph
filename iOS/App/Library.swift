@@ -236,7 +236,7 @@ struct MobileApp: App {
               }
               try self.refresh()
             }
-          } else if CommandLine.arguments.contains("-sampleMapArrows") {
+          } else if CommandLine.arguments.contains("-sampleMapArrows") || CommandLine.arguments.contains("-sampleMapBranch") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }
               var observation = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Observation",
@@ -245,11 +245,19 @@ struct MobileApp: App {
                                       notesText: "What supports the observation?", startPage: 1)
               observation.mindPos = CGPoint(x: 40, y: 40)
               evidence.mindPos = CGPoint(x: 40, y: 280)
+              let hierarchy = CommandLine.arguments.contains("-sampleMapBranch")
+              if hierarchy {
+                observation.colorIndex = 2
+                evidence.colorIndex = 4
+                evidence.groupNoteId = observation.id
+              }
               for card in [observation, evidence] { try fixture.insertCard(card) }
-              try fixture.insertLink(CardLink(topicId: topic.id, sourceCardId: observation.id,
-                                              targetCardId: evidence.id, label: "Supports"))
-              try fixture.insertLink(CardLink(topicId: topic.id, sourceCardId: evidence.id,
-                                              targetCardId: observation.id, label: "Refers back"))
+              if !hierarchy {
+                try fixture.insertLink(CardLink(topicId: topic.id, sourceCardId: observation.id,
+                                                targetCardId: evidence.id, label: "Supports"))
+                try fixture.insertLink(CardLink(topicId: topic.id, sourceCardId: evidence.id,
+                                                targetCardId: observation.id, label: "Refers back"))
+              }
               try self.refresh()
             }
           } else if CommandLine.arguments.contains("-sampleOverview") {

@@ -6,6 +6,23 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  func testFreeformFoldControlClearsCloseNeighbors() throws {
+    let topic = UUID()
+    var parent = NoteCard(topicId: topic, title: "Root")
+    parent.mindPos = CGPoint(x: 40, y: 40)
+    var child = NoteCard(topicId: topic, title: "Child", groupNoteId: parent.id)
+    let width = TreeLayoutConfiguration().nodeSize.width
+    child.mindPos = CGPoint(x: 40 + width + 24, y: 40)
+    let layout = MobileMapLayout([parent, child], freeform: true, foldable: [parent.id])
+    let frame = try XCTUnwrap(layout.tree.frames[parent.id])
+    XCTAssertEqual(layout.foldCenter(for: parent.id, frame: frame, hitSize: 44),
+                   CGPoint(x: frame.maxX, y: frame.minY))
+    child.mindPos = CGPoint(x: 40 + width + 80, y: 40)
+    let roomy = MobileMapLayout([parent, child], freeform: true, foldable: [parent.id])
+    XCTAssertEqual(roomy.foldCenter(for: parent.id, frame: frame, hitSize: 44),
+                   MindMapBranchGeometry.foldCenter(frame))
+  }
+
   private let library = Library(id: UUID())
 
   override func setUpWithError() throws {

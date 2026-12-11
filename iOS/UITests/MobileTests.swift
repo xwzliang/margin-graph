@@ -1019,6 +1019,44 @@ extension MobileTests {
     tap("Close Search")
   }
 
+  func testMindMapBranchAppearance() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch"]
+    app.launch()
+    func capture(_ name: String) {
+      let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      attachment.name = name
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    if app.buttons["Use tree layout"].exists { app.buttons["Use tree layout"].tap() }
+    app.buttons["Fit map"].tap()
+    let parent = app.buttons["Observation"], child = app.buttons["Evidence"]
+    XCTAssertTrue(parent.isHittable && child.isHittable)
+    XCTAssertGreaterThan(child.frame.minX, parent.frame.maxX)
+    capture("Expanded hierarchy")
+    app.buttons["Zoom out"].tap()
+    let collapse = app.buttons["Collapse"]
+    let branchOffset = collapse.frame.midY - parent.frame.midY
+    collapse.tap()
+    XCTAssertFalse(child.exists)
+    let expand = app.buttons["Expand"]
+    XCTAssertTrue(expand.isHittable)
+    // The branch attaches to the layout frame, which includes the card's
+    // bottom clearance. Keep the same attachment point through the fold.
+    XCTAssertEqual(expand.frame.midY - parent.frame.midY, branchOffset, accuracy: 1)
+    capture("Folded hierarchy")
+    expand.tap()
+    XCTAssertTrue(child.waitForExistence(timeout: 4))
+  }
+
   func testDirectedMapReferences() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

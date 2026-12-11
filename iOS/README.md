@@ -408,6 +408,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   references have a head at each end, and overlapping references use separate
   lanes. As on Mac, selecting a card shows its explicit references. Inline
   text links stay visible between cards in the current map.
+  Parent–child branches use the parent’s accent and keep the same line
+  thickness when zooming. A folded branch ends in a short stem. In a
+  crowded freeform layout its expand button moves to the corner if the
+  usual touch target would cover a neighboring card.
 - Select a MindMap card and choose **Notebook Settings → Copy from Card**, or touch and
   hold its outline row. **Copy Title** copies the stored title. **Copy Note
   Content** uses the excerpt, then notes, then title. **Copy Video Timestamp**

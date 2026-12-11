@@ -2345,3 +2345,12 @@ endpoints for a two-way reference and retain its direction when the note
 text also links the cards. Keep dash lengths in screen points during zoom.
 During a freeform drag, resolve the moving frame on demand and reuse the
 stationary paths. Include the full set of peer links when computing lanes.
+
+### MindMap hierarchy branches on touch screens
+
+Build paths from the visible cards’ normalized parents and current fold
+state. Determine which cards have children before pruning descendants.
+Otherwise a collapsed parent disappears from the set of parents and loses
+its stem. Use the parent’s accent and compensate stroke width for zoom.
+For pinned layouts, check neighboring frames against the fold button’s
+touch target. Use the Mac stem endpoint whenever there is room.
