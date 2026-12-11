@@ -101,7 +101,11 @@ extension NoteCard {
     }
     let segments = excerptSegments.flatMap(\.rects).filter(valid)
     var seen = Set<HighlightRect>()
-    return (segments.isEmpty ? highlightRects.filter(valid) : segments).filter {
+    let stored = segments.isEmpty ? highlightRects.filter(valid) : segments
+    if stored.isEmpty, (highlightPicHash ?? "").isEmpty, videoStartTime == nil, mediaType != "video" {
+      return PDFHighlightResolver.lineRectsFromEndpoints(for: self, in: pdf).filter(valid)
+    }
+    return stored.filter {
       seen.insert($0).inserted
     }
   }
@@ -917,7 +921,7 @@ struct Reader: View {
         self.selectionDraft = nil
       }
     }) { excerpt in
-      SelectionPicker(selection: excerpt, cards: cards, books: books, selected: selected) {
+      SelectionPicker(selection: excerpt, cards: cards, books: books, selected: selected, pdf: pages.view.document) {
         selectionDraft = $0
       }
     }

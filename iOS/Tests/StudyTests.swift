@@ -1078,6 +1078,76 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testEndpointOnlyImportedPassage() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    pages.show(book, library: library, cards: [])
+    let pdf = try XCTUnwrap(pages.view.document)
+    pages.query = "Active recall"
+    pages.find()
+    var legacy = try pages.excerpt(topic: topic.id)
+    let heading = try XCTUnwrap(legacy.highlightRects.first)
+    legacy.startPos = CGPoint(x: heading.bounds.minX + 1, y: heading.bounds.midY)
+    legacy.endPos = CGPoint(x: heading.bounds.maxX - 1, y: heading.bounds.midY)
+    legacy.highlightRects = []
+    try db.insertCard(legacy)
+    let imported = try XCTUnwrap(db.getCard(id: legacy.id))
+    let line = try XCTUnwrap(imported.lines(in: pdf).first)
+    XCTAssertEqual(line.page, 1)
+    XCTAssertEqual(line.x, heading.x, accuracy: 1)
+    XCTAssertEqual(line.width, heading.width, accuracy: 1)
+    pages.mark([imported])
+    pages.reveal(imported)
+    XCTAssertEqual(pages.page, 1)
+    let page = try XCTUnwrap(pdf.page(at: line.page))
+    let point = pages.view.convert(CGPoint(x: line.bounds.midX, y: line.bounds.midY), from: page)
+    XCTAssertEqual(pages.hits(at: point), [legacy.id])
+    XCTAssertEqual(pages.cardsOnPage(1, cards: [imported]).map(\.id), [legacy.id])
+    pages.query = "recalling"
+    pages.find()
+    XCTAssertThrowsError(try pages.emphasisEdits(topic: topic.id, selected: nil, cards: [imported], books: [book]))
+    pages.query = "Active"
+    pages.find()
+    let mark = try XCTUnwrap(pages.emphasisEdits(topic: topic.id, selected: nil, cards: [imported], books: [book]).first)
+    try mark.apply(in: db, forward: true)
+    XCTAssertEqual(try db.getCard(id: legacy.id)?.highlightRects, [])
+    var moved = try XCTUnwrap(db.getCard(id: legacy.id))
+    moved.endPos = moved.startPos
+    try db.updateCard(moved)
+    XCTAssertTrue(moved.lines(in: pdf).isEmpty)
+    XCTAssertThrowsError(try mark.apply(in: db, forward: false))
+
+    pages.query = "Field notes"
+    pages.find()
+    let first = try pages.excerpt(topic: topic.id)
+    let firstLine = try XCTUnwrap(first.highlightRects.first)
+    let draft = try SelectionUse.passage.draft(imported, selection: first, books: [book], pdf: pdf)
+    XCTAssertEqual(draft.excerptSegments.map(\.text), ["Active recall", "Field notes"])
+    XCTAssertEqual(draft.excerptSegments.first?.rects, [line])
+    XCTAssertEqual(draft.excerptSegments.last?.rects, first.highlightRects)
+
+    var backwards = imported
+    backwards.endPage = 0
+    backwards.startPos = imported.endPos
+    backwards.endPos = CGPoint(x: firstLine.bounds.minX + 1, y: firstLine.bounds.midY)
+    let across = backwards.lines(in: pdf)
+    XCTAssertEqual(across.first?.page, 0)
+    XCTAssertEqual(across.last?.page, 1)
+    XCTAssertGreaterThan(across.count, 2)
+    backwards.highlightRects = [firstLine]
+    XCTAssertEqual(backwards.lines(in: pdf), [firstLine])
+    backwards.highlightRects = []
+    backwards.endPage = Int.max
+    XCTAssertTrue(backwards.lines(in: pdf).isEmpty)
+    XCTAssertThrowsError(try SelectionUse.passage.draft(backwards, selection: first, books: [book], pdf: pdf))
+    backwards.endPage = 0
+    backwards.startPos = CGPoint(x: CGFloat.nan, y: 0)
+    XCTAssertTrue(backwards.lines(in: pdf).isEmpty)
+  }
+
   @MainActor func testPDFPassageEmphasis() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

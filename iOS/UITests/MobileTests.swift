@@ -1068,6 +1068,40 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testEndpointOnlyImportedPassage() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleEndpointPassage"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    tap("book-Field notes")
+    tap("Find")
+    let search = app.textFields["Find in PDF"]
+    search.tap()
+    search.typeText("Active\n")
+    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    tap("More")
+    tap("Emphasize")
+    tap("More")
+    tap("Undo Emphasize")
+    tap("More")
+    tap("Redo Emphasize")
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "Recovered endpoint highlight"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tap("More")
+    tap("Cards on this page")
+    tapPresentedCard("Legacy passage, Recall the idea before checking your notes.", in: app)
+    XCTAssertTrue(app.textFields["Title"].waitForExistence(timeout: 6))
+    tap("Cancel")
+  }
+
   func testPDFPassageEmphasis() {
     continueAfterFailure = false
     let app = XCUIApplication()

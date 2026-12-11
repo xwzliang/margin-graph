@@ -1934,6 +1934,15 @@ the same whitespace normalization used on save.
   Keep the divider's touch regions adjacent along its axis, and commit
   the pane size only when the drag ends.
 
+### Legacy PDF selection endpoints
+
+- Imported cards can have two PDFKit page points and no stored rectangles.
+  Use the shared Mac selection resolver for those cards. Prefer explicit
+  segment or highlight rectangles. Keep page-only notes as page jumps.
+- When appending a passage, materialize the old coordinates on the draft
+  before replacing its endpoints. Check a selection that starts on a later
+  page and ends on an earlier one, and reject an unresolved original anchor.
+
 ### PDF passage emphasis on mobile
 
 - In a tall iPad split pane two pages can fit at once. A PDFKit search

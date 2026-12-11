@@ -25,14 +25,14 @@ enum SelectionUse: String, CaseIterable {
     // A page-only note has no rectangle to carry its old location into a
     // different page. Keep that anchor intact.
     if card.highlightRects.isEmpty, card.excerptSegments.allSatisfy({ $0.rects.isEmpty }),
-      let page = card.startPage
+      (card.startPos == nil || card.endPos == nil), let page = card.startPage
     {
       return page == selection.startPage && (card.endPage ?? page) == page
     }
     return true
   }
 
-  func draft(_ card: NoteCard, selection: NoteCard, books: [Document]) throws -> NoteCard {
+  func draft(_ card: NoteCard, selection: NoteCard, books: [Document], pdf: PDFDocument? = nil) throws -> NoteCard {
     guard accepts(card, selection: selection, books: books) else {
       throw DatabaseError.open("Choose a compatible card in this notebook.")
     }
@@ -44,15 +44,24 @@ enum SelectionUse: String, CaseIterable {
     case .notes:
       result.notesText += (result.notesText.isEmpty ? "" : "\n\n") + text
     case .passage:
-      var parts = card.effectiveSegments
+      // Keep the old passage when an edit adds the first stored rectangles.
+      if result.highlightRects.isEmpty, result.excerptSegments.allSatisfy({ $0.rects.isEmpty }),
+        result.startPos != nil, result.endPos != nil {
+        let lines = pdf.map { result.lines(in: $0) } ?? []
+        guard !lines.isEmpty else {
+          throw DatabaseError.open("The original passage could not be located in this PDF.")
+        }
+        result.highlightRects = lines
+      }
+      var parts = result.effectiveSegments
       let lines = Set(selection.highlightRects)
       guard !parts.contains(where: { Set($0.rects) == lines }) else {
         throw DatabaseError.open("This passage is already on the card.")
       }
       // Some imported cards retain only aggregate geometry. Keep those
       // highlights separate instead of assigning them to an arbitrary quote.
-      if !card.highlightRects.isEmpty && parts.allSatisfy({ $0.rects.isEmpty }) {
-        parts.append(ExcerptSegment(rects: card.highlightRects))
+      if !result.highlightRects.isEmpty && parts.allSatisfy({ $0.rects.isEmpty }) {
+        parts.append(ExcerptSegment(rects: result.highlightRects))
       }
       parts.append(ExcerptSegment(text: text, rects: selection.highlightRects))
       if (result.bookMD5 ?? "").isEmpty { result.bookMD5 = selection.bookMD5 }
@@ -110,6 +119,7 @@ struct SelectionPicker: View {
   let cards: [NoteCard]
   let books: [Document]
   let selected: UUID?
+  let pdf: PDFDocument?
   let choose: (NoteCard) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var use = SelectionUse.passage
@@ -143,7 +153,7 @@ struct SelectionPicker: View {
           ForEach(matches) { card in
             Button {
               do {
-                choose(try use.draft(card, selection: selection, books: books))
+                choose(try use.draft(card, selection: selection, books: books, pdf: pdf))
                 dismiss()
               } catch { self.error = error.localizedDescription }
             } label: {
@@ -399,6 +409,8 @@ struct PassageEmphasisEdit: Identifiable {
       let before = PassageMarks(card)
       guard var current = try db.getCard(id: card.id), current.topicId == card.topicId,
             current.bookMD5 == card.bookMD5, current.highlightRects == card.highlightRects,
+            current.startPage == card.startPage, current.endPage == card.endPage,
+            current.startPos == card.startPos, current.endPos == card.endPos,
             current.excerptSegments == card.excerptSegments, current.highlightText == card.highlightText,
             PassageMarks(current) == (forward ? before : after) else {
         throw DatabaseError.open("This passage changed. Reopen the notebook and select the text again.")

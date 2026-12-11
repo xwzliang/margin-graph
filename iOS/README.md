@@ -107,6 +107,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   you have moved away from the selected card. The same panel imports PDF
   highlights and opens replacement, restore and redo previews. Restore
   and redo appear only when the corresponding version exists.
+- Imported cards that store only the start and end of a PDF selection regain
+  their highlights when the source opens. Selecting the card jumps to the
+  passage. Adding another passage keeps the original anchored text.
 - Select text inside a PDF card highlight and choose **More → Emphasize** to
   add the Mac’s dotted blue underline. When highlights overlap, choose the card
   that should own it. Tap the dotted line to delete emphasis. **More** also
