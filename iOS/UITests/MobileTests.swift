@@ -1030,9 +1030,20 @@ extension MobileTests {
     func position(_ frame: CGRect) -> CGFloat { wide ? frame.midX : frame.midY }
     let resized = position(grip.frame)
     XCTAssertGreaterThan(resized, position(initial) + 20)
+    let find = app.buttons["Find"]
+    let map = app.buttons["Map"]
+    let toolsOnLeft = find.frame.midX < map.frame.midX
     tap("Swap panes")
     XCTAssertLessThan(position(grip.frame), position(initial) - 20)
-    XCTAssertTrue(app.buttons["Find"].isHittable)
+    XCTAssertTrue(find.isHittable)
+    if wide {
+      XCTAssertNotEqual(find.frame.midX < map.frame.midX, toolsOnLeft)
+      tap("Document Options")
+      let continuous = app.buttons["Continuous Scroll"]
+      XCTAssertTrue(continuous.waitForExistence(timeout: 4))
+      XCTAssertTrue(app.frame.contains(continuous.frame))
+      continuous.tap()
+    }
     tap("Swap panes")
     XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
     tap("Fit map")
@@ -1052,7 +1063,10 @@ extension MobileTests {
     XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
     if wide {
       tap("Stack panes")
-      XCTAssertGreaterThan(grip.frame.width, grip.frame.height)
+      let collapse = app.buttons["Collapse document"]
+      XCTAssertTrue(collapse.waitForExistence(timeout: 4))
+      XCTAssertEqual(collapse.frame.midY, grip.frame.midY, accuracy: 2)
+      XCTAssertGreaterThanOrEqual(abs(collapse.frame.midX - grip.frame.midX), 43)
       tap("Place panes side by side")
       XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
     }

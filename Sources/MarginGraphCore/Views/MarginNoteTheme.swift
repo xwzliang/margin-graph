@@ -235,3 +235,29 @@ struct DocumentTabLabel: View {
         }
     }
 }
+
+struct MindMapGrid: View {
+    let origin: CGPoint
+    let scale: CGFloat
+    var lineColor = Color(red: 0.88, green: 0.85, blue: 0.78).opacity(0.4)
+
+    var body: some View {
+        Canvas { context, size in
+            let spacing = max(16, 40 * scale)
+            var path = Path()
+            var x = origin.x.truncatingRemainder(dividingBy: spacing)
+            while x < size.width {
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+                x += spacing
+            }
+            var y = origin.y.truncatingRemainder(dividingBy: spacing)
+            while y < size.height {
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: size.width, y: y))
+                y += spacing
+            }
+            context.stroke(path, with: .color(lineColor), lineWidth: 0.75)
+        }
+    }
+}

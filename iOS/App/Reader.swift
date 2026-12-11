@@ -320,6 +320,7 @@ struct Reader: View {
   @State private var mode = "Automatic"
   @State private var revealSource = 0
   @Environment(\.colorScheme) private var scheme
+  @State private var mapPosition = MapScrollPosition()
   @State private var mapZoom: CGFloat = 1
   @State private var overviewExpanded: Bool?
   @State private var outlineQuery = ""
@@ -469,7 +470,6 @@ struct Reader: View {
           mapSearch.presented = true
         }.keyboardShortcut("f", modifiers: .command)
       }
-      .background(MapPaper())
   }
 
   @ViewBuilder private func studyHeader(map: Bool, matches: [NoteCard]) -> some View {
@@ -551,7 +551,9 @@ struct Reader: View {
       let matches = map ? mapSearch.matches(in: displayed) : []
       VStack(spacing: 0) {
         studyHeader(map: map, matches: matches)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapPosition.headerHeight = $0 }
         Study(
+          position: mapPosition,
           cards: map ? visibleMapCards : cards, links: links + textLines, map: map, selected: selected,
           matchIDs: Set(matches.map(\.id)), search: mapSearch,
           select: { projected in
@@ -613,7 +615,7 @@ struct Reader: View {
             selected = card.id
             reveal(card)
           }
-      }
+      }.background { if map { MapPaper(position: mapPosition) } }
     }
   }
 

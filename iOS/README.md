@@ -172,7 +172,12 @@ device builds. The Mac app still builds through Swift Package Manager.
 - A window wide enough for two 320-point panes opens like the Mac, with the
   mind map on the left and the document on the right. The toolbar gives
   direct access to capture, ink, search, contents when available, page cards
-  and bookmarks. Narrow windows open the document first. Choose **Map** or
+  and bookmarks. Swapping side-by-side panes moves the document tools with
+  the PDF. Drag the center grip to resize, double-tap it for equal panes,
+  or tap either arrow to collapse that side. The arrows run along the
+  divider to leave room for separate touch targets. The MindMap grid
+  follows the cards as you pan and zoom, using the same spacing as on Mac.
+  Narrow windows open the document first. Choose **Map** or
   **Outline** and tap the split icon to stack panes when height permits.
 - Switch documents with the tabs above the page. The **+** beside the tabs
   adds a source. With multiple books open, the down arrow lists them and

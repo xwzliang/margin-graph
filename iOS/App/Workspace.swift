@@ -57,13 +57,13 @@ private struct PaneHandle: View {
       ? (leading ? "chevron.left" : "chevron.right")
       : (leading ? "chevron.up" : "chevron.down")
     return Button(action: document ? hideDocument : hideCards) {
-      Image(systemName: icon).font(.caption.bold())
-        .frame(width: 27, height: 27).background(.regularMaterial, in: Circle())
+      Image(systemName: icon).font(.system(size: 10, weight: .bold))
+        .foregroundStyle(.secondary)
         .frame(width: 44, height: 44).contentShape(Rectangle())
     }.accessibilityLabel(document ? "Collapse document" : "Collapse study pane")
       .offset(
-        x: split.across ? 0 : (leading ? -57 : 57),
-        y: split.across ? (leading ? -57 : 57) : 0)
+        x: split.across ? 0 : (leading ? -44 : 44),
+        y: split.across ? (leading ? -44 : 44) : 0)
   }
   @GestureState private var translation: CGFloat?
 
@@ -82,10 +82,17 @@ private struct PaneHandle: View {
           .offset(x: across ? preview : 0, y: across ? 0 : preview)
           .allowsHitTesting(false)
       }
+      Capsule()
+        .fill(.regularMaterial)
+        .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75))
+        .frame(width: across ? 28 : 116, height: across ? 116 : 28)
+        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+        .opacity(translation == nil ? 1 : 0)
+        .allowsHitTesting(false)
       Capsule().fill(translation == nil ? Color.secondary : Color.accentColor)
-        .frame(width: across ? 6 : 48, height: across ? 48 : 6)
+        .frame(width: across ? 4 : 18, height: across ? 18 : 4)
         .offset(x: across ? preview : 0, y: across ? 0 : preview)
-        .frame(width: across ? 44 : 72, height: across ? 72 : 44)
+        .frame(width: 44, height: 44)
         .contentShape(Rectangle())
         .gesture(
           DragGesture(minimumDistance: 3, coordinateSpace: .global)
@@ -155,7 +162,8 @@ struct NotebookWorkspace<Source: View, Cards: View, Tools: View>: View {
 
   var body: some View {
     GeometryReader { geometry in
-      let size = CGSize(width: geometry.size.width, height: max(0, geometry.size.height - 52))
+      let barHeight = MarginNoteTheme.topToolbarHeight
+      let size = CGSize(width: geometry.size.width, height: max(0, geometry.size.height - barHeight))
       let wide = PaneSplit.fits(size, across: true)
       let tall = PaneSplit.fits(size, across: false)
       let across = wide && (!preferStack || !tall)
@@ -169,11 +177,16 @@ struct NotebookWorkspace<Source: View, Cards: View, Tools: View>: View {
       // A software keyboard can temporarily leave too little height for
       // stacked panes. Keep the active PDF search visible until submission.
       let reading = current == "Read" || (!canSplit && findingText.wrappedValue)
+      let documentOnLeft = both && across && !reversed.wrappedValue
       let split = PaneSplit(
         size: size, across: across, fraction: fraction.wrappedValue, reversed: reversed.wrappedValue
       )
       VStack(spacing: 0) {
         HStack(spacing: 4) {
+          if documentOnLeft {
+            tools()
+            Spacer(minLength: 0)
+          }
           if wide {
             choice("Outline", "list.bullet.indent", current: current)
             choice("Map", "network", current: current)
@@ -222,10 +235,12 @@ struct NotebookWorkspace<Source: View, Cards: View, Tools: View>: View {
                 Image(systemName: "rectangle.split.2x1").frame(width: 44, height: 44)
               }.accessibilityLabel("Restore study pane")
             }
-            Spacer(minLength: 0)
-            if reading || both { tools() }
+            if !documentOnLeft {
+              Spacer(minLength: 0)
+              if reading || both { tools() }
+            }
           }
-        }.padding(.horizontal, 8).frame(height: 52)
+        }.padding(.horizontal, 8).frame(height: barHeight)
           .background(
             scheme == .dark
               ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.headerBarBackground

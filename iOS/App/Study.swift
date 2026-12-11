@@ -5,20 +5,19 @@ func palette(_ index: Int) -> UIColor { UIColor(MarginNoteTheme.cardColors(for: 
 
 struct MapPaper: View {
   @Environment(\.colorScheme) private var scheme
+  let position: MapScrollPosition
+
   var body: some View {
-    Canvas { context, size in
-      var grid = Path()
-      for x in stride(from: CGFloat.zero, to: size.width, by: 20) {
-        grid.move(to: CGPoint(x: x, y: 0))
-        grid.addLine(to: CGPoint(x: x, y: size.height))
+    let origin = CGPoint(x: position.origin.x, y: position.origin.y + position.headerHeight)
+    Group {
+      if scheme == .dark {
+        MindMapGrid(origin: origin, scale: position.scale, lineColor: .white.opacity(0.08))
+          .background(Color(uiColor: .secondarySystemBackground))
+      } else {
+        MindMapGrid(origin: origin, scale: position.scale)
+          .background(MarginNoteTheme.canvasBackground)
       }
-      for y in stride(from: CGFloat.zero, to: size.height, by: 20) {
-        grid.move(to: CGPoint(x: 0, y: y))
-        grid.addLine(to: CGPoint(x: size.width, y: y))
-      }
-      context.stroke(grid, with: .color(.primary.opacity(0.045)), lineWidth: 0.5)
-    }.background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.canvasBackground)
-      .allowsHitTesting(false).accessibilityHidden(true)
+    }.allowsHitTesting(false).accessibilityHidden(true)
   }
 }
 
@@ -179,6 +178,7 @@ extension Database {
 }
 
 struct Study: View {
+  let position: MapScrollPosition
   let cards: [NoteCard]
   let links: [CardLink]
   let map: Bool
@@ -220,7 +220,7 @@ struct Study: View {
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
-        freeform: $freeform, arranging: $arranging, toolbarID: $toolbarID, action: action
+        freeform: $freeform, arranging: $arranging, toolbarID: $toolbarID, action: action, position: position
       ) {
         scale in
         ZStack(alignment: .topLeading) {
@@ -628,9 +628,11 @@ struct MapScrollGeometry {
   }
 }
 
-// Only the overview observes scrolling. Moving the viewport must not rebuild
-// the tree, its connectors or the card views on each frame.
-@Observable private final class MapScrollPosition {
+// Only lightweight overlays and the paper observe scrolling. Keep the tree
+// and PDF out of the per-frame update path.
+@Observable final class MapScrollPosition {
+  var headerHeight: CGFloat = 0
+  var scale: CGFloat = 1
   var origin = CGPoint.zero
 }
 
@@ -701,6 +703,7 @@ private struct ZoomCanvas<Content: View>: View {
   @Binding var arranging: Bool
   @Binding var toolbarID: UUID?
   let action: (UUID, MapCardAction) -> Void
+  let position: MapScrollPosition
   @ViewBuilder let content: (CGFloat) -> Content
   private struct Pinch: Equatable {
     let point: CGPoint
@@ -711,7 +714,6 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var viewportSize = CGSize.zero
   @State private var controlsWidth: CGFloat = .infinity
   @State private var fitRequest = 0
-  @State private var position = MapScrollPosition()
   @State private var zoomCenter: CGPoint?
   @Namespace private var scrollSpace
 
@@ -831,7 +833,7 @@ private struct ZoomCanvas<Content: View>: View {
             .id(id)
         }
       }
-    }.background(MapPaper())
+    }.onChange(of: scale, initial: true) { _, value in position.scale = value }
   }
 
   private func center(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {

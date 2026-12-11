@@ -1917,3 +1917,14 @@ the same whitespace normalization used on save.
   works. For the tab menus, verify the measured bounds and touch size,
   tap the center relative to the app, then check the menu action's result.
   After closing the second book, use More → Documents on narrow screens.
+
+### MindMap paper and pane controls
+
+- Draw one viewport-sized grid behind the map header and canvas, including
+  empty maps. Offset its origin by the measured header height. Observe the
+  live scroll position in the paper view so panning does not rebuild cards.
+  Keep hit testing on the Mac grid for canvas gestures and disable it on
+  the mobile background, where the scroll view handles gestures.
+- When swapping side-by-side panes, move document tools with their source.
+  Keep the divider's touch regions adjacent along its axis, and commit
+  the pane size only when the drag ends.

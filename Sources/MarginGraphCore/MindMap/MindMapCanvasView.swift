@@ -365,7 +365,7 @@ public struct MindMapCanvasView: View {
             canvasBackgroundView
 
             // Subtle grid with pan and deselect
-            grid
+            MindMapGrid(origin: viewport.panOffset, scale: viewport.zoomScale)
                 .contentShape(Rectangle())
                 .gesture(panGesture, including: editingCardTitleID == nil ? .all : .none)
                 .gesture(
@@ -894,26 +894,6 @@ public struct MindMapCanvasView: View {
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
                 .shadow(radius: 3)
             }
-        }
-    }
-
-    private var grid: some View {
-        Canvas { context, size in
-            let spacing = max(16, 40 * viewport.zoomScale)
-            var path = Path()
-            var x = viewport.panOffset.x.truncatingRemainder(dividingBy: spacing)
-            while x < size.width {
-                path.move(to: CGPoint(x: x, y: 0))
-                path.addLine(to: CGPoint(x: x, y: size.height))
-                x += spacing
-            }
-            var y = viewport.panOffset.y.truncatingRemainder(dividingBy: spacing)
-            while y < size.height {
-                path.move(to: CGPoint(x: 0, y: y))
-                path.addLine(to: CGPoint(x: size.width, y: y))
-                y += spacing
-            }
-            context.stroke(path, with: .color(Color(red: 0.88, green: 0.85, blue: 0.78).opacity(0.4)), lineWidth: 0.75)
         }
     }
 
