@@ -37,6 +37,13 @@ public extension Database {
         }
     }
 
+    func deleteAllBookmarks(for md5: String) throws {
+        try withStatement("DELETE FROM document_bookmarks WHERE document_md5=?") { statement in
+            bind(md5, to: 1, in: statement)
+            try requireDone(statement)
+        }
+    }
+
     func setBookmark(md5: String, pageIndex: Int, isBookmarked: Bool) throws {
         if isBookmarked {
             try withStatement("INSERT OR REPLACE INTO document_bookmarks(document_md5, page_index, created_at) VALUES(?,?,?)") { statement in

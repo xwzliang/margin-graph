@@ -276,10 +276,10 @@ final class DatabaseTests: XCTestCase {
         let afterDelete8 = try db.getBookmarks(for: md5)
         XCTAssertEqual(afterDelete8.sorted(), [2, 5, 15, 20])
 
-        // Delete all remaining
-        for p in afterDelete8 {
-            try db.setBookmark(md5: md5, pageIndex: p, isBookmarked: false)
-        }
+        // A different document can bookmark the same page.
+        try db.setBookmark(md5: "other", pageIndex: 2, isBookmarked: true)
+        try db.deleteAllBookmarks(for: md5)
+        XCTAssertEqual(try db.getBookmarks(for: "other"), [2])
         let afterDeleteAll = try db.getBookmarks(for: md5)
         XCTAssertTrue(afterDeleteAll.isEmpty)
     }

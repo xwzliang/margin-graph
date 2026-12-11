@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
 
 /// A shape that combines an upward-pointing anchor arrow with a rounded rectangle body.
 public struct PopoverBubbleShape: Shape {
@@ -112,7 +114,9 @@ public struct InWindowPopoverContainer<Content: View>: View {
     public var onDismiss: () -> Void
     public var content: () -> Content
 
+    #if os(macOS)
     @State private var keyMonitor: Any? = nil
+    #endif
     @State private var height: CGFloat = 0
 
     public init(
@@ -132,13 +136,20 @@ public struct InWindowPopoverContainer<Content: View>: View {
     }
 
     public var body: some View {
+        #if os(macOS)
+        let background = Color(NSColor.windowBackgroundColor)
+        let border = Color(NSColor.separatorColor)
+        #else
+        let background = Color(uiColor: .secondarySystemBackground)
+        let border = Color(uiColor: .separator)
+        #endif
         let margin: CGFloat = 12
         let arrowHeight: CGFloat = 8
         let arrowWidth: CGFloat = 16
         let cornerRadius: CGFloat = 10
 
         // Clamping width so it never overflows container
-        let effectiveWidth = min(popoverWidth, max(180, containerWidth - margin * 2))
+        let effectiveWidth = min(popoverWidth, max(0, containerWidth - margin * 2))
 
         // Center on anchor button, but clamp strictly within [margin, containerWidth - effectiveWidth - margin]
         let idealLeft = anchorFrame.midX - effectiveWidth / 2
@@ -161,12 +172,18 @@ public struct InWindowPopoverContainer<Content: View>: View {
 
         ZStack(alignment: .topLeading) {
             // Dismissal backdrop
+            #if os(iOS)
+            Button(action: onDismiss) { Color.clear.contentShape(Rectangle()) }
+                .buttonStyle(.plain).accessibilityLabel("Dismiss")
+                .keyboardShortcut(".", modifiers: .command)
+            #else
             Color.black.opacity(0.0001)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     onDismiss()
                 }
+            #endif
 
             // Popover Card
             VStack(spacing: 0) {
@@ -175,16 +192,15 @@ public struct InWindowPopoverContainer<Content: View>: View {
             .frame(width: effectiveWidth)
             .padding(pointsDown ? .bottom : .top, arrowHeight)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
-            .background(Color(NSColor.windowBackgroundColor))
+            .background(background)
             .clipShape(bubble)
-            .overlay(
-                bubble.stroke(Color(NSColor.separatorColor), lineWidth: 0.8)
-            )
+            .overlay(bubble.stroke(border, lineWidth: 0.8))
             .shadow(color: Color.black.opacity(0.10), radius: 6, x: 0, y: 3)
             .shadow(color: Color.black.opacity(0.14), radius: 18, x: 0, y: 8)
             .offset(x: left, y: top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        #if os(macOS)
         .onAppear {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 if event.keyCode == 53 { // Escape
@@ -200,5 +216,8 @@ public struct InWindowPopoverContainer<Content: View>: View {
                 keyMonitor = nil
             }
         }
+        #else
+        .accessibilityAction(.escape, onDismiss)
+        #endif
     }
 }

@@ -221,14 +221,14 @@ final class MobileTests: XCTestCase {
     notebook.tap()
     tap("Open bookmarks")
     tap("Bookmark page 1")
-    tap("Done")
+    dismissBookmarks(app)
     notebookDocumentAction("Next page", in: app)
     tap("Open bookmarks")
     tap("Page 1")
     tap("Open bookmarks")
     tap("Remove current bookmark")
-    XCTAssertTrue(app.staticTexts["No bookmarks yet"].waitForExistence(timeout: 5))
-    tap("Done")
+    XCTAssertTrue(app.staticTexts["No Bookmarks in this document"].waitForExistence(timeout: 5))
+    dismissBookmarks(app)
     notebookDocumentAction("Next page", in: app)
     tap("Find")
     let field = app.textFields["Find in PDF"]
@@ -1780,7 +1780,7 @@ extension MobileTests {
       openNotebookSettings(app)
       tap("Show document")
       tap("Open bookmarks")
-      tap("Done")
+      dismissBookmarks(app)
     } else {
       XCTAssertFalse(app.buttons["Mind maps"].exists)
     }
@@ -3238,5 +3238,118 @@ extension MobileTests {
     XCTAssertTrue(field.waitForExistence(timeout: 4))
     XCTAssertFalse(count.exists)
     XCTAssertFalse(app.staticTexts["No matches"].exists)
+  }
+}
+
+private func dismissBookmarks(_ app: XCUIApplication) {
+  app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.9)).tap()
+  XCTAssertTrue(app.descendants(matching: .any)["pdf.bookmarks"].firstMatch.waitForNonExistence(timeout: 4))
+}
+
+extension MobileTests {
+  func testDocumentBookmarksPanel() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let anchor = app.buttons["Open bookmarks"].firstMatch
+    let panel = app.descendants(matching: .any)["pdf.bookmarks"].firstMatch
+    func open() {
+      XCTAssertTrue(anchor.waitForExistence(timeout: 5))
+      tapVisibleCenter(anchor, in: app)
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    }
+    let documentToolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch.frame
+    open()
+    XCTAssertTrue(app.staticTexts["No Bookmarks in this document"].exists)
+    panel.buttons["Bookmark page 1"].tap()
+    XCTAssertTrue(panel.buttons["Page 1"].isSelected)
+    dismissBookmarks(app)
+    notebookDocumentAction("Next page", in: app)
+    let toggle = app.buttons["Add bookmark"].firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+    tapVisibleCenter(toggle, in: app)
+    XCTAssertTrue(app.buttons["Remove bookmark"].firstMatch.waitForExistence(timeout: 5))
+    open()
+    XCTAssertTrue(panel.buttons["Page 2"].isSelected)
+    XCTAssertTrue(panel.buttons["Page 1"].frame.minY < panel.buttons["Page 2"].frame.minY)
+    XCTAssertTrue(app.frame.contains(panel.frame))
+    XCTAssertGreaterThanOrEqual(panel.frame.minX, documentToolbar.minX)
+    XCTAssertLessThanOrEqual(panel.frame.maxX, documentToolbar.maxX)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Document bookmarks"
+    shot.lifetime = .keepAlways
+    add(shot)
+    panel.buttons["Page 1"].tap()
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
+    open()
+    panel.buttons["Delete bookmark for page 2"].tap()
+    XCTAssertFalse(panel.buttons["Page 2"].exists)
+    dismissBookmarks(app)
+    notebookDocumentAction("Next page", in: app)
+    open()
+    panel.buttons["Bookmark page 2"].tap()
+    device.orientation = pad ? .portrait : .landscapeLeft
+    XCTAssertTrue(panel.buttons["Delete All Bookmarks"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(panel.frame))
+    panel.buttons["Delete All Bookmarks"].tap()
+    XCTAssertTrue(app.staticTexts["No Bookmarks in this document"].waitForExistence(timeout: 5))
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Add bookmark"].exists)
+  }
+}
+
+extension MobileTests {
+  func testBookmarksInSwappedAndHiddenDocumentPane() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let toggle = app.buttons["Add bookmark"].firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+    tapVisibleCenter(toggle, in: app)
+    XCTAssertTrue(app.buttons["Remove bookmark"].firstMatch.waitForExistence(timeout: 5))
+    let panel = app.descendants(matching: .any)["pdf.bookmarks"].firstMatch
+    if pad {
+      notebookSetting("Swap panes", in: app)
+      let toolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch.frame
+      tapVisibleCenter(app.buttons["Open bookmarks"].firstMatch, in: app)
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+      XCTAssertGreaterThanOrEqual(panel.frame.minX, toolbar.minX)
+      XCTAssertLessThanOrEqual(panel.frame.maxX, toolbar.maxX)
+      dismissBookmarks(app)
+      notebookSetting("Swap panes", in: app)
+    }
+    notebookDocumentAction("Next page", in: app)
+    let restore = app.buttons["Restore study pane"].firstMatch
+    if restore.exists { tapVisibleCenter(restore, in: app) }
+    notebookSetting("MindMap Only", in: app)
+    XCTAssertFalse(app.buttons["Document Options"].exists)
+    notebookDocumentAction("Bookmarks", in: app)
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    tapVisibleCenter(panel.buttons["Page 1"], in: app)
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
+    tapVisibleCenter(app.buttons["Open bookmarks"].firstMatch, in: app)
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    let cell = panel.cells.firstMatch
+    let start = cell.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+    start.press(forDuration: 0.1, thenDragTo: cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    let delete = app.buttons["Delete"].firstMatch
+    XCTAssertTrue(delete.waitForExistence(timeout: 4))
+    tapVisibleCenter(delete, in: app)
+    XCTAssertTrue(app.staticTexts["No Bookmarks in this document"].waitForExistence(timeout: 5))
   }
 }

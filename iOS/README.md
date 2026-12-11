@@ -115,8 +115,11 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Search the shelf for indexed card text or tags across notebooks. Tap a
   match to open the card in its notebook. Use **Show more cards** for more
   results. Search uses the same word and prefix index as the Mac.
-- Use the bookmark button or its adjacent bookmarks list to save the current PDF page, return to a saved
-  page, or swipe to remove a bookmark. Bookmarks travel with the database.
+- Tap the bookmark icon to save the current PDF page. Its adjacent arrow
+  opens the Mac bookmarks panel inside the document pane. Each row shows a
+  page number and a text preview when available. Tap a row to jump, use its
+  trash button or swipe to remove it, or choose **Delete All Bookmarks** to
+  clear the current document. Bookmarks travel with the database.
 - Tap the document toolbar’s magnifying glass to search the current PDF.
   Matches appear as you type. The counter shows your position, and the up
   and down arrows wrap between the first and last result. The selected

@@ -1033,8 +1033,6 @@ public struct BookmarksPopoverView: View {
     public var onToggleBookmark: (Int, Bool) -> Void
     public var onDeleteBookmark: (Int) -> Void
 
-    @State private var hoveredPage: Int? = nil
-
     public init(
         bookmarkedPages: Binding<Set<Int>>,
         currentPageIndex: Int,
@@ -1051,168 +1049,18 @@ public struct BookmarksPopoverView: View {
         self.onDeleteBookmark = onDeleteBookmark
     }
 
-    private func pageSnippet(for page: Int) -> String? {
-        guard let pdfPage = manager.document.page(at: page),
-              let text = pdfPage.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !text.isEmpty else { return nil }
-        let lines = text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        if let first = lines.first {
-            return first.count > 45 ? String(first.prefix(42)) + "..." : first
-        }
-        return nil
-    }
-
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Header
-            HStack {
-                Label("Bookmarks (\(bookmarkedPages.count))", systemImage: "bookmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.primary)
-
-                Spacer()
-
-                let isCurrentBookmarked = bookmarkedPages.contains(currentPageIndex)
-                Button {
-                    let willBookmark = !isCurrentBookmarked
-                    if willBookmark {
-                        bookmarkedPages.insert(currentPageIndex)
-                    } else {
-                        bookmarkedPages.remove(currentPageIndex)
-                    }
-                    onToggleBookmark(currentPageIndex, willBookmark)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: isCurrentBookmarked ? "bookmark.slash" : "bookmark.fill")
-                            .font(.system(size: 10))
-                        Text(isCurrentBookmarked ? "Unbookmark" : "Bookmark")
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(
-                        isCurrentBookmarked
-                            ? Color.red.opacity(0.12)
-                            : Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 4)
-                    )
-                    .foregroundStyle(
-                        isCurrentBookmarked
-                            ? Color.red
-                            : Color(red: 0.15, green: 0.45, blue: 0.85)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(isCurrentBookmarked ? "Remove bookmark for Page \(currentPageIndex + 1)" : "Bookmark Page \(currentPageIndex + 1)")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-
-            Divider()
-
-            // Bookmark items
-            if bookmarkedPages.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "bookmark")
-                        .font(.system(size: 22))
-                        .foregroundStyle(Color.secondary.opacity(0.5))
-                    Text("No Bookmarks in this document")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-            } else {
-                ScrollView {
-                    VStack(spacing: 1) {
-                        ForEach(Array(bookmarkedPages.sorted()), id: \.self) { page in
-                            let isCurrent = page == currentPageIndex
-                            HStack(spacing: 8) {
-                                Image(systemName: "bookmark.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Color(red: 0.15, green: 0.45, blue: 0.85))
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 4) {
-                                        Text("Page \(page + 1)")
-                                            .font(.system(size: 12, weight: isCurrent ? .bold : .medium))
-                                            .foregroundStyle(isCurrent ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color.primary)
-                                        if isCurrent {
-                                            Text("(current)")
-                                                .font(.system(size: 9))
-                                                .foregroundStyle(Color(red: 0.15, green: 0.45, blue: 0.85))
-                                        }
-                                    }
-
-                                    if let snippet = pageSnippet(for: page) {
-                                        Text(snippet)
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(Color.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-
-                                Spacer()
-
-                                Button {
-                                    bookmarkedPages.remove(page)
-                                    onDeleteBookmark(page)
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(hoveredPage == page ? Color.red : Color.secondary.opacity(0.6))
-                                        .frame(width: 22, height: 22)
-                                        .background(hoveredPage == page ? Color.red.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 3))
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .help("Delete Bookmark")
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .fill(isCurrent ? Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.08) : (hoveredPage == page ? Color.black.opacity(0.04) : Color.clear))
-                            )
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                onJumpToPage(page)
-                            }
-                            .onHover { isHovered in
-                                if isHovered { hoveredPage = page }
-                                else if hoveredPage == page { hoveredPage = nil }
-                            }
-                        }
-                    }
-                    .padding(6)
-                }
-                .frame(maxHeight: 220)
-
-                if bookmarkedPages.count > 1 {
-                    Divider()
-                    HStack {
-                        Spacer()
-                        Button("Delete All Bookmarks") {
-                            let toDelete = bookmarkedPages
-                            bookmarkedPages.removeAll()
-                            for page in toDelete {
-                                onDeleteBookmark(page)
-                            }
-                        }
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color.red.opacity(0.85))
-                        .buttonStyle(.plain)
-                        .contentShape(Rectangle())
-                        Spacer()
-                    }
-                    .padding(.vertical, 6)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
+        PDFBookmarksPanel(pages: bookmarkedPages, current: currentPageIndex, document: manager.document,
+                          jump: onJumpToPage, toggle: { page, add in
+            if add { bookmarkedPages.insert(page) } else { bookmarkedPages.remove(page) }
+            onToggleBookmark(page, add)
+        }, remove: { page in
+            bookmarkedPages.remove(page)
+            onDeleteBookmark(page)
+        }, removeAll: {
+            let previous = bookmarkedPages
+            bookmarkedPages.removeAll()
+            previous.forEach(onDeleteBookmark)
+        })
     }
 }
-

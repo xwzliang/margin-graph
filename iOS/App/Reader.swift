@@ -163,7 +163,7 @@ extension HighlightRect {
   var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
-enum NotebookMenuAnchor: Hashable { case settings, share, document }
+enum NotebookMenuAnchor: Hashable { case settings, share, document, bookmarks, documentPane }
 
 struct OptionsAnchor: PreferenceKey {
   static var defaultValue: [NotebookMenuAnchor: Anchor<CGRect>] { [:] }
@@ -539,7 +539,7 @@ struct Reader: View {
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
   @Environment(\.dismiss) private var leaveNotebook
-  private enum PaneMenu { case settings, share, documentActions }
+  private enum PaneMenu { case settings, share, documentActions, bookmarks }
   @State private var paneMenu: PaneMenu?
   @State private var fromDocument = false
   @State private var savedPages: Set<Int> = []
@@ -592,7 +592,6 @@ struct Reader: View {
   @State private var options: DocumentOptions?
   @State private var importing: Document?
   @State private var contents = false
-  @State private var bookmarks = false
   @State private var pageCards: PageCards?
   @State private var emphasisChoices: EmphasisChoices?
   @State private var selectingPDFText = false
@@ -807,6 +806,7 @@ struct Reader: View {
   }
   private var menuAnchor: NotebookMenuAnchor? {
     guard options != nil || paneMenu != nil else { return nil }
+    if paneMenu == .bookmarks { return .bookmarks }
     if fromDocument { return .document }
     return paneMenu == .share ? .share : .settings
   }
@@ -1262,16 +1262,6 @@ struct Reader: View {
         }
       }
     }
-    .sheet(isPresented: $bookmarks, onDismiss: {
-      savedPages = pages.book.flatMap { try? db.getBookmarks(for: $0.md5) } ?? []
-    }) {
-      if let book = pages.book, let pdf = pages.view.document {
-        Bookmarks(db: db, hash: book.md5, page: pages.page, count: pdf.pageCount) { index in
-          revealSource += 1
-          pages.go(index)
-        }
-      }
-    }
     .sheet(isPresented: $crop) {
       if let page = pages.view.document?.page(at: pages.page), let book = pages.book {
         ImageExcerpt(page: page, index: pages.page) { data, index, text in
@@ -1471,7 +1461,7 @@ struct Reader: View {
         pageStep(forward: false, count: pdf.pageCount)
         pageStep(forward: true, count: pdf.pageCount)
       }
-      row("Bookmarks", systemImage: "bookmark") { bookmarks = true }
+      row("Bookmarks", systemImage: "bookmark", action: openBookmarks)
       row("Cards on this page", systemImage: "rectangle.stack") { showPageCards() }
       row("Adjust Highlight", systemImage: "text.cursor") { choosingHighlight = true }
       row("Emphasize", systemImage: "underline", action: emphasize)
@@ -1650,12 +1640,65 @@ struct Reader: View {
       case .settings: settingsItems(layout)
       case .share: exportItems
       case .documentActions: documentItems
-      case nil: EmptyView()
+      case .bookmarks, nil: EmptyView()
       }
     }
   }
 
-  private func workspacePanel(_ layout: NotebookLayoutActions, button: CGRect, size: CGSize) -> some View {
+  private func openBookmarks() {
+    guard let book = pages.book else { return }
+    store.run {
+      savedPages = try db.getBookmarks(for: book.md5)
+      findingText = false
+      options = nil
+      paneMenu = .bookmarks
+    }
+  }
+
+  private func setBookmark(_ page: Int, _ add: Bool) {
+    guard let book = pages.book else { return }
+    store.run {
+      try db.setBookmark(md5: book.md5, pageIndex: page, isBookmarked: add)
+      savedPages = try db.getBookmarks(for: book.md5)
+    }
+  }
+
+  @ViewBuilder private func workspacePanel(_ layout: NotebookLayoutActions, button: CGRect, size: CGSize,
+                                            document: CGRect) -> some View {
+    if paneMenu == .bookmarks, let pdf = pages.view.document, let book = pages.book {
+      let anchor = button.offsetBy(dx: -document.minX, dy: -document.minY)
+      let space = max(anchor.minY, document.height - anchor.maxY)
+      let listHeight = min(220, max(44, space - (savedPages.count > 1 ? 112 : 68)))
+      ZStack(alignment: .topLeading) {
+        Button(action: closeMenu) { Color.clear.contentShape(Rectangle()) }
+          .buttonStyle(.plain).accessibilityLabel("Close bookmarks")
+          .keyboardShortcut(.cancelAction)
+        InWindowPopoverContainer(anchorFrame: anchor, containerWidth: document.width,
+                                 containerHeight: document.height, popoverWidth: 280, onDismiss: closeMenu) {
+          PDFBookmarksPanel(pages: savedPages, current: pages.page, document: pdf, listHeight: listHeight,
+                            jump: { page in
+            closeMenu()
+            if !layout.both && layout.current != "Read" { revealSource += 1 }
+            pages.go(page)
+          }, toggle: setBookmark, remove: { setBookmark($0, false) }, removeAll: {
+            store.run {
+              try db.deleteAllBookmarks(for: book.md5)
+              savedPages = []
+            }
+          })
+          .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
+          .accessibilityIdentifier("pdf.bookmarks")
+          .accessibilityAction(.escape, closeMenu)
+        }
+        .frame(width: document.width, height: document.height)
+        .offset(x: document.minX, y: document.minY)
+      }
+    } else {
+      actionPanel(layout, button: button, size: size)
+    }
+  }
+
+  private func actionPanel(_ layout: NotebookLayoutActions, button: CGRect, size: CGSize) -> some View {
     let below = button.midY <= size.height / 2
     let width = min(234, max(0, size.width - 12))
     let x = max(6, min(button.maxX - width, size.width - width - 6))
@@ -1803,13 +1846,11 @@ struct Reader: View {
         PaneTool(title: "Bibliography", icon: "book.closed", width: width) { bibliography = true }
         PaneTool(title: savedPages.contains(pages.page) ? "Remove bookmark" : "Add bookmark",
                  icon: savedPages.contains(pages.page) ? "bookmark.fill" : "bookmark", width: width) {
-          guard let book = pages.book else { return }
-          store.run {
-            try db.setBookmark(md5: book.md5, pageIndex: pages.page, isBookmarked: !savedPages.contains(pages.page))
-            savedPages = try db.getBookmarks(for: book.md5)
-          }
+          setBookmark(pages.page, !savedPages.contains(pages.page))
         }
-        PaneTool(title: "Open bookmarks", icon: "chevron.down", width: width) { bookmarks = true }
+        PaneTool(title: "Open bookmarks", icon: "chevron.down", width: width,
+                 selected: paneMenu == .bookmarks, action: openBookmarks)
+          .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.bookmarks: $0] }
         if reflow {
           PaneTool(title: "Reading Appearance", icon: "textformat.size", width: width) { appearance = pages.book }
         }
@@ -2275,59 +2316,6 @@ struct ImageExcerpt: View {
           }
         }
         .task { preview = page.thumbnail(of: CGSize(width: 1800, height: 1800), for: .cropBox) }
-    }
-  }
-}
-
-private struct Bookmarks: View {
-  let db: Database
-  let hash: String
-  let page: Int
-  let count: Int
-  let go: (Int) -> Void
-  @Environment(\.dismiss) private var dismiss
-  @State private var saved: Set<Int> = []
-  @State private var error: String?
-
-  private func update(_ index: Int, _ add: Bool) {
-    do {
-      try db.setBookmark(md5: hash, pageIndex: index, isBookmarked: add)
-      saved = try db.getBookmarks(for: hash)
-      error = nil
-    } catch { self.error = error.localizedDescription }
-  }
-
-  var body: some View {
-    NavigationStack {
-      List {
-        Button(
-          saved.contains(page) ? "Remove current bookmark" : "Bookmark page " + String(page + 1),
-          systemImage: saved.contains(page) ? "bookmark.slash" : "bookmark"
-        ) {
-          update(page, !saved.contains(page))
-        }
-        if let error { Text(error).foregroundStyle(.red) }
-        Section("Saved pages") {
-          if saved.isEmpty { Text("No bookmarks yet").foregroundStyle(.secondary) }
-          ForEach(saved.sorted(), id: \.self) { index in
-            Button("Page " + String(index + 1)) {
-              go(index)
-              dismiss()
-            }
-            .disabled(!(0..<count).contains(index))
-            .swipeActions {
-              Button("Remove", role: .destructive) { update(index, false) }
-            }
-          }
-        }
-      }
-      .navigationTitle("Bookmarks")
-      .toolbar { Button("Done") { dismiss() } }
-      .task {
-        do { saved = try db.getBookmarks(for: hash) } catch {
-          self.error = error.localizedDescription
-        }
-      }
     }
   }
 }

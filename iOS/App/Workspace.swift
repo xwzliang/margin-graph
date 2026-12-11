@@ -228,7 +228,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   @State var showWide = true
   @State var showNarrow = false
   let menuAnchor: NotebookMenuAnchor?
-  @ViewBuilder let panel: (NotebookLayoutActions, CGRect, CGSize) -> Panel
+  @ViewBuilder let panel: (NotebookLayoutActions, CGRect, CGSize, CGRect) -> Panel
   @ViewBuilder let source: (Bool, NotebookLayoutActions) -> Source
   @ViewBuilder let cards: (Bool, NotebookLayoutActions) -> Cards
   @ViewBuilder let sidebar: () -> Sidebar
@@ -303,6 +303,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           if reading || both {
             source(wide, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
               .clipped().contentShape(Rectangle())
+              .transformAnchorPreference(key: OptionsAnchor.self, value: .bounds) { $0[.documentPane] = $1 }
           }
           if !reading {
             cards(!showOutline, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -325,10 +326,13 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           }
         }
       }.frame(width: size.width, height: size.height, alignment: .topLeading)
-      .accessibilityHidden(menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading))
+      .accessibilityHidden(menuAnchor == .bookmarks || (menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading)))
       .overlayPreferenceValue(OptionsAnchor.self) { anchors in
-        if let menuAnchor, let anchor = anchors[menuAnchor] {
-          GeometryReader { proxy in panel(actions, proxy[anchor], proxy.size) }
+        if let menuAnchor, let anchor = anchors[menuAnchor] ?? (menuAnchor == .bookmarks ? anchors[.settings] : nil) {
+          GeometryReader { proxy in
+            let document = anchors[.documentPane].map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
+            panel(actions, proxy[anchor], proxy.size, document)
+          }
         }
       }
       .onChange(of: current) { _, value in

@@ -2203,3 +2203,18 @@ before starting another one on the same document. Scope match events to
 the open PDF, filter hidden footers, and keep an explicit viewport highlight
 while the Find field has keyboard focus. Test changing a query during the
 first search, closing the bar, and using the result as an excerpt.
+
+### Bookmark panels in split notebooks
+
+Resolve the bookmark arrow and the document pane from the same layout
+pass. Clamp the bubble to that pane after swapping sides or rotating the
+device. Keep the dismissal area across the notebook. When the document
+is hidden, anchor the list to Notebook Settings and reveal the PDF on a
+page jump. Keep the toolbar icon and the list on the same saved-page
+state; delete all bookmarks with a document-scoped database statement.
+
+Use the automatic button style on native list swipe actions, even when
+the tap buttons in each row use the plain style. On iOS 18.1 the inherited
+plain style hid the swipe action. Exercise a partial swipe and the visible
+Delete button as well as the row’s independent trash button.
+[SwiftUI swipe-action button styles](https://www.neilmacy.co.uk/blog/swiftui-swipeactions-buttonstyle/)
