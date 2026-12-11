@@ -283,7 +283,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   Child-map titles are managed in **Mind maps**.
   Cards use the Mac title strip and full-width cream body. Excerpts and
   comments wrap in the body. Image cards show the crop and keep recognized
-  text available in the editor. Double-tap blank map paper to open **New Note**.
+  text available in the editor. Double-tap blank map paper to open **New Note**,
+  or long-press or secondary-click the paper and choose **New Note**.
   Enter a title or comment and save. The note belongs to the current map.
   Freeform uses the tapped position, and tree layout arranges it with the
   other roots. The curved arrows undo or redo creation.

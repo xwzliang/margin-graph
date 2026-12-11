@@ -903,6 +903,33 @@ struct MapScrollGeometry {
   }
 }
 
+// Install these on blank paper so a card keeps its own taps, drag and menu.
+private struct MapPaperMenuGesture: UIViewRepresentable {
+  let open: (CGPoint) -> Void
+
+  final class Paper: UIView {
+    var open: ((CGPoint) -> Void)?
+
+    @objc func held(_ press: UILongPressGestureRecognizer) {
+      if press.state == .began { open?(press.location(in: self)) }
+    }
+
+    @objc func secondaryClicked(_ click: UITapGestureRecognizer) { open?(click.location(in: self)) }
+  }
+
+  func makeUIView(context: Context) -> Paper {
+    let paper = Paper()
+    paper.addGestureRecognizer(UILongPressGestureRecognizer(target: paper, action: #selector(Paper.held)))
+    let click = UITapGestureRecognizer(target: paper, action: #selector(Paper.secondaryClicked))
+    click.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+    click.buttonMaskRequired = .secondary
+    paper.addGestureRecognizer(click)
+    return paper
+  }
+
+  func updateUIView(_ view: Paper, context: Context) { view.open = open }
+}
+
 // Measure the actual scroll view after a sheet changes the keyboard insets.
 struct MapPaperOrigin: UIViewRepresentable {
   final class Probe {
@@ -1081,6 +1108,7 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var fitCenter = CGPoint.zero
   @State private var zoomCenter: CGPoint?
   @State private var paperProbe = MapPaperOrigin.Probe()
+  @State private var paperMenu: CGPoint?
   @Namespace private var scrollSpace
 
   // The keyboard can reduce a split map to a short strip. Allow room on
@@ -1098,7 +1126,7 @@ private struct ZoomCanvas<Content: View>: View {
     return min(1, viewportSize.width / max(1, width), viewportSize.height / max(1, height))
   }
   private var acceptsKeyboardCommands: Bool {
-    !browsing && editingTitleID == nil && !search.presented && !arranging
+    !browsing && editingTitleID == nil && !search.presented && !arranging && paperMenu == nil
   }
 
   var body: some View {
@@ -1131,15 +1159,17 @@ private struct ZoomCanvas<Content: View>: View {
             .background {
               // The background spans the scaled scroll content, so its local
               // tap location already includes all scrolling in both axes.
-              Color.clear.contentShape(Rectangle())
-                .onTapGesture { clearTitle(); toolbarID = nil }
-                .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
-                  let point = geometry.canvasPoint(tap.location)
-                  let touch = CGPoint(x: position.origin.x + point.x * scale,
-                                      y: position.origin.y + point.y * scale)
-                  newNote(point, touch)
-                })
-                .accessibilityHidden(true)
+              Group {
+                if browsing { Color.clear }
+                else { MapPaperMenuGesture { paperMenu = geometry.canvasPoint($0) } }
+              }
+              .contentShape(Rectangle())
+              .onTapGesture { clearTitle(); toolbarID = nil }
+              .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
+                let point = geometry.canvasPoint(tap.location)
+                newNote(point, viewportPoint(point, scale: scale))
+              })
+              .accessibilityHidden(true)
             }
             .overlay { MapDropMarker(drag: drag, frames: frames, geometry: geometry) }
             .onDrop(of: freeform || browsing ? [] : [MapDrag.type],
@@ -1264,6 +1294,27 @@ private struct ZoomCanvas<Content: View>: View {
             .padding(.trailing, 16).padding(.bottom, 16 + lift)
           }
         }
+        .overlay(alignment: .topLeading) {
+          Group {
+            if let point = paperMenu {
+              let anchor = viewportPoint(point, scale: scale)
+              InWindowPopoverContainer(anchorFrame: CGRect(origin: anchor, size: .zero),
+                                       containerWidth: viewportSize.width, containerHeight: viewportSize.height,
+                                       popoverWidth: 160, onDismiss: { paperMenu = nil }) {
+                Button {
+                  paperMenu = nil
+                  newNote(point, anchor)
+                } label: {
+                  Label("New Note", systemImage: "plus.rectangle")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+              }
+              .frame(width: viewportSize.width, height: viewportSize.height)
+            }
+          }.allowsHitTesting(paperMenu != nil)
+        }
         if !arranging, !fitsDock, let id = toolbarID, let card = cards.first(where: { $0.id == id }) {
           ScrollView(.horizontal, showsIndicators: false) {
             MapCardDock(color: card.colorIndex, width: viewportSize.width) { action(id, $0) }
@@ -1283,7 +1334,7 @@ private struct ZoomCanvas<Content: View>: View {
       // indicator. Keep its native bounds aligned with the measured viewport.
       .padding(.bottom, 1 / displayScale)
       .overlay(alignment: .topLeading) {
-        if !arranging, let id = toolbarID, let frame = frames[id],
+        if paperMenu == nil, !arranging, let id = toolbarID, let frame = frames[id],
           let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card)
         {
           FloatingCardActions(card: frame, color: card.colorIndex, geometry: geometry,
@@ -1292,10 +1343,15 @@ private struct ZoomCanvas<Content: View>: View {
         }
       }
     }
+    .onChange(of: viewportSize) { paperMenu = nil }
     .background {
       MapKeyRoute(focus: keyboard, enabled: acceptsKeyboardCommands, action: keyAction)
     }
     .onChange(of: scale, initial: true) { _, value in position.scale = value }
+  }
+
+  private func viewportPoint(_ point: CGPoint, scale: CGFloat) -> CGPoint {
+    CGPoint(x: position.origin.x + point.x * scale, y: position.origin.y + point.y * scale)
   }
 
   private func scrollZoom(_ delta: CGFloat, from paper: CGPoint, at pointer: CGPoint,

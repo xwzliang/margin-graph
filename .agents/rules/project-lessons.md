@@ -2401,3 +2401,13 @@ A touch drag moved the same view. Run the native wheel regression on
 the iPad simulator and verify the combined gesture with accessories.
 
 [Apple’s pointer input guidance](https://developer.apple.com/videos/play/wwdc2020/10094/)
+
+### Blank MindMap paper menus on iOS
+
+Keep the New Note menu in the map viewport with the floating controls.
+A dismissible overlay outside the ScrollViewReader left the outer
+hosting view intercepting the next press even after its button vanished
+from accessibility. Limit hit testing to the visible menu and check a
+second press after dismissal. Store the press in canvas coordinates and
+pass its viewport location through the same placement path as double-tap.
+After panning and zooming, verify the saved note against a pinned card.

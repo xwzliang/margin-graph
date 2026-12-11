@@ -1356,9 +1356,34 @@ extension MobileTests {
     // Use app coordinates on both sides of the comparison, including in landscape.
     let delta = CGVector(dx: canvas.frame.minX + canvas.frame.width * 0.16 - middle.frame.minX,
                          dy: canvas.frame.minY + canvas.frame.height * 0.15 - middle.frame.minY)
-    spot.doubleTap()
+    let menu = app.buttons["New Note"]
+    let edge = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.15))
+    spot.press(forDuration: 0.8)
+    XCTAssertTrue(menu.waitForExistence(timeout: 4), "First press on paper")
+    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7)).tap()
+    XCTAssertFalse(menu.exists)
+    if UIDevice.current.userInterfaceIdiom == .pad { edge.rightClick() }
+    else { edge.press(forDuration: 0.8) }
+    XCTAssertTrue(menu.waitForExistence(timeout: 5))
+    XCTAssertTrue(canvas.frame.contains(menu.frame))
+    XCTAssertLessThan(canvas.frame.maxX - menu.frame.maxX, 24)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Map paper context menu"
+    shot.lifetime = .keepAlways
+    add(shot)
+    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.68)).tap()
+    XCTAssertFalse(menu.exists)
+    XCTAssertFalse(app.textViews["Comments & Notes"].exists)
+    spot.press(forDuration: 0.8)
+    XCTAssertTrue(menu.waitForExistence(timeout: 5))
+    XCTAssertTrue(canvas.frame.contains(menu.frame))
+    menu.tap()
     let notes = app.textViews["Comments & Notes"]
     XCTAssertTrue(notes.waitForExistence(timeout: 5))
+    let draft = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    draft.name = "New Note editor"
+    draft.lifetime = .keepAlways
+    add(draft)
     notes.tap()
     app.typeText("Panned note")
     tap("Save")
