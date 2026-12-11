@@ -408,11 +408,13 @@ struct EmphasisPassage {
   }
 }
 
-struct PassageEmphasisEdit: Identifiable {
+struct PassageEmphasisEdit: Identifiable, Equatable {
   let id = UUID()
   let card: NoteCard
   let phrase: String
   let removing: Bool
+  let selection: [HighlightRect]
+  let phraseLines: [HighlightRect]
   let after: PassageMarks
 
   init?(card: NoteCard, phrase: String, selection: [HighlightRect], pdf: PDFDocument, removing: Bool) {
@@ -430,12 +432,14 @@ struct PassageEmphasisEdit: Identifiable {
     if removing {
       guard clean.isEmpty || marks.phrases.contains(where: same) else { return nil }
       let removed = selection + (clean.isEmpty ? [] : passage.lines(for: clean))
+      phraseLines = PDFHighlightResolver.sortInReadingOrder(Array(Set(removed)))
       marks.phrases.removeAll(where: same)
       let keep = marks.phrases.flatMap { passage.lines(for: $0) }
       marks.rects.removeAll { rect in
         removed.contains(where: { $0.matchesMark(rect) }) && !keep.contains(where: { $0.matchesMark(rect) })
       }
     } else {
+      phraseLines = selection
       guard !clean.isEmpty else { return nil }
       if !marks.phrases.contains(where: same) { marks.phrases.append(clean) }
       else if selection.allSatisfy({ line in marks.rects.contains(where: { $0.matchesMark(line) }) }) { return nil }
@@ -443,6 +447,7 @@ struct PassageEmphasisEdit: Identifiable {
     }
     guard marks != original else { return nil }
     self.card = card
+    self.selection = selection
     self.phrase = clean
     self.after = marks
     self.removing = removing
@@ -471,6 +476,7 @@ struct PassageEmphasisEdit: Identifiable {
 struct EmphasisChoices: Identifiable {
   let id = UUID()
   let edits: [PassageEmphasisEdit]
+  var tappedUnderline = false
 }
 
 extension Pages {

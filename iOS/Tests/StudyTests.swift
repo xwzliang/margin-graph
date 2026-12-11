@@ -1294,6 +1294,14 @@ extension StudyTests {
     let docked = try place(top, bottom)
     XCTAssertNil(docked.edge)
     XCTAssertEqual(docked.frame.width, 312)
+    let middle = CGRect(x: 290, y: 100, width: 24, height: 18)
+    for line in [middle, top] {
+      let mark = try XCTUnwrap(PDFSelectionBar.placement(in: bounds, first: line, last: line,
+                                                         size: CGSize(width: 120, height: 44), underline: true))
+      XCTAssertTrue(bounds.contains(mark.frame))
+      if line == middle { XCTAssertLessThan(mark.frame.maxY, line.minY) }
+      else { XCTAssertGreaterThan(mark.frame.minY, line.maxY) }
+    }
   }
 
   func testPDFSelectionEditUndoPreservesOtherFields() throws {
@@ -1492,6 +1500,14 @@ extension StudyTests {
     let remove = try XCTUnwrap(pages.removalEdits(at: point, cards: [saved], books: [book]).first)
     XCTAssertTrue(remove.removing)
     XCTAssertEqual(remove.phrase, "Field")
+    XCTAssertEqual(remove.selection, [field])
+    XCTAssertEqual(remove.phraseLines, [field])
+    var other = overlapping
+    other.emphasisList = ["Field"]
+    pages.mark([saved, other])
+    let hits = pages.removalEdits(at: point, cards: [saved, other], books: [book])
+    XCTAssertEqual(Set(hits.map { $0.card.id }), [saved.id, other.id])
+    XCTAssertTrue(hits.allSatisfy { $0.selection == [field] })
     try remove.apply(in: db, forward: true)
     XCTAssertEqual(try db.getCard(id: owner.id)?.emphasisRects, [legacy])
     XCTAssertThrowsError(try add.apply(in: db, forward: false))

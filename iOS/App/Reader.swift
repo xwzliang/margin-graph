@@ -495,6 +495,7 @@ struct Reader: View {
   @State private var rename = false
   @State private var title = ""
   @State private var selected: UUID?
+  @State private var tappedEmphasis: PassageEmphasisEdit?
   @State private var pdfToolbarID: UUID?
   @State private var deletingPassage: SavedPDFHighlight?
   @State private var toolbarID: UUID?
@@ -873,6 +874,7 @@ struct Reader: View {
     }
     .onChange(of: pages.book?.filePath) { capturingRectangle = false; pdfToolbarID = nil; closeMenu() }
     .onChange(of: mode) { closeMenu() }
+    .onChange(of: pdfToolbarID) { if pdfToolbarID == nil { tappedEmphasis = nil } }
     .onChange(of: toolbarID) { if toolbarID != nil { pdfToolbarID = nil } }
     .onChange(of: selected) { _, id in
       if id != pdfToolbarID { pdfToolbarID = nil }
@@ -1037,14 +1039,15 @@ struct Reader: View {
         List(choices.edits) { edit in
           Button {
             emphasisChoices = nil
-            saveEmphasis(edit)
+            if choices.tappedUnderline { showEmphasis(edit) } else { saveEmphasis(edit) }
           } label: {
             VStack(alignment: .leading, spacing: 4) {
-              Text(edit.removing ? "Delete Emphasis" : "Emphasize").font(.headline)
+              Text(choices.tappedUnderline ? "Emphasized passage" : (edit.removing ? "Delete Emphasis" : "Emphasize")).font(.headline)
               Text(edit.card.heading).lineLimit(2)
               if !edit.phrase.isEmpty { Text(edit.phrase).font(.caption).lineLimit(2) }
             }.frame(maxWidth: .infinity, alignment: .leading)
-          }.accessibilityLabel((edit.removing ? "Delete Emphasis" : "Emphasize") + " in " + edit.card.heading)
+          }.accessibilityLabel(choices.tappedUnderline ? edit.card.heading + ", " + edit.phrase
+                                  : (edit.removing ? "Delete Emphasis" : "Emphasize") + " in " + edit.card.heading)
         }
         .navigationTitle("Passage emphasis").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { emphasisChoices = nil } } }
@@ -1721,12 +1724,14 @@ struct Reader: View {
   }
 
   private var activeHighlight: HighlightPassage? {
-    guard let selected, let card = cards.first(where: { $0.id == selected }) else { return nil }
+    guard let selected, !(selected == pdfToolbarID && tappedEmphasis != nil),
+          let card = cards.first(where: { $0.id == selected }) else { return nil }
     let parts = editablePassages(card)
     return parts.first { $0.id == passageID } ?? parts.first
   }
 
   private func showSaved(_ card: NoteCard, hit: (page: Int, point: CGPoint)? = nil) {
+    tappedEmphasis = nil
     pages.view.clearSelection()
     toolbarID = nil
     selected = card.id
@@ -1743,10 +1748,19 @@ struct Reader: View {
     pdfToolbarID = card.id
   }
 
+  private func showEmphasis(_ edit: PassageEmphasisEdit) {
+    showSaved(edit.card)
+    tappedEmphasis = edit
+  }
+
   private var savedHighlight: SavedPDFHighlight? {
     guard let id = pdfToolbarID, id == selected, toolbarID == nil,
           let card = cards.first(where: { $0.id == id }), let book = pages.book,
           card.reviewSource(in: books)?.id == book.id, let pdf = pages.view.document else { return nil }
+    if let edit = tappedEmphasis, edit.card.id == id {
+      guard PassageMarks(card) == PassageMarks(edit.card) else { return nil }
+      return SavedPDFHighlight(card: card, segment: nil, lines: edit.selection, emphasis: edit)
+    }
     let anchors = card.lines(in: pdf)
     let part = card.excerptSegments.first { $0.id == passageID } ?? card.excerptSegments.first { !$0.rects.isEmpty }
     let lines = part.map { passage in anchors.filter(Set(passage.rects).contains) } ?? anchors
@@ -1756,6 +1770,17 @@ struct Reader: View {
 
   private func savedAction(_ highlight: SavedPDFHighlight, _ command: PDFSelectionCommand) {
     guard highlight == savedHighlight, let pdf = pages.view.document else { return }
+    if let edit = highlight.emphasis {
+      switch command {
+      case .research: if !edit.phrase.isEmpty { research(edit.phrase) }
+      case .delete:
+        saveEmphasis(edit)
+        tappedEmphasis = nil
+        pdfToolbarID = nil
+      default: break
+      }
+      return
+    }
     let card = highlight.card
     store.run {
       switch command {
@@ -1908,7 +1933,8 @@ struct Reader: View {
                    covers: { !pages.owners(of: $0).isEmpty }, savedHighlight: savedHighlight, savedAction: savedAction,
                    selectionAction: selectionAction) { point in
           let edits = pages.removalEdits(at: point, cards: cards, books: books)
-          if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits); return }
+          if edits.count == 1, let edit = edits.first { showEmphasis(edit); return }
+          if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits, tappedUnderline: true); return }
           let ids = pages.hits(at: point)
           guard !ids.isEmpty, let page = pages.view.page(for: point, nearest: false) else {
             if pdfToolbarID != nil { pdfToolbarID = nil; selected = nil; passageID = nil }

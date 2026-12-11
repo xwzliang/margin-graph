@@ -149,7 +149,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   passage. Adding another passage keeps the original anchored text.
 - Select text inside a PDF card highlight and choose **Document Options → More document actions → Emphasize** to
   add the Mac’s dotted blue underline. When highlights overlap, choose the card
-  that should own it. Tap the dotted line to delete emphasis. The toolbar also
+  that should own it. Tap a dotted line to see **Research** and **Delete Emphasis**
+  beside that line. Overlapping marks let you choose a phrase before acting.
+  Deleting emphasis keeps the underlying text highlight and card. The toolbar also
   offers Undo and Redo for the most recent emphasis edit. These marks belong to
   the notebook and leave the source PDF intact.
 - To reuse selected text, choose **Document Options → More document actions → Use selection in card**. Choose

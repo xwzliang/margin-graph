@@ -1306,6 +1306,10 @@ extension MobileTests {
 
   func testPDFPassageEmphasis() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let orientation = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = orientation.isValidInterfaceOrientation ? orientation : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
@@ -1341,6 +1345,21 @@ extension MobileTests {
     shot.name = "PDF passage emphasis"
     shot.lifetime = .keepAlways
     add(shot)
+    let heading = app.otherElements.matching(NSPredicate(format: "label == 'Field notes'")).firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+    heading.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 1)).tap()
+    let strip = app.scrollViews["PDF emphasis actions"]
+    XCTAssertTrue(strip.waitForExistence(timeout: 4), app.debugDescription)
+    let research = strip.buttons["Research"]
+    XCTAssertEqual(research.value as? String, "Field")
+    XCTAssertTrue(app.frame.contains(strip.frame) && strip.frame.contains(research.frame))
+    let selected = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    selected.name = "Emphasis actions at dotted line"
+    selected.lifetime = .keepAlways
+    add(selected)
+    strip.buttons["Delete Emphasis"].tap()
+    XCTAssertTrue(strip.waitForNonExistence(timeout: 5))
+    command("Undo Delete Emphasis")
     findField()
     command("Emphasize")
     tap("Delete Emphasis in Evidence")
@@ -2869,9 +2888,9 @@ private func openDocumentActions(_ app: XCUIApplication) {
 private func notebookDocumentAction(_ label: String, in app: XCUIApplication) {
   if label.hasPrefix("Undo ") || label.hasPrefix("Redo ") {
     let button = app.buttons[String(label.prefix(4))].firstMatch
-    XCTAssertTrue(button.isEnabled)
-    XCTAssertEqual(button.value as? String, label)
-    button.tap()
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND value == %@", label), object: button)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, app.debugDescription)
+    tapVisibleCenter(button, in: app)
   } else {
     openDocumentActions(app)
     // The PDF toolbar underneath can expose an action with the same label.

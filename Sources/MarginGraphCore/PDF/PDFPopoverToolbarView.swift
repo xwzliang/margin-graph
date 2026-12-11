@@ -86,31 +86,8 @@ public struct PDFPopoverToolbarView: View {
                         canEmphasize: hasTargetCard && isWithinTargetHighlight, perform: perform)
                 case .edit(let color):
                     PDFSelectionCommands(hasTarget: true, canEmphasize: true, selectedColor: color, perform: perform)
-                case .emphasisSelection:
-                    Button(action: onResearch) {
-                        Text("Research")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget()
-                    .help("Research")
-
-                    Divider()
-                        .frame(height: 14)
-                        .overlay(Color.white.opacity(0.25))
-
-                    Button(action: onDeleteEmphasis) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget(minWidth: 26)
-                    .help("Delete Emphasis")
+                case .emphasisSelection(let phrase):
+                    PDFEmphasisCommands(phrase: phrase, research: onResearch, delete: onDeleteEmphasis)
                 }
             }
             .padding(.horizontal, 10)

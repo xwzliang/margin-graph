@@ -2167,3 +2167,9 @@ selection priority, and anchor the saved controls to visible rectangles in the
 current document. Place the strip above the rectangle-capture overlay so
 another crop can start outside the strip while its buttons remain reachable.
 Keep its horizontal scroll position when recoloring the same passage.
+
+For dotted emphasis, retain the exact line the reader tapped as well as the
+full phrase’s rectangles. Anchor Research and Delete to the tapped line,
+even for a phrase that spans pages. Render the transient blue selection in
+the viewport overlay so it follows zoom and never enters the exported PDF.
+Resolve overlapping marks before offering deletion.

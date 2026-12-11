@@ -97,3 +97,36 @@ struct PDFSelectionCommands: View {
         .accessibilityIdentifier("pdf-selection-" + name)
     }
 }
+
+struct PDFEmphasisCommands: View {
+    let phrase: String
+    let research: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button(action: research) { Text("Research").padding(.horizontal, 4).emphasisButtonTarget() }
+                .disabled(phrase.isEmpty)
+                .help("Research")
+                .accessibilityValue(phrase)
+            Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 14)
+            Button(action: delete) {
+                Image(systemName: "trash").padding(.horizontal, 4).emphasisButtonTarget(minWidth: 26)
+            }
+            .accessibilityLabel("Delete Emphasis")
+            .help("Delete Emphasis")
+        }
+        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white)
+        .buttonStyle(.plain).fixedSize()
+    }
+}
+
+private extension View {
+    @ViewBuilder func emphasisButtonTarget(minWidth: CGFloat? = nil) -> some View {
+        #if os(macOS)
+        toolbarHitTarget(minWidth: minWidth)
+        #else
+        frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        #endif
+    }
+}

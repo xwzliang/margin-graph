@@ -5,6 +5,7 @@ struct SavedPDFHighlight: Equatable {
   let card: NoteCard
   let segment: UUID?
   let lines: [HighlightRect]
+  var emphasis: PassageEmphasisEdit? = nil
 
   var text: String {
     let passage = card.excerptSegments.first { $0.id == segment }?.text ?? card.highlightText
@@ -26,6 +27,8 @@ struct SavedPDFHighlight: Equatable {
   private let pdf: PDFView
   private let strip = UIScrollView()
   private let arrow = CAShapeLayer()
+  private let tint = CAShapeLayer()
+  private let endpoints = CAShapeLayer()
   private weak var documentScroll: UIScrollView?
   private var observations: [NSKeyValueObservation] = []
   private var buttons: UIView?
@@ -44,6 +47,14 @@ struct SavedPDFHighlight: Equatable {
     self.pdf = pdf
     super.init(frame: .zero)
     isHidden = true
+    clipsToBounds = true
+    let blue = UIColor(MarginNoteTheme.cursorBlue)
+    tint.fillColor = blue.withAlphaComponent(0.35).cgColor
+    endpoints.strokeColor = blue.cgColor
+    endpoints.lineWidth = 2
+    endpoints.fillColor = blue.cgColor
+    layer.addSublayer(tint)
+    layer.addSublayer(endpoints)
     strip.backgroundColor = UIColor(white: 0.17, alpha: 0.96)
     strip.layer.cornerRadius = 7
     strip.indicatorStyle = .white
@@ -92,7 +103,7 @@ struct SavedPDFHighlight: Equatable {
     }
     showingSaved = selectionLines.isEmpty && saved != nil && savedAction != nil
     if showingSaved, let saved, let document = pdf.document {
-      let lines = saved.card.highlightPicHash == nil ? saved.lines : PDFHighlightResolver.expandBlockRectsIfNeeded(saved.lines, in: document)
+      let lines = saved.emphasis != nil || saved.card.highlightPicHash == nil ? saved.lines : PDFHighlightResolver.expandBlockRectsIfNeeded(saved.lines, in: document)
       pageBounds = lines.compactMap { line in document.page(at: line.page).map { ($0, line.bounds) } }
     }
     guard !pageBounds.isEmpty else {
@@ -103,7 +114,9 @@ struct SavedPDFHighlight: Equatable {
       return
     }
     // The action view has stable identity while the selection moves or the reader redraws.
-    strip.accessibilityIdentifier = showingSaved ? "Saved PDF highlight actions" : "PDF selection actions"
+    strip.accessibilityIdentifier = showingSaved
+      ? (saved?.emphasis == nil ? "Saved PDF highlight actions" : "PDF emphasis actions")
+      : "PDF selection actions"
     updateButtons(force: force || wasSaved != showingSaved)
     if resetScroll || !showingSaved || !wasSaved { strip.contentOffset = .zero }
     setNeedsLayout()
@@ -116,12 +129,17 @@ struct SavedPDFHighlight: Equatable {
     canEmphasize = emphasis
     buttons?.removeFromSuperview()
     let view = UIHostingConfiguration {
-      PDFSelectionCommands(hasTarget: hasSelectedCard || emphasis, canEmphasize: emphasis,
-        selectedColor: showingSaved ? saved?.card.colorIndex : nil, hasText: !showingSaved || saved?.text.isEmpty == false,
-        deleteLabel: saved?.deleteLabel ?? "Delete Note") { [weak self] action in
-        guard let self else { return }
-        if showingSaved, let saved { savedAction?(saved, action) }
-        else { perform?(action) }
+      if showingSaved, let saved, let mark = saved.emphasis {
+        PDFEmphasisCommands(phrase: mark.phrase, research: { [weak self] in self?.savedAction?(saved, .research) },
+                            delete: { [weak self] in self?.savedAction?(saved, .delete) })
+      } else {
+        PDFSelectionCommands(hasTarget: hasSelectedCard || emphasis, canEmphasize: emphasis,
+          selectedColor: showingSaved ? saved?.card.colorIndex : nil, hasText: !showingSaved || saved?.text.isEmpty == false,
+          deleteLabel: saved?.deleteLabel ?? "Delete Note") { [weak self] action in
+          guard let self else { return }
+          if showingSaved, let saved { savedAction?(saved, action) }
+          else { perform?(action) }
+        }
       }
     }.margins(.all, 0).makeContentView()
     size = view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
@@ -143,6 +161,7 @@ struct SavedPDFHighlight: Equatable {
         MainActor.assumeIsolated { self?.setNeedsLayout() }
       }]
     }
+    drawEmphasis(showingSaved ? saved?.emphasis : nil)
     let visible = pageBounds.compactMap { page, rect -> CGRect? in
       guard page.document === pdf.document else { return nil }
       let part = convert(pdf.convert(rect, from: page), from: pdf).intersection(bounds)
@@ -151,7 +170,8 @@ struct SavedPDFHighlight: Equatable {
     // Prefer below the last visible portion, away from the native text menu
     // and selection knobs. Flip above the first portion near the bottom.
     guard let first = visible.first, let last = visible.last,
-          let placement = Self.placement(in: bounds, first: first, last: last, size: strip.contentSize) else {
+          let placement = Self.placement(in: bounds, first: first, last: last, size: strip.contentSize,
+                                         underline: showingSaved && saved?.emphasis != nil) else {
       strip.isHidden = true
       arrow.isHidden = true
       return
@@ -174,16 +194,49 @@ struct SavedPDFHighlight: Equatable {
     CATransaction.commit()
   }
 
+  private func drawEmphasis(_ edit: PassageEmphasisEdit?) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    guard let edit, let document = pdf.document else {
+      tint.path = nil
+      endpoints.path = nil
+      return
+    }
+    let fill = CGMutablePath()
+    let markers = CGMutablePath()
+    for (index, line) in edit.phraseLines.enumerated() {
+      guard let page = document.page(at: line.page) else { continue }
+      let rect = convert(pdf.convert(line.bounds, from: page), from: pdf)
+      if rect.intersects(bounds) { fill.addRect(rect) }
+      for first in [true, false] where first ? index == 0 : index == edit.phraseLines.count - 1 {
+        let x = first ? line.bounds.minX : line.bounds.maxX
+        func point(_ y: CGFloat) -> CGPoint {
+          convert(pdf.convert(CGPoint(x: x, y: y), from: page), from: pdf)
+        }
+        let tip = point(first ? line.bounds.maxY : line.bounds.minY)
+        markers.move(to: tip)
+        markers.addLine(to: point(first ? line.bounds.minY : line.bounds.maxY))
+        markers.addEllipse(in: CGRect(x: tip.x - 2, y: tip.y - 2, width: 4, height: 4))
+      }
+    }
+    tint.path = fill
+    endpoints.path = markers
+  }
+
   static func placement(in bounds: CGRect, first: CGRect, last: CGRect,
-                        size: CGSize) -> (frame: CGRect, edge: CGFloat?)? {
+                        size: CGSize, underline: Bool = false) -> (frame: CGRect, edge: CGFloat?)? {
     let safe = bounds.insetBy(dx: 4, dy: 4)
     let width = min(safe.width, size.width)
     let height = size.height
     guard width >= 44, height > 0, height <= safe.height else { return nil }
-    let below = last.maxY + 23
-    let above = first.minY - 23 - height
+    let gap: CGFloat = underline ? 8 : 23
+    let below = last.maxY + gap
+    let above = first.minY - gap - height
     let anchor: CGFloat, y: CGFloat, edge: CGFloat?
-    if below + height <= safe.maxY {
+    if underline && above >= safe.minY {
+      anchor = first.midX; y = above; edge = y + height
+    } else if below + height <= safe.maxY {
       anchor = last.midX; y = below; edge = y
     } else if above >= safe.minY {
       anchor = first.midX; y = above; edge = y + height
