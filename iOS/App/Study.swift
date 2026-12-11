@@ -188,6 +188,8 @@ struct Study: View {
   let select: (NoteCard) -> Void
   @Binding var toolbarID: UUID?
   let action: (UUID, MapCardAction) -> Void
+  let beginTitle: (NoteCard) -> Void
+  let rename: (NoteCard, String) -> Void
   let newNote: (CGPoint) -> Void
   let move: (NoteCard, CGPoint?) -> Void
   let fold: (NoteCard) -> Void
@@ -200,6 +202,7 @@ struct Study: View {
   let reverseMove: (Bool) -> Void
   @State private var drag = MapDrag()
   @State private var freeformDrag = FreeformDrag()
+  @State private var titleCard: NoteCard?
   @State private var arranging = false
   var body: some View {
     let searching = map && search.presented && !search.query.isEmpty
@@ -223,7 +226,7 @@ struct Study: View {
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: $freeform, arranging: $arranging, toolbarID: $toolbarID, action: action, position: position,
-        resetPosition: { move($0, nil) },
+        resetPosition: { move($0, nil) }, clearTitle: { titleCard = nil },
         newNote: { point in newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y)) }
       ) {
         scale in
@@ -233,7 +236,21 @@ struct Study: View {
           ForEach(rows) { row in
             if let r = layout.frames[row.id] {
               let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
-              let surface = MapCardLabel(card: row.card)
+              let original = titleCard.flatMap { $0.id == row.id ? $0 : nil }
+              let editing = original != nil
+              let canRename = !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
+              let startTitle = {
+                titleCard = row.card
+                beginTitle(row.card)
+              }
+              let surface = MapCardLabel(card: row.card, editing: original?.title,
+                finish: { value in
+                  if let original {
+                    if titleCard?.id == original.id { titleCard = nil }
+                    if let value, original.title != value { rename(original, value) }
+                  }
+                }, headerTap: canRename ? { select(row.card) } : nil,
+                headerDoubleTap: startTitle)
                 .frame(width: r.width, alignment: .topLeading)
                 .mapCardSurface(border: tint.border, selected: (arranging ? toolbarID : selected) == row.id)
                 .overlay {
@@ -243,14 +260,20 @@ struct Study: View {
                 }
                 .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
               Group {
-                if freeform && arranging {
+                if editing { surface }
+                else if freeform && arranging {
                   surface.modifier(MovableCard(card: row.card, scale: scale, drag: freeformDrag,
                     select: { toolbarID = row.id }, move: { delta in
                       move(row.card, placement.destination(from: r.origin, drag: delta, scale: scale))
                     }))
                 } else {
-                  Button { select(row.card) } label: { surface }
-                  .buttonStyle(.plain)
+                  surface.contentShape(Rectangle()).onTapGesture { select(row.card) }
+                  .accessibilityElement(children: .ignore)
+                  .accessibilityAddTraits(.isButton)
+                  .accessibilityAction { select(row.card) }
+                  .accessibilityActions {
+                    if canRename { Button("Edit title", action: startTitle) }
+                  }
                   .accessibilityLabel(NoteTextLinks.displayText(row.card.heading))
                   .accessibilityHint(MindMapLayers.isAnchor(row.card) ? "Open map" : "")
                   .accessibilityAddTraits(selected == row.id ? .isSelected : [])
@@ -258,11 +281,11 @@ struct Study: View {
                 }
               }
               .environment(\.colorScheme, .light)
-              .modifier(BranchDragSource(enabled: !freeform, card: row.card, cards: visibleCards,
+              .modifier(BranchDragSource(enabled: !editing && !freeform, card: row.card, cards: visibleCards,
                                          frames: layout.frames, drag: drag, commit: commit))
               .frame(width: r.width, height: r.height, alignment: .topLeading)
               .offset(x: r.minX, y: r.minY)
-              .zIndex(freeformDrag.cardID == row.id ? 2 : 0).id(row.id)
+              .zIndex(editing || freeformDrag.cardID == row.id ? 2 : 0).id(row.id)
               if !(freeform && arranging) && parents.contains(row.id) {
                 // Keep the fold target independent of the card drag recognizer.
                 let hit = min(72, max(26, 44 / scale))
@@ -344,6 +367,10 @@ struct Study: View {
 // clearance for connectors, which must stay outside the colored card.
 struct MapCardLabel: View {
   let card: NoteCard
+  var editing: String? = nil
+  var finish: (String?) -> Void = { _ in }
+  var headerTap: (() -> Void)? = nil
+  var headerDoubleTap: () -> Void = {}
 
   var body: some View {
     let image = !(card.highlightPicHash ?? "").isEmpty
@@ -351,11 +378,13 @@ struct MapCardLabel: View {
     let notes = !card.notesText.isEmpty
     let untitled = card.title.isEmpty && !excerpt && !notes && !image
     VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .top, spacing: 3) {
+      let header = HStack(alignment: .top, spacing: 3) {
         if MindMapLayers.isAnchor(card) {
           Image(systemName: "square.3.layers.3d").font(.system(size: 11))
         }
-        if !card.title.isEmpty {
+        if let editing {
+          InlineTitleEditorView(text: .constant(editing), onCommit: { finish($0) }, onCancel: { finish(nil) })
+        } else if !card.title.isEmpty {
           Text(card.title).font(.system(size: MapCardMetrics.title, weight: .semibold))
             .foregroundStyle(Color(white: 0.12))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -365,12 +394,18 @@ struct MapCardLabel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-          .foregroundStyle(Color(white: 0.35)).padding(.top, 2)
+          .foregroundStyle(Color(white: 0.35)).padding(.top, editing != nil ? 4.5 : 2)
       }
-      .padding(.leading, MapCardMetrics.side).padding(.trailing, 6)
-      .padding(.vertical, !card.title.isEmpty || untitled ? MapCardMetrics.vertical : 4)
+      .padding(.leading, editing != nil ? 5 : MapCardMetrics.side).padding(.trailing, 6)
+      .padding(.vertical, editing != nil ? 5.5 : (!card.title.isEmpty || untitled ? MapCardMetrics.vertical : 4))
       .frame(maxWidth: .infinity, alignment: .topLeading)
       .background(MarginNoteTheme.cardColors(for: card.colorIndex).accent)
+
+      if let headerTap, editing == nil {
+        header.contentShape(Rectangle()).gesture(
+          TapGesture(count: 2).onEnded { headerDoubleTap() }
+            .exclusively(before: TapGesture().onEnded { headerTap() }))
+      } else { header }
 
       if excerpt || notes || image || !card.tags.isEmpty || card.mapVideoBadge != nil {
         VStack(alignment: .leading, spacing: MapCardMetrics.gap) {
@@ -837,6 +872,7 @@ private struct ZoomCanvas<Content: View>: View {
   let action: (UUID, MapCardAction) -> Void
   let position: MapScrollPosition
   let resetPosition: (NoteCard) -> Void
+  let clearTitle: () -> Void
   let newNote: (CGPoint) -> Void
   @ViewBuilder let content: (CGFloat) -> Content
   private struct Pinch: Equatable {
@@ -883,7 +919,7 @@ private struct ZoomCanvas<Content: View>: View {
               // The background spans the scaled scroll content, so its local
               // tap location already includes all scrolling in both axes.
               Color.clear.contentShape(Rectangle())
-                .onTapGesture { toolbarID = nil }
+                .onTapGesture { clearTitle(); toolbarID = nil }
                 .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
                   newNote(CGPoint(x: tap.location.x / scale, y: tap.location.y / scale))
                 })

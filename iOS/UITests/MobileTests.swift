@@ -1623,6 +1623,50 @@ extension MobileTests {
 
 
 extension MobileTests {
+  func testInlineMapTitle() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 6), name + app.debugDescription)
+      return item
+    }
+    button("book-Field notes").tap()
+    button("Map").tap()
+    func edit(_ name: String) -> XCUIElement {
+      let header = button(name).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.1))
+      header.doubleTap()
+      let field = app.descendants(matching: .any).matching(identifier: "Card title").firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 6), app.debugDescription)
+      XCTAssertTrue(app.scrollViews["Mind map canvas"].frame.contains(field.frame))
+      XCTAssertFalse(app.navigationBars["Edit card"].exists)
+      return field
+    }
+    let field = edit("Active recall")
+    let saved = "Practice title"
+    field.typeText(saved)
+    XCTAssertEqual(field.value as? String, saved, "The excerpt should stay in the card body.")
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "Inline card title"
+    shot.lifetime = .keepAlways
+    add(shot)
+    let done = button("Save card title")
+    XCTAssertTrue(app.frame.contains(done.frame) && done.isHittable)
+    done.tap()
+    XCTAssertTrue(button(saved).isHittable)
+    button("Undo Edit Title").tap()
+    XCTAssertTrue(button("Active recall").isHittable)
+    button("Redo Edit Title").tap()
+    let reopened = edit(saved)
+    reopened.typeText(" discard")
+    let cancel = button("Cancel card title")
+    XCTAssertTrue(app.frame.contains(cancel.frame) && cancel.isHittable)
+    cancel.tap()
+    XCTAssertTrue(button(saved).isHittable)
+  }
+
   func testMapCardActions() {
     continueAfterFailure = false
     let app = XCUIApplication()

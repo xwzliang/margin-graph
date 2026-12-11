@@ -865,6 +865,30 @@ extension StudyTests {
                    "Hidden OCR must not reserve extra rows below the image")
   }
 
+  func testInlineTitleUndoPreservesCommentAndDetectsConflicts() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Field notes")
+    try db.insertTopic(topic)
+    var card = NoteCard(topicId: topic.id, highlightText: "Original excerpt")
+    try db.insertCard(card)
+    let edit = MapTitleEdit(id: card.id, topic: topic.id, original: "", replacement: "Two\nlines")
+    try edit.apply(in: db, forward: true)
+    var history = MapHistory()
+    history.record(edit)
+    card = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertEqual(card.title, "Two\nlines")
+    card.notesText = "New comment"
+    try db.updateCard(card)
+    _ = try history.reverse(redoing: false, db: db)
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, "")
+    XCTAssertEqual(try db.getCard(id: card.id)?.notesText, "New comment")
+    _ = try history.reverse(redoing: true, db: db)
+    card.title = "Another editor"
+    try db.updateCard(card)
+    XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, "Another editor")
+  }
+
   func testFreeNoteUndoPreservesLayerAndLaterEdits() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Field notes")

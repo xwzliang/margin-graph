@@ -51,8 +51,31 @@ struct MapNoteCreation {
   }
 }
 
+struct MapTitleEdit {
+  let id: UUID
+  let topic: UUID
+  let original: String
+  let replacement: String
+
+  func apply(in db: Database, forward: Bool) throws {
+    try db.transaction(immediate: true) {
+      guard var current = try db.getCard(id: id), current.topicId == topic,
+            current.title == (forward ? original : replacement), !MindMapLayers.isAnchor(current) else {
+        throw DatabaseError.open("The title changed. Reopen the card to review it.")
+      }
+      current.title = forward ? replacement : original
+      guard !MindMapLayers.isAnchor(current) else {
+        throw DatabaseError.open("Use Mind maps to create a child map.")
+      }
+      current.updatedAt = Date()
+      try db.updateCard(current)
+    }
+  }
+}
+
 struct MapHistory {
   private enum Change {
+    case title(MapTitleEdit)
     case move(MapMove)
     case creation(MapNoteCreation)
   }
@@ -62,12 +85,14 @@ struct MapHistory {
 
   func label(redoing: Bool, freeform: Bool) -> String? {
     switch redoing ? redo.last : undo.last {
+    case .title: return redoing ? "Redo Edit Title" : "Undo Edit Title"
     case .creation: return redoing ? "Redo Create Note" : "Undo Create Note"
     case .move where !freeform: return redoing ? "Redo map move" : "Undo map move"
     default: return nil
     }
   }
 
+  mutating func record(_ edit: MapTitleEdit) { record(.title(edit)) }
   mutating func record(_ move: MapMove) { record(.move(move)) }
   mutating func record(_ note: MapNoteCreation) { record(.creation(note)) }
   private mutating func record(_ change: Change) {
@@ -80,6 +105,9 @@ struct MapHistory {
     guard let change = redoing ? redo.last : undo.last else { return nil }
     let id: UUID
     switch change {
+    case .title(let edit):
+      try edit.apply(in: db, forward: redoing)
+      id = edit.id
     case .move(let move):
       try db.applyMapMove(redoing ? move : move.reversed)
       id = move.card

@@ -25,6 +25,7 @@
 		7CB55D2B9B8351F06FBC83A8 /* Database+StudySet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AC8C06AC01A88B76CF9771 /* Database+StudySet.swift */; };
 		83AAEB606801C65F3FE271F4 /* BibTeXLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F43AF2C17D2798C9D79B22A /* BibTeXLibrary.swift */; };
 		E0142A17DC114AF98A479FBE /* MarginNoteTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D211268918247EA9A178091 /* MarginNoteTheme.swift */; };
+		AC28577326A64342B6886EBA /* InlineTitleEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBDC063F3A044D55A2BC41D6 /* InlineTitleEditorView.swift */; };
 		3F73C0C50DFC412F8BC6D1B5 /* CardEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6077C61558242108D1FABEB /* CardEditorSheet.swift */; };
 		46F85DAE8B7A410A936550A1 /* SharedShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = A551945273A646FFA910EB35 /* SharedShelf.swift */; };
 		BE454561E24D43F6AB221110 /* DocumentOptionsMenuView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE454561E24D43F6AB221111 /* DocumentOptionsMenuView.swift */; };
@@ -142,6 +143,7 @@
 		5BF7BD26FF47843B1509C895 /* StudyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudyTests.swift; path = Tests/StudyTests.swift; sourceTree = "<group>"; };
 		5F43AF2C17D2798C9D79B22A /* BibTeXLibrary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BibTeXLibrary.swift; path = ../Sources/MarginGraphCore/Reference/BibTeXLibrary.swift; sourceTree = "<group>"; };
 		1D211268918247EA9A178091 /* MarginNoteTheme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarginNoteTheme.swift; path = ../Sources/MarginGraphCore/Views/MarginNoteTheme.swift; sourceTree = "<group>"; };
+		CBDC063F3A044D55A2BC41D6 /* InlineTitleEditorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = InlineTitleEditorView.swift; path = ../Sources/MarginGraphCore/MindMap/InlineTitleEditorView.swift; sourceTree = "<group>"; };
 		F6077C61558242108D1FABEB /* CardEditorSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CardEditorSheet.swift; path = ../Sources/MarginGraphCore/Views/CardEditorSheet.swift; sourceTree = "<group>"; };
 		A551945273A646FFA910EB35 /* SharedShelf.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SharedShelf.swift; path = ../Sources/MarginGraphCore/Views/SharedShelf.swift; sourceTree = "<group>"; };
 		BE454561E24D43F6AB221111 /* DocumentOptionsMenuView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DocumentOptionsMenuView.swift; path = ../Sources/MarginGraphCore/Views/DocumentOptionsMenuView.swift; sourceTree = "<group>"; };
@@ -332,6 +334,7 @@
 				6ACBEA604FDA31DC5736388E /* OrgExporter.swift */,
 				5F43AF2C17D2798C9D79B22A /* BibTeXLibrary.swift */,
 				1D211268918247EA9A178091 /* MarginNoteTheme.swift */,
+				CBDC063F3A044D55A2BC41D6 /* InlineTitleEditorView.swift */,
 				F6077C61558242108D1FABEB /* CardEditorSheet.swift */,
 				A551945273A646FFA910EB35 /* SharedShelf.swift */,
 				BE454561E24D43F6AB221111 /* DocumentOptionsMenuView.swift */,
@@ -547,6 +550,7 @@
 				707178261AEE8293EAC5C384 /* OrgExporter.swift in Sources */,
 				83AAEB606801C65F3FE271F4 /* BibTeXLibrary.swift in Sources */,
 				E0142A17DC114AF98A479FBE /* MarginNoteTheme.swift in Sources */,
+				AC28577326A64342B6886EBA /* InlineTitleEditorView.swift in Sources */,
 				3F73C0C50DFC412F8BC6D1B5 /* CardEditorSheet.swift in Sources */,
 				46F85DAE8B7A410A936550A1 /* SharedShelf.swift in Sources */,
 				BE454561E24D43F6AB221110 /* DocumentOptionsMenuView.swift in Sources */,

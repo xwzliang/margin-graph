@@ -177,6 +177,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   or tap either arrow to collapse that side. The arrows run along the
   divider to leave room for separate touch targets. The MindMap grid
   follows the cards as you pan and zoom, using the same spacing as on Mac.
+  Double-tap a card’s colored title strip to rename it in place. Tap **Done**
+  to save or **Cancel** to discard the draft. The curved arrows undo and redo
+  saved title edits. Child-map titles are managed in **Mind maps**.
   Cards use the Mac title strip and full-width cream body. Excerpts and
   comments wrap in the body. Image cards show the crop and keep recognized
   text available in the editor. Double-tap blank map paper to open **New Note**.

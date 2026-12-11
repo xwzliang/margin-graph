@@ -1972,3 +1972,5 @@ the same whitespace normalization used on save.
   and give the drag precedence there during arrangement. Verify both
   tapping to select and dragging a second card.
   [SwiftUI gesture composition](https://developer.apple.com/documentation/swiftui/composing-swiftui-gestures)
+
+- For inline title editing on iOS, give the colored header an exclusive double-tap and single-tap gesture. Keep the card’s normal activation and VoiceOver actions on the reading surface, and remove drag and selection gestures from the focused field. Treat an empty stored title as editable even when accessibility uses the excerpt as the card’s name. Undo a rename against the stored title so subsequent comment or position changes survive.

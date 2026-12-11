@@ -90,13 +90,6 @@ public struct CardNodeView: View {
                             onCommitTitle?(card.title)
                         }
                     )
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 3.5)
-                            .fill(MarginNoteTheme.cardEditingBoxBackground)
-                    )
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
                     .onAppear {
                         editingTitleText = card.title
                     }

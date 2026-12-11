@@ -25,7 +25,7 @@ public struct InlineTitleEditorView: View {
 
     public var body: some View {
         TextField(placeholder, text: $draftText, axis: .vertical)
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: MapCardMetrics.title, weight: .semibold))
             .foregroundStyle(Color(white: 0.12))
             .textFieldStyle(.plain)
             .tint(Color(red: 55/255.0, green: 88/255.0, blue: 127/255.0))
@@ -36,11 +36,14 @@ public struct InlineTitleEditorView: View {
                 draftText = text
                 hasCommitted = false
                 isFocused = true
+                #if os(macOS)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     isFocused = true
                     applySelectionStyle()
                 }
+                #endif
             }
+            #if os(macOS)
             .onChange(of: isFocused) { _, focused in
                 if focused {
                     DispatchQueue.main.async {
@@ -58,6 +61,20 @@ public struct InlineTitleEditorView: View {
                     tv.insertionPointColor = darkBlue
                 }
             }
+            #else
+            .submitLabel(.done)
+            .accessibilityLabel("Card title")
+            .onChange(of: isFocused) { old, focused in
+                if old && !focused { commit() }
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Button("Cancel", action: cancel).accessibilityIdentifier("Cancel card title")
+                    Spacer()
+                    Button("Done", action: commit).accessibilityIdentifier("Save card title")
+                }
+            }
+            #endif
             .onKeyPress(phases: .down) { press in
                 if press.key == .return {
                     if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
@@ -69,7 +86,9 @@ public struct InlineTitleEditorView: View {
                 } else if press.key == .escape {
                     cancel()
                     return .handled
-                } else if press.key == KeyEquivalent("z") && press.modifiers.contains(.command) {
+                }
+                #if os(macOS)
+                if press.key == KeyEquivalent("z") && press.modifiers.contains(.command) {
                     let responder = NSApp.keyWindow?.firstResponder ?? NSApp.mainWindow?.firstResponder
                     if let editor = responder as? NSTextView, let um = editor.undoManager {
                         if press.modifiers.contains(.shift) {
@@ -90,25 +109,34 @@ public struct InlineTitleEditorView: View {
                     }
                     return .ignored
                 }
+                #endif
                 return .ignored
             }
             .onSubmit {
                 commit()
             }
+            #if os(macOS)
             .onExitCommand {
                 cancel()
             }
+            #endif
             .onDisappear {
-                if !hasCommitted {
-                    commit()
-                }
+                commit()
             }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2.5)
+            .background(RoundedRectangle(cornerRadius: 3.5).fill(MarginNoteTheme.cardEditingBoxBackground))
+            .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func commit() {
         guard !hasCommitted else { return }
         hasCommitted = true
+        #if os(macOS)
         let final = (NSApp.keyWindow?.firstResponder as? NSTextView)?.string ?? draftText
+        #else
+        let final = draftText
+        #endif
         text = final
         onCommit(final)
     }
@@ -119,6 +147,7 @@ public struct InlineTitleEditorView: View {
         onCancel()
     }
 
+    #if os(macOS)
     private func applySelectionStyle() {
         let responder = NSApp.keyWindow?.firstResponder
             ?? NSApp.mainWindow?.firstResponder
@@ -132,4 +161,5 @@ public struct InlineTitleEditorView: View {
             editor.insertionPointColor = darkBlue
         }
     }
+    #endif
 }

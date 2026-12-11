@@ -574,7 +574,17 @@ struct Reader: View {
             } else { select(card) }
           },
           toolbarID: $toolbarID, action: mapAction,
-          newNote: { point in
+          beginTitle: { card in
+            toolbarID = nil
+            selected = card.id
+          }, rename: { card, title in
+            store.run {
+              let edit = MapTitleEdit(id: card.id, topic: card.topicId, original: card.title, replacement: title)
+              try edit.apply(in: db, forward: true)
+              mapHistory.record(edit)
+              try refresh()
+            }
+          }, newNote: { point in
             guard abs(point.x) <= 100_000, abs(point.y) <= 100_000 else {
               store.error = "Create the note closer to the map origin."
               return
