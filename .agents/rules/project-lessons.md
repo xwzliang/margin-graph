@@ -2151,3 +2151,10 @@ the same whitespace normalization used on save.
   on selections before copying, finding, excerpting or resizing a highlight.
   Track the mask in page coordinates through scroll and zoom. Verify both
   the rendered footer and selectable text after a native package round trip.
+
+- For an in-page rectangle excerpt, bind the drag to its starting PDFPage
+  and clip the region to that page's crop box. Keep the original rectangle
+  for navigation and hit testing. Use the shared line resolver to paint
+  multiline highlights. Render the selected region after release and test
+  its pixels and annotation alignment at each quarter-turn with a nonzero
+  crop origin.

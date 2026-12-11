@@ -198,10 +198,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   library folder carries the reachable history in **Versions** alongside
   the active PDFs in **Sources**. A database-only snapshot contains no PDFs.
 - For scanned pages and diagrams, use the dashed rectangle in the document toolbar.
-  Drag a rectangle or choose the whole page, then save. The card stores a
-  PNG of the rendered region and links back to the page. Open it from the
-  outline to rename it, add notes or assign it to a deck.
-- To make a scan searchable, select a region or the whole page and tap
+  Drag over the PDF and lift to save an image card with the enclosed text.
+  Tap **Done** to resume reading. The card links back to the rectangle on
+  its source page. Use the toolbar’s Undo or Redo to reverse or restore a capture.
+- For a whole page or a scan that needs recognition, tap **Image excerpt options**
+  while the rectangle tool is active. Select a region or the whole page and tap
   **Recognize text**. Recognition runs locally on the selected image. Tap
   the preview to zoom, correct the text and tap **Save**. This keeps the
   image and its page link. Search finds the new card. The PDF stays unchanged.

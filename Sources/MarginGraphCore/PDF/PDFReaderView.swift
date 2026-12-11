@@ -230,30 +230,6 @@ extension PDFHighlightResolver {
         return merged
     }
 
-    public static func expandBlockRectsIfNeeded(_ rects: [HighlightRect], in document: PDFDocument) -> [HighlightRect] {
-        var result: [HighlightRect] = []
-        for r in rects {
-            guard r.page >= 0, r.page < document.pageCount,
-                  let page = document.page(at: r.page) else {
-                result.append(r)
-                continue
-            }
-            // If the rect is tall enough to contain multiple lines (height > 20), extract individual text lines
-            if r.height > 20.0 {
-                let box = CGRect(x: r.x, y: r.y, width: r.width, height: r.height).insetBy(dx: -2, dy: -2)
-                if let sel = page.selection(for: box) {
-                    let subLines = lineRects(from: sel, document: document)
-                    if subLines.count > 1 || (subLines.count == 1 && subLines[0].height < r.height * 0.7) {
-                        result.append(contentsOf: subLines)
-                        continue
-                    }
-                }
-            }
-            result.append(r)
-        }
-        return sortInReadingOrder(result)
-    }
-
     nonisolated(unsafe) private static var resolvedLineRectsCache: [UUID: [HighlightRect]] = [:]
 
     public static func invalidateLineRectsCache(for cardID: UUID? = nil) {

@@ -334,6 +334,10 @@ extension MobileTests {
 extension MobileTests {
   func testImageExcerptAndTransferMenu() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
@@ -353,14 +357,23 @@ extension MobileTests {
     app.buttons["Capture area"].tap()
     let crop = app.otherElements["Page crop"].firstMatch
     XCTAssertTrue(crop.waitForExistence(timeout: 5), app.debugDescription)
-    crop.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).press(
+    crop.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.47)).press(
       forDuration: 0.15,
-      thenDragTo: crop.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.45)))
-    app.buttons["Save"].tap()
-    let card = app.buttons["Image · Page 1"]
-    XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
-    card.tap()
-    openSelectedEditor(app)
+      thenDragTo: crop.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.08)))
+    let undo = app.buttons["Undo"].firstMatch
+    let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: undo)
+    XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
+    let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    capture.name = "Rectangle captured in reader"
+    capture.lifetime = .keepAlways
+    add(capture)
+    app.buttons["Done"].tap()
+    XCTAssertFalse(crop.exists)
+    undo.tap()
+    XCTAssertTrue(app.buttons["Redo"].firstMatch.isEnabled)
+    app.buttons["Redo"].firstMatch.tap()
+    if !app.buttons["Edit Card"].firstMatch.exists { app.buttons["Restore study pane"].tap() }
+    app.buttons["Edit Card"].firstMatch.tap()
     XCTAssertTrue(app.images["Image excerpt"].waitForExistence(timeout: 5), app.debugDescription)
   }
 }
@@ -1482,6 +1495,7 @@ extension MobileTests {
     XCTAssertTrue(book.waitForExistence(timeout: 12))
     book.tap()
     tap("Capture area")
+    tap("Image excerpt options")
     tap("Select whole page")
     tap("Recognize text")
     let again = app.buttons["Recognize again"]

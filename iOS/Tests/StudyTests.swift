@@ -76,6 +76,19 @@ final class StudyTests: XCTestCase {
     pages.query = "Active recall"
     pages.find()
     XCTAssertEqual(pages.page, 1)
+    let box = footer.bounds(for: page).insetBy(dx: -3, dy: -3)
+    let region = try XCTUnwrap(PDFCaptureRegion(page: page, from: box.origin, to: CGPoint(x: box.maxX, y: box.maxY)))
+    let captured = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: library)
+    XCTAssertTrue(captured.highlightText.isEmpty)
+    let imageURL = try XCTUnwrap(library.imageURL(XCTUnwrap(captured.highlightPicHash)))
+    let image = try XCTUnwrap(UIImage(contentsOfFile: imageURL.path)?.cgImage)
+    var gray = [UInt8](repeating: 0, count: image.width * image.height)
+    gray.withUnsafeMutableBytes { bytes in
+      let context = CGContext(data: bytes.baseAddress, width: image.width, height: image.height,
+        bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+      context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    XCTAssertGreaterThan(try XCTUnwrap(gray.min()), 245)
     let annotation = PDFAnnotation(bounds: footer.bounds(for: page), forType: .highlight, withProperties: nil)
     page.addAnnotation(annotation)
     XCTAssertTrue(try PDFImport.extract(pdf, topic: topic.id, hash: book.md5, cards: []).isEmpty)
@@ -415,6 +428,68 @@ final class StudyTests: XCTestCase {
 }
 
 extension StudyTests {
+  @MainActor func testInlineRectangleUsesDisplayedPageAndKeepsSourceAnchor() async throws {
+    let db = try Database(inMemory: true)
+    let url = library.root.appending(path: "Coordinate sample.pdf")
+    try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 600)).writePDF(to: url) { ctx in
+      ctx.beginPage()
+      ctx.beginPage()
+      UIColor.red.setFill()
+      ctx.fill(CGRect(x: 60, y: 80, width: 100, height: 48))
+      "Survey".draw(at: CGPoint(x: 72, y: 92), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+    }
+    let book = try await library.importSource(url, db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 500, height: 700)
+    pages.show(book, library: library, cards: [], page: 1)
+    let page = try XCTUnwrap(pages.view.document?.page(at: 1))
+    let a = CGPoint(x: 60, y: 472), b = CGPoint(x: 160, y: 520)
+    page.setBounds(CGRect(x: 20, y: 30, width: 350, height: 540), for: .cropBox)
+    func averageColor(_ image: CGImage) -> [UInt8] {
+      var pixel = [UInt8](repeating: 0, count: 4)
+      pixel.withUnsafeMutableBytes { bytes in
+        let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+          bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+      }
+      return pixel
+    }
+    let blue = CGRect(x: 170, y: 470, width: 64, height: 40)
+    let annotation = PDFAnnotation(bounds: blue, forType: .square, withProperties: nil)
+    annotation.interiorColor = .blue
+    annotation.color = .blue
+    page.addAnnotation(annotation)
+    for rotation in [0, 90, 180, 270] {
+      page.rotation = rotation
+      pages.view.layoutDocumentView()
+      let region = try XCTUnwrap(PDFCaptureRegion(page: page, from: b, to: a))
+      let card = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: library)
+      XCTAssertEqual(card.startPage, 1)
+      XCTAssertEqual(card.highlightRects.first?.bounds, region.bounds)
+      XCTAssertEqual(card.highlightText, "Survey")
+      let imageURL = try XCTUnwrap(library.imageURL(XCTUnwrap(card.highlightPicHash)))
+      let image = try XCTUnwrap(UIImage(contentsOfFile: imageURL.path)?.cgImage)
+      let ratio = rotation % 180 == 0 ? 100.0 / 48 : 48.0 / 100
+      XCTAssertEqual(Double(image.width) / Double(image.height), ratio, accuracy: 0.04)
+      // A quarter-turn, vertical flip, or second crop-origin translation would sample white.
+      let pixel = averageColor(image)
+      XCTAssertGreaterThan(pixel[0], 140)
+      XCTAssertLessThan(pixel[1], 80, "rotation " + String(rotation))
+      let mark = try XCTUnwrap(PDFCaptureRegion(page: page, from: blue.origin, to: CGPoint(x: blue.maxX, y: blue.maxY)))
+      let annotated = try mark.excerpt(in: pages.view, book: book, topic: topic.id, library: library)
+      let path = try XCTUnwrap(library.imageURL(XCTUnwrap(annotated.highlightPicHash)))
+      let color = averageColor(try XCTUnwrap(UIImage(contentsOfFile: path.path)?.cgImage))
+      XCTAssertGreaterThan(color[2], 180)
+      XCTAssertLessThan(color[0], 50)
+    }
+    let clipped = try XCTUnwrap(PDFCaptureRegion(page: page, from: a, to: CGPoint(x: -200, y: -400)))
+    XCTAssertEqual(clipped.bounds.origin, page.bounds(for: .cropBox).origin)
+    XCTAssertNil(PDFCaptureRegion(page: page, from: .zero, to: a))
+    XCTAssertNil(PDFCaptureRegion(page: page, from: a, to: a))
+  }
+
   @MainActor func testPortableLibraryAndImageCrop() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

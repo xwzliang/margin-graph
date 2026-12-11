@@ -25,9 +25,11 @@ final class ReaderPDFHost: UIView {
   let pdf: PDFView
   let handles: HighlightHandles
   let selectionBar: PDFSelectionBar
+  let rectangle: PDFRectangleOverlay
 
   init(_ pdf: PDFView) {
     self.pdf = pdf
+    rectangle = PDFRectangleOverlay(pdf: pdf)
     handles = HighlightHandles(pdf: pdf)
     selectionBar = PDFSelectionBar(pdf: pdf)
     super.init(frame: .zero)
@@ -39,6 +41,9 @@ final class ReaderPDFHost: UIView {
     addSubview(selectionBar)
     selectionBar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     selectionBar.frame = bounds
+    addSubview(rectangle)
+    rectangle.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    rectangle.frame = bounds
   }
 
   @available(*, unavailable)
@@ -68,6 +73,7 @@ struct PDFSurface: UIViewRepresentable {
   let view: PDFView
   var passage: HighlightPassage? = nil
   var save: ((HighlightResize) -> Void)? = nil
+  var capture: ((PDFCaptureRegion) -> Void)?
   var hasSelectedCard = false
   var covers: (([HighlightRect]) -> Bool)?
   var selectionAction: ((PDFSelectionCommand) -> Void)?
@@ -80,6 +86,7 @@ struct PDFSurface: UIViewRepresentable {
   }
   func updateUIView(_ uiView: ReaderPDFHost, context: Context) {
     context.coordinator.action = tapped
+    uiView.rectangle.save = capture
     uiView.handles.save = save
     uiView.handles.update(passage)
     uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction)
@@ -88,6 +95,7 @@ struct PDFSurface: UIViewRepresentable {
     host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: nil)
     host.handles.update(nil)
     host.handles.save = nil
+    host.rectangle.save = nil
     host.pdf.removeGestureRecognizer(coordinator.tap)
     coordinator.action = { _ in }
   }
@@ -289,8 +297,9 @@ extension PDFView {
     guard let pdf = view.document, let book else { return }
     for card in cards where Database.bookHashesMatch(card.bookMD5 ?? "", book.md5) {
       let lines = card.lines(in: pdf)
-      for r in lines {
-        anchors[r.page, default: []].append((card.id, r.bounds))
+      for r in lines { anchors[r.page, default: []].append((card.id, r.bounds)) }
+      let visible = card.highlightPicHash == nil ? lines : PDFHighlightResolver.expandBlockRectsIfNeeded(lines, in: pdf)
+      for r in visible {
         let a = PDFAnnotation(
           bounds: r.bounds, forType: .highlight,
           withProperties: nil)
@@ -462,6 +471,7 @@ struct Reader: View {
   @State private var share: SharedFile?
   @State private var search = false
   @FocusState private var findingText: Bool
+  @State private var capturingRectangle = false
   @State private var crop = false
   @State private var appearance: Document?
   @State private var inkTool = InkTool.pen
@@ -855,7 +865,7 @@ struct Reader: View {
         if !applied.isEmpty { try refresh() }
       } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
     }
-    .onChange(of: pages.book?.filePath) { closeMenu() }
+    .onChange(of: pages.book?.filePath) { capturingRectangle = false; closeMenu() }
     .onChange(of: mode) { closeMenu() }
     .onChange(of: selected) { _, id in
       if id != linkedPassage { linkedPassage = nil }
@@ -1318,7 +1328,7 @@ struct Reader: View {
       row("Adjust Highlight", systemImage: "text.cursor") { choosingHighlight = true }
       row("Emphasize", systemImage: "underline", action: emphasize)
       row("Use selection in card") { store.run { selectionUse = .passage; selection = try pages.excerpt(topic: topic.id) } }
-      row("Capture image excerpt") { crop = true }
+      row("Capture image excerpt") { toggleRectangle() }
       row("Draw on PDF", systemImage: "pencil.tip") { openInk(.pen) }
       row("Import PDF highlights") {
         importing = pages.book
@@ -1554,6 +1564,25 @@ struct Reader: View {
     pages.setPageNumbersHidden(!pages.hidesPageNumbers)
   }
 
+  private func toggleRectangle() {
+    capturingRectangle.toggle()
+    if capturingRectangle { pages.view.clearSelection() }
+  }
+
+  private func saveRectangle(_ region: PDFCaptureRegion) {
+    guard let book = pages.book else { return }
+    store.run {
+      let card = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: store.library)
+      let edit = try MapNoteCreation(card: card, layer: layer).insert(in: db)
+      mapHistory.record(edit)
+      try refresh()
+      selected = card.id
+      locate(card.id)
+      toolbarID = card.id
+      UIAccessibility.post(notification: .announcement, argument: "Excerpt saved")
+    }
+  }
+
   private func documentTools(_ layout: NotebookLayoutActions) -> some View {
     let reflow = pages.book.map(store.library.canReflow) == true
     let slots = (layout.both ? 0 : 4) + 9 + (reflow ? 1 : 0)
@@ -1566,7 +1595,7 @@ struct Reader: View {
       }
       if pages.view.document != nil {
         if available >= CGFloat(slots) * 28 {
-          PaneTool(title: "Capture area", icon: "rectangle.dashed", width: width) { crop = true }
+          PaneTool(title: "Capture area", icon: "rectangle.dashed", width: width, selected: capturingRectangle, action: toggleRectangle)
           PaneTool(title: "Pen and marker", icon: "pencil.tip", width: width) { openInk(.pen) }
           if available >= CGFloat(slots + 2) * width {
             PaneTool(title: "Highlighter", icon: "highlighter", width: width) { openInk(.marker) }
@@ -1788,7 +1817,8 @@ struct Reader: View {
             Text(pages.message).font(.caption)
           }.padding(8)
         }
-        PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary, hasSelectedCard: selected != nil,
+        PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary,
+                   capture: capturingRectangle ? saveRectangle : nil, hasSelectedCard: selected != nil,
                    covers: { !pages.owners(of: $0).isEmpty }, selectionAction: selectionAction) { point in
           let edits = pages.removalEdits(at: point, cards: cards, books: books)
           if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits); return }
@@ -1837,36 +1867,48 @@ struct Reader: View {
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
           }
         }
-        HStack(spacing: 2) {
-          Spacer()
-          Button("Previous page", systemImage: "chevron.left") { pages.go(pages.page - 1) }
-            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(pages.page == 0)
-          Button("\(pages.page+1) / \(pdf.pageCount)") {
-            pageInput = ""
-            jump = true
-          }.monospacedDigit()
-          Button("Next page", systemImage: "chevron.right") { pages.go(pages.page + 1) }.labelStyle(
-            .iconOnly
-          ).frame(minWidth: 44, minHeight: 44).disabled(
-            pages.page + 1 >= pdf.pageCount)
-          Spacer()
-          ViewThatFits(in: .horizontal) {
-            HStack {
-              if selectingPDFText {
-                Button(action: emphasize) {
-                  Image(systemName: "underline").frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Emphasize")
+        if capturingRectangle {
+          HStack {
+            Text("Drag to excerpt").font(.caption)
+            Spacer()
+            Button("Image excerpt options", systemImage: "text.viewfinder") {
+              capturingRectangle = false
+              crop = true
+            }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+            Button("Done") { capturingRectangle = false }.frame(minWidth: 44, minHeight: 44)
+          }.padding(.horizontal, 10)
+        } else {
+          HStack(spacing: 2) {
+            Spacer()
+            Button("Previous page", systemImage: "chevron.left") { pages.go(pages.page - 1) }
+              .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(pages.page == 0)
+            Button("\(pages.page+1) / \(pdf.pageCount)") {
+              pageInput = ""
+              jump = true
+            }.monospacedDigit()
+            Button("Next page", systemImage: "chevron.right") { pages.go(pages.page + 1) }.labelStyle(
+              .iconOnly
+            ).frame(minWidth: 44, minHeight: 44).disabled(
+              pages.page + 1 >= pdf.pageCount)
+            Spacer()
+            ViewThatFits(in: .horizontal) {
+              HStack {
+                if selectingPDFText {
+                  Button(action: emphasize) {
+                    Image(systemName: "underline").frame(width: 44, height: 44).contentShape(Rectangle())
+                  }.accessibilityLabel("Emphasize")
+                }
+                reuseSelectionButton
+                excerptButton
               }
-              reuseSelectionButton
+              HStack {
+                reuseSelectionButton
+                excerptButton
+              }
               excerptButton
             }
-            HStack {
-              reuseSelectionButton
-              excerptButton
-            }
-            excerptButton
-          }
-        }.padding(10)
+          }.padding(10)
+        }
       }
     } else {
       ContentUnavailableView {

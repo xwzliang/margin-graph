@@ -148,6 +148,30 @@ public enum PDFHighlightResolver {
         return deduplicate(result)
     }
 
+    public static func expandBlockRectsIfNeeded(_ rects: [HighlightRect], in document: PDFDocument) -> [HighlightRect] {
+        var result: [HighlightRect] = []
+        for r in rects {
+            guard r.page >= 0, r.page < document.pageCount,
+                  let page = document.page(at: r.page) else {
+                result.append(r)
+                continue
+            }
+            // If the rect is tall enough to contain multiple lines (height > 20), extract individual text lines
+            if r.height > 20.0 {
+                let box = CGRect(x: r.x, y: r.y, width: r.width, height: r.height).insetBy(dx: -2, dy: -2)
+                if let sel = page.selection(for: box) {
+                    let subLines = lineRects(from: sel, document: document)
+                    if subLines.count > 1 || (subLines.count == 1 && subLines[0].height < r.height * 0.7) {
+                        result.append(contentsOf: subLines)
+                        continue
+                    }
+                }
+            }
+            result.append(r)
+        }
+        return sortInReadingOrder(result)
+    }
+
     static func lineRectsFromEndpoints(for card: NoteCard, in document: PDFDocument) -> [HighlightRect] {
         guard let page = card.startPage, let start = card.startPos, let end = card.endPos,
               page != (card.endPage ?? page) || start != end,
