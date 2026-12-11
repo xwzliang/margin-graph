@@ -200,6 +200,12 @@ private struct PageCards: Identifiable {
     message = ""
     view.setCurrentSelection(match, animate: true)
     view.go(to: match)
+    // In a tall split pane both pages may already be visible. PDFKit can
+    // scroll to the match without changing its currentPage or notifying us.
+    if let first = match.pages.first {
+      let index = pdf.index(for: first)
+      if index != NSNotFound { page = index }
+    }
   }
   func mark(_ cards: [NoteCard]) {
     for a in marks { a.page?.removeAnnotation(a) }

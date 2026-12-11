@@ -1143,6 +1143,7 @@ extension StudyTests {
     pages.show(book, library: library, cards: [])
     pages.query = "Active recall"
     pages.find()
+    XCTAssertEqual(pages.page, 1, "The page counter must follow the search match")
     var first = try pages.excerpt(topic: topic.id)
     first.notesText = "Keep this note"
     first.tags = ["Study"]

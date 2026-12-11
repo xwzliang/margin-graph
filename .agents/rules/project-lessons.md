@@ -1936,6 +1936,9 @@ the same whitespace normalization used on save.
 
 ### PDF passage emphasis on mobile
 
+- In a tall iPad split pane two pages can fit at once. A PDFKit search
+  jump may leave the native current page unchanged. Use the match’s page
+  for the reader counter and its page-card list.
 - Match the selected PDF text against a card’s document and per-line passage
   bounds. The same words may appear elsewhere on a page or in another card.
   When highlights overlap, let the reader choose the owner before changing it.
