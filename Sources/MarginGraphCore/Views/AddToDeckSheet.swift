@@ -1,6 +1,6 @@
 import SwiftUI
 
-public struct ReviewDeckItem: Identifiable {
+public struct ReviewDeckItem: Identifiable, Sendable {
     public var id: UUID
     public var title: String
     public var dueCount: Int
@@ -17,6 +17,25 @@ public struct ReviewDeckItem: Identifiable {
         } + notebooks.compactMap {
             guard !custom.contains($0.id), let count = notebookCounts[$0.id], count > 0 else { return nil }
             return Self(id: $0.id, title: $0.title, dueCount: 0, totalCount: count, topicId: $0.id)
+        }
+    }
+
+    public static func shelf(decks: [CardDeck], notebooks: [Topic], lastReviewed: [UUID: Date],
+                             deckCounts: (UUID) -> (total: Int, due: Int),
+                             notebookCounts: (UUID) -> (total: Int, due: Int)) -> [Self] {
+        let customIDs = Set(decks.map(\.id))
+        let custom: [Self] = decks.compactMap { deck in
+            let counts = deckCounts(deck.id)
+            guard counts.total > 0 else { return nil }
+            return Self(id: deck.id, title: deck.title, dueCount: counts.due, totalCount: counts.total,
+                        deckId: deck.id, lastReviewed: lastReviewed[deck.id])
+        }
+        return custom + notebooks.compactMap { topic in
+            guard !customIDs.contains(topic.id) else { return nil }
+            let counts = notebookCounts(topic.id)
+            guard counts.total > 0 else { return nil }
+            return Self(id: topic.id, title: topic.title, dueCount: counts.due, totalCount: counts.total,
+                        topicId: topic.id, lastReviewed: lastReviewed[topic.id])
         }
     }
 

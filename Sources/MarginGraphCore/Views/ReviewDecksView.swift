@@ -7,7 +7,7 @@ public struct ReviewDecksView: View {
     @Binding public var isSearchPresented: Bool
     @Binding public var searchQuery: String
 
-    @State private var sortMode: Int = 0 // 0: Recent, 1: Name
+    @State private var byName = false
     @State private var filter: String = "All"
     @FocusState private var isSearchFieldFocused: Bool
 
@@ -23,26 +23,6 @@ public struct ReviewDecksView: View {
         self._searchQuery = searchQuery
         self.onStartReview = onStartReview
         self.onDeleteDeck = onDeleteDeck
-    }
-
-    private var sortedDecks: [ReviewDeckItem] {
-        var list = decks
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty {
-            list = list.filter { $0.title.localizedCaseInsensitiveContains(query) }
-        }
-        if sortMode == 0 {
-            return list.sorted {
-                let d0 = $0.lastReviewed ?? .distantPast
-                let d1 = $1.lastReviewed ?? .distantPast
-                if d0 != d1 {
-                    return d0 > d1
-                }
-                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-            }
-        } else {
-            return list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-        }
     }
 
     private var searchBar: some View {
@@ -149,42 +129,9 @@ public struct ReviewDecksView: View {
                 searchBar
             }
 
-            // Subheader
-            Picker("", selection: $sortMode) {
-                Text("Recent").tag(0)
-                Text("Name").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 190)
-            .padding(.bottom, 18)
-
-            Divider()
-                .background(MarginNoteTheme.separatorColor)
-
-            // Grid
-            ScrollView {
-                if sortedDecks.isEmpty {
-                    VStack(spacing: 16) {
-                        Image(systemName: "rectangle.stack.badge.play")
-                            .font(.system(size: 48))
-                            .foregroundStyle(.secondary)
-                        Text(searchQuery.isEmpty ? "No Flashcard Decks" : "No Decks Found")
-                            .font(.headline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 300)
-                } else {
-                    LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
-                        ForEach(sortedDecks) { deck in
-                            ReviewDeckCardView(
-                                deck: deck,
-                                onStart: { onStartReview(deck) },
-                                onDelete: onDeleteDeck != nil ? { onDeleteDeck?(deck) } : nil
-                            )
-                        }
-                    }
-                    .padding(ShelfLayout.padding)
-                }
+            ReviewDeckGrid(decks: decks, query: searchQuery, byName: $byName) { deck in
+                ReviewDeckCardView(deck: deck, onStart: { onStartReview(deck) },
+                                   onDelete: onDeleteDeck.map { remove in { remove(deck) } })
             }
         }
         .background(MarginNoteTheme.shelfBackground)
@@ -203,44 +150,18 @@ public struct ReviewDeckCardView: View {
     }
 
     public var body: some View {
-        Button(action: onStart) {
-            VStack(alignment: .leading, spacing: 6) {
-                ShelfDeckCover(dueCount: deck.dueCount, totalCount: deck.totalCount)
-
-                // Title
-                Text(deck.title)
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
-
-                // More dots
-                HStack {
-                    Spacer()
-                    if let onDelete {
-                        Menu {
-                            Button(role: .destructive, action: onDelete) {
-                                Label("Delete Deck", systemImage: "trash")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.secondary.opacity(0.7))
-                        }
-                        .menuStyle(.borderlessButton)
-                    } else {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.secondary.opacity(0.7))
-                    }
-                }
-                .padding(.horizontal, 4)
+        ReviewDeckTile(deck: deck, start: onStart) {
+            if let onDelete {
+                Menu {
+                    Button(role: .destructive, action: onDelete) { Label("Delete Deck", systemImage: "trash") }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary.opacity(0.7))
+                }.menuStyle(.borderlessButton)
+            } else {
+                Image(systemName: "ellipsis").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
             }
-            .frame(width: 148)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .contextMenu {
             if let onDelete {
                 Button(role: .destructive, action: onDelete) {

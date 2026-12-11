@@ -262,3 +262,72 @@ enum ShelfLayout {
     static let rowSpacing: CGFloat = 28
     static let columns = [GridItem(.adaptive(minimum: 148, maximum: 170), spacing: 24)]
 }
+
+struct ReviewDeckGrid<Tile: View>: View {
+    let decks: [ReviewDeckItem]
+    let query: String
+    @Binding var byName: Bool
+    var emptyTitle = "No Flashcard Decks"
+    @ViewBuilder let tile: (ReviewDeckItem) -> Tile
+
+    private var sortedDecks: [ReviewDeckItem] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return decks.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+            .sorted {
+                let a = $0.lastReviewed ?? .distantPast, b = $1.lastReviewed ?? .distantPast
+                if !byName && a != b { return a > b }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Sort review decks", selection: $byName) {
+                Text("Recent").tag(false)
+                Text("Name").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().frame(width: 190).padding(.bottom, 18)
+            Divider().background(MarginNoteTheme.separatorColor)
+            GeometryReader { geometry in
+                let items = sortedDecks
+                ScrollView {
+                    if items.isEmpty {
+                        VStack(spacing: 16) {
+                            Image(systemName: "rectangle.stack.badge.play").font(.system(size: 48))
+                            Text(query.isEmpty ? emptyTitle : "No Decks Found").font(.headline)
+                        }.foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 300)
+                    } else {
+                        LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
+                            ForEach(items, content: tile)
+                        }
+                        .padding(.horizontal, min(ShelfLayout.padding, max(8, (geometry.size.width - 320) / 2)))
+                        .padding(.vertical, ShelfLayout.padding)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct ReviewDeckTile<Actions: View>: View {
+    let deck: ReviewDeckItem
+    let start: () -> Void
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: start) {
+                VStack(spacing: 6) {
+                    ShelfDeckCover(dueCount: deck.dueCount, totalCount: deck.totalCount)
+                    Text(deck.title).font(.system(size: 11)).lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(deck.title)
+                .accessibilityValue("\(deck.dueCount) due, \(deck.totalCount) \(deck.totalCount == 1 ? "card" : "cards")")
+            HStack {
+                Spacer()
+                actions()
+            }.padding(.horizontal, 4)
+        }.frame(width: 148)
+    }
+}

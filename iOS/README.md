@@ -428,7 +428,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   destination card and use Back to return. Same-notebook text links also
   draw dashed map lines. Removing a text link leaves ordinary card links
   intact. Use **Formatted notes** to edit links in styled notes.
-- Open a deck in **Review** to see due cards and the last review. **Add cards**
+- **Review** shows nonempty custom decks and notebook study sets. Tap a
+  cover to begin reviewing. Sort by **Recent** or **Name**, search by
+  title, or choose **Due** to see sets with cards due. The ellipsis under
+  a cover opens its deck editor or source notebook.
+- **New** opens the new deck for editing. **Manage decks** includes empty
+  decks. Open a deck there to see due cards and its last review. **Add cards**
   lets you select across notebooks before saving. Search by text or tag and
   use **Select visible** for a batch. Tap a card to open its notebook and source. Swipe to remove
   it from the deck. Renaming

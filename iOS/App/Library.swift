@@ -252,6 +252,12 @@ struct MobileApp: App {
               card.notesText = "Recall the idea before checking your notes."
               card.tags = ["practice"]
               try fixture.insertCard(card)
+              if CommandLine.arguments.contains("-sampleReviewShelf") {
+                let deck = try fixture.createDeck(title: "Practice")
+                try fixture.addCardsToDeck(cardIds: [card.id], deckId: deck.id)
+                try fixture.recordDeckReview(id: deck.id)
+                _ = try fixture.createDeck(title: "Empty deck")
+              }
               try self.refresh()
             }
           } else {
@@ -610,15 +616,19 @@ struct Shelf: View {
     }
   }
 
+  @ViewBuilder private var addItems: some View {
+    Button("Import PDF, ebook or media") {
+      selection = tab == .document ? .shelfBook : .source
+      picking = true
+    }
+    marginNoteImport
+    Button("New notebook") { creating = "notebook" }
+    Button("New deck") { creating = "deck" }
+  }
+
   private func addMenu(wide: Bool) -> some View {
     Menu {
-      Button("Import PDF, ebook or media") {
-        selection = tab == .document ? .shelfBook : .source
-        picking = true
-      }
-      marginNoteImport
-      Button("New notebook") { creating = "notebook" }
-      Button("New deck") { creating = "deck" }
+      addItems
     } label: {
       if wide {
         Image(systemName: "plus").font(.body).frame(width: 44, height: 44).contentShape(Rectangle())
@@ -662,7 +672,16 @@ struct Shelf: View {
     case .study:
       NotebookShelf(query: $filter).navigationTitle("Study")
     case .review:
-      ReviewShelf(query: $filter, create: { creating = "deck" }).navigationTitle("Review")
+      ReviewShelf(query: $filter, open: { path.append($0) }) {
+        if wide {
+          Menu { addItems } label: { Text("New").frame(minWidth: 44, minHeight: 44) }
+            primaryAction: { creating = "deck" }
+            .accessibilityLabel("New deck")
+        } else {
+          Button { creating = "deck" } label: { Text("New").frame(minWidth: 44, minHeight: 44) }
+            .accessibilityLabel("New deck")
+        }
+      }.navigationTitle("Review")
     case .reference:
       ReferenceShelf(files: store.bibliographies, query: $filter, wide: wide, short: short) { addMenu(wide: true) }
         .environmentObject(store.literatureFolder).navigationTitle("Reference")
@@ -676,7 +695,7 @@ struct Shelf: View {
         HStack(spacing: 0) {
           if wide { navigation(wide: true) }
           VStack(spacing: 0) {
-            if tab != .document && tab != .reference {
+            if tab == .study {
               if wide { wideHeader }
               else {
                 TextField("Search " + tab.rawValue, text: $filter)
@@ -701,6 +720,15 @@ struct Shelf: View {
       .toolbarBackground(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.headerBarBackground, for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)
       .navigationBarTitleDisplayMode(.inline)
+      .navigationDestination(for: ReviewShelfDestination.self) { destination in
+        switch destination {
+        case .review(.deck(let id)): Review(deck: id)
+        case .review(.notebook(let id)): Review(topic: id)
+        case .manage(let id): DeckDetail(id: id)
+        case .decks: DeckDirectory()
+        case .schedule: ReviewLibrary()
+        }
+      }
       .navigationDestination(for: NotebookLink.self) { link in
         if let topic = store.topics.first(where: { $0.id == link.topic }), let db = store.db {
           Reader(topic: topic, db: db, initialCard: link.card, openingLink: true)
@@ -771,8 +799,11 @@ struct Shelf: View {
               UserDefaults.standard.set(name, forKey: lib.id.uuidString)
               store.open(lib)
             case "deck":
-              _ = try store.db?.createDeck(title: name)
-              tab = .review
+              if let deck = try store.db?.createDeck(title: name) {
+                tab = .review
+                filter = ""
+                path.append(ReviewShelfDestination.manage(deck.id))
+              }
             default:
               let t = Topic(title: name)
               try store.db?.insertTopic(t)
@@ -858,47 +889,118 @@ private struct NotebookConflicts: View {
   }
 }
 
-private struct ReviewShelf: View {
+private enum ReviewShelfDestination: Hashable {
+  case review(StudyGroup), manage(UUID), decks, schedule
+}
+
+private struct DeckDirectory: View {
   @EnvironmentObject private var store: Store
+
+  var body: some View {
+    List(store.decks) { deck in
+      NavigationLink(deck.title, value: ReviewShelfDestination.manage(deck.id))
+    }.overlay {
+      if store.decks.isEmpty { ContentUnavailableView("No decks", systemImage: "rectangle.stack") }
+    }.navigationTitle("Manage decks")
+  }
+}
+
+private struct ReviewShelf<NewDeck: View>: View {
+  @EnvironmentObject private var store: Store
+  @Environment(\.scenePhase) private var phase
   @Binding var query: String
-  let create: () -> Void
-  @State private var counts: [UUID: Int] = [:]
-  @State private var due: [UUID: Int] = [:]
+  let open: (ReviewShelfDestination) -> Void
+  @ViewBuilder let newDeck: () -> NewDeck
+  @AppStorage("reviewSortByName") private var byName = false
+  @State private var items: [ReviewDeckItem]?
+  @State private var searching = false
+  @State private var onlyDue = false
+  @State private var revision = UUID()
+  @FocusState private var focus: Bool
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 12) {
-        Button("New deck", systemImage: "plus", action: create)
+      HStack(spacing: 0) {
+        newDeck()
         Spacer()
-        NavigationLink { ReviewLibrary() } label: {
-          Label("Study schedule", systemImage: "calendar.badge.clock")
+        Menu {
+          Picker("Show decks", selection: $onlyDue) {
+            Text("All").tag(false)
+            Text("Due").tag(true)
+          }
+        } label: {
+          HStack(spacing: 4) {
+            Text(onlyDue ? "Due" : "All")
+            Image(systemName: "arrowtriangle.down.fill").font(.system(size: 8))
+          }.frame(minHeight: 44)
+        }.accessibilityLabel("Filter review decks").accessibilityValue(onlyDue ? "Due" : "All")
+        Spacer()
+        headerButton("Search review decks", "magnifyingglass") {
+          searching.toggle()
+          if !searching { query = "" }
         }
-      }.font(.subheadline).frame(minHeight: 52).padding(.horizontal, 24)
-      Divider()
-      ShelfGrid {
-        ForEach(store.decks.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { deck in
-          NavigationLink { DeckDetail(id: deck.id) } label: {
-            VStack(spacing: 6) {
-              ShelfDeckCover(dueCount: due[deck.id, default: 0], totalCount: counts[deck.id, default: 0])
-              ShelfTitle(title: deck.title)
-            }.contentShape(Rectangle())
-          }.buttonStyle(.plain).accessibilityLabel(deck.title)
-            .accessibilityValue("\(due[deck.id, default: 0]) due, \(counts[deck.id, default: 0]) cards")
+        headerButton("Manage decks", "list.bullet") { open(.decks) }
+        headerButton("Study schedule", "calendar.badge.clock") { open(.schedule) }
+      }.buttonStyle(.plain).font(.system(size: 13))
+        .padding(.horizontal, 24).padding(.vertical, 4)
+      if searching {
+        HStack {
+          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+          TextField("Search card decks…", text: $query).focused($focus)
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+          Button("Cancel") { searching = false; query = "" }
+        }.font(.system(size: 13)).padding(10)
+          .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+          .padding(.horizontal, 24).padding(.bottom, 8).onAppear { focus = true }
+      }
+      if let items {
+        ReviewDeckGrid(decks: onlyDue ? items.filter { $0.dueCount > 0 } : items, query: query, byName: $byName,
+                       emptyTitle: onlyDue ? "No decks due" : "No Flashcard Decks") { item in
+          ReviewDeckTile(deck: item, start: {
+            open(.review(item.deckId.map(StudyGroup.deck) ?? .notebook(item.id)))
+          }) {
+            if let id = item.deckId {
+              Button { open(.manage(id)) } label: { moreIcon }
+                .accessibilityLabel("Manage " + item.title)
+            } else {
+              NavigationLink(value: item.id) { moreIcon }
+                .accessibilityLabel("Open notebook " + item.title)
+            }
+          }.buttonStyle(.plain)
         }
-      }.overlay {
-        if store.decks.isEmpty {
-          ContentUnavailableView("No decks", systemImage: MainNavigationTab.review.icon,
-            description: Text("Create a deck or open the study schedule to review cards across notebooks."))
-        }
+      } else {
+        ProgressView("Loading review decks…").frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
-      .onAppear {
-        store.run {
-          guard let db = store.db else { return }
-          counts = try db.deckCardCounts()
-          due = try db.dueDeckCardCounts()
+    .onChange(of: phase) { _, next in if next == .active { revision = UUID() } }
+    .task(id: revision) {
+      guard let db = store.db else { return }
+      let work = Task.detached(priority: .userInitiated) {
+        try db.transaction {
+          let schedule = try StudySchedule.load(db)
+          return try ReviewDeckItem.shelf(decks: db.allDecks(), notebooks: db.allTopics(), lastReviewed: schedule.last,
+                                          deckCounts: { schedule.counts(for: .deck($0)) },
+                                          notebookCounts: { schedule.counts(for: .notebook($0)) })
         }
       }
+      do {
+        let result = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+        if !Task.isCancelled { items = result }
+      } catch {
+        if !Task.isCancelled { items = []; store.error = error.localizedDescription }
+      }
+    }
+  }
+
+  private var moreIcon: some View {
+    Image(systemName: "ellipsis").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+      .frame(width: 44, height: 36).contentShape(Rectangle())
+  }
+
+  private func headerButton(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: icon).font(.system(size: 14)).frame(width: 44, height: 44).contentShape(Rectangle())
+    }.accessibilityLabel(title)
   }
 }
 

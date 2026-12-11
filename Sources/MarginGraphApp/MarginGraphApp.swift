@@ -407,46 +407,11 @@ final class AppModel: ObservableObject {
         }
         documentCardCounts = docCounts
 
-        var decks: [ReviewDeckItem] = []
-        decks.reserveCapacity(customDecks.count + topics.count)
-
-        // 1. Custom Card Decks (only show decks with at least 1 card)
-        for deck in customDecks {
-            let total = deckCardCounts[deck.id] ?? 0
-            guard total > 0 else { continue }
-            let due = dueDeckCounts[deck.id] ?? 0
-            let lastReviewed = deckReviews[deck.id]
-            decks.append(ReviewDeckItem(
-                id: deck.id,
-                title: deck.title,
-                dueCount: due,
-                totalCount: total,
-                topicId: nil,
-                deckId: deck.id,
-                lastReviewed: lastReviewed
-            ))
-        }
-
-        // 2. Topic Study Sets (only show decks with at least 1 card)
-        let customDeckIDs = Set(customDecks.map(\.id))
-        for topic in topics {
-            guard !customDeckIDs.contains(topic.id) else { continue }
-            let total = counts[topic.id] ?? 0
-            guard total > 0 else { continue }
-            let due = dueCounts[topic.id] ?? 0
-            let lastReviewed = deckReviews[topic.id]
-            decks.append(ReviewDeckItem(
-                id: topic.id,
-                title: topic.title,
-                dueCount: due,
-                totalCount: total,
-                topicId: topic.id,
-                lastReviewed: lastReviewed
-            ))
-        }
-
         cardCounts = counts
-        reviewDecks = decks
+        reviewDecks = ReviewDeckItem.shelf(
+            decks: customDecks, notebooks: topics, lastReviewed: deckReviews,
+            deckCounts: { (catalog.deckCounts[$0, default: 0], catalog.dueDeckCounts[$0, default: 0]) },
+            notebookCounts: { (counts[$0, default: 0], dueCounts[$0, default: 0]) })
 
         for doc in documents {
             if documentCurrentPage[doc.md5] == nil {

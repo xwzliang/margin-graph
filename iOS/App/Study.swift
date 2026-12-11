@@ -1214,6 +1214,7 @@ struct CardImage: View {
 }
 
 struct DeckDetail: View {
+  private struct Member: Hashable { let topic: UUID; let card: UUID }
   let id: UUID
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) private var dismiss
@@ -1266,13 +1267,7 @@ struct DeckDetail: View {
           }
         ) { card in
           let topic = store.topics.first { $0.id == card.topicId }
-          NavigationLink {
-            if let topic, let db = store.db {
-              Reader(topic: topic, db: db, initialCard: card.id)
-            } else {
-              ContentUnavailableView("Notebook unavailable", systemImage: "book.closed")
-            }
-          } label: {
+          NavigationLink(value: Member(topic: card.topicId, card: card.id)) {
             VStack(alignment: .leading) {
               Text(card.heading).lineLimit(3)
               Text(
@@ -1297,6 +1292,13 @@ struct DeckDetail: View {
           renaming = true
         }
         Button("Delete deck", role: .destructive) { deleting = true }
+      }
+    }
+    .navigationDestination(for: Member.self) { member in
+      if let topic = store.topics.first(where: { $0.id == member.topic }), let db = store.db {
+        Reader(topic: topic, db: db, initialCard: member.card)
+      } else {
+        ContentUnavailableView("Notebook unavailable", systemImage: "book.closed")
       }
     }
     .navigationTitle(deck?.title ?? "Deck")

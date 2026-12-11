@@ -213,6 +213,28 @@ final class StudyTests: XCTestCase {
     XCTAssertTrue(try XCTUnwrap(PDFDocument(url: library.source(book))?.page(at: 0)).annotations.isEmpty)
   }
 
+  func testMaterializedNotebookReviewShelf() throws {
+    let db = try Database(inMemory: true)
+    let notebook = Topic(title: "Field notes")
+    try db.insertTopic(notebook)
+    let first = NoteCard(topicId: notebook.id, title: "One", highlightText: "A")
+    let second = NoteCard(topicId: notebook.id, title: "Two", highlightText: "B")
+    for card in [first, second] { try db.insertCard(card) }
+    let deck = try db.createDeck(id: notebook.id, title: "Practice")
+    let empty = try db.createDeck(title: "Empty")
+    try db.addCardsToDeck(cardIds: [second.id], deckId: deck.id)
+    let schedule = try StudySchedule.load(db)
+    XCTAssertEqual(schedule.counts(for: .deck(deck.id)).total, 1)
+    XCTAssertEqual(schedule.counts(for: .notebook(notebook.id)).total, 2)
+    XCTAssertEqual(try StudySchedule.load(db, deck: deck.id).ids, [second.id])
+    let shelf = ReviewDeckItem.shelf(decks: [empty, deck], notebooks: [notebook], lastReviewed: [:],
+                                     deckCounts: { schedule.counts(for: .deck($0)) },
+                                     notebookCounts: { schedule.counts(for: .notebook($0)) })
+    XCTAssertEqual(shelf.map(\.title), ["Practice"])
+    XCTAssertEqual(shelf.first?.dueCount, 1)
+    XCTAssertEqual(shelf.first?.deckId, deck.id)
+  }
+
   func testLibraryScheduleAndUndo() throws {
     let db = try Database(inMemory: true)
     let a = Topic(title: "A"), b = Topic(title: "B")

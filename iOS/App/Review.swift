@@ -12,14 +12,23 @@ extension NoteCard {
 }
 
 // Keep only IDs and dates across notebooks. Decode the current card on demand.
+enum StudyGroup: Hashable, Sendable {
+  case deck(UUID)
+  case notebook(UUID)
+}
+
 struct StudySchedule: Sendable {
   var ids: [UUID] = []
   var dates: [UUID: Date] = [:]
-  var groups: [UUID: [UUID]] = [:]
+  var groups: [StudyGroup: [UUID]] = [:]
   var last: [UUID: Date] = [:]
-  var dueCounts: [UUID: Int] = [:]
+  var dueCounts: [StudyGroup: Int] = [:]
   var previouslyReviewedDue = 0
   let now: Date
+
+  func counts(for group: StudyGroup) -> (total: Int, due: Int) {
+    (groups[group]?.count ?? 0, dueCounts[group, default: 0])
+  }
 
   func due(_ cards: [UUID]) -> [UUID] {
     cards.filter { (dates[$0] ?? .distantPast) <= now }
@@ -65,7 +74,7 @@ struct StudySchedule: Sendable {
           card.videoStartTime == nil, try db.reviewItem(cardId: card.id) == nil { return nil }
         return card.id
       }
-      result.groups[id] = ids
+      result.groups[.notebook(id)] = ids
       result.ids += ids
     }
     let visible = Set(result.ids)
@@ -81,14 +90,14 @@ struct StudySchedule: Sendable {
             guard let group = db.text(stmt, 0).flatMap(UUID.init(uuidString:)),
               let card = db.text(stmt, 1).flatMap(UUID.init(uuidString:)), visible.contains(card)
             else { continue }
-            result.groups[group, default: []].append(card)
+            result.groups[.deck(group), default: []].append(card)
           case SQLITE_DONE: return
           default: throw DatabaseError.sqlite("Could not read deck membership.")
           }
         }
       }
     }
-    if let deck { result.ids = result.groups[deck] ?? [] }
+    if let deck { result.ids = result.groups[.deck(deck)] ?? [] }
     let selected = Set(result.ids)
     let filter: String
     if topic != nil {
@@ -194,11 +203,11 @@ struct ReviewLibrary: View {
   @State private var onlyDue = false
 
   private func ordered<T: Identifiable>(
-    _ groups: [T], title: KeyPath<T, String>, schedule: StudySchedule
+    _ groups: [T], title: KeyPath<T, String>, key: (UUID) -> StudyGroup, schedule: StudySchedule
   ) -> [T] where T.ID == UUID {
     let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
     return groups.filter {
-      (!onlyDue || schedule.dueCounts[$0.id, default: 0] > 0)
+      (!onlyDue || schedule.dueCounts[key($0.id), default: 0] > 0)
         && (search.isEmpty || $0[keyPath: title].localizedCaseInsensitiveContains(search))
     }.sorted {
       let a = schedule.last[$0.id] ?? .distantPast
@@ -208,11 +217,11 @@ struct ReviewLibrary: View {
     }
   }
 
-  private func row(_ title: String, id: UUID, schedule: StudySchedule) -> some View {
-    let ids = schedule.groups[id] ?? []
+  private func row(_ title: String, id: UUID, group: StudyGroup, schedule: StudySchedule) -> some View {
+    let ids = schedule.groups[group] ?? []
     return VStack(alignment: .leading, spacing: 4) {
       Text(title).font(.headline)
-      Text("\(schedule.dueCounts[id,default:0]) due · \(ids.count) total")
+      Text("\(schedule.dueCounts[group,default:0]) due · \(ids.count) total")
       if let date = schedule.last[id] {
         Text("Last reviewed \(date.formatted())").font(.caption).foregroundStyle(.secondary)
       }
@@ -254,15 +263,15 @@ struct ReviewLibrary: View {
           }.pickerStyle(.segmented)
           Toggle("Only show groups with due cards", isOn: $onlyDue)
         }
-        let decks = ordered(store.decks, title: \.title, schedule: schedule)
-        let topics = ordered(store.topics, title: \.title, schedule: schedule)
+        let decks = ordered(store.decks, title: \.title, key: StudyGroup.deck, schedule: schedule)
+        let topics = ordered(store.topics, title: \.title, key: StudyGroup.notebook, schedule: schedule)
         if !decks.isEmpty {
           Section("Decks") {
             ForEach(decks) { deck in
               NavigationLink {
                 Review(deck: deck.id)
               } label: {
-                row(deck.title, id: deck.id, schedule: schedule)
+                row(deck.title, id: deck.id, group: .deck(deck.id), schedule: schedule)
               }
             }
           }
@@ -273,7 +282,7 @@ struct ReviewLibrary: View {
               NavigationLink {
                 Review(topic: topic.id)
               } label: {
-                row(topic.title, id: topic.id, schedule: schedule)
+                row(topic.title, id: topic.id, group: .notebook(topic.id), schedule: schedule)
               }
             }
           }

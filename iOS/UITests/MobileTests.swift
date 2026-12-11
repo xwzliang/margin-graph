@@ -383,6 +383,70 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testReviewShelfGrid() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, previous = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview", "-sampleReviewShelf"]
+    app.launch()
+    let tab = app.buttons["library-Review"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 12))
+    tab.tap()
+    let deck = app.buttons["Practice"], notebook = app.buttons["Field notes"]
+    XCTAssertTrue(deck.waitForExistence(timeout: 10), app.debugDescription)
+    app.buttons["Recent"].tap()
+    XCTAssertLessThan(deck.frame.midX, notebook.frame.midX)
+    XCTAssertFalse(app.buttons["Empty deck"].exists)
+    XCTAssertEqual(deck.value as? String, "1 due, 1 card")
+    app.buttons["Name"].tap()
+    XCTAssertLessThan(notebook.frame.midX, deck.frame.midX)
+    for tile in [deck, notebook] { XCTAssertTrue(tile.isHittable && app.frame.contains(tile.frame)) }
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Review shelf"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tapVisibleCenter(app.buttons["Search review decks"], in: app)
+    let query = app.textFields["Search card decks…"]
+    XCTAssertTrue(query.waitForExistence(timeout: 5), app.debugDescription)
+    query.tap()
+    query.typeText("missing")
+    XCTAssertTrue(app.staticTexts["No Decks Found"].waitForExistence(timeout: 5))
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+        device.orientation = orientation
+        let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+          (app.frame.width > app.frame.height) == orientation.isLandscape
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 5), .completed)
+        XCTAssertEqual(query.value as? String, "missing")
+      }
+    }
+    tapVisibleCenter(app.buttons["Cancel"], in: app)
+    XCTAssertTrue(deck.waitForExistence(timeout: 5) && deck.isHittable)
+    XCTAssertLessThan(notebook.frame.midX, deck.frame.midX)
+    deck.tap()
+    let answer = app.buttons["Show answer"]
+    XCTAssertTrue(answer.waitForExistence(timeout: 5))
+    answer.tap()
+    app.buttons["Good"].tap()
+    app.navigationBars["Review"].buttons.element(boundBy: 0).tap()
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0 due, 1 card'"), object: deck)
+    XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 6), .completed)
+    notebook.tap()
+    XCTAssertTrue(app.staticTexts["No cards due"].waitForExistence(timeout: 5))
+    app.navigationBars["Review"].buttons.element(boundBy: 0).tap()
+    app.buttons["Filter review decks"].tap()
+    app.buttons["Due"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["No decks due"].waitForExistence(timeout: 5))
+    app.buttons["Manage decks"].tap()
+    let empty = app.buttons["Empty deck"]
+    XCTAssertTrue(empty.waitForExistence(timeout: 5))
+    empty.tap()
+    XCTAssertTrue(app.buttons["Add cards"].waitForExistence(timeout: 5))
+  }
+
   func testManageDeck() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -422,7 +486,7 @@ extension MobileTests {
     tap("New deck")
     enter("Name", "Practice")
     tap("Create")
-    tap("Practice")
+    XCTAssertTrue(app.navigationBars["Practice"].waitForExistence(timeout: 5))
     tap("Add cards")
     tap("Research")
     tap("Select visible")
@@ -3036,7 +3100,11 @@ private func tapVisibleCenter(_ item: XCUIElement, in app: XCUIApplication) {
 
 private func openNotebookSettings(_ app: XCUIApplication) {
   let settings = app.buttons["Notebook Settings"].firstMatch
-  if !settings.exists { app.buttons["Document Options"].firstMatch.tap() }
+  let options = app.buttons["Document Options"].firstMatch
+  let toolbarReady = NSPredicate { _, _ in settings.exists || options.exists }
+  let ready = XCTNSPredicateExpectation(predicate: toolbarReady, object: nil)
+  XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription)
+  if !settings.exists { options.tap() }
   XCTAssertTrue(settings.waitForExistence(timeout: 5))
   tapVisibleCenter(settings, in: app)
   XCTAssertTrue(app.buttons["New card"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)

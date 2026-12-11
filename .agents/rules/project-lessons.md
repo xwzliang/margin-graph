@@ -2272,3 +2272,15 @@ its observer to the player instance and remove it from that same player.
 Generate filmstrip frames in a cancellable task keyed by source and
 loaded duration. Scrubs and five-second skips clear the saved passage’s
 end boundary so playback can move beyond the excerpt.
+
+### Review shelf and notebook-backed decks
+
+A custom deck can share its UUID with the notebook from which it was
+created. Keep deck memberships and notebook study groups in separate
+namespaces when counting or starting reviews. Show the custom deck
+once on the shelf and use its own eligible cards. Keep empty decks
+accessible for adding cards through deck management.
+
+A shelf cover starts a review. Its separate action opens deck management
+or the source notebook. Keep membership, review history and sorting
+intact when the reader refreshes the library after opening a member.
