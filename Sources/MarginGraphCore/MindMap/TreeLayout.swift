@@ -3,7 +3,17 @@ import CoreGraphics
 
 #if canImport(AppKit)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
 #endif
+
+enum MapCardMetrics {
+    static let side: CGFloat = 9
+    static let vertical: CGFloat = 8
+    static let gap: CGFloat = 6
+    static let title: CGFloat = 13
+    static let text: CGFloat = 11.5
+}
 
 public struct TreeLayoutConfiguration: Sendable {
     public var nodeSize: CGSize
@@ -42,10 +52,16 @@ public struct TreeLayoutResult {
 }
 
 public enum TreeLayout {
-#if canImport(AppKit)
+#if canImport(AppKit) || canImport(UIKit)
+    #if canImport(AppKit)
+    public typealias MeasurementFont = NSFont
+    #else
+    public typealias MeasurementFont = UIFont
+    #endif
+
     public static func measureTextHeight(
         text: String,
-        font: NSFont,
+        font: MeasurementFont,
         width: CGFloat,
         lineSpacing: CGFloat = 0
     ) -> CGFloat {
@@ -67,7 +83,7 @@ public enum TreeLayout {
         )
         let rect = attr.boundingRect(
             with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading]
+            options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
         )
         return ceil(rect.height)
     }
@@ -99,20 +115,20 @@ public enum TreeLayout {
         let isVideo = card.mediaType == "video" || card.videoStartTime != nil
         let hasExcerpt = !card.highlightText.isEmpty
         let hasNotes = !card.notesText.isEmpty
-        let hasImage = card.highlightPicHash != nil
+        let hasImage = !(card.highlightPicHash ?? "").isEmpty
         let hasTags = !card.tags.isEmpty
 
         // 1. Header calculation
         let headerHeight: CGFloat
         if !card.title.isEmpty {
             let availableTitleWidth = max(40, cardWidth - 28.0)
-            #if canImport(AppKit)
-            let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+            #if canImport(AppKit) || canImport(UIKit)
+            let titleFont = MeasurementFont.systemFont(ofSize: MapCardMetrics.title, weight: .semibold)
             let titleTextH = measureTextHeight(text: card.title, font: titleFont, width: availableTitleWidth)
             #else
             let titleTextH = fallbackMeasureTextHeight(text: card.title, width: availableTitleWidth, fontPointSize: 13, lineSpacing: 0)
             #endif
-            headerHeight = titleTextH + 16.0
+            headerHeight = titleTextH + 2 * MapCardMetrics.vertical
         } else if !hasExcerpt && !hasNotes {
             headerHeight = 30.0
         } else {
@@ -123,16 +139,23 @@ public enum TreeLayout {
         // 2. Body calculation
         var bodyContentHeight: CGFloat = 0
         var bodyItemsCount = 0
-        let availableTextWidth = max(40, cardWidth - 18.0)
+        let availableTextWidth = max(40, cardWidth - 2 * MapCardMetrics.side)
 
         if isVideo {
             bodyContentHeight += 20.0
             bodyItemsCount += 1
         }
 
-        if hasExcerpt {
-            #if canImport(AppKit)
-            let excerptFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        #if canImport(UIKit)
+        // Mobile reserves the image slot even on lookup failure. Desktop can
+        // fall back to displaying the excerpt when its thumbnail is missing.
+        let showsExcerpt = hasExcerpt && !hasImage
+        #else
+        let showsExcerpt = hasExcerpt
+        #endif
+        if showsExcerpt {
+            #if canImport(AppKit) || canImport(UIKit)
+            let excerptFont = MeasurementFont.systemFont(ofSize: MapCardMetrics.text, weight: .regular)
             let excerptTextH = measureTextHeight(text: NoteTextLinks.displayText(card.highlightText), font: excerptFont, width: availableTextWidth, lineSpacing: 2)
             #else
             let excerptTextH = fallbackMeasureTextHeight(text: NoteTextLinks.displayText(card.highlightText), width: availableTextWidth, fontPointSize: 11.5, lineSpacing: 2)
@@ -147,9 +170,12 @@ public enum TreeLayout {
             if let comments = RichNoteComment.matching(card.richComments ?? [], in: card.notesText) {
                 notesTextH = RichNoteCommentText.cardHeight(text: card.notesText, comments: comments, width: availableTextWidth)
             } else {
-                let notesFont = NSFont.systemFont(ofSize: 11.5, weight: .bold)
+                let notesFont = NSFont.systemFont(ofSize: MapCardMetrics.text, weight: .bold)
                 notesTextH = measureTextHeight(text: NoteTextLinks.displayText(card.notesText), font: notesFont, width: availableTextWidth, lineSpacing: 2)
             }
+            #elseif canImport(UIKit)
+            let notesFont = UIFont.systemFont(ofSize: MapCardMetrics.text, weight: .bold)
+            let notesTextH = measureTextHeight(text: NoteTextLinks.displayText(card.notesText), font: notesFont, width: availableTextWidth, lineSpacing: 2)
             #else
             let notesTextH = fallbackMeasureTextHeight(text: NoteTextLinks.displayText(card.notesText), width: availableTextWidth, fontPointSize: 11.5, lineSpacing: 2)
             #endif
@@ -168,10 +194,10 @@ public enum TreeLayout {
         }
 
         if bodyItemsCount > 1 {
-            bodyContentHeight += CGFloat(bodyItemsCount - 1) * 6.0
+            bodyContentHeight += CGFloat(bodyItemsCount - 1) * MapCardMetrics.gap
         }
 
-        let bodyHeight: CGFloat = bodyItemsCount > 0 ? (bodyContentHeight + 16.0) : 0
+        let bodyHeight: CGFloat = bodyItemsCount > 0 ? (bodyContentHeight + 2 * MapCardMetrics.vertical) : 0
         // Title-only cards render just the header. Reserving a minimum body height
         // moves connector midpoints below the visible card's center.
         if !card.title.isEmpty && bodyItemsCount == 0 {

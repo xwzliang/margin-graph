@@ -261,3 +261,82 @@ struct MindMapGrid: View {
         }
     }
 }
+
+extension View {
+    func mapCardSurface(border: Color, selected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        return background(MarginNoteTheme.cardBodyBackground)
+            .clipShape(shape)
+            .overlay {
+                if selected {
+                    shape.strokeBorder(MarginNoteTheme.cursorBlue, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                        .allowsHitTesting(false)
+                } else {
+                    shape.stroke(border, lineWidth: 1).allowsHitTesting(false)
+                }
+            }
+            .shadow(color: selected ? Color(red: 0.10, green: 0.40, blue: 0.85).opacity(0.20) : .black.opacity(0.14),
+                    radius: selected ? 8 : 6, y: selected ? 4 : 3)
+            .shadow(color: .black.opacity(0.06), radius: 1.5, y: 1)
+            .contentShape(shape)
+    }
+}
+
+struct MapCardTags: View {
+    let card: NoteCard
+
+    var body: some View {
+        let cardColors = MarginNoteTheme.cardColors(for: card.colorIndex)
+        HStack(spacing: 4) {
+            ForEach(card.tags.prefix(3), id: \.self) { tag in
+                Text("#\(tag)")
+                    .font(.system(size: 9)).lineLimit(1)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(cardColors.accent.opacity(0.35), in: RoundedRectangle(cornerRadius: 3))
+                    .foregroundStyle(Color(white: 0.20))
+            }
+        }
+    }
+}
+
+struct MapVideoBadge: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "video.fill")
+                .font(.system(size: 9))
+            Text(text)
+                .font(.system(size: 9.5, weight: .medium))
+        }
+        .padding(.horizontal, 5.5)
+        .padding(.vertical, 2.5)
+        .background(Color.black.opacity(0.07), in: RoundedRectangle(cornerRadius: 3))
+        .foregroundStyle(Color(white: 0.25))
+    }
+}
+
+extension NoteCard {
+    func formatVideoTimestamp(_ seconds: Double) -> String {
+        let totalSec = max(0, Int(seconds.rounded()))
+        let h = totalSec / 3600
+        let m = (totalSec % 3600) / 60
+        let s = totalSec % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        } else {
+            return String(format: "%02d:%02d", m, s)
+        }
+    }
+
+    var mapVideoBadge: String? {
+        guard let start = videoStartTime else {
+            return mediaType == "video" ? "Video Note" : nil
+        }
+        if let end = videoEndTime, end > start {
+            return "\(formatVideoTimestamp(start)) - \(formatVideoTimestamp(end))"
+        }
+        return formatVideoTimestamp(start)
+    }
+}

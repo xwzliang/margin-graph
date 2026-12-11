@@ -1928,3 +1928,14 @@ the same whitespace normalization used on save.
 - When swapping side-by-side panes, move document tools with their source.
   Keep the divider's touch regions adjacent along its axis, and commit
   the pane size only when the drag ends.
+
+### MindMap card proportions
+
+- Keep layout clearance outside the painted card. A centered, line-limited
+  preview in the entire tree frame produces a thick colored margin that
+  grows with the amount of hidden text. Draw the title strip and cream body
+  at their intrinsic heights. Use the shared surface, text sizes and insets.
+- Measure mobile text using UIKit with the same line spacing as the view.
+  Character counts miss word wrapping and wide glyphs. When a crop replaces
+  OCR on the map, reserve only the image slot. Check rendered heights for
+  title-only, untitled, mixed-script and annotated cards.

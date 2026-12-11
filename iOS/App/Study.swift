@@ -245,7 +245,6 @@ struct Study: View {
           ForEach(rows) { row in
             if let r = layout.frames[row.id] {
               let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
-              let shape = RoundedRectangle(cornerRadius: 7)
               Group {
                 if freeform && arranging {
                   MovableCard(
@@ -255,28 +254,34 @@ struct Study: View {
                         row.card,
                         delta.map { placement.destination(from: r.origin, drag: $0, scale: scale) })
                     }, scale: scale)
+                    .padding(6)
+                    .frame(width: r.width, height: r.height)
+                    .background(tint.accent, in: RoundedRectangle(cornerRadius: 7))
                 } else {
-                  node(row.card, branch: freeform && parents.contains(row.id), requiredForSearch: row.requiredForSearch)
-                    .frame(width: r.width - 12, height: r.height - 12).clipped().contentShape(
-                      Rectangle())
+                  Button { select(row.card) } label: {
+                    MapCardLabel(card: row.card)
+                      .frame(width: r.width, alignment: .topLeading)
+                      .mapCardSurface(border: tint.border, selected: selected == row.id)
+                  }
+                  .buttonStyle(.plain)
+                  .accessibilityLabel(NoteTextLinks.displayText(row.card.heading))
+                  .accessibilityHint(MindMapLayers.isAnchor(row.card) ? "Open map" : "")
+                  .accessibilityAddTraits(selected == row.id ? .isSelected : [])
+                  .accessibilityActions { CopyDeepLink(url: row.card.deepLinkURL) }
                 }
               }
-              .padding(6).frame(width: r.width, height: r.height, alignment: .leading)
               .environment(\.colorScheme, .light)
-              .background(tint.accent, in: shape)
-              .overlay(shape.stroke(selected == row.id ? MarginNoteTheme.cursorBlue : tint.border,
-                                    lineWidth: selected == row.id ? 2 : 1))
-              .shadow(color: .black.opacity(0.12), radius: 2, y: 2)
               .overlay {
                 if matchIDs.contains(row.id) {
                   MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
                 }
               }
+              .frame(width: r.width, height: r.height, alignment: .topLeading)
               .opacity(searching && !matchIDs.contains(row.id) ? 0.28 : 1)
               .modifier(BranchDragSource(enabled: !freeform, card: row.card, cards: visibleCards,
                                          frames: layout.frames, drag: drag, commit: commit))
               .offset(x: r.minX, y: r.minY).id(row.id)
-              if !freeform && parents.contains(row.id) {
+              if !(freeform && arranging) && parents.contains(row.id) {
                 // Keep the fold target independent of the card drag recognizer.
                 let hit = min(72, max(26, 44 / scale))
                 Button { fold(row.card) } label: {
@@ -288,7 +293,10 @@ struct Study: View {
                 .accessibilityLabel(row.card.isFolded ? "Expand" : "Collapse")
                 .disabled(row.requiredForSearch)
                 .accessibilityHint(row.requiredForSearch ? "Expanded to show search matches" : "")
-                .offset(x: r.maxX + 14 - hit / 2, y: r.midY - hit / 2)
+                // Freeform neighbors can sit close to either side. Keep the
+                // fold badge at the corner so it never covers body text.
+                .offset(x: r.maxX + (freeform ? 0 : 14) - hit / 2,
+                        y: (freeform ? r.minY : r.midY) - hit / 2)
                 .zIndex(1)
               }
             }
@@ -304,7 +312,7 @@ struct Study: View {
             query.isEmpty || $0.card.searchableText.localizedCaseInsensitiveContains(query)
           }
         ) { row in
-          node(row.card, branch: parents.contains(row.id)).padding(
+          outlineNode(row.card, branch: parents.contains(row.id)).padding(
             .leading, CGFloat(min(row.depth, 6)) * 14)
             .contextMenu { CopyDeepLink(url: row.card.deepLinkURL) }
             .listRowBackground(selected == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
@@ -312,39 +320,32 @@ struct Study: View {
       }
     }
   }
-  func node(_ card: NoteCard, branch: Bool, requiredForSearch: Bool = false) -> some View {
+  private func outlineNode(_ card: NoteCard, branch: Bool) -> some View {
     HStack(spacing: 5) {
       if branch {
         Button { fold(card) } label: {
           Image(systemName: card.isFolded ? "chevron.right" : "chevron.down")
             .frame(width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel(card.isFolded ? "Expand" : "Collapse")
-          .disabled(requiredForSearch)
-          .accessibilityHint(requiredForSearch ? "Expanded to show search matches" : "")
       }
       Button {
         select(card)
       } label: {
         VStack(alignment: .leading, spacing: 3) {
-          if map && MindMapLayers.isAnchor(card) {
-            Label("Open map", systemImage: "square.3.layers.3d").font(.caption).foregroundStyle(.teal)
-          }
           CardImage(key: card.highlightPicHash, limit: 100)
           if card.heading == card.notesText, !(card.richComments ?? []).isEmpty {
             NotePreview(card: card, compact: true).lineLimit(3)
           } else {
-            Text(NoteTextLinks.displayText(card.heading)).font(map ? .caption.bold() : .headline).lineLimit(2)
+            Text(NoteTextLinks.displayText(card.heading)).font(.headline).lineLimit(2)
           }
-          if !map, card.highlightPicHash != nil, !card.highlightText.isEmpty,
+          if card.highlightPicHash != nil, !card.highlightText.isEmpty,
             card.highlightText != card.heading
           {
             Text(NoteTextLinks.displayText(card.highlightText)).font(.subheadline).lineLimit(3)
           }
           if !card.notesText.isEmpty && card.notesText != card.heading {
             NotePreview(card: card, compact: true).font(.caption).lineLimit(3)
-              .padding(map ? 4 : 0).frame(maxWidth: .infinity, alignment: .leading)
-              .background(map ? MarginNoteTheme.cardBodyBackground : Color.clear,
-                          in: RoundedRectangle(cornerRadius: 4))
+              .frame(maxWidth: .infinity, alignment: .leading)
           }
           if !card.tags.isEmpty {
             Text(card.tags.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
@@ -354,6 +355,66 @@ struct Study: View {
         .accessibilityAddTraits(selected == card.id ? .isSelected : [])
         .accessibilityActions { CopyDeepLink(url: card.deepLinkURL) }
     }.buttonStyle(.plain)
+  }
+}
+
+// Keep the visible surface at its natural height. The tree reserves extra
+// clearance for connectors, which must stay outside the colored card.
+struct MapCardLabel: View {
+  let card: NoteCard
+
+  var body: some View {
+    let image = !(card.highlightPicHash ?? "").isEmpty
+    let excerpt = !image && !card.highlightText.isEmpty
+    let notes = !card.notesText.isEmpty
+    let untitled = card.title.isEmpty && !excerpt && !notes && !image
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .top, spacing: 3) {
+        if MindMapLayers.isAnchor(card) {
+          Image(systemName: "square.3.layers.3d").font(.system(size: 11))
+        }
+        if !card.title.isEmpty {
+          Text(card.title).font(.system(size: MapCardMetrics.title, weight: .semibold))
+            .foregroundStyle(Color(white: 0.12))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if untitled {
+          Text("Untitled Note").font(.system(size: MapCardMetrics.text)).italic()
+            .foregroundStyle(Color(white: 0.45))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+          .foregroundStyle(Color(white: 0.35)).padding(.top, 2)
+      }
+      .padding(.leading, MapCardMetrics.side).padding(.trailing, 6)
+      .padding(.vertical, !card.title.isEmpty || untitled ? MapCardMetrics.vertical : 4)
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .background(MarginNoteTheme.cardColors(for: card.colorIndex).accent)
+
+      if excerpt || notes || image || !card.tags.isEmpty || card.mapVideoBadge != nil {
+        VStack(alignment: .leading, spacing: MapCardMetrics.gap) {
+          if let badge = card.mapVideoBadge { MapVideoBadge(text: badge) }
+          if excerpt {
+            Text(NoteTextLinks.displayText(card.highlightText))
+              .font(.system(size: MapCardMetrics.text)).foregroundStyle(Color(white: 0.20))
+              .lineSpacing(2)
+          }
+          if notes {
+            NotePreview(card: card, compact: true)
+              .font(.system(size: MapCardMetrics.text, weight: .bold))
+              .foregroundStyle(Color(white: 0.32)).lineSpacing(2)
+          }
+          if image {
+            CardImage(key: card.highlightPicHash, limit: 120)
+              .clipShape(RoundedRectangle(cornerRadius: 3))
+          }
+          if !card.tags.isEmpty { MapCardTags(card: card) }
+        }
+        .padding(.horizontal, MapCardMetrics.side).padding(.vertical, MapCardMetrics.vertical)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+      }
+    }
+    .multilineTextAlignment(.leading)
+    .fixedSize(horizontal: false, vertical: true)
   }
 }
 

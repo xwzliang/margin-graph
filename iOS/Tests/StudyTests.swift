@@ -837,6 +837,34 @@ extension StudyTests {
     XCTAssertEqual(small.scrollSize, small.viewport)
   }
 
+  @MainActor func testMapCardProportions() throws {
+    func size(_ card: NoteCard) throws -> CGSize {
+      let view = MapCardLabel(card: card).frame(width: 220)
+        .mapCardSurface(border: .black, selected: false)
+      let image = try XCTUnwrap(ImageRenderer(content: view).uiImage)
+      XCTAssertEqual(image.size.width, 220)
+      XCTAssertLessThanOrEqual(image.size.height, TreeLayout.estimatedCardHeight(for: card) + 1)
+      return image.size
+    }
+    var card = NoteCard(topicId: UUID(), title: "Observation")
+    let header = try size(card)
+    XCTAssertEqual(header.height, 32, accuracy: 2)
+    card.highlightText = "One line"
+    let excerpt = try size(card)
+    XCTAssertEqual(excerpt.height - header.height, 30, accuracy: 2)
+    card.notesText = "One comment"
+    XCTAssertEqual(try size(card).height - excerpt.height, 20, accuracy: 2)
+    card.title = ""
+    XCTAssertLessThan(try size(card).height, excerpt.height + 12)
+    card.highlightText = String(repeating: "A long excerpt with mixed text 中文 and spaces. ", count: 12)
+    XCTAssertGreaterThan(try size(card).height, 160)
+    card.highlightPicHash = "scan"
+    let scanHeight = TreeLayout.estimatedCardHeight(for: card)
+    card.highlightText = ""
+    XCTAssertEqual(TreeLayout.estimatedCardHeight(for: card), scanHeight,
+                   "Hidden OCR must not reserve extra rows below the image")
+  }
+
   func testFreeformPositionsAndReset() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Map")

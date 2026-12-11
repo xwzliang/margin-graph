@@ -107,13 +107,13 @@ public struct CardNodeView: View {
                     }
                 } else if !card.title.isEmpty {
                     Text(card.title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: MapCardMetrics.title, weight: .semibold))
                         .foregroundStyle(Color(white: 0.12))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 } else if !hasExcerpt && !hasNotes && !hasImage {
                     Text("Untitled Note")
-                        .font(.system(size: 11.5, weight: .regular))
+                        .font(.system(size: MapCardMetrics.text, weight: .regular))
                         .italic()
                         .foregroundStyle(Color(white: 0.45))
                         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -124,9 +124,9 @@ public struct CardNodeView: View {
                     .foregroundStyle(Color(white: 0.35))
                     .padding(.top, isEditingTitle ? 4.5 : 2)
             }
-            .padding(.leading, isEditingTitle ? 5 : 9)
+            .padding(.leading, isEditingTitle ? 5 : MapCardMetrics.side)
             .padding(.trailing, 6)
-            .padding(.vertical, (!card.title.isEmpty || isEditingTitle || (!hasExcerpt && !hasNotes && !hasImage)) ? (isEditingTitle ? 5.5 : 8) : 4)
+            .padding(.vertical, (!card.title.isEmpty || isEditingTitle || (!hasExcerpt && !hasNotes && !hasImage)) ? (isEditingTitle ? 5.5 : MapCardMetrics.vertical) : 4)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .background(cardColors.accent)
 
@@ -152,25 +152,16 @@ public struct CardNodeView: View {
                 let hasTags = !card.tags.isEmpty
 
                 if hasExcerpt || hasNotes || hasImage || hasTags || isVideo {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: MapCardMetrics.gap) {
                         // Video badge with timestamp
-                        if isVideo, let badgeText = videoBadgeText {
-                            HStack(spacing: 4) {
-                                Image(systemName: "video.fill")
-                                    .font(.system(size: 9))
-                                Text(badgeText)
-                                    .font(.system(size: 9.5, weight: .medium))
-                            }
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 2.5)
-                            .background(Color.black.opacity(0.07), in: RoundedRectangle(cornerRadius: 3))
-                            .foregroundStyle(Color(white: 0.25))
+                        if isVideo, let badgeText = card.mapVideoBadge {
+                            MapVideoBadge(text: badgeText)
                         }
 
                         // Highlight / Excerpt text (shown when card does not have an image thumbnail)
                         if hasExcerpt && !hasImage {
                             Text(NoteTextLinks.references(in: card.highlightText).isEmpty ? styledExcerptText : NoteTextLinks.attributed(card.highlightText))
-                                .font(.system(size: 11.5, weight: .regular))
+                                .font(.system(size: MapCardMetrics.text, weight: .regular))
                                 .foregroundStyle(Color(white: 0.20))
                                 .lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -184,7 +175,7 @@ public struct CardNodeView: View {
                                     .allowsHitTesting(false)
                             } else {
                                 Text(NoteTextLinks.attributed(card.notesText))
-                                    .font(.system(size: 11.5, weight: .bold))
+                                    .font(.system(size: MapCardMetrics.text, weight: .bold))
                                     .foregroundStyle(Color(white: 0.32))
                                     .lineSpacing(2)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -214,20 +205,11 @@ public struct CardNodeView: View {
 
                         // Tags
                         if hasTags {
-                            HStack(spacing: 4) {
-                                ForEach(card.tags.prefix(3), id: \.self) { tag in
-                                    Text("#\(tag)")
-                                        .font(.system(size: 9))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1.5)
-                                        .background(cardColors.accent.opacity(0.35), in: RoundedRectangle(cornerRadius: 3))
-                                        .foregroundStyle(Color(white: 0.20))
-                                }
-                            }
+                            MapCardTags(card: card)
                         }
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, MapCardMetrics.side)
+                    .padding(.vertical, MapCardMetrics.vertical)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .background(MarginNoteTheme.cardBodyBackground)
                     .contentShape(Rectangle())
@@ -349,19 +331,7 @@ public struct CardNodeView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(MarginNoteTheme.cardBodyBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(isSelected ? Color.clear : cardColors.border, lineWidth: 1)
-            )
-            // Blue selection handles overlay when selected
-            .overlay(
-                selectionOverlay
-            )
-            .shadow(color: isSelected ? Color(red: 0.10, green: 0.40, blue: 0.85).opacity(0.20) : .black.opacity(0.14), radius: isSelected ? 8 : 6, x: 0, y: isSelected ? 4 : 3)
-            .shadow(color: .black.opacity(0.06), radius: 1.5, x: 0, y: 1)
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .mapCardSurface(border: cardColors.border, selected: isSelected)
         .contextMenu {
             Button("Edit Title") {
                 onStartEditTitle?()
@@ -386,7 +356,7 @@ public struct CardNodeView: View {
             if card.mediaType == "video" || card.videoStartTime != nil, let startTime = card.videoStartTime {
                 Button("Copy Video Timestamp") {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(formatVideoTimestamp(startTime), forType: .string)
+                    NSPasteboard.general.setString(card.formatVideoTimestamp(startTime), forType: .string)
                 }
                 Divider()
             }
@@ -415,28 +385,6 @@ public struct CardNodeView: View {
         }
     }
 
-    private func formatVideoTimestamp(_ seconds: Double) -> String {
-        let totalSec = max(0, Int(seconds.rounded()))
-        let h = totalSec / 3600
-        let m = (totalSec % 3600) / 60
-        let s = totalSec % 60
-        if h > 0 {
-            return String(format: "%d:%02d:%02d", h, m, s)
-        } else {
-            return String(format: "%02d:%02d", m, s)
-        }
-    }
-
-    private var videoBadgeText: String? {
-        guard let start = card.videoStartTime else {
-            return card.mediaType == "video" ? "Video Note" : nil
-        }
-        if let end = card.videoEndTime, end > start {
-            return "\(formatVideoTimestamp(start)) - \(formatVideoTimestamp(end))"
-        }
-        return formatVideoTimestamp(start)
-    }
-
     private var styledExcerptText: AttributedString {
         var attr = AttributedString(card.highlightText)
         for emphasis in card.emphasisList where !emphasis.isEmpty {
@@ -445,25 +393,12 @@ public struct CardNodeView: View {
                 if let lower = AttributedString.Index(strRange.lowerBound, within: attr),
                    let upper = AttributedString.Index(strRange.upperBound, within: attr) {
                     let attrRange = lower..<upper
-                    attr[attrRange].font = .system(size: 11.5, weight: .heavy)
+                    attr[attrRange].font = .system(size: MapCardMetrics.text, weight: .heavy)
                     attr[attrRange].underlineStyle = Text.LineStyle(pattern: .dot, color: Color(MarginNoteTheme.cursorBlue))
                 }
             }
         }
         return attr
-    }
-
-    @ViewBuilder
-    private var selectionOverlay: some View {
-        if isSelected {
-            // Dashed blue outline matching MarginNote 3 (without corner circles)
-            RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(
-                    MarginNoteTheme.cursorBlue,
-                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
-                )
-                .allowsHitTesting(false)
-        }
     }
 
     private var thumbnail: NSImage? {
