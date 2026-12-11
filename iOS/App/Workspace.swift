@@ -2,7 +2,7 @@ import SwiftUI
 
 // Measure the actual notebook window, including Split View and Stage Manager.
 struct PaneSplit {
-  static let gap: CGFloat = 12
+  static let gap: CGFloat = 1
   let across: Bool
   let available: CGFloat
   let minimum: CGFloat
@@ -85,8 +85,7 @@ private struct PaneHandle: View {
       Capsule()
         .fill(.regularMaterial)
         .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75))
-        .frame(width: across ? 28 : 116, height: across ? 116 : 28)
-        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+        .frame(width: across ? 15 : 102, height: across ? 102 : 15)
         .opacity(translation == nil ? 1 : 0)
         .allowsHitTesting(false)
       Capsule().fill(translation == nil ? Color.secondary : Color.accentColor)
@@ -128,42 +127,66 @@ private struct PaneHandle: View {
   }
 }
 
-struct NotebookWorkspace<Source: View, Cards: View, Tools: View>: View {
+// Give UIKit and SwiftUI the same final pane origins for drawing, touch
+// delivery and accessibility when a pane moves across the divider.
+private struct NotebookPanes: Layout {
+  let split: PaneSplit
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    proposal.replacingUnspecifiedDimensions()
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    guard subviews.count == 2 else {
+      subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+      return
+    }
+    for (index, pane) in subviews.enumerated() {
+      let start = index == 0 ? split.documentStart : split.cardsStart
+      let length = index == 0 ? split.document : split.available - split.document
+      let origin = CGPoint(x: bounds.minX + (split.across ? start : 0),
+                           y: bounds.minY + (split.across ? 0 : start))
+      let size = CGSize(width: split.across ? length : bounds.width,
+                        height: split.across ? bounds.height : length)
+      pane.place(at: origin, anchor: .topLeading, proposal: ProposedViewSize(size))
+    }
+  }
+}
+
+struct NotebookLayoutActions {
+  let current: String
+  let both: Bool
+  let across: Bool
+  let canSplit: Bool
+  let canStack: Bool
+  let choose: (String) -> Void
+  let restoreStudy: () -> Void
+  let toggleDocument: () -> Void
+  let swap: () -> Void
+  let stack: () -> Void
+}
+
+struct NotebookWorkspace<Source: View, Cards: View, Panel: View>: View {
   @Binding var mode: String
   let hasSource: Bool
   var findingText: FocusState<Bool>.Binding
   let revealSource: Int
   @State var showWide = true
   @State var showNarrow = false
-  @ViewBuilder let tools: () -> Tools
-  @ViewBuilder let source: (Bool, Bool) -> Source
-  @ViewBuilder let cards: (Bool, Bool) -> Cards
+  let menuAnchor: NotebookMenuAnchor?
+  @ViewBuilder let panel: (NotebookLayoutActions, CGRect, CGSize) -> Panel
+  @ViewBuilder let source: (Bool, NotebookLayoutActions) -> Source
+  @ViewBuilder let cards: (Bool, NotebookLayoutActions) -> Cards
   @AppStorage("documentRight") private var documentRight = true
   @AppStorage("documentBelow") private var documentBelow = false
   @State private var lastStudy = "Map"
-  @Environment(\.colorScheme) private var scheme
-
-  private func choice(_ name: String, _ icon: String, current: String) -> some View {
-    Button {
-      mode = name
-    } label: {
-      Image(systemName: icon).frame(width: 44, height: 44)
-        .background(
-          current == name ? Color.accentColor.opacity(0.14) : .clear,
-          in: RoundedRectangle(cornerRadius: 7)
-        )
-        .contentShape(Rectangle())
-    }.accessibilityLabel(name).accessibilityAddTraits(current == name ? .isSelected : [])
-      .help(name)
-  }
   @AppStorage("stackNotebookPanes") private var preferStack = false
   @AppStorage("notebookWidthFraction") private var widthFraction = 0.5
   @AppStorage("notebookHeightFraction") private var heightFraction = 0.5
 
   var body: some View {
     GeometryReader { geometry in
-      let barHeight = MarginNoteTheme.topToolbarHeight
-      let size = CGSize(width: geometry.size.width, height: max(0, geometry.size.height - barHeight))
+      let size = geometry.size
       let wide = PaneSplit.fits(size, across: true)
       let tall = PaneSplit.fits(size, across: false)
       let across = wide && (!preferStack || !tall)
@@ -177,116 +200,45 @@ struct NotebookWorkspace<Source: View, Cards: View, Tools: View>: View {
       // A software keyboard can temporarily leave too little height for
       // stacked panes. Keep the active PDF search visible until submission.
       let reading = current == "Read" || (!canSplit && findingText.wrappedValue)
-      let documentOnLeft = both && across && !reversed.wrappedValue
       let split = PaneSplit(
         size: size, across: across, fraction: fraction.wrappedValue, reversed: reversed.wrappedValue
       )
-      VStack(spacing: 0) {
-        HStack(spacing: 4) {
-          if documentOnLeft {
-            tools()
-            Spacer(minLength: 0)
-          }
-          if wide {
-            choice("Outline", "list.bullet.indent", current: current)
-            choice("Map", "network", current: current)
-            choice("Read", "doc.richtext", current: current)
-            Divider().frame(height: 24)
-          } else {
-            Picker("Workspace", selection: Binding(get: { current }, set: { mode = $0 })) {
-              ForEach(["Read", "Map", "Outline"], id: \.self) { Text($0) }
-            }.pickerStyle(.segmented)
-          }
-          if canSplit {
-            if both {
-              Button {
-                reversed.wrappedValue.toggle()
-              } label: {
-                Image(systemName: across ? "arrow.left.arrow.right" : "arrow.up.arrow.down")
-                  .frame(width: 44, height: 44).contentShape(Rectangle())
-              }.accessibilityLabel("Swap panes")
-            }
-            if both && wide && tall {
-              Button {
-                preferStack.toggle()
-              } label: {
-                Image(systemName: across ? "rectangle.split.1x2" : "rectangle.split.2x1")
-                  .frame(width: 44, height: 44).contentShape(Rectangle())
-              }.accessibilityLabel(across ? "Stack panes" : "Place panes side by side")
-            }
-            Button {
-              findingText.wrappedValue = false
-              visible.wrappedValue.toggle()
-            } label: {
-              Image(
-                systemName: both
-                  ? "arrow.up.left.and.arrow.down.right"
-                  : (across ? "rectangle.split.2x1" : "rectangle.split.1x2")
-              )
-              .frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel(both ? "Hide document" : "Show document")
-          }
-          if wide {
-            if reading && hasSource {
-              Button {
-                visible.wrappedValue = true
-                mode = lastStudy
-              } label: {
-                Image(systemName: "rectangle.split.2x1").frame(width: 44, height: 44)
-              }.accessibilityLabel("Restore study pane")
-            }
-            if !documentOnLeft {
-              Spacer(minLength: 0)
-              if reading || both { tools() }
-            }
-          }
-        }.padding(.horizontal, 8).frame(height: barHeight)
-          .background(
-            scheme == .dark
-              ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.headerBarBackground
-          )
-          .overlay(alignment: .bottom) { Divider() }
-        ZStack(alignment: .topLeading) {
-          // Pages owns the PDFView and player. Detaching their wrapper keeps
-          // the source position and removes hidden UIKit controls from focus.
+      let actions = NotebookLayoutActions(
+        current: current, both: both, across: across, canSplit: canSplit, canStack: both && wide && tall,
+        choose: { mode = $0 },
+        restoreStudy: { visible.wrappedValue = wide; mode = lastStudy },
+        toggleDocument: { findingText.wrappedValue = false; visible.wrappedValue.toggle() },
+        swap: { reversed.wrappedValue.toggle() }, stack: { preferStack.toggle() })
+      ZStack(alignment: .topLeading) {
+        NotebookPanes(split: split) {
           if reading || both {
-            source(wide, both)
-              .frame(
-                width: both && across ? split.document : size.width,
-                height: both && !across ? split.document : size.height
-              )
+            source(wide, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
               .clipped().contentShape(Rectangle())
-              .offset(
-                x: both && across ? split.documentStart : 0,
-                y: both && !across ? split.documentStart : 0
-              )
           }
           if !reading {
-            let reserved = both ? split.document + PaneSplit.gap : 0
-            let start = both ? split.cardsStart : 0
-            cards(current == "Map", both)
-              .frame(
-                width: size.width - (across ? reserved : 0),
-                height: size.height - (across ? 0 : reserved)
-              )
-              .clipped().contentShape(Rectangle()).offset(
-                x: across ? start : 0, y: across ? 0 : start
-              )
+            cards(current == "Map", actions).frame(maxWidth: .infinity, maxHeight: .infinity)
+              .clipped().contentShape(Rectangle())
           }
-          if both {
-            PaneHandle(
-              split: split, fraction: fraction,
-              hideDocument: {
-                findingText.wrappedValue = false
-                visible.wrappedValue = false
-              },
-              hideCards: {
-                lastStudy = current
-                mode = "Read"
-              }
-            ).id(across)
-          }
-        }.frame(width: size.width, height: size.height, alignment: .topLeading)
+        }
+        if both {
+          PaneHandle(
+            split: split, fraction: fraction,
+            hideDocument: {
+              findingText.wrappedValue = false
+              visible.wrappedValue = false
+            },
+            hideCards: {
+              lastStudy = current
+              mode = "Read"
+            }
+          ).id(across)
+        }
+      }.frame(width: size.width, height: size.height, alignment: .topLeading)
+      .accessibilityHidden(menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading))
+      .overlayPreferenceValue(OptionsAnchor.self) { anchors in
+        if let menuAnchor, let anchor = anchors[menuAnchor] {
+          GeometryReader { proxy in panel(actions, proxy[anchor], proxy.size) }
+        }
       }
       .onChange(of: current) { _, value in
         if value != "Read" { lastStudy = value }
@@ -296,5 +248,49 @@ struct NotebookWorkspace<Source: View, Cards: View, Tools: View>: View {
       }
     }
     .onChange(of: mode) { findingText.wrappedValue = false }
+  }
+}
+
+// One row per pane. Use Mac icon spacing when it fits and give adjacent
+// controls the available width in the smallest supported split.
+struct NotebookToolbar<Content: View>: View {
+  let slots: Int
+  @ViewBuilder let content: (_ buttonWidth: CGFloat, _ available: CGFloat) -> Content
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    GeometryReader { geometry in
+      let width = max(0, geometry.size.width - 12)
+      HStack(spacing: 0) { content(min(36, width / CGFloat(max(1, slots))), width) }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .frame(height: MarginNoteTheme.topToolbarHeight)
+    .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.headerBarBackground)
+    .overlay(alignment: .bottom) {
+      Rectangle().fill(scheme == .dark ? Color(uiColor: .separator) : MarginNoteTheme.separatorColor).frame(height: 0.5)
+    }
+  }
+}
+
+struct PaneTool: View {
+  let title: String
+  let icon: String
+  let width: CGFloat
+  var selected = false
+  let action: () -> Void
+  @Environment(\.isEnabled) private var enabled
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: icon)
+        .font(.system(size: 14, weight: selected ? .semibold : .regular))
+        .foregroundStyle(selected ? MarginNoteTheme.cursorBlue : Color.primary.opacity(enabled ? 0.72 : 0.25))
+        .frame(width: min(width, 26), height: 26)
+        .background(selected ? MarginNoteTheme.cursorBlue.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 4))
+        .frame(width: width, height: MarginNoteTheme.topToolbarHeight)
+        .contentShape(Rectangle())
+    }.accessibilityLabel(title).accessibilityIdentifier(title)
+      .accessibilityAddTraits(selected ? .isSelected : []).help(title)
   }
 }

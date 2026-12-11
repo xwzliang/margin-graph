@@ -86,12 +86,12 @@ struct MapHistory {
   private var redo: [Change] = []
   private(set) var revision = 0
 
-  func label(redoing: Bool, freeform: Bool) -> String? {
+  func label(redoing: Bool) -> String? {
     switch redoing ? redo.last : undo.last {
     case .selection, .resize, .emphasis: return passageLabel(redoing: redoing)
     case .title: return redoing ? "Redo Edit Title" : "Undo Edit Title"
-    case .creation: return redoing ? "Redo Create Note" : "Undo Create Note"
-    case .move where !freeform: return redoing ? "Redo map move" : "Undo map move"
+    case .creation: return passageLabel(redoing: redoing) ?? (redoing ? "Redo Create Note" : "Undo Create Note")
+    case .move: return redoing ? "Redo map move" : "Undo map move"
     default: return nil
     }
   }

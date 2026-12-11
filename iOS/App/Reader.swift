@@ -138,10 +138,12 @@ extension HighlightRect {
   var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
-private struct OptionsAnchor: PreferenceKey {
-  static var defaultValue: Anchor<CGRect>? { nil }
-  static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-    value = nextValue() ?? value
+enum NotebookMenuAnchor: Hashable { case settings, share, document }
+
+struct OptionsAnchor: PreferenceKey {
+  static var defaultValue: [NotebookMenuAnchor: Anchor<CGRect>] { [:] }
+  static func reduce(value: inout [NotebookMenuAnchor: Anchor<CGRect>], nextValue: () -> [NotebookMenuAnchor: Anchor<CGRect>]) {
+    value.merge(nextValue(), uniquingKeysWith: { _, next in next })
   }
 }
 
@@ -382,6 +384,11 @@ struct Reader: View {
   @State private var appliedStudyLayout = false
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
+  @Environment(\.dismiss) private var leaveNotebook
+  private enum PaneMenu { case settings, share, documentActions }
+  @State private var paneMenu: PaneMenu?
+  @State private var fromDocument = false
+  @State private var savedPages: Set<Int> = []
   @EnvironmentObject var store: Store
   @StateObject private var pages = Pages()
   @State private var books: [Document] = []
@@ -423,6 +430,7 @@ struct Reader: View {
   @FocusState private var findingText: Bool
   @State private var crop = false
   @State private var appearance: Document?
+  @State private var inkTool = InkTool.pen
   @State private var ink: Document?
   @State private var versions: VersionRequest?
   @State private var options: DocumentOptions?
@@ -460,6 +468,7 @@ struct Reader: View {
     pages.mark(cards)
   }
   func show(_ book: Document?, page: Int? = nil) {
+    savedPages = book.flatMap { try? db.getBookmarks(for: $0.md5) } ?? []
     let saved = book.flatMap { try? db.getDocument(id: $0.id) }
     pages.show(book, library: store.library, cards: cards, page: page ?? saved?.lastPageIndex)
     if let book {
@@ -567,20 +576,13 @@ struct Reader: View {
       }.accessibilityLabel("Mind maps")
         .accessibilityValue(maps.anchors.first { $0.id == layer }?.title ?? "Main map")
     }.padding(.horizontal, 48).frame(maxWidth: .infinity)
-      .overlay(alignment: .trailing) {
-        tool("Find in MindMap", "magnifyingglass") {
-          toolbarID = nil
-          mode = "Map"
-          mapSearch.presented = true
-        }.keyboardShortcut("f", modifiers: .command)
-      }
   }
 
   @ViewBuilder private func studyHeader(map: Bool, matches: [NoteCard]) -> some View {
     if map && mapSearch.presented {
       MapSearchBar(search: mapSearch, matches: matches)
     } else if map {
-      mapHeader
+      EmptyView()
     } else if let id = selected, let card = cards.first(where: { $0.id == id }) {
       HStack(spacing: 0) {
         Text(NoteTextLinks.displayText(card.heading)).font(.subheadline).lineLimit(1)
@@ -644,17 +646,26 @@ struct Reader: View {
     reveal(card)
     editing = card
   }
+  private var menuAnchor: NotebookMenuAnchor? {
+    guard options != nil || paneMenu != nil else { return nil }
+    if fromDocument { return .document }
+    return paneMenu == .share ? .share : .settings
+  }
+
   private var workspace: some View {
     NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText,
                       revealSource: revealSource, showWide: initialStudySplit ?? true,
-                      showNarrow: initialStudySplit ?? false, tools: { documentTools }) { wide, split in
+                      showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       VStack(spacing: 0) {
-        if !books.isEmpty && (wide || books.count > 1) { documentTabs }
-        reader(wide: wide, split: split)
+        documentTools(layout)
+        if !books.isEmpty { documentTabs }
+        reader(wide: wide, split: layout.both)
       }
-    } cards: { map, split in
+    } cards: { map, layout in
+      let split = layout.both
       let matches = map ? mapSearch.matches(in: displayed) : []
       VStack(spacing: 0) {
+        studyTools(layout)
         studyHeader(map: map, matches: matches)
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapPosition.headerHeight = $0 }
         Study(
@@ -710,11 +721,7 @@ struct Reader: View {
                 try finishMove(id)
               }
             }
-          }, history: mapHistory, reverseMove: { redo in
-            store.run {
-              if let id = try mapHistory.reverse(redoing: redo, db: db) { try finishMove(id) }
-            }
-          }),
+          }, history: mapHistory),
           fold: { card in
             if map, revealedParents.remove(card.id) != nil { return }
             revealedParents.remove(card.id)
@@ -731,6 +738,9 @@ struct Reader: View {
             store.run { preview = try LinkedDestination(id, db: db) }
             return .handled
           })
+          .overlay(alignment: .top) {
+            if map && !mapSearch.presented { mapHeader.padding(.top, 2) }
+          }
           .overlay {
             if map && mapSearch.panel != nil {
               MapSearchPanel(search: mapSearch, matches: matches)
@@ -748,14 +758,8 @@ struct Reader: View {
 
   private var notebook: some View {
     workspace
-    .overlayPreferenceValue(OptionsAnchor.self) { anchor in
-      if let anchor, let options {
-        GeometryReader { geometry in
-          optionsPanel(options, button: geometry[anchor], size: geometry.size)
-        }
-      }
-    }
-    .onChange(of: pages.book?.filePath) { options = nil }
+    .onChange(of: pages.book?.filePath) { closeMenu() }
+    .onChange(of: mode) { closeMenu() }
     .onChange(of: selected) { _, id in
       if id != linkedPassage { linkedPassage = nil }
     }
@@ -796,115 +800,7 @@ struct Reader: View {
       }
     }
     .navigationTitle(topic.title).navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      Button("New card", systemImage: "plus") {
-        editing = NoteCard(
-          topicId: topic.id, bookMD5: pages.book?.md5,
-          startPage: pages.view.document == nil ? nil : pages.page,
-          mediaType: pages.book?.documentType ?? "pdf",
-          videoStartTime: pages.player?.currentTime().seconds.finiteTime)
-      }
-      Menu {
-        Button("Review", systemImage: "rectangle.stack") { review = true }
-        Button("Mind maps", systemImage: "square.3.layers.3d") { choosingMap = true }
-        Button("Rename notebook") {
-          title = topic.title
-          rename = true
-        }
-        CopyDeepLink(url: DeepLinkHandler.url(forTopic: topic.id), title: "Copy Notebook Link")
-        if let selected, let card = cards.first(where: { $0.id == selected }) {
-          Menu("Copy from Card", systemImage: "doc.on.doc") { MapCardCopyActions(card: card) }
-          CopyDeepLink(url: card.deepLinkURL)
-        }
-        Menu("Documents") { documentChoices }
-        if let book = pages.book, store.library.hasEBook(book) {
-          if store.library.canReflow(book) {
-            Button("Reading Appearance", systemImage: "textformat.size") { appearance = book }
-          }
-          if let format = MobileBookFormat(rawValue: book.documentType) {
-            ShareLink(item: store.library.ebookSource(book)) { Text("Share original " + (format == .text ? "text" : format.name)) }
-          }
-        }
-        if pages.view.document?.outlineRoot != nil {
-          Button("Table of contents") { contents = true }
-        }
-        if let pdf = pages.view.document {
-          Button(pages.displayMode == .singlePage ? "Continuous Scroll" : "Single Page") {
-            pages.setDisplayMode(pages.displayMode == .singlePage ? .continuous : .singlePage)
-          }
-          Button("Bookmarks", systemImage: "bookmark") { bookmarks = true }
-          Button("Cards on this page", systemImage: "rectangle.stack") { showPageCards() }
-          Button("Adjust Highlight", systemImage: "text.cursor") { choosingHighlight = true }
-          Button("Emphasize", systemImage: "underline", action: emphasize)
-          ForEach([false, true], id: \.self) { redo in
-            if let label = mapHistory.passageLabel(redoing: redo) {
-              Button(label) {
-                store.run {
-                  if let id = try mapHistory.reverse(redoing: redo, db: db) {
-                    try refresh()
-                    selected = cards.contains { $0.id == id } ? id : nil
-                  }
-                }
-              }
-            }
-          }
-          Button("Use selection in card") { store.run { selectionUse = .passage; selection = try pages.excerpt(topic: topic.id) } }
-          Button("Capture image excerpt") { crop = true }
-          Button("Draw on PDF", systemImage: "pencil.tip") { ink = pages.book }
-          Button("Import PDF highlights") {
-            importing = pages.book
-          }
-          Button("Replace PDF or restore version") {
-            if let book = pages.book { versions = VersionRequest(book: book) }
-          }
-          Button("Share highlighted PDF") {
-            store.run {
-              let file = try SharedFile("Highlighted.pdf")
-              guard pdf.write(to: file.url) else {
-                throw DatabaseError.open("Could not write the highlighted PDF.")
-              }
-              share = file
-            }
-          }
-        }
-        Button(reference.map { "Citation · " + $0.key } ?? "Choose BibTeX citation") {
-          bibliography = true
-        }
-        Button("Export to MarginNote Package (.marginpkg)…") {
-          store.exportPackage(.notebook(topic.id)) { share = $0 }
-        }
-        Button("Share Org") {
-          store.run {
-            share = try SharedFile(
-              OrgExporter.suggestedFilename(for: topic),
-              text: OrgExporter.export(
-                topic: topic, cards: cards, documents: books, reference: reference))
-          }
-        }
-        Button("Share Markdown") {
-          store.run {
-            share = try SharedFile(
-              "Notebook.md", text: MarkdownExporter.export(topic: topic, cards: cards))
-          }
-        }
-        Button("Share Anki TSV") {
-          store.run {
-            share = try SharedFile("Notebook.tsv", text: AnkiExporter.export(cards: cards))
-          }
-        }
-        Button("Share OPML") {
-          store.run {
-            share = try SharedFile(
-              "Notebook.opml", text: OPMLExporter.export(topic: topic, cards: cards))
-          }
-        }
-        if let book = pages.book, pages.view.document != nil {
-          ShareLink(item: store.library.source(book)) { Text("Share original PDF") }
-        }
-      } label: {
-        Label("More", systemImage: "ellipsis.circle")
-      }
-    }
+    .toolbar(.hidden, for: .navigationBar)
     .sheet(item: $preview, onDismiss: {
       if let id = previewMainID {
         previewMainID = nil
@@ -1123,7 +1019,9 @@ struct Reader: View {
         }
       }
     }
-    .sheet(isPresented: $bookmarks) {
+    .sheet(isPresented: $bookmarks, onDismiss: {
+      savedPages = pages.book.flatMap { try? db.getBookmarks(for: $0.md5) } ?? []
+    }) {
       if let book = pages.book, let pdf = pages.view.document {
         Bookmarks(db: db, hash: book.md5, page: pages.page, count: pdf.pageCount) { index in
           revealSource += 1
@@ -1172,7 +1070,7 @@ struct Reader: View {
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
     .fullScreenCover(item: $ink) { book in
-      InkEditor(book: book, library: store.library, db: db, cards: cards, initialPage: pages.page) { updated, page in
+      InkEditor(book: book, library: store.library, db: db, cards: cards, initialPage: pages.page, initialTool: inkTool) { updated, page in
         store.run { try refresh() }
         show(updated, page: page)
       }
@@ -1236,6 +1134,186 @@ struct Reader: View {
     }
     .disabled(store.busy).overlay { if store.busy { ProgressView() } }
   }
+
+  private func closeMenu() {
+    paneMenu = nil
+    options = nil
+  }
+
+  private func newCard() {
+    editing = NoteCard(
+      topicId: topic.id, bookMD5: pages.book?.md5,
+      startPage: pages.view.document == nil ? nil : pages.page,
+      mediaType: pages.book?.documentType ?? "pdf",
+      videoStartTime: pages.player?.currentTime().seconds.finiteTime)
+  }
+
+  private func row(_ title: String, systemImage: String? = nil, action: @escaping () -> Void) -> some View {
+    Button {
+      closeMenu()
+      action()
+    } label: {
+      HStack {
+        if let systemImage { Image(systemName: systemImage).frame(width: 18) }
+        Text(title).multilineTextAlignment(.leading)
+        Spacer(minLength: 0)
+      }.padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityLabel(title)
+  }
+
+  private func exportOrg() {
+    store.run {
+      share = try SharedFile(
+        OrgExporter.suggestedFilename(for: topic),
+        text: OrgExporter.export(
+          topic: topic, cards: cards, documents: books, reference: reference))
+    }
+  }
+
+  @ViewBuilder private var exportItems: some View {
+    row("Export to MarginNote Package (.marginpkg)…") {
+      store.exportPackage(.notebook(topic.id)) { share = $0 }
+    }
+    row("Share Org", action: exportOrg)
+    row("Share Markdown") {
+      store.run {
+        share = try SharedFile(
+          "Notebook.md", text: MarkdownExporter.export(topic: topic, cards: cards))
+      }
+    }
+    row("Share Anki TSV") {
+      store.run {
+        share = try SharedFile("Notebook.tsv", text: AnkiExporter.export(cards: cards))
+      }
+    }
+    row("Share OPML") {
+      store.run {
+        share = try SharedFile(
+          "Notebook.opml", text: OPMLExporter.export(topic: topic, cards: cards))
+      }
+    }
+    if let book = pages.book, pages.view.document != nil {
+      ShareLink(item: store.library.source(book)) { Text("Share original PDF") }
+    }
+  }
+
+  @ViewBuilder private var documentItems: some View {
+    if let book = pages.book, store.library.hasEBook(book) {
+      if store.library.canReflow(book) {
+        row("Reading Appearance", systemImage: "textformat.size") { appearance = book }
+      }
+      if let format = MobileBookFormat(rawValue: book.documentType) {
+        ShareLink(item: store.library.ebookSource(book)) { Text("Share original " + (format == .text ? "text" : format.name)) }
+      }
+    }
+    if pages.view.document?.outlineRoot != nil {
+      row("Table of contents") { contents = true }
+    }
+    if let pdf = pages.view.document {
+      row(pages.displayMode == .singlePage ? "Continuous Scroll" : "Single Page") {
+        pages.setDisplayMode(pages.displayMode == .singlePage ? .continuous : .singlePage)
+      }
+      row("Bookmarks", systemImage: "bookmark") { bookmarks = true }
+      row("Cards on this page", systemImage: "rectangle.stack") { showPageCards() }
+      row("Adjust Highlight", systemImage: "text.cursor") { choosingHighlight = true }
+      row("Emphasize", systemImage: "underline", action: emphasize)
+      row("Use selection in card") { store.run { selectionUse = .passage; selection = try pages.excerpt(topic: topic.id) } }
+      row("Capture image excerpt") { crop = true }
+      row("Draw on PDF", systemImage: "pencil.tip") { openInk(.pen) }
+      row("Import PDF highlights") {
+        importing = pages.book
+      }
+      row("Replace PDF or restore version") {
+        if let book = pages.book { versions = VersionRequest(book: book) }
+      }
+      row("Share highlighted PDF") {
+        store.run {
+          let file = try SharedFile("Highlighted.pdf")
+          guard pdf.write(to: file.url) else {
+            throw DatabaseError.open("Could not write the highlighted PDF.")
+          }
+          share = file
+        }
+      }
+    }
+
+    row("Bibliography", systemImage: "book.closed") { bibliography = true }
+  }
+
+  @ViewBuilder private func settingsItems(_ layout: NotebookLayoutActions) -> some View {
+    row("New card", systemImage: "plus", action: newCard)
+    ForEach(pages.book == nil ? ["Map", "Outline"] : ["Map", "Outline", "Read"], id: \.self) { name in
+      row(name, systemImage: name == layout.current ? "checkmark" : nil) { layout.choose(name) }
+    }
+    if layout.canSplit {
+      row(layout.both ? "Hide document" : "Show document", action: layout.toggleDocument)
+    }
+    if layout.both { row("Swap panes", action: layout.swap) }
+    if layout.canStack { row(layout.across ? "Stack panes" : "Place panes side by side", action: layout.stack) }
+    Divider()
+    row("Review", systemImage: "rectangle.stack") { review = true }
+    row("Mind maps", systemImage: "square.3.layers.3d") { choosingMap = true }
+    row("Rename notebook") {
+      title = topic.title
+      rename = true
+    }
+    CopyDeepLink(url: DeepLinkHandler.url(forTopic: topic.id), title: "Copy Notebook Link")
+    if let selected, let card = cards.first(where: { $0.id == selected }) {
+      Menu("Copy from Card", systemImage: "doc.on.doc") { MapCardCopyActions(card: card) }
+      CopyDeepLink(url: card.deepLinkURL)
+    }
+    DisclosureGroup("Documents") { documentChoices }
+
+    if pages.book != nil { row("Document actions") { paneMenu = .documentActions } }
+    row(reference.map { "Citation · " + $0.key } ?? "Choose BibTeX citation", systemImage: "book.closed") { bibliography = true }
+    DisclosureGroup("Share / Export") { exportItems }
+  }
+
+  private func undoRedo(_ redo: Bool, width: CGFloat) -> some View {
+    let label = mapHistory.label(redoing: redo)
+    return PaneTool(title: redo ? "Redo" : "Undo", icon: redo ? "arrow.uturn.forward" : "arrow.uturn.backward", width: width) {
+      store.run {
+        if let id = try mapHistory.reverse(redoing: redo, db: db) { try finishMove(id) }
+      }
+    }.disabled(label == nil).accessibilityValue(label ?? "Unavailable")
+      .keyboardShortcut("z", modifiers: redo ? [.command, .shift] : .command)
+  }
+
+  private func back(_ width: CGFloat) -> some View {
+    PaneTool(title: "Back", icon: "chevron.left", width: width) { leaveNotebook() }
+  }
+
+  private func studyTools(_ layout: NotebookLayoutActions) -> some View {
+    NotebookToolbar(slots: 9) { width, _ in
+      back(width)
+      undoRedo(false, width: width)
+      undoRedo(true, width: width)
+      PaneTool(title: "Toggle Outline", icon: "list.bullet", width: width, selected: layout.current == "Outline") {
+        layout.choose(layout.current == "Outline" ? "Map" : "Outline")
+      }
+      PaneTool(title: "Edit Card", icon: "square.and.pencil", width: width) {
+        editing = cards.first(where: { $0.id == selected }) ?? displayed.first ?? cards.first
+      }.disabled(cards.isEmpty)
+      PaneTool(title: "Share / Export", icon: "square.and.arrow.up", width: width) {
+        options = nil
+        fromDocument = false
+        paneMenu = .share
+      }.anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.share: $0] }
+      PaneTool(title: "Export to Emacs Org", icon: "arrow.down.document", width: width, action: exportOrg)
+      Spacer(minLength: 0)
+      PaneTool(title: "Search MindMap", icon: "magnifyingglass", width: width, selected: mapSearch.presented) {
+        toolbarID = nil
+        layout.choose("Map")
+        if mapSearch.presented { mapSearch.close() } else { mapSearch.presented = true }
+      }.keyboardShortcut("f", modifiers: .command)
+      PaneTool(title: "Notebook Settings", icon: "ellipsis", width: width) {
+        options = nil
+        fromDocument = false
+        paneMenu = .settings
+      }.anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.settings: $0] }
+    }.accessibilityElement(children: .contain).accessibilityIdentifier("study.toolbar")
+  }
+
   private func showPageCards() {
     pageCards = PageCards(title: "Page " + String(pages.page + 1),
                           cards: pages.cardsOnPage(pages.page, cards: cards))
@@ -1249,6 +1327,7 @@ struct Reader: View {
   @ViewBuilder private var openDocuments: some View {
     ForEach(books) { book in
       Button {
+        closeMenu()
         if pages.book?.id != book.id { show(book) }
         revealSource += 1
       } label: {
@@ -1259,11 +1338,13 @@ struct Reader: View {
 
   @ViewBuilder private var addDocuments: some View {
     Button("Import PDF, ebook or media") {
+      closeMenu()
       reconnect = nil
       picking = true
     }
     ForEach(store.books.filter { !books.contains($0) }) { book in
       Button("Add " + book.title) {
+        closeMenu()
         store.run {
           try db.addDocument(to: topic.id, md5: book.md5)
           try refresh()
@@ -1280,43 +1361,62 @@ struct Reader: View {
     }.accessibilityLabel(title).help(title)
   }
 
-  private var optionsButton: some View {
-    tool("Document Options", "ellipsis") {
-      guard let book = pages.book else { return }
+  private func optionsButton(_ width: CGFloat) -> some View {
+    PaneTool(title: "Document Options", icon: "ellipsis", width: width) {
       findingText = false
-      store.run {
-        let history = try store.library.versions(book, db: db)
-        options = DocumentOptions(book: book, restore: history.previous != nil, redo: history.next != nil)
-      }
+      paneMenu = nil
+      fromDocument = true
+      if let book = pages.book, pages.view.document != nil {
+        store.run {
+          let history = try store.library.versions(book, db: db)
+          options = DocumentOptions(book: book, restore: history.previous != nil, redo: history.next != nil)
+        }
+      } else { paneMenu = .settings }
     }
     .accessibilityValue(pages.displayMode == .continuous ? "Continuous Scroll" : "Single Page")
-    .anchorPreference(key: OptionsAnchor.self, value: .bounds) { $0 }
+    .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.document: $0] }
   }
 
-  private func optionsPanel(_ menu: DocumentOptions, button: CGRect, size: CGSize) -> some View {
-    let below = button.midY <= size.height / 2
-    let x = max(6, min(button.maxX - 205, size.width - 211))
-    let panel = DocumentOptionsMenuView(
-      isReflowable: store.library.canReflow(menu.book), displayMode: pages.displayMode,
-      onSelectDisplayMode: { options = nil; pages.setDisplayMode($0) },
-      onOpenReadingAppearance: { options = nil; appearance = menu.book },
-      onImportHighlights: { options = nil; importing = menu.book },
-      onReplacePDF: { openVersion(menu.book, .replace) },
-      onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,
-      onRedoPDFReplacement: menu.redo ? { openVersion(menu.book, .redo) } : nil)
-    return ZStack(alignment: below ? .topLeading : .bottomLeading) {
-      Color.clear.contentShape(Rectangle()).onTapGesture { options = nil }
-        .accessibilityHidden(true)
-      ViewThatFits(in: .vertical) {
-        panel.fixedSize(horizontal: false, vertical: true)
-        ScrollView { panel }
+  @ViewBuilder private func panelItems(_ layout: NotebookLayoutActions) -> some View {
+    if let menu = options {
+      DocumentOptionsMenuView(
+        isReflowable: store.library.canReflow(menu.book), displayMode: pages.displayMode,
+        onSelectDisplayMode: { options = nil; pages.setDisplayMode($0) },
+        onOpenReadingAppearance: { options = nil; appearance = menu.book },
+        onImportHighlights: { options = nil; importing = menu.book },
+        onReplacePDF: { openVersion(menu.book, .replace) },
+        onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,
+        onRedoPDFReplacement: menu.redo ? { openVersion(menu.book, .redo) } : nil)
+      Divider()
+      row("More document actions") { fromDocument = true; paneMenu = .documentActions }
+      if !layout.both { row("Notebook Settings") { fromDocument = true; paneMenu = .settings } }
+    } else {
+      switch paneMenu {
+      case .settings: settingsItems(layout)
+      case .share: exportItems
+      case .documentActions: documentItems
+      case nil: EmptyView()
       }
-      .frame(width: 205)
+    }
+  }
+
+  private func workspacePanel(_ layout: NotebookLayoutActions, button: CGRect, size: CGSize) -> some View {
+    let below = button.midY <= size.height / 2
+    let width = min(234, max(0, size.width - 12))
+    let x = max(6, min(button.maxX - width, size.width - width - 6))
+    let items = VStack(alignment: .leading, spacing: 2) { panelItems(layout) }
+      .padding(6).font(.subheadline)
+    return ZStack(alignment: below ? .topLeading : .bottomLeading) {
+      Color.clear.contentShape(Rectangle()).onTapGesture { closeMenu() }.accessibilityHidden(true)
+      ViewThatFits(in: .vertical) {
+        items.fixedSize(horizontal: false, vertical: true)
+        ScrollView { items }
+      }
+      .frame(width: width)
       .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
       .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
-      .accessibilityElement(children: .contain)
-      .accessibilityAddTraits(.isModal)
-      .accessibilityAction(.escape) { options = nil }
+      .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
+      .accessibilityAction(.escape) { closeMenu() }
       .padding(.top, below ? button.maxY + 2 : 6)
       .padding(.bottom, below ? 6 : size.height - button.minY + 2)
       .padding(.leading, x)
@@ -1328,27 +1428,50 @@ struct Reader: View {
     versions = VersionRequest(book: book, action: action)
   }
 
-  @ViewBuilder private var documentTools: some View {
-    if pages.view.document != nil {
-      HStack(spacing: 0) {
-        tool("Capture area", "rectangle.dashed") { crop = true }
-        tool("Pen and marker", "pencil.tip") { ink = pages.book }
-        Divider().frame(height: 24)
-        tool("Find", "magnifyingglass") { search.toggle() }
-        if pages.view.document?.outlineRoot != nil {
-          tool("Open contents", "list.bullet") { contents = true }
-        }
-        tool("Page cards", "rectangle.stack") { showPageCards() }
-        tool("Open bookmarks", "bookmark") { bookmarks = true }
-        if let book = pages.book, store.library.canReflow(book) {
-          ViewThatFits(in: .horizontal) {
-            tool("Open reading appearance", "textformat.size") { appearance = book }
-            Color.clear.frame(width: 0, height: 0)
+  private func openInk(_ tool: InkTool) {
+    inkTool = tool
+    ink = pages.book
+  }
+
+  private func documentTools(_ layout: NotebookLayoutActions) -> some View {
+    let reflow = pages.book.map(store.library.canReflow) == true
+    let slots = (layout.both ? 0 : 4) + 8 + (reflow ? 1 : 0)
+    return NotebookToolbar(slots: slots) { width, available in
+      if !layout.both {
+        back(width)
+        undoRedo(false, width: width)
+        undoRedo(true, width: width)
+        PaneTool(title: "Restore study pane", icon: "rectangle.split.2x1", width: width, action: layout.restoreStudy)
+      }
+      if pages.view.document != nil {
+        if available >= CGFloat(slots) * 28 {
+          PaneTool(title: "Capture area", icon: "rectangle.dashed", width: width) { crop = true }
+          PaneTool(title: "Pen and marker", icon: "pencil.tip", width: width) { openInk(.pen) }
+          if available >= CGFloat(slots + 2) * width {
+            PaneTool(title: "Highlighter", icon: "highlighter", width: width) { openInk(.marker) }
+            PaneTool(title: "Eraser", icon: "eraser", width: width) { openInk(.erase) }
           }
         }
-        optionsButton
-      }
-    }
+        Spacer(minLength: 0)
+        PaneTool(title: "Find", icon: "magnifyingglass", width: width, selected: search) { search.toggle() }
+        PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: width) { contents = true }
+          .disabled(pages.view.document?.outlineRoot == nil)
+        PaneTool(title: "Bibliography", icon: "book.closed", width: width) { bibliography = true }
+        PaneTool(title: savedPages.contains(pages.page) ? "Remove bookmark" : "Add bookmark",
+                 icon: savedPages.contains(pages.page) ? "bookmark.fill" : "bookmark", width: width) {
+          guard let book = pages.book else { return }
+          store.run {
+            try db.setBookmark(md5: book.md5, pageIndex: pages.page, isBookmarked: !savedPages.contains(pages.page))
+            savedPages = try db.getBookmarks(for: book.md5)
+          }
+        }
+        PaneTool(title: "Open bookmarks", icon: "chevron.down", width: width) { bookmarks = true }
+        if reflow {
+          PaneTool(title: "Reading Appearance", icon: "textformat.size", width: width) { appearance = pages.book }
+        }
+      } else { Spacer(minLength: 0) }
+      optionsButton(width)
+    }.accessibilityElement(children: .contain).accessibilityIdentifier("document.toolbar")
   }
 
   private var documentTabs: some View {
@@ -1590,10 +1713,6 @@ struct Reader: View {
           }
         }
         HStack(spacing: 2) {
-          if !wide {
-            tool("Find", "magnifyingglass") { search.toggle() }
-            optionsButton
-          }
           Spacer()
           Button("Previous page", systemImage: "chevron.left") { pages.go(pages.page - 1) }
             .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(pages.page == 0)

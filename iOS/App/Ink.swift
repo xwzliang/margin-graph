@@ -328,6 +328,7 @@ struct InkEditor: View {
   let db: Database
   let cards: [NoteCard]
   let initialPage: Int
+  var initialTool: InkTool = .pen
   let saved: (Document, Int) -> Void
   @Environment(\.dismiss) private var dismiss
   @StateObject private var session = InkSession()
@@ -443,6 +444,7 @@ struct InkEditor: View {
     }
     .task {
       guard !opened else { return }
+      session.tool = initialTool
       let view = session.pages.view
       view.displayMode = .singlePage
       session.pages.show(book, library: library, cards: cards, page: initialPage)

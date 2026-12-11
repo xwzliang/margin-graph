@@ -2121,3 +2121,19 @@ the same whitespace normalization used on save.
 - A Word chapter heading can move between WebKit layout and PDF capture
   on iPad. Match the whole heading line against the printed PDF when
   available, and retain the DOM position for repeated titles or wrapped text.
+
+### Mobile notebook pane toolbars and PDF page breaks
+
+- Keep notebook history on the study toolbar. When the document fills the
+  window, put the same Back, Undo and Redo actions there. Use a single
+  history stack and expose its next operation as each button’s VoiceOver value.
+- Measure the pane for toolbar fitting and the whole notebook for popup
+  placement. A menu anchored in a trailing or lower pane still needs to fit
+  the notebook after a divider drag or rotation. Keep the divider’s visible
+  separator independent of the resize grip’s 44-point touch target.
+  Size the touch region explicitly at the pane boundary. Clipping alone
+  allows touches outside the drawing area. [SwiftUI hit-testing example](https://gist.github.com/ole/7dfad1b91a0bf7185c6ad6ff37ab8c1b)
+- PDFKit page spacing, page shadows and the backdrop are separate settings.
+  Apply them together when installing a document or changing display mode.
+  Check the distance between converted page bounds and inspect a screenshot
+  between pages as well as verifying the PDFView properties.

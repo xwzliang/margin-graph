@@ -185,7 +185,6 @@ struct MapEdits {
   let move: (NoteCard, CGPoint?) -> Void
   let dropBranch: (UUID, MapDrop, [UUID: CGRect]) -> Void
   let history: MapHistory
-  let reverseMove: (Bool) -> Void
 }
 
 struct Study: View {
@@ -230,7 +229,7 @@ struct Study: View {
       let focus = selected.flatMap { layout.frames[$0] == nil ? nil : $0 } ?? rows.first?.id
       let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
       ZoomCanvas(
-        drag: drag, commit: commit, history: edits?.history ?? MapHistory(), reverseMove: { edits?.reverseMove($0) }, browsing: edits == nil, fitsDock: fitsDock,
+        drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil, fitsDock: fitsDock,
         editingTitleID: titleCard?.id,
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
@@ -907,7 +906,6 @@ private struct ZoomCanvas<Content: View>: View {
   let drag: MapDrag
   let commit: (UUID, MapDrop) -> Void
   let history: MapHistory
-  let reverseMove: (Bool) -> Void
   let browsing: Bool
   let fitsDock: Bool
   let editingTitleID: UUID?
@@ -1108,21 +1106,12 @@ private struct ZoomCanvas<Content: View>: View {
     proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center))
   }
 
-  private func historyButton(redo: Bool, label: String) -> some View {
-    Button { reverseMove(redo) } label: {
-      Image(systemName: redo ? "arrow.uturn.forward" : "arrow.uturn.backward")
-        .frame(width: 44, height: 44).contentShape(Rectangle())
-    }.accessibilityLabel(label)
-  }
-
   private var layoutControls: some View {
     HStack {
       Button(freeform ? "Tree" : "Freeform") {
         arranging = false
         freeform.toggle()
       }.accessibilityLabel(freeform ? "Use tree layout" : "Use freeform layout")
-      if let label = history.label(redoing: false, freeform: freeform) { historyButton(redo: false, label: label) }
-      if let label = history.label(redoing: true, freeform: freeform) { historyButton(redo: true, label: label) }
       if freeform {
         Button(arranging ? "Done" : "Move cards") {
           toolbarID = arranging ? nil : focus

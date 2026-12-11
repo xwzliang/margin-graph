@@ -33,7 +33,7 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Import a **CBZ** comic from Files to read its fixed pages. The reader sorts
   image paths in natural order (page 2 before page 10), preserves each
   page’s proportions and uses the title and writer from ComicInfo.xml
-  when available. Use **More → Share original CBZ** to retrieve the archive.
+  when available. Use **Document Options → More document actions → Share original CBZ** to retrieve the archive.
 - Choose **Reading Appearance…** in Document Options, or the type button
   beside bookmarks when it fits. Adjust font size, spacing and family,
   then tap **Apply**. Mobile batches changes so each adjustment does not
@@ -43,7 +43,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   PDF history or an imported layout, **Save Copy** adds a separate edition
   to the current notebook. Existing notes stay attached to their pages.
   Use **Share original FictionBook**, **Share original EPUB**, **Share original Markdown**, **Share original HTML**, **Share original RTF** or **Share original text**
-  in the reader’s More menu to retrieve the source file.
+  in **Document Options → More document actions** to retrieve the source file.
 - The library uses the Mac destinations **Document**, **Study**, **Review**
   and **Reference**. Wide windows put them on the left. Smaller windows
   keep them along the bottom. The magnifying glass searches across sections.
@@ -115,15 +115,15 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Search the shelf for indexed card text or tags across notebooks. Tap a
   match to open the card in its notebook. Use **Show more cards** for more
   results. Search uses the same word and prefix index as the Mac.
-- Use **More → Bookmarks** to save the current PDF page, return to a saved
+- Use the bookmark button or its adjacent bookmarks list to save the current PDF page, return to a saved
   page, or swipe to remove a bookmark. Bookmarks travel with the database.
 - Select text in a PDF and tap **Excerpt**. Search results also work as
-  selections. Tap the page counter to jump. **More** offers a table of
-  contents when available and sharing an annotated copy.
-- **Document Options** uses the Mac reader's ellipsis panel. Look beside
-  the bookmark button in wide windows or beside Find below the PDF in
-  compact windows. The checkmark shows **Continuous Scroll** or **Single
-  Page**. The choice applies across tabs in the open reader. Switching
+  selections. Tap the page counter to jump. The document toolbar opens the
+  table of contents when available. Share an annotated copy from
+  **Document Options → More document actions**.
+- **Document Options** uses the Mac reader's ellipsis panel at the trailing
+  end of the toolbar above the tabs. The checkmark shows **Continuous Scroll**
+  or **Single Page**. The choice applies across tabs in the open reader. Switching
   modes keeps the page and text selection. In Continuous Scroll, rotating
   the device or resizing the reader keeps your place in the PDF, even if
   you have moved away from the selected card. The same panel imports PDF
@@ -133,22 +133,22 @@ device builds. The Mac app still builds through Swift Package Manager.
   the selection. Tap a color to create a highlighted card immediately. With
   a card selected, **As title**, **Add note** and **Merge** apply the text to
   that card. A selection inside a single existing highlight can use its card
-  directly. **Emphasize** is available inside a saved highlight. **More**
-  offers undo and redo for these edits. Swipe the strip sideways in a narrow
+  directly. **Emphasize** is available inside a saved highlight. The toolbar’s
+  Undo and Redo buttons reverse these edits. Swipe the strip sideways in a narrow
   pane to reach the five colors, comment, tag and web research buttons.
-- To resize a saved text highlight, choose **More → Adjust Highlight** and
+- To resize a saved text highlight, choose **Document Options → More document actions → Adjust Highlight** and
   select its passage, or select the card in split view. Drag either blue
   handle and lift your finger to save. Holding near a vertical edge scrolls
-  the document. **More → Undo Update Highlight** restores the earlier range.
+  the document. **Undo** restores the earlier range.
 - Imported cards that store only the start and end of a PDF selection regain
   their highlights when the source opens. Selecting the card jumps to the
   passage. Adding another passage keeps the original anchored text.
-- Select text inside a PDF card highlight and choose **More → Emphasize** to
+- Select text inside a PDF card highlight and choose **Document Options → More document actions → Emphasize** to
   add the Mac’s dotted blue underline. When highlights overlap, choose the card
-  that should own it. Tap the dotted line to delete emphasis. **More** also
-  offers undo and redo for the most recent emphasis edit. These marks belong to
+  that should own it. Tap the dotted line to delete emphasis. The toolbar also
+  offers Undo and Redo for the most recent emphasis edit. These marks belong to
   the notebook and leave the source PDF intact.
-- To reuse selected text, choose **More → Use selection in card**. Choose
+- To reuse selected text, choose **Document Options → More document actions → Use selection in card**. Choose
   **Passage** to add another highlight from the same PDF, or attach the first
   passage to an unassigned card. **Title** replaces the title and **Notes**
   appends text on any card in this notebook. Review the draft before saving.
@@ -157,7 +157,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   the card discards the changes. Separately edited excerpt wording stays
   independent until you choose **Use passage text instead**. The source PDF
   stays unchanged.
-- Choose **More → Draw on PDF** to write with a finger or Apple Pencil.
+- Choose the pen in the document toolbar to write with a finger or Apple Pencil.
   Choose Pen or a translucent Marker, a color and a width. On iPad,
   **Pencil only** ignores finger strokes. Switch to **Pan** to pinch and
   move the page. Use the arrows or tap the page number to change pages.
@@ -172,7 +172,7 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Ink travels with the PDF in folder transfers and **Share highlighted PDF**.
   To put handwriting on a study card, save the marks and capture an image
   excerpt. Pen and marker strokes themselves do not create cards.
-- **More → Import PDF highlights** previews highlights, underlines,
+- **Document Options → Import PDF Highlights…** previews highlights, underlines,
   strikeouts, squiggly marks and text notes. All new items start selected.
   Turn individual items off, or use **Deselect all** and pick just a few.
   Cancel leaves the notebook unchanged. Import keeps the source PDF intact.
@@ -184,10 +184,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   bounding boxes. Identical page notes on the same page are combined.
   Editing imported comments can make the originals appear again.
 - Tap a saved highlight to select its card without leaving the current page.
-  When highlights overlap, choose a card from the list. **More → Cards on
+  When highlights overlap, choose a card from the list. **Document Options → More document actions → Cards on
   this page** also includes page notes and image excerpts. Opening a card
   from the map or outline brings its first highlighted line into view.
-- Use **More → Replace PDF or restore version** to switch the source in every
+- Use **Document Options → More document actions → Replace PDF or restore version** to switch the source in every
   notebook that uses the book. Choose a PDF in Files, compare pages, and tap
   either preview to zoom. **Use this PDF** commits the change. Page count,
   crop bounds and rotation must match. Check text alignment yourself because
@@ -197,7 +197,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   a new replacement clears redo. Stored copies consume space. Exporting a
   library folder carries the reachable history in **Versions** alongside
   the active PDFs in **Sources**. A database-only snapshot contains no PDFs.
-- For scanned pages and diagrams, use **More → Capture image excerpt**.
+- For scanned pages and diagrams, use the dashed rectangle in the document toolbar.
   Drag a rectangle or choose the whole page, then save. The card stores a
   PNG of the rendered region and links back to the page. Open it from the
   outline to rename it, add notes or assign it to a deck.
@@ -211,10 +211,15 @@ device builds. The Mac app still builds through Swift Package Manager.
   Check reading order on multi-column pages. Smaller crops often help.
 - Add timestamp cards during playback. Open a card to return to its source.
 - A window wide enough for two 320-point panes opens like the Mac, with the
-  mind map on the left and the document on the right. The toolbar gives
-  direct access to capture, ink, search, contents when available, page cards
-  and bookmarks. Swapping side-by-side panes moves the document tools with
-  the PDF. Drag the center grip to resize, double-tap it for equal panes,
+  mind map on the left and the document on the right. Each pane has its own
+  44-point toolbar. The study toolbar provides Back, Undo, Redo, Outline,
+  Edit Card, Share / Export, Org export, Search MindMap and Notebook Settings.
+  Undo and Redo stay visible when unavailable. The document toolbar provides
+  capture, ink, search, contents, bibliography, bookmarks, reading appearance
+  for reflowable documents and Document Options. Wider panes also give direct
+  access to the highlighter and eraser. The PDF uses a shadow-free half-point
+  page break. Swapping panes moves each toolbar with its content. Drag the
+  center grip to resize, double-tap it for equal panes,
   or tap either arrow to collapse that side. The arrows run along the
   divider to leave room for separate touch targets. The MindMap grid
   follows the cards as you pan and zoom, using the same spacing as on Mac.
@@ -229,13 +234,15 @@ device builds. The Mac app still builds through Swift Package Manager.
   Enter a title or comment and save. The note belongs to the current map.
   Freeform uses the tapped position, and tree layout arranges it with the
   other roots. The curved arrows undo or redo creation.
-  Narrow windows open the document first. Choose **Map** or
-  **Outline** and tap the split icon to stack panes when height permits.
+  Narrow windows open the document first, with Back, Undo, Redo and a study
+  pane button on that toolbar. Use the study button to return to the map or
+  outline. **Notebook Settings → Show document** stacks the panes when height
+  permits. In the narrowest document panes, capture and ink are available
+  under **Document Options → More document actions**.
 - Switch documents with the tabs above the page. The **+** beside the tabs
   adds a source. With multiple books open, the down arrow lists them and
   marks the current book. Closing a tab detaches that book from the notebook and
-  keeps the book and cards. Reattach it from **More → Documents**. The tab
-  strip is hidden for a single book in a narrow window. Shelf badges,
+  keeps the book and cards. Reattach it from **Notebook Settings → Documents**. The active tab stays visible even for a single book. Shelf badges,
   tab icons and title widths follow the Mac reader. Mobile keeps the tab
   and its close button at least 44 points tall for touch.
 - Tap a map card to show the floating toolbar and the blue action buttons along
@@ -276,11 +283,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   scrolling stops when the canvas reaches its limit.
 - Drag the center grip and release to resize. Double-tap it to restore equal
   panes. VoiceOver users can adjust **Resize panes** or select **Equal panes**.
-  The arrows swap the document and cards. When both layouts fit, the split
-  icon switches between stacked and side-by-side panes. The app remembers
+  **Notebook Settings → Swap panes** changes the order. When both layouts fit,
+  **Stack panes** or **Place panes side by side** changes the orientation. The app remembers
   the order, preferred layout and separate proportions for each layout.
-- Expand the map or outline with the diagonal arrows. Tap the split icon to
-  bring the document back. **Read** fills the window with the document.
+- Choose **Hide document** or **Show document** in Notebook Settings to
+  expand the study pane or bring the document back. **Read** fills the window with the document.
   Map zoom and outline search stay in the open notebook when switching
   views. Pinch the map or use its zoom controls.
 - In **Tree**, touch and hold a card, then drag it. Drop on the center
@@ -323,7 +330,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   plain text when markup needs to be removed.
 - Edit titles, excerpts, notes, tags, parents and colors. Fold branches,
   search the outline, and assign cards to decks.
-- In **Map**, tap the map name or use **More → Mind maps**. The main map
+- In **Map**, tap the map name or use **Notebook Settings → Mind maps**. The main map
   shows a title card for each child map. Tap it to enter, or use the arrow
   beside the map name to return. **Outline** spans the full notebook.
   Opening a card selects its map, keeping the current map for shared cards.
@@ -346,14 +353,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   both cards and their parent branches. **Save and open card** saves the
   draft and follows the reference, including its PDF or media position
   when available. Map reference lines remain dashed.
-- Select a MindMap card and choose **More → Copy from Card**, or touch and
+- Select a MindMap card and choose **Notebook Settings → Copy from Card**, or touch and
   hold its outline row. **Copy Title** copies the stored title. **Copy Note
   Content** uses the excerpt, then notes, then title. **Copy Video Timestamp**
   copies the start time when the card has one. Holding a map card still
   starts a branch drag.
 - To link from another app, choose **Copy Notebook Link** from the notebook
-  menu or the reader’s More menu. For a card, choose **Copy Deep Link** in
-  its editor, outline menu, or the reader’s More menu after selecting it.
+  menu or Notebook Settings. For a card, choose **Copy Deep Link** in
+  its editor, outline menu, or Notebook Settings after selecting it.
   These URLs use the same `margin-graph://topic/<UUID>` and
   `margin-graph://note/<UUID>` formats as the Mac app.
 - Open the matching library before following a link. A link contains an
@@ -384,7 +391,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   across overlapping decks. See new and returning cards, expand the next
   seven scheduled days, or search notebooks and decks. Sort by name or
   last review and filter to groups with due cards. Pull down to refresh.
-  You can also review one notebook from More or one deck from the shelf.
+  You can also review one notebook from Notebook Settings or one deck from the shelf.
 - Brackets and cloze markup hide answers. Reveal the answer to see tags,
   source details and the interval for each grade. **Open source** opens a
   separate PDF or media preview at the saved passage or timestamp when
@@ -401,7 +408,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   on Mac. Skip the header on import and map Front, Back, Tags, SourceBook
   and Page. Enable HTML for line breaks. Images and schedules stay in
   MarginGraph.
-- Share Markdown, OPML or Org from More. Under **Choose BibTeX citation**,
+- Share Markdown, OPML or Org from the study toolbar’s Share / Export button. Under **Choose BibTeX citation**,
   create an entry from the active document or open a bibliography in Files.
   The app reads PDF metadata and checks selected front and end pages locally,
   including text recognition for scanned pages. Review any suggested match.
@@ -538,7 +545,7 @@ Choose **Export to MarginNote Package (.marginpkg)…** from a book or folder
 menu, or use the current folder’s actions. A folder includes its subfolders.
 These exports include cards for the selected books and unanchored notes from
 their notebooks. To include every linked book in a notebook, use the same
-command in the reader’s More menu. Choose **Save to Files** in the share sheet.
+command under Share / Export. Choose **Save to Files** in the share sheet.
 
 The new package includes current PDFs or supported videos, highlights,
 card images, map branches, tags and matching formatted comments. Relink
