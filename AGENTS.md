@@ -22,6 +22,14 @@ content. Check both appearance and interactions, including menu bounds,
 touch targets, and transitions between compact and wide layouts. Exercise
 the iPhone and iPad simulators before validating on physical devices.
 
+## Storage during build and device tests
+
+Keep at least 3 GB free on the Mac’s data volume. Check `df -h .` before
+builds and during simulator runs. Leave extra room for Xcode intermediates,
+simulator data, and swap. When space is tight, run one destination at a
+time. Export the screenshots and test summaries first, then remove old
+test result bundles and inactive, rebuildable project caches.
+
 ## Build and Test Commands
 - **Build**: `swift build`
 - **Run Tests**: `swift test`
