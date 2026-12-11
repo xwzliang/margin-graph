@@ -236,6 +236,7 @@ struct LinkedDestination {
 struct TextLinksEditor: View {
   @Binding var card: NoteCard
   let db: Database
+  var showsDone = true
   let open: (UUID) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var picking: Selection?
@@ -303,7 +304,7 @@ struct TextLinksEditor: View {
       }
     }
     .navigationTitle("Text links").navigationBarTitleDisplayMode(.inline)
-    .toolbar { Button("Done") { dismiss() } }
+    .toolbar { if showsDone { Button("Done") { dismiss() } } }
     .sheet(item: $picking) { selection in
       TextLinkPicker(db: db, owner: card.id) { target in
         if let reference = selection.reference {

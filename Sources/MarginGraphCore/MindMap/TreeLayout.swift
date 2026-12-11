@@ -213,7 +213,8 @@ public enum TreeLayout {
 
     public static func layout(
         cards: [NoteCard],
-        configuration: TreeLayoutConfiguration = TreeLayoutConfiguration()
+        configuration: TreeLayoutConfiguration = TreeLayoutConfiguration(),
+        extraHeights: [UUID: CGFloat] = [:]
     ) -> TreeLayoutResult {
         let cardByID = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
         let children = Dictionary(grouping: cards, by: { $0.groupNoteId })
@@ -221,7 +222,7 @@ public enum TreeLayout {
 
         // Measure each card once; subtree packing and placement share these metrics.
         let heights = Dictionary(uniqueKeysWithValues: cards.map {
-            ($0.id, estimatedCardHeight(for: $0, width: configuration.nodeSize.width))
+            ($0.id, estimatedCardHeight(for: $0, width: configuration.nodeSize.width) + (extraHeights[$0.id] ?? 0))
         })
         var frames: [UUID: CGRect] = [:]
         var visible = Set<UUID>()

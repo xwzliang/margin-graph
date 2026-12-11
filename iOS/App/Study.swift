@@ -71,8 +71,8 @@ struct MobileMapLayout {
   var tree: TreeLayoutResult
   var inset = CGPoint.zero
 
-  init(_ cards: [NoteCard], freeform: Bool) {
-    tree = TreeLayout.layout(cards: cards)
+  init(_ cards: [NoteCard], freeform: Bool, extraHeights: [UUID: CGFloat] = [:]) {
+    tree = TreeLayout.layout(cards: cards, extraHeights: extraHeights)
     guard freeform else { return }
     let pins = Dictionary(
       uniqueKeysWithValues: cards.compactMap { card -> (UUID, CGPoint)? in
@@ -214,14 +214,18 @@ struct Study: View {
         description: Text("Tap + to write a card, or select PDF text and tap Excerpt."))
     } else if map {
       let visibleCards = rows.map(\.card)
-      let placement = MobileMapLayout(visibleCards, freeform: freeform)
+      let cardWidth = TreeLayoutConfiguration().nodeSize.width
+      let fitsDock = cardWidth >= MapCardDock.requiredWidth(buttons: 3, scale: zoom)
+      let dockID = arranging || !fitsDock ? nil : toolbarID
+      let extra = dockID.map { [$0: MapCardDock.height(scale: zoom)] } ?? [:]
+      let placement = MobileMapLayout(visibleCards, freeform: freeform, extraHeights: extra)
       let layout = placement.tree
       let width = (layout.frames.values.map(\.maxX).max() ?? 0) + 40
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
       let focus = selected.flatMap { layout.frames[$0] == nil ? nil : $0 } ?? rows.first?.id
       let commit: (UUID, MapDrop) -> Void = { dropBranch($0, $1, layout.frames) }
       ZoomCanvas(
-        drag: drag, commit: commit, history: history, reverseMove: reverseMove,
+        drag: drag, commit: commit, history: history, reverseMove: reverseMove, fitsDock: fitsDock,
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
@@ -243,7 +247,7 @@ struct Study: View {
                 titleCard = row.card
                 beginTitle(row.card)
               }
-              let surface = MapCardLabel(card: row.card, editing: original?.title,
+              let label = MapCardLabel(card: row.card, editing: original?.title,
                 finish: { value in
                   if let original {
                     if titleCard?.id == original.id { titleCard = nil }
@@ -252,13 +256,10 @@ struct Study: View {
                 }, headerTap: canRename ? { select(row.card) } : nil,
                 headerDoubleTap: startTitle)
                 .frame(width: r.width, alignment: .topLeading)
-                .mapCardSurface(border: tint.border, selected: (arranging ? toolbarID : selected) == row.id)
-                .overlay {
-                  if matchIDs.contains(row.id) {
-                    MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
-                  }
-                }
-                .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
+              let highlighted = (arranging ? toolbarID : selected) == row.id
+              let surface = label.mapCardSurface(border: tint.border, selected: highlighted)
+              let selection = MapCardSelection(card: row.card, selected: highlighted,
+                select: { select(row.card) }, editTitle: startTitle)
               Group {
                 if editing { surface }
                 else if freeform && arranging {
@@ -266,20 +267,19 @@ struct Study: View {
                     select: { toolbarID = row.id }, move: { delta in
                       move(row.card, placement.destination(from: r.origin, drag: delta, scale: scale))
                     }))
-                } else {
-                  surface.contentShape(Rectangle()).onTapGesture { select(row.card) }
-                  .accessibilityElement(children: .ignore)
-                  .accessibilityAddTraits(.isButton)
-                  .accessibilityAction { select(row.card) }
-                  .accessibilityActions {
-                    if canRename { Button("Edit title", action: startTitle) }
-                  }
-                  .accessibilityLabel(NoteTextLinks.displayText(row.card.heading))
-                  .accessibilityHint(MindMapLayers.isAnchor(row.card) ? "Open map" : "")
-                  .accessibilityAddTraits(selected == row.id ? .isSelected : [])
-                  .accessibilityActions { CopyDeepLink(url: row.card.deepLinkURL) }
+                } else if dockID == row.id {
+                  VStack(spacing: 0) {
+                    label.modifier(selection)
+                    MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { action(row.id, $0) }
+                  }.mapCardSurface(border: tint.border, selected: highlighted)
+                } else { surface.modifier(selection) }
+              }
+              .overlay {
+                if matchIDs.contains(row.id) {
+                  MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
                 }
               }
+              .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
               .environment(\.colorScheme, .light)
               .modifier(BranchDragSource(enabled: !editing && !freeform, card: row.card, cards: visibleCards,
                                          frames: layout.frames, drag: drag, commit: commit))
@@ -363,6 +363,27 @@ struct Study: View {
   }
 }
 
+private struct MapCardSelection: ViewModifier {
+  let card: NoteCard
+  let selected: Bool
+  let select: () -> Void
+  let editTitle: () -> Void
+
+  func body(content: Content) -> some View {
+    content.contentShape(Rectangle()).onTapGesture(perform: select)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(NoteTextLinks.displayText(card.heading))
+      .accessibilityHint(MindMapLayers.isAnchor(card) ? "Open map" : "")
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAddTraits(selected ? .isSelected : [])
+      .accessibilityAction { select() }
+      .accessibilityActions {
+        if !MindMapLayers.isAnchor(card) { Button("Edit title", action: editTitle) }
+        CopyDeepLink(url: card.deepLinkURL)
+      }
+  }
+}
+
 // Keep the visible surface at its natural height. The tree reserves extra
 // clearance for connectors, which must stay outside the colored card.
 struct MapCardLabel: View {
@@ -440,6 +461,7 @@ struct Editor: View {
   let cards: [NoteCard]
   let db: Database
   let layer: UUID?
+  var linksOnly = false
   @State var relations: LinkDraft
   let follow: (UUID) -> Void
   let changed: () throws -> Void
@@ -514,8 +536,10 @@ struct Editor: View {
       dismiss()
     } catch { self.error = error.localizedDescription }
   }
-  var body: some View {
-    NavigationStack {
+  @ViewBuilder private var editorContent: some View {
+    if linksOnly {
+      TextLinksEditor(card: $card, db: db, showsDone: false) { commit(opening: $0, textLink: true) }
+    } else {
       Form {
         Section("Card") {
           if let key = card.highlightPicHash, !key.isEmpty {
@@ -620,6 +644,11 @@ struct Editor: View {
       .navigationTitle(original == nil ? "New card" : "Edit card").navigationBarTitleDisplayMode(
         .inline
       )
+    }
+  }
+  var body: some View {
+    NavigationStack {
+      editorContent
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
@@ -857,6 +886,7 @@ private struct ZoomCanvas<Content: View>: View {
   let commit: (UUID, MapDrop) -> Void
   let history: MapHistory
   let reverseMove: (Bool) -> Void
+  let fitsDock: Bool
   let cards: [NoteCard]
   let frames: [UUID: CGRect]
   let bounds: CGRect
@@ -981,6 +1011,12 @@ private struct ZoomCanvas<Content: View>: View {
             guard !Task.isCancelled else { return }
             center(search.current ?? focus, proxy, geometry)
           }
+        }
+        if !arranging, !fitsDock, let id = toolbarID, let card = cards.first(where: { $0.id == id }) {
+          ScrollView(.horizontal, showsIndicators: false) {
+            MapCardDock(color: card.colorIndex, width: viewportSize.width) { action(id, $0) }
+              .frame(minWidth: viewportSize.width)
+          }.fixedSize(horizontal: false, vertical: true)
         }
         if freeform && arranging {
           HStack {

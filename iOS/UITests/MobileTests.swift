@@ -1623,6 +1623,70 @@ extension MobileTests {
 
 
 extension MobileTests {
+  func testSelectedCardActionRow() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    if UIDevice.current.userInterfaceIdiom == .pad { device.orientation = .landscapeLeft }
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapDrag"]
+    app.launch()
+    func button(_ id: String) -> XCUIElement {
+      let matches = app.buttons.matching(identifier: id)
+      XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 7), id + app.debugDescription)
+      return matches.allElementsBoundByIndex.first(where: \.isHittable) ?? matches.firstMatch
+    }
+    func tap(_ id: String) {
+      let item = button(id)
+      XCTAssertTrue(item.isHittable && app.frame.contains(item.frame), id + app.debugDescription)
+      item.tap()
+    }
+    tap("book-Field notes")
+    tap("Map")
+    tap("Observe")
+    let canvas = app.scrollViews["Mind map canvas"]
+    let comment = button("Card row Add Comment")
+    XCTAssertTrue(canvas.frame.contains(comment.frame))
+    XCTAssertGreaterThanOrEqual(comment.frame.height, 43.5)
+    XCTAssertLessThan(comment.frame.midX, button("Card row Link").frame.midX)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Selected card actions"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tap("Card row Add Comment")
+    XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 7))
+    tap("Cancel")
+    tap("Card row Link")
+    XCTAssertTrue(app.navigationBars["Text links"].waitForExistence(timeout: 7))
+    tap("Add link to notes")
+    tap("Field notes")
+    tap("Practice")
+    tap("Save")
+    tap("Card row Link")
+    XCTAssertTrue(button("Save and open linked card").isHittable)
+    tap("Remove")
+    tap("Cancel")
+    tap("Card row Link")
+    XCTAssertTrue(app.buttons["Save and open linked card"].waitForExistence(timeout: 7))
+    tap("Cancel")
+    tap("Card row Branch Style")
+    if app.buttons["Change color"].exists {
+      XCTAssertEqual(button("Change color").value as? String, "Green")
+    } else { XCTAssertTrue(button("Color Green").isSelected) }
+    for _ in 0..<3 { tap("Zoom out") }
+    let detached = button("Card row Link")
+    XCTAssertGreaterThanOrEqual(detached.frame.minY, canvas.frame.maxY - 1)
+    XCTAssertGreaterThanOrEqual(detached.frame.width, 43.5)
+    tap("Card row Link")
+    tap("Cancel")
+    for _ in 0..<3 { tap("Zoom in") }
+    XCTAssertTrue(canvas.frame.contains(button("Card row Link").frame))
+    for _ in 0..<2 { tap("Zoom in") }
+    XCTAssertTrue(button("Card row Add Child Note (Tab)").isHittable)
+    XCTAssertTrue(button("Card row Add to Review Deck").isHittable)
+  }
+
   func testInlineMapTitle() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -1659,6 +1723,8 @@ extension MobileTests {
     button("Undo Edit Title").tap()
     XCTAssertTrue(button("Active recall").isHittable)
     button("Redo Edit Title").tap()
+    button(saved).tap()
+    XCTAssertTrue(button("Card row Link").isHittable)
     let reopened = edit(saved)
     reopened.typeText(" discard")
     let cancel = button("Cancel card title")
@@ -1687,6 +1753,10 @@ extension MobileTests {
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
     let pencil = app.buttons["Edit selected card"]
     XCTAssertTrue(pencil.waitForExistence(timeout: 5))
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "Active recall selected"
+    shot.lifetime = .keepAlways
+    add(shot)
     for name in ["New sibling", "New child", "Edit selected card", "Add to Review Deck", "Delete note"] {
       XCTAssertTrue(canvas.frame.contains(app.buttons[name].frame), name)
     }

@@ -327,6 +327,7 @@ struct Reader: View {
   @StateObject private var mapSearch = MapSearch()
   @State private var mapHistory = MapHistory()
   @State private var freeNote: NoteCard?
+  @State private var editingLinksFor: UUID?
   @State private var editing: NoteCard?
   @State private var selection: NoteCard?
   @State private var selectionDraft: NoteCard?
@@ -501,6 +502,7 @@ struct Reader: View {
     switch action {
     case .sibling: branch(from: card, child: false)
     case .child: branch(from: card, child: true)
+    case .link: editingLinksFor = id; editing = card
     case .edit: editing = card
     case .delete: deletingCard = card
     case .color(let index):
@@ -863,6 +865,7 @@ struct Reader: View {
     .sheet(
       item: $editing,
       onDismiss: {
+        editingLinksFor = nil
         // A pushed reader can present its editor before PDFKit has a viewport.
         // Replay once after dismissal, unless the user chose another passage.
         if let id = pendingInitialPassage {
@@ -885,7 +888,7 @@ struct Reader: View {
       }
     ) { card in
       Editor(
-        card: card, cards: cards, db: db, layer: layer, relations: LinkDraft(card: card, links: links),
+        card: card, cards: cards, db: db, layer: layer, linksOnly: editingLinksFor == card.id, relations: LinkDraft(card: card, links: links),
         follow: { followID = $0 },
         changed: {
           try refresh()

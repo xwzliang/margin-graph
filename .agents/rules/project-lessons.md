@@ -1974,3 +1974,5 @@ the same whitespace normalization used on save.
   [SwiftUI gesture composition](https://developer.apple.com/documentation/swiftui/composing-swiftui-gestures)
 
 - For inline title editing on iOS, give the colored header an exclusive double-tap and single-tap gesture. Keep the card’s normal activation and VoiceOver actions on the reading surface, and remove drag and selection gestures from the focused field. Treat an empty stored title as editable even when accessibility uses the excerpt as the card’s name. Undo a rename against the stored title so subsequent comment or position changes survive.
+
+- Size the MindMap action row in canvas coordinates. On mobile, divide the minimum touch target by the committed zoom and include the resulting row height in tree and freeform packing. Switch to pane controls when a scaled card cannot fit the buttons. Keep the inline title editor outside the selected card’s button group so showing or hiding that group preserves keyboard focus.

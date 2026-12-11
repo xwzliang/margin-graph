@@ -221,106 +221,17 @@ public struct CardNodeView: View {
 
                 // 3. Docked Bottom Action Bar (MarginNote 3 signature)
                 if isSelected {
-                    HStack(spacing: 7) {
-                        Button {
-                            onNewSibling?()
-                        } label: {
-                            Image(systemName: "rectangle.stack.badge.plus")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.white)
-                                .frame(width: 19, height: 19)
-                                .background(Circle().fill(Color(red: 0.15, green: 0.45, blue: 0.85)))
+                    MapCardDock(color: card.colorIndex, width: TreeLayoutConfiguration().nodeSize.width, merge: onMerge) { action in
+                        switch action {
+                        case .sibling: onNewSibling?()
+                        case .child: onNewChild?()
+                        case .deck: onAddToDeck?()
+                        case .edit: onComment?()
+                        case .link: onLink?()
+                        case .color: onBranchStyle?()
+                        case .delete: onDelete?()
                         }
-                        .buttonStyle(.plain)
-                        .help("Add Sibling Note (Return)")
-
-                        Button {
-                            onNewChild?()
-                        } label: {
-                            Image(systemName: "arrow.turn.down.right")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.white)
-                                .frame(width: 19, height: 19)
-                                .background(Circle().fill(Color(red: 0.15, green: 0.45, blue: 0.85)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Add Child Note (Tab)")
-
-                        Button {
-                            onAddToDeck?()
-                        } label: {
-                            Image(systemName: "rectangle.stack.badge.play")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.white)
-                                .frame(width: 19, height: 19)
-                                .background(Circle().fill(Color(red: 0.15, green: 0.45, blue: 0.85)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Add to Review Deck")
-
-                        Button {
-                            onComment?()
-                        } label: {
-                            Image(systemName: "text.bubble")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white)
-                                .frame(width: 19, height: 19)
-                                .background(Circle().fill(Color(red: 0.15, green: 0.45, blue: 0.85)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Add Comment")
-
-                        Button {
-                            onLink?()
-                        } label: {
-                            Image(systemName: "link")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white)
-                                .frame(width: 19, height: 19)
-                                .background(Circle().fill(Color(red: 0.15, green: 0.45, blue: 0.85)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Link")
-
-                        Button {
-                            onMerge?()
-                        } label: {
-                            Image(systemName: "arrow.triangle.merge")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white)
-                                .frame(width: 19, height: 19)
-                                .background(Circle().fill(Color(red: 0.15, green: 0.45, blue: 0.85)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Merge")
-
-                        Button {
-                            onBranchStyle?()
-                        } label: {
-                            Image(systemName: "network")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white)
-                                .frame(width: 19, height: 19)
-                                .background(Circle().fill(Color(red: 0.15, green: 0.45, blue: 0.85)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Branch Style")
-
-                        Spacer()
-
-                        // Blue folded triangle corner
-                        Path { p in
-                            p.move(to: CGPoint(x: 12, y: 0))
-                            p.addLine(to: CGPoint(x: 12, y: 12))
-                            p.addLine(to: CGPoint(x: 0, y: 12))
-                            p.closeSubpath()
-                        }
-                        .fill(Color(red: 0.15, green: 0.45, blue: 0.85))
-                        .frame(width: 12, height: 12)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color(white: 0.94))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)

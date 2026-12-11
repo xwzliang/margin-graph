@@ -425,6 +425,7 @@ public struct MindMapCanvasView: View {
                     case .sibling: onNewSibling?(card.id)
                     case .child: onNewChild?(card.id)
                     case .color(let index): onChangeColor?(card.id, index)
+                    case .link: linkEditorCard = card
                     case .edit: onEditCard?(card)
                     case .deck: onAddToDeck?(card)
                     case .delete: onDeleteCard?(card.id)

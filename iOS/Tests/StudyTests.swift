@@ -924,6 +924,21 @@ extension StudyTests {
     XCTAssertNil(try db.getCard(id: invalid.id))
   }
 
+  func testMapActionRowReservesSpaceAroundSelectedCard() throws {
+    let topic = UUID()
+    let first = NoteCard(topicId: topic, title: "First", mindPos: .zero)
+    let second = NoteCard(topicId: topic, title: "Second", mindPos: CGPoint(x: 0, y: 82))
+    let extraHeight = MapCardDock.height(scale: 1)
+    for freeform in [false, true] {
+      let normal = MobileMapLayout([first, second], freeform: freeform)
+      let selected = MobileMapLayout([first, second], freeform: freeform, extraHeights: [first.id: extraHeight])
+      let original = try XCTUnwrap(normal.tree.frames[first.id])
+      let expanded = try XCTUnwrap(selected.tree.frames[first.id])
+      XCTAssertEqual(expanded.height, original.height + extraHeight)
+      XCTAssertFalse(expanded.intersects(try XCTUnwrap(selected.tree.frames[second.id])))
+    }
+  }
+
   func testFreeformPositionsAndReset() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Map")

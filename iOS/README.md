@@ -195,7 +195,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   strip is hidden for a single book in a narrow window. Shelf badges,
   tab icons and title widths follow the Mac reader. Mobile keeps the tab
   and its close button at least 44 points tall for touch.
-- Tap a map card to show the same floating toolbar as on Mac. Tap the
+- Tap a map card to show the floating toolbar and the blue action buttons along
+  its bottom edge. **Add Comment** opens the editor, **Link** edits text links,
+  and **Branch Style** cycles the card color. Zoom in for sibling, child and
+  deck shortcuts on the card itself. Those actions are also in the floating
+  toolbar. When a card is too small for three touch targets, its action row
+  moves below the map until there is room on the card again.
+  Tap the
   pencil or tap the selected card again to edit. Tap empty space to hide
   the toolbar. With both panes visible, selection also jumps to the source.
   In Outline, the pencil edits a selection in split view and a tap opens

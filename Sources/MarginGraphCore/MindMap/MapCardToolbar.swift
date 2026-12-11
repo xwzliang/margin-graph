@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MapCardAction {
-    case sibling, child, color(Int), edit, deck, delete
+    case sibling, child, color(Int), edit, link, deck, delete
 }
 
 /// Both canvases pass the visible card rectangle in pane points, after zoom.
@@ -167,5 +167,71 @@ private extension View {
         #else
         self
         #endif
+    }
+}
+
+
+/// The card's attached action row. The floating toolbar also exposes the
+/// first three actions, so a narrow card can give the rest larger hit targets.
+struct MapCardDock: View {
+    let color: Int
+    let width: CGFloat
+    var scale: CGFloat = 1
+    var merge: (() -> Void)? = nil
+    let perform: (MapCardAction) -> Void
+
+    static func hitSize(scale: CGFloat) -> CGFloat {
+        #if os(iOS)
+        return max(19, 44 / scale)
+        #else
+        return 19
+        #endif
+    }
+
+    static func height(scale: CGFloat) -> CGFloat { max(27, hitSize(scale: scale)) }
+
+    static func requiredWidth(buttons: Int, scale: CGFloat) -> CGFloat {
+        let hit = hitSize(scale: scale)
+        return CGFloat(buttons) * hit + CGFloat(buttons + 1) * max(0, 26 - hit) + 28
+    }
+
+    private var hit: CGFloat { Self.hitSize(scale: scale) }
+    private var blue: Color { Color(red: 0.15, green: 0.45, blue: 0.85) }
+
+    var body: some View {
+        HStack(spacing: max(0, 26 - hit)) {
+            if width >= Self.requiredWidth(buttons: merge == nil ? 6 : 7, scale: scale) {
+                button("Add Sibling Note (Return)", "rectangle.stack.badge.plus", size: 9.5) { perform(.sibling) }
+                button("Add Child Note (Tab)", "arrow.turn.down.right", size: 9.5) { perform(.child) }
+                button("Add to Review Deck", "rectangle.stack.badge.play", size: 9.5) { perform(.deck) }
+            }
+            button("Add Comment", "text.bubble") { perform(.edit) }
+            button("Link", "link") { perform(.link) }
+            if let merge { button("Merge", "arrow.triangle.merge", action: merge) }
+            button("Branch Style", "network") { perform(.color((color + 1) % 6)) }
+            Spacer(minLength: 0)
+            Path { path in
+                path.move(to: CGPoint(x: 12, y: 0))
+                path.addLine(to: CGPoint(x: 12, y: 12))
+                path.addLine(to: CGPoint(x: 0, y: 12))
+                path.closeSubpath()
+            }.fill(blue).frame(width: 12, height: 12).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: Self.height(scale: scale))
+        .background(Color(white: 0.94))
+    }
+
+    private func button(_ name: String, _ symbol: String, size: CGFloat = 10,
+                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size)).foregroundStyle(.white)
+                .frame(width: 19, height: 19).background(blue, in: Circle())
+                .frame(width: hit, height: hit).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityIdentifier("Card row " + name)
+        .help(name)
     }
 }
