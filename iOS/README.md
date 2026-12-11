@@ -273,12 +273,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   outline. **Notebook Settings → Show document** stacks the panes when height
   permits. In the narrowest document panes, capture and ink are available
   under **Document Options → More document actions**.
-- Switch documents with the tabs above the page. The **+** beside the tabs
-  adds a source. With multiple books open, the down arrow lists them and
-  marks the current book. Closing a tab detaches that book from the notebook and
-  keeps the book and cards. Reattach it from **Notebook Settings → Documents**. The active tab stays visible even for a single book. Shelf badges,
-  tab icons and title widths follow the Mac reader. Mobile keeps the tab
-  and its close button at least 44 points tall for touch.
+- Switch documents with the tabs above the page. The down arrow lists open
+  documents and marks the active one. **Manage** at the end of the tab bar
+  opens the Mac document manager. Switch the active book, detach a book, or
+  import a file. Detaching keeps the bookshelf copy and the notebook’s cards.
+  Use **Add Document…** in the manager or **+** beside the tabs to search the
+  library and attach a book. The manager also opens from **Notebook Settings
+  → Documents** when the tab bar is hidden. Tabs and close buttons have
+  44-point touch targets.
 - Tap a map card to show the floating toolbar and the blue action buttons along
   its bottom edge. **Add Comment** opens the editor, **Link** edits text links,
   and **Branch Style** cycles the card color. Zoom in for sibling, child and

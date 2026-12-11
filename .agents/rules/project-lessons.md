@@ -2239,3 +2239,16 @@ document-ID-prefixed revision filename that Document.ownsPDF accepts.
 Otherwise Library.source falls back to the old original filename. Test
 that the installed PDF bytes match the preview and that the open document
 survives a cancelled preview and a protected-edition save.
+
+### Managing documents in the mobile notebook
+
+The Mac tab bar opens the same manager in two modes. Keep **+** on the
+searchable list of existing library books and **Manage** on the attached
+list. Present Files after the manager finishes dismissing. A notebook can
+retain its cards after its last source is detached, so keep the manager
+reachable from notebook settings when the tab bar disappears.
+
+Measure the list content before fitting a sheet. An iPad can report the
+new window orientation while the sheet’s controls still have their old
+coordinates. Rotation tests should wait for the sheet header to recenter
+and use a full-screen capture to check the result.

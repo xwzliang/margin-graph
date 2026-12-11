@@ -1,9 +1,25 @@
 import SwiftUI
-import AppKit
 
-public enum StudyDocumentSheetMode: Sendable {
+struct ManageDocumentsLabel: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 10.5))
+            Text("Manage")
+                .font(.system(size: 11.5, weight: .medium))
+        }
+        .foregroundStyle(Color.accentColor)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+public enum StudyDocumentSheetMode: Identifiable, Sendable {
     case manage
     case addExisting
+
+    public var id: Self { self }
 }
 
 public struct StudyDocumentManagementSheet: View {
@@ -16,8 +32,11 @@ public struct StudyDocumentManagementSheet: View {
     public var onImportDocument: (() -> Void)?
     public var onDismiss: () -> Void
 
+    @Environment(\.colorScheme) private var scheme
     @State private var mode: StudyDocumentSheetMode
     @State private var searchText: String = ""
+    @State private var attachedHeight: CGFloat = 220
+    @State private var availableHeight: CGFloat = 240
     @FocusState private var isSearchFieldFocused: Bool
 
     public init(
@@ -61,9 +80,19 @@ public struct StudyDocumentManagementSheet: View {
             }
         }
         .padding(20)
+        .frame(idealWidth: 500, maxWidth: 500)
+        #if os(macOS)
         .frame(width: 500)
-        .background(Color(white: 0.97))
+        #endif
+        .background(backgroundColor)
+        #if os(iOS)
+        .presentationBackground(backgroundColor)
+        #endif
     }
+
+    private var backgroundColor: Color { scheme == .dark ? Color(white: 0.12) : Color(white: 0.97) }
+    private var rowColor: Color { scheme == .dark ? Color(white: 0.17) : Color(white: 0.98) }
+    private var borderColor: Color { scheme == .dark ? Color(white: 0.3) : Color(white: 0.88) }
 
     // MARK: - Manage View
 
@@ -74,7 +103,7 @@ public struct StudyDocumentManagementSheet: View {
             HStack {
                 Text("Manage Study Documents")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Color(white: 0.12))
+                    .foregroundStyle(Color.primary)
 
                 Spacer()
 
@@ -102,7 +131,7 @@ public struct StudyDocumentManagementSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: 140)
-                .background(Color(white: 0.96))
+                .background(rowColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {
                 ScrollView {
@@ -133,9 +162,12 @@ public struct StudyDocumentManagementSheet: View {
                                         .padding(.vertical, 2.5)
                                         .background(Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.12), in: Capsule())
                                 } else {
-                                    Button("Switch") {
+                                    Button {
                                         onSwitchDocument(doc)
+                                    } label: {
+                                        Text("Switch").documentActionTarget()
                                     }
+                                    .accessibilityLabel("Switch to " + doc.title)
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
                                 }
@@ -145,24 +177,27 @@ public struct StudyDocumentManagementSheet: View {
                                 } label: {
                                     Image(systemName: "trash")
                                         .font(.system(size: 11.5))
-                                        .foregroundStyle(Color(white: 0.55))
+                                        .foregroundStyle(.secondary)
+                                        .documentActionTarget()
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Detach " + doc.title)
                                 .help("Detach document from notebook")
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(Color(white: 0.98))
+                            .background(rowColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6)
-                                    .stroke(Color(white: 0.88), lineWidth: 0.75)
+                                    .stroke(borderColor, lineWidth: 0.75)
                             )
                         }
                     }
                     .padding(.vertical, 2)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { attachedHeight = $0 }
                 }
-                .frame(maxHeight: 220)
+                .frame(idealHeight: min(220, attachedHeight), maxHeight: min(220, attachedHeight))
             }
 
             // Bottom Actions: Add Existing + Import Document
@@ -209,16 +244,17 @@ public struct StudyDocumentManagementSheet: View {
                             .font(.system(size: 11, weight: .semibold))
                         Text("Manage")
                             .font(.system(size: 12))
-                    }
+                    }.documentActionTarget()
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
+                .accessibilityIdentifier("notebook.manageBack")
 
                 Spacer()
 
                 Text("Add Existing Document")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Color(white: 0.15))
+                    .foregroundStyle(Color.primary)
 
                 Spacer()
 
@@ -253,11 +289,11 @@ public struct StudyDocumentManagementSheet: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(Color.white)
+            .background(rowColor)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color(white: 0.82), lineWidth: 0.75)
+                    .stroke(borderColor, lineWidth: 0.75)
             )
 
             // Document List
@@ -271,7 +307,7 @@ public struct StudyDocumentManagementSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: 160)
-                .background(Color(white: 0.96))
+                .background(rowColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {
                 ScrollView {
@@ -303,43 +339,48 @@ public struct StudyDocumentManagementSheet: View {
                                             .font(.system(size: 10, weight: .bold))
                                         Text("Add")
                                             .font(.system(size: 11, weight: .semibold))
-                                    }
+                                    }.documentActionTarget()
                                 }
+                                .accessibilityLabel("Add " + doc.title)
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(Color.white)
+                            .background(rowColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6)
-                                    .stroke(Color(white: 0.88), lineWidth: 0.75)
+                                    .stroke(borderColor, lineWidth: 0.75)
                             )
                         }
                     }
                     .padding(.vertical, 2)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { availableHeight = $0 }
                 }
-                .frame(maxHeight: 240)
+                .frame(idealHeight: min(240, availableHeight), maxHeight: min(240, availableHeight))
             }
         }
         .onAppear {
+            #if os(macOS)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 isSearchFieldFocused = true
             }
+            #endif
         }
     }
 
     // MARK: - Helpers
 
     private func format(for doc: Document) -> DocumentFormatStyle {
-        let docType = doc.documentType.isEmpty ? MediaDocumentHelper.documentType(for: URL(fileURLWithPath: doc.filePath)) : doc.documentType
-        return DocumentFormatStyle(docType)
+        if !doc.documentType.isEmpty { return DocumentFormatStyle(doc.documentType) }
+        let url = URL(fileURLWithPath: doc.filePath)
+        return DocumentFormatStyle(MediaDocumentHelper.documentType(for: url))
     }
 
     @ViewBuilder
     private func metadataText(for doc: Document) -> some View {
-        let docType = doc.documentType.isEmpty ? MediaDocumentHelper.documentType(for: URL(fileURLWithPath: doc.filePath)) : doc.documentType
+        let docType = format(for: doc).docType
         if docType == "video" {
             Text("Video")
         } else if docType == "audio" {
@@ -383,5 +424,15 @@ public struct StudyDocumentManagementSheet: View {
         } else {
             Text("\(doc.totalPages) pages")
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder func documentActionTarget() -> some View {
+        #if os(iOS)
+        frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        #else
+        self
+        #endif
     }
 }

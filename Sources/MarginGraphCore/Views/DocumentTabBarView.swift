@@ -111,16 +111,7 @@ public struct DocumentTabBarView: View {
             // Trailing "Manage" button
             if let onManageDocuments {
                 Button(action: onManageDocuments) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 10.5))
-                        Text("Manage")
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+                    ManageDocumentsLabel()
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 10)

@@ -561,6 +561,7 @@ struct Reader: View {
   @State private var previewMainID: UUID?
   @State private var mode = "Automatic"
   @State private var revealSource = 0
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.colorScheme) private var scheme
   @State private var mapPosition = MapScrollPosition()
   @State private var mapZoom: CGFloat = 1
@@ -579,6 +580,8 @@ struct Reader: View {
   @State private var selectionDraft: NoteCard?
   @State private var followID: UUID?
   @State private var picking = false
+  @State private var documentManager: StudyDocumentSheetMode?
+  @State private var importAfterManager = false
   @State private var closing: Document?
   @State private var tabContentWidth: CGFloat?
   @State private var reconnect: Document?
@@ -1311,6 +1314,25 @@ struct Reader: View {
         show(updated, page: page)
       }
     }
+    .sheet(item: $documentManager, onDismiss: {
+      if importAfterManager {
+        importAfterManager = false
+        reconnect = nil
+        picking = true
+      }
+    }) { mode in
+      let manager = StudyDocumentManagementSheet(
+        documents: books, allDocuments: store.books, activeDocument: pages.book, initialMode: mode,
+        onSwitchDocument: { show($0); revealSource += 1 }, onDetachDocument: detach,
+        onAddExistingDocument: attach, onImportDocument: {
+          importAfterManager = true
+          documentManager = nil
+        }, onDismiss: { documentManager = nil }
+      )
+      .presentationDetents(horizontalSizeClass == .compact ? [.medium, .large] : [.large])
+      if #available(iOS 18.0, *) { manager.presentationSizing(.fitted) }
+      else { manager }
+    }
     .sheet(item: $importing) { book in
       PDFImportSheet(url: store.library.source(book), topic: topic.id, hash: book.md5, cards: cards) { items in
         try db.transaction { for card in items { try db.insertCard(card) } }
@@ -1321,16 +1343,7 @@ struct Reader: View {
       get: { closing != nil }, set: { if !$0 { closing = nil } }), presenting: closing
     ) { book in
       Button("Remove from notebook") {
-        store.run {
-          try db.transaction {
-            guard try db.documentsForTopic(id: topic.id).count > 1 else {
-              throw DatabaseError.open("Keep at least one document in this notebook.")
-            }
-            try db.removeDocument(from: topic.id, md5: book.md5)
-          }
-          try refresh()
-          if pages.book?.id == book.id { show(books.first) }
-        }
+        detach(book)
       }
       Button("Cancel", role: .cancel) {}
     } message: { book in
@@ -1504,7 +1517,10 @@ struct Reader: View {
       Menu("Copy from Card", systemImage: "doc.on.doc") { MapCardCopyActions(card: card) }
       CopyDeepLink(url: card.deepLinkURL)
     }
-    DisclosureGroup("Documents") { documentChoices }
+    DisclosureGroup("Documents") {
+      Button("Manage Notebook Documents") { closeMenu(); documentManager = .manage }
+      documentChoices
+    }
 
     if pages.book != nil { row("Document actions") { paneMenu = .documentActions } }
     row(reference.map { "Citation · " + $0.key } ?? "Choose BibTeX citation", systemImage: "book.closed") { bibliography = true }
@@ -1585,13 +1601,25 @@ struct Reader: View {
     ForEach(store.books.filter { !books.contains($0) }) { book in
       Button("Add " + book.title) {
         closeMenu()
-        store.run {
-          try db.addDocument(to: topic.id, md5: book.md5)
-          try refresh()
-          show(book)
-          revealSource += 1
-        }
+        attach(book)
       }
+    }
+  }
+
+  private func attach(_ book: Document) {
+    store.run {
+      try db.transaction { try db.addDocument(to: topic.id, md5: book.md5) }
+      try refresh()
+      show(book)
+      revealSource += 1
+    }
+  }
+
+  private func detach(_ book: Document) {
+    store.run {
+      try db.transaction { try db.removeDocument(from: topic.id, md5: book.md5) }
+      try refresh()
+      if pages.book?.id == book.id { show(books.first) }
     }
   }
 
@@ -1947,18 +1975,26 @@ struct Reader: View {
           }
           .padding(.leading, 8)
           .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabContentWidth = $0 }
-        }.onChange(of: pages.book?.id, initial: true) { _, id in
+        }.accessibilityIdentifier("document.tabs")
+        .onChange(of: pages.book?.id, initial: true) { _, id in
           if let id { proxy.scrollTo(id, anchor: .center) }
         }
       }
       // Keep actions beside short tab lists and reachable when the tabs scroll.
       .frame(maxWidth: tabContentWidth)
-      Menu { addDocuments } label: { tabAction("Add document", "plus") }
+      Button { documentManager = .addExisting } label: { tabAction("Add document", "plus") }
+        .buttonStyle(.plain)
       if books.count > 1 {
         Menu {
           Section("Study Documents (\(books.count))") { openDocuments }
         } label: { tabAction("All study documents", "chevron.down") }
       }
+      Spacer(minLength: 4)
+      Button { documentManager = .manage } label: {
+        ManageDocumentsLabel().fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).accessibilityLabel("Manage Notebook Documents")
+      .padding(.trailing, 8)
     }.frame(maxWidth: .infinity, alignment: .leading)
       .frame(height: 44)
       .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.93))
@@ -2245,6 +2281,9 @@ struct Reader: View {
             : "Choose the original file to reconnect this book. Page numbers and highlights depend on the same edition."
         )
       } actions: {
+        if pages.book == nil {
+          Button("Attach Document…") { documentManager = .addExisting }
+        }
         Button(pages.book == nil ? "Import PDF, ebook or media" : "Locate source") {
           reconnect = pages.book
           picking = true

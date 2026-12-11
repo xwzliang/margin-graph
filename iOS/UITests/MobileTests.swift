@@ -1737,8 +1737,55 @@ extension MobileTests {
 
 
 extension MobileTests {
+  func testNotebookDocumentManagerRotationAndImport() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let manage = app.buttons["Manage Notebook Documents"]
+    XCTAssertTrue(manage.waitForExistence(timeout: 8))
+    tapVisibleCenter(manage, in: app)
+    let addDocument = app.buttons["Add Document…"]
+    XCTAssertTrue(addDocument.waitForExistence(timeout: 5))
+    tapVisibleCenter(addDocument, in: app)
+    let search = app.textFields["Search library documents…"]
+    search.tap()
+    search.typeText("no match\n")
+    let back = app.buttons["notebook.manageBack"]
+    let header = app.staticTexts["Add Existing Document"]
+    let oldCenter = header.frame.midX
+    device.orientation = pad ? .portrait : .landscapeLeft
+    // The system sheet can still report its old location after the window rotates.
+    let repositioned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      abs(header.frame.midX - oldCenter) > 50 && abs(header.frame.midX - app.frame.midX) < 25
+        && back.isHittable && app.frame.contains(back.frame)
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [repositioned], timeout: 8), .completed)
+    XCTAssertEqual(search.value as? String, "no match")
+    tapVisibleCenter(back, in: app)
+    let importer = app.buttons["Import Document…"]
+    XCTAssertTrue(importer.waitForExistence(timeout: 5))
+    tapVisibleCenter(importer, in: app)
+    // Files can expose its landscape Cancel control as an accessibility group.
+    let cancel = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Cancel'")).firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    tapVisibleCenter(cancel, in: app)
+    XCTAssertTrue(manage.waitForExistence(timeout: 6))
+    XCTAssertFalse(app.staticTexts["Manage Study Documents"].exists)
+  }
+
   func testDocumentTabs() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let oldOrientation = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = oldOrientation.isValidInterfaceOrientation ? oldOrientation : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
     app.launch()
@@ -1806,14 +1853,41 @@ extension MobileTests {
     XCTAssertTrue(single.isSelected)
     tap("Continuous Scroll")
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
+    let closeCompanion = app.buttons["Close tab Companion"]
+    let strip = app.scrollViews["document.tabs"]
+    if !closeCompanion.isHittable || !strip.frame.contains(closeCompanion.frame) { strip.swipeLeft() }
     tap("Close tab Companion")
     tap("Remove from notebook")
     XCTAssertFalse(app.buttons["Document tab Companion"].exists)
     XCTAssertFalse(app.buttons["All study documents"].exists)
     XCTAssertTrue(first.exists)
-    openTabMenu("Add document")
+    tap("Add document")
+    XCTAssertTrue(app.staticTexts["Add Existing Document"].waitForExistence(timeout: 5))
+    let search = app.textFields["Search library documents…"]
+    search.tap()
+    search.typeText("unmatched")
+    XCTAssertTrue(app.staticTexts["No matching documents found"].exists)
+    search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9) + "Compan")
     tap("Add Companion")
-    XCTAssertTrue(app.buttons["Document tab Companion"].waitForExistence(timeout: 6))
+    tap("Manage")
+    XCTAssertTrue(app.staticTexts["Manage Study Documents"].waitForExistence(timeout: 5))
+    tap("Switch to Field notes")
+    XCTAssertTrue(app.buttons["Switch to Companion"].waitForExistence(timeout: 5))
+    tap("Done")
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
+    tap("Manage Notebook Documents")
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Notebook document manager"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tap("Detach Companion")
+    XCTAssertFalse(app.buttons["Detach Companion"].exists)
+    tap("Detach Field notes")
+    XCTAssertTrue(app.staticTexts["No documents attached"].waitForExistence(timeout: 5))
+    tap("Add Document…")
+    tap("Add Field notes")
+    tap("Done")
+    XCTAssertTrue(first.waitForExistence(timeout: 6))
   }
 }
 
@@ -2877,9 +2951,12 @@ private func chooseStudyMode(_ mode: String, in app: XCUIApplication) {
 }
 
 private func openDocumentActions(_ app: XCUIApplication) {
-  if app.buttons["Document Options"].firstMatch.exists {
-    app.buttons["Document Options"].firstMatch.tap()
-    app.buttons["More document actions"].firstMatch.tap()
+  let options = app.buttons["Document Options"].firstMatch
+  if options.exists {
+    tapVisibleCenter(options, in: app)
+    let actions = app.buttons["More document actions"].firstMatch
+    XCTAssertTrue(actions.waitForExistence(timeout: 5), app.debugDescription)
+    tapVisibleCenter(actions, in: app)
   } else {
     notebookSetting("Document actions", in: app)
   }
