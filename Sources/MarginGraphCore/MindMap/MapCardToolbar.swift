@@ -1,5 +1,27 @@
 import SwiftUI
 
+struct MapCardCopyActions: View {
+    let card: NoteCard
+
+    var body: some View {
+        Button("Copy Title") { copy(card.title) }
+        Button("Copy Note Content") { copy(card.clipboardContent) }
+        if let start = card.videoStartTime {
+            Button("Copy Video Timestamp") { copy(card.formatVideoTimestamp(start)) }
+        }
+    }
+
+    private func copy(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        UIAccessibility.post(notification: .announcement, argument: "Copied")
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+}
+
 enum MapCardAction {
     case sibling, child, color(Int), edit, link, deck, delete
 }

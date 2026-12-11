@@ -301,6 +301,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   both cards and their parent branches. **Save and open card** saves the
   draft and follows the reference, including its PDF or media position
   when available. Map reference lines remain dashed.
+- Select a MindMap card and choose **More → Copy from Card**, or touch and
+  hold its outline row. **Copy Title** copies the stored title. **Copy Note
+  Content** uses the excerpt, then notes, then title. **Copy Video Timestamp**
+  copies the start time when the card has one. Holding a map card still
+  starts a branch drag.
 - To link from another app, choose **Copy Notebook Link** from the notebook
   menu or the reader’s More menu. For a card, choose **Copy Deep Link** in
   its editor, outline menu, or the reader’s More menu after selecting it.

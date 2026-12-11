@@ -101,6 +101,16 @@ struct MobileApp: App {
             }
           } else if CommandLine.arguments.contains("-sampleAnnotations") {
             load(try annotatedSample(sample, in: library.root))
+          } else if CommandLine.arguments.contains("-sampleCardCopy") {
+            load(sample) { book in
+              guard let topic = try fixture.allTopics().first else { return }
+              try fixture.insertCard(NoteCard(topicId: topic.id, title: "Lecture",
+                highlightText: "Quoted passage", notesText: "My comment",
+                mediaType: "video", videoStartTime: 3661.6))
+              try fixture.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5,
+                title: "Reading", notesText: "Page note", startPage: 0))
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleMapDrag") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }

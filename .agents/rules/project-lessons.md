@@ -1662,6 +1662,11 @@ the same whitespace normalization used on save.
 
 ### Shared map card actions
 
+- The mobile map uses a long press to drag a branch. Expose card-copy
+  commands through the selected card’s More menu and accessibility actions.
+  The outline can use its row context menu. Keep copy text selection shared
+  with the Mac and verify a paste into an unsaved card.
+
 - Anchor the floating toolbar to the projected card in pane coordinates after zoom. Keep its buttons outside the scaled content and let only the overlay observe scroll position. Clamp above or below the card. Leave Mac hover hints unclipped and keep touch targets usable when the six swatches collapse into the color button.
 - Use the notebook card for edits and branching. Map layout may infer a different parent. Recolor only matching PDF annotations and keep overlapping excerpts independently navigable.
 - The deck sheet offers both explicit decks and notebooks. Only materialize a notebook snapshot when that destination was offered. Validate the source branch and commit deck creation, membership and review initialization together. Repeated additions must preserve scheduling history.

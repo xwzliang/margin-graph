@@ -1623,6 +1623,55 @@ extension MobileTests {
 
 
 extension MobileTests {
+  func testCardCopyActions() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleCardCopy"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), label + app.debugDescription)
+      button.tap()
+    }
+    func checkPaste(_ expected: String) {
+      tap("New card")
+      let title = app.textFields["Title"]
+      XCTAssertTrue(title.waitForExistence(timeout: 5))
+      title.tap()
+      title.press(forDuration: 1)
+      let paste = app.descendants(matching: .any).matching(identifier: "Paste").firstMatch
+      XCTAssertTrue(paste.waitForExistence(timeout: 5), app.debugDescription)
+      paste.tap()
+      XCTAssertEqual(title.value as? String, expected)
+      tap("Cancel")
+    }
+    tap("book-Field notes")
+    tap("Map")
+    tap("Lecture")
+    for (label, expected) in [("Copy Title", "Lecture"), ("Copy Note Content", "Quoted passage"),
+                              ("Copy Video Timestamp", "1:01:02")] {
+      tap("More")
+      tap("Copy from Card")
+      if label == "Copy Title" {
+        let timestamp = app.buttons["Copy Video Timestamp"].firstMatch
+        XCTAssertTrue(timestamp.waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "Card copy menu"
+        shot.lifetime = .keepAlways
+        add(shot)
+      }
+      tap(label)
+      checkPaste(expected)
+    }
+    tap("Outline")
+    app.buttons["Reading"].firstMatch.press(forDuration: 1)
+    XCTAssertTrue(app.buttons["Copy Note Content"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Copy Video Timestamp"].exists)
+    tap("Copy Note Content")
+    checkPaste("Page note")
+  }
+
   func testSelectedCardActionRow() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

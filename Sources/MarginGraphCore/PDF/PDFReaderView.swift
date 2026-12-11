@@ -2114,8 +2114,7 @@ public final class InteractivePDFView: PDFView {
             targetCardID = nil
         } else if let cardID = selectedCardID, let card = cards.first(where: { $0.id == cardID }) {
             NSPasteboard.general.clearContents()
-            let content = !card.highlightText.isEmpty ? card.highlightText : (!card.notesText.isEmpty ? card.notesText : card.title)
-            NSPasteboard.general.setString(content, forType: .string)
+            NSPasteboard.general.setString(card.clipboardContent, forType: .string)
         }
     }
 
@@ -3003,8 +3002,7 @@ public final class InteractivePDFView: PDFView {
     @objc private func copyNoteContentAction(_ sender: NSMenuItem) {
         guard let card = sender.representedObject as? NoteCard else { return }
         NSPasteboard.general.clearContents()
-        let content = !card.highlightText.isEmpty ? card.highlightText : (!card.notesText.isEmpty ? card.notesText : card.title)
-        NSPasteboard.general.setString(content, forType: .string)
+        NSPasteboard.general.setString(card.clipboardContent, forType: .string)
     }
 
     @objc private func copyNoteTitleAction(_ sender: NSMenuItem) {

@@ -246,6 +246,12 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
     public var createdAt: Date
     public var updatedAt: Date
 
+    /// The plain text used by Copy Note Content in the map and PDF reader.
+    var clipboardContent: String {
+        if !highlightText.isEmpty { return highlightText }
+        return notesText.isEmpty ? title : notesText
+    }
+
     public init(
         id: UUID = UUID(),
         topicId: UUID,

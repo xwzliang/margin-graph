@@ -709,8 +709,9 @@ struct Reader: View {
           rename = true
         }
         CopyDeepLink(url: DeepLinkHandler.url(forTopic: topic.id), title: "Copy Notebook Link")
-        if let selected, cards.contains(where: { $0.id == selected }) {
-          CopyDeepLink(url: DeepLinkHandler.url(forCard: selected))
+        if let selected, let card = cards.first(where: { $0.id == selected }) {
+          Menu("Copy from Card", systemImage: "doc.on.doc") { MapCardCopyActions(card: card) }
+          CopyDeepLink(url: card.deepLinkURL)
         }
         Menu("Documents") { documentChoices }
         if let book = pages.book, store.library.hasEBook(book) {

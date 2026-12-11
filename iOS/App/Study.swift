@@ -320,7 +320,10 @@ struct Study: View {
         ) { row in
           outlineNode(row.card, branch: parents.contains(row.id)).padding(
             .leading, CGFloat(min(row.depth, 6)) * 14)
-            .contextMenu { CopyDeepLink(url: row.card.deepLinkURL) }
+            .contextMenu {
+              MapCardCopyActions(card: row.card)
+              CopyDeepLink(url: row.card.deepLinkURL)
+            }
             .listRowBackground(selected == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
         }.listStyle(.plain)
       }
@@ -359,7 +362,10 @@ struct Study: View {
         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }.accessibilityLabel(NoteTextLinks.displayText(card.heading))
         .accessibilityAddTraits(selected == card.id ? .isSelected : [])
-        .accessibilityActions { CopyDeepLink(url: card.deepLinkURL) }
+        .accessibilityActions {
+          MapCardCopyActions(card: card)
+          CopyDeepLink(url: card.deepLinkURL)
+        }
     }.buttonStyle(.plain)
   }
 }
@@ -380,6 +386,7 @@ private struct MapCardSelection: ViewModifier {
       .accessibilityAction { select() }
       .accessibilityActions {
         if !MindMapLayers.isAnchor(card) { Button("Edit title", action: editTitle) }
+        MapCardCopyActions(card: card)
         CopyDeepLink(url: card.deepLinkURL)
       }
   }

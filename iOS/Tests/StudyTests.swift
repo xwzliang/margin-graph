@@ -837,6 +837,17 @@ extension StudyTests {
     XCTAssertEqual(small.scrollSize, small.viewport)
   }
 
+  func testCardClipboardContent() {
+    var card = NoteCard(topicId: UUID(), title: "Raw title")
+    XCTAssertEqual(card.clipboardContent, "Raw title")
+    card.notesText = "First line\nSecond line"
+    XCTAssertEqual(card.clipboardContent, card.notesText)
+    card.highlightText = "  Highlight  "
+    XCTAssertEqual(card.clipboardContent, "  Highlight  ")
+    card.title = ""
+    XCTAssertEqual(card.clipboardContent, "  Highlight  ")
+  }
+
   @MainActor func testMapCardProportions() throws {
     func size(_ card: NoteCard) throws -> CGSize {
       let view = MapCardLabel(card: card).frame(width: 220)
