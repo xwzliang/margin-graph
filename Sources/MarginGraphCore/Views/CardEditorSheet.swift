@@ -8,17 +8,18 @@ public struct CardEditorSheet: View {
     @State private var richComments: [RichNoteComment]?
     @State private var colorIndex: Int
     @State private var tags: [String]
+    @State private var saveError: String?
     @State private var newTagText: String = ""
 
     public var card: NoteCard
     public var isNewNote: Bool
-    public var onSave: (NoteCard) -> Void
+    public var onSave: (NoteCard) throws -> Void
     public var onDelete: ((UUID) -> Void)?
 
     public init(
         card: NoteCard,
         isNewNote: Bool = false,
-        onSave: @escaping (NoteCard) -> Void,
+        onSave: @escaping (NoteCard) throws -> Void,
         onDelete: ((UUID) -> Void)? = nil
     ) {
         self.card = card
@@ -33,7 +34,9 @@ public struct CardEditorSheet: View {
     }
 
     public var body: some View {
+        #if os(macOS)
         let hasRichEditor = RichNoteComment.matching(card.richComments ?? [], in: card.notesText) != nil
+        #endif
         VStack(spacing: 0) {
             // Header
             HStack {
@@ -99,6 +102,7 @@ public struct CardEditorSheet: View {
                             .foregroundStyle(.secondary)
 
                         TextEditor(text: $title)
+                            .accessibilityLabel("Title")
                             .font(.system(size: 13))
                             .lineSpacing(2)
                             .padding(4)
@@ -129,6 +133,7 @@ public struct CardEditorSheet: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
 
+                        #if os(macOS)
                         if hasRichEditor {
                             RichNoteCommentView(text: notesText, comments: richComments ?? []) { text, comments in
                                 notesText = text
@@ -137,13 +142,11 @@ public struct CardEditorSheet: View {
                             .frame(height: 330)
                             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.82), lineWidth: 1))
                         } else {
-                            TextEditor(text: $notesText)
-                                .font(.system(size: 12))
-                                .frame(minHeight: 110)
-                                .padding(4)
-                                .background(Color.white)
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.82), lineWidth: 1))
+                            plainNotes
                         }
+                        #else
+                        plainNotes
+                        #endif
                     }
 
                     // Tags
@@ -152,24 +155,28 @@ public struct CardEditorSheet: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
 
-                        HStack(spacing: 6) {
-                            ForEach(tags, id: \.self) { tag in
-                                HStack(spacing: 4) {
-                                    Text("#\(tag)")
-                                        .font(.system(size: 11, weight: .medium))
-                                    Button {
-                                        tags.removeAll { $0 == tag }
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 8, weight: .bold))
+                        if !tags.isEmpty {
+                            ScrollView(.horizontal) {
+                                HStack(spacing: 6) {
+                                    ForEach(tags, id: \.self) { tag in
+                                        HStack(spacing: 4) {
+                                            Text("#\(tag)")
+                                                .font(.system(size: 11, weight: .medium))
+                                            Button {
+                                                tags.removeAll { $0 == tag }
+                                            } label: {
+                                                Image(systemName: "xmark")
+                                                    .font(.system(size: 8, weight: .bold))
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                                        .foregroundStyle(.blue)
                                     }
-                                    .buttonStyle(.plain)
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                                .foregroundStyle(.blue)
-                            }
+                            }.scrollIndicators(.hidden)
                         }
 
                         HStack {
@@ -209,8 +216,26 @@ public struct CardEditorSheet: View {
                 .padding(20)
             }
         }
+        #if os(macOS)
         .frame(width: hasRichEditor ? 640 : 440, height: hasRichEditor ? 610 : 520)
+        #else
+        .frame(idealWidth: 440, maxWidth: .infinity, idealHeight: 520, maxHeight: .infinity)
+        .environment(\.colorScheme, .light)
+        #endif
         .background(MarginNoteTheme.shelfBackground)
+        .alert("Could not save", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("OK") { saveError = nil }
+        } message: { Text(saveError ?? "") }
+    }
+
+    private var plainNotes: some View {
+        TextEditor(text: $notesText)
+            .accessibilityLabel("Comments & Notes")
+            .font(.system(size: 12))
+            .frame(minHeight: 110)
+            .padding(4)
+            .background(Color.white)
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.82), lineWidth: 1))
     }
 
     private func addTag() {
@@ -229,7 +254,11 @@ public struct CardEditorSheet: View {
         updated.colorIndex = colorIndex
         updated.tags = tags
         updated.updatedAt = Date()
-        onSave(updated)
-        dismiss()
+        do {
+            try onSave(updated)
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
+        }
     }
 }

@@ -1944,3 +1944,14 @@ the same whitespace normalization used on save.
   children in an explicit accessibility container and hide the clear
   deselection background from accessibility. At 100% zoom, check the
   button width against the 220-point card and tap it to open its actions.
+
+### Creating a note on MindMap paper
+
+- Recognize the double tap on the background of the scaled scroll content.
+  A local touch already includes the scroll offset. Divide by zoom once and
+  subtract the freeform layout inset before saving the canvas position.
+  Exercise this with a negative-position root and a scroll to a distant card.
+- Keep an empty map interactive. The empty-state overlay should pass taps
+  through. Save the note and its child-map membership in one transaction.
+  Record the stored note for undo and check for subsequent edits, references,
+  review data and children before removing it.

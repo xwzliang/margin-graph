@@ -188,6 +188,7 @@ struct Study: View {
   let select: (NoteCard) -> Void
   @Binding var toolbarID: UUID?
   let action: (UUID, MapCardAction) -> Void
+  let newNote: (CGPoint) -> Void
   let move: (NoteCard, CGPoint?) -> Void
   let fold: (NoteCard) -> Void
   @AppStorage("freeformMap") private var freeform = false
@@ -203,7 +204,7 @@ struct Study: View {
     let searching = map && search.presented && !search.query.isEmpty
     let rows = Branch.rows(cards, expanded: !map && !query.isEmpty, revealing: matchIDs)
     let parents = Set(cards.compactMap(\.groupNoteId))
-    if cards.isEmpty {
+    if !map && cards.isEmpty {
       ContentUnavailableView(
         "No cards yet", systemImage: "rectangle.stack",
         description: Text("Tap + to write a card, or select PDF text and tap Excerpt."))
@@ -220,7 +221,8 @@ struct Study: View {
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
-        freeform: $freeform, arranging: $arranging, toolbarID: $toolbarID, action: action, position: position
+        freeform: $freeform, arranging: $arranging, toolbarID: $toolbarID, action: action, position: position,
+        newNote: { point in newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y)) }
       ) {
         scale in
         ZStack(alignment: .topLeading) {
@@ -765,6 +767,7 @@ private struct ZoomCanvas<Content: View>: View {
   @Binding var toolbarID: UUID?
   let action: (UUID, MapCardAction) -> Void
   let position: MapScrollPosition
+  let newNote: (CGPoint) -> Void
   @ViewBuilder let content: (CGFloat) -> Content
   private struct Pinch: Equatable {
     let point: CGPoint
@@ -807,7 +810,13 @@ private struct ZoomCanvas<Content: View>: View {
               position.origin = $0
             }
             .background {
-              Color.clear.contentShape(Rectangle()).onTapGesture { toolbarID = nil }
+              // The background spans the scaled scroll content, so its local
+              // tap location already includes all scrolling in both axes.
+              Color.clear.contentShape(Rectangle())
+                .onTapGesture { toolbarID = nil }
+                .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
+                  newNote(CGPoint(x: tap.location.x / scale, y: tap.location.y / scale))
+                })
                 .accessibilityHidden(true)
             }
             .overlay { MapDropMarker(drag: drag, frames: frames, scale: scale) }
@@ -816,6 +825,13 @@ private struct ZoomCanvas<Content: View>: View {
             .id("Map origin")
           }
           .accessibilityIdentifier("Mind map canvas")
+          .overlay {
+            if cards.isEmpty {
+              ContentUnavailableView("No cards yet", systemImage: "rectangle.stack",
+                description: Text("Double-tap the map to write a note, or select PDF text and tap Excerpt."))
+                .allowsHitTesting(false)
+            }
+          }
           .coordinateSpace(name: scrollSpace)
           .scrollDisabled(freeform && arranging).clipped().contentShape(Rectangle())
           .simultaneousGesture(
@@ -880,14 +896,16 @@ private struct ZoomCanvas<Content: View>: View {
       .overlay(alignment: .bottomTrailing) {
         GeometryReader { pane in
           let besideControls = !arranging && pane.size.width >= controlsWidth + OverviewProjection.size.width + 48
-          MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
-                         position: position, expanded: overviewExpanded,
-                         setExpanded: { overviewExpanded = $0 }) { point in
-            proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
+          if !cards.isEmpty {
+            MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
+                           position: position, expanded: overviewExpanded,
+                           setExpanded: { overviewExpanded = $0 }) { point in
+              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
+            }
+            .padding(.trailing, 16)
+            .padding(.bottom, besideControls ? 16 : max(0, pane.size.height - viewportSize.height) + 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
           }
-          .padding(.trailing, 16)
-          .padding(.bottom, besideControls ? 16 : max(0, pane.size.height - viewportSize.height) + 16)
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
       }
       .overlay(alignment: .topLeading) {
@@ -908,11 +926,11 @@ private struct ZoomCanvas<Content: View>: View {
     proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center))
   }
 
-  private func historyButton(redo: Bool) -> some View {
+  private func historyButton(redo: Bool, label: String) -> some View {
     Button { reverseMove(redo) } label: {
       Image(systemName: redo ? "arrow.uturn.forward" : "arrow.uturn.backward")
         .frame(width: 44, height: 44).contentShape(Rectangle())
-    }.accessibilityLabel(redo ? "Redo map move" : "Undo map move")
+    }.accessibilityLabel(label)
   }
 
   private var layoutControls: some View {
@@ -921,10 +939,8 @@ private struct ZoomCanvas<Content: View>: View {
         arranging = false
         freeform.toggle()
       }.accessibilityLabel(freeform ? "Use tree layout" : "Use freeform layout")
-      if !freeform {
-        if !history.undo.isEmpty { historyButton(redo: false) }
-        if !history.redo.isEmpty { historyButton(redo: true) }
-      }
+      if let label = history.label(redoing: false, freeform: freeform) { historyButton(redo: false, label: label) }
+      if let label = history.label(redoing: true, freeform: freeform) { historyButton(redo: true, label: label) }
       if freeform {
         Button(arranging ? "Done" : "Move cards") { arranging.toggle() }
       }

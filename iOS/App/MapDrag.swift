@@ -1,29 +1,97 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import SQLite3
+
+struct MapNoteCreation {
+  let card: NoteCard
+  let layer: UUID?
+
+  func insert(in db: Database) throws -> MapNoteCreation {
+    try db.transaction(immediate: true) {
+      guard try db.getTopic(id: card.topicId) != nil, try db.getCard(id: card.id) == nil else {
+        throw DatabaseError.open("The notebook or note changed. Reopen the notebook.")
+      }
+      try db.insertCard(card)
+      try LayerDraft.include(card, in: layer, db: db)
+      // Keep SQLite's timestamp precision for a later undo comparison.
+      guard let stored = try db.getCard(id: card.id) else { throw DatabaseError.open("Could not save the note.") }
+      return MapNoteCreation(card: stored, layer: layer)
+    }
+  }
+
+  func remove(from db: Database) throws {
+    try db.transaction(immediate: true) {
+      let changed = DatabaseError.open("This note has changed since creation. Open it to review its current content.")
+      guard var current = try db.getCard(id: card.id) else { throw changed }
+      // Undoing an intervening branch move also updates the modification date.
+      current.updatedAt = card.updatedAt
+      guard current == card else { throw changed }
+      let cards = try db.cardsForTopic(id: card.topicId)
+      guard !cards.contains(where: { $0.groupNoteId == card.id || ($0.id != layer && $0.mindLinks.contains(card.id)) }),
+            !NoteTextLinks.connections(in: cards).contains(where: { $0.targetCardId == card.id }) else { throw changed }
+      let inUse = try db.withStatement("""
+        SELECT EXISTS(SELECT 1 FROM deck_cards WHERE card_id=?1)
+            OR EXISTS(SELECT 1 FROM review_items WHERE card_id=?1)
+            OR EXISTS(SELECT 1 FROM card_links WHERE source_card_id=?1 OR target_card_id=?1)
+        """) { statement in
+          db.bind(card.id.uuidString, to: 1, in: statement)
+          guard sqlite3_step(statement) == SQLITE_ROW else { throw DatabaseError.sqlite("Could not check note references.") }
+          return sqlite3_column_int(statement, 0) != 0
+        }
+      guard !inUse else { throw changed }
+      if let layer {
+        guard var anchor = cards.first(where: { $0.id == layer }), MindMapLayers.isAnchor(anchor),
+              anchor.mindLinks.contains(card.id) else { throw changed }
+        anchor.mindLinks.removeAll { $0 == card.id }
+        anchor.updatedAt = Date()
+        try db.updateCard(anchor)
+      }
+      try db.deleteCard(id: card.id)
+    }
+  }
+}
 
 struct MapHistory {
-  var undo: [MapMove] = []
-  var redo: [MapMove] = []
-  var revision = 0
+  private enum Change {
+    case move(MapMove)
+    case creation(MapNoteCreation)
+  }
+  private var undo: [Change] = []
+  private var redo: [Change] = []
+  private(set) var revision = 0
 
-  mutating func record(_ move: MapMove) {
-    undo.append(move.reversed)
+  func label(redoing: Bool, freeform: Bool) -> String? {
+    switch redoing ? redo.last : undo.last {
+    case .creation: return redoing ? "Redo Create Note" : "Undo Create Note"
+    case .move where !freeform: return redoing ? "Redo map move" : "Undo map move"
+    default: return nil
+    }
+  }
+
+  mutating func record(_ move: MapMove) { record(.move(move)) }
+  mutating func record(_ note: MapNoteCreation) { record(.creation(note)) }
+  private mutating func record(_ change: Change) {
+    undo.append(change)
     redo.removeAll()
     revision += 1
   }
 
   mutating func reverse(redoing: Bool, db: Database) throws -> UUID? {
-    guard let move = redoing ? redo.last : undo.last else { return nil }
-    try db.applyMapMove(move)
-    if redoing {
-      redo.removeLast()
-      undo.append(move.reversed)
-    } else {
-      undo.removeLast()
-      redo.append(move.reversed)
+    guard let change = redoing ? redo.last : undo.last else { return nil }
+    let id: UUID
+    switch change {
+    case .move(let move):
+      try db.applyMapMove(redoing ? move : move.reversed)
+      id = move.card
+    case .creation(let note):
+      if redoing { _ = try note.insert(in: db) }
+      else { try note.remove(from: db) }
+      id = note.card.id
     }
+    if redoing { redo.removeLast(); undo.append(change) }
+    else { undo.removeLast(); redo.append(change) }
     revision += 1
-    return move.card
+    return id
   }
 }
 

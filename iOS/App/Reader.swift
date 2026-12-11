@@ -326,6 +326,7 @@ struct Reader: View {
   @State private var outlineQuery = ""
   @StateObject private var mapSearch = MapSearch()
   @State private var mapHistory = MapHistory()
+  @State private var freeNote: NoteCard?
   @State private var editing: NoteCard?
   @State private var selection: NoteCard?
   @State private var selectionDraft: NoteCard?
@@ -441,9 +442,13 @@ struct Reader: View {
     toolbarID = nil
     mapSearch.close()
     try refresh()
+    guard let card = cards.first(where: { $0.id == id }) else {
+      selected = nil
+      return
+    }
     selected = id
     locate(id)
-    if let card = cards.first(where: { $0.id == id }) { reveal(card) }
+    reveal(card)
   }
 
   private var mapHeader: some View {
@@ -569,6 +574,13 @@ struct Reader: View {
             } else { select(card) }
           },
           toolbarID: $toolbarID, action: mapAction,
+          newNote: { point in
+            guard abs(point.x) <= 100_000, abs(point.y) <= 100_000 else {
+              store.error = "Create the note closer to the map origin."
+              return
+            }
+            freeNote = NoteCard(topicId: topic.id, mindPos: point)
+          },
           move: { card, point in
             store.run {
               try db.setMapPosition(point, for: card)
@@ -818,6 +830,24 @@ struct Reader: View {
     }) { excerpt in
       SelectionPicker(selection: excerpt, cards: cards, books: books, selected: selected) {
         selectionDraft = $0
+      }
+    }
+    .sheet(item: $freeNote) { draft in
+      let editor = CardEditorSheet(card: draft, isNewNote: true) { saved in
+        let creation = try MapNoteCreation(card: saved, layer: layer).insert(in: db)
+        mapHistory.record(creation)
+        store.run {
+          try refresh()
+          selected = saved.id
+          toolbarID = saved.id
+          locate(saved.id)
+        }
+      }
+      .presentationDetents([.height(520)])
+      if #available(iOS 18.0, *) {
+        editor.presentationSizing(.fitted)
+      } else {
+        editor
       }
     }
     .sheet(

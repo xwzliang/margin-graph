@@ -865,6 +865,41 @@ extension StudyTests {
                    "Hidden OCR must not reserve extra rows below the image")
   }
 
+  func testFreeNoteUndoPreservesLayerAndLaterEdits() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Field notes")
+    try db.insertTopic(topic)
+    let root = NoteCard(topicId: topic.id, title: "First")
+    try db.insertCard(root)
+    let anchor = NoteCard(topicId: topic.id, title: "Child Map Field", mindLinks: [root.id])
+    try db.insertCard(anchor)
+    let note = NoteCard(topicId: topic.id, title: "Observation", mindPos: CGPoint(x: -23, y: 810))
+    var history = MapHistory()
+    history.record(try MapNoteCreation(card: note, layer: anchor.id).insert(in: db))
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [root.id, note.id])
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), note.id)
+    XCTAssertNil(try db.getCard(id: note.id))
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [root.id])
+    XCTAssertEqual(try history.reverse(redoing: true, db: db), note.id)
+    var edited = try XCTUnwrap(db.getCard(id: note.id))
+    XCTAssertEqual(edited.mindPos, note.mindPos)
+    XCTAssertNil(edited.bookMD5)
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [root.id, note.id])
+    let child = NoteCard(topicId: topic.id, title: "Later child", groupNoteId: note.id)
+    try db.insertCard(child)
+    XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
+    try db.deleteCard(id: child.id)
+    edited.notesText = "Later comment"
+    try db.updateCard(edited)
+    XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
+    XCTAssertEqual(try db.getCard(id: note.id)?.notesText, "Later comment")
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [root.id, note.id])
+
+    let invalid = NoteCard(topicId: topic.id, title: "Missing map", mindPos: .zero)
+    XCTAssertThrowsError(try MapNoteCreation(card: invalid, layer: UUID()).insert(in: db))
+    XCTAssertNil(try db.getCard(id: invalid.id))
+  }
+
   func testFreeformPositionsAndReset() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Map")

@@ -836,6 +836,91 @@ extension MobileTests {
     tap("Use tree layout")
   }
 
+  func testCreateNoteOnMapPaper() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label)
+      button.tap()
+    }
+    tap("book-Field notes")
+    tap("Map")
+    let canvas = app.scrollViews["Mind map canvas"]
+    XCTAssertTrue(canvas.waitForExistence(timeout: 6))
+    let spot = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.30))
+    spot.doubleTap()
+    XCTAssertTrue(app.staticTexts["New Note"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["Save"].isEnabled)
+    tap("Cancel")
+    XCTAssertTrue(app.staticTexts["No cards yet"].exists)
+    if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
+    tap("Zoom in")
+    let target = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.30))
+    let point = target.screenPoint
+    target.doubleTap()
+    let title = app.textViews["Title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    title.tap()
+    app.typeText("Field observation")
+    tap("Save")
+    let saved = app.buttons["Field observation"]
+    XCTAssertTrue(saved.waitForExistence(timeout: 6))
+    XCTAssertTrue(saved.isSelected)
+    XCTAssertEqual(saved.frame.minX, point.x, accuracy: 3)
+    XCTAssertEqual(saved.frame.minY, point.y, accuracy: 3)
+    tap("Undo Create Note")
+    XCTAssertFalse(saved.exists)
+    tap("Redo Create Note")
+    XCTAssertTrue(saved.waitForExistence(timeout: 5))
+    XCTAssertEqual(saved.frame.minX, point.x, accuracy: 3)
+    tap("Field observation")
+    tap("Edit selected card")
+    XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save and read page'")).firstMatch.exists)
+    tap("Cancel")
+    tap("Use tree layout")
+    XCTAssertTrue(saved.exists)
+  }
+
+  func testNotePlacementAfterPanning() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleOverview"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), label)
+      button.tap()
+    }
+    tap("book-Field notes")
+    tap("Map")
+    if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
+    let overview = app.descendants(matching: .any)["Map overview"].firstMatch
+    if !overview.exists { tap("Show Overview Window") }
+    overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    tap("Zoom in")
+    let middle = app.buttons["Middle"]
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let spot = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.30))
+    let delta = CGVector(dx: spot.screenPoint.x - middle.frame.minX,
+                         dy: spot.screenPoint.y - middle.frame.minY)
+    spot.doubleTap()
+    let notes = app.textViews["Comments & Notes"]
+    XCTAssertTrue(notes.waitForExistence(timeout: 5))
+    notes.tap()
+    app.typeText("Panned note")
+    tap("Save")
+    let saved = app.buttons["Panned note"]
+    XCTAssertTrue(saved.waitForExistence(timeout: 5))
+    // Selecting the new note may recenter the viewport. The distance to
+    // the existing pinned card must survive both scrolling and zoom.
+    XCTAssertEqual(saved.frame.minX - middle.frame.minX, delta.dx, accuracy: 3)
+    XCTAssertEqual(saved.frame.minY - middle.frame.minY, delta.dy, accuracy: 3)
+    tap("Use tree layout")
+  }
+
   func testFreeformMap() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -1245,12 +1330,14 @@ extension MobileTests {
     tap("Save map")
     XCTAssertTrue(app.buttons["Active recall"].waitForExistence(timeout: 6), app.debugDescription)
     tap("New card")
-    XCTAssertTrue(app.navigationBars["New card"].waitForExistence(timeout: 6))
-    XCTAssertTrue(app.switches["Include in Child Map Learning"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
-    let title = app.textFields["Title"]
-    title.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+    XCTAssertTrue(app.switches["Include in Child Map Learning"].firstMatch.waitForExistence(timeout: 6))
+    tap("Cancel")
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.58)).doubleTap()
+    let title = app.textViews["Title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 6), app.debugDescription)
+    title.tap()
     app.typeText("Practice")
-    XCTAssertEqual(title.value as? String, "Practice")
     tap("Save")
     XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 6))
     tap("Main map")
