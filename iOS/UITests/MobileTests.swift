@@ -1043,6 +1043,18 @@ extension MobileTests {
     center.tap()
     XCTAssertTrue(middle.isHittable, app.debugDescription)
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    for name in ["Zoom out", "Zoom in", "Fit map", "Move cards"] {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(canvas.frame.contains(button.frame), "Floating control outside map: " + name)
+      XCTAssertFalse(button.frame.intersects(overview.frame), name)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44, name)
+      XCTAssertGreaterThanOrEqual(button.frame.width, 44, name)
+    }
+    XCTAssertEqual(canvas.frame.maxY - app.buttons["Zoom in"].frame.midY, 33, accuracy: 2)
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "Floating map controls"
+    shot.lifetime = .keepAlways
+    add(shot)
     let originalCenter = overview.value as? String
     XCTAssertNotNil(originalCenter)
     let pan = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))

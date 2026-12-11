@@ -2312,3 +2312,15 @@ shelf and schedule jumps within the originating window and library.
 Reuse an open notebook when review began there so its navigation state
 survives. For PDFs, wait until PDFKit has laid out the destination before
 anchoring saved highlight actions, especially when revealing a hidden pane.
+
+### Floating mind map controls
+
+Anchor zoom and overview controls to the visible map viewport. Keep the
+card action fallback and arrangement hint outside that viewport. Size
+the visual zoom capsule independently from its touch targets. When
+both corners cannot fit side by side, lift the overview by the measured
+controls height so it stays clear as the pane resizes.
+A scroll view at the bottom safe-area boundary can expand its native
+bounds under the home indicator. Leave one display pixel between the
+map and that boundary so scroll anchors, touch locations and visible
+controls all use the same viewport.

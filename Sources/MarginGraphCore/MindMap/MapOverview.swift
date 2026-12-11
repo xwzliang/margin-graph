@@ -1,5 +1,21 @@
 import SwiftUI
 
+enum MapControlMetrics {
+    static let leading: CGFloat = 16
+    static let bottom: CGFloat = 20
+    static let zoomHeight: CGFloat = 26
+}
+
+struct MapZoomBackground: View {
+    var body: some View {
+        Capsule()
+            .fill(Color(white: 0.98).opacity(0.95))
+            .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+            .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
+            .frame(height: MapControlMetrics.zoomHeight)
+    }
+}
+
 /// Use the same aspect fit (including letterboxing) for drawing and navigation.
 struct OverviewProjection: Equatable {
     static let size = CGSize(width: 150, height: 100)

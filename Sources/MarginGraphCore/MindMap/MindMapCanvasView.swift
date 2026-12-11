@@ -809,15 +809,10 @@ public struct MindMapCanvasView: View {
                 .buttonStyle(MindMapPillButtonStyle())
                 .marginNoteTooltip("Zoom to Fit (⌘0)")
             }
-            .background(
-                Capsule()
-                    .fill(Color(white: 0.98).opacity(0.95))
-                    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                    .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
-            )
+            .background { MapZoomBackground() }
         }
-        .padding(.leading, 16)
-        .padding(.bottom, 20)
+        .padding(.leading, MapControlMetrics.leading)
+        .padding(.bottom, MapControlMetrics.bottom)
     }
 
     private func rebuildCanvasCache() {

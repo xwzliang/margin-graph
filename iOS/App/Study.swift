@@ -908,6 +908,7 @@ private struct MobileOverview: View {
   let bounds: CGRect
   let geometry: MapScrollGeometry
   let position: MapScrollPosition
+  let availableHeight: CGFloat
   let expanded: Bool?
   let setExpanded: (Bool) -> Void
   let center: (CGPoint) -> Void
@@ -915,7 +916,7 @@ private struct MobileOverview: View {
   var body: some View {
     let size = geometry.viewport
     let fits = size.width >= OverviewProjection.size.width + 32
-      && size.height >= OverviewProjection.size.height + 32
+      && availableHeight >= OverviewProjection.size.height + 32
     if fits && (expanded ?? (size.height >= 260)) {
       MapOverview(cards: cards, frames: frames, bounds: bounds,
                   visible: geometry.visible(origin: position.origin), center: center) {
@@ -976,16 +977,16 @@ private struct ZoomCanvas<Content: View>: View {
   let clearTitle: () -> Void
   let newNote: (CGPoint, CGPoint) -> Void
   @ViewBuilder let content: (CGFloat) -> Content
+  @Environment(\.displayScale) private var displayScale
   private struct Pinch: Equatable {
     let point: CGPoint
     let location: UnitPoint
     var factor: CGFloat
   }
   @GestureState private var pinch: Pinch?
-  @State private var paneHeight: CGFloat = .infinity
   @State private var viewportSize = CGSize.zero
   @State private var titleViewportHeight: CGFloat?
-  @State private var controlsWidth: CGFloat = .infinity
+  @State private var controlsSize = CGSize.zero
   @State private var fitRequest = 0
   @State private var zoomCenter: CGPoint?
   @State private var paperProbe = MapPaperOrigin.Probe()
@@ -1120,6 +1121,35 @@ private struct ZoomCanvas<Content: View>: View {
             if editingTitleID == nil, viewportSize.height >= height { titleViewportHeight = nil }
           }
         }
+        .overlay(alignment: .bottomLeading) {
+          if editingTitleID == nil || viewportSize.height >= 176 {
+            ViewThatFits(in: .horizontal) {
+              HStack(alignment: .bottom, spacing: 6) {
+                if !browsing { layoutControls }
+                zoomControls(geometry)
+              }
+              VStack(alignment: .leading, spacing: 0) {
+                if !browsing { layoutControls }
+                zoomControls(geometry)
+              }
+            }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { controlsSize = $0 }
+            .padding(.horizontal, MapControlMetrics.leading)
+            .padding(.bottom, zoomBottomInset)
+          }
+        }
+        .overlay(alignment: .bottomTrailing) {
+          if !cards.isEmpty && (editingTitleID == nil || viewportSize.height >= 176) {
+            let beside = viewportSize.width >= controlsSize.width + OverviewProjection.size.width + 40
+            let lift = beside ? 0 : controlsSize.height + zoomBottomInset
+            MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
+                           position: position, availableHeight: viewportSize.height - lift,
+                           expanded: overviewExpanded, setExpanded: { overviewExpanded = $0 }) { point in
+              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
+            }
+            .padding(.trailing, 16).padding(.bottom, 16 + lift)
+          }
+        }
         if !arranging, !fitsDock, let id = toolbarID, let card = cards.first(where: { $0.id == id }) {
           ScrollView(.horizontal, showsIndicators: false) {
             MapCardDock(color: card.colorIndex, width: viewportSize.width) { action(id, $0) }
@@ -1134,41 +1164,10 @@ private struct ZoomCanvas<Content: View>: View {
             }
           }.frame(minHeight: 44)
         }
-        // Measure the whole pane so removing the controls cannot oscillate
-        // as the scroll viewport grows. The landscape keyboard can leave
-        // fewer than 100 points for both the title and these controls.
-        if editingTitleID == nil || paneHeight >= 176 {
-          ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-              if !browsing { layoutControls }
-              zoomControls(geometry)
-            }
-            VStack(spacing: 0) {
-              if !browsing { layoutControls }
-              zoomControls(geometry)
-            }
-          }
-          .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { controlsWidth = $0 }
-          .padding(.horizontal, 16).padding(.bottom, 12)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        }
       }
-      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
-      .overlay(alignment: .bottomTrailing) {
-        GeometryReader { pane in
-          let besideControls = !arranging && pane.size.width >= controlsWidth + OverviewProjection.size.width + 48
-          if !cards.isEmpty && (editingTitleID == nil || paneHeight >= 176) {
-            MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
-                           position: position, expanded: overviewExpanded,
-                           setExpanded: { overviewExpanded = $0 }) { point in
-              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
-            }
-            .padding(.trailing, 16)
-            .padding(.bottom, besideControls ? 16 : max(0, pane.size.height - viewportSize.height) + 16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-          }
-        }
-      }
+      // A scroll view touching the safe-area edge extends beneath the home
+      // indicator. Keep its native bounds aligned with the measured viewport.
+      .padding(.bottom, 1 / displayScale)
       .overlay(alignment: .topLeading) {
         if !arranging, let id = toolbarID, let frame = frames[id],
           let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card)
@@ -1195,19 +1194,34 @@ private struct ZoomCanvas<Content: View>: View {
     proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center))
   }
 
+  // The 44-point button extends equally above and below its visible capsule.
+  private var zoomBottomInset: CGFloat { MapControlMetrics.bottom - (44 - MapControlMetrics.zoomHeight) / 2 }
+
   private var layoutControls: some View {
-    HStack {
-      Button(freeform ? "Tree" : "Freeform") {
+    VStack(spacing: 0) {
+      layoutButton(freeform ? "Use tree layout" : "Use freeform layout",
+                   freeform ? "list.bullet.indent" : "point.3.connected.trianglepath.dotted") {
         arranging = false
         freeform.toggle()
-      }.accessibilityLabel(freeform ? "Use tree layout" : "Use freeform layout")
+      }
       if freeform {
-        Button(arranging ? "Done" : "Move cards") {
+        layoutButton(arranging ? "Done" : "Move cards", arranging ? "checkmark" : "arrow.up.and.down.and.arrow.left.and.right") {
           toolbarID = arranging ? nil : focus
           arranging.toggle()
         }
       }
-    }.font(.subheadline).frame(minHeight: 44)
+    }
+  }
+
+  private func layoutButton(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: icon).font(.system(size: 14, weight: .medium))
+        .frame(width: 36, height: 36)
+        .background(.regularMaterial, in: Circle())
+        .overlay { Circle().stroke(.primary.opacity(0.1), lineWidth: 1) }
+        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityLabel(title)
   }
 
   private func zoomControls(_ geometry: MapScrollGeometry) -> some View {
@@ -1240,10 +1254,8 @@ private struct ZoomCanvas<Content: View>: View {
         fitRequest += 1
       }
     }
-    .buttonStyle(.plain).foregroundStyle(.primary)
-    .background(.regularMaterial, in: Capsule())
-    .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
-    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+    .buttonStyle(.plain).foregroundStyle(Color(white: 0.30))
+    .background { MapZoomBackground() }
   }
 }
 

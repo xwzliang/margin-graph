@@ -325,8 +325,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   hide it and the map icon to reopen it. VoiceOver offers four pan actions.
   Narrow panes place the overview above the zoom controls. Short panes
   start with the map icon and very small panes hide it until space returns.
-- The minus and plus buttons zoom around the center in the same steps as
-  on Mac. Pinch to zoom around your fingers. At the edge of the map,
+- The zoom controls float over the lower-left corner of the map. The slim
+  capsule has 44-point touch targets. Minus and plus zoom around the
+  center in the same steps as on Mac. Pinch to zoom around your fingers. At the edge of the map,
   scrolling stops when the canvas reaches its limit.
 - Drag the center grip and release to resize. Double-tap it to restore equal
   panes. VoiceOver users can adjust **Resize panes** or select **Equal panes**.
@@ -348,11 +349,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   Mac and mobile read the same order from the library. Older versions
   ignore the extra order field. Use the + or − beside a branch to fold it
   or show its children.
-- In **Map**, tap **Freeform** to see saved card positions. Tap **Move cards**,
-  drag a card, then tap **Done** to pan or open cards again. The card and
+- In **Map**, the round layout button beside zoom switches to saved freeform
+  positions. Tap the four-arrow **Move cards** button, drag a card, then
+  tap the **Done** checkmark to pan or open cards again. The card and
   its connectors follow your finger. Each drop saves immediately. Tap a
   positioned card and choose **Reset position** below the map to clear its coordinates.
-  **Tree** returns to automatic layout without clearing positions. The app
+  The list icon returns to tree layout without clearing positions. The app
   remembers the view across notebooks. Overlapping cards are spaced apart
   on screen. The Mac tree uses positions as layout hints, so spacing can differ.
 - In a card, open **Formatted notes** to type or select text and apply bold,
