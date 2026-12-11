@@ -183,6 +183,7 @@ private struct PageCards: Identifiable {
     let target = page
     let selection = view.currentSelection
     view.displayMode = mode == .continuous ? .singlePageContinuous : .singlePage
+    applyPageAppearance()
     view.autoScales = true
     view.layoutDocumentView()
     go(target)
@@ -193,6 +194,16 @@ private struct PageCards: Identifiable {
     view.autoScales = true
     view.displayMode = .singlePageContinuous
     view.displayDirection = .vertical
+    applyPageAppearance()
+  }
+
+  private func applyPageAppearance() {
+    view.displaysPageBreaks = true
+    view.pageBreakMargins = UIEdgeInsets(top: 0.25, left: 0, bottom: 0.25, right: 0)
+    view.pageShadowsEnabled = false
+    view.backgroundColor = UIColor { traits in
+      UIColor(white: traits.userInterfaceStyle == .dark ? 0.16 : 0.92, alpha: 1)
+    }
   }
   func show(_ book: Document?, library: Library, cards: [NoteCard], page target: Int? = nil) {
     self.book = book
@@ -204,6 +215,7 @@ private struct PageCards: Identifiable {
       player = AVPlayer(url: library.source(book))
     }
     view.document = book.flatMap { $0.isMedia ? nil : PDFDocument(url: library.source($0)) }
+    applyPageAppearance()
     view.autoScales = true
     mark(cards)
     go(target ?? book?.lastPageIndex ?? 0)

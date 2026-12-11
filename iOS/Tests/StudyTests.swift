@@ -27,6 +27,15 @@ final class StudyTests: XCTestCase {
     pages.view.setCurrentSelection(selection, animate: false)
     for mode in [PDFReaderDisplayMode.singlePage, .continuous] {
       pages.setDisplayMode(mode)
+      XCTAssertTrue(pages.view.displaysPageBreaks)
+      XCTAssertEqual(pages.view.pageBreakMargins, UIEdgeInsets(top: 0.25, left: 0, bottom: 0.25, right: 0))
+      XCTAssertFalse(pages.view.pageShadowsEnabled)
+      if mode == .continuous {
+        let first = try XCTUnwrap(pdf.page(at: 0))
+        let bottom = pages.view.convert(first.bounds(for: .cropBox), from: first).maxY
+        let top = pages.view.convert(second.bounds(for: .cropBox), from: second).minY
+        XCTAssertEqual(top - bottom, 0.5 * pages.view.scaleFactor, accuracy: 1)
+      }
       XCTAssertEqual(pages.displayMode, mode)
       XCTAssertEqual(pages.page, 1)
       XCTAssertTrue(pages.view.document === pdf)
