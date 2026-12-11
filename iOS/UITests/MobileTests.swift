@@ -1441,10 +1441,13 @@ extension MobileTests {
       tap("Place panes side by side")
       XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
     }
-    chooseStudyMode("Outline", in: app)
+    notebookSetting("Outline", in: app)
+    XCTAssertTrue(app.textFields["Search cards and tags"].waitForExistence(timeout: 5))
     XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
     grip.doubleTap()
-    XCTAssertEqual(position(grip.frame), position(initial), accuracy: 3)
+    let equalPanes = NSPredicate { _, _ in abs(position(grip.frame) - position(initial)) <= 3 }
+    expectation(for: equalPanes, evaluatedWith: grip)
+    waitForExpectations(timeout: 4)
     openNotebookSettings(app)
     tap("Hide document")
     let field = app.textFields["Search cards and tags"]
@@ -1780,8 +1783,8 @@ extension MobileTests {
     }
     chooseStudyMode("Outline", in: app)
     tap("Collapse")
-    XCTAssertFalse(app.buttons["Example"].exists)
-    XCTAssertFalse(app.buttons["Another example"].exists)
+    XCTAssertTrue(app.buttons["Example"].waitForNonExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Another example"].waitForNonExistence(timeout: 4))
     tap("Expand")
     tap("Another example")
     tap("Edit selected card")
@@ -2692,7 +2695,7 @@ extension MobileTests {
       button.tap()
     }
     tap("book-" + book)
-    if !app.buttons["Document Options"].exists { notebookSetting("Read", in: app) }
+    if !app.buttons["Document Options"].exists { notebookSetting("Document Only (1-View)", in: app) }
     if fixture == "-sampleWord" {
       let attachment = XCTAttachment(screenshot: app.screenshot())
       attachment.name = "Imported Word document"
@@ -2732,7 +2735,7 @@ extension MobileTests {
     let book = app.buttons["book-Light & Shadow"]
     XCTAssertTrue(book.waitForExistence(timeout: 20))
     book.tap()
-    if !app.buttons["Document Options"].exists { notebookSetting("Read", in: app) }
+    if !app.buttons["Document Options"].exists { notebookSetting("Document Only (1-View)", in: app) }
     app.buttons["Next page"].tap()
     XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
     let attachment = XCTAttachment(screenshot: app.screenshot())
@@ -2774,7 +2777,7 @@ private func notebookSetting(_ label: String, in app: XCUIApplication) {
 
 private func chooseStudyMode(_ mode: String, in app: XCUIApplication) {
   if mode == "Read" {
-    notebookSetting(mode, in: app)
+    notebookSetting("Document Only (1-View)", in: app)
     XCTAssertTrue(app.buttons["Restore study pane"].waitForExistence(timeout: 5), app.debugDescription)
     return
   }
@@ -2782,7 +2785,14 @@ private func chooseStudyMode(_ mode: String, in app: XCUIApplication) {
   if restore.exists { tapVisibleCenter(restore, in: app) }
   let outline = app.buttons["Toggle Outline"].firstMatch
   XCTAssertTrue(outline.waitForExistence(timeout: 5))
-  if (mode == "Outline") != outline.isSelected { tapVisibleCenter(outline, in: app) }
+  if mode == "Outline" && !app.textFields["Search cards and tags"].exists {
+    if app.frame.width >= 902 && app.buttons["Document Options"].exists {
+      notebookSetting("Outline", in: app)
+    } else {
+      tapVisibleCenter(outline, in: app)
+    }
+    XCTAssertTrue(app.textFields["Search cards and tags"].waitForExistence(timeout: 5))
+  } else if mode == "Map" && outline.isSelected { tapVisibleCenter(outline, in: app) }
   XCTAssertEqual(outline.isSelected, mode == "Outline")
 }
 
@@ -2869,14 +2879,14 @@ extension MobileTests {
     XCTAssertFalse(button("Redo").isEnabled)
     capture(tablet ? "Wide study" : "Compact study")
     button("Toggle Outline").tap()
-    XCTAssertTrue(app.textFields["Search cards and tags"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.textFields[tablet ? "Search notes or #tag" : "Search cards and tags"].waitForExistence(timeout: 5))
     button("Toggle Outline").tap()
     button("Search MindMap").tap()
     XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 5))
     button("Search MindMap").tap()
     button("Notebook Settings").tap()
     XCTAssertTrue(app.frame.contains(button("New card").frame))
-    button("Map").tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.75)).tap()
     if !tablet {
       device.orientation = .landscapeLeft
       XCTAssertTrue(button("Document Options").isHittable)
@@ -2886,5 +2896,90 @@ extension MobileTests {
       XCTAssertTrue(button("Notebook Settings").isHittable)
       XCTAssertFalse(app.buttons["Document Options"].exists)
     }
+  }
+}
+
+extension MobileTests {
+  func testThreeViewAdaptsAndRestoresOutline() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    let original = device.orientation
+    device.orientation = tablet ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.waitForExistence(timeout: 10))
+    book.tap()
+    notebookSetting("Three View (3-View)", in: app)
+    let search = app.textFields["Search notes or #tag"]
+    let settings = app.buttons["Notebook Settings"].firstMatch
+    let outline = app.buttons["Toggle Outline"]
+    let document = app.buttons["Document Options"].firstMatch
+    func capture(_ title: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = title
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    if tablet {
+      XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertLessThan(search.frame.maxX, app.buttons["Back"].firstMatch.frame.minX)
+      XCTAssertLessThan(settings.frame.maxX, document.frame.minX)
+      let grip = app.descendants(matching: .any)["Resize outline"].firstMatch
+      let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      let initial = grip.frame.midX
+      start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 32, dy: 0)))
+      XCTAssertGreaterThan(grip.frame.midX, initial + 15)
+      grip.doubleTap()
+      XCTAssertEqual(grip.frame.midX, initial, accuracy: 2)
+      let filter = app.buttons["Filter outline by color"].firstMatch
+      tapVisibleCenter(filter, in: app)
+      let allColors = app.buttons["All Colors"].firstMatch
+      XCTAssertTrue(allColors.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.frame.contains(allColors.frame))
+      allColors.tap()
+      app.buttons["Next page"].tap()
+      let sidebarRow = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Active recall"))
+        .allElementsBoundByIndex.first { $0.frame.midX < grip.frame.midX && $0.isHittable }
+      XCTAssertNotNil(sidebarRow, app.debugDescription)
+      if let sidebarRow { tapVisibleCenter(sidebarRow, in: app) }
+      XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 5))
+      capture("Three pane notebook")
+      search.tap()
+      search.typeText("recall\n")
+      device.orientation = .portrait
+      XCTAssertTrue(search.waitForNonExistence(timeout: 6))
+      XCTAssertTrue(document.exists)
+      tapVisibleCenter(outline, in: app)
+      XCTAssertTrue(search.waitForExistence(timeout: 5))
+      XCTAssertEqual(search.value as? String, "recall")
+      device.orientation = .landscapeLeft
+      XCTAssertTrue(search.waitForExistence(timeout: 6))
+      XCTAssertEqual(search.value as? String, "recall")
+      XCTAssertTrue(outline.isSelected)
+      tapVisibleCenter(outline, in: app)
+      XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(document.exists)
+    } else {
+      XCTAssertTrue(settings.waitForExistence(timeout: 5))
+      XCTAssertFalse(search.exists)
+      tapVisibleCenter(outline, in: app)
+      XCTAssertTrue(search.waitForExistence(timeout: 5))
+      capture("Compact outline")
+      tapVisibleCenter(outline, in: app)
+      capture("Compact map")
+      notebookSetting("Split View (2-View)", in: app)
+      XCTAssertTrue(document.waitForExistence(timeout: 5))
+      XCTAssertGreaterThan(settings.frame.minY, document.frame.minY)
+    }
+    notebookSetting("MindMap Only", in: app)
+    XCTAssertTrue(document.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Search MindMap"].exists)
+    notebookSetting("Document Only (1-View)", in: app)
+    XCTAssertTrue(document.waitForExistence(timeout: 5))
+    XCTAssertFalse(settings.exists)
   }
 }

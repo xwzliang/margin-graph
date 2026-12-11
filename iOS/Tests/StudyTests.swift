@@ -1425,6 +1425,13 @@ extension StudyTests {
   func testWorkspaceBoundsAndRotation() {
     let phone = CGSize(width: 393, height: 690)
     let pad = CGSize(width: 744, height: 990)
+    XCTAssertEqual(OutlineSplit(width: 901).width(240), 0)
+    XCTAssertEqual(OutlineSplit(width: 902).width(240), 220)
+    let narrowThree = PaneSplit(size: CGSize(width: 681, height: 500), across: true, fraction: 0.1, minimumDocumentWidth: 360)
+    XCTAssertEqual(narrowThree.document, 360)
+    XCTAssertEqual(narrowThree.available - narrowThree.document, 320)
+    XCTAssertEqual(OutlineSplit(width: 1133).width(240), 240)
+    XCTAssertEqual(OutlineSplit(width: 1133).width(500), 340)
     XCTAssertEqual(PaneSplit.initialMode(size: phone, hasSource: true), "Read")
     XCTAssertEqual(PaneSplit.initialMode(size: pad, hasSource: true), "Map")
     XCTAssertEqual(PaneSplit.initialMode(size: pad, hasSource: false), "Outline")

@@ -6,6 +6,7 @@ struct PaneSplit {
   let across: Bool
   let available: CGFloat
   let minimum: CGFloat
+  let documentMinimum: CGFloat
   let document: CGFloat
   let reversed: Bool
 
@@ -18,13 +19,14 @@ struct PaneSplit {
     across ? size.width >= 2 * 320 + gap : size.height >= 2 * 230 + gap
   }
 
-  init(size: CGSize, across: Bool, fraction: Double, reversed: Bool = false) {
+  init(size: CGSize, across: Bool, fraction: Double, reversed: Bool = false, minimumDocumentWidth: CGFloat = 320) {
     self.reversed = reversed
     self.across = across
     available = max(0, (across ? size.width : size.height) - Self.gap)
     minimum = min(available / 2, across ? 320 : 230)
+    documentMinimum = min(available - minimum, across ? max(minimum, minimumDocumentWidth) : minimum)
     document = min(
-      available - minimum, max(minimum, available * (fraction.isFinite ? fraction : 0.5)))
+      available - minimum, max(documentMinimum, available * (fraction.isFinite ? fraction : 0.5)))
   }
 
   var divider: CGFloat { reversed ? available - document : document }
@@ -34,7 +36,7 @@ struct PaneSplit {
   func documentDelta(_ translation: CGFloat) -> CGFloat { reversed ? -translation : translation }
 
   func moved(_ delta: CGFloat) -> CGFloat {
-    min(available - minimum, max(minimum, document + delta))
+    min(available - minimum, max(documentMinimum, document + delta))
   }
 
   func fraction(after delta: CGFloat) -> Double {
@@ -42,8 +44,7 @@ struct PaneSplit {
   }
 }
 
-// Only this overlay reads the live drag. PDFKit and the map receive new
-// dimensions once on release. GestureState also clears on cancellation.
+// Only the grip reads the live drag. PDFKit and the map resize once on release.
 private struct PaneHandle: View {
   let split: PaneSplit
   @Binding var fraction: Double
@@ -98,12 +99,11 @@ private struct PaneHandle: View {
             .updating($translation) { value, state, _ in
               state = across ? value.translation.width : value.translation.height
             }.onEnded { value in
-              fraction = split.fraction(
-                after: split.documentDelta(
-                  across ? value.translation.width : value.translation.height))
+              fraction = split.fraction(after: split.documentDelta(
+                across ? value.translation.width : value.translation.height))
             }
         )
-        .onTapGesture(count: 2) { fraction = 0.5 }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { fraction = 0.5 })
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Resize panes")
         .accessibilityValue("Document \(Int((split.fraction(after: 0) * 100).rounded())) percent")
@@ -153,12 +153,65 @@ private struct NotebookPanes: Layout {
   }
 }
 
+enum NotebookViewMode: String, CaseIterable {
+  case document = "Document Only (1-View)"
+  case split = "Split View (2-View)"
+  case three = "Three View (3-View)"
+  case map = "MindMap Only"
+}
+
+struct OutlineSplit {
+  let maximum: CGFloat
+  init(width: CGFloat) {
+    // Leave room for the Mac map and document minima plus both separators.
+    maximum = min(340, width - 320 - 360 - 2 * PaneSplit.gap)
+  }
+  func width(_ preferred: CGFloat) -> CGFloat {
+    maximum < 220 ? 0 : min(maximum, max(220, preferred))
+  }
+}
+
+private struct OutlineHandle: View {
+  let split: OutlineSplit
+  @Binding var preferred: Double
+  @GestureState private var drag: CGFloat?
+  var body: some View {
+    let width = split.width(preferred)
+    ZStack {
+      Rectangle().fill(.separator).frame(width: 1).allowsHitTesting(false)
+      if let drag {
+        Rectangle().fill(Color.accentColor).frame(width: 2)
+          .offset(x: split.width(width + drag) - width).allowsHitTesting(false)
+      }
+      Color.clear.frame(width: 44, height: 44).contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
+          .updating($drag) { value, state, _ in state = value.translation.width }
+          .onEnded { preferred = split.width(width + $0.translation.width) })
+        .onTapGesture(count: 2) { preferred = 240 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Resize outline")
+        .accessibilityValue("\(Int(width)) points")
+        .accessibilityAdjustableAction { direction in
+          switch direction {
+          case .increment: preferred = split.width(width + 20)
+          case .decrement: preferred = split.width(width - 20)
+          @unknown default: break
+          }
+        }
+    }.frame(width: 1)
+  }
+}
+
 struct NotebookLayoutActions {
   let current: String
   let both: Bool
   let across: Bool
   let canSplit: Bool
   let canStack: Bool
+  let viewMode: NotebookViewMode
+  let outlineVisible: Bool
+  let toggleOutline: () -> Void
+  let selectViewMode: (NotebookViewMode) -> Void
   let choose: (String) -> Void
   let restoreStudy: () -> Void
   let toggleDocument: () -> Void
@@ -166,7 +219,7 @@ struct NotebookLayoutActions {
   let stack: () -> Void
 }
 
-struct NotebookWorkspace<Source: View, Cards: View, Panel: View>: View {
+struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>: View {
   @Binding var mode: String
   let hasSource: Bool
   var findingText: FocusState<Bool>.Binding
@@ -177,6 +230,9 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View>: View {
   @ViewBuilder let panel: (NotebookLayoutActions, CGRect, CGSize) -> Panel
   @ViewBuilder let source: (Bool, NotebookLayoutActions) -> Source
   @ViewBuilder let cards: (Bool, NotebookLayoutActions) -> Cards
+  @ViewBuilder let sidebar: () -> Sidebar
+  @State private var outlineWidth = 240.0
+  @State private var compactOutline = false
   @AppStorage("documentRight") private var documentRight = true
   @AppStorage("documentBelow") private var documentBelow = false
   @State private var lastStudy = "Map"
@@ -189,49 +245,83 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View>: View {
       let size = geometry.size
       let wide = PaneSplit.fits(size, across: true)
       let tall = PaneSplit.fits(size, across: false)
-      let across = wide && (!preferStack || !tall)
+      let three = mode == "Three" && hasSource
+      let outlineSplit = OutlineSplit(width: size.width)
+      let sidebarWidth = three ? outlineSplit.width(outlineWidth) : 0
+      let across = wide && (three || !preferStack || !tall)
       let fraction = across ? $widthFraction : $heightFraction
       let visible = wide ? $showWide : $showNarrow
       let current =
         mode == "Automatic" ? PaneSplit.initialMode(size: size, hasSource: hasSource) : mode
       let reversed = across ? $documentRight : $documentBelow
       let canSplit = hasSource && current != "Read" && (wide || tall)
-      let both = canSplit && visible.wrappedValue
+      let both = canSplit && (visible.wrappedValue || sidebarWidth > 0)
+      let showOutline = current == "Outline" || (three && sidebarWidth == 0 && compactOutline)
       // A software keyboard can temporarily leave too little height for
       // stacked panes. Keep the active PDF search visible until submission.
       let reading = current == "Read" || (!canSplit && findingText.wrappedValue)
       let split = PaneSplit(
-        size: size, across: across, fraction: fraction.wrappedValue, reversed: reversed.wrappedValue
+        size: CGSize(width: size.width - sidebarWidth - (sidebarWidth > 0 ? PaneSplit.gap : 0), height: size.height),
+        across: across, fraction: fraction.wrappedValue, reversed: reversed.wrappedValue,
+        minimumDocumentWidth: sidebarWidth > 0 ? 360 : 320
       )
       let actions = NotebookLayoutActions(
-        current: current, both: both, across: across, canSplit: canSplit, canStack: both && wide && tall,
-        choose: { mode = $0 },
+        current: current, both: both, across: across, canSplit: canSplit, canStack: both && wide && tall && !three,
+        viewMode: reading ? .document : (three ? .three : (both ? .split : .map)),
+        outlineVisible: showOutline || sidebarWidth > 0,
+        toggleOutline: {
+          if three && sidebarWidth == 0 { compactOutline.toggle() }
+          else if three || showOutline { mode = "Map" }
+          else if both && outlineSplit.width(outlineWidth) > 0 { mode = "Three" }
+          else { mode = "Outline" }
+        },
+        selectViewMode: { choice in
+          switch choice {
+          case .document: mode = "Read"
+          case .split: showWide = true; showNarrow = true; mode = "Map"
+          case .three: showWide = true; showNarrow = false; compactOutline = false; mode = "Three"
+          case .map: showWide = false; showNarrow = false; mode = "Map"
+          }
+        },
+        choose: { choice in
+          if three && choice == "Map" { compactOutline = false } else { mode = choice }
+        },
         restoreStudy: { visible.wrappedValue = wide; mode = lastStudy },
-        toggleDocument: { findingText.wrappedValue = false; visible.wrappedValue.toggle() },
+        toggleDocument: {
+          findingText.wrappedValue = false
+          if three && both { mode = showOutline ? "Outline" : "Map" }
+          visible.wrappedValue = !both
+        },
         swap: { reversed.wrappedValue.toggle() }, stack: { preferStack.toggle() })
-      ZStack(alignment: .topLeading) {
+      HStack(spacing: 0) {
+        if sidebarWidth > 0 {
+          sidebar().frame(width: sidebarWidth).clipped()
+          OutlineHandle(split: outlineSplit, preferred: $outlineWidth).zIndex(1)
+        }
         NotebookPanes(split: split) {
           if reading || both {
             source(wide, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
               .clipped().contentShape(Rectangle())
           }
           if !reading {
-            cards(current == "Map", actions).frame(maxWidth: .infinity, maxHeight: .infinity)
+            cards(!showOutline, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
               .clipped().contentShape(Rectangle())
           }
-        }
-        if both {
-          PaneHandle(
-            split: split, fraction: fraction,
-            hideDocument: {
-              findingText.wrappedValue = false
-              visible.wrappedValue = false
-            },
-            hideCards: {
-              lastStudy = current
-              mode = "Read"
-            }
-          ).id(across)
+        }.overlay(alignment: .topLeading) {
+          if both {
+            PaneHandle(
+              split: split, fraction: fraction,
+              hideDocument: {
+                findingText.wrappedValue = false
+                if three { mode = showOutline ? "Outline" : "Map" }
+                visible.wrappedValue = false
+              },
+              hideCards: {
+                lastStudy = current
+                mode = "Read"
+              }
+            ).id(across)
+          }
         }
       }.frame(width: size.width, height: size.height, alignment: .topLeading)
       .accessibilityHidden(menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading))

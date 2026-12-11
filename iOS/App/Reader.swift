@@ -409,6 +409,7 @@ struct Reader: View {
   @State private var mapZoom: CGFloat = 1
   @State private var overviewExpanded: Bool?
   @State private var outlineQuery = ""
+  @State private var sidebarFilter = OutlineFilter()
   @StateObject private var mapSearch = MapSearch()
   @State private var mapHistory = MapHistory()
   @State private var passageID: UUID?
@@ -666,93 +667,134 @@ struct Reader: View {
       let matches = map ? mapSearch.matches(in: displayed) : []
       VStack(spacing: 0) {
         studyTools(layout)
-        studyHeader(map: map, matches: matches)
-          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapPosition.headerHeight = $0 }
-        Study(
-          position: mapPosition,
-          cards: map ? visibleMapCards : cards, links: links + textLines, map: map, selected: selected,
-          matchIDs: Set(matches.map(\.id)), search: mapSearch,
-          select: { projected in
-            // Layout can infer a parent. Only the notebook card may enter the editor.
-            guard let card = cards.first(where: { $0.id == projected.id }) else { return }
-            if map && MindMapLayers.isAnchor(card) { switchMap(card.id) }
-            else if map || split {
-              if map && toolbarID == card.id { editing = card; return }
-              selected = card.id
-              toolbarID = map ? card.id : nil
-              locate(card.id)
-              reveal(card)
-            } else { select(card) }
-          },
-          toolbarID: $toolbarID, edits: MapEdits(action: mapAction,
-          beginTitle: { card in
-            toolbarID = nil
-            selected = card.id
-          }, rename: { card, title in
-            store.run {
-              let edit = MapTitleEdit(id: card.id, topic: card.topicId, original: card.title, replacement: title)
-              try edit.apply(in: db, forward: true)
-              mapHistory.record(edit)
-              try refresh()
-            }
-          }, newNote: { point in
-            guard abs(point.x) <= 100_000, abs(point.y) <= 100_000 else {
-              store.error = "Create the note closer to the map origin."
-              return
-            }
-            freeNote = NoteCard(topicId: topic.id, mindPos: point)
-          },
-          move: { card, point in
-            store.run {
-              try db.setMapPosition(point, for: card)
-              if let index = cards.firstIndex(where: { $0.id == card.id }),
-                let stored = try db.getCard(id: card.id) {
-                cards[index].mindPos = stored.mindPos
-                cards[index].updatedAt = stored.updatedAt
-                maps = MindMapLayers.Index(cards)
-                switchMap(layer)
-              }
-            }
-          },
-          dropBranch: { id, drop, frames in
-            store.run {
-              if let move = try db.moveBranch(id, to: drop, layer: layer, snapshot: cards, frames: frames) {
-                mapHistory.record(move)
-                try finishMove(id)
-              }
-            }
-          }, history: mapHistory),
-          fold: { card in
-            if map, revealedParents.remove(card.id) != nil { return }
-            revealedParents.remove(card.id)
-            store.run {
-              guard var c = try db.getCard(id: card.id) else { return }
-              c.isFolded.toggle()
-              try db.updateCard(c)
-              try refresh()
-            }
-          }, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery
-        ).id(map ? layer : nil)
-          .environment(\.openURL, OpenURLAction { url in
-            guard map, case let .openCard(id) = DeepLinkHandler.parse(url) else { return .systemAction }
-            store.run { preview = try LinkedDestination(id, db: db) }
-            return .handled
-          })
-          .overlay(alignment: .top) {
-            if map && !mapSearch.presented { mapHeader.padding(.top, 2) }
-          }
-          .overlay {
-            if map && mapSearch.panel != nil {
-              MapSearchPanel(search: mapSearch, matches: matches)
-            }
-          }
-          .onChange(of: mapSearch.jump) {
-            guard map, let card = matches.first(where: { $0.id == mapSearch.current }) else { return }
-            toolbarID = nil
-            selected = card.id
-            reveal(card)
-          }
+        if layout.viewMode == .three && !map {
+          outlineSidebar
+        } else {
+          studyContent(map: map, split: split, matches: matches)
+        }
       }.background { if map { MapPaper(position: mapPosition) } }
+    } sidebar: { outlineSidebar }
+  }
+
+  @ViewBuilder private func studyContent(map: Bool, split: Bool, matches: [NoteCard]) -> some View {
+    studyHeader(map: map, matches: matches)
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapPosition.headerHeight = $0 }
+    Study(
+      position: mapPosition,
+      cards: map ? visibleMapCards : cards, links: links + textLines, map: map, selected: selected,
+      matchIDs: Set(matches.map(\.id)), search: mapSearch,
+      select: { projected in
+        // Layout can infer a parent. Only the notebook card may enter the editor.
+        guard let card = cards.first(where: { $0.id == projected.id }) else { return }
+        if map && MindMapLayers.isAnchor(card) { switchMap(card.id) }
+        else if map || split {
+          if map && toolbarID == card.id { editing = card; return }
+          selected = card.id
+          toolbarID = map ? card.id : nil
+          locate(card.id)
+          reveal(card)
+        } else { select(card) }
+      },
+      toolbarID: $toolbarID, edits: MapEdits(action: mapAction,
+      beginTitle: { card in
+        toolbarID = nil
+        selected = card.id
+      }, rename: { card, title in
+        store.run {
+          let edit = MapTitleEdit(id: card.id, topic: card.topicId, original: card.title, replacement: title)
+          try edit.apply(in: db, forward: true)
+          mapHistory.record(edit)
+          try refresh()
+        }
+      }, newNote: { point in
+        guard abs(point.x) <= 100_000, abs(point.y) <= 100_000 else {
+          store.error = "Create the note closer to the map origin."
+          return
+        }
+        freeNote = NoteCard(topicId: topic.id, mindPos: point)
+      },
+      move: { card, point in
+        store.run {
+          try db.setMapPosition(point, for: card)
+          if let index = cards.firstIndex(where: { $0.id == card.id }),
+            let stored = try db.getCard(id: card.id) {
+            cards[index].mindPos = stored.mindPos
+            cards[index].updatedAt = stored.updatedAt
+            maps = MindMapLayers.Index(cards)
+            switchMap(layer)
+          }
+        }
+      },
+      dropBranch: applyBranchMove, history: mapHistory),
+      fold: { card in
+        if map, revealedParents.remove(card.id) != nil { return }
+        revealedParents.remove(card.id)
+        store.run {
+          guard var c = try db.getCard(id: card.id) else { return }
+          c.isFolded.toggle()
+          try db.updateCard(c)
+          try refresh()
+        }
+      }, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery
+    ).id(map ? layer : nil)
+      .environment(\.openURL, OpenURLAction { url in
+        guard map, case let .openCard(id) = DeepLinkHandler.parse(url) else { return .systemAction }
+        store.run { preview = try LinkedDestination(id, db: db) }
+        return .handled
+      })
+      .overlay(alignment: .top) {
+        if map && !mapSearch.presented { mapHeader.padding(.top, 2) }
+      }
+      .overlay {
+        if map && mapSearch.panel != nil {
+          MapSearchPanel(search: mapSearch, matches: matches)
+        }
+      }
+      .onChange(of: mapSearch.jump) {
+        guard map, let card = matches.first(where: { $0.id == mapSearch.current }) else { return }
+        toolbarID = nil
+        selected = card.id
+        reveal(card)
+      }
+  }
+
+  private var outlineSidebar: some View {
+    OutlineSidebarView(cards: visibleMapCards, selectedCardID: selected, filter: $sidebarFilter, onSelect: { card in
+      toolbarID = card.id
+      selected = card.id
+      reveal(card)
+    }, onToggleFold: { id, folded in
+      if revealedParents.remove(id) != nil && folded { return }
+      store.run { try db.setCardFolded(id: id, folded: folded); try refresh() }
+    }, onIndent: { id, parent in moveOutlineCard(id, to: .child(parent)) },
+    onOutdent: { id in
+      guard let parent = visibleMapCards.first(where: { $0.id == id })?.groupNoteId else { return }
+      moveOutlineCard(id, to: .beside(parent, after: true))
+    }, onDelete: { id in mapAction(id, .delete) }, onReorderBefore: { id, sibling in
+      store.run {
+        if let move = try db.reorderCard(id: id, before: sibling) {
+          mapHistory.record(move)
+          try finishMove(id)
+        }
+      }
+    })
+    .accessibilityElement(children: .contain).accessibilityIdentifier("notebook.outline")
+  }
+
+  @AppStorage("freeformMap") private var freeformMapEnabled = false
+
+  private func moveOutlineCard(_ id: UUID, to drop: MapDrop) {
+    let rows = Branch.rows(visibleMapCards, expanded: true)
+    let frames = MobileMapLayout(rows.map(\.card), freeform: freeformMapEnabled).tree.frames
+    applyBranchMove(id, drop: drop, frames: frames)
+  }
+
+  private func applyBranchMove(_ id: UUID, drop: MapDrop, frames: [UUID: CGRect]) {
+    store.run {
+      if let move = try db.moveBranch(id, to: drop, layer: layer, snapshot: cards, frames: frames) {
+        mapHistory.record(move)
+        try finishMove(id)
+      }
     }
   }
 
@@ -1242,9 +1284,14 @@ struct Reader: View {
 
   @ViewBuilder private func settingsItems(_ layout: NotebookLayoutActions) -> some View {
     row("New card", systemImage: "plus", action: newCard)
-    ForEach(pages.book == nil ? ["Map", "Outline"] : ["Map", "Outline", "Read"], id: \.self) { name in
-      row(name, systemImage: name == layout.current ? "checkmark" : nil) { layout.choose(name) }
+    Text("View Mode").font(.caption).foregroundStyle(.secondary)
+      .padding(.horizontal, 8).accessibilityAddTraits(.isHeader)
+    ForEach(pages.book == nil ? [.map] : NotebookViewMode.allCases, id: \.self) { choice in
+      row(choice.rawValue, systemImage: choice == layout.viewMode && layout.current != "Outline" ? "checkmark" : nil) {
+        layout.selectViewMode(choice)
+      }
     }
+    row("Outline", systemImage: layout.current == "Outline" ? "checkmark" : nil) { layout.choose("Outline") }
     if layout.canSplit {
       row(layout.both ? "Hide document" : "Show document", action: layout.toggleDocument)
     }
@@ -1288,9 +1335,7 @@ struct Reader: View {
       back(width)
       undoRedo(false, width: width)
       undoRedo(true, width: width)
-      PaneTool(title: "Toggle Outline", icon: "list.bullet", width: width, selected: layout.current == "Outline") {
-        layout.choose(layout.current == "Outline" ? "Map" : "Outline")
-      }
+      PaneTool(title: "Toggle Outline", icon: "list.bullet", width: width, selected: layout.outlineVisible, action: layout.toggleOutline)
       PaneTool(title: "Edit Card", icon: "square.and.pencil", width: width) {
         editing = cards.first(where: { $0.id == selected }) ?? displayed.first ?? cards.first
       }.disabled(cards.isEmpty)

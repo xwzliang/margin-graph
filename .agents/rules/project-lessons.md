@@ -2137,3 +2137,11 @@ the same whitespace normalization used on save.
   Apply them together when installing a document or changing display mode.
   Check the distance between converted page bounds and inspect a screenshot
   between pages as well as verifying the PDFView properties.
+
+- In a three-pane notebook, subtract the outline and its separator before
+  dividing the remaining space between the map and PDF. Keep the requested
+  view mode and outline filter when a narrower window hides the sidebar.
+  Verify a round trip through portrait and landscape with a live search.
+  Remove an unavailable sidebar from the view hierarchy. A zero-width
+  frame can leave its text field in the iOS accessibility tree. Own its
+  search and color filter at notebook level so either layout can restore it.

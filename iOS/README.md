@@ -210,6 +210,15 @@ device builds. The Mac app still builds through Swift Package Manager.
   misses words, choose a supported language and tap **Recognize again**.
   Check reading order on multi-column pages. Smaller crops often help.
 - Add timestamp cards during playback. Open a card to return to its source.
+- **Notebook Settings → Three View (3-View)** places the Mac outline to the
+  left of the map and document. Use its search box, color filter or fold
+  controls to find a card. Selecting a row also selects its map card and
+  opens the source passage. Drag the middle of the outline divider to resize
+  it, or double-tap to restore 240 points. The sidebar fits when the usable
+  width reaches 902 points. Narrowing the window hides it and widening the
+  window restores its filter and width. Use **Toggle Outline** to see the
+  outline on a phone. **Split View (2-View)**, **MindMap Only** and
+  **Document Only (1-View)** are available in the same menu.
 - A window wide enough for two 320-point panes opens like the Mac, with the
   mind map on the left and the document on the right. Each pane has its own
   44-point toolbar. The study toolbar provides Back, Undo, Redo, Outline,

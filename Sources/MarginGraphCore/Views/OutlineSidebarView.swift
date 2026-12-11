@@ -1,5 +1,15 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
+
+public struct OutlineFilter {
+    public var query = ""
+    public var color: Int?
+    public init() {}
+}
 
 public struct OutlineSidebarView: View {
     public var cards: [NoteCard]
@@ -11,12 +21,17 @@ public struct OutlineSidebarView: View {
     public var onDelete: (UUID) -> Void
     public var onReorderBefore: (UUID, UUID?) -> Void
 
-    @State private var query = ""
-    @State private var colorFilter: Int?
+    @Environment(\.colorScheme) private var scheme
+    @State private var localFilter = OutlineFilter()
+    private var suppliedFilter: Binding<OutlineFilter>?
+    private var filter: Binding<OutlineFilter> { suppliedFilter ?? $localFilter }
+    private var query: String { filter.wrappedValue.query }
+    private var colorFilter: Int? { filter.wrappedValue.color }
 
     public init(
         cards: [NoteCard],
         selectedCardID: UUID?,
+        filter: Binding<OutlineFilter>? = nil,
         onSelect: @escaping (NoteCard) -> Void,
         onToggleFold: @escaping (UUID, Bool) -> Void,
         onIndent: @escaping (UUID, UUID) -> Void,
@@ -24,6 +39,7 @@ public struct OutlineSidebarView: View {
         onDelete: @escaping (UUID) -> Void,
         onReorderBefore: @escaping (UUID, UUID?) -> Void
     ) {
+        self.suppliedFilter = filter
         self.cards = cards
         self.selectedCardID = selectedCardID
         self.onSelect = onSelect
@@ -42,19 +58,19 @@ public struct OutlineSidebarView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                    TextField("Search notes or #tag", text: $query)
+                    TextField("Search notes or #tag", text: filter.query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 5))
+                .background(scheme == .dark ? Color(white: 0.17) : Color.white, in: RoundedRectangle(cornerRadius: 5))
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(red: 0.85, green: 0.82, blue: 0.77), lineWidth: 0.8))
 
                 Menu {
-                    Button("All Colors") { colorFilter = nil }
+                    Button("All Colors") { filter.wrappedValue.color = nil }
                     ForEach(0..<6, id: \.self) { index in
-                        Button("Color \(index)") { colorFilter = index }
+                        Button("Color \(index)") { filter.wrappedValue.color = index }
                     }
                 } label: {
                     Image(systemName: colorFilter == nil
@@ -63,11 +79,14 @@ public struct OutlineSidebarView: View {
                         .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                 }
+                .accessibilityLabel("Filter outline by color")
+                #if os(macOS)
                 .menuStyle(.borderlessButton)
+                #endif
             }
             .padding(.horizontal, 10)
             .frame(height: MarginNoteTheme.topToolbarHeight)
-            .background(Color(white: 0.97))
+            .background(Color(white: scheme == .dark ? 0.13 : 0.97))
             .overlay(
                 Rectangle()
                     .frame(height: 0.5)
@@ -82,7 +101,7 @@ public struct OutlineSidebarView: View {
                         OutlineRow(
                             card: row.card,
                             depth: row.depth,
-                            hasChildren: cards.contains(where: { $0.groupNoteId == row.card.id }),
+                            hasChildren: row.hasChildren,
                             isSelected: selectedCardID == row.card.id,
                             onSelect: { onSelect(row.card) },
                             onToggleFold: { onToggleFold(row.card.id, !row.card.isFolded) }
@@ -115,8 +134,12 @@ public struct OutlineSidebarView: View {
                             }
 
                             Button("Copy Deep Link") {
+                                #if os(macOS)
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(row.card.deepLinkURL.absoluteString, forType: .string)
+                                #else
+                                UIPasteboard.general.string = row.card.deepLinkURL.absoluteString
+                                #endif
                             }
 
                             Divider()
@@ -131,7 +154,7 @@ public struct OutlineSidebarView: View {
             }
         }
         .frame(minWidth: 220)
-        .background(MarginNoteTheme.shelfBackground)
+        .background(scheme == .dark ? Color(white: 0.10) : MarginNoteTheme.shelfBackground)
     }
 
     private var filteredCards: [NoteCard] {
@@ -156,48 +179,30 @@ public struct OutlineSidebarView: View {
     }
 
     private var flattenedRows: [OutlineRowModel] {
-        let visibleIDs = Set(filteredCards.map(\.id))
-        let grouped = Dictionary(grouping: cards, by: { $0.groupNoteId })
+        let groups = OutlineHierarchy.group(cards)
+        let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || colorFilter != nil
+        let matches = filtering ? Set(filteredCards.map(\.id)) : []
+        var ancestors = Set<UUID>()
+        if filtering {
+            var parents = [UUID: UUID]()
+            for (parent, children) in groups {
+                for child in children { parents[child.id] = parent }
+            }
+            for id in matches {
+                var next = parents[id]
+                while let parent = next, ancestors.insert(parent).inserted { next = parents[parent] }
+            }
+        }
         var result: [OutlineRowModel] = []
-
-        func append(_ card: NoteCard, depth: Int, ancestorMatched: Bool) {
-            let directMatch = visibleIDs.contains(card.id)
-            let descendants = descendantIDs(of: card.id, grouped: grouped)
-            let subtreeMatches = !visibleIDs.isDisjoint(with: descendants)
-            let unfiltered = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && colorFilter == nil
-            let shouldShow = unfiltered || directMatch || subtreeMatches || ancestorMatched
-
-            guard shouldShow else { return }
-            result.append(OutlineRowModel(card: card, depth: depth))
-
-            if !card.isFolded {
-                for child in (grouped[card.id] ?? []).sorted(by: OutlineHierarchy.cardOrder) {
-                    append(child, depth: depth + 1, ancestorMatched: ancestorMatched || directMatch)
-                }
+        func append(_ parent: UUID?, depth: Int, matchedBranch: Bool) {
+            for card in groups[parent] ?? [] {
+                let matched = matchedBranch || matches.contains(card.id)
+                guard !filtering || matched || ancestors.contains(card.id) else { continue }
+                result.append(OutlineRowModel(card: card, depth: depth, hasChildren: groups[card.id] != nil))
+                if !card.isFolded { append(card.id, depth: depth + 1, matchedBranch: matched) }
             }
         }
-
-        for root in (grouped[nil] ?? []).sorted(by: OutlineHierarchy.cardOrder) {
-            append(root, depth: 0, ancestorMatched: false)
-        }
-
-        return result
-    }
-
-    private func descendantIDs(
-        of id: UUID,
-        grouped: [UUID?: [NoteCard]]
-    ) -> Set<UUID> {
-        var result = Set<UUID>()
-        var stack = grouped[id] ?? []
-
-        while let card = stack.popLast() {
-            if result.insert(card.id).inserted {
-                stack.append(contentsOf: grouped[card.id] ?? [])
-            }
-        }
-
+        append(nil, depth: 0, matchedBranch: false)
         return result
     }
 
@@ -219,6 +224,7 @@ public struct OutlineSidebarView: View {
 private struct OutlineRowModel {
     var card: NoteCard
     var depth: Int
+    var hasChildren: Bool
 }
 
 private struct OutlineRow: View {
@@ -228,6 +234,10 @@ private struct OutlineRow: View {
     var isSelected: Bool
     var onSelect: () -> Void
     var onToggleFold: () -> Void
+
+    private var title: String {
+        NoteTextLinks.displayText(card.title.isEmpty ? (card.highlightText.isEmpty ? "Note" : card.highlightText) : card.title)
+    }
 
     var body: some View {
         HStack(spacing: 5) {
@@ -241,6 +251,7 @@ private struct OutlineRow: View {
                 }
                 .buttonStyle(.plain)
                 .frame(width: 16)
+                .accessibilityLabel(card.isFolded ? "Expand" : "Collapse")
             } else {
                 Color.clear.frame(width: 16)
             }
@@ -250,13 +261,13 @@ private struct OutlineRow: View {
                 .frame(width: 7, height: 7)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(card.title.isEmpty ? (card.highlightText.isEmpty ? "Note" : card.highlightText) : card.title)
+                Text(title)
                     .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 if !card.title.isEmpty && !card.highlightText.isEmpty {
-                    Text(card.highlightText)
+                    Text(NoteTextLinks.displayText(card.highlightText))
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -270,6 +281,10 @@ private struct OutlineRow: View {
         .background(isSelected ? Color(red: 0.18, green: 0.65, blue: 0.65).opacity(0.18) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { onSelect() }
     }
 
     private var accentColor: Color {
