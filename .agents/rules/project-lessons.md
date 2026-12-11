@@ -1885,3 +1885,22 @@ the same whitespace normalization used on save.
   when navigation races the Create alert on iPad. Wait for the new topic
   in the refreshed catalog and for modal dismissal before pushing it.
   Clear the pending local destination when switching libraries.
+
+## EPUB import and reading appearance
+
+- Share the XML reading order, typography controls and CSS across platforms.
+  Resolve each contents link relative to its navigation file. Decode path
+  escapes once. A raw Unicode character mixed with %20 can cause another
+  escape pass in URLComponents. Check the resolved file stays inside the book.
+- On iOS print WebKit chapters into paginated PDFs. Test extracted text,
+  outline destinations, local image pixels and a change in page count at
+  larger type. Keep publisher JavaScript disabled. WebKit content filters
+  rejected regex alternation on iOS 18.1. Use distinct file and data rules
+  after blocking network loads.
+- Preserve the original EPUB and active PDF independently. Store the layout
+  with the PDF for transfers. Recheck marks and history inside the commit
+  transaction before switching pagination. Offer a separate edition when
+  page references could move. A Mac source_path sidecar triggers conversion
+  on open, so avoid synthesizing one for restored mobile pagination.
+  Revalidate the source edition and destination notebook after asynchronous
+  rendering, including Save Copy. Roll back only files installed by that attempt.

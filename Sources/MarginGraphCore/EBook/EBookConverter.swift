@@ -376,109 +376,10 @@ public final class EBookConverter: Sendable {
             throw EBookConverterError.conversionFailed("Failed to unpack EPUB: \(err)")
         }
 
-        let containerURL = tempDir.appendingPathComponent("META-INF/container.xml")
-        guard FileManager.default.fileExists(atPath: containerURL.path),
-              let containerStr = try? String(contentsOf: containerURL, encoding: .utf8) else {
-            throw EBookConverterError.conversionFailed("Invalid EPUB: missing META-INF/container.xml")
-        }
-
-        var opfRelPath = "OEBPS/content.opf"
-        if let match = containerStr.range(of: "full-path=\"([^\"]+)\"", options: .regularExpression) {
-            let sub = containerStr[match]
-            opfRelPath = String(sub.dropFirst(11).dropLast(1))
-        }
-
-        let opfURL = tempDir.appendingPathComponent(opfRelPath)
-        guard FileManager.default.fileExists(atPath: opfURL.path),
-              let opfStr = try? String(contentsOf: opfURL, encoding: .utf8) else {
-            throw EBookConverterError.conversionFailed("Invalid EPUB: OPF file not found at \(opfRelPath)")
-        }
-
-        let baseDir = opfURL.deletingLastPathComponent()
-
-        var bookTitle = epubURL.deletingPathExtension().lastPathComponent
-        if let tRange = opfStr.range(of: "<dc:title[^>]*>([^<]+)</dc:title>", options: .regularExpression) {
-            let raw = opfStr[tRange]
-            if let start = raw.firstIndex(of: ">"), let end = raw.lastIndex(of: "<"), start < end {
-                let extracted = String(raw[raw.index(after: start)..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !extracted.isEmpty { bookTitle = extracted }
-            }
-        }
-
-        var bookAuthor = ""
-        if let aRange = opfStr.range(of: "<dc:creator[^>]*>([^<]+)</dc:creator>", options: .regularExpression) {
-            let raw = opfStr[aRange]
-            if let start = raw.firstIndex(of: ">"), let end = raw.lastIndex(of: "<"), start < end {
-                bookAuthor = String(raw[raw.index(after: start)..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        }
-
-        var manifest: [String: String] = [:]
-        var tocHref: String? = nil
-
-        let itemRegex1 = try NSRegularExpression(pattern: "<item\\s+[^>]*id=\"([^\"]+)\"[^>]*href=\"([^\"]+)\"", options: .caseInsensitive)
-        let matches1 = itemRegex1.matches(in: opfStr, options: [], range: NSRange(location: 0, length: opfStr.utf16.count))
-        for m in matches1 {
-            if let idR = Range(m.range(at: 1), in: opfStr), let hrefR = Range(m.range(at: 2), in: opfStr) {
-                let id = String(opfStr[idR])
-                let href = String(opfStr[hrefR])
-                manifest[id] = href
-                if id.lowercased() == "ncx" || href.lowercased().hasSuffix(".ncx") || href.lowercased().contains("toc.") {
-                    tocHref = href
-                }
-            }
-        }
-        let itemRegex2 = try NSRegularExpression(pattern: "<item\\s+[^>]*href=\"([^\"]+)\"[^>]*id=\"([^\"]+)\"", options: .caseInsensitive)
-        let matches2 = itemRegex2.matches(in: opfStr, options: [], range: NSRange(location: 0, length: opfStr.utf16.count))
-        for m in matches2 {
-            if let hrefR = Range(m.range(at: 1), in: opfStr), let idR = Range(m.range(at: 2), in: opfStr) {
-                let id = String(opfStr[idR])
-                let href = String(opfStr[hrefR])
-                manifest[id] = href
-                if id.lowercased() == "ncx" || href.lowercased().hasSuffix(".ncx") || href.lowercased().contains("toc.") {
-                    tocHref = href
-                }
-            }
-        }
-
-        var spineHrefs: [String] = []
-        let spineRegex = try NSRegularExpression(pattern: "<itemref\\s+[^>]*idref=\"([^\"]+)\"", options: .caseInsensitive)
-        let spineMatches = spineRegex.matches(in: opfStr, options: [], range: NSRange(location: 0, length: opfStr.utf16.count))
-        for m in spineMatches {
-            if let idrefR = Range(m.range(at: 1), in: opfStr) {
-                let idref = String(opfStr[idrefR])
-                if let href = manifest[idref] {
-                    spineHrefs.append(href)
-                }
-            }
-        }
-
-        guard !spineHrefs.isEmpty else {
-            throw EBookConverterError.conversionFailed("Invalid EPUB: no readable chapters found in spine")
-        }
-
-        var parsedTOC: [(title: String, href: String)] = []
-        if let tocHref = tocHref {
-            let tocURL = baseDir.appendingPathComponent(tocHref)
-            if let tocData = try? Data(contentsOf: tocURL) {
-                parsedTOC = parseTOCItems(data: tocData)
-            }
-        }
-
-        let chapterURLs = spineHrefs.map { baseDir.appendingPathComponent($0) }
-        let tocMapped = parsedTOC.map { item -> (title: String, targetURL: URL) in
-            let cleanHref = item.href.components(separatedBy: "#").first ?? item.href
-            return (title: item.title, targetURL: baseDir.appendingPathComponent(cleanHref))
-        }
-
+        let book = try EPUBPublication(directory: tempDir, fallbackTitle: epubURL.deletingPathExtension().lastPathComponent)
         try renderHTMLChapters(
-            chapterURLs: chapterURLs,
-            readAccessURL: tempDir,
-            title: bookTitle,
-            author: bookAuthor,
-            tocItems: tocMapped,
-            targetPDF: targetPDF,
-            options: options
+            chapterURLs: book.chapters, readAccessURL: tempDir, title: book.title,
+            author: book.author, tocItems: book.contents, targetPDF: targetPDF, options: options
         )
     }
 
@@ -3020,39 +2921,6 @@ public final class EBookConverter: Sendable {
         return res
     }
 
-    private static func parseTOCItems(data: Data) -> [(title: String, href: String)] {
-        var items: [(title: String, href: String)] = []
-        let str = String(data: data, encoding: .utf8) ?? ""
-
-        let aRegex = try? NSRegularExpression(pattern: "<a\\s+[^>]*href=\"([^\"]+)\"[^>]*>([^<]+)</a>", options: .caseInsensitive)
-        if let matches = aRegex?.matches(in: str, options: [], range: NSRange(location: 0, length: str.utf16.count)), !matches.isEmpty {
-            for m in matches {
-                if let hrefR = Range(m.range(at: 1), in: str), let titleR = Range(m.range(at: 2), in: str) {
-                    let href = String(str[hrefR]).components(separatedBy: "#").first ?? String(str[hrefR])
-                    let title = String(str[titleR]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !title.isEmpty {
-                        items.append((title: title, href: href))
-                    }
-                }
-            }
-        }
-
-        if items.isEmpty {
-            let ncxRegex = try? NSRegularExpression(pattern: "<navPoint[^>]*>[\\s\\S]*?<text>([^<]+)<\\/text>[\\s\\S]*?<content[^>]*src=\"([^\"]+)\"", options: .caseInsensitive)
-            if let matches = ncxRegex?.matches(in: str, options: [], range: NSRange(location: 0, length: str.utf16.count)) {
-                for m in matches {
-                    if let textR = Range(m.range(at: 1), in: str), let srcR = Range(m.range(at: 2), in: str) {
-                        let title = String(str[textR]).trimmingCharacters(in: .whitespacesAndNewlines)
-                        let href = String(str[srcR]).components(separatedBy: "#").first ?? String(str[srcR])
-                        if !title.isEmpty {
-                            items.append((title: title, href: href))
-                        }
-                    }
-                }
-            }
-        }
-        return items
-    }
 
     private static func runOnMainThread<T>(_ block: @escaping @MainActor (@escaping (Result<T, Error>) -> Void) -> Void) throws -> T {
         let box = ThreadSafeBox<Result<T, Error>>()
@@ -3094,35 +2962,7 @@ public final class EBookConverter: Sendable {
     // MARK: - Legacy / Optional External Converters
 
     public static func normalizingCSS(for options: TypographyOptions = .default) -> String {
-        let fs = options.fontSize
-        let ls = options.lineSpacing
-        let h1 = round(fs * 1.7)
-        let h2 = round(fs * 1.4)
-        let h3 = round(fs * 1.2)
-        let h4 = round(fs * 1.05)
-        let h5_6 = fs
-        let codeFs = max(9.0, round(fs * 0.85))
-        let smallFs = max(8.0, round(fs * 0.8))
-        let subFs = max(7.0, round(fs * 0.7))
-        let ff = options.fontStyle.cssFontFamily
-
-        return """
-        body, p, div, li, a, td, th {
-            font-size: \(fs)pt !important;
-            line-height: \(ls) !important;
-            font-family: \(ff) !important;
-        }
-        h1, h1 * { font-size: \(h1)pt !important; line-height: 1.25 !important; font-family: \(ff) !important; }
-        h2, h2 * { font-size: \(h2)pt !important; line-height: 1.3 !important; font-family: \(ff) !important; }
-        h3, h3 * { font-size: \(h3)pt !important; line-height: 1.35 !important; font-family: \(ff) !important; }
-        h4, h4 * { font-size: \(h4)pt !important; line-height: 1.35 !important; font-family: \(ff) !important; }
-        h5, h5 *, h6, h6 * { font-size: \(h5_6)pt !important; line-height: 1.35 !important; font-family: \(ff) !important; }
-        code, pre, tt, kbd, samp, code *, pre * { font-size: \(codeFs)pt !important; font-family: Menlo, Monaco, Consolas, 'Courier New', monospace !important; }
-        pre { white-space: pre-wrap !important; word-break: break-all !important; }
-        small, small * { font-size: \(smallFs)pt !important; }
-        sup, sub, sup *, sub * { font-size: \(subFs)pt !important; }
-        img { max-width: 100% !important; height: auto !important; }
-        """
+        options.normalizingCSS
     }
 
     private static func convertWithPyMuPDF(pythonURL: URL, epubPath: String, pdfPath: String, options: TypographyOptions = .default) throws {

@@ -266,7 +266,7 @@ struct Bookshelf<Libraries: View>: View {
         }
       }
       Button("New folder") { edit(.create) }
-      Button("Import PDF or media") { importing = true }
+      Button("Import PDF, EPUB or media") { importing = true }
       if let folder {
         Button("Rename folder") { edit(.folder(folder.id), folder.name) }
         Button("Move folder") { moving = .folder(folder.id) }
@@ -440,7 +440,7 @@ struct Bookshelf<Libraries: View>: View {
             Label(searching ? "No matches" : "No books here", systemImage: "books.vertical")
           } actions: {
             if !searching && !selecting {
-              Button("Import PDF or media") { importing = true }
+              Button("Import PDF, EPUB or media") { importing = true }
               if current == nil && store.books.isEmpty {
                 Button("Try a sample PDF") { store.run { store.load(try samplePDF()) } }
               }
@@ -543,7 +543,7 @@ struct Bookshelf<Libraries: View>: View {
     } message: { _ in
       Text("Books and subfolders will move up one level. Your files and notes will be kept.")
     }
-    .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .audio, .movie]) { result in
+    .fileImporter(isPresented: $importing, allowedContentTypes: MobileEBook.importTypes) { result in
       store.run {
         let previous = Set(store.books.map(\.id))
         let target = current

@@ -13,6 +13,9 @@
 		340101AB04133E44AB10C004 /* ClozeParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 467D2531D4FD3097EA3D619B /* ClozeParser.swift */; };
 		3C23BAFA968D761A4353E922 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C2C28428148AFA85D281B62 /* Models.swift */; };
 		42AEE74FC1EB40CE49BAAD6C /* OutlineHierarchy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0737C10B2C9D432DBA7A1E9A /* OutlineHierarchy.swift */; };
+		307126FF3B144E2C90842079 /* TypographySettingsPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12AED1F7F07C487386702AA2 /* TypographySettingsPopoverView.swift */; };
+		6B93321E44564048B0389164 /* TypographyOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9012FB198724B4EB9815BC1 /* TypographyOptions.swift */; };
+		08037031C2A343BB8FD32218 /* EPUBPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9674318D6A394B07B922812A /* EPUBPublication.swift */; };
 		4CFAA780F8FE7EB5ADFF4F5E /* StudyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BF7BD26FF47843B1509C895 /* StudyTests.swift */; };
 		50413432DF23FE96AD4EFB10 /* Database.swift in Sources */ = {isa = PBXBuildFile; fileRef = C72A3EA251B867E7EB1ADBAB /* Database.swift */; };
 		5B96ACF1399046C285FA0678 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A07B208A9A1F0EEA701DAE46 /* Foundation.framework */; };
@@ -77,6 +80,7 @@
 		272C7934BDEC4150AEE4170F /* MapSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CD9CE8424B04D47BEDBB4BA /* MapSearch.swift */; };
 		534A6F3372A74BC2BB33D4A9 /* LibraryMove.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BBF1C597B614CD6B7083173 /* LibraryMove.swift */; };
 		58475EABC325442BB58D185E /* DeepLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = D70673764D7B4AA3B7050068 /* DeepLinks.swift */; };
+		02F632F8970C4357A7066011 /* EBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AB3B7E598EA447C87190299 /* EBook.swift */; };
 		AD2C7934BDEC4150AEE4170F /* MapDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */; };
 		17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5185D85647492E88AB84F0 /* Review.swift */; };
 		75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27F9504C0AD420DA38F6F7A /* Ink.swift */; };
@@ -105,6 +109,9 @@
 
 /* Begin PBXFileReference section */
 		0737C10B2C9D432DBA7A1E9A /* OutlineHierarchy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OutlineHierarchy.swift; path = ../Sources/MarginGraphCore/Export/OutlineHierarchy.swift; sourceTree = "<group>"; };
+		12AED1F7F07C487386702AA2 /* TypographySettingsPopoverView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TypographySettingsPopoverView.swift; path = ../Sources/MarginGraphCore/Views/TypographySettingsPopoverView.swift; sourceTree = "<group>"; };
+		F9012FB198724B4EB9815BC1 /* TypographyOptions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TypographyOptions.swift; path = ../Sources/MarginGraphCore/EBook/TypographyOptions.swift; sourceTree = "<group>"; };
+		9674318D6A394B07B922812A /* EPUBPublication.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = EPUBPublication.swift; path = ../Sources/MarginGraphCore/EBook/EPUBPublication.swift; sourceTree = "<group>"; };
 		10337409AFBD2762A4F54EBF /* MarginNoteTags.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarginNoteTags.swift; path = ../Sources/MarginGraphCore/MarginNoteTags.swift; sourceTree = "<group>"; };
 		11C8759A4CF5BA8211C38BF7 /* MobileTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MobileTests.swift; path = UITests/MobileTests.swift; sourceTree = "<group>"; };
 		1C397710F6FAEF280B9ACB25 /* MarginNoteMergedNotes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarginNoteMergedNotes.swift; path = ../Sources/MarginGraphCore/MindMap/MarginNoteMergedNotes.swift; sourceTree = "<group>"; };
@@ -118,6 +125,7 @@
 		1CD9CE8424B04D47BEDBB4BA /* MapSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapSearch.swift; path = App/MapSearch.swift; sourceTree = "<group>"; };
 		1BBF1C597B614CD6B7083173 /* LibraryMove.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LibraryMove.swift; path = App/LibraryMove.swift; sourceTree = "<group>"; };
 		D70673764D7B4AA3B7050068 /* DeepLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DeepLinks.swift; path = App/DeepLinks.swift; sourceTree = "<group>"; };
+		2AB3B7E598EA447C87190299 /* EBook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = EBook.swift; path = App/EBook.swift; sourceTree = "<group>"; };
 		ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapDrag.swift; path = App/MapDrag.swift; sourceTree = "<group>"; };
 		EB5185D85647492E88AB84F0 /* Review.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Review.swift; path = App/Review.swift; sourceTree = "<group>"; };
 		C27F9504C0AD420DA38F6F7A /* Ink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Ink.swift; path = App/Ink.swift; sourceTree = "<group>"; };
@@ -265,6 +273,7 @@
 				1CD9CE8424B04D47BEDBB4BA /* MapSearch.swift */,
 				1BBF1C597B614CD6B7083173 /* LibraryMove.swift */,
 				D70673764D7B4AA3B7050068 /* DeepLinks.swift */,
+				2AB3B7E598EA447C87190299 /* EBook.swift */,
 				ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */,
 				EB5185D85647492E88AB84F0 /* Review.swift */,
 				C27F9504C0AD420DA38F6F7A /* Ink.swift */,
@@ -310,6 +319,9 @@
 				A908E3DD96324752A40EE0FF /* MindMapSearch.swift */,
 				BD12E3DD96324752A40EE0FF /* MindMapDragTargets.swift */,
 				0737C10B2C9D432DBA7A1E9A /* OutlineHierarchy.swift */,
+				12AED1F7F07C487386702AA2 /* TypographySettingsPopoverView.swift */,
+				F9012FB198724B4EB9815BC1 /* TypographyOptions.swift */,
+				9674318D6A394B07B922812A /* EPUBPublication.swift */,
 				7E4C623ACABBE50654DEDC1D /* MarkdownExporter.swift */,
 				B521D6AC681C4D87BA1B6173 /* AnkiExporter.swift */,
 				5962F0B2B8717105D8263386 /* OPMLExporter.swift */,
@@ -500,6 +512,9 @@
 				1235CD736E794358825CCA64 /* MindMapSearch.swift in Sources */,
 				BE421A736E794358825CCA64 /* MindMapDragTargets.swift in Sources */,
 				42AEE74FC1EB40CE49BAAD6C /* OutlineHierarchy.swift in Sources */,
+				307126FF3B144E2C90842079 /* TypographySettingsPopoverView.swift in Sources */,
+				6B93321E44564048B0389164 /* TypographyOptions.swift in Sources */,
+				08037031C2A343BB8FD32218 /* EPUBPublication.swift in Sources */,
 				DF560646671F8A3DEA8E26EF /* MarkdownExporter.swift in Sources */,
 				AD2B955670CD412EA8487411 /* AnkiExporter.swift in Sources */,
 				5FF2A6B9A1BCCD3ED8CB4367 /* OPMLExporter.swift in Sources */,
@@ -520,6 +535,7 @@
 				272C7934BDEC4150AEE4170F /* MapSearch.swift in Sources */,
 				534A6F3372A74BC2BB33D4A9 /* LibraryMove.swift in Sources */,
 				58475EABC325442BB58D185E /* DeepLinks.swift in Sources */,
+				02F632F8970C4357A7066011 /* EBook.swift in Sources */,
 				AD2C7934BDEC4150AEE4170F /* MapDrag.swift in Sources */,
 				17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */,
 				75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */,

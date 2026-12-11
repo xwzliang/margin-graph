@@ -1,0 +1,411 @@
+import CryptoKit
+import SwiftUI
+import UniformTypeIdentifiers
+import PDFKit
+@preconcurrency import WebKit
+import ZIPFoundation
+
+private typealias BookError = EPUBPublication.Invalid
+
+// Print layout preserves selectable text and paginates between lines.
+@MainActor private final class BookPaper: UIPrintPageRenderer {
+  override var paperRect: CGRect { CGRect(x: 0, y: 0, width: 595, height: 842) }
+  override var printableRect: CGRect { paperRect.insetBy(dx: 36, dy: 36) }
+
+  func render(_ view: WKWebView) throws -> PDFDocument {
+    addPrintFormatter(view.viewPrintFormatter(), startingAtPageAt: 0)
+    let count = numberOfPages
+    guard count > 0 else { throw BookError("WebKit could not paginate this chapter.") }
+    prepare(forDrawingPages: NSRange(location: 0, length: count))
+    let bytes = UIGraphicsPDFRenderer(bounds: paperRect).pdfData { context in
+      for index in 0..<count {
+        context.beginPage()
+        drawPage(at: index, in: paperRect)
+      }
+    }
+    guard let pdf = PDFDocument(data: bytes), pdf.pageCount == count else {
+      throw BookError("WebKit produced an incomplete chapter.")
+    }
+    return pdf
+  }
+}
+
+@MainActor private final class BookChapter: NSObject, WKNavigationDelegate {
+  private var pending: CheckedContinuation<Void, Error>?
+  private var navigation: WKNavigation?
+  private var deadline: Task<Void, Never>?
+  private let view: WKWebView
+
+  init(options: TypographyOptions, rules: WKContentRuleList) throws {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+    configuration.userContentController.add(rules)
+    let css = options.normalizingCSS + "\nimg, svg { max-height: 740pt !important; max-width: 100% !important; }"
+    let literal = String(decoding: try JSONEncoder().encode(css), as: UTF8.self)
+    let script = """
+      const style = document.createElementNS('http://www.w3.org/1999/xhtml', 'style');
+      style.textContent = \(literal);
+      (document.head || document.documentElement).appendChild(style);
+      """
+    configuration.userContentController.addUserScript(WKUserScript(
+      source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+    view = WKWebView(frame: BookPaper().printableRect, configuration: configuration)
+    super.init()
+    view.navigationDelegate = self
+  }
+
+  func render(_ url: URL, root: URL) async throws -> PDFDocument {
+    try Task.checkCancellation()
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        pending = continuation
+        deadline = Task { [weak self] in
+          do { try await Task.sleep(for: .seconds(45)) } catch { return }
+          self?.finish(.failure(BookError("Timed out loading " + url.lastPathComponent)))
+        }
+        navigation = view.loadFileURL(url, allowingReadAccessTo: root)
+        if navigation == nil { finish(.failure(BookError("Could not load " + url.lastPathComponent))) }
+      }
+    } onCancel: {
+      Task { @MainActor in self.finish(.failure(CancellationError())) }
+    }
+    try Task.checkCancellation()
+    return try BookPaper().render(view)
+  }
+
+  private func finish(_ result: Result<Void, Error>) {
+    guard let continuation = pending else { return }
+    pending = nil
+    deadline?.cancel()
+    deadline = nil
+    navigation = nil
+    if case .failure = result { view.stopLoading() }
+    continuation.resume(with: result)
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    if navigation === self.navigation { finish(.success(())) }
+  }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    if navigation === self.navigation { finish(.failure(error)) }
+  }
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    if navigation === self.navigation { finish(.failure(error)) }
+  }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    finish(.failure(BookError("WebKit stopped while reading this book.")))
+  }
+  func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+               decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url?.isFileURL == true ? .allow : .cancel)
+  }
+}
+
+enum MobileEBook {
+  static func convert(_ input: URL, to output: URL, title: String, options: TypographyOptions) async throws -> String {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    do { _ = try Library.unpack(input, into: directory) }
+    catch is CancellationError { throw CancellationError() }
+    catch { throw BookError("Cannot unpack this EPUB. Check the file and available storage. " + error.localizedDescription) }
+    let book = try EPUBPublication(directory: directory, fallbackTitle: title)
+    try await printBook(book, root: directory.resolvingSymlinksInPath(), to: output, options: options)
+    return book.title
+  }
+
+  @MainActor private static func printBook(_ book: EPUBPublication, root: URL, to output: URL,
+                                          options: TypographyOptions) async throws {
+    // Block network subresources as well as top-level navigation. Only the
+    // extracted book is granted file access. Publisher scripts stay disabled.
+    let json = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#
+    guard let rules = try await WKContentRuleListStore.default().compileContentRuleList(
+      forIdentifier: "MarginGraphOfflineBook", encodedContentRuleList: json) else {
+      throw BookError("Could not configure offline ebook reading.")
+    }
+    let renderer = try BookChapter(options: options, rules: rules)
+    let pdf = PDFDocument()
+    var starts: [URL: Int] = [:]
+    for chapter in book.chapters {
+      let pages = try await renderer.render(chapter, root: root)
+      if starts[chapter] == nil { starts[chapter] = pdf.pageCount }
+      for index in 0..<pages.pageCount {
+        guard let page = pages.page(at: index) else { throw BookError("Missing rendered page.") }
+        pdf.insert(page, at: pdf.pageCount)
+      }
+    }
+    let outline = PDFOutline()
+    for item in book.contents {
+      guard let index = starts[item.targetURL], let page = pdf.page(at: index) else { continue }
+      let entry = PDFOutline()
+      entry.label = item.title
+      entry.destination = PDFDestination(page: page, at: CGPoint(x: 0, y: page.bounds(for: .mediaBox).maxY))
+      outline.insertChild(entry, at: outline.numberOfChildren)
+    }
+    if outline.numberOfChildren > 0 { pdf.outlineRoot = outline }
+    pdf.documentAttributes = [
+      PDFDocumentAttribute.creatorAttribute: "MarginGraph EPUB",
+      PDFDocumentAttribute.titleAttribute: book.title,
+      PDFDocumentAttribute.authorAttribute: book.author,
+      PDFDocumentAttribute.keywordsAttribute: [options.editionKeyword]
+    ]
+    try Task.checkCancellation()
+    guard pdf.pageCount > 0, pdf.write(to: output) else { throw BookError("Could not save the ebook PDF.") }
+  }
+}
+
+#if DEBUG
+func sampleEPUB(in folder: URL) throws -> URL {
+  let url = folder.appending(path: "Sample.epub")
+  let archive = try Archive(url: url, accessMode: .create)
+  func bytes(_ name: String, _ data: Data) throws {
+    try archive.addEntry(with: name, type: .file, uncompressedSize: Int64(data.count)) { offset, size in
+      data.subdata(in: Int(offset)..<min(data.count, Int(offset) + size))
+    }
+  }
+  func add(_ name: String, _ text: String) throws { try bytes(name, Data(text.utf8)) }
+  try add("mimetype", "application/epub+zip")
+  try add("META-INF/container.xml", "<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>")
+  try add("book.opf", """
+  <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:title>Field notes</dc:title><dc:creator>Sample author</dc:creator></metadata>
+  <manifest><item id="b" href="end.xhtml"/><item id="a" href="start.xhtml"/>
+  <item id="nav" properties="nav" href="nav.xhtml"/></manifest>
+  <spine><itemref idref="a"/><itemref idref="b"/></spine></package>
+  """)
+  try add("nav.xhtml", "<nav><a href='start.xhtml'>Field notes</a><a href='end.xhtml'>Recall</a></nav>")
+  let paragraphs = (1...50).map { "<p>Observation \($0). Record the evidence in your own words.</p>" }.joined()
+  try add("start.xhtml", """
+  <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Field notes</title></head>
+  <body><h1>Field notes</h1>\(paragraphs)</body></html>
+  """)
+  try add("art.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='80'><rect width='120' height='80' fill='red'/></svg>")
+  try add("end.xhtml", """
+  <html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Active recall</h1>
+  <img src="art.svg" alt="Illustration"/>
+  <script>document.body.textContent = 'Publisher script ran';</script></body></html>
+  """)
+  return url
+}
+#endif
+
+// Carry the actual layout with the PDF across library moves and device
+// transfers. A global preference only supplies the next import default.
+extension TypographyOptions {
+  var editionKeyword: String {
+    "MarginGraph/\(fontSize)/\(lineSpacing)/\(fontStyle.rawValue)"
+  }
+
+  static func edition(at url: URL) -> Self? {
+    guard let attributes = PDFDocument(url: url)?.documentAttributes,
+          let keywords = attributes[PDFDocumentAttribute.keywordsAttribute] as? [String],
+          let key = keywords.first(where: { $0.hasPrefix("MarginGraph/") }) else { return nil }
+    let fields = key.split(separator: "/")
+    guard fields.count == 4, let size = Double(fields[1]), size.isFinite,
+          let spacing = Double(fields[2]), spacing.isFinite,
+          let style = FontStyle(rawValue: String(fields[3])) else { return nil }
+    return Self(fontSize: size, lineSpacing: spacing, fontStyle: style)
+  }
+}
+
+extension MobileEBook {
+  static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio]
+
+  static func hash(_ url: URL) throws -> String {
+    let file = try FileHandle(forReadingFrom: url)
+    defer { try? file.close() }
+    var digest = Insecure.MD5()
+    while let bytes = try file.read(upToCount: 1024 * 1024), !bytes.isEmpty {
+      try Task.checkCancellation()
+      digest.update(data: bytes)
+    }
+    return digest.finalize().map { String(format: "%02x", $0) }.joined()
+  }
+}
+
+extension Library {
+  func ebookSource(_ book: Document) -> URL { root.appending(path: book.id.uuidString + ".epub") }
+
+  func hasEBook(_ book: Document) -> Bool {
+    book.documentType == "epub" && FileManager.default.fileExists(atPath: ebookSource(book).path)
+  }
+
+  func importEPUB(_ input: URL, title: String, db: Database, topic: UUID?, folder: UUID?) async throws -> Document {
+    let hash = try MobileEBook.hash(input)
+    if let existing = try db.getDocumentByMD5(md5: hash) {
+      // A Mac transfer may already contain the exact pagination used by
+      // its highlights. Reattach the original without regenerating pages.
+      guard FileManager.default.fileExists(atPath: source(existing).path) else {
+        throw BookError("Locate the original rendered PDF before attaching this EPUB.")
+      }
+      let original = ebookSource(existing)
+      let install = !FileManager.default.fileExists(atPath: original.path)
+      if install { try Self.copyFile(input, to: original) }
+      do {
+        try db.transaction { try attach(existing, db: db, topic: topic, createNotebook: true) }
+      } catch {
+        if install { try? FileManager.default.removeItem(at: original) }
+        throw error
+      }
+      return existing
+    }
+    let output = root.appending(path: UUID().uuidString + ".pdf")
+    defer { try? FileManager.default.removeItem(at: output) }
+    let options = TypographyPreferences.shared.options(forDocumentMD5: hash)
+    let name = try await MobileEBook.convert(input, to: output, title: title, options: options)
+    return try installEdition(input, pdf: output, title: name, hash: hash, db: db, topic: topic, folder: folder)
+  }
+
+  private func installEdition(_ input: URL, pdf: URL, title: String, hash: String, db: Database,
+                              topic: UUID?, folder: UUID?, copying prior: Document? = nil) throws -> Document {
+    guard let count = PDFDocument(url: pdf)?.pageCount, count > 0 else { throw BookError("Empty ebook PDF.") }
+    var book = Document(title: title, filePath: "", md5: hash, totalPages: count, documentType: "epub", folderId: folder)
+    book.filePath = book.originalPDFName
+    let original = ebookSource(book)
+    let destination = source(book)
+    try Self.copyFile(input, to: original)
+    var installedPDF = false
+    do {
+      try FileManager.default.moveItem(at: pdf, to: destination)
+      installedPDF = true
+      try db.transaction(immediate: true) {
+        if let prior {
+          guard let current = try db.getDocument(id: prior.id), current.filePath == prior.filePath,
+                current.md5 == prior.md5, current.folderId == prior.folderId else {
+            throw BookError("This book changed. Reopen Reading Appearance before saving a copy.")
+          }
+        }
+        if let topic, try db.getTopic(id: topic) == nil {
+          throw BookError("The destination notebook is no longer available.")
+        }
+        guard try db.getDocumentByMD5(md5: hash) == nil else { throw BookError("This edition is already in the library.") }
+        if let folder, try !db.allFolders().contains(where: { $0.id == folder }) {
+          throw BookError("The destination folder is no longer available.")
+        }
+        try db.insertDocument(book, deduplicateByTitle: false)
+        try attach(book, db: db, topic: topic, createNotebook: true)
+      }
+      return book
+    } catch {
+      try? FileManager.default.removeItem(at: original)
+      if installedPDF { try? FileManager.default.removeItem(at: destination) }
+      throw error
+    }
+  }
+
+  // Reflow changes page coordinates. Never move an existing excerpt,
+  // bookmark, drawing or replacement history onto different text.
+  func needsSeparateEdition(_ book: Document, db: Database) throws -> Bool {
+    guard let pdf = PDFDocument(url: source(book)),
+          pdf.documentAttributes?[PDFDocumentAttribute.creatorAttribute] as? String == "MarginGraph EPUB",
+          try db.cardsForDocument(md5: book.md5).isEmpty,
+          try db.getBookmarks(for: book.md5).isEmpty,
+          try otherVersions(book, db: db).isEmpty else { return true }
+    return (0..<pdf.pageCount).contains { index in
+      guard let page = pdf.page(at: index) else { return true }
+      return page.annotations.contains { $0.type != "Link" }
+    }
+  }
+
+  func reflow(_ book: Document, options: TypographyOptions, separate: Bool, topic: UUID, db: Database) async throws -> Document {
+    let original = ebookSource(book)
+    let output = root.appending(path: book.id.uuidString + "-" + UUID().uuidString + ".pdf")
+    var keep = false
+    defer { if !keep { try? FileManager.default.removeItem(at: output) } }
+    _ = try await MobileEBook.convert(original, to: output, title: book.title, options: options)
+    try Task.checkCancellation()
+    if separate {
+      return try installEdition(original, pdf: output, title: book.title + " · " + String(Int(options.fontSize)) + " pt",
+                                hash: MobileEBook.hash(output), db: db, topic: topic, folder: book.folderId, copying: book)
+    }
+    guard let count = PDFDocument(url: output)?.pageCount, count > 0 else { throw BookError("Empty ebook PDF.") }
+    let updated = try db.transaction(immediate: true) {
+      guard var current = try db.getDocument(id: book.id), current.filePath == book.filePath,
+            current.md5 == book.md5, try !needsSeparateEdition(current, db: db) else {
+        throw BookError("This book changed. Reopen Reading Appearance to keep the existing pages.")
+      }
+      let progress = Double(current.lastPageIndex) / Double(max(1, current.totalPages - 1))
+      current.lastPageIndex = min(count - 1, max(0, Int((progress * Double(count - 1)).rounded())))
+      current.lastPageOffsetY = 0
+      current.filePath = output.lastPathComponent
+      current.totalPages = count
+      try db.withStatement("UPDATE documents SET file_path = ?, total_pages = ? WHERE id = ?") { statement in
+        db.bind(current.filePath, to: 1, in: statement)
+        db.bind(count, to: 2, in: statement)
+        db.bind(current.id.uuidString, to: 3, in: statement)
+        try db.requireDone(statement)
+      }
+      try db.updateDocumentPosition(md5: current.md5, pageIndex: current.lastPageIndex, pageOffsetY: 0)
+      return current
+    }
+    keep = true
+    try? FileManager.default.removeItem(at: source(book))
+    return updated
+  }
+}
+
+struct ReadingAppearance: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var textSize
+  let library: Library
+  let book: Document
+  let topic: UUID
+  let db: Database
+  let changed: (Document) -> Void
+  @State private var options = TypographyOptions.default
+  @State private var separate: Bool?
+  @State private var busy = false
+  @State private var error: String?
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          TypographyControls(options: $options, triggerApply: { _ in })
+          Button("Reset") { options = .default }
+        } footer: {
+          Text(separate == true
+            ? "This book has saved page content or comes from another edition. A new copy will open in this notebook. Existing pages and notes stay together."
+            : "Changing the layout updates this book in every notebook. Your reading position is approximate.")
+        }
+        if busy { ProgressView("Preparing pages…") }
+        if let error { Text(error).foregroundStyle(.red) }
+      }
+      .disabled(busy)
+      .navigationTitle("Reading Appearance").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(separate == true ? "Save Copy" : "Apply") { apply() }.disabled(busy || separate == nil)
+        }
+      }
+    }
+    // The iPad medium sheet clips Reset and hides the edition warning.
+    .presentationDetents(textSize > .large ? [.large] : [.height(510), .large])
+    .interactiveDismissDisabled(busy)
+    .task {
+      options = TypographyOptions.edition(at: library.source(book))
+        ?? TypographyPreferences.shared.options(forDocumentMD5: book.md5)
+      do { separate = try await Task.detached { [library, book, db] in try library.needsSeparateEdition(book, db: db) }.value }
+      catch { self.error = error.localizedDescription }
+    }
+  }
+
+  private func apply() {
+    guard let separate, !busy else { return }
+    busy = true
+    error = nil
+    Task {
+      defer { busy = false }
+      do {
+        let updated = try await library.reflow(book, options: options, separate: separate, topic: topic, db: db)
+        if !CommandLine.arguments.contains("-isolatedStudyTest") {
+          TypographyPreferences.shared.setOptions(options, forDocumentMD5: updated.md5)
+        }
+        changed(updated)
+        dismiss()
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+}

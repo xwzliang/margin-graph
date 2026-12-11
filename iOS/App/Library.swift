@@ -51,6 +51,10 @@ struct MobileApp: App {
             try activate(library, library.open(copy: snapshot))
             return
           }
+          if CommandLine.arguments.contains("-sampleEPUB") {
+            load(try sampleEPUB(in: library.root))
+            return
+          }
           let sample = try samplePDF()
           if CommandLine.arguments.contains("-sampleDeepLinks") {
             load(sample) { book in
@@ -292,7 +296,7 @@ struct Shelf: View {
     case source, snapshot, marginNote, importFolder, exportFolder
     var types: [UTType] {
       switch self {
-      case .source: return [.pdf, .movie, .audio]
+      case .source: return MobileEBook.importTypes
       case .snapshot, .marginNote: return [.data]
       default: return [.folder]
       }
@@ -505,7 +509,7 @@ struct Shelf: View {
 
   private func addMenu(wide: Bool) -> some View {
     Menu {
-      Button("Import PDF or media") {
+      Button("Import PDF, EPUB or media") {
         if tab == .document { importingBook = true }
         else { selection = .source; picking = true }
       }

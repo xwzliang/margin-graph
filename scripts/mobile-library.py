@@ -8,6 +8,7 @@ import re
 import shutil
 import sqlite3
 import uuid
+import zipfile
 
 
 def regular(path):
@@ -36,6 +37,25 @@ def rendered_book(path, digest, directories):
         if regular(candidate):
             with candidate.open("rb") as stream:
                 if b"%PDF-" in stream.read(1024):
+                    return candidate
+    return None
+
+
+def epub_original(catalog, rendered):
+    # Preserve the active PDF on both platforms. A Mac .source_path next
+    # to the restored PDF would trigger automatic repagination on open.
+    candidates = [catalog, rendered.with_suffix(".epub")]
+    sidecar = rendered.with_suffix(".source_path")
+    if regular(sidecar):
+        original = Path(sidecar.read_text(encoding="utf-8").strip())
+        if original.is_absolute():
+            candidates.append(original)
+    for candidate in candidates:
+        if candidate.suffix.lower() != ".epub" or not regular(candidate):
+            continue
+        if zipfile.is_zipfile(candidate):
+            with zipfile.ZipFile(candidate) as archive:
+                if "META-INF/container.xml" in archive.namelist():
                     return candidate
     return None
 
@@ -142,6 +162,7 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
                     path = source / "Sources" / name
                 elif not path.is_absolute():
                     path = database.parent / path
+                catalog = path
                 if not restore and kind not in ("pdf", "audio", "video"):
                     path = rendered_book(path, digest, documents)
                 if path is None or not regular(path):
@@ -150,6 +171,11 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
                     continue
                 target = output / "Sources" / name
                 shutil.copyfile(path, target)
+                if kind == "epub":
+                    # Never follow a path supplied by a transfer on restore.
+                    original = path.with_suffix(".epub") if restore else epub_original(catalog, path)
+                    if original is not None and regular(original):
+                        shutil.copyfile(original, target.with_suffix(".epub"))
                 if kind not in ("audio", "video"):
                     missing += copy_history(copy, history, source, output, identifier, digest, raw or "", target, restore)
                 if restore:

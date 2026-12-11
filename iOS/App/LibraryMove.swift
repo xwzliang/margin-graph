@@ -49,6 +49,8 @@ extension Library {
         paths[book.id] = active
         var names: Set<String> = [active]
         if !book.isMedia {
+          let ebook = ebookSource(book)
+          if fm.fileExists(atPath: ebook.path) { names.insert(ebook.lastPathComponent) }
           names.formUnion(try otherVersions(book, db: db))
           for name in names {
             let links = try versions(book, db: db, at: name)
@@ -76,7 +78,8 @@ extension Library {
     // must never lose its source. Keep originals if cleanup cannot be verified.
     do {
       return try db.transaction(immediate: true) {
-        let referenced = Set(try db.allDocuments().map { source($0).resolvingSymlinksInPath().standardizedFileURL.path })
+        let referenced = Set(try db.allDocuments().flatMap { [source($0), ebookSource($0)] }
+          .map { $0.resolvingSymlinksInPath().standardizedFileURL.path })
         let folder = root.resolvingSymlinksInPath().standardizedFileURL
         return originals.compactMap { file in
           file.remove(inside: [folder], referencedPaths: referenced).map { file.url.lastPathComponent + " — " + $0 }

@@ -337,6 +337,7 @@ struct Reader: View {
   @State private var search = false
   @FocusState private var findingText: Bool
   @State private var crop = false
+  @State private var appearance: Document?
   @State private var ink: Document?
   @State private var versions: VersionRequest?
   @State private var options: DocumentOptions?
@@ -685,6 +686,10 @@ struct Reader: View {
           CopyDeepLink(url: DeepLinkHandler.url(forCard: selected))
         }
         Menu("Documents") { documentChoices }
+        if let book = pages.book, store.library.hasEBook(book) {
+          Button("Reading Appearance", systemImage: "textformat.size") { appearance = book }
+          ShareLink(item: store.library.ebookSource(book)) { Text("Share original EPUB") }
+        }
         if pages.view.document?.outlineRoot != nil {
           Button("Table of contents") { contents = true }
         }
@@ -888,6 +893,15 @@ struct Reader: View {
         .toolbar { Button("Done") { pageCards = nil } }
       }
     }
+    .sheet(item: $appearance) { book in
+      ReadingAppearance(library: store.library, book: book, topic: topic.id, db: db) { updated in
+        store.run {
+          try refresh()
+          show(updated)
+          revealSource += 1
+        }
+      }
+    }
     .sheet(isPresented: $bookmarks) {
       if let book = pages.book, let pdf = pages.view.document {
         Bookmarks(db: db, hash: book.md5, page: pages.page, count: pdf.pageCount) { index in
@@ -990,7 +1004,7 @@ struct Reader: View {
       }.disabled(title.isEmpty)
       Button("Cancel", role: .cancel) {}
     }
-    .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf, .movie, .audio]) { result in
+    .fileImporter(isPresented: $picking, allowedContentTypes: reconnect == nil ? MobileEBook.importTypes : [.pdf, .movie, .audio]) { result in
       store.run {
         store.load(try result.get(), book: reconnect, topic: topic.id) { imported in
           try refresh()
@@ -1013,7 +1027,7 @@ struct Reader: View {
         revealSource += 1
       }
     }
-    Button("Import PDF or media") {
+    Button("Import PDF, EPUB or media") {
       reconnect = nil
       picking = true
     }
@@ -1052,9 +1066,9 @@ struct Reader: View {
     let below = button.midY <= size.height / 2
     let x = max(6, min(button.maxX - 205, size.width - 211))
     let panel = DocumentOptionsMenuView(
-      isReflowable: false, displayMode: pages.displayMode,
+      isReflowable: store.library.hasEBook(menu.book), displayMode: pages.displayMode,
       onSelectDisplayMode: { options = nil; pages.setDisplayMode($0) },
-      onOpenReadingAppearance: {},
+      onOpenReadingAppearance: { options = nil; appearance = menu.book },
       onImportHighlights: { options = nil; importing = menu.book },
       onReplacePDF: { openVersion(menu.book, .replace) },
       onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,
@@ -1095,6 +1109,12 @@ struct Reader: View {
         }
         tool("Page cards", "rectangle.stack") { showPageCards() }
         tool("Open bookmarks", "bookmark") { bookmarks = true }
+        if let book = pages.book, store.library.hasEBook(book) {
+          ViewThatFits(in: .horizontal) {
+            tool("Open reading appearance", "textformat.size") { appearance = book }
+            Color.clear.frame(width: 0, height: 0)
+          }
+        }
         optionsButton
       }
     }
@@ -1244,7 +1264,7 @@ struct Reader: View {
             : "Choose the original file to reconnect this book. Page numbers and highlights depend on the same edition."
         )
       } actions: {
-        Button(pages.book == nil ? "Import PDF or media" : "Locate source") {
+        Button(pages.book == nil ? "Import PDF, EPUB or media" : "Locate source") {
           reconnect = pages.book
           picking = true
         }

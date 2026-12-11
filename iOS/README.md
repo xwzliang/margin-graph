@@ -6,8 +6,22 @@ device builds. The Mac app still builds through Swift Package Manager.
 
 ## Study on mobile
 
-- Start with **Try a sample PDF**, import an unlocked PDF or playable audio
-  or video from Files, or create an empty notebook with **+**.
+- Start with **Try a sample PDF**, import an unprotected EPUB, unlocked PDF,
+  or playable audio or video from Files, or create an empty notebook with **+**.
+- **Import PDF, EPUB or media** accepts EPUBs from Files on the shelf or
+  inside a notebook. The app keeps the original and prints the chapters
+  locally into a searchable PDF in reading order. The contents list jumps
+  to the start of each linked chapter. Publisher scripts and remote assets
+  are disabled. Encrypted chapters are unsupported.
+- Choose **Reading Appearance…** in Document Options, or the type button
+  beside bookmarks when it fits. Adjust font size, spacing and family,
+  then tap **Apply**. Mobile batches changes so each adjustment does not
+  print the whole book again. **Reset** restores the Mac defaults.
+- Reflow updates unmarked mobile editions across notebooks and estimates
+  the new reading position. For books with cards, bookmarks, drawings,
+  PDF history or an imported layout, **Save Copy** adds a separate edition
+  to the current notebook. Existing notes stay attached to their pages.
+  **Share original EPUB** is in the reader’s More menu.
 - The library uses the Mac destinations **Document**, **Study**, **Review**
   and **Reference**. Wide windows put them on the left. Smaller windows
   keep them along the bottom. The magnifying glass searches across sections.
@@ -360,9 +374,13 @@ for an external backup.
 Books already converted on Mac travel as fixed PDFs. The helper checks the
 catalog PDF path and the active document-hash PDF in the adjacent Documents
 folder or the Mac app's Documents store. For a custom conversion directory,
-add `--documents "/path/to/Documents"`. Open an unconverted ebook on Mac
-first. Mobile keeps the rendered pagination. Keep the original ebook on Mac
-for future typography changes.
+add `--documents "/path/to/Documents"`. Open unconverted books on Mac
+before packing a catalog so its existing page references have a PDF.
+For EPUBs the helper also carries the original when available. If only
+the PDF arrived, import the matching EPUB in Files to attach it by hash.
+Restoring on Mac keeps the active PDF and puts the EPUB beside it without
+triggering automatic repagination. Independently rendered Mac and mobile
+editions can have different page breaks.
 
 When a snapshot or library folder contains a retained MarginNote package
 with pending recovery, mobile restores matching formatted comments, assigned
@@ -473,7 +491,7 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for
-ebook conversion and editing complex rich text such as
+other ebook formats and editing complex rich text such as
 tables. Mobile supports automatic and freeform
 maps with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.

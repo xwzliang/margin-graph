@@ -1981,3 +1981,38 @@ extension MobileTests {
     button("OK").tap()
   }
 }
+
+extension MobileTests {
+  func testNativeEPUBAppearance() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleEPUB"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 20), label + app.debugDescription)
+      button.tap()
+    }
+    tap("book-Field notes")
+    if !app.buttons["Document Options"].exists { tap("Read") }
+    tap("Document Options")
+    let appearance = app.buttons["Reading Appearance…"]
+    XCTAssertTrue(appearance.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(appearance.frame))
+    appearance.tap()
+    tap("Reset")
+    tap("Increase font size")
+    XCTAssertTrue(app.staticTexts["16 pt"].exists)
+    tap("2.00x")
+    tap("Apply")
+    XCTAssertTrue(app.navigationBars["Reading Appearance"].waitForNonExistence(timeout: 30), app.debugDescription)
+    tap("More")
+    tap("Reading Appearance")
+    XCTAssertTrue(app.buttons["2.00x"].isSelected)
+    XCTAssertTrue(app.staticTexts["16 pt"].exists)
+    tap("Cancel")
+    tap("More")
+    tap("Table of contents")
+    tap("Recall")
+  }
+}

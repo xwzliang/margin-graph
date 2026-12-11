@@ -36,15 +36,58 @@ public struct TypographySettingsPopoverView: View {
 
             Divider()
 
+            TypographyControls(options: $options, triggerApply: triggerApply)
+
+            // Status Note
+            HStack {
+                Text("Reflowable eBook Format")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                if isApplying {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 280)
+    }
+
+    private func triggerApply(_ newOptions: TypographyOptions) {
+        isApplying = true
+        onApply(newOptions)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            isApplying = false
+        }
+    }
+}
+
+struct TypographyControls: View {
+    @Binding var options: TypographyOptions
+    let triggerApply: (TypographyOptions) -> Void
+
+    #if os(iOS)
+    private let labelFont = Font.subheadline.weight(.medium)
+    private let valueFont = Font.system(.subheadline, design: .monospaced).weight(.semibold)
+    private let buttonSize = CGSize(width: 30, height: 30)
+    #else
+    private let labelFont = Font.system(size: 11, weight: .medium)
+    private let valueFont = Font.system(size: 11, weight: .semibold, design: .monospaced)
+    private let buttonSize = CGSize(width: 28, height: 22)
+    #endif
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
             // 1. Font Size Control
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Font Size")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(labelFont)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text("\(Int(options.fontSize.rounded())) pt")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(valueFont)
                         .foregroundStyle(.primary)
                 }
 
@@ -54,9 +97,10 @@ public struct TypographySettingsPopoverView: View {
                     } label: {
                         Image(systemName: "textformat.size.smaller")
                             .font(.system(size: 12))
-                            .frame(width: 28, height: 22)
+                            .frame(width: buttonSize.width, height: buttonSize.height)
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityLabel("Decrease font size")
                     .disabled(options.fontSize <= 11)
 
                     Slider(
@@ -73,15 +117,17 @@ public struct TypographySettingsPopoverView: View {
                             triggerApply(options)
                         }
                     }
+                    .accessibilityLabel("Font Size")
 
                     Button {
                         adjustFontSize(by: 1)
                     } label: {
                         Image(systemName: "textformat.size.larger")
                             .font(.system(size: 12))
-                            .frame(width: 28, height: 22)
+                            .frame(width: buttonSize.width, height: buttonSize.height)
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityLabel("Increase font size")
                     .disabled(options.fontSize >= 26)
                 }
             }
@@ -90,11 +136,11 @@ public struct TypographySettingsPopoverView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Line Spacing")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(labelFont)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text(String(format: "%.2fx", options.lineSpacing))
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(valueFont)
                         .foregroundStyle(.primary)
                 }
 
@@ -116,7 +162,7 @@ public struct TypographySettingsPopoverView: View {
             // 3. Font Style Control
             VStack(alignment: .leading, spacing: 6) {
                 Text("Font Family")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(labelFont)
                     .foregroundStyle(.secondary)
 
                 Picker("Font Family", selection: Binding(
@@ -133,21 +179,7 @@ public struct TypographySettingsPopoverView: View {
                 .pickerStyle(.menu)
                 .labelsHidden()
             }
-
-            // Status Note
-            HStack {
-                Text("Reflowable eBook Format")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                if isApplying {
-                    ProgressView()
-                        .controlSize(.mini)
-                }
-            }
         }
-        .padding(14)
-        .frame(maxWidth: 280)
     }
 
     private func adjustFontSize(by delta: CGFloat) {
@@ -155,13 +187,5 @@ public struct TypographySettingsPopoverView: View {
         guard newSize != options.fontSize else { return }
         options.fontSize = newSize
         triggerApply(options)
-    }
-
-    private func triggerApply(_ newOptions: TypographyOptions) {
-        isApplying = true
-        onApply(newOptions)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            isApplying = false
-        }
     }
 }

@@ -2190,3 +2190,95 @@ extension StudyTests {
     }
   }
 }
+
+extension StudyTests {
+  func testNativeEPUBPaginationAndTypography() async throws {
+    let input = try sampleEPUB(in: library.root)
+    func render(_ options: TypographyOptions) async throws -> PDFDocument {
+      let output = library.root.appending(path: UUID().uuidString + ".pdf")
+      let title = try await MobileEBook.convert(input, to: output, title: "Fallback", options: options)
+      XCTAssertEqual(title, "Field notes")
+      let pdf = try XCTUnwrap(PDFDocument(url: output))
+      XCTAssertEqual(pdf.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String, "Sample author")
+      XCTAssertEqual(pdf.outlineRoot?.numberOfChildren, 2)
+      XCTAssertTrue(pdf.page(at: 0)?.string?.contains("Observation 1.") == true)
+      XCTAssertTrue(pdf.page(at: pdf.pageCount - 1)?.string?.contains("Active recall") == true)
+      XCTAssertEqual(pdf.outlineRoot?.child(at: 1)?.destination?.page, pdf.page(at: pdf.pageCount - 1))
+      let text = try XCTUnwrap(pdf.string)
+      XCTAssertFalse(text.contains("Publisher script ran"))
+      for index in 1...50 { XCTAssertTrue(text.contains("Observation \(index)."), "Missing paragraph \(index)") }
+      let page = try XCTUnwrap(pdf.page(at: pdf.pageCount - 1))
+      let rgb = try XCTUnwrap(CGContext(data: nil, width: 120, height: 170, bitsPerComponent: 8,
+        bytesPerRow: 480, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      rgb.scaleBy(x: 0.2, y: 0.2)
+      page.draw(with: .mediaBox, to: rgb)
+      let pixels = try XCTUnwrap(rgb.data).assumingMemoryBound(to: UInt8.self)
+      XCTAssertTrue(stride(from: 0, to: 480 * 170, by: 4).contains {
+        pixels[$0] > 200 && pixels[$0 + 1] < 50 && pixels[$0 + 2] < 50
+      }, "Missing local SVG illustration")
+      return pdf
+    }
+    let small = try await render(.default)
+    let large = try await render(TypographyOptions(fontSize: 26, lineSpacing: 2, fontStyle: .serif))
+    XCTAssertGreaterThan(small.pageCount, 2)
+    XCTAssertGreaterThan(large.pageCount, small.pageCount)
+  }
+}
+
+extension StudyTests {
+  func testNativeEPUBImportReflowAndTransfer() async throws {
+    let db = try Database(inMemory: true)
+    let input = try sampleEPUB(in: library.root)
+    let book = try await library.importSource(input, db: db)
+    XCTAssertEqual(book.md5, try MobileEBook.hash(input))
+    let same = try await library.importSource(input, db: db)
+    XCTAssertEqual(same.id, book.id)
+    XCTAssertEqual(try db.allTopics().count, 1)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    XCTAssertTrue(library.hasEBook(book))
+    XCTAssertFalse(try library.needsSeparateEdition(book, db: db))
+    let options = TypographyOptions(fontSize: 23, lineSpacing: 1.75, fontStyle: .monospace)
+    let updated = try await library.reflow(book, options: options, separate: false, topic: topic.id, db: db)
+    XCTAssertEqual(updated.id, book.id)
+    XCTAssertEqual(updated.md5, book.md5)
+    XCTAssertEqual(TypographyOptions.edition(at: library.source(updated)), options)
+    XCTAssertEqual(try db.getDocument(id: book.id)?.filePath, updated.filePath)
+    try db.setBookmark(md5: book.md5, pageIndex: 1, isBookmarked: true)
+    XCTAssertTrue(try library.needsSeparateEdition(updated, db: db))
+    try db.setBookmark(md5: book.md5, pageIndex: 1, isBookmarked: false)
+    let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Keep this page", startPage: 1)
+    try db.insertCard(card)
+    XCTAssertTrue(try library.needsSeparateEdition(updated, db: db))
+    let before = try Data(contentsOf: library.source(updated))
+    let files = try FileManager.default.contentsOfDirectory(atPath: library.root.path).sorted()
+    do {
+      _ = try await library.reflow(book, options: .default, separate: true, topic: topic.id, db: db)
+      XCTFail("A stale editor must not copy a superseded edition")
+    } catch is EPUBPublication.Invalid {}
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.root.path).sorted(), files)
+    XCTAssertEqual(try db.documentsForTopic(id: topic.id).count, 1)
+    do {
+      _ = try await library.reflow(updated, options: .default, separate: false, topic: topic.id, db: db)
+      XCTFail("Must preserve a newly annotated edition")
+    } catch is EPUBPublication.Invalid {}
+    let copy = try await library.reflow(updated, options: .default, separate: true, topic: topic.id, db: db)
+    XCTAssertNotEqual(copy.md5, book.md5)
+    XCTAssertEqual(try db.documentsForTopic(id: topic.id).count, 2)
+    XCTAssertEqual(try db.getCard(id: card.id)?.bookMD5, book.md5)
+    XCTAssertEqual(try Data(contentsOf: library.source(updated)), before)
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 0)
+    let restored = Library(stagingIn: library.root)
+    let (_, lost) = try restored.importFolder(folder)
+    XCTAssertEqual(lost, 0)
+    XCTAssertEqual(try Data(contentsOf: restored.ebookSource(updated)), try Data(contentsOf: input))
+    XCTAssertEqual(TypographyOptions.edition(at: restored.source(updated)), options)
+    let target = Library(stagingIn: library.root)
+    try FileManager.default.createDirectory(at: target.root, withIntermediateDirectories: true)
+    let other = try Database(inMemory: true)
+    XCTAssertTrue(try library.move([copy], db: db, to: target, target: other).isEmpty)
+    XCTAssertTrue(target.hasEBook(copy))
+    XCTAssertFalse(library.hasEBook(copy))
+    XCTAssertTrue(library.hasEBook(updated))
+  }
+}

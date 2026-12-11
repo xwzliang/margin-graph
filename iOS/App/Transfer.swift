@@ -63,6 +63,11 @@ struct Library: Identifiable {
     let staged = root.appending(path: UUID().uuidString).appendingPathExtension(url.pathExtension)
     try FileManager.default.copyItem(at: url, to: staged)
     defer { try? FileManager.default.removeItem(at: staged) }
+    if url.pathExtension.lowercased() == "epub" {
+      guard replacing == nil else { throw EPUBPublication.Invalid("Reconnect the exact rendered PDF to preserve page positions.") }
+      return try await importEPUB(staged, title: url.deletingPathExtension().lastPathComponent,
+                                  db: db, topic: topic, folder: folder)
+    }
     let type = UTType(filenameExtension: url.pathExtension)
     let media = type?.conforms(to: .movie) == true || type?.conforms(to: .audio) == true
     guard replacing == nil || replacing?.isMedia == media else {
@@ -105,19 +110,23 @@ struct Library: Identifiable {
           book.filePath = destination.lastPathComponent
           try db.insertDocument(book, deduplicateByTitle: false)
         }
-        if let topic {
-          try db.addDocument(to: topic, md5: book.md5)
-        } else if replacing == nil, try db.topicIDsForCardBookMD5(book.md5).isEmpty {
-          if try !db.allTopics().contains(where: { $0.bookMD5List.contains(book.md5) }) {
-            try db.insertTopic(Topic(title: book.title, bookMD5List: [book.md5]))
-          }
-        }
+        try attach(book, db: db, topic: topic, createNotebook: replacing == nil)
       }
     } catch {
       if newFile { try? FileManager.default.removeItem(at: destination) }
       throw error
     }
     return book
+  }
+
+  func attach(_ book: Document, db: Database, topic: UUID?, createNotebook: Bool) throws {
+    if let topic {
+      try db.addDocument(to: topic, md5: book.md5)
+    } else if createNotebook, try db.topicIDsForCardBookMD5(book.md5).isEmpty {
+      if try !db.allTopics().contains(where: { $0.bookMD5List.contains(book.md5) }) {
+        try db.insertTopic(Topic(title: book.title, bookMD5List: [book.md5]))
+      }
+    }
   }
 }
 
@@ -225,6 +234,14 @@ extension Library {
     if !exporting { try fm.createDirectory(at: media, withIntermediateDirectories: true) }
     var missing = 0
     for book in try db.allDocuments() {
+      if !book.isMedia {
+        let original = ebookSource(book)
+        let archived = sources.appendingPathComponent(original.lastPathComponent)
+        let input = exporting ? original : archived
+        if fm.fileExists(atPath: input.path) {
+          try Self.copyFile(input, to: exporting ? archived : original)
+        }
+      }
       let local = source(book)
       let portable = sources.appendingPathComponent(book.isMedia ? local.lastPathComponent : book.originalPDFName)
       if !book.isMedia {
