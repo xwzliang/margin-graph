@@ -2089,3 +2089,18 @@ the same whitespace normalization used on save.
   Verify the last searchable line, content height after reflow, and the original
   suffix and bytes after a library transfer. A successful PDF write alone can
   leave a reader with missing illustrations.
+
+### Editing native RTF note tables on mobile
+
+- An iOS TextKit 1 text view can lay out and serialize imported Mac table
+  paragraphs through the public RTF APIs. Check the emitted cell and row
+  controls before editing. Keep the original bytes on an unchanged draft.
+  Use standard text scaling when reading and writing a table. Check the
+  saved RTF with AppKit for cell coordinates, borders and font sizes.
+- Keep the default UIKit editor for ordinary rich text. Switching those
+  drafts to TextKit 1 can change font substitution for an emoji inside a
+  mixed bold and italic selection.
+- Apply a short preview's height limit after laying out the complete table.
+  Setting maximumNumberOfLines on the TextKit 1 container inside a row can
+  repeatedly invalidate the same glyph range and stall the outline on iOS
+  18.1. Exercise a table from the outline as well as the full editor.

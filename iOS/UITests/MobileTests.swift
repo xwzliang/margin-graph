@@ -507,6 +507,58 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testEditNoteTable() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTable"]
+    app.launch()
+    openStudy(app)
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 10))
+    notebook.tap()
+    tap("Outline")
+    func openTable() {
+      tap("Survey")
+      openSelectedEditor(app)
+      tap("Formatted notes")
+    }
+    openTable()
+    let note = app.textViews["Note text"]
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    let capture = XCTAttachment(screenshot: app.screenshot())
+    capture.name = "Editable survey table"
+    capture.lifetime = .keepAlways
+    add(capture)
+    let cell = note.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 80, dy: 87))
+    cell.tap()
+    note.typeText("Breezy")
+    let expected = note.value as? String
+    let lines = expected?.components(separatedBy: "\n") ?? []
+    guard lines.count == 7 else { return XCTFail("Unexpected table contents: \(lines)") }
+    XCTAssertTrue(lines[4].contains("Breezy"))
+    XCTAssertEqual(lines[4].replacingOccurrences(of: "Breezy", with: ""), "Calm")
+    XCTAssertEqual(Array(lines.prefix(4)), ["Checklist", "Question", "Answer", "Weather?"])
+    XCTAssertEqual(Array(lines.suffix(2)), ["End note.", ""])
+    tap("Apply")
+    tap("Save")
+    openTable()
+    XCTAssertEqual(note.value as? String, expected)
+    cell.tap()
+    note.typeText("Cloudy")
+    XCTAssertTrue((note.value as? String)?.contains("Cloudy") == true)
+    let cancel = app.navigationBars["Formatted notes"].buttons["Cancel"]
+    XCTAssertTrue(cancel.isHittable && app.frame.contains(cancel.frame))
+    cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    tap("Formatted notes")
+    XCTAssertEqual(note.value as? String, expected)
+  }
+
   func testFormattedNote() {
     continueAfterFailure = false
     let app = XCUIApplication()

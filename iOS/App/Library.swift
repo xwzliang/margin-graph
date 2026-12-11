@@ -150,6 +150,14 @@ struct MobileApp: App {
                 title: "Reading", notesText: "Page note", startPage: 0))
               try self.refresh()
             }
+          } else if CommandLine.arguments.contains("-sampleTable") {
+            load(sample) { book in
+              guard let topic = try fixture.allTopics().first else { return }
+              let comment = sampleTableComment()
+              try fixture.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Survey",
+                notesText: comment.text, startPage: 0, richComments: [comment]))
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleMapDrag") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }

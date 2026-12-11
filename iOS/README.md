@@ -304,9 +304,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   Tap **Apply** to update the draft and **Save** to
   store the card. Cancel inside the editor to discard that round of edits.
   The library keeps searchable text alongside Mac-compatible RTF.
-- Mobile shows a read-only text preview for detected tables, embedded
-  objects, unreadable RTF or comments that no longer match the note.
-  Use the Mac for complex formatting. Applying edits combines supported
+- Open **Formatted notes** to edit text inside an existing RTF table. Tap a
+  cell to type or select text for the formatting controls. **Apply** returns
+  to the card draft and **Save** commits it. Tables also appear in card
+  previews, the outline, MindMap and review. Mobile preserves the original
+  RTF when the note is opened and closed without edits.
+- Embedded objects, unreadable RTF, table structures that UIKit cannot
+  round-trip, and comments that no longer match the note open read-only. Applying edits combines supported
   fragments into one RTF block and may normalize fonts and spacing.
   Previews keep colored text and highlights together and adapt ordinary
   black text to the surrounding theme. Review reveals cloze answers as
@@ -562,8 +566,7 @@ a live Mac library with a snapshot. There is no automatic merge or sync.
 
 The mobile target compiles shared database, model, layout, review and
 export sources directly. Use the Mac for
-other ebook formats and editing complex rich text such as
-tables. Mobile supports automatic and freeform
+other ebook formats and complex rich text containing embedded objects. Mobile supports automatic and freeform
 maps with reference lines. External media assets embedded in desktop
 cards are not transferred by copying the database alone.
 

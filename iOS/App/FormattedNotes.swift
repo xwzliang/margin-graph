@@ -1,71 +1,15 @@
 import SwiftUI
 import UIKit
 
-// Desktop comments are ordered fragments within the searchable plain text.
-// Keep the original bytes unless the user actually changes the formatted draft.
-enum FormattedNote {
-  static let unsupported = DatabaseError.open(
-    "This note contains formatting that needs the Mac editor. Its original data is preserved.")
-
-  static func decode(_ text: String, _ comments: [RichNoteComment]) throws -> NSAttributedString {
-    let plain: [NSAttributedString.Key: Any] = [
-      .font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: UIColor.black,
-    ]
-    let result = NSMutableAttributedString(string: "")
-    var start = text.startIndex
-    for comment in comments {
-      guard !comment.text.isEmpty,
-        let range = text.range(of: comment.text, range: start..<text.endIndex),
-        comment.rtf.starts(with: Data("{\\rtf".utf8)),
-        let raw = String(data: comment.rtf, encoding: .isoLatin1),
-        raw.range(
-          of:
-            #"\\(?:trowd|intbl|cellx|pict|object|shp|field|footnote|annotation|listtable|pntext|bin)\b|\\(?:cellx|bin)\d"#,
-          options: [.regularExpression, .caseInsensitive]) == nil,
-        let rich = try? NSAttributedString(
-          data: comment.rtf,
-          options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil),
-        rich.string == comment.text
-      else { throw unsupported }
-      result.append(
-        NSAttributedString(string: String(text[start..<range.lowerBound]), attributes: plain))
-      result.append(rich)
-      start = range.upperBound
-    }
-    result.append(NSAttributedString(string: String(text[start...]), attributes: plain))
-    return result
-  }
-
-  static func encode(_ value: NSAttributedString) throws -> [RichNoteComment]? {
-    guard value.length > 0 else { return nil }
-    let range = NSRange(location: 0, length: value.length)
-    var attachment = false
-    value.enumerateAttribute(.attachment, in: range) { item, _, stop in
-      if item != nil {
-        attachment = true
-        stop.pointee = true
-      }
-    }
-    guard !attachment else {
-      throw DatabaseError.open(
-        "Remove pasted attachments before saving. Use image excerpts for pictures.")
-    }
-    let data = try value.data(
-      from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
-    let comments = [RichNoteComment(text: value.string, rtf: data)]
-    _ = try decode(value.string, comments)
-    return comments
-  }
-}
-
 struct NotePreview: View {
   let card: NoteCard
   var compact = false
   var mapLinks = false
-  @State private var styled: AttributedString?
+  @State private var styled: RenderedNote?
   var body: some View {
-    Group {
-      if let styled { Text(styled) }
+    VStack(alignment: .leading, spacing: 0) {
+      if case .table(let table) = styled { TablePreview(value: table, onMap: mapLinks) }
+      else if case .text(let value) = styled { Text(value) }
       else if mapLinks { Text(NoteTextLinks.attributed(card.notesText)) }
       else { Text(NoteTextLinks.displayText(card.notesText)) }
     }
@@ -85,59 +29,79 @@ struct NotePreview: View {
   }
 }
 
-private extension UIColor {
-  func isGray(_ level: CGFloat) -> Bool {
-    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
-    return getRed(&r, green: &g, blue: &b, alpha: &alpha)
-      && r == level && g == level && b == level && alpha == 1
+private enum RenderedNote {
+  case text(AttributedString)
+  case table(NSAttributedString)
+}
+
+private actor PreviewRenderer {
+  static let shared = PreviewRenderer()
+
+  func render(_ content: String, comments: [RichNoteComment], compact: Bool, mapLinks: Bool) -> RenderedNote? {
+    guard let value = MobileNoteText.preview(content, comments: comments, compact: compact, mapLinks: mapLinks) else { return nil }
+    if comments.contains(where: FormattedNote.containsTable) { return .table(value) }
+    return (try? AttributedString(value, including: \.uiKit)).map(RenderedNote.text)
   }
 }
 
-// Serialize RTF decoding away from the main thread when a large map opens.
-actor PreviewRenderer {
-  static let shared = PreviewRenderer()
-  func render(_ text: String, comments: [RichNoteComment], compact: Bool, mapLinks: Bool = false) -> AttributedString? {
-    guard !Task.isCancelled, let decoded = try? FormattedNote.decode(text, comments)
-    else { return nil }
-    let value = NSMutableAttributedString(attributedString: decoded)
-    let range = NSRange(location: 0, length: value.length)
-    // Keep explicit ink and paper together on dark cards. Ordinary black text
-    // on white can inherit the surrounding adaptive foreground and background.
-    decoded.enumerateAttributes(in: range) { attrs, run, _ in
-      let ink = attrs[.foregroundColor] as? UIColor ?? .black
-      let paper = attrs[.backgroundColor] as? UIColor ?? .white
-      if ink.isGray(0), paper.isGray(1) {
-        value.removeAttribute(.foregroundColor, range: run)
-        value.removeAttribute(.backgroundColor, range: run)
-      } else {
-        value.addAttributes([.foregroundColor: ink, .backgroundColor: paper], range: run)
-      }
+// SwiftUI Text drops TextKit table blocks. Let the native layout manager
+// measure wrapped cells in the actual pane, including after rotation.
+private struct TablePreview: UIViewRepresentable {
+  let value: NSAttributedString
+  let onMap: Bool
+  @Environment(\.lineLimit) private var lineLimit
+  @Environment(\.openURL) private var openURL
+
+  final class Surface: UITextView {
+    var follow: ((URL) -> Void)?
+    func link(at point: CGPoint) -> URL? {
+      let index = layoutManager.glyphIndex(for: point, in: textContainer)
+      guard index < layoutManager.numberOfGlyphs,
+            layoutManager.boundingRect(forGlyphRange: NSRange(location: index, length: 1), in: textContainer).contains(point)
+      else { return nil }
+      let character = layoutManager.characterIndexForGlyph(at: index)
+      return textStorage.attribute(.link, at: character, effectiveRange: nil) as? URL
     }
-    if compact {
-      decoded.enumerateAttribute(.font, in: range) { font, run, _ in
-        if let font = font as? UIFont {
-          value.addAttribute(
-            .font, value: font.withSize(UIFont.preferredFont(forTextStyle: .caption1).pointSize),
-            range: run)
-        }
-      }
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+      super.point(inside: point, with: event) && link(at: point) != nil
     }
-    // Replace from the end after styling so all UTF-16 ranges still refer to the original.
-    for reference in NoteTextLinks.references(in: text).reversed() {
-      value.replaceCharacters(in: reference.range, with: reference.label)
-      if mapLinks {
-        let label = NSRange(location: reference.range.location, length: (reference.label as NSString).length)
-        value.addAttributes([.link: DeepLinkHandler.url(forCard: reference.target),
-                             .foregroundColor: UIColor.systemBlue,
-                             .underlineStyle: NSUnderlineStyle.single.rawValue], range: label)
-      }
+    @objc func tapped(_ tap: UITapGestureRecognizer) {
+      if let url = link(at: tap.location(in: self)) { follow?(url) }
     }
-    return try? AttributedString(value, including: \.uiKit)
+  }
+
+  func makeUIView(context: Context) -> Surface {
+    let view = Surface(usingTextLayoutManager: false)
+    view.isEditable = false
+    view.isSelectable = false
+    view.isScrollEnabled = false
+    view.textContainerInset = .zero
+    view.textContainer.lineFragmentPadding = 0
+    view.backgroundColor = onMap ? .clear : .white
+    view.overrideUserInterfaceStyle = .light
+    view.addGestureRecognizer(UITapGestureRecognizer(target: view, action: #selector(Surface.tapped(_:))))
+    return view
+  }
+
+  func updateUIView(_ view: Surface, context: Context) {
+    if !view.attributedText.isEqual(to: value) { view.attributedText = value }
+    view.follow = { openURL($0) }
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, uiView: Surface, context: Context) -> CGSize? {
+    guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+    let fullHeight = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    // A TextKit line limit can end inside a row and repeatedly invalidate it.
+    // Lay out the whole table, then clip the preview to the available lines.
+    guard let lineLimit, value.length > 0 else { return CGSize(width: width, height: ceil(fullHeight)) }
+    let font = value.attribute(.font, at: 0, effectiveRange: nil) as? UIFont ?? UIFont.preferredFont(forTextStyle: .body)
+    return CGSize(width: width, height: ceil(min(fullHeight, CGFloat(lineLimit) * font.lineHeight)))
   }
 }
 
 @MainActor final class NoteDraft: NSObject, ObservableObject, UITextViewDelegate {
-  let view = UITextView()
+  let view: UITextView
+  private let editingTable: Bool
   private var original = NSAttributedString(string: "")
   @Published private(set) var readOnly = false
   @Published private(set) var changed = false
@@ -149,6 +113,8 @@ actor PreviewRenderer {
   @Published private(set) var size: CGFloat = 0
 
   init(card: NoteCard) {
+    editingTable = card.richComments?.contains(where: FormattedNote.containsTable) == true
+    view = editingTable ? UITextView(usingTextLayoutManager: false) : UITextView()
     super.init()
     view.overrideUserInterfaceStyle = .light
     view.backgroundColor = .white
@@ -266,7 +232,7 @@ actor PreviewRenderer {
     view.unmarkText()
     let value = view.textStorage
     guard changed, !original.isEqual(to: value) else { return }
-    let comments = try FormattedNote.encode(value)
+    let comments = try FormattedNote.encode(value, standardScaling: editingTable)
     card.notesText = value.string
     card.richComments = comments
   }
@@ -442,3 +408,41 @@ struct FormattedEditor: View {
     }.accessibilityIdentifier("note.selectAll")
   }
 }
+
+#if DEBUG
+func sampleTableComment() -> RichNoteComment {
+  let raw = #"""
+      {\rtf1\ansi\ansicpg1252\cocoartf2822
+      \cocoatextscaling0\cocoaplatform0{\fonttbl\f0\froman\fcharset0 Times-Bold;\f1\froman\fcharset0 Times-Roman;}
+      {\colortbl;\red255\green255\blue255;\red0\green0\blue0;}
+      {\*\expandedcolortbl;;\cssrgb\c0\c0\c0;}
+      \deftab720
+      \pard\pardeftab720\sa280\partightenfactor0
+
+      \f0\b\fs28 \cf0 \expnd0\expndtw0\kerning0
+      \outl0\strokewidth0 \strokec2 Checklist\
+
+      \itap1\trowd \taflags0 \trgaph108\trleft-108 \trbrdrt\brdrs\brdrw20\brdrcf2 \trbrdrl\brdrs\brdrw20\brdrcf2 \trbrdrr\brdrs\brdrw20\brdrcf2
+      \clvertalc \clshdrawnil \clwWidth920\clftsWidth3 \clbrdrt\brdrs\brdrw20\brdrcf2 \clbrdrl\brdrs\brdrw20\brdrcf2 \clbrdrb\brdrs\brdrw20\brdrcf2 \clbrdrr\brdrs\brdrw20\brdrcf2 \clpadt20 \clpadl20 \clpadb20 \clpadr20 \gaph\cellx4320
+      \clvertalc \clshdrawnil \clwWidth746\clftsWidth3 \clbrdrt\brdrs\brdrw20\brdrcf2 \clbrdrl\brdrs\brdrw20\brdrcf2 \clbrdrb\brdrs\brdrw20\brdrcf2 \clbrdrr\brdrs\brdrw20\brdrcf2 \clpadt20 \clpadl20 \clpadb20 \clpadr20 \gaph\cellx8640
+      \pard\intbl\itap1\pardeftab720\partightenfactor0
+
+      \fs24 \cf0 Question
+      \f1\b0 \cell
+      \pard\intbl\itap1\pardeftab720\partightenfactor0
+      \cf0 Answer\cell \row
+
+      \itap1\trowd \taflags0 \trgaph108\trleft-108 \trbrdrl\brdrs\brdrw20\brdrcf2 \trbrdrb\brdrs\brdrw20\brdrcf2 \trbrdrr\brdrs\brdrw20\brdrcf2
+      \clvertalc \clshdrawnil \clwWidth920\clftsWidth3 \clbrdrt\brdrs\brdrw20\brdrcf2 \clbrdrl\brdrs\brdrw20\brdrcf2 \clbrdrb\brdrs\brdrw20\brdrcf2 \clbrdrr\brdrs\brdrw20\brdrcf2 \clpadt20 \clpadl20 \clpadb20 \clpadr20 \gaph\cellx4320
+      \clvertalc \clshdrawnil \clwWidth746\clftsWidth3 \clbrdrt\brdrs\brdrw20\brdrcf2 \clbrdrl\brdrs\brdrw20\brdrcf2 \clbrdrb\brdrs\brdrw20\brdrcf2 \clbrdrr\brdrs\brdrw20\brdrcf2 \clpadt20 \clpadl20 \clpadb20 \clpadr20 \gaph\cellx8640
+      \pard\intbl\itap1\pardeftab720\partightenfactor0
+      \cf0 Weather?\cell
+      \pard\intbl\itap1\pardeftab720\partightenfactor0
+      \cf0 Calm\cell \lastrow\row
+      \pard\pardeftab720\sa240\partightenfactor0
+      \cf0 End note.\
+      }
+      """#
+  return RichNoteComment(text: "Checklist\nQuestion\nAnswer\nWeather?\nCalm\nEnd note.\n", rtf: Data(raw.utf8))
+}
+#endif

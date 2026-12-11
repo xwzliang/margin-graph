@@ -482,9 +482,9 @@ extension StudyTests {
     draft.color(.backgroundColor, .yellow)
     XCTAssertEqual(draft.view.selectedRange, selection)
     try draft.apply(to: &card)
-    let preview = await PreviewRenderer.shared.render(
+    let preview = MobileNoteText.preview(
       card.notesText, comments: try XCTUnwrap(card.richComments), compact: true)
-    let rendered = try NSAttributedString(XCTUnwrap(preview), including: \.uiKit)
+    let rendered = try XCTUnwrap(preview)
     XCTAssertNil(rendered.attribute(.foregroundColor, at: 0, effectiveRange: nil))
     XCTAssertNil(rendered.attribute(.backgroundColor, at: 0, effectiveRange: nil))
     for (key, expected) in [(NSAttributedString.Key.foregroundColor, UIColor.blue),
@@ -2854,5 +2854,58 @@ extension StudyTests {
     try FileManager.default.createDirectory(at: target.root, withIntermediateDirectories: true)
     XCTAssertTrue(try restored.move([updated], db: copy, to: target, target: Database(inMemory: true)).isEmpty)
     XCTAssertEqual(try Data(contentsOf: target.ebookSource(updated)), original)
+  }
+}
+
+extension StudyTests {
+  @MainActor func testImportedTableKeepsSurroundingTextAndEmptyCells() throws {
+    let rtf = #"{\rtf1\ansi\fs36\b Checklist\b0\par\trowd\cellx2500\cellx3500\intbl Question\cell Yes\cell\row}"#
+    let block = RichNoteComment(text: "Checklist\nQuestion\nYes", rtf: Data(rtf.utf8))
+    let contents = "Before\n" + block.text + "\nAfter"
+    var card = NoteCard(topicId: UUID(), notesText: contents, richComments: [block])
+    let draft = NoteDraft(card: card)
+    XCTAssertFalse(draft.readOnly)
+    XCTAssertEqual(draft.view.text, contents)
+    let storage = draft.view.textStorage
+    storage.deleteCharacters(in: (contents as NSString).range(of: "Yes"))
+    draft.textViewDidChange(draft.view)
+    try draft.apply(to: &card)
+    XCTAssertEqual(card.notesText, contents.replacingOccurrences(of: "Yes", with: ""))
+    XCTAssertTrue(FormattedNote.containsTable(try XCTUnwrap(card.richComments?.first)))
+    XCTAssertFalse(NoteDraft(card: card).readOnly)
+  }
+
+  @MainActor func testMacTableCellEditing() throws {
+    let comment = sampleTableComment()
+    var card = NoteCard(topicId: UUID(), notesText: comment.text, richComments: [comment])
+    let draft = NoteDraft(card: card)
+    XCTAssertFalse(draft.readOnly)
+    try draft.apply(to: &card)
+    XCTAssertEqual(card.richComments, [comment])
+    let view = draft.view
+    view.frame = CGRect(x: 0, y: 0, width: 420, height: 600)
+    view.layoutIfNeeded()
+    func caret(_ word: String) throws -> CGRect {
+      let range = (view.text as NSString).range(of: word)
+      return view.caretRect(for: try XCTUnwrap(view.position(from: view.beginningOfDocument, offset: range.location)))
+    }
+    let first = try caret("Question"), second = try caret("Answer")
+    let bottomLeft = try caret("Weather?"), bottomRight = try caret("Calm")
+    XCTAssertGreaterThan(bottomLeft.minY, second.maxY)
+    XCTAssertEqual(bottomLeft.midY, bottomRight.midY, accuracy: 2)
+    XCTAssertEqual(bottomRight.minX, second.minX, accuracy: 1)
+    XCTAssertGreaterThan(second.minX, first.minX + 20)
+    let range = (view.text as NSString).range(of: "Calm")
+    view.textStorage.replaceCharacters(in: range, with: "Calmer 🌿")
+    draft.textViewDidChange(view)
+    try draft.apply(to: &card)
+    XCTAssertTrue(card.notesText.contains("Calmer 🌿"))
+    let edited = try XCTUnwrap(card.richComments?.first)
+    let attachment = XCTAttachment(data: edited.rtf, uniformTypeIdentifier: "public.rtf")
+    attachment.name = "Edited checklist table"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    XCTAssertTrue(FormattedNote.containsTable(edited))
+    XCTAssertEqual(try FormattedNote.decode(card.notesText, [edited]).string, card.notesText)
   }
 }

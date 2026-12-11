@@ -77,6 +77,7 @@
 		BA49DE74A0A846E9933B4520 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA49DE74A0A846E9933B4521 /* Workspace.swift */; };
 		DFDF64E8D28A4C3BA84585B0 /* ImageText.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFDF64E8D28A4C3BA84585B1 /* ImageText.swift */; };
 		352180F13F47463A801DB2C9 /* FormattedNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB65EE84BADB4F06AE447AC8 /* FormattedNotes.swift */; };
+		F93F0D318B0C462F9FB99D94 /* MobileNoteText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 207FBA61CA9A4E079CE70230 /* MobileNoteText.swift */; };
 		A8C422DE7158436BA513DD01 /* CardLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8C422DE7158436BA513DD02 /* CardLinks.swift */; };
 		D8C422DE7158436BA513DD01 /* Passages.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8C422DE7158436BA513DD02 /* Passages.swift */; };
 		20B51E7D95D242DAB7E6C401 /* HighlightHandles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20B51E7D95D242DAB7E6C402 /* HighlightHandles.swift */; };
@@ -132,6 +133,7 @@
 		11C8759A4CF5BA8211C38BF7 /* MobileTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MobileTests.swift; path = UITests/MobileTests.swift; sourceTree = "<group>"; };
 		1C397710F6FAEF280B9ACB25 /* MarginNoteMergedNotes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarginNoteMergedNotes.swift; path = ../Sources/MarginGraphCore/MindMap/MarginNoteMergedNotes.swift; sourceTree = "<group>"; };
 		CB65EE84BADB4F06AE447AC8 /* FormattedNotes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FormattedNotes.swift; path = App/FormattedNotes.swift; sourceTree = "<group>"; };
+		207FBA61CA9A4E079CE70230 /* MobileNoteText.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MobileNoteText.swift; path = ../Sources/MarginGraphCore/Views/MobileNoteText.swift; sourceTree = "<group>"; };
 		A8C422DE7158436BA513DD02 /* CardLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CardLinks.swift; path = App/CardLinks.swift; sourceTree = "<group>"; };
 		D8C422DE7158436BA513DD02 /* Passages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Passages.swift; path = App/Passages.swift; sourceTree = "<group>"; };
 		20B51E7D95D242DAB7E6C402 /* HighlightHandles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HighlightHandles.swift; path = App/HighlightHandles.swift; sourceTree = "<group>"; };
@@ -288,6 +290,7 @@
 				143881E76BAB45CC96F23221 /* Bookshelf.swift */,
 				603A408AB9AC617C98E9B16C /* Library.swift */,
 				CB65EE84BADB4F06AE447AC8 /* FormattedNotes.swift */,
+				207FBA61CA9A4E079CE70230 /* MobileNoteText.swift */,
 				A8C422DE7158436BA513DD02 /* CardLinks.swift */,
 				D8C422DE7158436BA513DD02 /* Passages.swift */,
 				20B51E7D95D242DAB7E6C402 /* HighlightHandles.swift */,
@@ -566,6 +569,7 @@
 				4BD18B3CF4054A948F47D8ED /* Bookshelf.swift in Sources */,
 				D86DE1C1F185325F68FD7886 /* Library.swift in Sources */,
 				352180F13F47463A801DB2C9 /* FormattedNotes.swift in Sources */,
+				F93F0D318B0C462F9FB99D94 /* MobileNoteText.swift in Sources */,
 				A8C422DE7158436BA513DD01 /* CardLinks.swift in Sources */,
 				D8C422DE7158436BA513DD01 /* Passages.swift in Sources */,
 				20B51E7D95D242DAB7E6C401 /* HighlightHandles.swift in Sources */,

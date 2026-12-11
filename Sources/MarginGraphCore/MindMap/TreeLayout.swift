@@ -182,7 +182,8 @@ public enum TreeLayout {
             }
             #elseif canImport(UIKit)
             let notesFont = UIFont.systemFont(ofSize: MapCardMetrics.text, weight: .bold)
-            let notesTextH = measureTextHeight(text: NoteTextLinks.displayText(card.notesText), font: notesFont, width: availableTextWidth, lineSpacing: 2)
+            let notesTextH = MobileNoteText.tableHeight(for: card, width: availableTextWidth)
+                ?? measureTextHeight(text: NoteTextLinks.displayText(card.notesText), font: notesFont, width: availableTextWidth, lineSpacing: 2)
             #else
             let notesTextH = fallbackMeasureTextHeight(text: NoteTextLinks.displayText(card.notesText), width: availableTextWidth, fontPointSize: 11.5, lineSpacing: 2)
             #endif
