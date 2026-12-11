@@ -460,7 +460,10 @@ public struct MarginNotePDFContainerView: View {
                         .foregroundStyle(.secondary)
 
                     FocusableSearchField(
-                        text: $searchQuery,
+                        text: Binding(get: { searchQuery }, set: { value in
+                            if searchQuery != value { currentMatchIndex = 0 }
+                            searchQuery = value
+                        }),
                         placeholder: "Search in document…",
                         onSubmit: {
                             if totalMatches > 0 {

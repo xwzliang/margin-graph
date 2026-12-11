@@ -2189,3 +2189,11 @@ Tie delayed badge dismissal to the visible overlay with SwiftUI's
 [`task(id:)`](https://developer.apple.com/documentation/swiftui/view/task(id:priority:_:)).
 Remove the hidden button from the accessibility tree when the delay
 expires, and keep it available while it has accessibility focus.
+
+### PDF Find results
+
+Deliver PDFKit result counts after the Mac representable finishes
+`updateNSView`. A synchronous SwiftUI state write during that update
+left the Find bar showing “No matches” even while the PDF highlighted a
+real result. Key cached results by document and query. Verify both the
+selected passage and the counter when stepping past either end.

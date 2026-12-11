@@ -614,22 +614,33 @@ public struct PDFReaderView: NSViewRepresentable {
             }
         }
 
-        if context.coordinator.lastSearchQuery != searchQuery || context.coordinator.lastSearchMatchIndex != searchMatchIndex {
-            context.coordinator.lastSearchQuery = searchQuery
-            context.coordinator.lastSearchMatchIndex = searchMatchIndex
-            if !searchQuery.isEmpty, let doc = view.document {
-                let matches = doc.findString(searchQuery, withOptions: [.caseInsensitive])
-                onSearchResultCount?(matches.count)
-                if !matches.isEmpty {
-                    let safeIdx = min(max(0, searchMatchIndex), matches.count - 1)
-                    let match = matches[safeIdx]
-                    view.setCurrentSelection(match, animate: true)
-                    view.go(to: match)
+        let coordinator = context.coordinator
+        let document = view.document
+        let newSearch = coordinator.lastSearchQuery != searchQuery || coordinator.searchDocument !== document
+        if newSearch || coordinator.lastSearchMatchIndex != searchMatchIndex {
+            if newSearch {
+                coordinator.lastSearchQuery = searchQuery
+                coordinator.searchDocument = document
+                coordinator.searchMatches = searchQuery.isEmpty ? [] :
+                    document?.findString(searchQuery, withOptions: .caseInsensitive) ?? []
+                let count = coordinator.searchMatches.count
+                // Deliver after updateNSView so SwiftUI can publish the count.
+                DispatchQueue.main.async { [weak coordinator] in
+                    guard let coordinator, coordinator.lastSearchQuery == searchQuery,
+                          coordinator.searchDocument === document else { return }
+                    onSearchResultCount?(count)
                 }
-            } else {
-                onSearchResultCount?(0)
+            }
+            coordinator.lastSearchMatchIndex = searchMatchIndex
+            if !coordinator.searchMatches.isEmpty {
+                let index = min(max(0, searchMatchIndex), coordinator.searchMatches.count - 1)
+                let match = coordinator.searchMatches[index]
+                view.setCurrentSelection(match, animate: true)
+                view.go(to: match)
+            } else if !searchQuery.isEmpty || coordinator.hadSearchSelection {
                 view.clearSelection()
             }
+            coordinator.hadSearchSelection = !coordinator.searchMatches.isEmpty
         }
     }
 
@@ -800,6 +811,9 @@ public struct PDFReaderView: NSViewRepresentable {
         var lastToolbarOwner: ToolbarOwner = .none
         weak var lastDocument: PDFDocument?
         var observer: NSObjectProtocol?
+        weak var searchDocument: PDFDocument?
+        var searchMatches: [PDFSelection] = []
+        var hadSearchSelection = false
         var lastSearchQuery: String = ""
         var lastSearchMatchIndex: Int = 0
 
