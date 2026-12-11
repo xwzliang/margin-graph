@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var openReviewPassage: (@MainActor (NoteCard, Document) -> Void)?
+}
+
 struct NotebookLinkError: LocalizedError {
   let errorDescription: String?
 }
@@ -11,7 +15,10 @@ struct NotebookLink: Hashable {
   let topic: UUID
   let card: UUID?
 
-  init(_ url: URL, db: Database) throws {
+  let sourceDocument: UUID?
+
+  init(_ url: URL, db: Database, sourceDocument: UUID? = nil) throws {
+    self.sourceDocument = sourceDocument
     guard url.scheme?.lowercased() == "margin-graph", url.user == nil, url.password == nil,
           url.port == nil, url.pathComponents.filter({ $0 != "/" }).count == 1,
           let destination = DeepLinkHandler.parse(url) else {
@@ -77,11 +84,16 @@ struct NotebookNavigation: ViewModifier {
   private struct Request: Identifiable {
     let id = UUID()
     let url: URL
+    var sourceDocument: UUID?
+    var library: UUID?
   }
 
   func body(content: Content) -> some View {
     content
       .background(LinkWindow(probe: probe).frame(width: 0, height: 0).allowsHitTesting(false))
+      .environment(\.openReviewPassage) { card, book in
+        pending = Request(url: card.deepLinkURL, sourceDocument: book.id, library: store.library.id)
+      }
       .onOpenURL { url in
         if url.scheme?.lowercased() == "margin-graph" { pending = Request(url: url) }
       }
@@ -95,8 +107,9 @@ struct NotebookNavigation: ViewModifier {
             guard ready == delivery else { return }
             if let request = pending {
               pending = nil
+              guard request.library == nil || request.library == store.library.id else { return }
               store.run {
-                let link = try NotebookLink(request.url, db: db)
+                let link = try NotebookLink(request.url, db: db, sourceDocument: request.sourceDocument)
                 createdTopic = nil
                 open(NavigationPath([link]))
               }

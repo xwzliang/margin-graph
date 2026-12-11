@@ -164,6 +164,83 @@ final class MobileTests: XCTestCase {
     XCTAssertTrue(app.buttons["Restore previous PDF"].waitForExistence(timeout: 8))
   }
 
+  func testJumpFromReviewToNotebook() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview", "-sampleReviewShelf"]
+    app.launch()
+
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame))
+      tapVisibleCenter(button, in: app)
+    }
+    func jump() {
+      tap("Show Answer")
+      tap("Jump to PDF")
+      XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 8), app.debugDescription)
+      XCTAssertTrue(app.buttons["Document Options"].isHittable)
+      XCTAssertTrue(app.scrollViews["Saved PDF highlight actions"].waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertFalse(app.buttons["Return to review"].exists)
+      XCTAssertFalse(app.navigationBars["Edit card"].exists)
+    }
+
+    tap("library-Review")
+    tap("Practice")
+    jump()
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Review passage in notebook"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tapSelectionAction("Edit Card", in: app, toolbar: "Saved PDF highlight actions")
+    XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "Active recall")).firstMatch.exists, app.debugDescription)
+    tap("Cancel")
+    if !app.buttons["Document Options"].exists { chooseStudyMode("Read", in: app) }
+    notebookDocumentAction("Previous page", in: app)
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
+    if app.buttons["Restore study pane"].exists { tap("Restore study pane") }
+    notebookSetting("Review", in: app)
+    jump()
+    tap("Back")
+    tap("library-Review")
+    tap("Study schedule")
+    tap("Review library (1)")
+    jump()
+  }
+
+  func testJumpFromReviewToMedia() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMedia"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
+      tapVisibleCenter(button, in: app)
+    }
+    tap("book-Field recording")
+    let excerpt = app.buttons["Excerpt 30s"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: excerpt)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+    tap("Forward 5 seconds")
+    tap("Excerpt 30s")
+    tap("Back")
+    tap("library-Review")
+    tap("Field recording")
+    tap("Show Answer")
+    tap("Jump to Media")
+    XCTAssertTrue(excerpt.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 8))
+    tap("Pause")
+    playSavedExcerpt("00:05 - 00:35", in: app)
+  }
+
   func testReviewSourceAndUndo() {
     continueAfterFailure = false
     let device = XCUIDevice.shared, original = device.orientation
@@ -200,7 +277,7 @@ final class MobileTests: XCTestCase {
       XCTAssertTrue(app.frame.contains(right.frame))
     }
     capture("answer")
-    tap("Jump to PDF")
+    tap("Preview source")
     XCTAssertTrue(app.otherElements["Active recall"].firstMatch.waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["Page 2 of 2"].waitForExistence(timeout: 5), app.debugDescription)
     tap("Review previous page")

@@ -559,8 +559,13 @@ struct Reader: View {
   var initialCard: UUID? = nil
   var initialStudySplit: Bool? = nil
   var openingLink = false
+  var initialSourceDocument: UUID? = nil
   @State private var revealedParents = Set<UUID>()
-  @State private var linkedPassage: UUID?
+  private struct PassageJump: Equatable {
+    let card: UUID
+    let sourceDocument: UUID?
+  }
+  @State private var linkedPassage: PassageJump?
   @State private var appliedStudyLayout = false
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
@@ -673,9 +678,9 @@ struct Reader: View {
       }
     }
   }
-  func reveal(_ card: NoteCard, at line: HighlightRect? = nil) {
+  func reveal(_ card: NoteCard, at line: HighlightRect? = nil, sourceDocument: Document? = nil) {
     pdfToolbarID = nil
-    let source = card.reviewSource(in: books)
+    let source = sourceDocument ?? card.reviewSource(in: books)
     if card.videoStartTime == nil,
       card.startPage != nil || !card.highlightRects.isEmpty || !card.excerptSegments.isEmpty,
       let book = source
@@ -705,15 +710,22 @@ struct Reader: View {
 
   // A link can point inside a folded child map. Reveal only the projected
   // ancestors for this visit and leave the saved fold state untouched.
-  private func focusLink(_ card: NoteCard) {
+  private func focusLink(_ card: NoteCard, sourceDocument: Document? = nil) {
     locate(card.id)
     revealedParents = Set(Branch.rows(displayed, expanded: false, revealing: [card.id])
       .filter(\.requiredForSearch)
       .map(\.id))
     revealedParents.formIntersection(displayed.filter(\.isFolded).map(\.id))
     selected = card.id
-    linkedPassage = card.id
-    reveal(card)
+    linkedPassage = sourceDocument?.isMedia == true ? nil : PassageJump(card: card.id, sourceDocument: sourceDocument?.id)
+    if let sourceDocument {
+      toolbarID = nil
+      mapSearch.close()
+      mapPosition.focusRequest += 1
+      if pages.book?.id != sourceDocument.id { show(sourceDocument, page: card.startPage) }
+      revealSource += 1
+    }
+    reveal(card, sourceDocument: sourceDocument)
   }
 
   private func openLinkedCard(_ id: UUID, onMap: Bool) {
@@ -1032,7 +1044,7 @@ struct Reader: View {
     .onChange(of: toolbarID) { if toolbarID != nil { pdfToolbarID = nil } }
     .onChange(of: selected) { _, id in
       if id != pdfToolbarID { pdfToolbarID = nil }
-      if id != linkedPassage { linkedPassage = nil }
+      if id != linkedPassage?.card { linkedPassage = nil }
     }
     .onChange(of: editing?.id) { _, id in
       if let id, cards.contains(where: { $0.id == id }) { locate(id) }
@@ -1124,8 +1136,10 @@ struct Reader: View {
           guard let card = cards.first(where: { $0.id == current.cardID }) else {
             throw DatabaseError.open("The linked card is hidden in this notebook.")
           }
-          if openingLink { focusLink(card) }
-          else {
+          if openingLink {
+            let source = initialSourceDocument.flatMap { id in store.books.first { $0.id == id } }
+            focusLink(card, sourceDocument: source)
+          } else {
             pendingInitialPassage = card.id
             select(card)
           }
@@ -1325,6 +1339,7 @@ struct Reader: View {
     }
     .sheet(isPresented: $review) {
       Review(topic: topic.id).sheetContent
+        .environment(\.openReviewPassage) { card, book in focusLink(card, sourceDocument: book) }
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
     .fullScreenCover(item: $ink) { book in
@@ -2087,8 +2102,12 @@ struct Reader: View {
       .frame(width: 44, height: 44).contentShape(Rectangle())
   }
 
+  private func highlightSource(_ card: NoteCard) -> Document? {
+    card.reviewSource(in: books) ?? card.reviewSource(in: store.books)
+  }
+
   private func editablePassages(_ card: NoteCard) -> [HighlightPassage] {
-    guard let book = pages.book, card.reviewSource(in: books)?.id == book.id,
+    guard let book = pages.book, highlightSource(card)?.id == book.id,
           let pdf = pages.view.document else { return [] }
     return HighlightPassage.passages(for: card, in: pdf)
   }
@@ -2126,7 +2145,7 @@ struct Reader: View {
   private var savedHighlight: SavedPDFHighlight? {
     guard let id = pdfToolbarID, id == selected, toolbarID == nil,
           let card = cards.first(where: { $0.id == id }), let book = pages.book,
-          card.reviewSource(in: books)?.id == book.id, let pdf = pages.view.document else { return nil }
+          highlightSource(card)?.id == book.id, let pdf = pages.view.document else { return nil }
     if let edit = tappedEmphasis, edit.card.id == id {
       guard PassageMarks(card) == PassageMarks(edit.card) else { return nil }
       return SavedPDFHighlight(card: card, segment: nil, lines: edit.selection, emphasis: edit)
@@ -2308,19 +2327,20 @@ struct Reader: View {
         .task(id: linkedPassage) {
           // SwiftUI can report the pane size before PDFKit has a viewport.
           // Wait for attachment and finish layout before consuming the jump.
-          guard let id = linkedPassage else { return }
+          guard let jump = linkedPassage else { return }
           let view = pages.view
           while !Task.isCancelled {
             await Task.yield()
-            guard !Task.isCancelled, linkedPassage == id, selected == id else { return }
+            guard !Task.isCancelled, linkedPassage == jump, selected == jump.card else { return }
             if let window = view.window {
               window.layoutIfNeeded()
               if !view.bounds.isEmpty {
                 linkedPassage = nil
-                if let card = cards.first(where: { $0.id == id }),
-                   card.reviewSource(in: books)?.id == pages.book?.id {
+                if let card = cards.first(where: { $0.id == jump.card }), let current = pages.book,
+                   (jump.sourceDocument ?? card.reviewSource(in: books)?.id) == current.id {
                   view.layoutIfNeeded()
                   pages.reveal(card)
+                  if jump.sourceDocument != nil { showSaved(card) }
                 }
                 return
               }

@@ -729,7 +729,7 @@ struct Shelf: View {
       }
       .navigationDestination(for: NotebookLink.self) { link in
         if let topic = store.topics.first(where: { $0.id == link.topic }), let db = store.db {
-          Reader(topic: topic, db: db, initialCard: link.card, openingLink: true)
+          Reader(topic: topic, db: db, initialCard: link.card, openingLink: true, initialSourceDocument: link.sourceDocument)
             .id(link.delivery)
         }
       }

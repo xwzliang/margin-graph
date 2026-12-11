@@ -2294,3 +2294,12 @@ and Done return to the correct caller in both paths. Keep the no-due
 state distinct from a completed grading session, where undo still
 applies. Share card typography and completion metrics across platforms
 while leaving queue changes and scheduling with the active session.
+
+### Opening a source from review
+
+Previewing a source keeps the review queue alive. Jumping to a source
+dismisses review and selects its card in the editable notebook. Route
+shelf and schedule jumps within the originating window and library.
+Reuse an open notebook when review began there so its navigation state
+survives. For PDFs, wait until PDFKit has laid out the destination before
+anchoring saved highlight actions, especially when revealing a hidden pane.

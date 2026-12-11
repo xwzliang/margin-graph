@@ -377,6 +377,7 @@ struct Review: View {
     } catch { self.error = error.localizedDescription }
   }
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.openReviewPassage) private var openPassage
 
   @ViewBuilder var sheetContent: some View {
     let session = self.frame(idealWidth: 692, idealHeight: 600)
@@ -412,10 +413,23 @@ struct Review: View {
                         card.videoStartTime.map { "At \($0.formatted()) seconds" }].compactMap { $0 }
         if !location.isEmpty { Text(location.joined(separator: " · ")).font(.caption).foregroundStyle(.tertiary) }
         if let book {
-          Button(book.isMedia ? "Open source" : "Jump to PDF") { source = book }.buttonStyle(.bordered)
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { sourceActions(card, book) }
+            VStack(spacing: 8) { sourceActions(card, book) }
+          }
         }
       }
     }
+  }
+
+  @ViewBuilder private func sourceActions(_ card: NoteCard, _ book: Document) -> some View {
+    if let openPassage {
+      Button(book.isMedia ? "Jump to Media" : "Jump to PDF") {
+        openPassage(card, book)
+        dismiss()
+      }.buttonStyle(.bordered)
+    }
+    Button("Preview source") { source = book }.buttonStyle(.borderless)
   }
 
   private func grades(_ current: ReviewItem, width: CGFloat) -> some View {

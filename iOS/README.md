@@ -445,9 +445,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   last review and filter to groups with due cards. Pull down to refresh.
   You can also review one notebook from Notebook Settings or one deck from the shelf.
 - Brackets and cloze markup hide answers. Reveal the answer to see tags,
-  source details and the interval for each grade. **Jump to PDF** or **Open source** opens a
-  separate PDF or media preview at the saved passage or timestamp when
-  available. Return to the same question without changing its grade.
+  source details and the interval for each grade. **Jump to PDF** or **Jump to Media**
+  leaves review and selects the card in its editable notebook at the saved
+  passage or timestamp. **Preview source** lets you inspect the source and
+  return to the same question. Neither action grades the card.
 - Grades now match the Mac. **Again** and **Hard** reset repetitions and
   schedule the card for the next day. **Good** and **Easy** count as recalled.
   Existing schedules stay intact until you grade a card. With a keyboard,

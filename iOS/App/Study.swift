@@ -851,6 +851,7 @@ struct MapScrollGeometry {
 // Only lightweight overlays and the paper observe scrolling. Keep the tree
 // and PDF out of the per-frame update path.
 @Observable final class MapScrollPosition {
+  var focusRequest = 0
   var headerHeight: CGFloat = 0
   var scale: CGFloat = 1
   var origin = CGPoint.zero
@@ -1027,6 +1028,7 @@ private struct ZoomCanvas<Content: View>: View {
           .onChange(of: focus) { _, id in
             if id != search.current { center(id, proxy, geometry) }
           }
+          .onChange(of: position.focusRequest) { center(focus, proxy, geometry) }
           .onChange(of: editingTitleID) { _, id in
             if let id { center(id, proxy, geometry) }
           }
