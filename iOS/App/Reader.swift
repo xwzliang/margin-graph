@@ -927,7 +927,11 @@ struct Reader: View {
           reveal(card)
         } else { select(card) }
       },
-      toolbarID: $toolbarID, edits: MapEdits(action: mapAction,
+      toolbarID: $toolbarID, edits: MapEdits(navigate: { card in
+        selected = card.id
+        toolbarID = card.id
+        reveal(card)
+      }, action: mapAction,
       beginTitle: { card in
         toolbarID = nil
         selected = card.id

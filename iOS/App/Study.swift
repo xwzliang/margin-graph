@@ -184,6 +184,7 @@ extension Database {
 }
 
 struct MapEdits {
+  let navigate: (NoteCard) -> Void
   let action: (UUID, MapCardAction) -> Void
   let beginTitle: (NoteCard) -> Void
   let rename: (NoteCard, String) -> Void
@@ -212,6 +213,7 @@ struct Study: View {
   @State private var drag = MapDrag()
   @State private var freeformDrag = FreeformDrag()
   @State private var arranging = false
+  @State private var keys = MapKeyboardFocus()
   var body: some View {
     let freeform = edits != nil && self.freeform
     let searching = map && search.presented && !search.query.isEmpty
@@ -233,14 +235,35 @@ struct Study: View {
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
       let focus = selected.flatMap { layout.frames[$0] == nil ? nil : $0 } ?? rows.first?.id
       let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
+      let perform: (UUID, MapCardAction) -> Void = { id, action in
+        switch action {
+        case .edit, .delete, .link, .deck: keys.abandon()
+        default: break
+        }
+        edits?.action(id, action)
+      }
       ZoomCanvas(
         drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil, fitsDock: fitsDock,
+        keyboard: keys, keyAction: { key in
+          guard let edits else { return }
+          guard let selected else {
+            if key.direction != nil, let first = visibleCards.first { edits.navigate(first) }
+            return
+          }
+          if let dir = key.direction,
+             let id = MindMapKeyboard.nextCardID(from: selected, direction: dir, cards: visibleCards, frames: layout.frames, visibleCardIDs: layout.visibleCardIDs),
+             let card = visibleCards.first(where: { $0.id == id }) {
+            edits.navigate(card)
+          } else if let action = key.cardAction {
+            perform(selected, action)
+          }
+        },
         editingTitleID: position.titleCard?.id,
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
-        freeform: edits == nil ? .constant(false) : $freeform, arranging: $arranging, toolbarID: $toolbarID, action: { edits?.action($0, $1) }, position: position,
-        resetPosition: { edits?.move($0, nil) }, clearTitle: { position.titleCard = nil },
+        freeform: edits == nil ? .constant(false) : $freeform, arranging: $arranging, toolbarID: $toolbarID, action: perform, position: position,
+        resetPosition: { edits?.move($0, nil) }, clearTitle: { position.titleCard = nil; if edits != nil { keys.select() } },
         newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
       ) {
         scale in
@@ -255,7 +278,12 @@ struct Study: View {
               let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
               let startTitle = {
                 position.titleCard = row.card
+                keys.select()
                 edits?.beginTitle(row.card)
+              }
+              let selectCard = {
+                if toolbarID == row.id { keys.abandon() } else { keys.select() }
+                select(row.card)
               }
               let label = MapCardLabel(card: row.card, editing: original?.title,
                 finish: { value in
@@ -263,13 +291,13 @@ struct Study: View {
                     if position.titleCard?.id == original.id { position.titleCard = nil }
                     if let value, original.title != value { edits?.rename(original, value) }
                   }
-                }, headerTap: canRename ? { select(row.card) } : nil,
+                }, headerTap: canRename ? selectCard : nil,
                 headerDoubleTap: startTitle)
                 .frame(width: r.width, alignment: .topLeading)
               let highlighted = (arranging ? toolbarID : selected) == row.id
               let surface = label.mapCardSurface(border: tint.border, selected: highlighted)
               let selection = MapCardSelection(card: row.card, selected: highlighted,
-                select: { select(row.card) }, editTitle: canRename ? startTitle : nil)
+                select: selectCard, editTitle: canRename ? startTitle : nil)
               Group {
                 if editing { surface }
                 else if freeform && arranging {
@@ -280,7 +308,7 @@ struct Study: View {
                 } else if dockID == row.id {
                   VStack(spacing: 0) {
                     label.modifier(selection)
-                    MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { edits?.action(row.id, $0) }
+                    MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
                   }.mapCardSurface(border: tint.border, selected: highlighted)
                 } else { surface.modifier(selection) }
               }
@@ -979,6 +1007,8 @@ private struct ZoomCanvas<Content: View>: View {
   let history: MapHistory
   let browsing: Bool
   let fitsDock: Bool
+  let keyboard: MapKeyboardFocus
+  let keyAction: (MapKey) -> Void
   let editingTitleID: UUID?
   let cards: [NoteCard]
   let frames: [UUID: CGRect]
@@ -1210,7 +1240,12 @@ private struct ZoomCanvas<Content: View>: View {
             .id(id)
         }
       }
-    }.onChange(of: scale, initial: true) { _, value in position.scale = value }
+    }
+    .background {
+      let acceptsKeys = !browsing && editingTitleID == nil && !search.presented && !arranging
+      MapKeyRoute(focus: keyboard, enabled: acceptsKeys, action: keyAction)
+    }
+    .onChange(of: scale, initial: true) { _, value in position.scale = value }
   }
 
   private func revealFocus(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {

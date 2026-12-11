@@ -271,6 +271,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   to save or **Cancel** to discard the draft. The curved arrows undo and redo
   saved title edits. If the keyboard leaves little vertical space, the map
   gives the title more room and restores the zoom controls when editing ends.
+  On a hardware keyboard, select a card and use the arrow keys to move
+  through the visible map. Tab creates a child and Return creates a sibling.
+  Type the title and press Return to save or Escape to cancel. Space opens
+  the selected card, and Delete opens its confirmation dialog. Tapping the
+  document returns keyboard control to the reader.
   Child-map titles are managed in **Mind maps**.
   Cards use the Mac title strip and full-width cream body. Excerpts and
   comments wrap in the body. Image cards show the crop and keep recognized

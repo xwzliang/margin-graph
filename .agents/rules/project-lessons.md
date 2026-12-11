@@ -2365,3 +2365,15 @@ chain. Only top-level members necessarily appear in the anchor’s links.
 Compare floating controls with the actual title field in screen coordinates.
 A split map can meet the usual minimum height while a software keyboard
 still places a short card underneath the zoom bar.
+
+### Hardware keyboard focus in the mobile MindMap
+
+Register map shortcuts in the selected pane’s window and release them on
+touches outside the pane or when a text field takes focus. Use the visible
+map frames for arrow navigation and reveal the source without invoking the
+selected card’s tap-to-edit action. When a shortcut creates a branch, focus
+its native title field after it joins the window and save its current text.
+Exercise two consecutive branches and type a space inside the title.
+On the iOS 18.1 simulators, XCTest can omit the Command modifier or the
+arrow event. Verify those inputs through Simulator and test UIKit command
+dispatch and text-field focus separately.

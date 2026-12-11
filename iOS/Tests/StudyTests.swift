@@ -6,6 +6,71 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  @MainActor func testMapCommandsFollowTheActivePane() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    let controller = UIViewController()
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true; previous?.makeKey() }
+    let map = MapKeyView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+    controller.view.addSubview(map)
+    var handled: [MapKey] = []
+    map.action = { handled.append($0) }
+    map.selectMap()
+    for key in MapKey.allCases {
+      let command = try XCTUnwrap(controller.keyCommands?.first {
+        $0.input == key.input && $0.modifierFlags.isEmpty && $0.wantsPriorityOverSystemBehavior
+      }, "Missing \(key) in \(controller.keyCommands?.compactMap(\.input) ?? [])")
+      let selector = try XCTUnwrap(command.action)
+      XCTAssertTrue(UIApplication.shared.sendAction(selector, to: window, from: command, for: nil))
+    }
+    await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    XCTAssertEqual(handled, MapKey.allCases)
+    let field = UITextField(frame: CGRect(x: 0, y: 410, width: 200, height: 44))
+    controller.view.addSubview(field)
+    // The text-entry notification is scoped to its own window and pane.
+    NotificationCenter.default.post(name: UITextField.textDidBeginEditingNotification, object: field)
+    XCTAssertFalse(controller.keyCommands?.contains { $0.input == MapKey.child.input } ?? false)
+    map.selectMap()
+    map.removeFromSuperview()
+    XCTAssertFalse(controller.keyCommands?.contains { $0.input == MapKey.child.input } ?? false)
+  }
+
+  @MainActor func testLongInlineTitleAndHardwareReturn() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let original = Array(repeating: "Wrapped title", count: 22).joined(separator: "\n")
+    var saved: String?
+    let editor = InlineTitleEditorView(text: .constant(original), onCommit: { saved = $0 })
+    window.rootViewController = UIHostingController(rootView: editor.frame(width: 180))
+    window.makeKeyAndVisible()
+    window.layoutIfNeeded()
+    await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    func findEditor(_ view: UIView) -> UITextView? {
+      if let field = view as? UITextView { return field }
+      return view.subviews.lazy.compactMap { findEditor($0) }.first
+    }
+    let field = try XCTUnwrap(findEditor(window))
+    field.layoutIfNeeded()
+    XCTAssertTrue(field.isScrollEnabled)
+    XCTAssertGreaterThan(field.contentSize.height, field.bounds.height)
+    field.selectedRange = NSRange(location: (field.text as NSString).length, length: 0)
+    func pressReturn(_ modifiers: UIKeyModifierFlags) throws {
+      let command = try XCTUnwrap(field.keyCommands?.first { $0.input == "\r" && $0.modifierFlags == modifiers })
+      let selector = try XCTUnwrap(command.action)
+      XCTAssertTrue(UIApplication.shared.sendAction(selector, to: field, from: command, for: nil))
+    }
+    try pressReturn(.shift)
+    XCTAssertNil(saved)
+    field.insertText("last character")
+    try pressReturn([])
+    XCTAssertEqual(saved, original + "\nlast character")
+  }
+
   func testFreeformFoldControlClearsCloseNeighbors() throws {
     let topic = UUID()
     var parent = NoteCard(topicId: topic, title: "Root")

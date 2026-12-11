@@ -24,6 +24,19 @@ public struct InlineTitleEditorView: View {
     }
 
     public var body: some View {
+        field
+            .onDisappear { commit() }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2.5)
+            .background(RoundedRectangle(cornerRadius: 3.5).fill(MarginNoteTheme.cardEditingBoxBackground))
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder private var field: some View {
+        #if os(iOS)
+        InlineTitleField(initial: text, placeholder: placeholder,
+                         onChange: { draftText = $0 }, commit: save, cancel: cancel)
+        #elseif os(macOS)
         TextField(placeholder, text: $draftText, axis: .vertical)
             .font(.system(size: MapCardMetrics.title, weight: .semibold))
             .foregroundStyle(Color(white: 0.12))
@@ -36,14 +49,11 @@ public struct InlineTitleEditorView: View {
                 draftText = text
                 hasCommitted = false
                 isFocused = true
-                #if os(macOS)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     isFocused = true
                     applySelectionStyle()
                 }
-                #endif
             }
-            #if os(macOS)
             .onChange(of: isFocused) { _, focused in
                 if focused {
                     DispatchQueue.main.async {
@@ -61,20 +71,6 @@ public struct InlineTitleEditorView: View {
                     tv.insertionPointColor = darkBlue
                 }
             }
-            #else
-            .submitLabel(.done)
-            .accessibilityLabel("Card title")
-            .onChange(of: isFocused) { old, focused in
-                if old && !focused { commit() }
-            }
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Button("Cancel", action: cancel).accessibilityIdentifier("Cancel card title")
-                    Spacer()
-                    Button("Done", action: commit).accessibilityIdentifier("Save card title")
-                }
-            }
-            #endif
             .onKeyPress(phases: .down) { press in
                 if press.key == .return {
                     if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
@@ -87,7 +83,6 @@ public struct InlineTitleEditorView: View {
                     cancel()
                     return .handled
                 }
-                #if os(macOS)
                 if press.key == KeyEquivalent("z") && press.modifiers.contains(.command) {
                     let responder = NSApp.keyWindow?.firstResponder ?? NSApp.mainWindow?.firstResponder
                     if let editor = responder as? NSTextView, let um = editor.undoManager {
@@ -109,34 +104,29 @@ public struct InlineTitleEditorView: View {
                     }
                     return .ignored
                 }
-                #endif
                 return .ignored
             }
             .onSubmit {
                 commit()
             }
-            #if os(macOS)
             .onExitCommand {
                 cancel()
             }
-            #endif
-            .onDisappear {
-                commit()
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2.5)
-            .background(RoundedRectangle(cornerRadius: 3.5).fill(MarginNoteTheme.cardEditingBoxBackground))
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+        #endif
     }
 
     private func commit() {
-        guard !hasCommitted else { return }
-        hasCommitted = true
         #if os(macOS)
         let final = (NSApp.keyWindow?.firstResponder as? NSTextView)?.string ?? draftText
         #else
         let final = draftText
         #endif
+        save(final)
+    }
+
+    private func save(_ final: String) {
+        guard !hasCommitted else { return }
+        hasCommitted = true
         text = final
         onCommit(final)
     }
@@ -163,3 +153,109 @@ public struct InlineTitleEditorView: View {
     }
     #endif
 }
+
+#if os(iOS)
+/// A map shortcut can create another title while the previous keyboard is
+/// closing. Acquire focus once the new field is attached to its window.
+private struct InlineTitleField: UIViewRepresentable {
+    let initial: String
+    let placeholder: String
+    let onChange: (String) -> Void
+    let commit: (String) -> Void
+    let cancel: () -> Void
+
+    final class Field: UITextView, UITextViewDelegate {
+        var editor: InlineTitleField?
+        private var requestedFocus = false
+        private let hint = UILabel()
+        private var insertingLineBreak = false
+        private let lineHeightLimit = 15
+
+        func configure(_ editor: InlineTitleField) {
+            self.editor = editor
+            font = .systemFont(ofSize: MapCardMetrics.title, weight: .semibold)
+            textColor = UIColor(white: 0.12, alpha: 1)
+            tintColor = UIColor(red: 55/255, green: 88/255, blue: 127/255, alpha: 1)
+            backgroundColor = .clear
+            textContainerInset = .zero
+            textContainer.lineFragmentPadding = 0
+            returnKeyType = .done
+            accessibilityLabel = "Card title"
+            text = editor.initial
+            hint.font = font
+            hint.textColor = .placeholderText
+            hint.text = editor.placeholder
+            hint.isAccessibilityElement = false
+            hint.isUserInteractionEnabled = false
+            hint.sizeToFit()
+            hint.isHidden = !text.isEmpty
+            addSubview(hint)
+            delegate = self
+            let bar = UIToolbar()
+            let discard = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.editor?.cancel() })
+            discard.accessibilityIdentifier = "Cancel card title"
+            let save = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.submit() })
+            save.accessibilityIdentifier = "Save card title"
+            bar.items = [discard, .flexibleSpace(), save]
+            bar.sizeToFit()
+            inputAccessoryView = bar
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, !requestedFocus else { return }
+            requestedFocus = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, window != nil else { return }
+                becomeFirstResponder()
+            }
+        }
+
+        override var keyCommands: [UIKeyCommand]? {
+            guard markedTextRange == nil else { return super.keyCommands }
+            let newline = [UIKeyModifierFlags.shift, .alternate].map {
+                UIKeyCommand(input: "\r", modifierFlags: $0, action: #selector(insertLine))
+            }
+            let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(discard))
+            let save = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(submit))
+            let commands = newline + [escape, save]
+            commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+            return commands
+        }
+        @objc private func discard() { editor?.cancel() }
+        @objc private func submit() { editor?.commit(text) }
+        @objc private func insertLine() {
+            insertingLineBreak = true
+            insertText("\n")
+            insertingLineBreak = false
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
+            if !insertingLineBreak, (replacement == "\n" || replacement == "\r"), markedTextRange == nil { submit(); return false }
+            return true
+        }
+        func textViewDidChange(_ textView: UITextView) {
+            hint.isHidden = !text.isEmpty
+            editor?.onChange(text)
+            invalidateIntrinsicContentSize()
+        }
+        func textViewDidEndEditing(_ textView: UITextView) { submit() }
+
+        func fittingSize(width: CGFloat) -> CGSize {
+            let line = font?.lineHeight ?? 16
+            let height = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+            return CGSize(width: width, height: min(ceil(line * CGFloat(lineHeightLimit)), max(ceil(line), height)))
+        }
+    }
+
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        field.configure(self)
+        return field
+    }
+    func updateUIView(_ field: Field, context: Context) { field.editor = self }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Field, context: Context) -> CGSize? {
+        proposal.width.map { uiView.fittingSize(width: $0) }
+    }
+}
+#endif

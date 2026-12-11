@@ -1019,6 +1019,52 @@ extension MobileTests {
     tap("Close Search")
   }
 
+  func testMapHardwareKeyboard() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    if app.buttons["Use tree layout"].exists { app.buttons["Use tree layout"].tap() }
+    app.buttons["Fit map"].tap()
+    let parent = app.buttons["Observation"]
+    func key(_ key: XCUIKeyboardKey) { app.typeKey(key, modifierFlags: []) }
+    parent.tap()
+    XCTAssertTrue(app.buttons["New child"].waitForExistence(timeout: 4))
+    key(.tab)
+    let title = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Card title'")).firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+    title.typeText("Keyboard child")
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Keyboard branch title"
+    shot.lifetime = .keepAlways
+    add(shot)
+    app.buttons["Save card title"].tap()
+    let created = app.buttons["Keyboard child"]
+    XCTAssertTrue(created.waitForExistence(timeout: 5), app.debugDescription)
+    // A second keyboard action must work without reselecting the new card.
+    key(.tab)
+    XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+    title.typeText("Keyboard grandchild")
+    app.buttons["Save card title"].tap()
+    XCTAssertTrue(app.buttons["Keyboard grandchild"].waitForExistence(timeout: 5))
+    key(.space)
+    XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
+    let modalTitle = app.textFields["Title"]
+    XCTAssertEqual(modalTitle.value as? String, "Keyboard grandchild")
+    modalTitle.tap()
+    modalTitle.typeText(" edited")
+    let edited = modalTitle.value as? String
+    XCTAssertTrue(edited?.contains(" edited") == true)
+    XCTAssertEqual(edited?.replacingOccurrences(of: " edited", with: ""), "Keyboard grandchild")
+    app.buttons["Cancel"].tap()
+  }
+
   func testMindMapBranchAppearance() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
