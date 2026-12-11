@@ -8,14 +8,19 @@ device builds. The Mac app still builds through Swift Package Manager.
 
 - Start with **Try a sample PDF**, import a FictionBook, Markdown file, plain-text book, unprotected EPUB, unlocked PDF,
   or playable audio or video from Files, or create an empty notebook with **+**.
-- **Import PDF, ebook or media** accepts FictionBook (`.fb2`, `.zfb2` or `.fb2.zip`), EPUB, rich text (`.rtf`), Markdown (`.md` or `.markdown`)
+- **Import PDF, ebook or media** accepts FictionBook (`.fb2`, `.zfb2` or `.fb2.zip`), EPUB, HTML, Safari Web Archive, rich text (`.rtf`), Markdown (`.md` or `.markdown`)
   and plain text (`.txt` or `.text`) from Files on the shelf or
   inside a notebook. The app keeps the original and prints the chapters
   locally into a searchable PDF in reading order. The contents list jumps
   to the start of each linked chapter. A compressed FictionBook must contain one
   book. Its sections, including nested sections, appear in reading order.
   Embedded PNG, JPEG, GIF and WebP illustrations appear in the PDF.
-  Rich text uses a continuous PDF page with the same width as the Mac reader.
+  Rich text, HTML, HTM, XHTML and Safari Web Archive use a continuous PDF
+  page with the same width as the Mac reader. For a web page with separate
+  images or stylesheets, save it as a Safari Web Archive before importing.
+  A standalone HTML file can use embedded images and styles. The Files picker
+  grants access to the selected document. Archived pages render offline from
+  their saved main page and resources. Embedded frames stay closed.
   Markdown uses level-one and level-two
   headings. Plain text recognizes chapter headings such as “Chapter I”. Publisher scripts and remote assets
   are disabled. Encrypted chapters are unsupported.
@@ -31,7 +36,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   the new reading position. For books with cards, bookmarks, drawings,
   PDF history or an imported layout, **Save Copy** adds a separate edition
   to the current notebook. Existing notes stay attached to their pages.
-  Use **Share original FictionBook**, **Share original EPUB**, **Share original Markdown**, **Share original RTF** or **Share original text**
+  Use **Share original FictionBook**, **Share original EPUB**, **Share original Markdown**, **Share original HTML**, **Share original RTF** or **Share original text**
   in the reader’s More menu to retrieve the source file.
 - The library uses the Mac destinations **Document**, **Study**, **Review**
   and **Reference**. Wide windows put them on the left. Smaller windows

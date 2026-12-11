@@ -32,7 +32,7 @@ public enum MediaDocumentHelper {
     public static let supportedReflowableExtensions: Set<String> = [
         "epub", "fb2", "zfb2", "mobi", "prc", "azw", "azw3", "kf8",
         "txt", "text", "md", "markdown", "adoc", "asciidoc", "org",
-        "rst", "rtf", "rtfd", "html", "htm", "xhtml"
+        "rst", "rtf", "rtfd", "html", "htm", "xhtml", "webarchive"
     ]
 
     public static func isReflowableFormat(_ ext: String) -> Bool {

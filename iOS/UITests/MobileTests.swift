@@ -2608,6 +2608,10 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["book-Field notes"].isHittable)
   }
 
+  func testWebPageAppearance() {
+    checkBookAppearance("-sampleWebPage", book: "Coastal atlas", chapter: "Coastal atlas")
+  }
+
   func testRichTextAppearance() {
     checkBookAppearance("-sampleRichText", book: "Expedition log", chapter: "Expedition log")
   }

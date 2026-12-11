@@ -2077,3 +2077,15 @@ the same whitespace normalization used on save.
 - Size the MindMap action row in canvas coordinates. On mobile, divide the minimum touch target by the committed zoom and include the resulting row height in tree and freeform packing. Switch to pane controls when a scaled card cannot fit the buttons. Keep the inline title editor outside the selected card’s button group so showing or hiding that group preserves keyboard focus.
 
 - On a landscape iPad mini, the software keyboard can reduce a split reader's map to a few dozen points. While editing a title, measure the entire map pane before deciding whether to hide its zoom controls, then center the header if the full card exceeds the visible height. Measuring the scroll viewport for the hide decision can make the controls repeatedly disappear and reappear.
+
+### Importing saved web pages on iOS
+
+- Stage a standalone HTML document in an isolated directory before rendering.
+  A Safari Web Archive can store an image under its original HTTPS address.
+  Filtering every network URL in the native archive view can hide that image
+  even when the bytes are present. Serve archived resources from an in-memory
+  scheme handler, retaining their relative paths and disabling publisher scripts.
+- Check the actual printed pixels using an image shown by an archived stylesheet.
+  Verify the last searchable line, content height after reflow, and the original
+  suffix and bytes after a library transfer. A successful PDF write alone can
+  leave a reader with missing illustrations.

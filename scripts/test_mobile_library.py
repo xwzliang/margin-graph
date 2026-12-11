@@ -120,7 +120,8 @@ class TransferTests(unittest.TestCase):
 
     def test_book_round_trip_keeps_original_and_active_pagination(self):
         formats = [("epub", ".epub", ".epub"), ("markdown", ".Markdown", ".md"), ("text", ".TEXT", ".txt"),
-                   ("rtf", ".RTF", ".rtf"), ("comic", ".CBZ", ".cbz"), ("fb2", ".FB2", ".fb2"), ("fb2", ".fb2.zip", ".zfb2"), ("fb2", ".ZFB2", ".zfb2")]
+                   ("html", ".HTML", ".html"), ("html", ".HTM", ".htm"), ("html", ".xhtml", ".xhtml"),
+                   ("html", ".webarchive", ".webarchive"), ("rtf", ".RTF", ".rtf"), ("comic", ".CBZ", ".cbz"), ("fb2", ".FB2", ".fb2"), ("fb2", ".fb2.zip", ".zfb2"), ("fb2", ".ZFB2", ".zfb2")]
         for kind, ext, canonical in formats:
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)

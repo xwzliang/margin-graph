@@ -42,7 +42,7 @@ def rendered_book(path, digest, directories):
 
 
 BOOK_SUFFIXES = {"epub": (".epub",), "markdown": (".md", ".markdown"), "text": (".txt", ".text"),
-                 "rtf": (".rtf",), "comic": (".cbz",), "fb2": (".fb2", ".zfb2", ".fb2.zip")}
+                 "html": (".html", ".htm", ".xhtml", ".webarchive"), "rtf": (".rtf",), "comic": (".cbz",), "fb2": (".fb2", ".zfb2", ".fb2.zip")}
 
 
 def book_original(catalog, rendered, kind):
@@ -183,11 +183,16 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
                     suffix = BOOK_SUFFIXES[kind][0]
                     if restore:
                         original = path.with_suffix(suffix)
+                        if kind == "html":
+                            original = next((path.with_suffix(ext) for ext in BOOK_SUFFIXES[kind]
+                                             if regular(path.with_suffix(ext))), original)
                         if kind == "fb2" and regular(path.with_suffix(".zfb2")):
                             original = path.with_suffix(".zfb2")
                     else:
                         original = book_original(catalog, path, kind)
                     if original is not None and regular(original):
+                        if kind == "html":
+                            suffix = original.suffix.lower()
                         if kind == "fb2" and original.name.lower().endswith((".zfb2", ".fb2.zip")):
                             suffix = ".zfb2"
                         shutil.copyfile(original, target.with_suffix(suffix))

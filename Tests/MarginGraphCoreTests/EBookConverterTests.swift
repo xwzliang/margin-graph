@@ -372,6 +372,16 @@ final class EBookConverterTests: XCTestCase {
 
         let manager = try PDFDocumentManager(url: htmlURL)
         XCTAssertEqual(manager.pageCount, result.pageCount)
+        XCTAssertTrue(MediaDocumentHelper.isReflowableFormat("webarchive"))
+        let large = TypographyOptions(fontSize: 24, lineSpacing: 2, fontStyle: .serif)
+        let edition = try EBookConverter.ensureConvertedPDF(for: htmlURL, options: large)
+        let pdf = try XCTUnwrap(PDFDocument(url: edition.pdfURL))
+        let text = try XCTUnwrap(pdf.page(at: 0)?.attributedString)
+        let passage = (text.string as NSString).range(of: "complete")
+        let index = try XCTUnwrap(passage.location == NSNotFound ? nil : passage.location)
+        let font = try XCTUnwrap(text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
+        XCTAssertGreaterThanOrEqual(font.pointSize, 22)
+
     }
 
     func testMOBIDocumentConversion() throws {

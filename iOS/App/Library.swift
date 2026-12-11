@@ -55,6 +55,10 @@ struct MobileApp: App {
             load(try sampleTextBook(flag == "-sampleMarkdown" ? .markdown : .text, in: library.root))
             return
           }
+          if CommandLine.arguments.contains("-sampleWebPage") {
+            load(try sampleWebPage(in: library.root))
+            return
+          }
           if CommandLine.arguments.contains("-sampleRichText") {
             load(try sampleRichText(in: library.root))
             return

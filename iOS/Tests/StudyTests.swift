@@ -2765,6 +2765,51 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testWebPageImportIllustrationReflowAndTransfer() async throws {
+    for ext in ["html", "htm", "xhtml", "webarchive"] {
+      let db = try Database(inMemory: true)
+      let input = try sampleWebPage(in: library.root, ext: ext)
+      let original = try Data(contentsOf: input)
+      let book = try await library.importSource(input, db: db)
+      XCTAssertEqual(book.documentType, "html")
+      XCTAssertEqual(library.ebookSource(book).pathExtension, ext)
+      let pdf = try XCTUnwrap(PDFDocument(url: library.source(book)))
+      let page = try XCTUnwrap(pdf.page(at: 0))
+      let bounds = page.bounds(for: .mediaBox)
+      XCTAssertEqual(pdf.pageCount, 1)
+      XCTAssertEqual(bounds.width, 595, accuracy: 1)
+      XCTAssertGreaterThan(bounds.height, 842)
+      XCTAssertEqual(pdf.outlineRoot?.child(at: 0)?.destination?.page, page)
+      XCTAssertTrue(page.string?.contains("End of transect.") == true, ext)
+      XCTAssertFalse(page.string?.contains("Publisher script executed") == true, ext)
+      let rgb = try XCTUnwrap(CGContext(data: nil, width: 120, height: 170, bitsPerComponent: 8,
+        bytesPerRow: 480, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      rgb.translateBy(x: 0, y: 170 - bounds.height * 0.2)
+      rgb.scaleBy(x: 0.2, y: 0.2)
+      page.draw(with: .mediaBox, to: rgb)
+      let pixels = try XCTUnwrap(rgb.data).assumingMemoryBound(to: UInt8.self)
+      XCTAssertTrue(stride(from: 0, to: 480 * 170, by: 4).contains {
+        pixels[$0] > 180 && pixels[$0 + 1] < 60 && pixels[$0 + 2] < 60
+      }, "Missing survey plate in " + ext)
+
+      let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+      XCTAssertEqual(missing, 0)
+      let restored = Library(stagingIn: library.root)
+      let (copy, lost) = try restored.importFolder(folder)
+      XCTAssertEqual(lost, 0)
+      let topic = try XCTUnwrap(copy.allTopics().first { $0.bookMD5List.contains(book.md5) })
+      let options = TypographyOptions(fontSize: 30, lineSpacing: 2, fontStyle: .serif)
+      let updated = try await restored.reflow(book, options: options, separate: false, topic: topic.id, db: copy)
+      let edition = try XCTUnwrap(PDFDocument(url: restored.source(updated)))
+      XCTAssertGreaterThan(try XCTUnwrap(edition.page(at: 0)).bounds(for: .mediaBox).height, bounds.height, ext)
+      XCTAssertTrue(edition.string?.contains("End of transect.") == true, ext)
+      let target = Library(stagingIn: library.root)
+      try FileManager.default.createDirectory(at: target.root, withIntermediateDirectories: true)
+      XCTAssertTrue(try restored.move([updated], db: copy, to: target, target: Database(inMemory: true)).isEmpty)
+      XCTAssertEqual(try Data(contentsOf: target.ebookSource(updated)), original)
+    }
+  }
+
   func testRichTextImportRetainsFormattingAndReflows() async throws {
     let db = try Database(inMemory: true)
     let input = try sampleRichText(in: library.root)

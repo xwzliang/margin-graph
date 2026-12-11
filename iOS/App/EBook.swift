@@ -33,20 +33,38 @@ private typealias BookError = EPUBPublication.Invalid
 @MainActor private final class BookChapter: NSObject, WKNavigationDelegate {
   private var pending: CheckedContinuation<Void, Error>?
   private var navigation: WKNavigation?
+  private var chapterURL: URL?
   private var deadline: Task<Void, Never>?
   private let view: WKWebView
 
   private let continuousPage: Bool
 
-  init(options: TypographyOptions, rules: WKContentRuleList, continuousPage: Bool) throws {
+  init(options: TypographyOptions, rules: WKContentRuleList, continuousPage: Bool, archive: SavedWebPage?) throws {
     self.continuousPage = continuousPage
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.defaultWebpagePreferences.allowsContentJavaScript = false
     configuration.userContentController.add(rules)
+    if let archive {
+      for scheme in SavedWebPage.protocols {
+        configuration.setURLSchemeHandler(archive, forURLScheme: SavedWebPage.prefix + scheme)
+      }
+      configuration.userContentController.addUserScript(WKUserScript(source: SavedWebPage.resourceScript,
+        injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+    }
     let css = options.normalizingCSS + (continuousPage ? "" : "\nimg, svg { max-height: 740pt !important; max-width: 100% !important; }")
     let literal = String(decoding: try JSONEncoder().encode(css), as: UTF8.self)
+    let viewport = continuousPage ? """
+      let meta = document.querySelector('meta[name="viewport" i]');
+      if (!meta) {
+        meta = document.createElementNS('http://www.w3.org/1999/xhtml', 'meta');
+        meta.setAttribute('name', 'viewport');
+        (document.head || document.documentElement).appendChild(meta);
+      }
+      meta.setAttribute('content', 'width=device-width, initial-scale=1');
+      """ : ""
     let script = """
+      \(viewport)
       const style = document.createElementNS('http://www.w3.org/1999/xhtml', 'style');
       style.textContent = \(literal);
       (document.head || document.documentElement).appendChild(style);
@@ -64,11 +82,12 @@ private typealias BookError = EPUBPublication.Invalid
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         pending = continuation
+        chapterURL = url
         deadline = Task { [weak self] in
           do { try await Task.sleep(for: .seconds(45)) } catch { return }
           self?.finish(.failure(BookError("Timed out loading " + url.lastPathComponent)))
         }
-        navigation = view.loadFileURL(url, allowingReadAccessTo: root)
+        navigation = url.isFileURL ? view.loadFileURL(url, allowingReadAccessTo: root) : view.load(URLRequest(url: url))
         if navigation == nil { finish(.failure(BookError("Could not load " + url.lastPathComponent))) }
       }
     } onCancel: {
@@ -76,11 +95,11 @@ private typealias BookError = EPUBPublication.Invalid
     }
     try Task.checkCancellation()
     guard continuousPage else { return try BookPaper().render(view) }
-    // RTF uses a single content-height WebKit PDF page on the Mac.
+    // Standalone web and rich-text documents use one content-height page on the Mac.
     let height: CGFloat = try await withCheckedThrowingContinuation { continuation in
       view.evaluateJavaScript(BookPageLayout.contentHeight, in: nil, in: .defaultClient) { result in
         continuation.resume(with: result.flatMap { value in
-          guard let number = value as? NSNumber else { return .failure(BookError("Could not measure the rich-text document.")) }
+          guard let number = value as? NSNumber else { return .failure(BookError("Could not measure the document.")) }
           return .success(CGFloat(number.doubleValue))
         })
       }
@@ -94,7 +113,7 @@ private typealias BookError = EPUBPublication.Invalid
     let data = try await view.pdf(configuration: capture)
     guard let pdf = PDFDocument(data: data), let page = pdf.page(at: 0),
           page.bounds(for: .mediaBox).height >= bounds.height - 1 else {
-      throw BookError("WebKit could not capture the complete rich-text page.")
+      throw BookError("WebKit could not capture the complete document page.")
     }
     return pdf
   }
@@ -123,16 +142,17 @@ private typealias BookError = EPUBPublication.Invalid
   }
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-    decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url?.isFileURL == true ? .allow : .cancel)
+    decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url == chapterURL ? .allow : .cancel)
   }
 }
 
 enum MobileBookFormat: String {
-  case epub, markdown, text, fb2, comic, rtf
+  case epub, markdown, text, fb2, comic, rtf, html
 
   init?(url: URL) {
     switch FictionBookPublication.sourceExtension(url) {
     case "fb2", "zfb2": self = .fb2
+    case "html", "htm", "xhtml", "webarchive": self = .html
     case "rtf": self = .rtf
     case "cbz": self = .comic
     case "epub": self = .epub
@@ -144,6 +164,7 @@ enum MobileBookFormat: String {
 
   var fileExtension: String {
     switch self {
+    case .html: return "html"
     case .rtf: return "rtf"
     case .comic: return "cbz"
     case .fb2: return "fb2"
@@ -155,6 +176,7 @@ enum MobileBookFormat: String {
 
   var name: String {
     switch self {
+    case .html: return "HTML"
     case .rtf: return "RTF"
     case .comic: return "CBZ"
     case .fb2: return "FictionBook"
@@ -174,6 +196,7 @@ enum MobileEBook {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
     guard let format = MobileBookFormat(url: input) else { throw BookError("Unsupported ebook format.") }
+    var archive: SavedWebPage?
     let book: any PrintablePublication
     switch format {
     case .comic:
@@ -195,6 +218,19 @@ enum MobileEBook {
         xml = file
       }
       book = try FictionBookPublication(xml: xml, title: title, directory: directory)
+    case .html:
+      // Expose only the selected document to WebKit, including when reflowing
+      // an original stored alongside private library files.
+      let page: URL
+      if input.pathExtension.lowercased() == "webarchive" {
+        let saved = try SavedWebPage(input)
+        archive = saved
+        page = saved.entry
+      } else {
+        page = directory.appendingPathComponent("index").appendingPathExtension(input.pathExtension.lowercased())
+        try Library.copyFile(input, to: page)
+      }
+      book = TextPublication(title: title, contents: [(title, page)])
     case .rtf:
       book = try TextPublication.richText(input, title: title, in: directory)
     case .markdown:
@@ -202,20 +238,20 @@ enum MobileEBook {
     case .text:
       book = try TextPublication.plainText(input, title: title, in: directory)
     }
-    try await printBook(book, root: directory, to: output, options: options, format: format)
+    try await printBook(book, root: directory, to: output, options: options, format: format, archive: archive)
     return book.title
   }
 
   @MainActor private static func printBook(_ book: any PrintablePublication, root: URL, to output: URL,
-                                          options: TypographyOptions, format: MobileBookFormat) async throws {
+                                          options: TypographyOptions, format: MobileBookFormat, archive: SavedWebPage?) async throws {
     // Block network subresources as well as top-level navigation. Only the
     // extracted book is granted file access. Publisher scripts stay disabled.
-    let json = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#
+    let json = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^mg-archive-"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#
     guard let rules = try await WKContentRuleListStore.default().compileContentRuleList(
       forIdentifier: "MarginGraphOfflineBook", encodedContentRuleList: json) else {
       throw BookError("Could not configure offline ebook reading.")
     }
-    let renderer = try BookChapter(options: options, rules: rules, continuousPage: format == .rtf)
+    let renderer = try BookChapter(options: options, rules: rules, continuousPage: format == .rtf || format == .html, archive: archive)
     let pdf = PDFDocument()
     var starts: [URL: Int] = [:]
     for chapter in book.chapters {
@@ -247,6 +283,38 @@ enum MobileEBook {
 }
 
 #if DEBUG
+func sampleWebPage(in folder: URL, ext: String = "html") throws -> URL {
+  let url = folder.appending(path: "Coastal atlas").appendingPathExtension(ext)
+  let archive = ext == "webarchive"
+  let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAASklEQVR4nO3PAQkAMAzAsKmYf2mXchmHPlABzZzdr5rnB8DAwMDAwMDfBFwPuB5wPeB6wPWA6wHXA64HXA+4HnA94HrA9YDrAde7q84WxGYdVjIAAAAASUVORK5CYII=")!
+  let base = "https://example.invalid/survey/"
+  let sheet = archive ? #"<style>.plate{display:none}</style><link rel="stylesheet" href="styles/layout.css"/>"# : ""
+  let image = archive ? base + "plate.png" : "data:image/png;base64," + png.base64EncodedString()
+  let observations = (1...55).map { "<p>Station " + String($0) + ". Water level recorded.</p>" }.joined()
+  let markup = """
+    <!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head>
+    <meta charset="utf-8"/><style>h1{color:#17587e} body{padding:8px} img{width:80px}</style>
+    \(sheet)<title>Survey</title></head><body><h1>Coastal atlas</h1>
+    <p>Survey of the <em>tidal flats</em>.</p><img class="plate" src="\(image)" alt="Red survey plate"/>
+    \(observations)<p>End of transect.</p><script>document.body.append('Publisher script executed')</script></body></html>
+    """
+  if archive {
+    let contents: [String: Any] = [
+      "WebMainResource": ["WebResourceURL": base + "index.html", "WebResourceMIMEType": "text/html",
+                          "WebResourceTextEncodingName": "UTF-8", "WebResourceFrameName": "", "WebResourceData": Data(markup.utf8)],
+      "WebSubresources": [
+        ["WebResourceURL": base + "plate.png", "WebResourceMIMEType": "image/png", "WebResourceData": png],
+        ["WebResourceURL": base + "styles/layout.css", "WebResourceMIMEType": "text/css",
+         "WebResourceData": Data(".plate{display:block}".utf8)]
+      ]
+    ]
+    try PropertyListSerialization.data(fromPropertyList: contents, format: .binary, options: 0).write(to: url)
+  } else {
+    try markup.write(to: url, atomically: true, encoding: .utf8)
+  }
+  return url
+}
+
 func sampleRichText(in folder: URL) throws -> URL {
   let url = folder.appending(path: "Expedition log.rtf")
   let paragraphs = (1...64).map { #"Observation "# + String($0) + #". Wind from the west.\par"# }.joined(separator: "\n")
@@ -375,8 +443,8 @@ extension TypographyOptions {
 }
 
 extension MobileEBook {
-  static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio, .plainText, .rtf, .zip]
-    + ["md", "markdown", "text", "fb2", "zfb2", "cbz"].compactMap { UTType(filenameExtension: $0) }
+  static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio, .plainText, .rtf, .html, .webArchive, .zip]
+    + ["md", "markdown", "text", "fb2", "zfb2", "cbz", "xhtml"].compactMap { UTType(filenameExtension: $0) }
 
   static func hash(_ url: URL) throws -> String {
     let file = try FileHandle(forReadingFrom: url)
@@ -394,13 +462,20 @@ extension Library {
   func ebookSource(_ book: Document, in directory: URL? = nil, attaching input: URL? = nil) -> URL {
     let base = (directory ?? root).appending(path: book.id.uuidString)
     let format = MobileBookFormat(rawValue: book.documentType)
-    if format == .fb2 {
-      let archive = base.appendingPathExtension("zfb2")
-      if input.map(FictionBookPublication.sourceExtension) == "zfb2" || FileManager.default.fileExists(atPath: archive.path) {
-        return archive
-      }
+    let variants: [String]
+    switch format {
+    case .fb2: variants = ["zfb2"]
+    case .html: variants = ["xhtml", "webarchive", "htm"]
+    default: variants = []
     }
-    return base.appendingPathExtension(format?.fileExtension ?? "epub")
+    let primary = format?.fileExtension ?? "epub"
+    let supported = [primary] + variants
+    for suffix in supported {
+      let existing = base.appendingPathExtension(suffix)
+      if FileManager.default.fileExists(atPath: existing.path) { return existing }
+    }
+    let incoming = input.map(FictionBookPublication.sourceExtension) ?? primary
+    return base.appendingPathExtension(supported.contains(incoming) ? incoming : primary)
   }
 
   func hasEBook(_ book: Document) -> Bool {

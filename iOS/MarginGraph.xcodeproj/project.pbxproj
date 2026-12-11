@@ -92,6 +92,7 @@
 		534A6F3372A74BC2BB33D4A9 /* LibraryMove.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BBF1C597B614CD6B7083173 /* LibraryMove.swift */; };
 		58475EABC325442BB58D185E /* DeepLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = D70673764D7B4AA3B7050068 /* DeepLinks.swift */; };
 		02F632F8970C4357A7066011 /* EBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AB3B7E598EA447C87190299 /* EBook.swift */; };
+		76C004DE2BF94CAEACECFAE3 /* WebArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40EB52880144C54AD0E03FF /* WebArchive.swift */; };
 		AD2C7934BDEC4150AEE4170F /* MapDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */; };
 		17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5185D85647492E88AB84F0 /* Review.swift */; };
 		75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27F9504C0AD420DA38F6F7A /* Ink.swift */; };
@@ -146,6 +147,7 @@
 		1BBF1C597B614CD6B7083173 /* LibraryMove.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LibraryMove.swift; path = App/LibraryMove.swift; sourceTree = "<group>"; };
 		D70673764D7B4AA3B7050068 /* DeepLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DeepLinks.swift; path = App/DeepLinks.swift; sourceTree = "<group>"; };
 		2AB3B7E598EA447C87190299 /* EBook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = EBook.swift; path = App/EBook.swift; sourceTree = "<group>"; };
+		A40EB52880144C54AD0E03FF /* WebArchive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WebArchive.swift; path = App/WebArchive.swift; sourceTree = "<group>"; };
 		ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapDrag.swift; path = App/MapDrag.swift; sourceTree = "<group>"; };
 		EB5185D85647492E88AB84F0 /* Review.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Review.swift; path = App/Review.swift; sourceTree = "<group>"; };
 		C27F9504C0AD420DA38F6F7A /* Ink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Ink.swift; path = App/Ink.swift; sourceTree = "<group>"; };
@@ -301,6 +303,7 @@
 				1BBF1C597B614CD6B7083173 /* LibraryMove.swift */,
 				D70673764D7B4AA3B7050068 /* DeepLinks.swift */,
 				2AB3B7E598EA447C87190299 /* EBook.swift */,
+				A40EB52880144C54AD0E03FF /* WebArchive.swift */,
 				ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */,
 				EB5185D85647492E88AB84F0 /* Review.swift */,
 				C27F9504C0AD420DA38F6F7A /* Ink.swift */,
@@ -578,6 +581,7 @@
 				534A6F3372A74BC2BB33D4A9 /* LibraryMove.swift in Sources */,
 				58475EABC325442BB58D185E /* DeepLinks.swift in Sources */,
 				02F632F8970C4357A7066011 /* EBook.swift in Sources */,
+				76C004DE2BF94CAEACECFAE3 /* WebArchive.swift in Sources */,
 				AD2C7934BDEC4150AEE4170F /* MapDrag.swift in Sources */,
 				17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */,
 				75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */,

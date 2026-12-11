@@ -172,7 +172,9 @@ public final class EBookConverter: Sendable {
         let targetPDF = docsDir.appendingPathComponent("\(md5).pdf")
 
         let isReflowable = MediaDocumentHelper.isReflowableFormat(ext)
-        let currentLayoutVersion = isReflowable ? options.cacheKey : "v1_fixed"
+        // Older custom HTML editions were cached with the requested key but printed at default typography.
+        let usesCustomHTML = ["html", "htm", "xhtml", "webarchive"].contains(ext) && options != .default
+        let currentLayoutVersion = isReflowable ? options.cacheKey + (usesCustomHTML ? "_html2" : "") : "v1_fixed"
         let variantPDF = docsDir.appendingPathComponent("\(md5)_\(currentLayoutVersion).pdf")
         let sidecarVer = targetPDF.deletingPathExtension().appendingPathExtension("layout_ver")
         let sidecarSource = targetPDF.deletingPathExtension().appendingPathExtension("source_path")
@@ -246,7 +248,7 @@ public final class EBookConverter: Sendable {
         case "rtf", "rtfd":
             try convertRTF(rtfURL: ebookURL, targetPDF: targetPDF, options: options)
         case "html", "htm", "xhtml", "webarchive":
-            try convertHTML(htmlURL: ebookURL, targetPDF: targetPDF)
+            try convertHTML(htmlURL: ebookURL, targetPDF: targetPDF, options: options)
         case "mobi", "prc":
             try convertMOBI(mobiURL: ebookURL, targetPDF: targetPDF)
         case "azw", "azw3", "kf8":
@@ -486,7 +488,7 @@ public final class EBookConverter: Sendable {
 
     // MARK: - 7. HTML / WebArchive Converter
 
-    public static func convertHTML(htmlURL: URL, targetPDF: URL) throws {
+    public static func convertHTML(htmlURL: URL, targetPDF: URL, options: TypographyOptions = .default) throws {
         let title = htmlURL.deletingPathExtension().lastPathComponent
         try renderHTMLChapters(
             chapterURLs: [htmlURL],
@@ -494,7 +496,7 @@ public final class EBookConverter: Sendable {
             title: title,
             author: "",
             tocItems: [(title: title, targetURL: htmlURL)],
-            targetPDF: targetPDF
+            targetPDF: targetPDF, options: options
         )
     }
 
@@ -2420,7 +2422,7 @@ private final class WebKitChapterRenderer: NSObject, WKNavigationDelegate, @unch
         let config = WKWebViewConfiguration()
         let scriptSource = """
         (function() {
-            var style = document.createElement('style');
+            var style = document.createElementNS('http://www.w3.org/1999/xhtml', 'style');
             style.id = 'mg-standard-typography';
             style.type = 'text/css';
             style.appendChild(document.createTextNode(`\(css)`));
@@ -2472,7 +2474,7 @@ private final class WebKitChapterRenderer: NSObject, WKNavigationDelegate, @unch
         let js = """
         (function() {
             if (!document.getElementById('mg-standard-typography')) {
-                var style = document.createElement('style');
+                var style = document.createElementNS('http://www.w3.org/1999/xhtml', 'style');
                 style.id = 'mg-standard-typography';
                 style.type = 'text/css';
                 style.appendChild(document.createTextNode(`\(self.customCSS)`));
