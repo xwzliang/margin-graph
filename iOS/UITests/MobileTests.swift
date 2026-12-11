@@ -1,3 +1,4 @@
+import GameController
 import XCTest
 
 final class MobileTests: XCTestCase {
@@ -1017,6 +1018,38 @@ extension MobileTests {
     tap("Search MindMap")
     XCTAssertFalse(app.staticTexts["map.find.count"].exists)
     tap("Close Search")
+  }
+
+  func testMapPointerPan() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "XCTest supports pointer events on iPad.")
+    #if !targetEnvironment(simulator) && compiler(<6.1)
+    if #available(iOS 26, *) {
+      try XCTSkipIf(GCMouse.mice().isEmpty, "The Xcode 16.1 runner cannot scroll a native UIKit view on this iPad without a pointer.")
+    }
+    #endif
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleOverview"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    if app.buttons["Collapse document"].isHittable { app.buttons["Collapse document"].tap() }
+    let percentage = app.buttons["Map zoom percentage"]
+    percentage.tap()
+    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    let overview = app.descendants(matching: .any).matching(identifier: "Map overview").element
+    overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let card = app.buttons["Middle"]
+    XCTAssertTrue(card.isHittable)
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let pointer = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.35))
+    let before = card.frame
+    pointer.scroll(byDeltaX: 0, deltaY: 80)
+    XCTAssertEqual(percentage.label, "100%")
+    XCTAssertGreaterThan(abs(card.frame.midY - before.midY), 4, "Before: \(before), after: \(card.frame)")
   }
 
   func testNotebookZoomShortcuts() {

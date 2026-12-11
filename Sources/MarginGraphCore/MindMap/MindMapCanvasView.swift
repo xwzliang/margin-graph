@@ -1147,7 +1147,7 @@ private struct ScrollWheelCatcherView: NSViewRepresentable {
                             if event.modifierFlags.contains(.command) {
                                 let dy = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
                                 if abs(dy) > 0.001 {
-                                    let factor = 1.0 + dy * 0.008
+                                    let factor = CanvasViewport.scrollZoomFactor(deltaY: dy)
                                     self.onZoom?(factor, pointInView)
                                     return nil
                                 }

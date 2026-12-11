@@ -6,6 +6,91 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  @MainActor func testModifiedWheelStaysAtPointerInHostedMap() async throws {
+    struct Notebook: View {
+      let position: MapScrollPosition
+      let card: NoteCard
+      @State private var zoom: CGFloat = 1
+      var body: some View {
+        Study(position: position, cards: [card], links: [], map: true, selected: card.id, matchIDs: [],
+              search: MapSearch(), select: { _ in }, toolbarID: .constant(nil), edits: nil, fold: { _ in },
+              zoom: $zoom, overviewExpanded: .constant(false), query: .constant(""))
+      }
+    }
+    final class ScrollEvent: UIEvent {
+      var flags: UIKeyModifierFlags = []
+      override var type: EventType { .scroll }
+      override var modifierFlags: UIKeyModifierFlags { flags }
+    }
+    final class Wheel: UIPanGestureRecognizer {
+      var phase = UIGestureRecognizer.State.began
+      var point = CGPoint.zero
+      private var delta = CGPoint.zero
+      override func translation(in view: UIView?) -> CGPoint { delta }
+      override func setTranslation(_ translation: CGPoint, in view: UIView?) { delta = translation }
+      override var state: UIGestureRecognizer.State {
+        get { phase }
+        set { phase = newValue }
+      }
+      override func location(in view: UIView?) -> CGPoint { point }
+    }
+    func findPaper(in view: UIView) -> MapPaperOrigin.PaperView? {
+      (view as? MapPaperOrigin.PaperView) ?? view.subviews.lazy.compactMap { findPaper(in: $0) }.first
+    }
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let position = MapScrollPosition()
+    let notebook = Notebook(position: position, card: NoteCard(topicId: UUID(), title: "Field notes"))
+    window.rootViewController = UIHostingController(rootView: notebook.environmentObject(Store()))
+    window.makeKeyAndVisible()
+    func settle() async throws {
+      window.layoutIfNeeded()
+      try await Task.sleep(for: .milliseconds(100))
+      window.layoutIfNeeded()
+    }
+    try await settle()
+    let paper = try XCTUnwrap(findPaper(in: window))
+    let scroll = try XCTUnwrap(paper.enclosingScroll)
+    let installed = try XCTUnwrap(scroll.gestureRecognizers?.compactMap { $0 as? UIPanGestureRecognizer }.first { $0.delegate === paper })
+    XCTAssertEqual(installed.allowedScrollTypesMask, .all)
+    XCTAssertEqual(installed.allowedTouchTypes, [])
+    let event = ScrollEvent()
+    XCTAssertFalse(paper.gestureRecognizer(installed, shouldReceive: event))
+    event.flags = .command
+    XCTAssertTrue(paper.gestureRecognizer(installed, shouldReceive: event))
+    let wheel = Wheel()
+    scroll.addGestureRecognizer(wheel)
+    let cursor = CGPoint(x: scroll.bounds.midX - 26, y: scroll.bounds.midY + 19)
+    let screenPoint = scroll.convert(cursor, to: window)
+    let mapPoint = paper.convert(screenPoint, from: window)
+    func send(_ phase: UIGestureRecognizer.State, delta: CGFloat) {
+      wheel.phase = phase
+      wheel.point = scroll.convert(screenPoint, from: window)
+      wheel.setTranslation(CGPoint(x: 0, y: delta), in: scroll)
+      paper.scrolled(wheel)
+    }
+    func checkAnchor(scale: CGFloat) {
+      XCTAssertEqual(position.scale, scale, accuracy: 0.001)
+      let rendered = paper.convert(CGPoint(x: mapPoint.x * position.scale, y: mapPoint.y * position.scale), to: window)
+      XCTAssertEqual(rendered.x, screenPoint.x, accuracy: 2)
+      XCTAssertEqual(rendered.y, screenPoint.y, accuracy: 2)
+    }
+    send(.began, delta: 25)
+    try await settle()
+    send(.changed, delta: 25)
+    try await settle()
+    send(.ended, delta: 0)
+    try await settle()
+    checkAnchor(scale: 1.44)
+    // A discrete wheel can finish its tick within a single display frame.
+    send(.began, delta: 0)
+    send(.ended, delta: -25)
+    try await settle()
+    checkAnchor(scale: 1.44 * 0.8)
+  }
+
   @MainActor func testMapCommandsFollowTheActivePane() async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let previous = scene.keyWindow

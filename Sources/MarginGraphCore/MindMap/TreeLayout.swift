@@ -514,6 +514,10 @@ public struct CanvasViewport: Equatable, Sendable {
         )
     }
 
+    public static func scrollZoomFactor(deltaY: CGFloat) -> CGFloat {
+        1 + deltaY * 0.008
+    }
+
     public mutating func zoom(by factor: CGFloat, around screenCenter: CGPoint) {
         let oldScale = zoomScale
         let targetScale = min(3.0, max(0.1, oldScale * factor))

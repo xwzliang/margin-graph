@@ -2384,3 +2384,20 @@ printable event can arrive without its requested modifier. Exercise two
 consecutive zoom steps in each direction. SwiftUI can retain the action
 from shortcut registration, so read the current zoom binding and viewport
 inside the action to keep each step centered at the current scale.
+
+### Pointer scrolling on the mobile MindMap
+
+Use a scroll-only pan recognizer on the map’s own scroll view. Read the
+modifier when the gesture starts and keep finger input on its native path.
+Measure the paper point and pointer in UIKit coordinates, then restore the
+same point after the new layout. SwiftUI’s viewport estimate drifted on a
+single wheel tick. Test a full tick delivered in one frame as well as
+successive trackpad updates. Xcode 16.1 sent an unmodified iPad scroll
+even inside `perform(withKeyModifiers: .command)`. Check actual pointer
+panning separately from the flagged event and anchor in a hosted map.
+On the Mini running iPadOS 26.5.2, the Xcode 16.1 runner also sent a
+wheel event that left a plain UIKit scroll view at its starting offset.
+A touch drag moved the same view. Run the native wheel regression on
+the iPad simulator and verify the combined gesture with accessories.
+
+[Apple’s pointer input guidance](https://developer.apple.com/videos/play/wwdc2020/10094/)

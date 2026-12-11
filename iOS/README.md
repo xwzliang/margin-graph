@@ -278,6 +278,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   document returns keyboard control to the reader. With the notebook map
   visible, ⌘+ and ⌘− zoom around the center of the map in 20% steps.
   ⌘0 restores 100%. The separate **Fit map** button fits the cards.
+  On iPad, hold Command while scrolling with a mouse or trackpad to zoom
+  around the pointer. Scroll without a modifier to pan the map.
   Child-map titles are managed in **Mind maps**.
   Cards use the Mac title strip and full-width cream body. Excerpts and
   comments wrap in the body. Image cards show the crop and keep recognized

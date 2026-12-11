@@ -904,34 +904,67 @@ struct MapScrollGeometry {
 }
 
 // Measure the actual scroll view after a sheet changes the keyboard insets.
-private struct MapPaperOrigin: UIViewRepresentable {
+struct MapPaperOrigin: UIViewRepresentable {
   final class Probe {
     weak var view: UIView?
 
     @MainActor func place(_ point: CGPoint, at touch: CGPoint) {
-      guard let view else { return }
-      var ancestor = view.superview
-      while let current = ancestor {
-        if let scroll = current as? UIScrollView {
-          scroll.window?.layoutIfNeeded()
-          let location = view.convert(point, to: scroll)
-          scroll.setContentOffset(CGPoint(x: location.x - min(max(0, touch.x), scroll.bounds.width),
-                                          y: location.y - min(max(0, touch.y), scroll.bounds.height)), animated: false)
-          return
-        }
-        ancestor = current.superview
-      }
+      guard let view, let scroll = view.enclosingScroll else { return }
+      scroll.window?.layoutIfNeeded()
+      let location = view.convert(point, to: scroll)
+      scroll.setContentOffset(CGPoint(x: location.x - min(max(0, touch.x), scroll.bounds.width),
+                                      y: location.y - min(max(0, touch.y), scroll.bounds.height)), animated: false)
+    }
+  }
+
+  final class PaperView: UIView, UIGestureRecognizerDelegate {
+    var wheelZoom: ((CGFloat, CGPoint, CGPoint, UIGestureRecognizer.State) -> Void)?
+    private lazy var wheel: UIPanGestureRecognizer = {
+      let pan = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
+      pan.allowedScrollTypesMask = .all
+      pan.allowedTouchTypes = []
+      pan.delegate = self
+      return pan
+    }()
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      let scroll = window == nil ? nil : enclosingScroll
+      guard wheel.view !== scroll else { return }
+      wheel.view?.removeGestureRecognizer(wheel)
+      scroll?.addGestureRecognizer(wheel)
+    }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+      event.type == .scroll && event.modifierFlags.contains(.command)
+    }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+      other.view === recognizer.view && other is UIPanGestureRecognizer
+    }
+
+    @objc func scrolled(_ pan: UIPanGestureRecognizer) {
+      guard let scroll = pan.view as? UIScrollView, scroll.bounds.width > 0, scroll.bounds.height > 0 else { return }
+      let delta = pan.translation(in: scroll)
+      pan.setTranslation(.zero, in: scroll)
+      let point = pan.location(in: scroll)
+      let location = CGPoint(x: point.x - scroll.bounds.minX, y: point.y - scroll.bounds.minY)
+      wheelZoom?(delta.y, convert(point, from: scroll), location, pan.state)
     }
   }
 
   let probe: Probe
-  func makeUIView(context: Context) -> UIView {
-    let view = UIView()
+  let wheelZoom: (CGFloat, CGPoint, CGPoint, UIGestureRecognizer.State) -> Void
+
+  func makeUIView(context: Context) -> PaperView {
+    let view = PaperView()
     view.isUserInteractionEnabled = false
     probe.view = view
     return view
   }
-  func updateUIView(_ view: UIView, context: Context) {}
+
+  func updateUIView(_ view: PaperView, context: Context) { view.wheelZoom = wheelZoom }
 }
 
 struct MapPaperPlacement: Equatable {
@@ -1035,6 +1068,12 @@ private struct ZoomCanvas<Content: View>: View {
     var factor: CGFloat
   }
   @GestureState private var pinch: Pinch?
+  private struct WheelAnchor {
+    let canvas: CGPoint
+    let pointer: CGPoint
+  }
+  @State private var wheelFactor: CGFloat?
+  @State private var wheelAnchor: WheelAnchor?
   @State private var viewportSize = CGSize.zero
   @State private var titleViewportHeight: CGFloat?
   @State private var controlsSize = CGSize.zero
@@ -1063,7 +1102,7 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   var body: some View {
-    let scale = min(3, max(minimumZoom, zoom * (pinch?.factor ?? 1)))
+    let scale = min(3, max(minimumZoom, zoom * (pinch?.factor ?? wheelFactor ?? 1)))
     let geometry = MapScrollGeometry(content: CGSize(width: width, height: height),
                                      viewport: viewportSize, scale: scale)
     ScrollViewReader { proxy in
@@ -1078,7 +1117,11 @@ private struct ZoomCanvas<Content: View>: View {
               scale, anchor: .topLeading
             )
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
-            .background { MapPaperOrigin(probe: paperProbe).allowsHitTesting(false).accessibilityHidden(true) }
+            .background {
+              MapPaperOrigin(probe: paperProbe) { delta, point, pointer, state in
+                scrollZoom(delta, from: point, at: pointer, state: state)
+              }.allowsHitTesting(false).accessibilityHidden(true)
+            }
             .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(scrollSpace)).origin } action: {
               position.origin = $0
             }
@@ -1139,7 +1182,11 @@ private struct ZoomCanvas<Content: View>: View {
             proxy.scrollTo("Map origin", anchor: geometry.anchor(center: fitCenter))
           }
           .onChange(of: scale) { _, _ in
-            if let zoomCenter {
+            if let wheelAnchor {
+              paperProbe.place(CGPoint(x: wheelAnchor.canvas.x * scale, y: wheelAnchor.canvas.y * scale),
+                               at: wheelAnchor.pointer)
+              if wheelFactor == nil { self.wheelAnchor = nil }
+            } else if let zoomCenter {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: zoomCenter))
               self.zoomCenter = nil
             }
@@ -1249,6 +1296,23 @@ private struct ZoomCanvas<Content: View>: View {
       MapKeyRoute(focus: keyboard, enabled: acceptsKeyboardCommands, action: keyAction)
     }
     .onChange(of: scale, initial: true) { _, value in position.scale = value }
+  }
+
+  private func scrollZoom(_ delta: CGFloat, from paper: CGPoint, at pointer: CGPoint,
+                          state: UIGestureRecognizer.State) {
+    if wheelFactor == nil {
+      wheelAnchor = WheelAnchor(canvas: CGPoint(x: paper.x / zoom, y: paper.y / zoom), pointer: pointer)
+    }
+    let current = zoom * (wheelFactor ?? 1)
+    let next = min(3, max(minimumZoom, current * CanvasViewport.scrollZoomFactor(deltaY: delta)))
+    if state == .ended || state == .cancelled {
+      zoom = next
+      wheelFactor = nil
+      // The last live frame may have already restored this anchor.
+      if next == position.scale { wheelAnchor = nil }
+    } else {
+      wheelFactor = next / zoom
+    }
   }
 
   private func revealFocus(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {
