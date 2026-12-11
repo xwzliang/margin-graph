@@ -1689,6 +1689,10 @@ extension MobileTests {
 
   func testInlineMapTitle() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    if UIDevice.current.userInterfaceIdiom == .pad { device.orientation = .landscapeLeft }
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
@@ -1704,7 +1708,10 @@ extension MobileTests {
       header.doubleTap()
       let field = app.descendants(matching: .any).matching(identifier: "Card title").firstMatch
       XCTAssertTrue(field.waitForExistence(timeout: 6), app.debugDescription)
-      XCTAssertTrue(app.scrollViews["Mind map canvas"].frame.contains(field.frame))
+      let canvas = app.scrollViews["Mind map canvas"]
+      let visible = NSPredicate { _, _ in canvas.frame.contains(field.frame) && field.isHittable }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visible, object: app)],
+                                    timeout: 5), .completed, "Title \(field.frame) in canvas \(canvas.frame)")
       XCTAssertFalse(app.navigationBars["Edit card"].exists)
       return field
     }

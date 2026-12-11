@@ -226,6 +226,7 @@ struct Study: View {
       let commit: (UUID, MapDrop) -> Void = { dropBranch($0, $1, layout.frames) }
       ZoomCanvas(
         drag: drag, commit: commit, history: history, reverseMove: reverseMove, fitsDock: fitsDock,
+        editingTitleID: titleCard?.id,
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
@@ -887,6 +888,7 @@ private struct ZoomCanvas<Content: View>: View {
   let history: MapHistory
   let reverseMove: (Bool) -> Void
   let fitsDock: Bool
+  let editingTitleID: UUID?
   let cards: [NoteCard]
   let frames: [UUID: CGRect]
   let bounds: CGRect
@@ -911,6 +913,7 @@ private struct ZoomCanvas<Content: View>: View {
     var factor: CGFloat
   }
   @GestureState private var pinch: Pinch?
+  @State private var paneHeight: CGFloat = .infinity
   @State private var viewportSize = CGSize.zero
   @State private var controlsWidth: CGFloat = .infinity
   @State private var fitRequest = 0
@@ -1001,6 +1004,9 @@ private struct ZoomCanvas<Content: View>: View {
           .onChange(of: focus) { _, id in
             if id != search.current { center(id, proxy, geometry) }
           }
+          .onChange(of: editingTitleID) { _, id in
+            if let id { center(id, proxy, geometry) }
+          }
           .onChange(of: history.revision) { center(focus, proxy, geometry) }
           .onChange(of: search.jump) { center(search.current, proxy, geometry) }
           // The initial scroll can run before the split pane has its final
@@ -1026,24 +1032,30 @@ private struct ZoomCanvas<Content: View>: View {
             }
           }.frame(minHeight: 44)
         }
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 10) {
-            layoutControls
-            zoomControls(geometry)
+        // Measure the whole pane so removing the controls cannot oscillate
+        // as the scroll viewport grows. The landscape keyboard can leave
+        // fewer than 100 points for both the title and these controls.
+        if editingTitleID == nil || paneHeight >= 176 {
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+              layoutControls
+              zoomControls(geometry)
+            }
+            VStack(spacing: 0) {
+              layoutControls
+              zoomControls(geometry)
+            }
           }
-          VStack(spacing: 0) {
-            layoutControls
-            zoomControls(geometry)
-          }
+          .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { controlsWidth = $0 }
+          .padding(.horizontal, 16).padding(.bottom, 12)
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { controlsWidth = $0 }
-        .padding(.horizontal, 16).padding(.bottom, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
       .overlay(alignment: .bottomTrailing) {
         GeometryReader { pane in
           let besideControls = !arranging && pane.size.width >= controlsWidth + OverviewProjection.size.width + 48
-          if !cards.isEmpty {
+          if !cards.isEmpty && (editingTitleID == nil || paneHeight >= 176) {
             MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
                            position: position, expanded: overviewExpanded,
                            setExpanded: { overviewExpanded = $0 }) { point in
@@ -1069,7 +1081,8 @@ private struct ZoomCanvas<Content: View>: View {
 
   private func center(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {
     guard let id, let rect = frames[id] else { return }
-    let center = CGPoint(x: rect.midX, y: rect.midY)
+    let headerFocus = editingTitleID == id && rect.height * geometry.scale > geometry.viewport.height
+    let center = CGPoint(x: rect.midX, y: headerFocus ? rect.minY + 14 : rect.midY)
     proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center))
   }
 
