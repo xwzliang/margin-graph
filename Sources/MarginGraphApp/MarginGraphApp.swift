@@ -2602,35 +2602,7 @@ final class AppModel: ObservableObject {
 
         var allCardsInTopic = (try? database.cardsForTopic(id: parent.topicId)) ?? mindMapCards
         allCardsInTopic = NoteCard.filterMarginNoteDocumentRootCard(from: allCardsInTopic)
-        let existingChildren = allCardsInTopic
-            .filter { $0.groupNoteId == parentID }
-            .sorted(by: TreeLayout.cardOrder)
-
-        var targetMindPos: CGPoint? = nil
-        var targetCreatedAt = Date()
-        if let lastChild = existingChildren.last {
-            if let ly = lastChild.mindPos?.y {
-                let lastH = TreeLayout.estimatedCardHeight(for: lastChild, width: 220)
-                targetMindPos = CGPoint(x: lastChild.mindPos?.x ?? 0, y: ly + lastH + 56.0)
-            }
-            targetCreatedAt = lastChild.createdAt.addingTimeInterval(1.0)
-        } else {
-            if let py = parent.mindPos?.y {
-                targetMindPos = CGPoint(x: (parent.mindPos?.x ?? 0) + 260, y: py)
-            }
-            targetCreatedAt = parent.createdAt.addingTimeInterval(1.0)
-        }
-
-        var newCard = NoteCard(
-            topicId: parent.topicId,
-            title: "",
-            groupNoteId: parentID,
-            colorIndex: parent.colorIndex
-        )
-        newCard.bookMD5 = parent.bookMD5
-        newCard.startPage = parent.startPage
-        newCard.mindPos = targetMindPos
-        newCard.createdAt = targetCreatedAt
+        let newCard = MindMapBranch.makeCard(relativeTo: parent, child: true, cards: allCardsInTopic)
 
         try? database.insertCard(newCard)
         undoManager.registerUndo(withTarget: self) { target in
@@ -2653,41 +2625,7 @@ final class AppModel: ObservableObject {
 
         var allCardsInTopic = (try? database.cardsForTopic(id: sibling.topicId)) ?? mindMapCards
         allCardsInTopic = NoteCard.filterMarginNoteDocumentRootCard(from: allCardsInTopic)
-        let siblings = allCardsInTopic
-            .filter { $0.groupNoteId == sibling.groupNoteId }
-            .sorted(by: TreeLayout.cardOrder)
-
-        var targetMindPos: CGPoint? = nil
-        var targetCreatedAt = Date()
-
-        if let idx = siblings.firstIndex(where: { $0.id == sibling.id }) {
-            if idx + 1 < siblings.count {
-                let nextSib = siblings[idx + 1]
-                if let sy = sibling.mindPos?.y, let ny = nextSib.mindPos?.y {
-                    targetMindPos = CGPoint(x: sibling.mindPos?.x ?? 0, y: (sy + ny) / 2)
-                }
-                let t1 = sibling.createdAt.timeIntervalSince1970
-                let t2 = nextSib.createdAt.timeIntervalSince1970
-                targetCreatedAt = Date(timeIntervalSince1970: (t1 + t2) / 2)
-            } else {
-                if let sy = sibling.mindPos?.y {
-                    let sibH = TreeLayout.estimatedCardHeight(for: sibling, width: 220)
-                    targetMindPos = CGPoint(x: sibling.mindPos?.x ?? 0, y: sy + sibH + 56.0)
-                }
-                targetCreatedAt = sibling.createdAt.addingTimeInterval(1.0)
-            }
-        }
-
-        var newCard = NoteCard(
-            topicId: sibling.topicId,
-            title: "",
-            groupNoteId: sibling.groupNoteId,
-            colorIndex: sibling.colorIndex
-        )
-        newCard.bookMD5 = sibling.bookMD5
-        newCard.startPage = sibling.startPage
-        newCard.mindPos = targetMindPos
-        newCard.createdAt = targetCreatedAt
+        let newCard = MindMapBranch.makeCard(relativeTo: sibling, child: false, cards: allCardsInTopic)
 
         try? database.insertCard(newCard)
         undoManager.registerUndo(withTarget: self) { target in

@@ -14,12 +14,37 @@ struct MapNoteCreation {
       if let book, try !db.documentsForTopic(id: card.topicId).contains(where: { $0.id == book.id }) {
         throw DatabaseError.open("The media is no longer attached to this notebook.")
       }
-      try db.insertCard(card)
-      try LayerDraft.include(card, in: layer, db: db)
-      // Keep SQLite's timestamp precision for a later undo comparison.
-      guard let stored = try db.getCard(id: card.id) else { throw DatabaseError.open("Could not save the note.") }
-      return MapNoteCreation(card: stored, layer: layer)
+      return try save(in: db)
     }
+  }
+
+  static func branch(from id: UUID, topic: UUID, child: Bool, layer: UUID?, db: Database) throws -> Self {
+    try db.transaction(immediate: true) {
+      guard let source = try db.getCard(id: id), source.topicId == topic, !MindMapLayers.isAnchor(source) else {
+        throw DatabaseError.open("This card is unavailable. Reopen the notebook.")
+      }
+      let cards = NoteCard.filterMarginNoteDocumentRootCard(from: try db.cardsForTopic(id: topic))
+      let card = MindMapBranch.makeCard(relativeTo: source, child: child, cards: cards)
+      return try Self(card: card, layer: layer).save(in: db)
+    }
+  }
+
+  private func save(in db: Database) throws -> Self {
+    if let id = card.groupNoteId {
+      guard var parent = try db.getCard(id: id), parent.topicId == card.topicId else {
+        throw DatabaseError.open("The parent is unavailable. Reopen the notebook.")
+      }
+      if parent.isFolded {
+        parent.isFolded = false
+        parent.updatedAt = Date()
+        try db.updateCard(parent)
+      }
+    }
+    try db.insertCard(card)
+    try LayerDraft.include(card, in: layer, db: db)
+    // Keep SQLite's timestamp precision for a later undo comparison.
+    guard let stored = try db.getCard(id: card.id) else { throw DatabaseError.open("Could not save the note.") }
+    return Self(card: stored, layer: layer)
   }
 
   func remove(from db: Database) throws {
@@ -44,10 +69,12 @@ struct MapNoteCreation {
       guard !inUse else { throw changed }
       if let layer {
         guard var anchor = cards.first(where: { $0.id == layer }), MindMapLayers.isAnchor(anchor),
-              anchor.mindLinks.contains(card.id) else { throw changed }
-        anchor.mindLinks.removeAll { $0 == card.id }
-        anchor.updatedAt = Date()
-        try db.updateCard(anchor)
+              MindMapLayers.members(of: anchor, cards: cards).contains(card.id) else { throw changed }
+        if anchor.mindLinks.contains(card.id) {
+          anchor.mindLinks.removeAll { $0 == card.id }
+          anchor.updatedAt = Date()
+          try db.updateCard(anchor)
+        }
       }
       try db.deleteCard(id: card.id)
     }

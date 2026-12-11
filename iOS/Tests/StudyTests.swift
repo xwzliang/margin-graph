@@ -1145,6 +1145,34 @@ extension StudyTests {
     XCTAssertEqual(try db.getCard(id: card.id)?.title, "Another editor")
   }
 
+  func testBranchInsertionAndUndoInsideChildMap() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Field notes")
+    try db.insertTopic(topic)
+    var parent = NoteCard(topicId: topic.id, bookMD5: "field", title: "Parent", mindPos: .zero,
+                          isFolded: true, startPage: 4, colorIndex: 3)
+    parent.mapOrder = 2
+    try db.insertCard(parent)
+    let anchor = NoteCard(topicId: topic.id, title: "Child Map Field", mindLinks: [parent.id])
+    try db.insertCard(anchor)
+    var history = MapHistory()
+    let child = try MapNoteCreation.branch(from: parent.id, topic: topic.id, child: true, layer: anchor.id, db: db)
+    XCTAssertEqual(child.card.groupNoteId, parent.id)
+    XCTAssertEqual(child.card.bookMD5, "field")
+    XCTAssertEqual(child.card.startPage, 4)
+    XCTAssertEqual(child.card.colorIndex, 3)
+    XCTAssertEqual(child.card.mindPos, CGPoint(x: 260, y: 0))
+    XCTAssertEqual(try db.getCard(id: parent.id)?.isFolded, false)
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [parent.id])
+    history.record(child)
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), child.card.id)
+    XCTAssertEqual(try history.reverse(redoing: true, db: db), child.card.id)
+    let sibling = try MapNoteCreation.branch(from: parent.id, topic: topic.id, child: false, layer: anchor.id, db: db)
+    XCTAssertNil(sibling.card.groupNoteId)
+    XCTAssertEqual(sibling.card.mapOrder, parent.mapOrder)
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [parent.id, sibling.card.id])
+  }
+
   func testFreeNoteUndoPreservesLayerAndLaterEdits() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Field notes")

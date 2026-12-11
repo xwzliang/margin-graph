@@ -2391,12 +2391,26 @@ extension MobileTests {
     tap("Cancel")
     for (action, name) in [("New child", "Example"), ("New sibling", "Another example")] {
       tap(action)
-      let title = app.textFields["Title"]
-      XCTAssertTrue(title.waitForExistence(timeout: 5))
-      title.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
-      app.typeText(name)
-      tap("Save")
-      XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
+      let title = app.descendants(matching: .any).matching(identifier: "Card title").firstMatch
+      XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertFalse(app.navigationBars["Edit card"].exists)
+      title.typeText(name)
+      for label in ["Zoom in", "Zoom out", "Fit map", "Map overview"] {
+        let control = app.descendants(matching: .any).matching(identifier: label).firstMatch
+        if control.exists && control.isHittable {
+          XCTAssertFalse(title.frame.intersects(control.frame), label + " overlaps the inline title")
+        }
+      }
+      if action == "New child" {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "Inline branch creation"
+        shot.lifetime = .keepAlways
+        add(shot)
+      }
+      tap("Save card title")
+      let created = app.buttons[name]
+      XCTAssertTrue(created.waitForExistence(timeout: 5))
+      if action == "New child" { created.tap() }
     }
     chooseStudyMode("Outline", in: app)
     tap("Collapse")

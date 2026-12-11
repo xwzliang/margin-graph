@@ -302,9 +302,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   the toolbar. With both panes visible, selection also jumps to the source.
   In Outline, the pencil edits a selection in split view and a tap opens
   the editor directly in a single pane.
-- **Sibling** and **Child** inherit the selected card’s color. The six
-  swatches update the card and its PDF highlights immediately. In a narrow
-  pane, tap the colored circle for the swatches. The editor has all 16 colors.
+- On the map, **New child** and **New sibling** open the new card’s title on
+  the canvas. They inherit the source card’s document, page and color.
+  Finish the title with **Done**. Undo can reverse the title and creation
+  separately.
+- The six swatches update the card and its PDF highlights immediately.
+  In a narrow pane, tap the colored circle for the swatches. The editor has all 16 colors.
 - **Add to Review Deck** adds the note alone or its whole branch. Choose
   a deck, create one, or select a notebook to make a deck containing its
   current cards. Existing review progress is preserved. The trash button

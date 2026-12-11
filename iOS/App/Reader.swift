@@ -812,8 +812,8 @@ struct Reader: View {
   private func mapAction(_ id: UUID, _ action: MapCardAction) {
     guard let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card) else { return }
     switch action {
-    case .sibling: branch(from: card, child: false)
-    case .child: branch(from: card, child: true)
+    case .sibling: createMapBranch(from: id, child: false)
+    case .child: createMapBranch(from: id, child: true)
     case .link: editingLinksFor = id; editing = card
     case .edit: editing = card
     case .delete: deletingCard = card
@@ -842,6 +842,17 @@ struct Reader: View {
                                              notebooks: store.topics, notebookCounts: store.counts)
         deckRequest = DeckRequest(card: card, choices: choices)
       }
+    }
+  }
+
+  private func createMapBranch(from id: UUID, child: Bool) {
+    store.run {
+      let creation = try MapNoteCreation.branch(from: id, topic: topic.id, child: child, layer: layer, db: db)
+      mapHistory.record(creation)
+      try refresh()
+      selected = creation.card.id
+      toolbarID = nil
+      mapPosition.titleCard = creation.card
     }
   }
 

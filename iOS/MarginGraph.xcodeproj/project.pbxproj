@@ -67,6 +67,7 @@
 		1B9FAAC93B4A4D6E8A2ADD29 /* ReferenceMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B2238B3CCA34D4DB443B343 /* ReferenceMetadata.swift */; };
 		8B2536F7AA0881AD1A5A31EB /* MarginNoteTags.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10337409AFBD2762A4F54EBF /* MarginNoteTags.swift */; };
 		8DF949EA26AD5ACA3E2EF009 /* TreeLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A856C234967BB5EEDBA4533 /* TreeLayout.swift */; };
+		92B18078663A498D8721126B /* MindMapBranch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CF7CF7B15C24F1F9DAEE377 /* MindMapBranch.swift */; };
 		AE4099BB78174C11AC0211AB /* MindMapBranchGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B3418FC4479446EAD735908 /* MindMapBranchGeometry.swift */; };
 		56EF88D2511B43B29E314872 /* ReferenceLinkGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A7ED30A78144B74AE758C37 /* ReferenceLinkGeometry.swift */; };
 		FDC112B71F6C426ABBB89101 /* MapOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDC112B71F6C426ABBB89102 /* MapOverview.swift */; };
@@ -238,6 +239,7 @@
 		7E4C623ACABBE50654DEDC1D /* MarkdownExporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarkdownExporter.swift; path = ../Sources/MarginGraphCore/Export/MarkdownExporter.swift; sourceTree = "<group>"; };
 		88AF5772FC79C1C5582A02BD /* StudyTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StudyTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8A856C234967BB5EEDBA4533 /* TreeLayout.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TreeLayout.swift; path = ../Sources/MarginGraphCore/MindMap/TreeLayout.swift; sourceTree = "<group>"; };
+		5CF7CF7B15C24F1F9DAEE377 /* MindMapBranch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MindMapBranch.swift; path = ../Sources/MarginGraphCore/MindMap/MindMapBranch.swift; sourceTree = "<group>"; };
 		1B3418FC4479446EAD735908 /* MindMapBranchGeometry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MindMapBranchGeometry.swift; path = ../Sources/MarginGraphCore/MindMap/MindMapBranchGeometry.swift; sourceTree = "<group>"; };
 		7A7ED30A78144B74AE758C37 /* ReferenceLinkGeometry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReferenceLinkGeometry.swift; path = ../Sources/MarginGraphCore/MindMap/ReferenceLinkGeometry.swift; sourceTree = "<group>"; };
 		FDC112B71F6C426ABBB89102 /* MapOverview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapOverview.swift; path = ../Sources/MarginGraphCore/MindMap/MapOverview.swift; sourceTree = "<group>"; };
@@ -396,6 +398,7 @@
 				ADE71DA92AF292C94AFEC80F /* MarginNoteHierarchy.swift */,
 				1C397710F6FAEF280B9ACB25 /* MarginNoteMergedNotes.swift */,
 				8A856C234967BB5EEDBA4533 /* TreeLayout.swift */,
+				5CF7CF7B15C24F1F9DAEE377 /* MindMapBranch.swift */,
 				1B3418FC4479446EAD735908 /* MindMapBranchGeometry.swift */,
 				7A7ED30A78144B74AE758C37 /* ReferenceLinkGeometry.swift */,
 				FDC112B71F6C426ABBB89102 /* MapOverview.swift */,
@@ -611,6 +614,7 @@
 				98BBA0C557B34D12A9C56383 /* MarginNoteHierarchy.swift in Sources */,
 				1C69FCEA72E07A774AE4E357 /* MarginNoteMergedNotes.swift in Sources */,
 				8DF949EA26AD5ACA3E2EF009 /* TreeLayout.swift in Sources */,
+				92B18078663A498D8721126B /* MindMapBranch.swift in Sources */,
 				AE4099BB78174C11AC0211AB /* MindMapBranchGeometry.swift in Sources */,
 				56EF88D2511B43B29E314872 /* ReferenceLinkGeometry.swift in Sources */,
 				FDC112B71F6C426ABBB89101 /* MapOverview.swift in Sources */,

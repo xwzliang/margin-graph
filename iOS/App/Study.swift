@@ -211,7 +211,6 @@ struct Study: View {
   @Binding var query: String
   @State private var drag = MapDrag()
   @State private var freeformDrag = FreeformDrag()
-  @State private var titleCard: NoteCard?
   @State private var arranging = false
   var body: some View {
     let freeform = edits != nil && self.freeform
@@ -236,12 +235,12 @@ struct Study: View {
       let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
       ZoomCanvas(
         drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil, fitsDock: fitsDock,
-        editingTitleID: titleCard?.id,
+        editingTitleID: position.titleCard?.id,
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: edits == nil ? .constant(false) : $freeform, arranging: $arranging, toolbarID: $toolbarID, action: { edits?.action($0, $1) }, position: position,
-        resetPosition: { edits?.move($0, nil) }, clearTitle: { titleCard = nil },
+        resetPosition: { edits?.move($0, nil) }, clearTitle: { position.titleCard = nil },
         newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
       ) {
         scale in
@@ -251,17 +250,17 @@ struct Study: View {
           ForEach(rows) { row in
             if let r = layout.frames[row.id] {
               let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
-              let original = titleCard.flatMap { $0.id == row.id ? $0 : nil }
+              let original = position.titleCard.flatMap { $0.id == row.id ? $0 : nil }
               let editing = original != nil
               let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
               let startTitle = {
-                titleCard = row.card
+                position.titleCard = row.card
                 edits?.beginTitle(row.card)
               }
               let label = MapCardLabel(card: row.card, editing: original?.title,
                 finish: { value in
                   if let original {
-                    if titleCard?.id == original.id { titleCard = nil }
+                    if position.titleCard?.id == original.id { position.titleCard = nil }
                     if let value, original.title != value { edits?.rename(original, value) }
                   }
                 }, headerTap: canRename ? { select(row.card) } : nil,
@@ -409,8 +408,7 @@ private struct MapCardSelection: ViewModifier {
   }
 }
 
-// Keep the visible surface at its natural height. The tree reserves extra
-// clearance for connectors, which must stay outside the colored card.
+// The visible surface excludes the tree’s extra clearance for connectors.
 struct MapCardLabel: View {
   let card: NoteCard
   var editing: String? = nil
@@ -916,6 +914,7 @@ struct MapPaperPlacement: Equatable {
 // Only lightweight overlays and the paper observe scrolling. Keep the tree
 // and PDF out of the per-frame update path.
 @Observable final class MapScrollPosition {
+  var titleCard: NoteCard?
   var placement: MapPaperPlacement?
   var fitRequested = false
   var focusRequest = 0
@@ -1014,6 +1013,12 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var zoomCenter: CGPoint?
   @State private var paperProbe = MapPaperOrigin.Probe()
   @Namespace private var scrollSpace
+
+  // The keyboard can reduce a split map to a short strip. Allow room on
+  // either side of the title for the two corner controls and their insets.
+  private func showsCanvasControls(lift: CGFloat = 0) -> Bool {
+    editingTitleID == nil || viewportSize.height >= 2 * (lift + OverviewProjection.size.height + 32) + 44
+  }
 
   private var minimumZoom: CGFloat {
     min(0.1, fitScale)
@@ -1150,7 +1155,7 @@ private struct ZoomCanvas<Content: View>: View {
           }
         }
         .overlay(alignment: .bottomLeading) {
-          if editingTitleID == nil || viewportSize.height >= 176 {
+          if showsCanvasControls() {
             ViewThatFits(in: .horizontal) {
               HStack(alignment: .bottom, spacing: 6) {
                 if !browsing { layoutControls }
@@ -1167,9 +1172,9 @@ private struct ZoomCanvas<Content: View>: View {
           }
         }
         .overlay(alignment: .bottomTrailing) {
-          if !cards.isEmpty && (editingTitleID == nil || viewportSize.height >= 176) {
-            let beside = viewportSize.width >= controlsSize.width + OverviewProjection.size.width + 40
-            let lift = beside ? 0 : controlsSize.height + zoomBottomInset
+          let beside = viewportSize.width >= controlsSize.width + OverviewProjection.size.width + 40
+          let lift = beside ? 0 : controlsSize.height + zoomBottomInset
+          if !cards.isEmpty && showsCanvasControls(lift: lift) {
             MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
                            position: position, availableHeight: viewportSize.height - lift,
                            expanded: overviewExpanded, setExpanded: { overviewExpanded = $0 }) { point in

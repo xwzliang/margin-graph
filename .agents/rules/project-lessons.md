@@ -2354,3 +2354,14 @@ Otherwise a collapsed parent disappears from the set of parents and loses
 its stem. Use the parent’s accent and compensate stroke width for zoom.
 For pinned layouts, check neighboring frames against the fold button’s
 touch target. Use the Mac stem endpoint whenever there is room.
+
+### Creating a branch from the MindMap
+
+Derive the new card from its stored source before the map refreshes.
+Share the Mac insertion logic for tree order, paper coordinates, color
+and document position. Open the inline editor using the new card’s ID.
+When undoing creation in a child map, check membership through the parent
+chain. Only top-level members necessarily appear in the anchor’s links.
+Compare floating controls with the actual title field in screen coordinates.
+A split map can meet the usual minimum height while a software keyboard
+still places a short card underneath the zoom bar.
