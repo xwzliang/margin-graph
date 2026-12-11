@@ -261,6 +261,16 @@ device builds. The Mac app still builds through Swift Package Manager.
   both cards and their parent branches. **Save and open card** saves the
   draft and follows the reference, including its PDF or media position
   when available. Map reference lines remain dashed.
+- To link from another app, choose **Copy Notebook Link** from the notebook
+  menu or the reader’s More menu. For a card, choose **Copy Deep Link** in
+  its editor, outline menu, or the reader’s More menu after selecting it.
+  These URLs use the same `margin-graph://topic/<UUID>` and
+  `margin-graph://note/<UUID>` formats as the Mac app.
+- Open the matching library before following a link. A link contains an
+  identifier only. It does not transfer the notebook or grant access.
+  Card links select the card on its map and temporarily reveal folded
+  ancestors. Finish any open editor first. The latest waiting link opens
+  when you dismiss the sheet.
 - **Text links** in the card editor connects notes and excerpts to cards in
   any notebook in this library. Choose a notebook, search its cards, then
   rename the label or change its destination. **Copy card link** gives you Markdown to

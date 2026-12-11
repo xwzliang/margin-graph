@@ -261,8 +261,9 @@ final class MobileTests: XCTestCase {
     app.textFields["Title"].tap()
     app.textFields["Title"].typeText("Second excerpt")
     tap("Save")
+    XCTAssertTrue(app.navigationBars["New card"].waitForNonExistence(timeout: 5))
     word.tap()
-    XCTAssertTrue(app.navigationBars["Overlapping highlights"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.navigationBars["Overlapping highlights"].waitForExistence(timeout: 5), app.debugDescription)
     tapPresentedCard("Second excerpt", in: app)
     XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 5))
     XCTAssertEqual(app.textFields["Title"].value as? String, "Second excerpt")
@@ -270,13 +271,17 @@ final class MobileTests: XCTestCase {
     // to the last row. Scroll within the form until the action is reachable.
     let remove = app.buttons["Delete card"].firstMatch
     let form = app.collectionViews.containing(.button, identifier: "Formatted notes").firstMatch
+    // A partially visible row can report isHittable even when its center
+    // overlaps the home indicator. Bring the whole row above that area.
+    let safeBottom = app.frame.maxY - 34
     for _ in 0..<4 {
-      if remove.exists && remove.isHittable { break }
+      if remove.exists && remove.isHittable && remove.frame.maxY <= safeBottom { break }
       form.swipeUp()
     }
     XCTAssertTrue(remove.isHittable, app.debugDescription)
     remove.tap()
     tap("Delete card")
+    XCTAssertTrue(app.navigationBars["Edit card"].waitForNonExistence(timeout: 5), app.debugDescription)
     tap("Map")
     tap("Active recall")
     openSelectedEditor(app)
@@ -1908,5 +1913,71 @@ extension MobileTests {
     button("book-Field notes").tap()
     button("Map").tap()
     _ = button("Travel notes")
+  }
+}
+
+extension MobileTests {
+  @MainActor func testExternalNotebookLinks() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleDeepLinks"]
+    let topic = URL(string: "margin-graph://topic/11111111-1111-4111-8111-111111111111")!
+    let card = URL(string: "margin-graph://note/22222222-2222-4222-8222-222222222222")!
+    let alias = URL(string: "margin-graph://note/33333333-3333-4333-8333-333333333333")!
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 10), name + app.debugDescription)
+      return item
+    }
+    func deliver(_ url: URL) {
+      // Send from the separate runner so iOS actually dispatches the scheme.
+      // SpringBoard denies requests from a background test runner.
+      XCUIApplication(bundleIdentifier: Bundle.main.bundleIdentifier!).activate()
+      UIApplication.shared.open(url, options: [:], completionHandler: nil)
+      let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+      let prompt = system.alerts.firstMatch
+      if prompt.waitForExistence(timeout: 3), prompt.debugDescription.contains("MarginGraph") { prompt.buttons["Open"].tap() }
+    }
+    app.launch()
+    _ = button("book-Field notes")
+    deliver(card)
+    XCTAssertTrue(button("Linked passage").isSelected)
+    let passage = button("Linked passage")
+    XCTAssertTrue(passage.isHittable)
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(passage.frame),
+                  "Linked card \(passage.frame) outside map \(canvas.frame)")
+    XCTAssertTrue(button("Main map").isHittable)
+    XCTAssertFalse(app.navigationBars["Edit card"].exists)
+    if app.buttons["Show document"].exists { button("Show document").tap() }
+    _ = button("2 / 2")
+    button("Linked passage").tap()
+    openSelectedEditor(app)
+    let title = app.textFields["Title"]
+    title.tap()
+    title.typeText(" draft")
+    let draft = title.value as? String
+    XCTAssertTrue(draft?.contains("draft") == true)
+    deliver(topic)
+    XCTAssertEqual(title.value as? String, draft)
+    app.navigationBars["Edit card"].buttons["Cancel"].tap()
+    _ = button("Child Map Sources")
+    button("Child Map Sources").tap()
+    _ = button("Expand")
+    XCTAssertFalse(app.buttons["Linked passage"].exists)
+    deliver(alias)
+    XCTAssertTrue(button("Linked passage").isSelected)
+    button("More").tap()
+    let copy = button("Copy Deep Link")
+    XCTAssertTrue(app.frame.contains(copy.frame))
+    copy.tap()
+    button("Fit map").tap()
+    button("Collapse").tap()
+    XCTAssertFalse(app.buttons["Linked passage"].exists)
+    deliver(alias)
+    XCTAssertTrue(button("Linked passage").isSelected)
+    deliver(URL(string: "margin-graph://note/44444444-4444-4444-8444-444444444444")!)
+    XCTAssertTrue(app.staticTexts["This linked card is unavailable in the current library. Switch libraries or import the notebook."].waitForExistence(timeout: 8))
+    button("OK").tap()
   }
 }

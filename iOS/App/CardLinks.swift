@@ -226,7 +226,7 @@ struct LinkedDestination {
   init(_ id: UUID, db: Database) throws {
     guard let card = try db.cardForNoteLink(id: id), let topic = try db.getTopic(id: card.topicId)
     else {
-      throw DatabaseError.open("This linked card is unavailable in the current library.")
+      throw NotebookLinkError(errorDescription: "This linked card is unavailable in the current library. Switch libraries or import the notebook.")
     }
     self.topic = topic
     cardID = card.id

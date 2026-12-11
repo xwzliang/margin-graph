@@ -306,6 +306,7 @@ struct Study: View {
         ) { row in
           node(row.card, branch: parents.contains(row.id)).padding(
             .leading, CGFloat(min(row.depth, 6)) * 14)
+            .contextMenu { CopyDeepLink(url: row.card.deepLinkURL) }
             .listRowBackground(selected == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
         }.listStyle(.plain)
       }
@@ -350,6 +351,8 @@ struct Study: View {
           }
         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }.accessibilityLabel(NoteTextLinks.displayText(card.heading))
+        .accessibilityAddTraits(selected == card.id ? .isSelected : [])
+        .accessibilityActions { CopyDeepLink(url: card.deepLinkURL) }
     }.buttonStyle(.plain)
   }
 }
@@ -533,6 +536,7 @@ struct Editor: View {
             if error == nil { read(card, nil) }
           }
         }
+        if original != nil { CopyDeepLink(url: card.deepLinkURL) }
         if original != nil { Button("Delete card", role: .destructive) { deleting = true } }
       }
       .navigationTitle(original == nil ? "New card" : "Edit card").navigationBarTitleDisplayMode(
@@ -779,7 +783,14 @@ private struct ZoomCanvas<Content: View>: View {
           }
           .onChange(of: history.revision) { center(focus, proxy, geometry) }
           .onChange(of: search.jump) { center(search.current, proxy, geometry) }
-          .onChange(of: viewportSize) { center(search.current, proxy, geometry) }
+          // The initial scroll can run before the split pane has its final
+          // width. Reapply focus after SwiftUI installs the resized canvas.
+          .task(id: viewportSize) {
+            guard viewportSize != .zero else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            center(search.current ?? focus, proxy, geometry)
+          }
         }
         if freeform && arranging {
           Text("Drag a card by its title. Tap Done to pan.").font(.caption).foregroundStyle(.secondary)

@@ -52,7 +52,20 @@ struct MobileApp: App {
             return
           }
           let sample = try samplePDF()
-          if CommandLine.arguments.contains("-sampleLibraryMove") {
+          if CommandLine.arguments.contains("-sampleDeepLinks") {
+            load(sample) { book in
+              let topic = Topic(id: UUID(uuidString: "11111111-1111-4111-8111-111111111111")!,
+                                title: "Linked notebook", bookMD5List: [book.md5])
+              try fixture.insertTopic(topic)
+              let parent = NoteCard(topicId: topic.id, title: "Folded parent", isFolded: true)
+              let child = NoteCard(id: UUID(uuidString: "22222222-2222-4222-8222-222222222222")!,
+                topicId: topic.id, bookMD5: book.md5, title: "Linked passage", groupNoteId: parent.id, startPage: 1)
+              let anchor = NoteCard(topicId: topic.id, title: "Child Map Sources", mindLinks: [parent.id])
+              for card in [parent, child, anchor] { try fixture.insertCard(card) }
+              try fixture.recordImportedNoteAlias(fragment: UUID(uuidString: "33333333-3333-4333-8333-333333333333")!, owner: child.id)
+              try self.refresh()
+            }
+          } else if CommandLine.arguments.contains("-sampleLibraryMove") {
             let other = Library(id: UUID())
             defaults.set("Archive", forKey: other.id.uuidString)
             try activate(other, other.open())
@@ -289,7 +302,9 @@ struct Shelf: View {
   @State private var creating: String?
   @State private var name = ""
   @State private var share: SharedFile?
-  @State private var path: [UUID] = []
+  @State private var path = NavigationPath()
+  @State private var mountedLibrary: UUID?
+  @State private var createdTopic: UUID?
   @State private var tab = MainNavigationTab.document
   @State private var folder: UUID?
   @State private var importingBook = false
@@ -482,7 +497,7 @@ struct Shelf: View {
         try store.refresh()
         tab = .study
         filter = ""
-        path = id.map { [$0] } ?? []
+        path = NavigationPath(id.map { [$0] } ?? [])
         if missing > 0 { store.error = "Imported into this library. Unavailable documents or images: " + String(missing) + "." }
       } catch { store.error = error.localizedDescription }
     }
@@ -572,16 +587,16 @@ struct Shelf: View {
           .onChange(of: tab) { _, _ in filter = "" }
       }
       .id(store.library.id)
-      .onChange(of: store.library.id) { _, _ in
-        folder = nil
-        path = importedTopic.map { [$0] } ?? []
-        importedTopic = nil
-        filter = ""
-      }
       .background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
       .toolbarBackground(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.headerBarBackground, for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)
       .navigationBarTitleDisplayMode(.inline)
+      .navigationDestination(for: NotebookLink.self) { link in
+        if let topic = store.topics.first(where: { $0.id == link.topic }), let db = store.db {
+          Reader(topic: topic, db: db, initialCard: link.card, openingLink: true)
+            .id(link.delivery)
+        }
+      }
       .navigationDestination(for: UUID.self) { id in
         if let topic = store.topics.first(where: { $0.id == id }), let db = store.db {
           Reader(topic: topic, db: db)
@@ -644,7 +659,7 @@ struct Shelf: View {
               let t = Topic(title: name)
               try store.db?.insertTopic(t)
               tab = .study
-              path.append(t.id)
+              createdTopic = t.id
             }
             try store.refresh()
           }
@@ -652,6 +667,21 @@ struct Shelf: View {
         Button("Cancel", role: .cancel) {}
       }
     }
+    .onChange(of: store.library.id, initial: true) { old, current in
+      if old != current {
+        folder = nil
+        createdTopic = nil
+        path = NavigationPath(importedTopic.map { [$0] } ?? [])
+        importedTopic = nil
+        filter = ""
+      }
+      mountedLibrary = current
+    }
+    .modifier(NotebookNavigation(createdTopic: $createdTopic, mountedLibrary: mountedLibrary) { destination in
+      tab = .study
+      filter = ""
+      path = destination
+    })
   }
 }
 
@@ -778,6 +808,7 @@ private struct NotebookShelf: View {
             ShelfTitle(title: topic.title)
           }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(topic.title + ", " + detail)
+          .contextMenu { CopyDeepLink(url: DeepLinkHandler.url(forTopic: topic.id), title: "Copy Notebook Link") }
       }
     }.overlay {
       if topics.isEmpty {

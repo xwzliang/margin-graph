@@ -1853,3 +1853,35 @@ the same whitespace normalization used on save.
   Once the destination commits, retain its files even if source commit fails.
   Leave shared images and original import archives in place. Check identity
   before cleaning up document files after both commits.
+
+## Mobile external notebook links
+
+- On cold launch the database can resolve a link before the shelf reacts
+  to the restored library. That reaction resets the navigation path.
+  Acknowledge the mounted library after resetting the path and deliver
+  only when it matches the active database. Keep pending links local to
+  the receiving window and defer navigation while a sheet holds a draft.
+- Exercise real scheme delivery from a separate process. On iOS 18.1
+  XCUIApplication.open launched the app without reaching onOpenURL in
+  this setup. Check a saved card on cold launch as well as a warm reader.
+  See [Apple’s custom URL scheme guidance](https://developer.apple.com/documentation/Xcode/defining-a-custom-url-scheme-for-your-app).
+- Bring the UI test runner to the foreground before sending each URL.
+  SpringBoard rejected background requests even with the app installed.
+  Exercise a link during editing and verify the draft survives until
+  dismissal, then verify the queued destination appears.
+- On compact layouts the map can open before the PDF pane exists. A
+  SwiftUI geometry callback can precede PDFKit layout and lose the page
+  jump. Replay the selected passage once after the PDF view attaches
+  and has nonempty bounds. Cancel stale requests on selection changes.
+- A selected map card can be hittable with only a sliver visible. Center
+  again once the viewport has dimensions and assert that the canvas
+  contains the card frame. Likewise scroll the editor’s last action clear
+  of the home indicator and verify dismissal before tapping the map.
+- Wait for the New card sheet to disappear before tapping the overlapping
+  PDF text again. The tap can arrive during dismissal on iPad even after
+  XCTest reports the app idle. [XCUICoordinate](https://developer.apple.com/documentation/xcuiautomation/xcuicoordinate)
+  resolves the location dynamically, but does not wait for dismissal.
+- Creating a notebook can persist the row but leave the shelf visible
+  when navigation races the Create alert on iPad. Wait for the new topic
+  in the refreshed catalog and for modal dismissal before pushing it.
+  Clear the pending local destination when switching libraries.

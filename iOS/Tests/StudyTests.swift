@@ -2163,3 +2163,30 @@ extension StudyTests {
     XCTAssertThrowsError(try library.move([book], db: db, to: library, target: db))
   }
 }
+
+extension StudyTests {
+  func testExternalNotebookLinksResolveAliasesOnlyInCurrentLibrary() throws {
+    let db = try Database(inMemory: true)
+    let other = try Database(inMemory: true)
+    let topic = Topic(title: "Linked")
+    let card = NoteCard(topicId: topic.id, title: "Owner")
+    try db.insertTopic(topic)
+    try db.insertCard(card)
+    let fragment = UUID()
+    try db.recordImportedNoteAlias(fragment: fragment, owner: card.id)
+    let notebook = DeepLinkHandler.url(forTopic: topic.id)
+    XCTAssertEqual(try NotebookLink(notebook, db: db).topic, topic.id)
+    XCTAssertNil(try NotebookLink(notebook, db: db).card)
+    XCTAssertEqual(try NotebookLink(card.deepLinkURL, db: db).card, card.id)
+    let alias = try NotebookLink(DeepLinkHandler.url(forCard: fragment), db: db)
+    XCTAssertEqual(alias.topic, topic.id)
+    XCTAssertEqual(alias.card, card.id)
+    XCTAssertNotEqual(try NotebookLink(card.deepLinkURL, db: db), try NotebookLink(card.deepLinkURL, db: db))
+    XCTAssertThrowsError(try NotebookLink(notebook, db: other))
+    XCTAssertThrowsError(try NotebookLink(card.deepLinkURL, db: other))
+    for value in ["https://note/\(card.id)", "margin-graph://note/bad", "margin-graph://delete/\(topic.id)",
+                  "margin-graph://note/\(card.id)/extra", "margin-graph://user@note/\(card.id)"] {
+      XCTAssertThrowsError(try NotebookLink(XCTUnwrap(URL(string: value)), db: db))
+    }
+  }
+}

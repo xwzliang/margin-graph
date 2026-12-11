@@ -300,6 +300,9 @@ struct Reader: View {
   let db: Database
   var initialCard: UUID? = nil
   var initialStudySplit: Bool? = nil
+  var openingLink = false
+  @State private var revealedParents = Set<UUID>()
+  @State private var linkedPassage: UUID?
   @State private var appliedStudyLayout = false
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
@@ -398,7 +401,7 @@ struct Reader: View {
 
   private func switchMap(_ id: UUID?) {
     let next = maps.anchors.first { $0.id == id }?.id
-    if next != layer { mapZoom = 1; toolbarID = nil; mapSearch.close() }
+    if next != layer { mapZoom = 1; toolbarID = nil; mapSearch.close(); revealedParents.removeAll() }
     layer = next
     displayed = maps.cards(in: next)
   }
@@ -406,6 +409,29 @@ struct Reader: View {
   private func locate(_ id: UUID) {
     let next = maps.layer(for: id, preferring: layer)
     if next != layer { switchMap(next) }
+  }
+
+  // A link can point inside a folded child map. Reveal only the projected
+  // ancestors for this visit and leave the saved fold state untouched.
+  private func focusLink(_ card: NoteCard) {
+    locate(card.id)
+    revealedParents = Set(Branch.rows(displayed, expanded: false, revealing: [card.id])
+      .filter(\.requiredForSearch)
+      .map(\.id))
+    revealedParents.formIntersection(displayed.filter(\.isFolded).map(\.id))
+    selected = card.id
+    linkedPassage = card.id
+    reveal(card)
+  }
+
+  private var visibleMapCards: [NoteCard] {
+    guard !revealedParents.isEmpty else { return displayed }
+    return displayed.map { original in
+      guard revealedParents.contains(original.id) else { return original }
+      var card = original
+      card.isFolded = false
+      return card
+    }
   }
 
   private func finishMove(_ id: UUID) throws {
@@ -524,7 +550,7 @@ struct Reader: View {
       VStack(spacing: 0) {
         studyHeader(map: map, matches: matches)
         Study(
-          cards: map ? displayed : cards, links: links + textLines, map: map, selected: selected,
+          cards: map ? visibleMapCards : cards, links: links + textLines, map: map, selected: selected,
           matchIDs: Set(matches.map(\.id)), search: mapSearch,
           select: { projected in
             // Layout can infer a parent. Only the notebook card may enter the editor.
@@ -552,6 +578,8 @@ struct Reader: View {
             }
           },
           fold: { card in
+            if map, revealedParents.remove(card.id) != nil { return }
+            revealedParents.remove(card.id)
             store.run {
               guard var c = try db.getCard(id: card.id) else { return }
               c.isFolded.toggle()
@@ -597,6 +625,9 @@ struct Reader: View {
       }
     }
     .onChange(of: pages.book?.filePath) { options = nil }
+    .onChange(of: selected) { _, id in
+      if id != linkedPassage { linkedPassage = nil }
+    }
     .onChange(of: editing?.id) { _, id in
       if let id, cards.contains(where: { $0.id == id }) { locate(id) }
     }
@@ -648,6 +679,10 @@ struct Reader: View {
         Button("Rename notebook") {
           title = topic.title
           rename = true
+        }
+        CopyDeepLink(url: DeepLinkHandler.url(forTopic: topic.id), title: "Copy Notebook Link")
+        if let selected, cards.contains(where: { $0.id == selected }) {
+          CopyDeepLink(url: DeepLinkHandler.url(forCard: selected))
         }
         Menu("Documents") { documentChoices }
         if pages.view.document?.outlineRoot != nil {
@@ -726,7 +761,7 @@ struct Reader: View {
     .task(id: topic.id) {
       store.run {
         try refresh()
-        if initialStudySplit != nil && !appliedStudyLayout {
+        if (openingLink || initialStudySplit != nil) && !appliedStudyLayout {
           mode = "Map"
           appliedStudyLayout = true
         }
@@ -739,8 +774,11 @@ struct Reader: View {
           guard let card = cards.first(where: { $0.id == current.cardID }) else {
             throw DatabaseError.open("The linked card is hidden in this notebook.")
           }
-          pendingInitialPassage = card.id
-          select(card)
+          if openingLink { focusLink(card) }
+          else {
+            pendingInitialPassage = card.id
+            select(card)
+          }
         }
       }
     }
@@ -1143,6 +1181,29 @@ struct Reader: View {
             if !split { editing = card }
           } else if !matches.isEmpty {
             pageCards = PageCards(title: "Overlapping highlights", cards: matches)
+          }
+        }
+        .task(id: linkedPassage) {
+          // SwiftUI can report the pane size before PDFKit has a viewport.
+          // Wait for attachment and finish layout before consuming the jump.
+          guard let id = linkedPassage else { return }
+          let view = pages.view
+          while !Task.isCancelled {
+            await Task.yield()
+            guard !Task.isCancelled, linkedPassage == id, selected == id else { return }
+            if let window = view.window {
+              window.layoutIfNeeded()
+              if !view.bounds.isEmpty {
+                linkedPassage = nil
+                if let card = cards.first(where: { $0.id == id }),
+                   card.reviewSource(in: books)?.id == pages.book?.id {
+                  view.layoutIfNeeded()
+                  pages.reveal(card)
+                }
+                return
+              }
+            }
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
           }
         }
         HStack(spacing: 2) {
