@@ -164,8 +164,8 @@ extension HighlightRect {
 }
 
 enum NotebookMenuAnchor: Hashable {
-  case settings, share, document, bookmarks, contents, documentPane
-  var isDocumentPanel: Bool { self == .bookmarks || self == .contents }
+  case settings, share, document, bookmarks, contents, appearance, documentPane
+  var isDocumentPanel: Bool { self == .bookmarks || self == .contents || self == .appearance }
 }
 
 struct OptionsAnchor: PreferenceKey {
@@ -542,7 +542,7 @@ struct Reader: View {
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
   @Environment(\.dismiss) private var leaveNotebook
-  private enum PaneMenu { case settings, share, documentActions, bookmarks, contents }
+  private enum PaneMenu { case settings, share, documentActions, bookmarks, contents, appearance }
   @State private var paneMenu: PaneMenu?
   @State private var fromDocument = false
   @State private var savedPages: Set<Int> = []
@@ -588,7 +588,9 @@ struct Reader: View {
   @FocusState private var findingText: Bool
   @State private var capturingRectangle = false
   @State private var crop = false
-  @State private var appearance: Document?
+  @State private var appearanceRender: Task<Void, Never>?
+  @State private var appearancePreview: PreparedBookLayout?
+  @State private var appearancePosition = BookReadingPosition()
   @State private var inkTool = InkTool.pen
   @State private var ink: Document?
   @State private var versions: VersionRequest?
@@ -629,7 +631,7 @@ struct Reader: View {
     pages.mark(cards)
   }
   func show(_ book: Document?, page: Int? = nil) {
-    if paneMenu == .contents { closeMenu() }
+    if paneMenu == .contents || paneMenu == .appearance { closeMenu() }
     savedPages = book.flatMap { try? db.getBookmarks(for: $0.md5) } ?? []
     let saved = book.flatMap { try? db.getDocument(id: $0.id) }
     pages.show(book, library: store.library, cards: cards, page: page ?? saved?.lastPageIndex)
@@ -813,6 +815,7 @@ struct Reader: View {
     guard options != nil || paneMenu != nil else { return nil }
     if paneMenu == .bookmarks { return .bookmarks }
     if paneMenu == .contents { return .contents }
+    if paneMenu == .appearance { return .appearance }
     if fromDocument { return .document }
     return paneMenu == .share ? .share : .settings
   }
@@ -826,6 +829,12 @@ struct Reader: View {
         if search && pages.view.document != nil { findBar }
         if !books.isEmpty { documentTabs }
         reader(wide: wide, split: layout.both)
+          .overlay {
+            if paneMenu == .appearance, let appearancePreview {
+              BookLayoutPreview(edition: appearancePreview, original: pages.view, position: appearancePosition)
+                .allowsHitTesting(false)
+            }
+          }
       }
     } cards: { map, layout in
       let split = layout.both
@@ -1259,15 +1268,6 @@ struct Reader: View {
         .toolbar { Button("Done") { pageCards = nil } }
       }
     }
-    .sheet(item: $appearance) { book in
-      ReadingAppearance(library: store.library, book: book, topic: topic.id, db: db) { updated in
-        store.run {
-          try refresh()
-          show(updated)
-          revealSource += 1
-        }
-      }
-    }
     .sheet(isPresented: $crop) {
       if let page = pages.view.document?.page(at: pages.page), let book = pages.book {
         ImageExcerpt(page: page, index: pages.page) { data, index, text in
@@ -1359,6 +1359,9 @@ struct Reader: View {
   }
 
   private func closeMenu() {
+    appearanceRender?.cancel()
+    appearanceRender = nil
+    appearancePreview = nil
     paneMenu = nil
     options = nil
   }
@@ -1438,7 +1441,7 @@ struct Reader: View {
   @ViewBuilder private var documentItems: some View {
     if let book = pages.book, store.library.hasEBook(book) {
       if store.library.canReflow(book) {
-        row("Reading Appearance", systemImage: "textformat.size") { appearance = book }
+        row("Reading Appearance", systemImage: "textformat.size", action: openAppearance)
       }
       if let format = MobileBookFormat(rawValue: book.documentType) {
         ShareLink(item: store.library.ebookSource(book)) { Text("Share original " + (format == .text ? "text" : format.name)) }
@@ -1619,7 +1622,7 @@ struct Reader: View {
       DocumentOptionsMenuView(
         isReflowable: store.library.canReflow(menu.book), displayMode: pages.displayMode,
         onSelectDisplayMode: { options = nil; pages.setDisplayMode($0) },
-        onOpenReadingAppearance: { options = nil; appearance = menu.book },
+        onOpenReadingAppearance: openAppearance,
         onImportHighlights: { options = nil; importing = menu.book },
         onReplacePDF: { openVersion(menu.book, .replace) },
         onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,
@@ -1633,9 +1636,18 @@ struct Reader: View {
       case .settings: settingsItems(layout)
       case .share: exportItems
       case .documentActions: documentItems
-      case .bookmarks, .contents, nil: EmptyView()
+      case .bookmarks, .contents, .appearance, nil: EmptyView()
       }
     }
+  }
+
+  private func openAppearance() {
+    guard let book = pages.book, store.library.canReflow(book) else { return }
+    appearancePreview = nil
+    appearancePosition = BookReadingPosition(view: pages.view, index: pages.page)
+    findingText = false
+    options = nil
+    paneMenu = .appearance
   }
 
   private func openContents() {
@@ -1669,17 +1681,32 @@ struct Reader: View {
                                             document: CGRect) -> some View {
     if let menuAnchor, menuAnchor.isDocumentPanel, let pdf = pages.view.document, let book = pages.book {
       let bookmarks = menuAnchor == .bookmarks
+      let appearance = menuAnchor == .appearance
+      let panelName = appearance ? "appearance" : (bookmarks ? "bookmarks" : "contents")
       let anchor = button.offsetBy(dx: -document.minX, dy: -document.minY)
       let space = max(anchor.minY, document.height - anchor.maxY)
       let listHeight = min(220, max(44, space - (savedPages.count > 1 ? 112 : 68)))
       ZStack(alignment: .topLeading) {
         Button(action: closeMenu) { Color.clear.contentShape(Rectangle()) }
-          .buttonStyle(.plain).accessibilityLabel(bookmarks ? "Close bookmarks" : "Close contents")
+          .buttonStyle(.plain).accessibilityLabel("Close " + panelName)
           .keyboardShortcut(.cancelAction)
         InWindowPopoverContainer(anchorFrame: anchor, containerWidth: document.width,
-                                 containerHeight: document.height, popoverWidth: bookmarks ? 280 : 320, onDismiss: closeMenu) {
+                                 containerHeight: document.height, popoverWidth: menuAnchor == .contents ? 320 : 280, onDismiss: closeMenu) {
           Group {
-            if bookmarks {
+            if appearance {
+              ReadingAppearance(library: store.library, book: book, topic: topic.id, db: db,
+                                maxHeight: max(44, space - 24), preview: $appearancePreview,
+                                rendering: $appearanceRender, cancel: closeMenu) { updated in
+                store.run {
+                  try refresh()
+                  show(updated)
+                  if let pdf = pages.view.document, let destination = appearancePosition.destination(in: pdf) {
+                    pages.go(to: destination)
+                  }
+                  if !layout.both && layout.current != "Read" { revealSource += 1 }
+                }
+              }.id(book.id)
+            } else if bookmarks {
               PDFBookmarksPanel(pages: savedPages, current: pages.page, document: pdf, listHeight: listHeight,
                                 jump: { page in
                 closeMenu()
@@ -1704,7 +1731,7 @@ struct Reader: View {
             }
           }
           .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
-          .accessibilityIdentifier(bookmarks ? "pdf.bookmarks" : "pdf.contents")
+          .accessibilityIdentifier("pdf." + panelName)
           .accessibilityAction(.escape, closeMenu)
         }
         .frame(width: document.width, height: document.height)
@@ -1870,7 +1897,9 @@ struct Reader: View {
                  selected: paneMenu == .bookmarks, action: openBookmarks)
           .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.bookmarks: $0] }
         if reflow {
-          PaneTool(title: "Reading Appearance", icon: "textformat.size", width: width) { appearance = pages.book }
+          PaneTool(title: "Reading Appearance", icon: "textformat.size", width: width,
+                   selected: paneMenu == .appearance, action: openAppearance)
+            .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.appearance: $0] }
         }
       } else { Spacer(minLength: 0) }
       optionsButton(width)

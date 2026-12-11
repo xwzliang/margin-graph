@@ -573,7 +573,8 @@ extension Library {
     try Self.copyFile(input, to: original)
     var installedPDF = false
     do {
-      try FileManager.default.moveItem(at: pdf, to: destination)
+      if prior == nil { try FileManager.default.moveItem(at: pdf, to: destination) }
+      else { try Self.copyFile(pdf, to: destination) }
       installedPDF = true
       try db.transaction(immediate: true) {
         if let prior {
@@ -615,18 +616,39 @@ extension Library {
   }
 
   func reflow(_ book: Document, options: TypographyOptions, separate: Bool, topic: UUID, db: Database) async throws -> Document {
+    let edition = try await prepareLayout(book, options: options)
+    return try saveLayout(edition, separate: separate, topic: topic, db: db)
+  }
+
+  func prepareLayout(_ book: Document, options: TypographyOptions) async throws -> PreparedBookLayout {
     guard let format = MobileBookFormat(rawValue: book.documentType), format != .comic else { throw BookError("This document has fixed pages.") }
+    let output = URL.temporaryDirectory.appending(path: UUID().uuidString + ".pdf")
+    do {
+      _ = try await MobileEBook.convert(ebookSource(book), to: output, title: book.title, options: options)
+      try Task.checkCancellation()
+      return try PreparedBookLayout(book: book, url: output, options: options)
+    } catch {
+      try? FileManager.default.removeItem(at: output)
+      throw error
+    }
+  }
+
+  func saveLayout(_ edition: PreparedBookLayout, separate: Bool, topic: UUID, db: Database) throws -> Document {
+    let book = edition.book
+    guard let format = MobileBookFormat(rawValue: book.documentType) else { throw BookError("Unknown ebook format.") }
     let original = ebookSource(book)
-    let output = root.appending(path: book.id.uuidString + "-" + UUID().uuidString + ".pdf")
-    var keep = false
-    defer { if !keep { try? FileManager.default.removeItem(at: output) } }
-    _ = try await MobileEBook.convert(original, to: output, title: book.title, options: options)
-    try Task.checkCancellation()
+    let options = edition.options
+    let output = edition.url
     if separate {
       return try installEdition(original, format: format, pdf: output, title: book.title + " · " + String(Int(options.fontSize)) + " pt",
                                 hash: MobileEBook.hash(output), db: db, topic: topic, folder: book.folderId, copying: book)
     }
-    guard let count = PDFDocument(url: output)?.pageCount, count > 0 else { throw BookError("Empty ebook PDF.") }
+    let count = edition.document.pageCount
+    let destination = root.appending(path: book.id.uuidString + "-" + UUID().uuidString + ".pdf")
+    // Keep the preview usable if revalidation or the database write fails.
+    var installed = false
+    defer { if !installed { try? FileManager.default.removeItem(at: destination) } }
+    try Self.copyFile(output, to: destination)
     let updated = try db.transaction(immediate: true) {
       guard var current = try db.getDocument(id: book.id), current.filePath == book.filePath,
             current.md5 == book.md5, try !needsSeparateEdition(current, db: db) else {
@@ -635,7 +657,7 @@ extension Library {
       let progress = Double(current.lastPageIndex) / Double(max(1, current.totalPages - 1))
       current.lastPageIndex = min(count - 1, max(0, Int((progress * Double(count - 1)).rounded())))
       current.lastPageOffsetY = 0
-      current.filePath = output.lastPathComponent
+      current.filePath = destination.lastPathComponent
       current.totalPages = count
       try db.withStatement("UPDATE documents SET file_path = ?, total_pages = ? WHERE id = ?") { statement in
         db.bind(current.filePath, to: 1, in: statement)
@@ -646,73 +668,184 @@ extension Library {
       try db.updateDocumentPosition(md5: current.md5, pageIndex: current.lastPageIndex, pageOffsetY: 0)
       return current
     }
-    keep = true
+    installed = true
     try? FileManager.default.removeItem(at: source(book))
     return updated
   }
 }
 
+final class PreparedBookLayout {
+  let book: Document
+  let url: URL
+  let options: TypographyOptions
+  let document: PDFDocument
+
+  init(book: Document, url: URL, options: TypographyOptions) throws {
+    guard let pdf = PDFDocument(url: url), pdf.pageCount > 0 else { throw BookError("Empty ebook PDF.") }
+    self.book = book
+    self.url = url
+    self.options = options
+    document = pdf
+  }
+
+  deinit { try? FileManager.default.removeItem(at: url) }
+}
+
+struct BookReadingPosition {
+  var progress: CGFloat = 0
+  var offset: CGFloat = 0
+
+  init() {}
+  init(view: PDFView, index: Int) {
+    guard let pdf = view.document, let page = pdf.page(at: index) else { return }
+    progress = CGFloat(index) / CGFloat(max(1, pdf.pageCount - 1))
+    let bounds = page.bounds(for: view.displayBox)
+    let y = view.convert(view.bounds.origin, to: page).y
+    if bounds.height > 0, y.isFinite { offset = min(1, max(0, (bounds.maxY - y) / bounds.height)) }
+  }
+
+  func destination(in pdf: PDFDocument) -> PDFDestination? {
+    guard let page = pdf.page(at: Int((progress * CGFloat(max(0, pdf.pageCount - 1))).rounded())) else { return nil }
+    let bounds = page.bounds(for: .cropBox)
+    return PDFDestination(page: page, at: CGPoint(x: bounds.minX, y: bounds.maxY - offset * bounds.height))
+  }
+}
+
+struct BookLayoutPreview: UIViewRepresentable {
+  let edition: PreparedBookLayout
+  let original: PDFView
+  let position: BookReadingPosition
+
+  func makeUIView(context: Context) -> PDFView {
+    let view = PDFView()
+    view.isUserInteractionEnabled = false
+    view.displayMode = original.displayMode
+    view.displayDirection = original.displayDirection
+    view.displaysPageBreaks = original.displaysPageBreaks
+    view.pageBreakMargins = original.pageBreakMargins
+    view.pageShadowsEnabled = original.pageShadowsEnabled
+    view.backgroundColor = original.backgroundColor
+    return view
+  }
+
+  func updateUIView(_ view: PDFView, context: Context) {
+    guard view.document !== edition.document else { return }
+    view.document = edition.document
+    view.autoScales = true
+    let document = edition.document
+    DispatchQueue.main.async {
+      guard view.document === document, let destination = position.destination(in: document) else { return }
+      view.layoutIfNeeded()
+      view.go(to: destination)
+    }
+  }
+}
+
 struct ReadingAppearance: View {
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.dynamicTypeSize) private var textSize
   let library: Library
   let book: Document
   let topic: UUID
   let db: Database
+  let maxHeight: CGFloat
+  @Binding var preview: PreparedBookLayout?
+  @Binding var rendering: Task<Void, Never>?
+  let cancel: () -> Void
   let changed: (Document) -> Void
+
   @State private var options = TypographyOptions.default
+  @State private var original = TypographyOptions.default
   @State private var separate: Bool?
-  @State private var busy = false
+  @State private var pending: TypographyOptions?
+  @State private var saving = false
   @State private var error: String?
+  @State private var height: CGFloat = 340
 
   var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          TypographyControls(options: $options, triggerApply: { _ in })
-          Button("Reset") { options = .default }
-        } footer: {
-          Text(separate == true
-            ? "This book has saved page content or comes from another edition. A new copy will open in this notebook. Existing pages and notes stay together."
-            : "Changing the layout updates this book in every notebook. Your reading position is approximate.")
+    ScrollView {
+      VStack(alignment: .leading, spacing: 10) {
+        TypographyHeader {
+          options = .default
+          requestPreview(.default)
+        }.disabled(saving)
+        Divider()
+        TypographyControls(options: $options, triggerApply: requestPreview).disabled(saving)
+        if separate == true {
+          Text("Save a copy to keep existing notes and bookmarks on their original pages.")
+            .font(.caption).foregroundStyle(.secondary)
         }
-        if busy { ProgressView("Preparing pages…") }
-        if let error { Text(error).foregroundStyle(.red) }
+        if let error { Text(error).font(.caption).foregroundStyle(.red) }
+        HStack {
+          if pending != nil {
+            ProgressView().controlSize(.small).accessibilityLabel("Preparing pages")
+          } else if let preview {
+            Text("Preview · " + String(preview.document.pageCount) + (preview.document.pageCount == 1 ? " page" : " pages"))
+              .font(.caption2).foregroundStyle(.secondary).accessibilityIdentifier("appearance.preview")
+          }
+          Spacer(minLength: 2)
+          Button("Cancel", action: cancel)
+          Button(separate == true ? "Save Copy" : "Apply", action: apply)
+            .buttonStyle(.borderedProminent).disabled(separate == nil || saving)
+        }.font(.subheadline).buttonStyle(.bordered)
       }
-      .disabled(busy)
-      .navigationTitle("Reading Appearance").navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
-        ToolbarItem(placement: .confirmationAction) {
-          Button(separate == true ? "Save Copy" : "Apply") { apply() }.disabled(busy || separate == nil)
-        }
-      }
+      .padding(.horizontal, 14).padding(.bottom, 12)
+      .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
     }
-    // The iPad medium sheet clips Reset and hides the edition warning.
-    .presentationDetents(textSize > .large ? [.large] : [.height(510), .large])
-    .interactiveDismissDisabled(busy)
+    .scrollBounceBehavior(.basedOnSize)
+    .frame(height: min(height, maxHeight))
     .task {
-      options = TypographyOptions.edition(at: library.source(book))
+      original = TypographyOptions.edition(at: library.source(book))
         ?? TypographyPreferences.shared.options(forDocumentMD5: book.md5)
+      options = original
       do { separate = try await Task.detached { [library, book, db] in try library.needsSeparateEdition(book, db: db) }.value }
       catch { self.error = error.localizedDescription }
+    }
+    .onDisappear { rendering?.cancel() }
+  }
+
+  private func requestPreview(_ requested: TypographyOptions) {
+    guard pending != requested else { return }
+    rendering?.cancel()
+    pending = nil
+    error = nil
+    if requested == original && !saving { preview = nil; return }
+    if preview?.options == requested { return }
+    pending = requested
+    rendering = Task { @MainActor in
+      do {
+        try await Task.sleep(for: .milliseconds(250))
+        let edition = try await library.prepareLayout(book, options: requested)
+        try Task.checkCancellation()
+        preview = edition
+        pending = nil
+        if saving { save(edition) }
+      } catch {
+        guard !Task.isCancelled else { return }
+        pending = nil
+        saving = false
+        self.error = error.localizedDescription
+      }
     }
   }
 
   private func apply() {
-    guard let separate, !busy else { return }
-    busy = true
-    error = nil
-    Task {
-      defer { busy = false }
-      do {
-        let updated = try await library.reflow(book, options: options, separate: separate, topic: topic, db: db)
-        if !CommandLine.arguments.contains("-isolatedStudyTest") {
-          TypographyPreferences.shared.setOptions(options, forDocumentMD5: updated.md5)
-        }
-        changed(updated)
-        dismiss()
-      } catch { self.error = error.localizedDescription }
+    guard !saving, separate != nil else { return }
+    if let preview, preview.options == options { save(preview); return }
+    if options == original && separate == false { cancel(); return }
+    saving = true
+    requestPreview(options)
+  }
+
+  private func save(_ edition: PreparedBookLayout) {
+    guard let separate else { return }
+    do {
+      let updated = try library.saveLayout(edition, separate: separate, topic: topic, db: db)
+      if !CommandLine.arguments.contains("-isolatedStudyTest") {
+        TypographyPreferences.shared.setOptions(edition.options, forDocumentMD5: updated.md5)
+      }
+      changed(updated)
+    } catch {
+      saving = false
+      self.error = error.localizedDescription
     }
   }
 }

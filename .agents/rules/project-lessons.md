@@ -2228,3 +2228,14 @@ document. On iOS, compare the visible top in PDF page coordinates to the
 heading positions when reopening contents. A page index alone cannot tell
 which heading is in view. Compute section note counts once per outline update
 and scope the cards to the open document and notebook.
+
+### Live typography previews in the document pane
+
+A reflow preview owns a temporary PDF. Display it over the reader so
+cancelling a change leaves the live PDF, reading history, and annotations
+intact. Capture the page fraction and within-page offset before rendering.
+Install the exact preview the reader approved. In-place editions need a
+document-ID-prefixed revision filename that Document.ownsPDF accepts.
+Otherwise Library.source falls back to the old original filename. Test
+that the installed PDF bytes match the preview and that the open document
+survives a cancelled preview and a protected-edition save.

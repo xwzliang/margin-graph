@@ -15,23 +15,10 @@ public struct TypographySettingsPopoverView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Header
-            HStack {
-                Label("Reading Appearance", systemImage: "textformat.size")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                Spacer()
-
-                Button("Reset") {
-                    let def = TypographyOptions.default
-                    options = def
-                    TypographyPreferences.shared.resetOptions(forDocumentMD5: documentMD5)
-                    triggerApply(def)
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 11))
-                .foregroundStyle(Color.accentColor)
+            TypographyHeader {
+                options = .default
+                TypographyPreferences.shared.resetOptions(forDocumentMD5: documentMD5)
+                triggerApply(.default)
             }
 
             Divider()
@@ -63,13 +50,33 @@ public struct TypographySettingsPopoverView: View {
     }
 }
 
+struct TypographyHeader: View {
+    let reset: () -> Void
+
+    var body: some View {
+        HStack {
+            Label("Reading Appearance", systemImage: "textformat.size")
+                .font(.system(size: 13, weight: .semibold))
+            Spacer()
+            Button(action: reset) {
+                Text("Reset")
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    #endif
+            }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Color.accentColor)
+        }
+    }
+}
+
 struct TypographyControls: View {
     @Binding var options: TypographyOptions
     let triggerApply: (TypographyOptions) -> Void
 
     #if os(iOS)
-    private let labelFont = Font.subheadline.weight(.medium)
-    private let valueFont = Font.system(.subheadline, design: .monospaced).weight(.semibold)
+    @ScaledMetric(relativeTo: .caption) private var labelSize: CGFloat = 12
+    @State private var choosingFont = false
+    private var labelFont: Font { .system(size: labelSize, weight: .medium) }
+    private var valueFont: Font { .system(size: labelSize, weight: .semibold, design: .monospaced) }
     private let buttonSize = CGSize(width: 30, height: 30)
     #else
     private let labelFont = Font.system(size: 11, weight: .medium)
@@ -165,6 +172,36 @@ struct TypographyControls: View {
                     .font(labelFont)
                     .foregroundStyle(.secondary)
 
+                #if os(iOS)
+                Button {
+                    choosingFont.toggle()
+                } label: {
+                    HStack {
+                        Text(options.fontStyle.displayName)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                    }.padding(.horizontal, 10).frame(minHeight: 44)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain).font(labelFont)
+                .accessibilityLabel("Font Family").accessibilityValue(options.fontStyle.displayName)
+                if choosingFont {
+                    ForEach(TypographyOptions.FontStyle.allCases, id: \.self) { style in
+                        Button {
+                            options.fontStyle = style
+                            choosingFont = false
+                            triggerApply(options)
+                        } label: {
+                            HStack {
+                                Text(style.displayName)
+                                Spacer()
+                                if options.fontStyle == style { Image(systemName: "checkmark") }
+                            }.padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).font(labelFont)
+                            .accessibilityAddTraits(options.fontStyle == style ? .isSelected : [])
+                    }
+                }
+                #else
                 Picker("Font Family", selection: Binding(
                     get: { options.fontStyle },
                     set: { newVal in
@@ -178,6 +215,7 @@ struct TypographyControls: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
+                #endif
             }
         }
     }

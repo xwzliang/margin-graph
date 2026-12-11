@@ -35,9 +35,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   page’s proportions and uses the title and writer from ComicInfo.xml
   when available. Use **Document Options → More document actions → Share original CBZ** to retrieve the archive.
 - Choose **Reading Appearance…** in Document Options, or the type button
-  beside bookmarks when it fits. Adjust font size, spacing and family,
-  then tap **Apply**. Mobile batches changes so each adjustment does not
-  print the whole book again. **Reset** restores the Mac defaults.
+  beside bookmarks. The panel stays inside the document pane. Adjust font
+  size, spacing or family to preview the newly typeset pages at your reading
+  position. **Apply** saves the preview. **Cancel** or tapping outside keeps
+  the previous edition. **Reset** previews the Mac defaults.
 - Reflow updates unmarked mobile editions across notebooks and estimates
   the new reading position. For books with cards, bookmarks, drawings,
   PDF history or an imported layout, **Save Copy** adds a separate edition

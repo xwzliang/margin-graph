@@ -2792,7 +2792,7 @@ extension MobileTests {
     XCTAssertTrue(app.staticTexts["16 pt"].exists)
     tap("2.00x")
     tap("Apply")
-    XCTAssertTrue(app.navigationBars["Reading Appearance"].waitForNonExistence(timeout: 30), app.debugDescription)
+    XCTAssertTrue(app.descendants(matching: .any)["pdf.appearance"].firstMatch.waitForNonExistence(timeout: 30), app.debugDescription)
     tap("Reading Appearance")
     XCTAssertTrue(app.buttons["2.00x"].isSelected)
     XCTAssertTrue(app.staticTexts["16 pt"].exists)
@@ -3402,5 +3402,79 @@ extension MobileTests {
     XCTAssertTrue(last.isSelected)
     app.typeKey(".", modifierFlags: .command)
     XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+  }
+}
+
+extension MobileTests {
+  func testAppearancePreviewCancelAndSaveCopy() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleEPUB"]
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.waitForExistence(timeout: 30))
+    book.tap()
+    let anchor = app.buttons["Reading Appearance"].firstMatch
+    let panel = app.descendants(matching: .any)["pdf.appearance"].firstMatch
+    let toolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch
+    let tab = app.buttons["Document tab Field notes"]
+    func open() {
+      XCTAssertTrue(anchor.waitForExistence(timeout: 8))
+      tapVisibleCenter(anchor, in: app)
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    }
+    notebookDocumentAction("Next page", in: app)
+    let position = tab.value as? String
+    XCTAssertTrue(position?.hasPrefix("2 / ") == true)
+    let bounds = toolbar.frame
+    open()
+    let panelRight = panel.frame.maxX
+    XCTAssertTrue(app.frame.contains(panel.frame))
+    XCTAssertGreaterThanOrEqual(panel.frame.minX, bounds.minX)
+    XCTAssertLessThanOrEqual(panel.frame.maxX, bounds.maxX)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Reading appearance panel"
+    shot.lifetime = .keepAlways
+    add(shot)
+    panel.buttons["Font Family"].tap()
+    panel.buttons["Serif (Georgia)"].tap()
+    panel.buttons["Increase font size"].tap()
+    XCTAssertTrue(panel.staticTexts["appearance.preview"].waitForExistence(timeout: 25))
+    let previewShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    previewShot.name = "Reading appearance preview"
+    previewShot.lifetime = .keepAlways
+    add(previewShot)
+    device.orientation = pad ? .portrait : .landscapeLeft
+    XCTAssertTrue(panel.staticTexts["appearance.preview"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.frame.contains(panel.frame))
+    device.orientation = pad ? .landscapeLeft : .portrait
+    let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      abs(panel.frame.maxX - panelRight) < 2 && panel.buttons["Cancel"].isHittable
+    }, object: panel)
+    XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 8), .completed)
+    XCTAssertEqual(panel.buttons["Font Family"].value as? String, "Serif (Georgia)")
+    tapVisibleCenter(panel.buttons["Cancel"], in: app)
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(tab.value as? String, position)
+    open()
+    XCTAssertEqual(panel.buttons["Font Family"].value as? String, "System")
+    XCTAssertTrue(panel.staticTexts["15 pt"].exists)
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    tapVisibleCenter(app.buttons["Add bookmark"].firstMatch, in: app)
+    open()
+    XCTAssertTrue(panel.buttons["Save Copy"].waitForExistence(timeout: 5))
+    panel.buttons["Increase font size"].tap()
+    panel.buttons["Save Copy"].tap()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 30))
+    XCTAssertTrue(app.buttons["Document tab Field notes · 16 pt"].waitForExistence(timeout: 8))
+    tab.tap()
+    XCTAssertEqual(tab.value as? String, position)
+    XCTAssertTrue(app.buttons["Remove bookmark"].exists)
   }
 }
