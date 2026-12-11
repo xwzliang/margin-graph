@@ -425,14 +425,18 @@ device builds. The Mac app still builds through Swift Package Manager.
   thickness when zooming. A folded branch ends in a short stem. In a
   crowded freeform layout its expand button moves to the corner if the
   usual touch target would cover a neighboring card.
-- Select a MindMap card and choose **Notebook Settings → Copy from Card**, or touch and
-  hold its outline row. **Copy Title** copies the stored title. **Copy Note
-  Content** uses the excerpt, then notes, then title. **Copy Video Timestamp**
-  copies the start time when the card has one. Holding a map card still
-  starts a branch drag.
+- Hold and release a MindMap card, or secondary-click it, to open the Mac
+  card actions. Edit the title or details, add the card to a review deck,
+  copy its contents or link, choose a color, or delete the note. Moving
+  your finger during the hold drags the branch in tree layout.
+  The menu scrolls inside the map pane in short windows.
+- Copy actions also appear in **Notebook Settings → Copy from Card** and
+  the outline row menu. **Copy Title** copies the stored title. **Copy
+  Note Content** uses the excerpt, then notes, then title. **Copy Video
+  Timestamp** copies the start time when the card has one.
 - To link from another app, choose **Copy Notebook Link** from the notebook
   menu or Notebook Settings. For a card, choose **Copy Deep Link** in
-  its editor, outline menu, or Notebook Settings after selecting it.
+  its map or outline menu, its editor, or Notebook Settings after selecting it.
   These URLs use the same `margin-graph://topic/<UUID>` and
   `margin-graph://note/<UUID>` formats as the Mac app.
 - Open the matching library before following a link. A link contains an

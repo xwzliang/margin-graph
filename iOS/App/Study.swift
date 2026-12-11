@@ -242,6 +242,11 @@ struct Study: View {
         }
         edits?.action(id, action)
       }
+      let editTitle: (NoteCard) -> Void = { card in
+        position.titleCard = card
+        keys.select()
+        edits?.beginTitle(card)
+      }
       ZoomCanvas(
         drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil, fitsDock: fitsDock,
         keyboard: keys, keyAction: { key in
@@ -258,7 +263,7 @@ struct Study: View {
             perform(selected, action)
           }
         },
-        editingTitleID: position.titleCard?.id,
+        editingTitleID: position.titleCard?.id, editTitle: editTitle,
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
@@ -276,11 +281,7 @@ struct Study: View {
               let original = position.titleCard.flatMap { $0.id == row.id ? $0 : nil }
               let editing = original != nil
               let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
-              let startTitle = {
-                position.titleCard = row.card
-                keys.select()
-                edits?.beginTitle(row.card)
-              }
+              let startTitle = { editTitle(row.card) }
               let selectCard = {
                 if toolbarID == row.id { keys.abandon() } else { keys.select() }
                 select(row.card)
@@ -946,6 +947,53 @@ struct MapPaperOrigin: UIViewRepresentable {
 
   final class PaperView: UIView, UIGestureRecognizerDelegate {
     var wheelZoom: ((CGFloat, CGPoint, CGPoint, UIGestureRecognizer.State) -> Void)?
+    var cardAt: ((CGPoint) -> UUID?)?
+    var openCard: ((UUID, CGPoint) -> Void)?
+    private var heldCard: (id: UUID, local: CGPoint, window: CGPoint)?
+    private lazy var press: UILongPressGestureRecognizer = {
+      let press = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+      press.delegate = self
+      press.cancelsTouchesInView = false
+      return press
+    }()
+    // UIKit delays a long press during drag lift. Commit only on release,
+    // using the original touch in window points even if the map scrolls.
+    @objc private func held(_ sender: UILongPressGestureRecognizer) {
+      guard let card = heldCard else { return }
+      let point = sender.location(in: window)
+      if hypot(point.x - card.window.x, point.y - card.window.y) > press.allowableMovement {
+        heldCard = nil
+      } else if sender.state == .ended {
+        heldCard = nil
+        openCard?(card.id, card.local)
+      } else if sender.state == .cancelled || sender.state == .failed {
+        heldCard = nil
+      }
+    }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+      recognizer === click || (recognizer === press && !(other is UITapGestureRecognizer))
+    }
+    private lazy var click: UITapGestureRecognizer = {
+      let click = UITapGestureRecognizer(target: self, action: #selector(clicked(_:)))
+      click.delegate = self
+      click.buttonMaskRequired = .secondary
+      click.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+      return click
+    }()
+    @objc private func clicked(_ sender: UITapGestureRecognizer) {
+      let point = sender.location(in: self)
+      if let id = cardAt?(point) { openCard?(id, point) }
+    }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      if recognizer === wheel { return true }
+      let point = touch.location(in: self)
+      guard !(touch.view is MapPaperMenuGesture.Paper), let id = cardAt?(point) else { return false }
+      if recognizer === press { heldCard = (id, point, touch.location(in: window)) }
+      return true
+    }
     private lazy var wheel: UIPanGestureRecognizer = {
       let pan = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
       pan.allowedScrollTypesMask = .all
@@ -958,17 +1006,19 @@ struct MapPaperOrigin: UIViewRepresentable {
       super.didMoveToWindow()
       let scroll = window == nil ? nil : enclosingScroll
       guard wheel.view !== scroll else { return }
-      wheel.view?.removeGestureRecognizer(wheel)
-      scroll?.addGestureRecognizer(wheel)
+      for recognizer in [wheel, click, press] as [UIGestureRecognizer] {
+        recognizer.view?.removeGestureRecognizer(recognizer)
+        scroll?.addGestureRecognizer(recognizer)
+      }
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
-      event.type == .scroll && event.modifierFlags.contains(.command)
+      recognizer !== wheel || (event.type == .scroll && event.modifierFlags.contains(.command))
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer,
                            shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-      other.view === recognizer.view && other is UIPanGestureRecognizer
+      recognizer === click || (recognizer === wheel && other.view === recognizer.view && other is UIPanGestureRecognizer)
     }
 
     @objc func scrolled(_ pan: UIPanGestureRecognizer) {
@@ -982,6 +1032,8 @@ struct MapPaperOrigin: UIViewRepresentable {
   }
 
   let probe: Probe
+  let cardAt: (CGPoint) -> UUID?
+  let openCard: (UUID, CGPoint) -> Void
   let wheelZoom: (CGFloat, CGPoint, CGPoint, UIGestureRecognizer.State) -> Void
 
   func makeUIView(context: Context) -> PaperView {
@@ -991,7 +1043,11 @@ struct MapPaperOrigin: UIViewRepresentable {
     return view
   }
 
-  func updateUIView(_ view: PaperView, context: Context) { view.wheelZoom = wheelZoom }
+  func updateUIView(_ view: PaperView, context: Context) {
+    view.wheelZoom = wheelZoom
+    view.cardAt = cardAt
+    view.openCard = openCard
+  }
 }
 
 struct MapPaperPlacement: Equatable {
@@ -1060,6 +1116,45 @@ private struct FloatingCardActions: View {
   }
 }
 
+private struct MobileCardContextMenu: View {
+  let card: NoteCard
+  let editable: Bool
+  let maxHeight: CGFloat
+  let editTitle: () -> Void
+  let perform: (MapCardAction) -> Void
+  let dismiss: () -> Void
+  @State private var colors = false
+  @State private var height: CGFloat = 0
+
+  private struct Row: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label
+        .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle()).opacity(configuration.isPressed ? 0.6 : 1)
+    }
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 0) {
+        if colors {
+          Button("Back") { colors = false }
+          Divider()
+          MapCardContextColors(card: card, perform: perform)
+        } else {
+          MapCardContextActions(card: card, editable: editable, editTitle: editTitle, perform: perform,
+                                showColors: { colors = true }, copied: dismiss)
+        }
+      }
+      .buttonStyle(Row()).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+    }
+    .scrollBounceBehavior(.basedOnSize)
+    .frame(height: height > 0 ? min(maxHeight, height) : maxHeight)
+  }
+}
+
 // Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
 private struct ZoomCanvas<Content: View>: View {
   let drag: MapDrag
@@ -1070,6 +1165,7 @@ private struct ZoomCanvas<Content: View>: View {
   let keyboard: MapKeyboardFocus
   let keyAction: (MapKey) -> Void
   let editingTitleID: UUID?
+  let editTitle: (NoteCard) -> Void
   let cards: [NoteCard]
   let frames: [UUID: CGRect]
   let bounds: CGRect
@@ -1108,7 +1204,11 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var fitCenter = CGPoint.zero
   @State private var zoomCenter: CGPoint?
   @State private var paperProbe = MapPaperOrigin.Probe()
-  @State private var paperMenu: CGPoint?
+  private struct MenuTarget {
+    var point: CGPoint
+    var cardID: UUID?
+  }
+  @State private var menu: MenuTarget?
   @Namespace private var scrollSpace
 
   // The keyboard can reduce a split map to a short strip. Allow room on
@@ -1126,7 +1226,7 @@ private struct ZoomCanvas<Content: View>: View {
     return min(1, viewportSize.width / max(1, width), viewportSize.height / max(1, height))
   }
   private var acceptsKeyboardCommands: Bool {
-    !browsing && editingTitleID == nil && !search.presented && !arranging && paperMenu == nil
+    !browsing && editingTitleID == nil && !search.presented && !arranging && menu == nil
   }
 
   var body: some View {
@@ -1146,7 +1246,13 @@ private struct ZoomCanvas<Content: View>: View {
             )
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
             .background {
-              MapPaperOrigin(probe: paperProbe) { delta, point, pointer, state in
+              MapPaperOrigin(probe: paperProbe, cardAt: { point in
+                guard menu == nil, editingTitleID == nil, !arranging else { return nil }
+                let canvas = CGPoint(x: point.x / scale, y: point.y / scale)
+                return cards.last { frames[$0.id]?.contains(canvas) == true }?.id
+              }, openCard: { id, point in
+                menu = MenuTarget(point: CGPoint(x: point.x / scale, y: point.y / scale), cardID: id)
+              }) { delta, point, pointer, state in
                 scrollZoom(delta, from: point, at: pointer, state: state)
               }.allowsHitTesting(false).accessibilityHidden(true)
             }
@@ -1161,7 +1267,7 @@ private struct ZoomCanvas<Content: View>: View {
               // tap location already includes all scrolling in both axes.
               Group {
                 if browsing { Color.clear }
-                else { MapPaperMenuGesture { paperMenu = geometry.canvasPoint($0) } }
+                else { MapPaperMenuGesture { menu = MenuTarget(point: geometry.canvasPoint($0)) } }
               }
               .contentShape(Rectangle())
               .onTapGesture { clearTitle(); toolbarID = nil }
@@ -1296,24 +1402,36 @@ private struct ZoomCanvas<Content: View>: View {
         }
         .overlay(alignment: .topLeading) {
           Group {
-            if let point = paperMenu {
+            if let target = menu {
+              let point = target.point
               let anchor = viewportPoint(point, scale: scale)
               InWindowPopoverContainer(anchorFrame: CGRect(origin: anchor, size: .zero),
                                        containerWidth: viewportSize.width, containerHeight: viewportSize.height,
-                                       popoverWidth: 160, onDismiss: { paperMenu = nil }) {
-                Button {
-                  paperMenu = nil
-                  newNote(point, anchor)
-                } label: {
-                  Label("New Note", systemImage: "plus.rectangle")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12)
-                    .contentShape(Rectangle())
+                                       popoverWidth: target.cardID == nil ? 160 : 216, onDismiss: { menu = nil }) {
+                if let id = target.cardID, let card = cards.first(where: { $0.id == id }) {
+                  MobileCardContextMenu(card: card, editable: !browsing && !MindMapLayers.isAnchor(card),
+                                        maxHeight: max(1, viewportSize.height - 32), editTitle: {
+                    menu = nil
+                    editTitle(card)
+                  }, perform: { choice in
+                    menu = nil
+                    action(id, choice)
+                  }, dismiss: { menu = nil })
+                } else if target.cardID == nil {
+                  Button {
+                    menu = nil
+                    newNote(point, anchor)
+                  } label: {
+                    Label("New Note", systemImage: "plus.rectangle")
+                      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12)
+                      .contentShape(Rectangle())
+                  }
+                  .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
               }
               .frame(width: viewportSize.width, height: viewportSize.height)
             }
-          }.allowsHitTesting(paperMenu != nil)
+          }.allowsHitTesting(menu != nil)
         }
         if !arranging, !fitsDock, let id = toolbarID, let card = cards.first(where: { $0.id == id }) {
           ScrollView(.horizontal, showsIndicators: false) {
@@ -1334,7 +1452,7 @@ private struct ZoomCanvas<Content: View>: View {
       // indicator. Keep its native bounds aligned with the measured viewport.
       .padding(.bottom, 1 / displayScale)
       .overlay(alignment: .topLeading) {
-        if paperMenu == nil, !arranging, let id = toolbarID, let frame = frames[id],
+        if menu == nil, !arranging, let id = toolbarID, let frame = frames[id],
           let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card)
         {
           FloatingCardActions(card: frame, color: card.colorIndex, geometry: geometry,
@@ -1343,7 +1461,10 @@ private struct ZoomCanvas<Content: View>: View {
         }
       }
     }
-    .onChange(of: viewportSize) { paperMenu = nil }
+    .onChange(of: viewportSize) { menu = nil }
+    .onChange(of: menu?.cardID.map { frames[$0] != nil }) { _, visible in
+      if visible == false { menu = nil }
+    }
     .background {
       MapKeyRoute(focus: keyboard, enabled: acceptsKeyboardCommands, action: keyAction)
     }

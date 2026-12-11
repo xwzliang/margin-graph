@@ -3253,6 +3253,85 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testMapCardContextMenu() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    let card = app.buttons["Observation"].firstMatch
+    func openMenu(pointer: Bool = false) {
+      XCTAssertTrue(card.waitForExistence(timeout: 5))
+      let point = card.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.45))
+      if pointer { point.rightClick() } else { point.press(forDuration: 0.8) }
+      XCTAssertTrue(app.buttons["Edit Title"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    openMenu()
+    let labels = ["Edit Title", "Edit Details…", "Add to Review Deck…", "Copy Title",
+                  "Copy Note Content", "Copy Deep Link", "Card Color", "Delete Note"]
+    for label in labels {
+      let item = app.buttons[label].firstMatch
+      XCTAssertTrue(item.exists, label)
+      if item.isHittable { XCTAssertTrue(canvas.frame.contains(item.frame), label) }
+    }
+    capture("MindMap card actions")
+    app.buttons["Card Color"].tap()
+    app.buttons["Purple"].tap()
+    openMenu(pointer: pad)
+    app.buttons["Card Color"].tap()
+    XCTAssertTrue(app.buttons["✓ Purple"].waitForExistence(timeout: 4))
+    app.buttons["✓ Purple"].tap()
+    openMenu()
+    app.buttons["Edit Details…"].tap()
+    XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5))
+    capture("MindMap card details")
+    app.buttons["Cancel"].tap()
+    openMenu()
+    app.buttons["Add to Review Deck…"].tap()
+    XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5))
+    app.buttons["Cancel"].tap()
+    openMenu()
+    app.buttons["Delete Note"].tap()
+    XCTAssertTrue(app.alerts["Delete this card?"].waitForExistence(timeout: 5))
+    app.alerts.buttons["Cancel"].tap()
+    openMenu()
+    app.buttons["Copy Title"].tap()
+    XCTAssertFalse(app.buttons["Edit Title"].exists)
+    openMenu()
+    app.buttons["Edit Title"].tap()
+    let field = app.descendants(matching: .any)["Card title"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "Observation")
+    app.buttons["Save card title"].tap()
+    if !pad {
+      openMenu()
+      device.orientation = .landscapeLeft
+      XCTAssertFalse(app.buttons["Edit Title"].exists)
+      chooseStudyMode("Map", in: app)
+      openMenu()
+      let rows = app.scrollViews.containing(.button, identifier: "Delete Note").firstMatch
+      XCTAssertTrue(canvas.frame.contains(rows.frame))
+      rows.swipeUp()
+      let delete = app.buttons["Delete Note"]
+      XCTAssertTrue(delete.isHittable && rows.frame.contains(delete.frame))
+      delete.tap()
+      app.alerts.buttons["Cancel"].tap()
+    }
+  }
+
   func testDragMapBranches() {
     continueAfterFailure = false
     let app = XCUIApplication()

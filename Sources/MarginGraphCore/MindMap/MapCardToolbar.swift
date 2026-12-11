@@ -1,17 +1,75 @@
 import SwiftUI
 
-struct MapCardCopyActions: View {
+struct MapCardContextActions: View {
     let card: NoteCard
+    let editable: Bool
+    let editTitle: () -> Void
+    let perform: (MapCardAction) -> Void
+    var showColors: (() -> Void)?
+    var copied: () -> Void = {}
 
     var body: some View {
-        Button("Copy Title") { copy(card.title) }
-        Button("Copy Note Content") { copy(card.clipboardContent) }
+        if editable {
+            Button("Edit Title", action: editTitle)
+            Button("Edit Details…") { perform(.edit) }
+            Button("Add to Review Deck…") { perform(.deck) }
+            Divider()
+        }
+        MapCardCopyActions(card: card, copied: copied)
+        Divider()
+        Button("Copy Deep Link") {
+            #if os(iOS)
+            UIPasteboard.general.items = [["public.url": card.deepLinkURL,
+                                          "public.utf8-plain-text": card.deepLinkURL.absoluteString]]
+            UIAccessibility.post(notification: .announcement, argument: "Link copied")
+            #else
+            MapCardCopyActions.copy(card.deepLinkURL.absoluteString)
+            #endif
+            copied()
+        }
+        if editable {
+            Divider()
+            if let showColors { Button("Card Color", action: showColors) }
+            else { Menu("Card Color") { MapCardContextColors(card: card, perform: perform) } }
+            Divider()
+            Button(role: .destructive) { perform(.delete) } label: {
+                Label("Delete Note", systemImage: "trash")
+            }
+        }
+    }
+}
+
+struct MapCardContextColors: View {
+    let card: NoteCard
+    let perform: (MapCardAction) -> Void
+    var body: some View {
+        let names = ["Yellow", "Green", "Blue", "Red", "Purple", "Orange"]
+        ForEach(names.indices, id: \.self) { index in
+            Button(card.colorIndex == index ? "✓ " + names[index] : names[index]) {
+                perform(.color(index))
+            }
+        }
+    }
+}
+
+struct MapCardCopyActions: View {
+    let card: NoteCard
+    var copied: () -> Void = {}
+
+    var body: some View {
+        Button("Copy Title") { copyText(card.title) }
+        Button("Copy Note Content") { copyText(card.clipboardContent) }
         if let start = card.videoStartTime {
-            Button("Copy Video Timestamp") { copy(card.formatVideoTimestamp(start)) }
+            Button("Copy Video Timestamp") { copyText(card.formatVideoTimestamp(start)) }
         }
     }
 
-    private func copy(_ text: String) {
+    private func copyText(_ text: String) {
+        Self.copy(text)
+        copied()
+    }
+
+    static func copy(_ text: String) {
         #if os(iOS)
         UIPasteboard.general.string = text
         UIAccessibility.post(notification: .announcement, argument: "Copied")

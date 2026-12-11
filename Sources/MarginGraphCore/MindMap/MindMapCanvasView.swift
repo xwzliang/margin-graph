@@ -666,40 +666,17 @@ public struct MindMapCanvasView: View {
 
     @ViewBuilder
     private func cardContextMenu(for card: NoteCard) -> some View {
-        Button("Edit Title") {
+        MapCardContextActions(card: card, editable: true) {
             editingCardTitleID = card.id
             onSelect(card)
-        }
-        Button("Edit Details…") {
-            onEditCard?(card)
-        }
-        Button("Add to Review Deck…") {
-            onAddToDeck?(card)
-        }
-        Divider()
-        MapCardCopyActions(card: card)
-        Divider()
-        Button("Copy Deep Link") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(card.deepLinkURL.absoluteString, forType: .string)
-        }
-        Divider()
-        Menu("Card Color") {
-            let colorNames = ["Yellow", "Green", "Blue", "Red", "Purple", "Orange"]
-            ForEach(0..<6, id: \.self) { idx in
-                Button {
-                    onChangeColor?(card.id, idx)
-                } label: {
-                    let isCurrent = card.colorIndex == idx
-                    Text(isCurrent ? "✓ \(colorNames[idx])" : colorNames[idx])
-                }
+        } perform: { action in
+            switch action {
+            case .edit: onEditCard?(card)
+            case .deck: onAddToDeck?(card)
+            case .color(let index): onChangeColor?(card.id, index)
+            case .delete: onDeleteCard?(card.id)
+            default: break
             }
-        }
-        Divider()
-        Button(role: .destructive) {
-            onDeleteCard?(card.id)
-        } label: {
-            Label("Delete Note", systemImage: "trash")
         }
     }
 

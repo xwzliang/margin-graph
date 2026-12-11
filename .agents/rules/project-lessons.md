@@ -2411,3 +2411,16 @@ from accessibility. Limit hit testing to the visible menu and check a
 second press after dismissal. Store the press in canvas coordinates and
 pass its viewport location through the same placement path as double-tap.
 After panning and zooming, verify the saved note against a pinned card.
+
+### Card context menus and branch dragging on iOS
+
+Attaching a SwiftUI context menu to a tree card intercepted its drag even
+when the drag modifier was outermost. Observe the stationary release with
+a simultaneous UIKit long press on the map scroll view. Measure movement
+in window points and route the action by the pressed card ID. Give the
+secondary-button recognizer priority over competing card gestures. Keep
+the menu inside the map viewport and allow its rows to scroll when space
+is tight. Test a stationary hold, an actual reorder and reparent, and an
+iPad secondary-click after dismissing and reopening the menu.
+
+[Apple’s drag lift and simultaneous recognition documentation](https://developer.apple.com/documentation/uikit/uidraginteraction/allowssimultaneousrecognitionduringlift)
