@@ -6,6 +6,25 @@ enum MapControlMetrics {
     static let zoomHeight: CGFloat = 26
 }
 
+struct MapLayerLabel: View {
+    static let mainTitle = "Main MindMap"
+    static let newTitle = "New MindMap Layer…"
+    static let menuWidth: CGFloat = 180
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title).lineLimit(1)
+            Image(systemName: "chevron.down")
+        }
+        .font(.system(size: 13, weight: .medium))
+        .foregroundStyle(Color.blue)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
 struct MapZoomBackground: View {
     var body: some View {
         Capsule()

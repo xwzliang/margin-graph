@@ -379,11 +379,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   plain text when markup needs to be removed.
 - Edit titles, excerpts, notes, tags, parents and colors. Fold branches,
   search the outline, and assign cards to decks.
-- In **Map**, tap the map name or use **Notebook Settings → Mind maps**. The main map
+- Tap the map name to open the layer list over the canvas. Choosing a layer
+  fits it into the map pane and leaves the document visible in split view.
+  Long lists scroll inside the pane. **Notebook Settings → Mind maps** opens
+  the searchable manager. Very small panes use that manager directly. The main map
   shows a title card for each child map. Tap it to enter, or use the arrow
   beside the map name to return. **Outline** spans the full notebook.
   Opening a card selects its map, keeping the current map for shared cards.
-- **New child map** takes a name and one or more existing starting cards.
+- **New MindMap Layer…** takes a name and one or more existing starting cards.
   Their descendants and imported branches follow them. The pencil beside
   a map lets you rename it, reorder starting cards, add branches or remove
   them. **Dissolve map** keeps the title card and all notes. Branches still

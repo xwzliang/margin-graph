@@ -224,6 +224,18 @@ struct MobileApp: App {
               try fixture.insertCard(NoteCard(topicId: topic.id, title: "Other topic"))
               try self.refresh()
             }
+          } else if CommandLine.arguments.contains("-sampleMapLayers") {
+            load(sample) { book in
+              guard let topic = try fixture.allTopics().first else { return }
+              let root = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Shared branch", startPage: 0)
+              try fixture.insertCard(root)
+              for index in 1...24 {
+                var layer = NoteCard(topicId: topic.id, title: String(format: "Child Map %02d", index))
+                layer.mindLinks = [root.id]
+                try fixture.insertCard(layer)
+              }
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleOverview") {
             load(sample) { _ in
               guard let topic = try fixture.allTopics().first else { return }

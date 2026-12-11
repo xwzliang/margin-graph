@@ -95,6 +95,115 @@ struct LayerDraft {
   }
 }
 
+enum LayerSheet: Identifiable {
+  case manage, create, edit(NoteCard)
+
+  var id: String {
+    switch self {
+    case .manage: "manage"
+    case .create: "create"
+    case .edit(let card): card.id.uuidString
+    }
+  }
+}
+
+struct MapLayerMenu: View {
+  let anchors: [NoteCard]
+  let current: UUID?
+  let canCreate: Bool
+  let choose: (UUID?) -> Void
+  let present: (LayerSheet) -> Void
+  @State private var expanded = false
+
+  var body: some View {
+    GeometryReader { pane in
+      let canExpand = pane.size.width >= MapLayerLabel.menuWidth + 16 && pane.size.height >= 150
+      ZStack(alignment: .top) {
+        if expanded && canExpand {
+          Color.clear.contentShape(Rectangle()).onTapGesture { expanded = false }
+            .accessibilityHidden(true)
+        }
+        VStack(spacing: 0) {
+          HStack(spacing: 0) {
+            if current != nil {
+              Button { expanded = false; choose(nil) } label: {
+                Image(systemName: "arrow.up.left").frame(width: 44, height: 44).contentShape(Rectangle())
+              }.accessibilityLabel("Main map")
+            }
+            Button {
+              if canExpand { expanded.toggle() } else { present(.manage) }
+            } label: {
+              MapLayerLabel(title: anchors.first { $0.id == current }?.title ?? MapLayerLabel.mainTitle)
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Mind maps")
+            .accessibilityValue(anchors.first { $0.id == current }?.title ?? "Main map")
+            if current != nil { Color.clear.frame(width: 44, height: 1).accessibilityHidden(true) }
+          }
+          .padding(.horizontal, 8)
+          if expanded && canExpand {
+            ViewThatFits(in: .vertical) {
+              rows.fixedSize(horizontal: false, vertical: true)
+              ScrollView { rows }
+            }
+            .frame(width: MapLayerLabel.menuWidth)
+            .background(.background, in: RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("Map layer choices")
+            .accessibilityAction(.escape) { expanded = false }
+          }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 8)
+      }
+      .buttonStyle(.plain)
+      .onChange(of: canExpand) { if !canExpand { expanded = false } }
+    }
+  }
+
+  private var rows: some View {
+    VStack(spacing: 0) {
+      choice(MapLayerLabel.mainTitle, id: nil)
+      ForEach(anchors) { anchor in
+        HStack(spacing: 0) {
+          choice(anchor.title, id: anchor.id)
+          Button { show(.edit(anchor)) } label: {
+            Image(systemName: "pencil").frame(width: 44, height: 44).contentShape(Rectangle())
+          }.accessibilityLabel("Edit " + anchor.title)
+        }
+      }
+      Divider()
+      Button { show(.create) } label: {
+        Text(MapLayerLabel.newTitle).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          .contentShape(Rectangle())
+      }.disabled(!canCreate)
+    }
+    .font(.subheadline)
+    .padding(.horizontal, 10)
+  }
+
+  private func choice(_ title: String, id: UUID?) -> some View {
+    Button {
+      expanded = false
+      choose(id)
+    } label: {
+      HStack(spacing: 4) {
+        Text(title).lineLimit(2)
+        Spacer(minLength: 0)
+        if id == current { Image(systemName: "checkmark").font(.caption) }
+      }.frame(minHeight: 44).contentShape(Rectangle())
+    }
+    .accessibilityLabel(title)
+    .accessibilityAddTraits(current == id ? .isSelected : [])
+  }
+
+  private func show(_ sheet: LayerSheet) {
+    expanded = false
+    present(sheet)
+  }
+}
+
 struct LayerPicker: View {
   let topic: UUID
   let db: Database
@@ -175,7 +284,7 @@ struct LayerPicker: View {
   }
 }
 
-private struct LayerEditor: View {
+struct LayerEditor: View {
   let topic: UUID
   let db: Database
   let cards: [NoteCard]

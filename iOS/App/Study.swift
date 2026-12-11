@@ -896,6 +896,7 @@ struct MapPaperPlacement: Equatable {
 // and PDF out of the per-frame update path.
 @Observable final class MapScrollPosition {
   var placement: MapPaperPlacement?
+  var fitRequested = false
   var focusRequest = 0
   var headerHeight: CGFloat = 0
   var scale: CGFloat = 1
@@ -988,6 +989,7 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var titleViewportHeight: CGFloat?
   @State private var controlsSize = CGSize.zero
   @State private var fitRequest = 0
+  @State private var fitCenter = CGPoint.zero
   @State private var zoomCenter: CGPoint?
   @State private var paperProbe = MapPaperOrigin.Probe()
   @Namespace private var scrollSpace
@@ -1069,9 +1071,12 @@ private struct ZoomCanvas<Content: View>: View {
             }
           }
           .onChange(of: viewport.size, initial: true) { _, size in viewportSize = size }
+          .onChange(of: position.fitRequested) {
+            if position.fitRequested && viewportSize.width > 0 { fitMap() }
+          }
           .onChange(of: fitRequest) {
             guard !bounds.isNull else { return }
-            proxy.scrollTo("Map origin", anchor: geometry.anchor(center: CGPoint(x: bounds.midX, y: bounds.midY)))
+            proxy.scrollTo("Map origin", anchor: geometry.anchor(center: fitCenter))
           }
           .onChange(of: scale) { _, _ in
             if let zoomCenter {
@@ -1108,7 +1113,9 @@ private struct ZoomCanvas<Content: View>: View {
             guard viewportSize.width > 0 else { return }
             await Task.yield()
             guard !Task.isCancelled else { return }
-            if frames.isEmpty {
+            if position.fitRequested {
+              fitMap()
+            } else if frames.isEmpty {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: .zero, at: .topLeading))
             } else {
               center(search.current ?? focus, proxy, geometry)
@@ -1224,6 +1231,21 @@ private struct ZoomCanvas<Content: View>: View {
     }.buttonStyle(.plain).accessibilityLabel(title)
   }
 
+  private func fitMap() {
+    zoomCenter = nil
+    if position.fitRequested {
+      position.fitRequested = false
+      var viewport = CanvasViewport(viewportSize: viewportSize)
+      viewport.zoomToFit(nodes: Array(frames.values))
+      zoom = viewport.zoomScale
+      fitCenter = viewport.screenToCanvas(CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2))
+    } else {
+      zoom = fitScale
+      fitCenter = bounds.isNull ? .zero : CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+    fitRequest += 1
+  }
+
   private func zoomControls(_ geometry: MapScrollGeometry) -> some View {
     let scale = geometry.scale
     func change(_ target: CGFloat) {
@@ -1248,11 +1270,7 @@ private struct ZoomCanvas<Content: View>: View {
       }
       icon("Zoom in", "plus") { change(scale * 1.2) }
       Divider().frame(height: 12)
-      icon("Fit map", "arrow.up.left.and.arrow.down.right") {
-        zoomCenter = nil
-        zoom = fitScale
-        fitRequest += 1
-      }
+      icon("Fit map", "arrow.up.left.and.arrow.down.right", action: fitMap)
     }
     .buttonStyle(.plain).foregroundStyle(Color(white: 0.30))
     .background { MapZoomBackground() }

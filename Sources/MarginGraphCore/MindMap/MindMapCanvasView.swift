@@ -853,31 +853,23 @@ public struct MindMapCanvasView: View {
             Button {
                 showingMapLayers.toggle()
             } label: {
-                HStack(spacing: 4) {
-                    Text(cards.first { $0.id == selectedMapLayerID }?.title ?? "Main MindMap")
-                    Image(systemName: "chevron.down")
-                }
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.blue)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 6))
+                MapLayerLabel(title: cards.first { $0.id == selectedMapLayerID }?.title ?? MapLayerLabel.mainTitle)
             }
             .buttonStyle(.plain)
             if showingMapLayers {
                 VStack(alignment: .leading, spacing: 4) {
-                    Button("Main MindMap") { selectMapLayer(nil) }
+                    Button(MapLayerLabel.mainTitle) { selectMapLayer(nil) }
                     ForEach(MindMapLayers.anchors(in: cards)) { anchor in
                         Button(anchor.title) { selectMapLayer(anchor.id) }
                     }
                     if let onNewTopic {
                         Divider()
-                        Button("New MindMap Layer…") { showingMapLayers = false; onNewTopic() }
+                        Button(MapLayerLabel.newTitle) { showingMapLayers = false; onNewTopic() }
                     }
                 }
                 .buttonStyle(.plain)
                 .padding(10)
-                .frame(width: 180, alignment: .leading)
+                .frame(width: MapLayerLabel.menuWidth, alignment: .leading)
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
                 .shadow(radius: 3)
             }

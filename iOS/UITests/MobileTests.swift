@@ -1870,8 +1870,55 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testScrollableMapLayers() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = prior }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapLayers"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    let trigger = app.buttons["Mind maps"].firstMatch
+    trigger.tap()
+    let choices = app.descendants(matching: .any).matching(identifier: "Map layer choices").firstMatch
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    XCTAssertTrue(choices.waitForExistence(timeout: 5))
+    XCTAssertTrue(canvas.frame.contains(choices.frame))
+    let create = choices.buttons["New MindMap Layer…"]
+    for _ in 0..<8 {
+      if create.isHittable && choices.frame.contains(create.frame) { break }
+      choices.swipeUp()
+    }
+    XCTAssertTrue(create.isHittable && choices.frame.contains(create.frame))
+    let last = choices.buttons["Child Map 24"]
+    XCTAssertTrue(last.isHittable)
+    last.tap()
+    XCTAssertTrue(app.buttons["Shared branch"].waitForExistence(timeout: 5))
+    XCTAssertEqual(trigger.value as? String, "Child Map 24")
+    device.orientation = .landscapeLeft
+    XCTAssertTrue(trigger.waitForExistence(timeout: 5))
+    XCTAssertEqual(trigger.value as? String, "Child Map 24")
+    trigger.tap()
+    XCTAssertTrue(choices.waitForExistence(timeout: 5))
+    XCTAssertTrue(canvas.frame.contains(choices.frame))
+    choices.buttons["Main MindMap"].tap()
+    XCTAssertEqual(trigger.value as? String, "Main map")
+    trigger.tap()
+    XCTAssertTrue(choices.waitForExistence(timeout: 5))
+    XCTAssertTrue(canvas.frame.contains(choices.frame))
+    trigger.tap()
+    XCTAssertFalse(choices.exists)
+  }
+
   func testChildMaps() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
@@ -1887,8 +1934,27 @@ extension MobileTests {
     XCTAssertTrue(notebook.waitForExistence(timeout: 12))
     notebook.tap()
     chooseStudyMode("Map", in: app)
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    func choice(_ label: String) -> XCUIElement {
+      app.descendants(matching: .any).matching(identifier: "Map layer choices").firstMatch.buttons[label].firstMatch
+    }
     tap("Mind maps")
-    tap("New child map")
+    let main = choice("Main MindMap")
+    XCTAssertTrue(main.waitForExistence(timeout: 5))
+    XCTAssertTrue(main.isSelected)
+    XCTAssertTrue(canvas.frame.contains(main.frame))
+    let create = choice("New MindMap Layer…")
+    XCTAssertTrue(canvas.frame.contains(create.frame))
+    XCTAssertGreaterThanOrEqual(create.frame.height, 44)
+    XCTAssertEqual(create.frame.midX, canvas.frame.midX, accuracy: 2)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Map layer chooser"
+    shot.lifetime = .keepAlways
+    add(shot)
+    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.6)).tap()
+    XCTAssertFalse(main.exists)
+    tap("Mind maps")
+    create.tap()
     let field = app.textFields["Map name"]
     XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
     field.tap()
@@ -1896,12 +1962,13 @@ extension MobileTests {
     tap("Include Active recall")
     tap("Save map")
     XCTAssertTrue(app.buttons["Active recall"].waitForExistence(timeout: 6), app.debugDescription)
+    let fittedWidth = min(330, canvas.frame.width - 96)
+    XCTAssertEqual(app.buttons["Active recall"].frame.width, fittedWidth, accuracy: 3)
     openNotebookSettings(app)
     tap("New card")
     XCTAssertTrue(app.switches["Include in Child Map Learning"].firstMatch.waitForExistence(timeout: 6))
     tap("Cancel")
-    let canvas = app.scrollViews["Mind map canvas"].firstMatch
-    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.58)).doubleTap()
+    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.30)).doubleTap()
     let title = app.textViews["Title"]
     XCTAssertTrue(title.waitForExistence(timeout: 6), app.debugDescription)
     title.tap()
@@ -1909,9 +1976,13 @@ extension MobileTests {
     tap("Save")
     XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 6))
     tap("Main map")
-    XCTAssertTrue(app.buttons["Child Map Learning"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Child Map Learning"].waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertFalse(app.buttons["Practice"].exists)
-    tap("Child Map Learning")
+    tap("Mind maps")
+    let child = choice("Child Map Learning")
+    XCTAssertTrue(canvas.frame.contains(child.frame))
+    child.tap()
+    XCTAssertTrue(app.buttons["Main map"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
     tap("Main map")
     chooseStudyMode("Outline", in: app)

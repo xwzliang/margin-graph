@@ -2324,3 +2324,14 @@ A scroll view at the bottom safe-area boundary can expand its native
 bounds under the home indicator. Leave one display pixel between the
 map and that boundary so scroll anchors, touch locations and visible
 controls all use the same viewport.
+
+### Choosing a map layer
+
+Anchor the layer list to the map pane so an open document stays visible.
+Give the list a bounded scrolling fallback for long notebooks. Keep
+editing in the notebook's sheet presenter so replacing a canvas on a
+layer switch cannot dismiss an unsaved draft. Specify a rectangular
+hit shape inside each plain icon button's 44-point label, including
+the return arrow. Fit an explicitly chosen layer after its new viewport
+has a size. Use the shared canvas fit for this navigation and preserve
+the separate mobile Fit map action for viewing all cards at once.

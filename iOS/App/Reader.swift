@@ -582,7 +582,7 @@ struct Reader: View {
   @State private var maps = MindMapLayers.Index([])
   @State private var layer: UUID?
   @State private var displayed: [NoteCard] = []
-  @State private var choosingMap = false
+  @State private var layerSheet: LayerSheet?
   @State private var textLines: [CardLink] = []
   @State private var destination: (card: LinkedDestination, showMap: Bool)?
   @State private var preview: LinkedDestination?
@@ -767,23 +767,27 @@ struct Reader: View {
     reveal(card)
   }
 
-  private var mapHeader: some View {
-    HStack {
-      if layer != nil {
-        Button("Main map", systemImage: "arrow.up.left") { switchMap(nil) }
-          .labelStyle(.iconOnly).frame(width: 44, height: 44)
+  private func layerEditor(_ draft: LayerDraft) -> some View {
+    NavigationStack {
+      LayerEditor(topic: topic.id, db: db, cards: cards, draft: draft) { id in
+        store.run {
+          try refresh()
+          chooseMapLayer(id)
+          layerSheet = nil
+        }
       }
-      Button { choosingMap = true } label: {
-        HStack {
-          Text(maps.anchors.first { $0.id == layer }?.title ?? "Main MindMap").lineLimit(1).font(.subheadline.bold())
-          Image(systemName: "chevron.down").font(.caption)
-        }.padding(.horizontal, 10).frame(minHeight: 32)
-          .background(.background, in: RoundedRectangle(cornerRadius: 7))
-          .foregroundStyle(scheme == .dark ? Color.blue : MarginNoteTheme.cursorBlue)
-          .frame(minHeight: 44).contentShape(Rectangle())
-      }.accessibilityLabel("Mind maps")
-        .accessibilityValue(maps.anchors.first { $0.id == layer }?.title ?? "Main map")
-    }.padding(.horizontal, 48).frame(maxWidth: .infinity)
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { layerSheet = nil } } }
+    }
+  }
+
+  private var mapHeader: some View {
+    MapLayerMenu(anchors: maps.anchors, current: layer, canCreate: cards.count > maps.anchors.count,
+                 choose: chooseMapLayer, present: { layerSheet = $0 })
+  }
+
+  private func chooseMapLayer(_ id: UUID?) {
+    switchMap(id)
+    mapPosition.fitRequested = true
   }
 
   @ViewBuilder private func studyHeader(map: Bool, matches: [NoteCard]) -> some View {
@@ -1093,11 +1097,16 @@ struct Reader: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: { Text(String($0.text.prefix(100))) }
-    .sheet(isPresented: $choosingMap) {
-      LayerPicker(topic: topic.id, db: db, cards: cards, current: layer) { id in
-        try refresh()
-        switchMap(id)
-        mode = "Map"
+    .sheet(item: $layerSheet) { sheet in
+      switch sheet {
+      case .manage:
+        LayerPicker(topic: topic.id, db: db, cards: cards, current: layer) { id in
+          try refresh()
+          chooseMapLayer(id)
+          mode = "Map"
+        }
+      case .create: layerEditor(LayerDraft())
+      case .edit(let card): layerEditor(LayerDraft(card))
       }
     }
     .navigationTitle(topic.title).navigationBarTitleDisplayMode(.inline)
@@ -1559,7 +1568,7 @@ struct Reader: View {
     if layout.canStack { row(layout.across ? "Stack panes" : "Place panes side by side", action: layout.stack) }
     Divider()
     row("Review", systemImage: "rectangle.stack") { review = true }
-    row("Mind maps", systemImage: "square.3.layers.3d") { choosingMap = true }
+    row("Mind maps", systemImage: "square.3.layers.3d") { layerSheet = .manage }
     row("Rename notebook") {
       title = topic.title
       rename = true
