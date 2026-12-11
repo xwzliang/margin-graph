@@ -153,7 +153,7 @@ public struct CardNodeView: View {
 
                         // Highlight / Excerpt text (shown when card does not have an image thumbnail)
                         if hasExcerpt && !hasImage {
-                            Text(NoteTextLinks.references(in: card.highlightText).isEmpty ? styledExcerptText : NoteTextLinks.attributed(card.highlightText))
+                            Text(NoteTextLinks.attributed(card.highlightText, emphasis: card.emphasisList))
                                 .font(.system(size: MapCardMetrics.text, weight: .regular))
                                 .foregroundStyle(Color(white: 0.20))
                                 .lineSpacing(2)
@@ -272,22 +272,6 @@ public struct CardNodeView: View {
                 Label("Delete Note", systemImage: "trash")
             }
         }
-    }
-
-    private var styledExcerptText: AttributedString {
-        var attr = AttributedString(card.highlightText)
-        for emphasis in card.emphasisList where !emphasis.isEmpty {
-            let ranges = PDFHighlightResolver.rangesOfPhrase(emphasis, in: card.highlightText)
-            for strRange in ranges {
-                if let lower = AttributedString.Index(strRange.lowerBound, within: attr),
-                   let upper = AttributedString.Index(strRange.upperBound, within: attr) {
-                    let attrRange = lower..<upper
-                    attr[attrRange].font = .system(size: MapCardMetrics.text, weight: .heavy)
-                    attr[attrRange].underlineStyle = Text.LineStyle(pattern: .dot, color: Color(MarginNoteTheme.cursorBlue))
-                }
-            }
-        }
-        return attr
     }
 
     private var thumbnail: NSImage? {

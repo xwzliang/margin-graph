@@ -869,6 +869,8 @@ extension StudyTests {
     XCTAssertLessThan(try size(card).height, excerpt.height + 12)
     card.highlightText = String(repeating: "A long excerpt with mixed text 中文 and spaces. ", count: 12)
     XCTAssertGreaterThan(try size(card).height, 160)
+    card.emphasisList = ["A long excerpt with mixed text 中文 and spaces."]
+    XCTAssertGreaterThan(try size(card).height, 160)
     card.highlightPicHash = "scan"
     let scanHeight = TreeLayout.estimatedCardHeight(for: card)
     card.highlightText = ""

@@ -316,7 +316,9 @@ struct Reader: View {
   @State private var displayed: [NoteCard] = []
   @State private var choosingMap = false
   @State private var textLines: [CardLink] = []
-  @State private var destination: LinkedDestination?
+  @State private var destination: (card: LinkedDestination, showMap: Bool)?
+  @State private var preview: LinkedDestination?
+  @State private var previewMainID: UUID?
   @State private var mode = "Automatic"
   @State private var revealSource = 0
   @Environment(\.colorScheme) private var scheme
@@ -427,6 +429,21 @@ struct Reader: View {
     selected = card.id
     linkedPassage = card.id
     reveal(card)
+  }
+
+  private func openLinkedCard(_ id: UUID, onMap: Bool) {
+    store.run {
+      let route = try LinkedDestination(id, db: db)
+      if route.topic.id != topic.id {
+        destination = (route, onMap)
+      } else if let target = cards.first(where: { $0.id == route.cardID }) {
+        if onMap {
+          toolbarID = nil
+          mapSearch.close()
+          focusLink(target)
+        } else { select(target) }
+      } else { throw DatabaseError.open("The linked card is hidden in this notebook.") }
+    }
   }
 
   private var visibleMapCards: [NoteCard] {
@@ -575,7 +592,7 @@ struct Reader: View {
               reveal(card)
             } else { select(card) }
           },
-          toolbarID: $toolbarID, action: mapAction,
+          toolbarID: $toolbarID, edits: MapEdits(action: mapAction,
           beginTitle: { card in
             toolbarID = nil
             selected = card.id
@@ -605,16 +622,6 @@ struct Reader: View {
               }
             }
           },
-          fold: { card in
-            if map, revealedParents.remove(card.id) != nil { return }
-            revealedParents.remove(card.id)
-            store.run {
-              guard var c = try db.getCard(id: card.id) else { return }
-              c.isFolded.toggle()
-              try db.updateCard(c)
-              try refresh()
-            }
-          }, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery,
           dropBranch: { id, drop, frames in
             store.run {
               if let move = try db.moveBranch(id, to: drop, layer: layer, snapshot: cards, frames: frames) {
@@ -626,8 +633,23 @@ struct Reader: View {
             store.run {
               if let id = try mapHistory.reverse(redoing: redo, db: db) { try finishMove(id) }
             }
-          }
+          }),
+          fold: { card in
+            if map, revealedParents.remove(card.id) != nil { return }
+            revealedParents.remove(card.id)
+            store.run {
+              guard var c = try db.getCard(id: card.id) else { return }
+              c.isFolded.toggle()
+              try db.updateCard(c)
+              try refresh()
+            }
+          }, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery
         ).id(map ? layer : nil)
+          .environment(\.openURL, OpenURLAction { url in
+            guard map, case let .openCard(id) = DeepLinkHandler.parse(url) else { return .systemAction }
+            store.run { preview = try LinkedDestination(id, db: db) }
+            return .handled
+          })
           .overlay {
             if map && mapSearch.panel != nil {
               MapSearchPanel(search: mapSearch, matches: matches)
@@ -784,11 +806,25 @@ struct Reader: View {
         Label("More", systemImage: "ellipsis.circle")
       }
     }
+    .sheet(item: $preview, onDismiss: {
+      if let id = previewMainID {
+        previewMainID = nil
+        openLinkedCard(id, onMap: true)
+      }
+    }) { route in
+      let browser = LinkedMapPreview(source: route, db: db) { id in
+        previewMainID = id
+        preview = nil
+      }
+      if #available(iOS 18, *) {
+        browser.frame(idealWidth: 900, idealHeight: 620).presentationSizing(.fitted)
+      } else { browser }
+    }
     .navigationDestination(isPresented: Binding(
       get: { destination != nil }, set: { if !$0 { destination = nil } }
     )) {
       if let destination {
-        LinkedReader(destination: destination, db: db)
+        LinkedReader(destination: destination.card, db: db, showMap: destination.showMap)
       }
     }
     .task(id: topic.id) {
@@ -880,12 +916,7 @@ struct Reader: View {
         }
         guard let id = followID else { return }
         followID = nil
-        store.run {
-          let route = try LinkedDestination(id, db: db)
-          if route.topic.id != topic.id { destination = route }
-          else if let target = cards.first(where: { $0.id == route.cardID }) { select(target) }
-          else { throw DatabaseError.open("The linked card is hidden in this notebook.") }
-        }
+        openLinkedCard(id, onMap: false)
       }
     ) { card in
       Editor(
@@ -1521,7 +1552,8 @@ private struct Bookmarks: View {
 private struct LinkedReader: View {
   let destination: LinkedDestination
   let db: Database
+  let showMap: Bool
   var body: some View {
-    Reader(topic: destination.topic, db: db, initialCard: destination.cardID)
+    Reader(topic: destination.topic, db: db, initialCard: destination.cardID, openingLink: showMap)
   }
 }

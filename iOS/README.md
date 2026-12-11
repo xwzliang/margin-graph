@@ -316,6 +316,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   Card links select the card on its map and temporarily reveal folded
   ancestors. Finish any open editor first. The latest waiting link opens
   when you dismiss the sheet.
+- Emphasized passages in MindMap cards use the Mac’s heavier type and dotted
+  blue underline. Tap a linked label to browse its notebook in a separate
+  map. **Find** searches card titles. **Center Linked Note** returns to the
+  original target. **Close** returns to your place. **Open in Main MindMap**
+  takes the reader to the selected card and its source.
 - **Text links** in the card editor connects notes and excerpts to cards in
   any notebook in this library. Choose a notebook, search its cards, then
   rename the label or change its destination. **Copy card link** gives you Markdown to

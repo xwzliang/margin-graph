@@ -101,6 +101,25 @@ struct MobileApp: App {
             }
           } else if CommandLine.arguments.contains("-sampleAnnotations") {
             load(try annotatedSample(sample, in: library.root))
+          } else if CommandLine.arguments.contains("-sampleMapText") {
+            load(sample) { book in
+              guard let topic = try fixture.allTopics().first else { return }
+              let companion = Topic(title: "Companion notebook")
+              let other = NoteCard(topicId: companion.id, title: "Next session")
+              let branch = NoteCard(topicId: topic.id, title: "Review branch", isFolded: true)
+              let notes = NoteTextLinks.markup(label: "Continue study", target: other.id)
+              var prompt = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Review prompt",
+                                    notesText: notes, groupNoteId: branch.id, startPage: 1)
+              prompt.richComments = try FormattedNote.encode(NSAttributedString(string: notes,
+                attributes: [.font: UIFont.boldSystemFont(ofSize: 14)]))
+              let source = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Active recall",
+                highlightText: NoteTextLinks.markup(label: "Review prompt", target: prompt.id)
+                  + "\nRecall the passage before reading it again.",
+                notesText: "Check your answer.", startPage: 0, emphasisList: ["recall the passage"])
+              try fixture.insertTopic(companion)
+              for card in [other, source, branch, prompt] { try fixture.insertCard(card) }
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleCardCopy") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }

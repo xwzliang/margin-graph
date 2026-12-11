@@ -1,8 +1,25 @@
+import SwiftUI
 import XCTest
 @testable import MarginGraphCore
 
 final class NoteTextLinksTests: XCTestCase {
     let destination = UUID(uuidString: "56781743-0383-4A21-98B2-6335A9C87FC7")!
+    func testEmphasisAndLinksShareDisplayedUnicodeRanges() throws {
+        let link = NoteTextLinks.markup(label: "Recall", target: destination)
+        let value = NoteTextLinks.attributed("🌿 " + link + " the passage. RECALL the\npassage.",
+                                             emphasis: ["recall the passage", " ", "no match"])
+        XCTAssertEqual(String(value.characters), "🌿 Recall the passage. RECALL the\npassage.")
+        let linked = try XCTUnwrap(value.runs.first { $0.link != nil })
+        XCTAssertEqual(String(value.characters[linked.range]), "Recall")
+        XCTAssertEqual(linked.link, DeepLinkHandler.url(forCard: destination))
+        XCTAssertEqual(linked.underlineStyle, .single)
+        XCTAssertEqual(linked.font, .system(size: MapCardMetrics.text, weight: .heavy))
+        let dotted = Text.LineStyle(pattern: .dot, color: MarginNoteTheme.cursorBlue)
+        let phrases = value.runs.filter { $0.underlineStyle == dotted }
+            .map { String(value.characters[$0.range]) }
+        XCTAssertEqual(phrases, [" the passage", "RECALL the\npassage"])
+    }
+
     func testImportedTitleResolvesWithoutShowingRawURL() throws {
         let text = "marginnote3app://note/\(destination)\n\nBasal Ganglia"
         let reference = try XCTUnwrap(NoteTextLinks.references(in: text).first)

@@ -177,6 +177,17 @@ extension Database {
   }
 }
 
+struct MapEdits {
+  let action: (UUID, MapCardAction) -> Void
+  let beginTitle: (NoteCard) -> Void
+  let rename: (NoteCard, String) -> Void
+  let newNote: (CGPoint) -> Void
+  let move: (NoteCard, CGPoint?) -> Void
+  let dropBranch: (UUID, MapDrop, [UUID: CGRect]) -> Void
+  let history: MapHistory
+  let reverseMove: (Bool) -> Void
+}
+
 struct Study: View {
   let position: MapScrollPosition
   let cards: [NoteCard]
@@ -187,24 +198,18 @@ struct Study: View {
   let search: MapSearch
   let select: (NoteCard) -> Void
   @Binding var toolbarID: UUID?
-  let action: (UUID, MapCardAction) -> Void
-  let beginTitle: (NoteCard) -> Void
-  let rename: (NoteCard, String) -> Void
-  let newNote: (CGPoint) -> Void
-  let move: (NoteCard, CGPoint?) -> Void
+  let edits: MapEdits?
   let fold: (NoteCard) -> Void
   @AppStorage("freeformMap") private var freeform = false
   @Binding var zoom: CGFloat
   @Binding var overviewExpanded: Bool?
   @Binding var query: String
-  let dropBranch: (UUID, MapDrop, [UUID: CGRect]) -> Void
-  let history: MapHistory
-  let reverseMove: (Bool) -> Void
   @State private var drag = MapDrag()
   @State private var freeformDrag = FreeformDrag()
   @State private var titleCard: NoteCard?
   @State private var arranging = false
   var body: some View {
+    let freeform = edits != nil && self.freeform
     let searching = map && search.presented && !search.query.isEmpty
     let rows = Branch.rows(cards, expanded: !map && !query.isEmpty, revealing: matchIDs)
     let parents = Set(cards.compactMap(\.groupNoteId))
@@ -223,16 +228,16 @@ struct Study: View {
       let width = (layout.frames.values.map(\.maxX).max() ?? 0) + 40
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
       let focus = selected.flatMap { layout.frames[$0] == nil ? nil : $0 } ?? rows.first?.id
-      let commit: (UUID, MapDrop) -> Void = { dropBranch($0, $1, layout.frames) }
+      let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
       ZoomCanvas(
-        drag: drag, commit: commit, history: history, reverseMove: reverseMove, fitsDock: fitsDock,
+        drag: drag, commit: commit, history: edits?.history ?? MapHistory(), reverseMove: { edits?.reverseMove($0) }, browsing: edits == nil, fitsDock: fitsDock,
         editingTitleID: titleCard?.id,
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
-        freeform: $freeform, arranging: $arranging, toolbarID: $toolbarID, action: action, position: position,
-        resetPosition: { move($0, nil) }, clearTitle: { titleCard = nil },
-        newNote: { point in newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y)) }
+        freeform: edits == nil ? .constant(false) : $freeform, arranging: $arranging, toolbarID: $toolbarID, action: { edits?.action($0, $1) }, position: position,
+        resetPosition: { edits?.move($0, nil) }, clearTitle: { titleCard = nil },
+        newNote: { point in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y)) }
       ) {
         scale in
         ZStack(alignment: .topLeading) {
@@ -243,16 +248,16 @@ struct Study: View {
               let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
               let original = titleCard.flatMap { $0.id == row.id ? $0 : nil }
               let editing = original != nil
-              let canRename = !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
+              let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
               let startTitle = {
                 titleCard = row.card
-                beginTitle(row.card)
+                edits?.beginTitle(row.card)
               }
               let label = MapCardLabel(card: row.card, editing: original?.title,
                 finish: { value in
                   if let original {
                     if titleCard?.id == original.id { titleCard = nil }
-                    if let value, original.title != value { rename(original, value) }
+                    if let value, original.title != value { edits?.rename(original, value) }
                   }
                 }, headerTap: canRename ? { select(row.card) } : nil,
                 headerDoubleTap: startTitle)
@@ -260,18 +265,18 @@ struct Study: View {
               let highlighted = (arranging ? toolbarID : selected) == row.id
               let surface = label.mapCardSurface(border: tint.border, selected: highlighted)
               let selection = MapCardSelection(card: row.card, selected: highlighted,
-                select: { select(row.card) }, editTitle: startTitle)
+                select: { select(row.card) }, editTitle: canRename ? startTitle : nil)
               Group {
                 if editing { surface }
                 else if freeform && arranging {
                   surface.modifier(MovableCard(card: row.card, scale: scale, drag: freeformDrag,
                     select: { toolbarID = row.id }, move: { delta in
-                      move(row.card, placement.destination(from: r.origin, drag: delta, scale: scale))
+                      edits?.move(row.card, placement.destination(from: r.origin, drag: delta, scale: scale))
                     }))
                 } else if dockID == row.id {
                   VStack(spacing: 0) {
                     label.modifier(selection)
-                    MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { action(row.id, $0) }
+                    MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { edits?.action(row.id, $0) }
                   }.mapCardSurface(border: tint.border, selected: highlighted)
                 } else { surface.modifier(selection) }
               }
@@ -282,7 +287,7 @@ struct Study: View {
               }
               .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
               .environment(\.colorScheme, .light)
-              .modifier(BranchDragSource(enabled: !editing && !freeform, card: row.card, cards: visibleCards,
+              .modifier(BranchDragSource(enabled: edits != nil && !editing && !freeform, card: row.card, cards: visibleCards,
                                          frames: layout.frames, drag: drag, commit: commit))
               .frame(width: r.width, height: r.height, alignment: .topLeading)
               .offset(x: r.minX, y: r.minY)
@@ -371,10 +376,11 @@ struct Study: View {
 }
 
 private struct MapCardSelection: ViewModifier {
+  @Environment(\.openURL) private var openURL
   let card: NoteCard
   let selected: Bool
   let select: () -> Void
-  let editTitle: () -> Void
+  let editTitle: (() -> Void)?
 
   func body(content: Content) -> some View {
     content.contentShape(Rectangle()).onTapGesture(perform: select)
@@ -385,7 +391,15 @@ private struct MapCardSelection: ViewModifier {
       .accessibilityAddTraits(selected ? .isSelected : [])
       .accessibilityAction { select() }
       .accessibilityActions {
-        if !MindMapLayers.isAnchor(card) { Button("Edit title", action: editTitle) }
+        if let editTitle { Button("Edit title", action: editTitle) }
+        ForEach(NoteTextLinks.references(in: card.notesText)) { reference in
+          Button("Open " + reference.label) { openURL(DeepLinkHandler.url(forCard: reference.target)) }
+        }
+        if (card.highlightPicHash ?? "").isEmpty {
+          ForEach(NoteTextLinks.references(in: card.highlightText)) { reference in
+            Button("Open " + reference.label) { openURL(DeepLinkHandler.url(forCard: reference.target)) }
+          }
+        }
         MapCardCopyActions(card: card)
         CopyDeepLink(url: card.deepLinkURL)
       }
@@ -440,12 +454,12 @@ struct MapCardLabel: View {
         VStack(alignment: .leading, spacing: MapCardMetrics.gap) {
           if let badge = card.mapVideoBadge { MapVideoBadge(text: badge) }
           if excerpt {
-            Text(NoteTextLinks.displayText(card.highlightText))
+            Text(NoteTextLinks.attributed(card.highlightText, emphasis: card.emphasisList))
               .font(.system(size: MapCardMetrics.text)).foregroundStyle(Color(white: 0.20))
               .lineSpacing(2)
           }
           if notes {
-            NotePreview(card: card, compact: true)
+            NotePreview(card: card, compact: true, mapLinks: true)
               .font(.system(size: MapCardMetrics.text, weight: .bold))
               .foregroundStyle(Color(white: 0.32)).lineSpacing(2)
           }
@@ -894,6 +908,7 @@ private struct ZoomCanvas<Content: View>: View {
   let commit: (UUID, MapDrop) -> Void
   let history: MapHistory
   let reverseMove: (Bool) -> Void
+  let browsing: Bool
   let fitsDock: Bool
   let editingTitleID: UUID?
   let cards: [NoteCard]
@@ -966,7 +981,7 @@ private struct ZoomCanvas<Content: View>: View {
                 .accessibilityHidden(true)
             }
             .overlay { MapDropMarker(drag: drag, frames: frames, scale: scale) }
-            .onDrop(of: freeform ? [] : [MapDrag.type],
+            .onDrop(of: freeform || browsing ? [] : [MapDrag.type],
                     delegate: MapDropDelegate(drag: drag, frames: frames, scale: scale, commit: commit))
             .id("Map origin")
           }
@@ -974,7 +989,7 @@ private struct ZoomCanvas<Content: View>: View {
           .overlay {
             if cards.isEmpty {
               ContentUnavailableView("No cards yet", systemImage: "rectangle.stack",
-                description: Text("Double-tap the map to write a note, or select PDF text and tap Excerpt."))
+                description: browsing ? nil : Text("Double-tap the map to write a note, or select PDF text and tap Excerpt."))
                 .allowsHitTesting(false)
             }
           }
@@ -1045,11 +1060,11 @@ private struct ZoomCanvas<Content: View>: View {
         if editingTitleID == nil || paneHeight >= 176 {
           ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
-              layoutControls
+              if !browsing { layoutControls }
               zoomControls(geometry)
             }
             VStack(spacing: 0) {
-              layoutControls
+              if !browsing { layoutControls }
               zoomControls(geometry)
             }
           }

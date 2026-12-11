@@ -30,7 +30,7 @@ public enum NoteTextLinks {
         }
     }
 
-    public static func attributed(_ text: String) -> AttributedString {
+    public static func attributed(_ text: String, emphasis: [String] = []) -> AttributedString {
         let source = text as NSString
         var result = AttributedString()
         var offset = 0
@@ -44,6 +44,19 @@ public enum NoteTextLinks {
             offset = NSMaxRange(reference.range)
         }
         result.append(AttributedString(source.substring(from: offset)))
+        if !emphasis.isEmpty {
+            let visible = String(result.characters)
+            for phrase in emphasis {
+                for match in ExcerptSegment.rangesOfPhrase(phrase, in: visible) {
+                    guard let range = Range(match, in: result) else { continue }
+                    let unlinked = result[range].runs.filter { $0.link == nil }.map(\.range)
+                    result[range].font = .system(size: MapCardMetrics.text, weight: .heavy)
+                    for part in unlinked {
+                        result[part].underlineStyle = Text.LineStyle(pattern: .dot, color: MarginNoteTheme.cursorBlue)
+                    }
+                }
+            }
+        }
         return result
     }
 

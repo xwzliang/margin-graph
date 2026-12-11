@@ -61,22 +61,27 @@ enum FormattedNote {
 struct NotePreview: View {
   let card: NoteCard
   var compact = false
+  var mapLinks = false
   @State private var styled: AttributedString?
   var body: some View {
     Group {
-      if let styled { Text(styled) } else { Text(NoteTextLinks.displayText(card.notesText)) }
+      if let styled { Text(styled) }
+      else if mapLinks { Text(NoteTextLinks.attributed(card.notesText)) }
+      else { Text(NoteTextLinks.displayText(card.notesText)) }
     }
-    .task(id: Content(text: card.notesText, comments: card.richComments)) {
+    .task(id: Content(text: card.notesText, comments: card.richComments, compact: compact, mapLinks: mapLinks)) {
       styled = nil
       guard let comments = card.richComments, !comments.isEmpty else { return }
       let preview = await PreviewRenderer.shared.render(
-        card.notesText, comments: comments, compact: compact)
+        card.notesText, comments: comments, compact: compact, mapLinks: mapLinks)
       if !Task.isCancelled { styled = preview }
     }
   }
   private struct Content: Equatable {
     let text: String
     let comments: [RichNoteComment]?
+    let compact: Bool
+    let mapLinks: Bool
   }
 }
 
@@ -91,7 +96,7 @@ private extension UIColor {
 // Serialize RTF decoding away from the main thread when a large map opens.
 actor PreviewRenderer {
   static let shared = PreviewRenderer()
-  func render(_ text: String, comments: [RichNoteComment], compact: Bool) -> AttributedString? {
+  func render(_ text: String, comments: [RichNoteComment], compact: Bool, mapLinks: Bool = false) -> AttributedString? {
     guard !Task.isCancelled, let decoded = try? FormattedNote.decode(text, comments)
     else { return nil }
     let value = NSMutableAttributedString(attributedString: decoded)
@@ -120,6 +125,12 @@ actor PreviewRenderer {
     // Replace from the end after styling so all UTF-16 ranges still refer to the original.
     for reference in NoteTextLinks.references(in: text).reversed() {
       value.replaceCharacters(in: reference.range, with: reference.label)
+      if mapLinks {
+        let label = NSRange(location: reference.range.location, length: (reference.label as NSString).length)
+        value.addAttributes([.link: DeepLinkHandler.url(forCard: reference.target),
+                             .foregroundColor: UIColor.systemBlue,
+                             .underlineStyle: NSUnderlineStyle.single.rawValue], range: label)
+      }
     }
     return try? AttributedString(value, including: \.uiKit)
   }

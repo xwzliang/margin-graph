@@ -1936,6 +1936,14 @@ the same whitespace normalization used on save.
 
 ### MindMap card proportions
 
+- Resolve emphasis against the displayed excerpt after shortening link
+  markup. Measure the heavy runs when reserving map space. Keep linked runs'
+  destinations and solid underlines when an emphasis phrase crosses a link.
+- Inline references open an independent map. Resolve aliases against the
+  library and expand the target’s ancestors in preview state. Only “Open in
+  Main MindMap” changes the reader. Exercise taps on the actual text label,
+  then close the preview and check the original selection and folds.
+
 - Keep layout clearance outside the painted card. A centered, line-limited
   preview in the entire tree frame produces a thick colored margin that
   grows with the amount of hidden text. Draw the title strip and cream body

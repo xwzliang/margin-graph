@@ -63,7 +63,8 @@ public enum TreeLayout {
         text: String,
         font: MeasurementFont,
         width: CGFloat,
-        lineSpacing: CGFloat = 0
+        lineSpacing: CGFloat = 0,
+        emphasis: [String] = []
     ) -> CGFloat {
         guard !text.isEmpty, width > 0 else { return 0 }
         let para = NSMutableParagraphStyle()
@@ -74,13 +75,19 @@ public enum TreeLayout {
         if fontLineHeight > 0 {
             para.minimumLineHeight = fontLineHeight
         }
-        let attr = NSAttributedString(
+        let attr = NSMutableAttributedString(
             string: text,
             attributes: [
                 .font: font,
                 .paragraphStyle: para
             ]
         )
+        for phrase in emphasis {
+            for match in ExcerptSegment.rangesOfPhrase(phrase, in: text) {
+                attr.addAttribute(.font, value: MeasurementFont.systemFont(ofSize: font.pointSize, weight: .heavy),
+                                  range: NSRange(match, in: text))
+            }
+        }
         let rect = attr.boundingRect(
             with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
@@ -156,7 +163,7 @@ public enum TreeLayout {
         if showsExcerpt {
             #if canImport(AppKit) || canImport(UIKit)
             let excerptFont = MeasurementFont.systemFont(ofSize: MapCardMetrics.text, weight: .regular)
-            let excerptTextH = measureTextHeight(text: NoteTextLinks.displayText(card.highlightText), font: excerptFont, width: availableTextWidth, lineSpacing: 2)
+            let excerptTextH = measureTextHeight(text: NoteTextLinks.displayText(card.highlightText), font: excerptFont, width: availableTextWidth, lineSpacing: 2, emphasis: card.emphasisList)
             #else
             let excerptTextH = fallbackMeasureTextHeight(text: NoteTextLinks.displayText(card.highlightText), width: availableTextWidth, fontPointSize: 11.5, lineSpacing: 2)
             #endif

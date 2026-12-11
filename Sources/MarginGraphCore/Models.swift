@@ -151,6 +151,58 @@ public struct HighlightRect: Codable, Hashable, Sendable {
 }
 
 public struct ExcerptSegment: Codable, Hashable, Sendable, Identifiable {
+    static func rangesOfPhrase(_ phrase: String, in text: String) -> [Range<String.Index>] {
+        let clean = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !text.isEmpty else { return [] }
+
+        func matchTokens(from input: String) -> [Range<String.Index>] {
+            var found: [Range<String.Index>] = []
+            let tokens = input.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+            if !tokens.isEmpty {
+                var tokenPatterns: [String] = []
+                for t in tokens {
+                    if t.hasSuffix("-") && t.count > 1 {
+                        let base = String(t.dropLast())
+                        tokenPatterns.append("(?:" + NSRegularExpression.escapedPattern(for: t) + "|" + NSRegularExpression.escapedPattern(for: base) + ")")
+                    } else {
+                        tokenPatterns.append(NSRegularExpression.escapedPattern(for: t))
+                    }
+                }
+                let pattern = tokenPatterns.joined(separator: #"(?:-\s*|\s+)"#)
+                if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                    let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
+                    let matches = regex.matches(in: text, options: [], range: fullRange)
+                    for m in matches {
+                        if let r = Range(m.range, in: text) {
+                            found.append(r)
+                        }
+                    }
+                }
+            }
+            return found
+        }
+
+        var result = matchTokens(from: clean)
+        if result.isEmpty {
+            let normalized = normalizedText(clean)
+            if normalized != clean {
+                result = matchTokens(from: normalized)
+            }
+        }
+        if result.isEmpty {
+            var searchRange = text.startIndex..<text.endIndex
+            while let r = text.range(of: clean, options: .caseInsensitive, range: searchRange) {
+                result.append(r)
+                if r.upperBound < text.endIndex {
+                    searchRange = r.upperBound..<text.endIndex
+                } else {
+                    break
+                }
+            }
+        }
+        return result
+    }
+
     static func normalizedText(_ rawText: String) -> String {
         let blocks = rawText.components(separatedBy: "\n\n")
         var normalizedBlocks: [String] = []

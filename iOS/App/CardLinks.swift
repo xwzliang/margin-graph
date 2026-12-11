@@ -219,7 +219,8 @@ enum LinkField: String, CaseIterable, Identifiable {
   }
 }
 
-struct LinkedDestination {
+struct LinkedDestination: Identifiable {
+  var id: UUID { cardID }
   let topic: Topic
   let cardID: UUID
 
@@ -393,5 +394,146 @@ private struct TextLinkTargets: View {
         if !Task.isCancelled { cards = visible }
       } catch { problem = error.localizedDescription }
     }
+  }
+}
+
+/// Browsing follows references on a separate canvas. Folds, zoom and selection
+/// belong to this presentation until the reader explicitly opens a card.
+struct LinkedMapPreview: View {
+  let source: LinkedDestination
+  let db: Database
+  let openMain: (UUID) -> Void
+  @EnvironmentObject private var store: Store
+  @Environment(\.dismiss) private var dismiss
+  @State private var topic: Topic?
+  @State private var cards: [NoteCard] = []
+  @State private var links: [CardLink] = []
+  @State private var selected: UUID?
+  @State private var position = MapScrollPosition()
+  @StateObject private var focus = MapSearch()
+  @State private var query = ""
+  @State private var zoom: CGFloat = 0.85
+  @State private var overview: Bool?
+  @FocusState private var searching: Bool
+  @State private var request: Request?
+  @State private var error: String?
+
+  private struct Request: Equatable {
+    let load = UUID()
+    let topic: Topic
+    let target: UUID?
+  }
+
+  private func show(_ id: UUID?) {
+    if let id {
+      let ancestors = Set(Branch.rows(cards, expanded: false, revealing: [id])
+        .filter(\.requiredForSearch).map(\.id))
+      for index in cards.indices where ancestors.contains(cards[index].id) {
+        cards[index].isFolded = false
+      }
+    }
+    selected = id
+    focus.choose(id)
+  }
+
+  private func find() {
+    searching = false
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !term.isEmpty, let card = cards.first(where: { $0.title.localizedCaseInsensitiveContains(term) }) {
+      show(card.id)
+    }
+  }
+
+  private var heading: some View {
+    Menu {
+      ForEach(store.topics) { item in
+        Button(item.title) { request = Request(topic: item, target: nil) }
+      }
+    } label: {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(topic?.title ?? source.topic.title).font(.headline).lineLimit(1)
+        Text("Browse linked notes").font(.caption).foregroundStyle(.secondary)
+      }
+    }.frame(minHeight: 44)
+  }
+
+  private var openButton: some View {
+    Button("Open in Main MindMap") { if let selected { openMain(selected) } }
+      .disabled(selected == nil).frame(minHeight: 44)
+  }
+
+  private var closeButton: some View {
+    Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).frame(minWidth: 44, minHeight: 44)
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          heading.fixedSize(horizontal: true, vertical: false)
+          Spacer()
+          openButton.fixedSize(horizontal: true, vertical: false)
+          closeButton
+        }
+        VStack(alignment: .leading, spacing: 0) {
+          HStack {
+            heading
+            Spacer()
+            closeButton
+          }
+          openButton
+        }
+      }.padding(.horizontal, 12)
+      HStack {
+        TextField("Find a note", text: $query).textFieldStyle(.roundedBorder).frame(minWidth: 100)
+          .focused($searching).onSubmit(find)
+        Button("Find", action: find).disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .frame(minWidth: 44, minHeight: 44)
+        Button {
+          searching = false
+          request = Request(topic: source.topic, target: source.cardID)
+        } label: {
+          ViewThatFits(in: .horizontal) {
+            Text("Center Linked Note").fixedSize()
+            Image(systemName: "scope")
+          }.frame(minWidth: 44, minHeight: 44)
+        }.accessibilityLabel("Center Linked Note")
+      }.padding(.horizontal, 12)
+      Divider()
+      Study(position: position, cards: cards, links: links, map: true, selected: selected,
+            matchIDs: [], search: focus, select: { show($0.id) }, toolbarID: .constant(nil),
+            edits: nil, fold: { card in
+              if let index = cards.firstIndex(where: { $0.id == card.id }) { cards[index].isFolded.toggle() }
+            }, zoom: $zoom, overviewExpanded: $overview, query: .constant(""))
+        .background { MapPaper(position: position) }
+        .environment(\.openURL, OpenURLAction { url in
+          guard case let .openCard(id) = DeepLinkHandler.parse(url) else { return .discarded }
+          do {
+            let next = try LinkedDestination(id, db: db)
+            request = Request(topic: next.topic, target: next.cardID)
+          } catch { self.error = error.localizedDescription }
+          return .handled
+        })
+    }
+    .onAppear { request = Request(topic: source.topic, target: source.cardID) }
+    .task(id: request) {
+      guard let request else { return }
+      do {
+        let (notes, connections) = try await Task.detached(priority: .userInitiated) { [db] in
+          let graph = try db.notebookGraph(id: request.topic.id)
+          let notes = NoteCard.filterMarginNoteDocumentRootCard(from: graph.cards)
+          return (notes, graph.links + NoteTextLinks.connections(in: notes))
+        }.value
+        guard !Task.isCancelled else { return }
+        topic = request.topic
+        cards = notes
+        links = connections
+        zoom = 0.85
+        show(request.target)
+      } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+    }
+    .alert("MarginGraph", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+      Button("OK") { error = nil }
+    } message: { Text(error ?? "") }
   }
 }

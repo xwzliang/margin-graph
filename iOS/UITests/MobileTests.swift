@@ -1623,6 +1623,74 @@ extension MobileTests {
 
 
 extension MobileTests {
+  func testInlineMapPassageLinks() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    if UIDevice.current.userInterfaceIdiom == .pad { device.orientation = .landscapeLeft }
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    func button(_ name: String) -> XCUIElement {
+      let element = app.buttons[name].firstMatch
+      XCTAssertTrue(element.waitForExistence(timeout: 8), name + app.debugDescription)
+      return element
+    }
+    func tapFirstBodyLine(_ card: XCUIElement, scale: CGFloat = 1) {
+      // Tap the displayed label inside the body, just below its title strip.
+      let point = card.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 32 * scale, dy: 47 * scale))
+      XCTAssertTrue(app.frame.contains(point.screenPoint))
+      point.tap()
+    }
+    button("book-Field notes").tap()
+    button("Map").tap()
+    let source = button("Active recall")
+    XCTAssertFalse(app.buttons["Review prompt"].exists)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Emphasis and note link"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tapFirstBodyLine(source)
+    let center = button("Center Linked Note")
+    XCTAssertTrue(app.frame.contains(center.frame))
+    for name in ["Close", "Open in Main MindMap", "Find"] {
+      let control = button(name)
+      XCTAssertTrue(control.isHittable && app.frame.contains(control.frame), name)
+    }
+    let previewShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    previewShot.name = "Linked MindMap preview"
+    previewShot.lifetime = .keepAlways
+    add(previewShot)
+    let prompt = button("Review prompt")
+    XCTAssertTrue(prompt.isSelected)
+    XCTAssertFalse(app.navigationBars["Edit card"].exists)
+    button("Close").tap()
+    XCTAssertFalse(app.buttons["Review prompt"].exists)
+    tapFirstBodyLine(source)
+    _ = button("Center Linked Note")
+    tapFirstBodyLine(button("Review prompt"), scale: 0.85)
+    XCTAssertTrue(button("Next session").isSelected)
+    center.tap()
+    XCTAssertTrue(button("Review prompt").isSelected)
+    let field = app.textFields["Find a note"]
+    field.tap()
+    field.typeText("Active recall\n")
+    XCTAssertTrue(button("Active recall").isSelected)
+    center.tap()
+    tapFirstBodyLine(button("Review prompt"), scale: 0.85)
+    button("Open in Main MindMap").tap()
+    XCTAssertFalse(app.buttons["Center Linked Note"].exists)
+    XCTAssertTrue(button("Next session").isSelected)
+    XCTAssertFalse(app.navigationBars["Edit card"].exists)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertFalse(app.buttons["Review prompt"].exists)
+    tapFirstBodyLine(source)
+    button("Open in Main MindMap").tap()
+    XCTAssertTrue(button("Review prompt").isSelected)
+    XCTAssertFalse(app.buttons["Center Linked Note"].exists)
+  }
+
   func testCardCopyActions() {
     continueAfterFailure = false
     let app = XCUIApplication()
