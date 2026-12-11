@@ -132,6 +132,26 @@ private typealias BookError = EPUBPublication.Invalid
     return values.map { CGFloat($0.doubleValue) }
   }
 
+  // WebKit can lay out text differently while generating the PDF. Resolve
+  // complete heading lines in the printed text, using the DOM position to
+  // distinguish repeated titles and as a fallback for wrapped headings.
+  static func printedHeadingY(_ title: String, page: PDFPage, text: NSString, estimate: CGFloat) -> CGFloat {
+    guard !title.isEmpty else { return estimate }
+    var start = 0
+    var closest: CGFloat?
+    while start < text.length {
+      let found = text.range(of: title, options: [], range: NSRange(location: start, length: text.length - start))
+      guard found.location != NSNotFound else { break }
+      start = NSMaxRange(found)
+      guard let match = page.selection(for: found) else { continue }
+      let box = match.bounds(for: page)
+      guard !box.isEmpty, let line = page.selectionForLine(at: CGPoint(x: box.midX, y: box.midY)),
+            line.string?.trimmingCharacters(in: .whitespacesAndNewlines) == title else { continue }
+      if closest.map({ abs(box.maxY - estimate) < abs($0 - estimate) }) ?? true { closest = box.maxY }
+    }
+    return closest ?? estimate
+  }
+
   private func finish(_ result: Result<Void, Error>) {
     guard let continuation = pending else { return }
     pending = nil
@@ -286,13 +306,16 @@ enum MobileEBook {
     }
     let outline = PDFOutline()
     let offsets = book is WordPublication ? try await renderer.headingOffsets() : []
+    let printedText = offsets.isEmpty ? nil : pdf.page(at: 0)?.string as NSString?
     for (index, item) in book.contents.enumerated() {
       guard let first = starts[item.targetURL], let page = pdf.page(at: first) else { continue }
       let entry = PDFOutline()
       entry.label = item.title
       let bounds = page.bounds(for: .mediaBox)
       let offset = offsets.indices.contains(index) ? offsets[index] : 0
-      entry.destination = PDFDestination(page: page, at: CGPoint(x: bounds.minX, y: max(bounds.minY, bounds.maxY - offset)))
+      let estimate = max(bounds.minY, bounds.maxY - offset)
+      let y = printedText.map { BookChapter.printedHeadingY(item.title, page: page, text: $0, estimate: estimate) } ?? estimate
+      entry.destination = PDFDestination(page: page, at: CGPoint(x: bounds.minX, y: y))
       outline.insertChild(entry, at: outline.numberOfChildren)
     }
     if outline.numberOfChildren > 0 { pdf.outlineRoot = outline }

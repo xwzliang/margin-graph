@@ -2118,3 +2118,6 @@ the same whitespace normalization used on save.
   textutil HTML export omitted the numbered markers and inline illustration
   in the survey fixture. Test the printed pixels and the list text as well
   as the PDF width, chapter position and original bytes after transfer.
+- A Word chapter heading can move between WebKit layout and PDF capture
+  on iPad. Match the whole heading line against the printed PDF when
+  available, and retain the DOM position for repeated titles or wrapped text.
