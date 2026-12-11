@@ -117,8 +117,15 @@ device builds. The Mac app still builds through Swift Package Manager.
   results. Search uses the same word and prefix index as the Mac.
 - Use the bookmark button or its adjacent bookmarks list to save the current PDF page, return to a saved
   page, or swipe to remove a bookmark. Bookmarks travel with the database.
-- Select text in a PDF and tap **Excerpt**. Search results also work as
-  selections. Tap the page counter to jump. The document toolbar opens the
+- Scroll or tap blank paper to show the page number at the bottom of the
+  document. Tap the number, press **⌘G**, or choose **Document Options →
+  More document actions → Go to Page…** to jump. The arrows beside the menu
+  entry move one page at a time. After a jump, the floating back and forward
+  buttons revisit earlier locations in that document. VoiceOver also offers
+  **Go to Page…** on the active document tab.
+- Select text in a PDF and swipe its action strip to **Excerpt** or **Use
+  selection in card**. Both are also under **More document actions**. Search
+  results also work as selections. The document toolbar opens the
   table of contents when available. Share an annotated copy from
   **Document Options → More document actions**.
 - **Document Options** uses the Mac reader's ellipsis panel at the trailing

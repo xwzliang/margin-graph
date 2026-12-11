@@ -26,6 +26,15 @@ final class ReaderPDFHost: UIView {
   let handles: HighlightHandles
   let selectionBar: PDFSelectionBar
   let rectangle: PDFRectangleOverlay
+  private weak var observedScroll: UIScrollView?
+  private var lastScrollSignal: TimeInterval = 0
+
+  @objc private func readerScrolled(_ pan: UIPanGestureRecognizer) {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard pan.state == .began || pan.state == .ended || now - lastScrollSignal >= 0.4 else { return }
+    lastScrollSignal = now
+    NotificationCenter.default.post(name: .readerPageActivity, object: pdf)
+  }
 
   init(_ pdf: PDFView) {
     self.pdf = pdf
@@ -50,6 +59,11 @@ final class ReaderPDFHost: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    if let scroll = pdf.documentView?.enclosingScroll, scroll !== observedScroll {
+      observedScroll?.panGestureRecognizer.removeTarget(self, action: #selector(readerScrolled))
+      observedScroll = scroll
+      scroll.panGestureRecognizer.addTarget(self, action: #selector(readerScrolled))
+    }
     guard pdf.superview === self, !bounds.isEmpty, pdf.frame != bounds else { return }
     let destination = readingPosition()
     pdf.frame = bounds
@@ -207,6 +221,8 @@ extension PDFView {
   @Published var player: AVPlayer?
   @Published var book: Document?
   @Published var page = 0
+  @Published private(set) var trail = PDFPageTrail()
+  private var trails: [UUID: PDFPageTrail] = [:]
   @Published var query = ""
   @Published var message = ""
   private var anchors: [Int: [(id: UUID, bounds: CGRect)]] = [:]
@@ -225,7 +241,7 @@ extension PDFView {
     applyPageAppearance()
     view.autoScales = true
     view.layoutDocumentView()
-    go(target)
+    displayPage(target)
     if let selection { view.setCurrentSelection(selection, animate: false) }
   }
 
@@ -245,6 +261,7 @@ extension PDFView {
     }
   }
   func show(_ book: Document?, library: Library, cards: [NoteCard], page target: Int? = nil) {
+    if let previous = self.book { trails[previous.id] = trail }
     self.book = book
     query = ""
     message = ""
@@ -259,9 +276,33 @@ extension PDFView {
     applyPageAppearance()
     view.autoScales = true
     mark(cards)
-    go(target ?? book?.lastPageIndex ?? 0)
+    let prior = book.flatMap { trails[$0.id] } ?? PDFPageTrail()
+    let count = view.document?.pageCount ?? 0
+    trail = prior.visits.allSatisfy { (0..<count).contains($0) } ? prior : PDFPageTrail()
+    displayPage(target ?? book?.lastPageIndex ?? 0)
   }
   func go(_ index: Int) {
+    guard let count = view.document?.pageCount, count > 0 else { return }
+    let destination = max(0, min(index, count - 1))
+    trail.visit(from: page, to: destination)
+    displayPage(destination)
+  }
+
+  func go(to destination: PDFDestination) {
+    guard let pdf = view.document, let target = destination.page, target.document === pdf else { return }
+    let index = pdf.index(for: target)
+    guard (0..<pdf.pageCount).contains(index) else { return }
+    trail.visit(from: page, to: index)
+    view.go(to: destination)
+    page = index
+  }
+
+  func stepHistory(forward: Bool) {
+    guard let destination = trail.step(forward: forward) else { return }
+    displayPage(destination)
+  }
+
+  private func displayPage(_ index: Int) {
     guard let pdf = view.document, let p = pdf.page(at: max(0, min(index, pdf.pageCount - 1)))
     else { return }
     view.go(to: p)
@@ -283,13 +324,14 @@ extension PDFView {
       return
     }
     message = ""
+    let origin = page
     view.setCurrentSelection(match, animate: true)
     view.go(to: match)
     // In a tall split pane both pages may already be visible. PDFKit can
     // scroll to the match without changing its currentPage or notifying us.
     if let first = match.pages.first {
       let index = pdf.index(for: first)
-      if index != NSNotFound { page = index }
+      if index != NSNotFound { trail.visit(from: origin, to: index); page = index }
     }
   }
   func mark(_ cards: [NoteCard]) {
@@ -389,6 +431,7 @@ extension PDFView {
     let lines = card.lines(in: pdf)
     if let line = target.flatMap({ lines.contains($0) ? $0 : nil }) ?? lines.first,
       let page = pdf.page(at: line.page) {
+      trail.visit(from: self.page, to: line.page)
       if view.currentPage !== page { view.go(to: page) }
       view.go(to: line.bounds.insetBy(dx: -12, dy: -16), on: page)
       self.page = line.page
@@ -490,7 +533,6 @@ struct Reader: View {
   @State private var pickedCard: NoteCard?
   @State private var bibliography = false
   @State private var reference: BibTeXEntry?
-  @State private var pageInput = ""
   @State private var jump = false
   @State private var rename = false
   @State private var title = ""
@@ -704,7 +746,7 @@ struct Reader: View {
   }
 
   private var workspace: some View {
-    NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText,
+    NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText, editingPage: jump,
                       revealSource: revealSource, showWide: initialStudySplit ?? true,
                       showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       VStack(spacing: 0) {
@@ -872,7 +914,7 @@ struct Reader: View {
         if !applied.isEmpty { try refresh() }
       } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
     }
-    .onChange(of: pages.book?.filePath) { capturingRectangle = false; pdfToolbarID = nil; closeMenu() }
+    .onChange(of: pages.book?.filePath) { capturingRectangle = false; jump = false; pdfToolbarID = nil; closeMenu() }
     .onChange(of: mode) { closeMenu() }
     .onChange(of: pdfToolbarID) { if pdfToolbarID == nil { tappedEmphasis = nil } }
     .onChange(of: toolbarID) { if toolbarID != nil { pdfToolbarID = nil } }
@@ -1192,7 +1234,7 @@ struct Reader: View {
       NavigationStack {
         List(chapters(pages.view.document?.outlineRoot)) { chapter in
           Button(chapter.title) {
-            pages.view.go(to: chapter.destination)
+            pages.go(to: chapter.destination)
             revealSource += 1
             contents = false
           }.padding(.leading, CGFloat(min(chapter.depth, 6)) * 14)
@@ -1241,11 +1283,6 @@ struct Reader: View {
       Button("Cancel", role: .cancel) {}
     } message: { book in
       Text("“" + book.title + "” stays on the bookshelf. Its cards stay in this notebook. Add the document again to follow their source links.")
-    }
-    .alert("Go to page", isPresented: $jump) {
-      TextField("Page", text: $pageInput).keyboardType(.numberPad)
-      Button("Go") { if let n = Int(pageInput) { pages.go(n - 1) } }
-      Button("Cancel", role: .cancel) {}
     }
     .alert("Rename notebook", isPresented: $rename) {
       TextField("Title", text: $title)
@@ -1334,6 +1371,18 @@ struct Reader: View {
     }
   }
 
+  private func pageStep(forward: Bool, count: Int) -> some View {
+    Button {
+      closeMenu()
+      pages.go(pages.page + (forward ? 1 : -1))
+    } label: {
+      Image(systemName: forward ? "chevron.right" : "chevron.left")
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain)
+      .accessibilityLabel(forward ? "Next page" : "Previous page")
+      .disabled(forward ? pages.page + 1 >= count : pages.page == 0)
+  }
+
   @ViewBuilder private var documentItems: some View {
     if let book = pages.book, store.library.hasEBook(book) {
       if store.library.canReflow(book) {
@@ -1350,10 +1399,16 @@ struct Reader: View {
       row(pages.displayMode == .singlePage ? "Continuous Scroll" : "Single Page") {
         pages.setDisplayMode(pages.displayMode == .singlePage ? .continuous : .singlePage)
       }
+      HStack(spacing: 0) {
+        row("Go to Page…", systemImage: "number") { jump = true }
+        pageStep(forward: false, count: pdf.pageCount)
+        pageStep(forward: true, count: pdf.pageCount)
+      }
       row("Bookmarks", systemImage: "bookmark") { bookmarks = true }
       row("Cards on this page", systemImage: "rectangle.stack") { showPageCards() }
       row("Adjust Highlight", systemImage: "text.cursor") { choosingHighlight = true }
       row("Emphasize", systemImage: "underline", action: emphasize)
+      row("Excerpt", systemImage: "highlighter") { selectionAction(.excerpt) }
       row("Use selection in card") { store.run { selectionUse = .passage; selection = try pages.excerpt(topic: topic.id) } }
       row("Capture image excerpt") { toggleRectangle() }
       row("Draw on PDF", systemImage: "pencil.tip") { openInk(.pen) }
@@ -1549,6 +1604,7 @@ struct Reader: View {
       .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
       .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
       .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
+      .accessibilityIdentifier("notebook.actionPanel")
       .accessibilityAction(.escape) { closeMenu() }
       .padding(.top, below ? button.maxY + 2 : 6)
       .padding(.bottom, below ? 6 : size.height - button.minY + 2)
@@ -1670,7 +1726,11 @@ struct Reader: View {
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
                   .accessibilityLabel("Document tab " + book.title)
+                  .accessibilityValue(active && pages.view.document != nil ? "\(pages.page + 1) / \(pages.view.document?.pageCount ?? 0)" : "")
                   .accessibilityAddTraits(active ? .isSelected : [])
+                  .accessibilityActions {
+                    if active && pages.view.document != nil { Button("Go to Page…") { jump = true } }
+                  }
                 if books.count > 1 {
                   tool("Close tab " + book.title, "xmark") { closing = book }
                     .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
@@ -1807,6 +1867,7 @@ struct Reader: View {
           try refresh()
         }
         pdfToolbarID = nil
+      case .excerpt, .reuse: break // Actions on a fresh text selection.
       case .merge: break // Merge becomes available for a fresh PDF selection.
       }
     }
@@ -1857,6 +1918,8 @@ struct Reader: View {
       } : nil
       let target = cards.first { $0.id == selected } ?? owner
       switch action {
+      case .excerpt: editing = excerpt
+      case .reuse: selectionUse = .passage; selection = excerpt
       case .copy:
         pages.view.copy(nil)
         pages.view.clearSelection()
@@ -1894,17 +1957,6 @@ struct Reader: View {
     }
   }
 
-  private var reuseSelectionButton: some View {
-    Button("Use selection in card", systemImage: "rectangle.stack.badge.plus") {
-      store.run { selectionUse = .passage; selection = try pages.excerpt(topic: topic.id) }
-    }.labelStyle(.iconOnly)
-  }
-
-  private var excerptButton: some View {
-    Button("Excerpt") { store.run { editing = try pages.excerpt(topic: topic.id) } }
-      .buttonStyle(.borderedProminent)
-  }
-
   @ViewBuilder private func reader(wide: Bool, split: Bool) -> some View {
     if let player = pages.player {
       VStack {
@@ -1937,6 +1989,7 @@ struct Reader: View {
           if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits, tappedUnderline: true); return }
           let ids = pages.hits(at: point)
           guard !ids.isEmpty, let page = pages.view.page(for: point, nearest: false) else {
+            NotificationCenter.default.post(name: .readerPageActivity, object: pages.view)
             if pdfToolbarID != nil { pdfToolbarID = nil; selected = nil; passageID = nil }
             return
           }
@@ -1974,6 +2027,13 @@ struct Reader: View {
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
           }
         }
+        .overlay {
+          if !capturingRectangle {
+            PageNavigator(pages: pages, count: pdf.pageCount,
+                          showingPassage: selectingPDFText || pdfToolbarID != nil, jumping: $jump)
+              .id(ObjectIdentifier(pdf))
+          }
+        }
         if capturingRectangle {
           HStack {
             Text("Drag to excerpt").font(.caption)
@@ -1984,37 +2044,7 @@ struct Reader: View {
             }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
             Button("Done") { capturingRectangle = false }.frame(minWidth: 44, minHeight: 44)
           }.padding(.horizontal, 10)
-        } else {
-          HStack(spacing: 2) {
-            Spacer()
-            Button("Previous page", systemImage: "chevron.left") { pages.go(pages.page - 1) }
-              .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).disabled(pages.page == 0)
-            Button("\(pages.page+1) / \(pdf.pageCount)") {
-              pageInput = ""
-              jump = true
-            }.monospacedDigit()
-            Button("Next page", systemImage: "chevron.right") { pages.go(pages.page + 1) }.labelStyle(
-              .iconOnly
-            ).frame(minWidth: 44, minHeight: 44).disabled(
-              pages.page + 1 >= pdf.pageCount)
-            Spacer()
-            ViewThatFits(in: .horizontal) {
-              HStack {
-                if selectingPDFText {
-                  Button(action: emphasize) {
-                    Image(systemName: "underline").frame(width: 44, height: 44).contentShape(Rectangle())
-                  }.accessibilityLabel("Emphasize")
-                }
-                reuseSelectionButton
-                excerptButton
-              }
-              HStack {
-                reuseSelectionButton
-                excerptButton
-              }
-              excerptButton
-            }
-          }.padding(10)
+
         }
       }
     } else {

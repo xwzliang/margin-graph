@@ -222,19 +222,19 @@ final class MobileTests: XCTestCase {
     tap("Open bookmarks")
     tap("Bookmark page 1")
     tap("Done")
-    tap("Next page")
+    notebookDocumentAction("Next page", in: app)
     tap("Open bookmarks")
     tap("Page 1")
     tap("Open bookmarks")
     tap("Remove current bookmark")
     XCTAssertTrue(app.staticTexts["No bookmarks yet"].waitForExistence(timeout: 5))
     tap("Done")
-    tap("Next page")
+    notebookDocumentAction("Next page", in: app)
     tap("Find")
     let field = app.textFields["Find in PDF"]
     field.tap()
     field.typeText("Active recall\n")
-    tap("Excerpt")
+    tapSelectionAction("Excerpt", in: app)
     tap("Save")
     notebookDocumentAction("Cards on this page", in: app)
     tapPresentedCard("Active recall", in: app)
@@ -249,7 +249,7 @@ final class MobileTests: XCTestCase {
     // Holding a saved highlight must still allow a second, overlapping excerpt.
     let word = line.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
     word.press(forDuration: 1)
-    tap("Excerpt")
+    tapSelectionAction("Excerpt", in: app)
     XCTAssertTrue(app.navigationBars["New card"].waitForExistence(timeout: 5))
     app.textFields["Title"].tap()
     app.textFields["Title"].typeText("Second excerpt")
@@ -353,7 +353,7 @@ extension MobileTests {
     }
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.85)).tap()
     notebook.tap()
-    XCTAssertTrue(app.buttons["Excerpt"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Document Options"].firstMatch.waitForExistence(timeout: 5))
     app.buttons["Capture area"].tap()
     let crop = app.otherElements["Page crop"].firstMatch
     XCTAssertTrue(crop.waitForExistence(timeout: 5), app.debugDescription)
@@ -513,7 +513,7 @@ extension MobileTests {
     tap("Delete")
     verifyFolder("Bookshelf")
     tap("book-Field notes")
-    XCTAssertTrue(app.buttons["Excerpt"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["Document Options"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
   }
 }
 
@@ -1102,7 +1102,7 @@ extension MobileTests {
     let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
     XCTAssertTrue(book.waitForExistence(timeout: 12))
     book.tap()
-    tap("Next page")
+    notebookDocumentAction("Next page", in: app)
     versions()
     tap("Preview annotated sample")
     XCTAssertTrue(app.buttons["Enlarge Proposed"].waitForExistence(timeout: 8), app.debugDescription)
@@ -1115,7 +1115,7 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Restore previous PDF"].exists)
     tap("Preview annotated sample")
     tap("Use this PDF")
-    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     tap("Document Options")
     XCTAssertFalse(app.buttons["Redo PDF Replacement"].exists)
     tap("Restore Previous PDF")
@@ -1123,7 +1123,7 @@ extension MobileTests {
     tap("Document Options")
     tap("Redo PDF Replacement")
     tap("Use this PDF")
-    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     tap("Document Options")
     tap("Import PDF Highlights…")
     XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second comment'")).firstMatch.waitForExistence(timeout: 5))
@@ -1139,8 +1139,8 @@ extension MobileTests {
     func tap(_ name: String) {
       let item = app.buttons[name].firstMatch
       XCTAssertTrue(item.waitForExistence(timeout: 8), name)
-      XCTAssertTrue(app.frame.contains(item.frame), name)
-      item.tap()
+      XCTAssertTrue(item.isEnabled, name)
+      tapVisibleCenter(item, in: app)
     }
     tap("book-Field notes")
     tap("Find")
@@ -1290,7 +1290,7 @@ extension MobileTests {
     let search = app.textFields["Find in PDF"]
     search.tap()
     search.typeText("Active\n")
-    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     notebookDocumentAction("Emphasize", in: app)
     tap("Undo")
     tap("Redo")
@@ -1327,7 +1327,7 @@ extension MobileTests {
     let search = app.textFields["Find in PDF"]
     search.tap()
     search.typeText("Field notes\n")
-    tap("Excerpt")
+    tapSelectionAction("Excerpt", in: app)
     app.textFields["Title"].tap()
     app.textFields["Title"].typeText("Evidence")
     tap("Save")
@@ -1394,19 +1394,19 @@ extension MobileTests {
     let search = app.textFields["Find in PDF"]
     search.tap()
     search.typeText("Field notes\n")
-    tap("Excerpt")
+    tapSelectionAction("Excerpt", in: app)
     app.textFields["Title"].tap()
     app.textFields["Title"].typeText("Evidence")
     tap("Save")
     search.tap()
     let value = search.value as? String ?? ""
     search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count) + "Active recall\n")
-    tap("Use selection in card")
+    tapSelectionAction("Use selection in card", in: app)
     tapPresentedCard("Evidence", in: app)
     tap("Passages")
     tap("Move down")
     tap("Save and read page 1")
-    XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 6))
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 6))
     chooseStudyMode("Outline", in: app)
     tap("Evidence")
     openSelectedEditor(app)
@@ -1419,7 +1419,7 @@ extension MobileTests {
     openSelectedEditor(app)
     tap("Passages")
     tap("Save and read page 2")
-    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 6))
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 6))
     notebookDocumentAction("Cards on this page", in: app)
     tapPresentedCard("Evidence", in: app)
     tap("Passages")
@@ -1656,7 +1656,7 @@ extension MobileTests {
     XCTAssertTrue(app.navigationBars["Edit card"].waitForExistence(timeout: 10), app.debugDescription)
     tap("Cancel")
     XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
-    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5), app.debugDescription)
     let passage = app.otherElements["Active recall"].firstMatch
     XCTAssertTrue(passage.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.intersects(passage.frame), "Linked passage must be on screen")
@@ -1784,7 +1784,7 @@ extension MobileTests {
     } else {
       XCTAssertFalse(app.buttons["Mind maps"].exists)
     }
-    tap("Next page")
+    notebookDocumentAction("Next page", in: app)
     tap("Document Options")
     let continuous = app.buttons["Continuous Scroll"]
     let single = app.buttons["Single Page"]
@@ -1795,17 +1795,17 @@ extension MobileTests {
     }
     XCTAssertFalse(app.buttons["Restore Previous PDF"].exists)
     tap("Single Page")
-    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     tap("Document tab Companion")
-    XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 5))
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
     openTabMenu("All study documents")
     tap("Field notes")
-    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     tap("Document Options")
     XCTAssertTrue(single.waitForExistence(timeout: 5))
     XCTAssertTrue(single.isSelected)
     tap("Continuous Scroll")
-    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     tap("Close tab Companion")
     tap("Remove from notebook")
     XCTAssertFalse(app.buttons["Document tab Companion"].exists)
@@ -1848,7 +1848,7 @@ extension MobileTests {
     chooseStudyMode("Map", in: app)
     if !app.buttons["Document Options"].exists { notebookSetting("Show document", in: app) }
     tap("Active recall")
-    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 6))
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 6))
     XCTAssertFalse(app.navigationBars["Edit card"].exists)
     tap("Edit selected card")
     tap("Cancel")
@@ -2278,7 +2278,7 @@ extension MobileTests {
       chooseStudyMode("Map", in: app)
       app.buttons["Active recall"].tap()
     } else {
-      app.buttons["Next page"].tap()
+      notebookDocumentAction("Next page", in: app)
     }
     let passage = app.otherElements["Active recall"].firstMatch
     func checkOrientation(landscape: Bool) {
@@ -2288,7 +2288,7 @@ extension MobileTests {
       XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 5), .completed)
     }
     func checkPage() {
-      XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5), app.debugDescription)
       XCTAssertTrue(passage.waitForExistence(timeout: 4))
       XCTAssertTrue(app.frame.intersects(passage.frame))
       if pad { XCTAssertTrue(app.buttons["Edit selected card"].isHittable) }
@@ -2301,11 +2301,11 @@ extension MobileTests {
     checkOrientation(landscape: false)
     checkPage()
     // Manual page navigation takes precedence over the earlier card selection.
-    app.buttons["Previous page"].tap()
-    XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 5))
+    notebookDocumentAction("Previous page", in: app)
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
     device.orientation = .landscapeLeft
     checkOrientation(landscape: true)
-    XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 5))
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
   }
 }
 
@@ -2494,7 +2494,7 @@ extension MobileTests {
     openShelfMenu("Add", in: app)
     tap("Import MarginNote 3…")
     tap("New Library")
-    tap("Next page")
+    notebookDocumentAction("Next page", in: app)
     chooseStudyMode("Outline", in: app)
     XCTAssertTrue(app.descendants(matching: .any).matching(
       NSPredicate(format: "label CONTAINS 'Archive card'")).firstMatch.waitForExistence(timeout: 6), app.debugDescription)
@@ -2682,7 +2682,7 @@ extension MobileTests {
     XCTAssertTrue(button("Main map").isHittable)
     XCTAssertFalse(app.navigationBars["Edit card"].exists)
     if !app.buttons["Document Options"].exists { notebookSetting("Show document", in: app) }
-    _ = button("2 / 2")
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 6))
     button("Linked passage").tap()
     openSelectedEditor(app)
     let title = app.textFields["Title"]
@@ -2816,8 +2816,8 @@ extension MobileTests {
     XCTAssertTrue(book.waitForExistence(timeout: 20))
     book.tap()
     if !app.buttons["Document Options"].exists { notebookSetting("Document Only (1-View)", in: app) }
-    app.buttons["Next page"].tap()
-    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    notebookDocumentAction("Next page", in: app)
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     let attachment = XCTAttachment(screenshot: app.screenshot())
     attachment.name = "Nightfall comic page"
     attachment.lifetime = .keepAlways
@@ -2885,6 +2885,22 @@ private func openDocumentActions(_ app: XCUIApplication) {
   }
 }
 
+private func tapSelectionAction(_ label: String, in app: XCUIApplication) {
+  let bar = app.scrollViews["PDF selection actions"].firstMatch
+  XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
+  let button = bar.buttons["pdf-selection-" + label].firstMatch
+  for _ in 0..<5 {
+    if button.exists && bar.frame.contains(button.frame) && button.isHittable { break }
+    bar.swipeLeft()
+  }
+  XCTAssertTrue(button.isHittable, app.debugDescription)
+  button.tap()
+}
+
+private func pdfTab(at page: String, in app: XCUIApplication) -> XCUIElement {
+  app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Document tab ' AND value == %@", page)).firstMatch
+}
+
 private func notebookDocumentAction(_ label: String, in app: XCUIApplication) {
   if label.hasPrefix("Undo ") || label.hasPrefix("Redo ") {
     let button = app.buttons[String(label.prefix(4))].firstMatch
@@ -2894,8 +2910,9 @@ private func notebookDocumentAction(_ label: String, in app: XCUIApplication) {
   } else {
     openDocumentActions(app)
     // The PDF toolbar underneath can expose an action with the same label.
-    let action = app.alerts.buttons[label].firstMatch
-    XCTAssertTrue(action.waitForExistence(timeout: 5), label)
+    let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+    let action = panel.buttons[label].firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 5), label + app.debugDescription)
     action.tap()
   }
 }
@@ -2981,7 +2998,7 @@ extension MobileTests {
     let mapLabels = ["Back", "Undo", "Redo", "Toggle Outline", "Edit Card", "Share / Export",
                      "Export to Emacs Org", "Search MindMap", "Notebook Settings"]
     let docX = (button("Capture area").frame.midX + button("Document Options").frame.midX) / 2
-    button("Next page").tap()
+    notebookDocumentAction("Next page", in: app)
     capture(tablet ? "Wide notebook" : "Compact document")
     let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: docX, dy: app.frame.height * 0.32))
     start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.39)), withVelocity: .slow, thenHoldForDuration: 0.3)
@@ -3061,12 +3078,12 @@ extension MobileTests {
       XCTAssertTrue(allColors.waitForExistence(timeout: 5))
       XCTAssertTrue(app.frame.contains(allColors.frame))
       allColors.tap()
-      app.buttons["Next page"].tap()
+      notebookDocumentAction("Next page", in: app)
       let sidebarRow = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Active recall"))
         .allElementsBoundByIndex.first { $0.frame.midX < grip.frame.midX && $0.isHittable }
       XCTAssertNotNil(sidebarRow, app.debugDescription)
       if let sidebarRow { tapVisibleCenter(sidebarRow, in: app) }
-      XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 5))
+      XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
       capture("Three pane notebook")
       search.tap()
       search.typeText("recall\n")
@@ -3101,5 +3118,67 @@ extension MobileTests {
     notebookSetting("Document Only (1-View)", in: app)
     XCTAssertTrue(document.waitForExistence(timeout: 5))
     XCTAssertFalse(settings.exists)
+  }
+}
+
+extension MobileTests {
+  func testFloatingPDFPageNavigation() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let tab = app.buttons["Document tab Field notes"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 6))
+    let badge = app.buttons["pdf.pageBadge"].firstMatch
+    XCTAssertTrue(badge.waitForExistence(timeout: 3))
+    XCTAssertTrue(app.frame.contains(badge.frame))
+    let options = app.buttons["Document Options"].firstMatch
+    let paneLeft = app.buttons["Capture area"].frame.minX
+    XCTAssertGreaterThan(badge.frame.minX, paneLeft)
+    XCTAssertLessThan(badge.frame.maxX, options.frame.maxX + 4)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Floating page indicator"
+    shot.lifetime = .keepAlways
+    add(shot)
+    XCTAssertEqual(badge.label, "1 / 2")
+    XCTAssertTrue(badge.waitForNonExistence(timeout: 6), app.debugDescription)
+    app.typeKey("g", modifierFlags: .command)
+    let field = app.textFields["Page"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "1")
+    let go = app.buttons["Go"].firstMatch
+    field.tap()
+    field.typeText(XCUIKeyboardKey.delete.rawValue + "99")
+    XCTAssertFalse(go.isEnabled)
+    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "2")
+    XCTAssertTrue(go.isEnabled)
+    XCTAssertTrue(app.frame.contains(field.frame) && app.frame.contains(go.frame))
+    let panel = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    panel.name = "Go to Page"
+    panel.lifetime = .keepAlways
+    add(panel)
+    go.tap()
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
+    let back = app.buttons["Back in page history"]
+    let forward = app.buttons["Forward in page history"]
+    XCTAssertTrue(back.isEnabled)
+    XCTAssertFalse(forward.isEnabled)
+    back.tap()
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
+    forward.tap()
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
+    XCTAssertTrue(badge.waitForExistence(timeout: 3))
+    badge.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    let cancel = app.buttons["pdf.cancelPageJump"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+    tapVisibleCenter(cancel, in: app)
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).exists)
   }
 }

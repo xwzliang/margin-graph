@@ -77,6 +77,7 @@
 		DFC0AEAA646F26B9A96D28B5 /* Database+SRS.swift in Sources */ = {isa = PBXBuildFile; fileRef = C85BCA972FA4E620F1698AFA /* Database+SRS.swift */; };
 		E56AEB060332ED15C0C275C3 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A07B208A9A1F0EEA701DAE46 /* Foundation.framework */; };
 		E6EECABE44FB2157B527839F /* Reader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43352F4B96D88450EB346A21 /* Reader.swift */; };
+		0FE459980FBA45A2A3D191B8 /* PageNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F047417B37814D0C90B37D2A /* PageNavigator.swift */; };
 		BA49DE74A0A846E9933B4520 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA49DE74A0A846E9933B4521 /* Workspace.swift */; };
 		DFDF64E8D28A4C3BA84585B0 /* ImageText.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFDF64E8D28A4C3BA84585B1 /* ImageText.swift */; };
 		352180F13F47463A801DB2C9 /* FormattedNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB65EE84BADB4F06AE447AC8 /* FormattedNotes.swift */; };
@@ -85,6 +86,7 @@
 		D8C422DE7158436BA513DD01 /* Passages.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8C422DE7158436BA513DD02 /* Passages.swift */; };
 		20B51E7D95D242DAB7E6C401 /* HighlightHandles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20B51E7D95D242DAB7E6C402 /* HighlightHandles.swift */; };
 		24C51E7D95D242DAB7E6C401 /* PDFSelectionCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24C51E7D95D242DAB7E6C402 /* PDFSelectionCommands.swift */; };
+		ACF2D745A04E47908A194A51 /* PDFPageNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF2D745A04E47908A194A52 /* PDFPageNavigation.swift */; };
 		23C51E7D95D242DAB7E6C401 /* PDFSelectionBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23C51E7D95D242DAB7E6C402 /* PDFSelectionBar.swift */; };
 		108715A3F21A488AA201B201 /* PDFRectangleCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 108715A3F21A488AA201B202 /* PDFRectangleCapture.swift */; };
 		6A87DB17EC214FBBBA819AA1 /* PDFImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A87DB17EC214FBBBA819AA2 /* PDFImport.swift */; };
@@ -147,6 +149,7 @@
 		D8C422DE7158436BA513DD02 /* Passages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Passages.swift; path = App/Passages.swift; sourceTree = "<group>"; };
 		20B51E7D95D242DAB7E6C402 /* HighlightHandles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HighlightHandles.swift; path = App/HighlightHandles.swift; sourceTree = "<group>"; };
 		24C51E7D95D242DAB7E6C402 /* PDFSelectionCommands.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFSelectionCommands.swift; path = ../Sources/MarginGraphCore/PDF/PDFSelectionCommands.swift; sourceTree = "<group>"; };
+		ACF2D745A04E47908A194A52 /* PDFPageNavigation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFPageNavigation.swift; path = ../Sources/MarginGraphCore/PDF/PDFPageNavigation.swift; sourceTree = "<group>"; };
 		23C51E7D95D242DAB7E6C402 /* PDFSelectionBar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFSelectionBar.swift; path = App/PDFSelectionBar.swift; sourceTree = "<group>"; };
 		108715A3F21A488AA201B202 /* PDFRectangleCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFRectangleCapture.swift; path = App/PDFRectangleCapture.swift; sourceTree = "<group>"; };
 		6A87DB17EC214FBBBA819AA2 /* PDFImport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFImport.swift; path = App/PDFImport.swift; sourceTree = "<group>"; };
@@ -170,6 +173,7 @@
 		335FF5AA658D40BCBFCA4A47 /* MapLayers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapLayers.swift; path = App/MapLayers.swift; sourceTree = "<group>"; };
 		33EB03A78DA3D83DA85E1ECA /* DeepLinkHandler.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DeepLinkHandler.swift; path = ../Sources/MarginGraphCore/DeepLink/DeepLinkHandler.swift; sourceTree = "<group>"; };
 		43352F4B96D88450EB346A21 /* Reader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Reader.swift; path = App/Reader.swift; sourceTree = "<group>"; };
+		F047417B37814D0C90B37D2A /* PageNavigator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PageNavigator.swift; path = App/PageNavigator.swift; sourceTree = "<group>"; };
 		BA49DE74A0A846E9933B4521 /* Workspace.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Workspace.swift; path = App/Workspace.swift; sourceTree = "<group>"; };
 		DFDF64E8D28A4C3BA84585B1 /* ImageText.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ImageText.swift; path = App/ImageText.swift; sourceTree = "<group>"; };
 		467D2531D4FD3097EA3D619B /* ClozeParser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ClozeParser.swift; path = ../Sources/MarginGraphCore/SRS/ClozeParser.swift; sourceTree = "<group>"; };
@@ -301,6 +305,7 @@
 			isa = PBXGroup;
 			children = (
 				43352F4B96D88450EB346A21 /* Reader.swift */,
+				F047417B37814D0C90B37D2A /* PageNavigator.swift */,
 				BA49DE74A0A846E9933B4521 /* Workspace.swift */,
 				DFDF64E8D28A4C3BA84585B1 /* ImageText.swift */,
 				143881E76BAB45CC96F23221 /* Bookshelf.swift */,
@@ -311,6 +316,7 @@
 				D8C422DE7158436BA513DD02 /* Passages.swift */,
 				20B51E7D95D242DAB7E6C402 /* HighlightHandles.swift */,
 				24C51E7D95D242DAB7E6C402 /* PDFSelectionCommands.swift */,
+				ACF2D745A04E47908A194A52 /* PDFPageNavigation.swift */,
 				23C51E7D95D242DAB7E6C402 /* PDFSelectionBar.swift */,
 				108715A3F21A488AA201B202 /* PDFRectangleCapture.swift */,
 				6A87DB17EC214FBBBA819AA2 /* PDFImport.swift */,
@@ -588,6 +594,7 @@
 				340101AB04133E44AB10C004 /* ClozeParser.swift in Sources */,
 				8B2536F7AA0881AD1A5A31EB /* MarginNoteTags.swift in Sources */,
 				E6EECABE44FB2157B527839F /* Reader.swift in Sources */,
+				0FE459980FBA45A2A3D191B8 /* PageNavigator.swift in Sources */,
 				BA49DE74A0A846E9933B4520 /* Workspace.swift in Sources */,
 				DFDF64E8D28A4C3BA84585B0 /* ImageText.swift in Sources */,
 				4BD18B3CF4054A948F47D8ED /* Bookshelf.swift in Sources */,
@@ -598,6 +605,7 @@
 				D8C422DE7158436BA513DD01 /* Passages.swift in Sources */,
 				20B51E7D95D242DAB7E6C401 /* HighlightHandles.swift in Sources */,
 				24C51E7D95D242DAB7E6C401 /* PDFSelectionCommands.swift in Sources */,
+				ACF2D745A04E47908A194A51 /* PDFPageNavigation.swift in Sources */,
 				23C51E7D95D242DAB7E6C401 /* PDFSelectionBar.swift in Sources */,
 				108715A3F21A488AA201B201 /* PDFRectangleCapture.swift in Sources */,
 				6A87DB17EC214FBBBA819AA1 /* PDFImport.swift in Sources */,

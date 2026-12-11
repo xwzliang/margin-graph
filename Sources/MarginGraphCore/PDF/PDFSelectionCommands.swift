@@ -3,6 +3,9 @@ import SwiftUI
 enum PDFSelectionCommand: Equatable {
     case copy, emphasize, asTitle, addNote, merge, comment, tag, research
     case highlight(Int), edit, delete
+    #if os(iOS)
+    case excerpt, reuse
+    #endif
 }
 
 /// The action order, labels and palette follow the passage from Mac to touch.
@@ -59,7 +62,11 @@ struct PDFSelectionCommands: View {
                 separator
                 iconButton(deleteLabel, "trash", .delete)
             } else {
-                #if os(macOS)
+                #if os(iOS)
+                separator
+                textButton("Excerpt", .excerpt)
+                iconButton("Use selection in card", "rectangle.stack.badge.plus", .reuse)
+                #else
                 Image(systemName: "textformat").font(.system(size: 11)).accessibilityHidden(true)
                 #endif
             }

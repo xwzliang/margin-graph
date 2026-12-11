@@ -3185,3 +3185,42 @@ extension StudyTests {
     XCTAssertThrowsError(try WordPublication(package: directory, directory: library.root, fallback: "Invalid"))
   }
 }
+
+extension StudyTests {
+  @MainActor func testPDFHistoryIsScopedToDocument() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let other = Document(title: "Other", filePath: book.filePath, md5: "second", totalPages: 2)
+    let pages = Pages()
+    pages.show(book, library: library, cards: [], page: 0)
+    pages.go(1)
+    pages.setDisplayMode(.singlePage)
+    XCTAssertEqual(pages.trail.visits, [0, 1])
+    pages.show(other, library: library, cards: [], page: 0)
+    XCTAssertFalse(pages.trail.canGoBack)
+    pages.show(book, library: library, cards: [], page: 1)
+    pages.stepHistory(forward: false)
+    XCTAssertEqual(pages.page, 0)
+    XCTAssertTrue(pages.trail.canGoForward)
+  }
+
+  func testPageJumpAndHistory() {
+    XCTAssertEqual(PDFPageBadge.destination("  2\n", count: 2), 1)
+    for invalid in ["", "0", "-1", "3", "1.2", String(repeating: "9", count: 30)] {
+      XCTAssertNil(PDFPageBadge.destination(invalid, count: 2))
+    }
+    var trail = PDFPageTrail()
+    trail.visit(from: 0, to: 0)
+    XCTAssertFalse(trail.canGoBack)
+    trail.visit(from: 0, to: 5)
+    trail.visit(from: 5, to: 2)
+    XCTAssertEqual(trail.step(forward: false), 5)
+    XCTAssertEqual(trail.step(forward: true), 2)
+    XCTAssertEqual(trail.step(forward: false), 5)
+    // The reader scrolled to 6, then jumped. Return to 6 before the older jump.
+    trail.visit(from: 6, to: 9)
+    XCTAssertFalse(trail.canGoForward)
+    XCTAssertEqual(trail.visits, [0, 5, 6, 9])
+    XCTAssertEqual(trail.step(forward: false), 6)
+  }
+}

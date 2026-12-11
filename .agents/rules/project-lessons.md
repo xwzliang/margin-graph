@@ -2173,3 +2173,19 @@ full phrase’s rectangles. Anchor Research and Delete to the tapped line,
 even for a phrase that spans pages. Render the transient blue selection in
 the viewport overlay so it follows zoom and never enters the exported PDF.
 Resolve overlapping marks before offering deletion.
+
+### PDF page navigation
+
+Keep the page badge and jump field in the PDF overlay so presenting or
+dismissing the controls does not change the PDF viewport. A page change
+notification misses scrolling within a single page. Observe the current
+document scroll view's pan gesture too, and send a throttled signal to the
+badge. Keep manual scroll position distinct from explicit page visits:
+record the origin before asking PDFKit to follow a link, find result or
+jump, and restore each document's history when switching tabs. Test the
+document menu in its scrolling and unscrolled layouts.
+
+Tie delayed badge dismissal to the visible overlay with SwiftUI's
+[`task(id:)`](https://developer.apple.com/documentation/swiftui/view/task(id:priority:_:)).
+Remove the hidden button from the accessibility tree when the delay
+expires, and keep it available while it has accessibility focus.

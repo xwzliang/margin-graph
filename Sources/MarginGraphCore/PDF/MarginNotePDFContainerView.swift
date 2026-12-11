@@ -658,16 +658,7 @@ public struct MarginNotePDFContainerView: View {
                             showGoToPageDialog = true
                         }
                     } label: {
-                        Text("\(currentPageIndex + 1) / \(totalCount)")
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4.5)
-                                    .fill(Color(red: 0.77, green: 0.77, blue: 0.77).opacity(0.95))
-                                    .shadow(color: Color.black.opacity(0.08), radius: 2, y: 1)
-                            )
+                        PDFPageBadge(page: currentPageIndex, count: totalCount)
                     }
                     .buttonStyle(.plain)
                     .marginNoteTooltip("Click or ⌘G to Jump to Page")
@@ -840,9 +831,8 @@ public struct MarginNotePDFContainerView: View {
                             text: $goToPageText,
                             placeholder: "1 - \(totalCount)",
                             onSubmit: {
-                                if let page = Int(goToPageText.trimmingCharacters(in: .whitespacesAndNewlines)),
-                                   page >= 1, page <= totalCount {
-                                    navigateToHistoryPage(page - 1)
+                                if let index = PDFPageBadge.destination(goToPageText, count: totalCount) {
+                                    navigateToHistoryPage(index)
                                     triggerPageBanner()
                                     withAnimation(.easeInOut(duration: 0.15)) {
                                         showGoToPageDialog = false
@@ -866,9 +856,8 @@ public struct MarginNotePDFContainerView: View {
                             .foregroundStyle(Color.secondary)
 
                         Button("Go") {
-                            if let page = Int(goToPageText.trimmingCharacters(in: .whitespacesAndNewlines)),
-                               page >= 1, page <= totalCount {
-                                navigateToHistoryPage(page - 1)
+                            if let index = PDFPageBadge.destination(goToPageText, count: totalCount) {
+                                navigateToHistoryPage(index)
                                 triggerPageBanner()
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     showGoToPageDialog = false
