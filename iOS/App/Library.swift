@@ -55,6 +55,13 @@ struct MobileApp: App {
             load(try sampleTextBook(flag == "-sampleMarkdown" ? .markdown : .text, in: library.root))
             return
           }
+          if CommandLine.arguments.contains("-sampleWord"), let encoded = ProcessInfo.processInfo.environment["MG_TEST_DOCX"],
+             let bytes = Data(base64Encoded: encoded) {
+            let url = library.root.appending(path: "Study document.docx")
+            try bytes.write(to: url)
+            load(url)
+            return
+          }
           if CommandLine.arguments.contains("-sampleWebPage") {
             load(try sampleWebPage(in: library.root))
             return

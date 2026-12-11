@@ -2909,3 +2909,77 @@ extension StudyTests {
     XCTAssertEqual(try FormattedNote.decode(card.notesText, [edited]).string, card.notesText)
   }
 }
+
+extension StudyTests {
+  func testWordImportAndReflow() async throws {
+    let input = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Tide survey", withExtension: "docx"))
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(input, db: db)
+    XCTAssertEqual(book.documentType, "docx")
+    XCTAssertEqual(book.title, "Tide survey")
+    let pdf = try XCTUnwrap(PDFDocument(url: library.source(book)))
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let bounds = page.bounds(for: .mediaBox)
+    XCTAssertEqual(pdf.pageCount, 1)
+    XCTAssertEqual(bounds.width, 595, accuracy: 1)
+    XCTAssertGreaterThan(bounds.height, 842)
+    for text in ["low tide", "1. Measure", "2. Record", "Three meters", "Survey complete."] {
+      XCTAssertTrue((page.string ?? "").replacingOccurrences(of: "\u{00a0}", with: " ").contains(text), text)
+    }
+    let toc = try XCTUnwrap(pdf.outlineRoot)
+    XCTAssertEqual(toc.child(at: 0)?.label, "Tide survey")
+    XCTAssertEqual(toc.child(at: 1)?.label, "Soundings")
+    XCTAssertLessThan(try XCTUnwrap(toc.child(at: 1)?.destination?.point.y),
+                      try XCTUnwrap(toc.child(at: 0)?.destination?.point.y))
+    let heading = try XCTUnwrap(pdf.findString("Soundings", withOptions: []).last)
+    XCTAssertEqual(try XCTUnwrap(toc.child(at: 1)?.destination?.point.y), heading.bounds(for: page).maxY, accuracy: 22)
+    let rgb = try XCTUnwrap(CGContext(data: nil, width: 150, height: 210, bitsPerComponent: 8, bytesPerRow: 600,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    rgb.translateBy(x: 0, y: 210 - bounds.height * 0.25)
+    rgb.scaleBy(x: 0.25, y: 0.25)
+    page.draw(with: .mediaBox, to: rgb)
+    let pixels = try XCTUnwrap(rgb.data).assumingMemoryBound(to: UInt8.self)
+    XCTAssertTrue(stride(from: 0, to: 600 * 210, by: 4).contains {
+      pixels[$0] > 180 && pixels[$0+1] < 50 && pixels[$0+2] < 50
+    }, "Missing embedded survey illustration")
+
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let updated = try await library.reflow(book, options: TypographyOptions(fontSize: 23, lineSpacing: 2, fontStyle: .serif),
+                                          separate: false, topic: topic.id, db: db)
+    let larger = try XCTUnwrap(PDFDocument(url: library.source(updated)))
+    XCTAssertGreaterThan(try XCTUnwrap(larger.page(at: 0)).bounds(for: .mediaBox).height, bounds.height)
+    XCTAssertTrue(larger.string?.contains("Survey complete.") == true)
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 0)
+    let restored = Library(stagingIn: library.root)
+    let (_, lost) = try restored.importFolder(folder)
+    XCTAssertEqual(lost, 0)
+    XCTAssertEqual(try Data(contentsOf: restored.ebookSource(updated)), try Data(contentsOf: input))
+  }
+}
+
+extension StudyTests {
+  func testWordPackageWithRelocatedMainPart() throws {
+    let directory = library.root.appending(path: "word-parts", directoryHint: .isDirectory)
+    let parts = directory.appending(path: "parts", directoryHint: .isDirectory)
+    let fm = FileManager.default
+    try fm.createDirectory(at: directory.appending(path: "_rels"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: parts, withIntermediateDirectories: true)
+    let relationship = directory.appending(path: "_rels/.rels")
+    func pointTo(_ target: String) throws {
+      let xml = "<Relationships><Relationship Id='book' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument' Target='" + target + "'/></Relationships>"
+      try xml.write(to: relationship, atomically: true, encoding: .utf8)
+    }
+    try pointTo("/parts/reading%20copy.xml")
+    let body = "<document><body><p><r><t>Opening</t></r></p><del><r><t>Discarded draft</t></r></del></body></document>"
+    let main = parts.appending(path: "reading copy.xml")
+    try body.write(to: main, atomically: true, encoding: .utf8)
+    let book = try WordPublication(package: directory, directory: library.root, fallback: "Lab notes")
+    XCTAssertEqual(book.title, "Lab notes")
+    let html = try String(contentsOf: XCTUnwrap(book.chapters.first), encoding: .utf8)
+    XCTAssertTrue(html.contains("Opening"))
+    XCTAssertFalse(html.contains("Discarded draft"))
+    try pointTo("../index.html")
+    XCTAssertThrowsError(try WordPublication(package: directory, directory: library.root, fallback: "Invalid"))
+  }
+}

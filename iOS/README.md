@@ -8,8 +8,8 @@ device builds. The Mac app still builds through Swift Package Manager.
 
 - Start with **Try a sample PDF**, import a FictionBook, Markdown file, plain-text book, unprotected EPUB, unlocked PDF,
   or playable audio or video from Files, or create an empty notebook with **+**.
-- **Import PDF, ebook or media** accepts FictionBook (`.fb2`, `.zfb2` or `.fb2.zip`), EPUB, HTML, Safari Web Archive, rich text (`.rtf`), Markdown (`.md` or `.markdown`)
-  and plain text (`.txt` or `.text`) from Files on the shelf or
+- **Import PDF, ebook or media** accepts FictionBook (`.fb2`, `.zfb2` or `.fb2.zip`), EPUB, HTML, Safari Web Archive, rich text (`.rtf`), Markdown (`.md` or `.markdown`),
+  Word documents (`.docx`) and plain text (`.txt` or `.text`) from Files on the shelf or
   inside a notebook. The app keeps the original and prints the chapters
   locally into a searchable PDF in reading order. The contents list jumps
   to the start of each linked chapter. A compressed FictionBook must contain one
@@ -24,6 +24,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   Markdown uses level-one and level-two
   headings. Plain text recognizes chapter headings such as “Chapter I”. Publisher scripts and remote assets
   are disabled. Encrypted chapters are unsupported.
+- Word documents open as a continuous searchable PDF. The contents list jumps
+  to styled headings. Reading Appearance adjusts the edition, and **Share
+  original DOCX** returns the original Word file with its formatting intact.
+  The reading edition includes the main document text, inline emphasis,
+  numbered lists, tables and embedded pictures. Headers, footers, footnotes,
+  charts and other embedded Office objects remain in the original file.
 - Import a **CBZ** comic from Files to read its fixed pages. The reader sorts
   image paths in natural order (page 2 before page 10), preserves each
   page’s proportions and uses the title and writer from ComicInfo.xml

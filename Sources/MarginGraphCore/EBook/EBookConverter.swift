@@ -1083,27 +1083,7 @@ public final class EBookConverter: Sendable {
             tocItems.append((title: docTitle, targetURL: htmlURL))
         }
 
-        let styledCSS = """
-        <style>
-          @page { margin: 40pt 48pt; size: letter; }
-          body {
-            font-family: -apple-system, "Georgia", "Times New Roman", serif;
-            font-size: 13.5pt;
-            line-height: 1.65;
-            color: #1a1a1a;
-            margin: 0;
-            padding: 40pt 48pt;
-          }
-          h1, h2, h3, h4 { font-family: -apple-system, sans-serif; font-weight: 600; color: #111; margin-top: 18pt; margin-bottom: 8pt; }
-          h1 { font-size: 22pt; border-bottom: 1px solid #e0e0e0; padding-bottom: 6pt; }
-          h2 { font-size: 17pt; }
-          p { margin-top: 0; margin-bottom: 10pt; text-align: justify; }
-          table { border-collapse: collapse; width: 100%; margin: 16pt 0; }
-          th, td { border: 1px solid #ddd; padding: 6pt 10pt; text-align: left; }
-          th { background: #f5f5f5; font-weight: 600; }
-          img { max-width: 100%; height: auto; display: block; margin: 12pt auto; border-radius: 4pt; }
-        </style>
-        """
+        let styledCSS = TextPublication.officeStyle
 
         var finalHTML = rawHTML
         if let headIndex = finalHTML.range(of: "</head>", options: .caseInsensitive)?.lowerBound {

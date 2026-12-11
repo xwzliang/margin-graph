@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		CF00D0C00000000000000003 /* Tide survey.docx in Resources */ = {isa = PBXBuildFile; fileRef = CF00D0C00000000000000005 /* Tide survey.docx */; };
+		CF00D0C00000000000000004 /* Tide survey.docx in Resources */ = {isa = PBXBuildFile; fileRef = CF00D0C00000000000000005 /* Tide survey.docx */; };
 		081806DD730766B0F98A6F1D /* MindMapLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAEEAAA111A6F2EA1849F17E /* MindMapLayers.swift */; };
 		1C69FCEA72E07A774AE4E357 /* MarginNoteMergedNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C397710F6FAEF280B9ACB25 /* MarginNoteMergedNotes.swift */; };
 		284D28743992135ED65F9FF6 /* ReferenceStudyLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC984FED8AB4C4CBAFE590FB /* ReferenceStudyLink.swift */; };
@@ -94,6 +96,7 @@
 		58475EABC325442BB58D185E /* DeepLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = D70673764D7B4AA3B7050068 /* DeepLinks.swift */; };
 		02F632F8970C4357A7066011 /* EBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AB3B7E598EA447C87190299 /* EBook.swift */; };
 		76C004DE2BF94CAEACECFAE3 /* WebArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40EB52880144C54AD0E03FF /* WebArchive.swift */; };
+		CF00D0C00000000000000001 /* WordPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF00D0C00000000000000002 /* WordPublication.swift */; };
 		AD2C7934BDEC4150AEE4170F /* MapDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */; };
 		17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5185D85647492E88AB84F0 /* Review.swift */; };
 		75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27F9504C0AD420DA38F6F7A /* Ink.swift */; };
@@ -121,6 +124,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		CF00D0C00000000000000005 /* Tide survey.docx */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Tide survey.docx"; path = "Tests/Fixtures/Tide survey.docx"; sourceTree = "<group>"; };
 		0737C10B2C9D432DBA7A1E9A /* OutlineHierarchy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OutlineHierarchy.swift; path = ../Sources/MarginGraphCore/Export/OutlineHierarchy.swift; sourceTree = "<group>"; };
 		12AED1F7F07C487386702AA2 /* TypographySettingsPopoverView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TypographySettingsPopoverView.swift; path = ../Sources/MarginGraphCore/Views/TypographySettingsPopoverView.swift; sourceTree = "<group>"; };
 		F9012FB198724B4EB9815BC1 /* TypographyOptions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TypographyOptions.swift; path = ../Sources/MarginGraphCore/EBook/TypographyOptions.swift; sourceTree = "<group>"; };
@@ -150,6 +154,7 @@
 		D70673764D7B4AA3B7050068 /* DeepLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DeepLinks.swift; path = App/DeepLinks.swift; sourceTree = "<group>"; };
 		2AB3B7E598EA447C87190299 /* EBook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = EBook.swift; path = App/EBook.swift; sourceTree = "<group>"; };
 		A40EB52880144C54AD0E03FF /* WebArchive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WebArchive.swift; path = App/WebArchive.swift; sourceTree = "<group>"; };
+		CF00D0C00000000000000002 /* WordPublication.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WordPublication.swift; path = App/WordPublication.swift; sourceTree = "<group>"; };
 		ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapDrag.swift; path = App/MapDrag.swift; sourceTree = "<group>"; };
 		EB5185D85647492E88AB84F0 /* Review.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Review.swift; path = App/Review.swift; sourceTree = "<group>"; };
 		C27F9504C0AD420DA38F6F7A /* Ink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Ink.swift; path = App/Ink.swift; sourceTree = "<group>"; };
@@ -277,6 +282,7 @@
 			children = (
 				11C8759A4CF5BA8211C38BF7 /* MobileTests.swift */,
 				5BF7BD26FF47843B1509C895 /* StudyTests.swift */,
+				CF00D0C00000000000000005 /* Tide survey.docx */,
 			);
 			name = Tests;
 			sourceTree = "<group>";
@@ -307,6 +313,7 @@
 				D70673764D7B4AA3B7050068 /* DeepLinks.swift */,
 				2AB3B7E598EA447C87190299 /* EBook.swift */,
 				A40EB52880144C54AD0E03FF /* WebArchive.swift */,
+				CF00D0C00000000000000002 /* WordPublication.swift */,
 				ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */,
 				EB5185D85647492E88AB84F0 /* Review.swift */,
 				C27F9504C0AD420DA38F6F7A /* Ink.swift */,
@@ -497,6 +504,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CF00D0C00000000000000003 /* Tide survey.docx in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -504,6 +512,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CF00D0C00000000000000004 /* Tide survey.docx in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -586,6 +595,7 @@
 				58475EABC325442BB58D185E /* DeepLinks.swift in Sources */,
 				02F632F8970C4357A7066011 /* EBook.swift in Sources */,
 				76C004DE2BF94CAEACECFAE3 /* WebArchive.swift in Sources */,
+				CF00D0C00000000000000001 /* WordPublication.swift in Sources */,
 				AD2C7934BDEC4150AEE4170F /* MapDrag.swift in Sources */,
 				17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */,
 				75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */,

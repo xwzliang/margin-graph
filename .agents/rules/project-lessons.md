@@ -2104,3 +2104,17 @@ the same whitespace normalization used on save.
   Setting maximumNumberOfLines on the TextKit 1 container inside a row can
   repeatedly invalidate the same glyph range and stall the outline on iOS
   18.1. Exercise a table from the outline as well as the full editor.
+
+### Importing Word documents on mobile
+
+- Resolve the main document from the package relationships and embedded
+  pictures from the main part's relationships. A part can have a different
+  filename or live outside the conventional word folder. Resolve encoded
+  paths relative to the owning part and keep them within the unpacked DOCX.
+- On a continuous PDF page, measure the rendered heading elements after
+  WebKit lays out the document. A page number alone loses the destination
+  and a text search can match an earlier mention of the same heading.
+- Compare an actual Word package across Mac and mobile. Apple's desktop
+  textutil HTML export omitted the numbered markers and inline illustration
+  in the survey fixture. Test the printed pixels and the list text as well
+  as the PDF width, chapter position and original bytes after transfer.

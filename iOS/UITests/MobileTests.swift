@@ -2660,6 +2660,12 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["book-Field notes"].isHittable)
   }
 
+  func testWordAppearance() throws {
+    let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Tide survey", withExtension: "docx"))
+    checkBookAppearance("-sampleWord", book: "Tide survey", chapter: "Soundings",
+                        environment: ["MG_TEST_DOCX": try Data(contentsOf: source).base64EncodedString()])
+  }
+
   func testWebPageAppearance() {
     checkBookAppearance("-sampleWebPage", book: "Coastal atlas", chapter: "Coastal atlas")
   }
@@ -2680,10 +2686,11 @@ extension MobileTests {
     checkBookAppearance("-sampleTextBook", book: "Study journal", chapter: "Chapter II")
   }
 
-  private func checkBookAppearance(_ fixture: String, book: String, chapter: String) {
+  private func checkBookAppearance(_ fixture: String, book: String, chapter: String, environment: [String: String] = [:]) {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", fixture]
+    app.launchEnvironment.merge(environment) { _, new in new }
     app.launch()
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
@@ -2692,6 +2699,12 @@ extension MobileTests {
     }
     tap("book-" + book)
     if !app.buttons["Document Options"].exists { tap("Read") }
+    if fixture == "-sampleWord" {
+      let attachment = XCTAttachment(screenshot: app.screenshot())
+      attachment.name = "Imported Word document"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
     tap("Document Options")
     let appearance = app.buttons["Reading Appearance…"]
     XCTAssertTrue(appearance.waitForExistence(timeout: 5))

@@ -118,6 +118,20 @@ private typealias BookError = EPUBPublication.Invalid
     return pdf
   }
 
+  // Each Word heading points into one continuous PDF page. Measure the
+  // rendered elements so wrapped or repeated heading text stays unambiguous.
+  func headingOffsets() async throws -> [CGFloat] {
+    let script = """
+      return Array.from(document.querySelectorAll('[data-word-heading]'),
+        e => (e.getBoundingClientRect().top + window.scrollY) * width / window.innerWidth);
+      """
+    guard let values = try await view.callAsyncJavaScript(script, arguments: ["width": view.bounds.width],
+                                                           in: nil, contentWorld: .defaultClient) as? [NSNumber] else {
+      throw BookError("Could not locate the Word headings.")
+    }
+    return values.map { CGFloat($0.doubleValue) }
+  }
+
   private func finish(_ result: Result<Void, Error>) {
     guard let continuation = pending else { return }
     pending = nil
@@ -147,12 +161,13 @@ private typealias BookError = EPUBPublication.Invalid
 }
 
 enum MobileBookFormat: String {
-  case epub, markdown, text, fb2, comic, rtf, html
+  case epub, markdown, text, fb2, comic, rtf, html, docx
 
   init?(url: URL) {
     switch FictionBookPublication.sourceExtension(url) {
     case "fb2", "zfb2": self = .fb2
     case "html", "htm", "xhtml", "webarchive": self = .html
+    case "docx": self = .docx
     case "rtf": self = .rtf
     case "cbz": self = .comic
     case "epub": self = .epub
@@ -165,6 +180,7 @@ enum MobileBookFormat: String {
   var fileExtension: String {
     switch self {
     case .html: return "html"
+    case .docx: return "docx"
     case .rtf: return "rtf"
     case .comic: return "cbz"
     case .fb2: return "fb2"
@@ -177,6 +193,7 @@ enum MobileBookFormat: String {
   var name: String {
     switch self {
     case .html: return "HTML"
+    case .docx: return "DOCX"
     case .rtf: return "RTF"
     case .comic: return "CBZ"
     case .fb2: return "FictionBook"
@@ -218,6 +235,11 @@ enum MobileEBook {
         xml = file
       }
       book = try FictionBookPublication(xml: xml, title: title, directory: directory)
+    case .docx:
+      let package = directory.appending(path: "package", directoryHint: .isDirectory)
+      try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+      _ = try Library.unpack(input, into: package)
+      book = try WordPublication(package: package, directory: directory, fallback: title)
     case .html:
       // Expose only the selected document to WebKit, including when reflowing
       // an original stored alongside private library files.
@@ -251,7 +273,7 @@ enum MobileEBook {
       forIdentifier: "MarginGraphOfflineBook", encodedContentRuleList: json) else {
       throw BookError("Could not configure offline ebook reading.")
     }
-    let renderer = try BookChapter(options: options, rules: rules, continuousPage: format == .rtf || format == .html, archive: archive)
+    let renderer = try BookChapter(options: options, rules: rules, continuousPage: format == .rtf || format == .html || format == .docx, archive: archive)
     let pdf = PDFDocument()
     var starts: [URL: Int] = [:]
     for chapter in book.chapters {
@@ -263,11 +285,14 @@ enum MobileEBook {
       }
     }
     let outline = PDFOutline()
-    for item in book.contents {
-      guard let index = starts[item.targetURL], let page = pdf.page(at: index) else { continue }
+    let offsets = book is WordPublication ? try await renderer.headingOffsets() : []
+    for (index, item) in book.contents.enumerated() {
+      guard let first = starts[item.targetURL], let page = pdf.page(at: first) else { continue }
       let entry = PDFOutline()
       entry.label = item.title
-      entry.destination = PDFDestination(page: page, at: CGPoint(x: 0, y: page.bounds(for: .mediaBox).maxY))
+      let bounds = page.bounds(for: .mediaBox)
+      let offset = offsets.indices.contains(index) ? offsets[index] : 0
+      entry.destination = PDFDestination(page: page, at: CGPoint(x: bounds.minX, y: max(bounds.minY, bounds.maxY - offset)))
       outline.insertChild(entry, at: outline.numberOfChildren)
     }
     if outline.numberOfChildren > 0 { pdf.outlineRoot = outline }
@@ -444,7 +469,7 @@ extension TypographyOptions {
 
 extension MobileEBook {
   static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio, .plainText, .rtf, .html, .webArchive, .zip]
-    + ["md", "markdown", "text", "fb2", "zfb2", "cbz", "xhtml"].compactMap { UTType(filenameExtension: $0) }
+    + ["md", "markdown", "text", "fb2", "zfb2", "cbz", "xhtml", "docx"].compactMap { UTType(filenameExtension: $0) }
 
   static func hash(_ url: URL) throws -> String {
     let file = try FileHandle(forReadingFrom: url)
