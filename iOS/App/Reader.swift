@@ -38,12 +38,11 @@ final class ReaderPDFHost: UIView {
     addSubview(handles)
     handles.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     handles.frame = bounds
-    addSubview(selectionBar)
-    selectionBar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    selectionBar.frame = bounds
-    addSubview(rectangle)
-    rectangle.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    rectangle.frame = bounds
+    for overlay in [rectangle as UIView, selectionBar] {
+      addSubview(overlay)
+      overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      overlay.frame = bounds
+    }
   }
 
   @available(*, unavailable)
@@ -76,6 +75,8 @@ struct PDFSurface: UIViewRepresentable {
   var capture: ((PDFCaptureRegion) -> Void)?
   var hasSelectedCard = false
   var covers: (([HighlightRect]) -> Bool)?
+  var savedHighlight: SavedPDFHighlight?
+  var savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)?
   var selectionAction: ((PDFSelectionCommand) -> Void)?
   let tapped: (CGPoint) -> Void
   func makeCoordinator() -> Coordinator { Coordinator(tapped) }
@@ -89,7 +90,8 @@ struct PDFSurface: UIViewRepresentable {
     uiView.rectangle.save = capture
     uiView.handles.save = save
     uiView.handles.update(passage)
-    uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction)
+    uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction,
+                                 saved: savedHighlight, savedAction: savedAction)
   }
   static func dismantleUIView(_ host: ReaderPDFHost, coordinator: Coordinator) {
     host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: nil)
@@ -171,6 +173,7 @@ private struct PageCards: Identifiable {
   let id = UUID()
   let title: String
   let cards: [NoteCard]
+  var hit: (page: Int, point: CGPoint)?
 }
 
 @MainActor final class NotebookPDFView: PDFView {
@@ -492,6 +495,8 @@ struct Reader: View {
   @State private var rename = false
   @State private var title = ""
   @State private var selected: UUID?
+  @State private var pdfToolbarID: UUID?
+  @State private var deletingPassage: SavedPDFHighlight?
   @State private var toolbarID: UUID?
   @State private var deletingCard: NoteCard?
   private struct DeckRequest: Identifiable {
@@ -525,6 +530,7 @@ struct Reader: View {
     }
   }
   func reveal(_ card: NoteCard, at line: HighlightRect? = nil) {
+    pdfToolbarID = nil
     let source = card.reviewSource(in: books)
     if card.startPage != nil || !card.highlightRects.isEmpty || !card.excerptSegments.isEmpty,
       let book = source
@@ -865,9 +871,11 @@ struct Reader: View {
         if !applied.isEmpty { try refresh() }
       } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
     }
-    .onChange(of: pages.book?.filePath) { capturingRectangle = false; closeMenu() }
+    .onChange(of: pages.book?.filePath) { capturingRectangle = false; pdfToolbarID = nil; closeMenu() }
     .onChange(of: mode) { closeMenu() }
+    .onChange(of: toolbarID) { if toolbarID != nil { pdfToolbarID = nil } }
     .onChange(of: selected) { _, id in
+      if id != pdfToolbarID { pdfToolbarID = nil }
       if id != linkedPassage { linkedPassage = nil }
     }
     .onChange(of: editing?.id) { _, id in
@@ -899,6 +907,21 @@ struct Reader: View {
 
   var body: some View {
     notebook
+    .alert("Delete this passage?", isPresented: Binding(
+      get: { deletingPassage != nil }, set: { if !$0 { deletingPassage = nil } }
+    ), presenting: deletingPassage) { highlight in
+      Button("Delete passage", role: .destructive) {
+        store.run {
+          guard let edit = highlight.removal() else { return }
+          try edit.apply(in: db, forward: true)
+          mapHistory.record(edit)
+          pdfToolbarID = nil
+          passageID = nil
+          try refresh()
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: { Text(String($0.text.prefix(100))) }
     .sheet(isPresented: $choosingMap) {
       LayerPicker(topic: topic.id, db: db, cards: cards, current: layer) { id in
         try refresh()
@@ -989,7 +1012,7 @@ struct Reader: View {
         List(choices) { passage in
           Button {
             choosingHighlight = false
-            selected = passage.card.id
+            showSaved(passage.card)
             passageID = passage.id
             locate(passage.card.id)
             pages.reveal(passage.card, at: passage.lines.first)
@@ -1094,7 +1117,8 @@ struct Reader: View {
       NavigationStack {
         List(group.cards) { card in
           Button {
-            pickedCard = card
+            if let hit = group.hit { showSaved(card, hit: hit) }
+            else { pickedCard = card }
             pageCards = nil
           } label: {
             HStack {
@@ -1566,7 +1590,7 @@ struct Reader: View {
 
   private func toggleRectangle() {
     capturingRectangle.toggle()
-    if capturingRectangle { pages.view.clearSelection() }
+    if capturingRectangle { pdfToolbarID = nil; pages.view.clearSelection() }
   }
 
   private func saveRectangle(_ region: PDFCaptureRegion) {
@@ -1576,9 +1600,7 @@ struct Reader: View {
       let edit = try MapNoteCreation(card: card, layer: layer).insert(in: db)
       mapHistory.record(edit)
       try refresh()
-      selected = card.id
-      locate(card.id)
-      toolbarID = card.id
+      showSaved(card)
       UIAccessibility.post(notification: .announcement, argument: "Excerpt saved")
     }
   }
@@ -1704,6 +1726,67 @@ struct Reader: View {
     return parts.first { $0.id == passageID } ?? parts.first
   }
 
+  private func showSaved(_ card: NoteCard, hit: (page: Int, point: CGPoint)? = nil) {
+    pages.view.clearSelection()
+    toolbarID = nil
+    selected = card.id
+    locate(card.id)
+    passageID = hit.flatMap { hit in
+      let tolerance = 5 / max(pages.view.scaleFactor, 0.01)
+      for inset in [CGFloat.zero, -tolerance] {
+        if let part = card.excerptSegments.first(where: { part in
+          part.rects.contains { $0.page == hit.page && $0.bounds.insetBy(dx: inset, dy: inset).contains(hit.point) }
+        }) { return part.id }
+      }
+      return nil
+    }
+    pdfToolbarID = card.id
+  }
+
+  private var savedHighlight: SavedPDFHighlight? {
+    guard let id = pdfToolbarID, id == selected, toolbarID == nil,
+          let card = cards.first(where: { $0.id == id }), let book = pages.book,
+          card.reviewSource(in: books)?.id == book.id, let pdf = pages.view.document else { return nil }
+    let anchors = card.lines(in: pdf)
+    let part = card.excerptSegments.first { $0.id == passageID } ?? card.excerptSegments.first { !$0.rects.isEmpty }
+    let lines = part.map { passage in anchors.filter(Set(passage.rects).contains) } ?? anchors
+    let resolved = lines.isEmpty && card.excerptSegments.count <= 1 ? anchors : lines
+    return resolved.isEmpty ? nil : SavedPDFHighlight(card: card, segment: card.excerptSegments.count > 1 ? part?.id : nil, lines: resolved)
+  }
+
+  private func savedAction(_ highlight: SavedPDFHighlight, _ command: PDFSelectionCommand) {
+    guard highlight == savedHighlight, let pdf = pages.view.document else { return }
+    let card = highlight.card
+    store.run {
+      switch command {
+      case .copy: UIPasteboard.general.string = card.clipboardContent
+      case .highlight(let index): mapAction(card.id, .color(index))
+      case .edit, .comment, .tag: editing = card
+      case .delete:
+        if highlight.segment != nil { deletingPassage = highlight } else { deletingCard = card }
+      case .research: research(highlight.text)
+      case .emphasize:
+        let lines = PDFHighlightResolver.expandBlockRectsIfNeeded(highlight.lines, in: pdf)
+        if let edit = PassageEmphasisEdit(card: card, phrase: highlight.text, selection: lines, pdf: pdf, removing: false) {
+          saveEmphasis(edit)
+        }
+        pdfToolbarID = nil
+      case .asTitle, .addNote:
+        let use: SelectionUse = command == .asTitle ? .title : .notes
+        let passage = NoteCard(topicId: topic.id, highlightText: highlight.text)
+        let updated = try use.draft(card, selection: passage, books: books)
+        if updated != card {
+          let edit = PDFSelectionEdit(use: use, before: card, after: updated)
+          try edit.apply(in: db, forward: true)
+          mapHistory.record(edit)
+          try refresh()
+        }
+        pdfToolbarID = nil
+      case .merge: break // Merge becomes available for a fresh PDF selection.
+      }
+    }
+  }
+
   private func saveBoundary(_ edit: HighlightResize) {
     store.run {
       try edit.apply(in: db, forward: true)
@@ -1732,6 +1815,12 @@ struct Reader: View {
   }
 
   @Environment(\.openURL) private var openURL
+
+  private func research(_ text: String) {
+    var url = URLComponents(string: "https://www.google.com/search")
+    url?.queryItems = [URLQueryItem(name: "q", value: text)]
+    if let address = url?.url { openURL(address) }
+  }
 
   private func selectionAction(_ action: PDFSelectionCommand) {
     store.run {
@@ -1771,14 +1860,11 @@ struct Reader: View {
         mapHistory.record(creation)
         pages.view.clearSelection()
         try refresh()
-        selected = creation.card.id
-        locate(creation.card.id)
+        showSaved(creation.card)
       case .comment, .tag:
         editing = target ?? excerpt
-      case .research:
-        var url = URLComponents(string: "https://www.google.com/search")
-        url?.queryItems = [URLQueryItem(name: "q", value: excerpt.highlightText)]
-        if let address = url?.url { openURL(address) }
+      case .research: research(excerpt.highlightText)
+      case .edit, .delete: break // Only saved highlights expose these commands.
       }
     }
   }
@@ -1819,26 +1905,21 @@ struct Reader: View {
         }
         PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary,
                    capture: capturingRectangle ? saveRectangle : nil, hasSelectedCard: selected != nil,
-                   covers: { !pages.owners(of: $0).isEmpty }, selectionAction: selectionAction) { point in
+                   covers: { !pages.owners(of: $0).isEmpty }, savedHighlight: savedHighlight, savedAction: savedAction,
+                   selectionAction: selectionAction) { point in
           let edits = pages.removalEdits(at: point, cards: cards, books: books)
           if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits); return }
           let ids = pages.hits(at: point)
-          guard !ids.isEmpty else { return }
+          guard !ids.isEmpty, let page = pages.view.page(for: point, nearest: false) else {
+            if pdfToolbarID != nil { pdfToolbarID = nil; selected = nil; passageID = nil }
+            return
+          }
+          let location = pages.view.convert(point, to: page)
+          let hit = (page: pdf.index(for: page), point: location)
           let matches = cards.filter { ids.contains($0.id) }
-          if matches.count == 1, let card = matches.first {
-            if let page = pages.view.page(for: point, nearest: false), let pdf = pages.view.document {
-              let location = pages.view.convert(point, to: page)
-              let index = pdf.index(for: page)
-              passageID = editablePassages(card).first { part in
-                part.lines.contains { $0.page == index && $0.bounds.insetBy(dx: -2, dy: -2).contains(location) }
-              }?.id
-            }
-            selected = card.id
-            locate(card.id)
-            toolbarID = card.id
-            if !split { editing = card }
-          } else if !matches.isEmpty {
-            pageCards = PageCards(title: "Overlapping highlights", cards: matches)
+          if matches.count == 1, let card = matches.first { showSaved(card, hit: hit) }
+          else if !matches.isEmpty {
+            pageCards = PageCards(title: "Overlapping highlights", cards: matches, hit: hit)
           }
         }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewSelectionChanged, object: pages.view)) { _ in

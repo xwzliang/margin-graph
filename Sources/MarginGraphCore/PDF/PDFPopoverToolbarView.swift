@@ -83,127 +83,9 @@ public struct PDFPopoverToolbarView: View {
                 switch mode {
                 case .create:
                     PDFSelectionCommands(hasTarget: hasTargetCard,
-                                         canEmphasize: hasTargetCard && isWithinTargetHighlight) { action in
-                        switch action {
-                        case .copy: onCopy()
-                        case .emphasize: onEmphasize()
-                        case .asTitle: onAsTitle()
-                        case .addNote: onAddToComments()
-                        case .merge: onMerge()
-                        case .highlight(let index): onSelectColor(index)
-                        case .comment: onComment()
-                        case .tag: onTag()
-                        case .research: onResearch()
-                        }
-                    }
-
-                case .edit(let currentColorIndex):
-                    // MarginNote 3 complete highlight action bar
-                    Button(action: onCopy) {
-                        Text("Copy")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 3)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget()
-
-                    Button(action: onEmphasize) {
-                        Text("Emphasize")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 3)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget()
-
-                    Button(action: onAsTitle) {
-                        Text("As title")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 3)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget()
-
-                    Button(action: onAddToComments) {
-                        Text("Add note")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 3)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget()
-
-                    Button(action: onMerge) {
-                        Text("Merge")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 3)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget()
-
-                    Divider()
-                        .frame(height: 14)
-                        .overlay(Color.white.opacity(0.25))
-
-                    // 5 Palette colors
-                    colorSwatches(selectedIdx: currentColorIndex)
-
-                    Divider()
-                        .frame(height: 14)
-                        .overlay(Color.white.opacity(0.25))
-
-                    Button(action: onComment) {
-                        Image(systemName: "text.bubble")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.white.opacity(0.9))
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget(minWidth: 26)
-                    .help("Add Comment")
-
-                    Button(action: onTag) {
-                        Image(systemName: "tag")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.white.opacity(0.9))
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget(minWidth: 26)
-                    .help("Add Tag")
-
-                    Button(action: onResearch) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.white.opacity(0.9))
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget(minWidth: 26)
-                    .help("AI Assistant")
-
-                    Image(systemName: "textformat")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.9))
-
-                    Divider()
-                        .frame(height: 14)
-                        .overlay(Color.white.opacity(0.25))
-
-                    Button(action: onDelete) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color(red: 0.95, green: 0.40, blue: 0.40))
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarHitTarget(minWidth: 26)
-                    .help("Delete Note")
-
+                        canEmphasize: hasTargetCard && isWithinTargetHighlight, perform: perform)
+                case .edit(let color):
+                    PDFSelectionCommands(hasTarget: true, canEmphasize: true, selectedColor: color, perform: perform)
                 case .emphasisSelection:
                     Button(action: onResearch) {
                         Text("Research")
@@ -259,35 +141,22 @@ public struct PDFPopoverToolbarView: View {
         }
     }
 
-    @ViewBuilder
-    private func colorSwatches(selectedIdx: Int?) -> some View {
-        HStack(spacing: 4) {
-            ForEach(0..<5, id: \.self) { idx in
-                let colors = MarginNoteTheme.cardColors(for: idx)
-                Button {
-                    onSelectColor(idx)
-                } label: {
-                    Circle()
-                        .fill(colors.accent)
-                        .frame(width: 13, height: 13)
-                        .overlay(
-                            Circle()
-                                .stroke(Color.white, lineWidth: selectedIdx == idx ? 2.2 : 0)
-                        )
-                        .frame(width: 20, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    if hovering {
-                        NSCursor.pointingHand.set()
-                    } else {
-                        NSCursor.arrow.set()
-                    }
-                }
-            }
+    private func perform(_ command: PDFSelectionCommand) {
+        switch command {
+        case .copy: onCopy()
+        case .emphasize: onEmphasize()
+        case .asTitle: onAsTitle()
+        case .addNote: onAddToComments()
+        case .merge: onMerge()
+        case .highlight(let index): onSelectColor(index)
+        case .comment: onComment()
+        case .tag: onTag()
+        case .research: onResearch()
+        case .edit: onEdit()
+        case .delete: onDelete()
         }
     }
+
 }
 
 private struct ToolbarButtonHitTarget: ViewModifier {
@@ -308,7 +177,7 @@ private struct ToolbarButtonHitTarget: ViewModifier {
 }
 
 extension View {
-    fileprivate func toolbarHitTarget(minWidth: CGFloat? = nil) -> some View {
+    func toolbarHitTarget(minWidth: CGFloat? = nil) -> some View {
         modifier(ToolbarButtonHitTarget(minWidth: minWidth))
     }
 }

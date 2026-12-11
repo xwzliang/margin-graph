@@ -105,7 +105,10 @@ struct MapHistory {
     if case .creation(let note) = redoing ? redo.last : undo.last, !note.card.highlightRects.isEmpty {
       return redoing ? "Redo Create Excerpt" : "Undo Create Excerpt"
     }
-    if case .resize = redoing ? redo.last : undo.last {
+    if case .resize(let edit) = redoing ? redo.last : undo.last {
+      if edit.after.excerptSegments.count < edit.before.excerptSegments.count {
+        return redoing ? "Redo Delete Passage" : "Undo Delete Passage"
+      }
       return redoing ? "Redo Update Highlight" : "Undo Update Highlight"
     }
     guard case .emphasis(let edit) = redoing ? redo.last : undo.last else { return nil }

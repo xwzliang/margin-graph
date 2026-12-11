@@ -1245,6 +1245,36 @@ extension StudyTests {
     XCTAssertEqual(updated.emphasisRects, wordLines)
   }
 
+  func testSavedPDFHighlightDeletesOnlySelectedPassage() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Notes")
+    try db.insertTopic(topic)
+    let first = ExcerptSegment(text: "First shared phrase", rects: [HighlightRect(page: 0, x: 2, y: 4, width: 30, height: 8)])
+    let second = ExcerptSegment(text: "Second shared phrase", rects: [HighlightRect(page: 1, x: 2, y: 4, width: 40, height: 8)])
+    let card = NoteCard(topicId: topic.id, highlightText: "Custom excerpt", notesText: "My notes",
+                        startPage: 0, endPage: 1, highlightRects: first.rects + second.rects,
+                        emphasisList: ["First", "Second", "shared"], emphasisRects: first.rects + second.rects,
+                        excerptSegments: [first, second])
+    try db.insertCard(card)
+    let target = SavedPDFHighlight(card: card, segment: second.id, lines: second.rects)
+    XCTAssertEqual(target.text, second.text)
+    let edit = try XCTUnwrap(target.removal())
+    try edit.apply(in: db, forward: true)
+    let stored = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertEqual(stored.highlightText, "Custom excerpt")
+    XCTAssertEqual(stored.notesText, "My notes")
+    XCTAssertEqual(stored.excerptSegments, [first])
+    XCTAssertEqual(stored.emphasisList, ["First", "shared"])
+    XCTAssertEqual(stored.emphasisRects, first.rects)
+    XCTAssertEqual(stored.highlightRects, first.rects)
+    XCTAssertNil(SavedPDFHighlight(card: stored, segment: nil, lines: first.rects).removal())
+    var history = MapHistory()
+    history.record(edit)
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), card.id)
+    XCTAssertEqual(try db.getCard(id: card.id)?.excerptSegments, [first, second])
+    XCTAssertEqual(try db.getCard(id: card.id)?.emphasisList, card.emphasisList)
+  }
+
   @MainActor func testPDFSelectionToolbarPlacement() throws {
     let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
     func place(_ first: CGRect, _ last: CGRect, width: CGFloat = 720) throws -> (frame: CGRect, edge: CGFloat?) {

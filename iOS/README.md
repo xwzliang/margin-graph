@@ -136,6 +136,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   directly. **Emphasize** is available inside a saved highlight. The toolbar’s
   Undo and Redo buttons reverse these edits. Swipe the strip sideways in a narrow
   pane to reach the five colors, comment, tag and web research buttons.
+- Tap a saved highlight or rectangle excerpt to open its actions beside the
+  passage. Swipe the strip to recolor the existing card, edit it, or delete it.
+  For a card with several passages, **Delete Passage** removes the tapped
+  passage and **Undo** restores it. Tap blank paper to dismiss the actions.
 - To resize a saved text highlight, choose **Document Options → More document actions → Adjust Highlight** and
   select its passage, or select the card in split view. Drag either blue
   handle and lift your finger to save. Holding near a vertical edge scrolls

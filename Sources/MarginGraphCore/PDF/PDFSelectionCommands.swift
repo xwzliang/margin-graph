@@ -2,13 +2,16 @@ import SwiftUI
 
 enum PDFSelectionCommand: Equatable {
     case copy, emphasize, asTitle, addNote, merge, comment, tag, research
-    case highlight(Int)
+    case highlight(Int), edit, delete
 }
 
 /// The action order, labels and palette follow the passage from Mac to touch.
 struct PDFSelectionCommands: View {
     let hasTarget: Bool
     let canEmphasize: Bool
+    var selectedColor: Int? = nil
+    var hasText = true
+    var deleteLabel = "Delete Note"
     let perform: (PDFSelectionCommand) -> Void
 
     #if os(iOS)
@@ -20,11 +23,11 @@ struct PDFSelectionCommands: View {
     var body: some View {
         HStack(spacing: 5) {
             textButton("Copy", .copy)
-            if canEmphasize { textButton("Emphasize", .emphasize) }
+            if canEmphasize { textButton("Emphasize", .emphasize).disabled(!hasText) }
             if hasTarget {
-                textButton("As title", .asTitle)
-                textButton("Add note", .addNote)
-                textButton("Merge", .merge)
+                textButton("As title", .asTitle).disabled(!hasText)
+                textButton("Add note", .addNote).disabled(!hasText)
+                textButton("Merge", .merge).disabled(selectedColor != nil)
             }
             separator
             HStack(spacing: 4) {
@@ -35,9 +38,14 @@ struct PDFSelectionCommands: View {
                     } label: {
                         Circle().fill(MarginNoteTheme.cardColors(for: index).accent)
                             .frame(width: 13, height: 13)
+                            .overlay { if selectedColor == index { Circle().stroke(.white, lineWidth: 2) } }
                             .frame(width: max(20, minimum), height: max(26, minimum))
                             .contentShape(Rectangle())
                     }
+                    #if os(macOS)
+                    .toolbarHitTarget()
+                    #endif
+                    .accessibilityAddTraits(selectedColor == index ? .isSelected : [])
                     .accessibilityLabel(names[index] + " highlight")
                     .accessibilityIdentifier("pdf-selection-color-\(index)")
                 }
@@ -45,10 +53,16 @@ struct PDFSelectionCommands: View {
             separator
             iconButton("Add Comment", "text.bubble", .comment)
             iconButton("Add Tag", "tag", .tag)
-            iconButton("Research", "sparkles", .research)
-            #if os(macOS)
-            Image(systemName: "textformat").font(.system(size: 11)).accessibilityHidden(true)
-            #endif
+            iconButton("Research", "sparkles", .research).disabled(!hasText)
+            if selectedColor != nil {
+                iconButton("Edit Card", "textformat", .edit)
+                separator
+                iconButton(deleteLabel, "trash", .delete)
+            } else {
+                #if os(macOS)
+                Image(systemName: "textformat").font(.system(size: 11)).accessibilityHidden(true)
+                #endif
+            }
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
@@ -65,15 +79,21 @@ struct PDFSelectionCommands: View {
                 .padding(.horizontal, 3)
                 .frame(minWidth: minimum, minHeight: max(28, minimum)).contentShape(Rectangle())
         }
+        #if os(macOS)
+        .toolbarHitTarget()
+        #endif
         .accessibilityIdentifier("pdf-selection-" + name)
     }
 
     private func iconButton(_ name: String, _ icon: String, _ action: PDFSelectionCommand) -> some View {
         Button { perform(action) } label: {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(.white.opacity(0.9))
+            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(action == .delete ? Color(red: 0.95, green: 0.40, blue: 0.40) : .white.opacity(0.9))
                 .frame(width: max(26, minimum), height: max(28, minimum)).contentShape(Rectangle())
         }
         .accessibilityLabel(name).help(name)
+        #if os(macOS)
+        .toolbarHitTarget()
+        #endif
         .accessibilityIdentifier("pdf-selection-" + name)
     }
 }

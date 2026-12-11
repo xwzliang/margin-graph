@@ -1,6 +1,26 @@
 import PDFKit
 import SwiftUI
 
+struct SavedPDFHighlight: Equatable {
+  let card: NoteCard
+  let segment: UUID?
+  let lines: [HighlightRect]
+
+  var text: String {
+    let passage = card.excerptSegments.first { $0.id == segment }?.text ?? card.highlightText
+    return passage.isEmpty ? card.title : passage
+  }
+  func removal() -> HighlightResize? {
+    guard let segment, card.excerptSegments.count > 1,
+          card.excerptSegments.contains(where: { $0.id == segment }) else { return nil }
+    var updated = card
+    updated.setPassages(card.excerptSegments.filter { $0.id != segment })
+    return HighlightResize(before: card, after: updated)
+  }
+
+  var deleteLabel: String { segment == nil ? "Delete Note" : "Delete Passage" }
+}
+
 /// Owns only the action strip. The rest of the viewport passes hits to PDFKit.
 @MainActor final class PDFSelectionBar: UIView {
   private let pdf: PDFView
@@ -11,6 +31,9 @@ import SwiftUI
   private var buttons: UIView?
   private var hasSelectedCard = false
   private var canEmphasize = false
+  private var saved: SavedPDFHighlight?
+  private var showingSaved = false
+  private var savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)?
   private var size = CGSize.zero
   private var pageBounds: [(PDFPage, CGRect)] = []
   private var perform: ((PDFSelectionCommand) -> Void)?
@@ -38,17 +61,23 @@ import SwiftUI
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  func configure(hasSelectedCard: Bool, covers: (([HighlightRect]) -> Bool)?, perform: ((PDFSelectionCommand) -> Void)?) {
-    let activating = self.perform == nil && perform != nil
+  func configure(hasSelectedCard: Bool, covers: (([HighlightRect]) -> Bool)?, perform: ((PDFSelectionCommand) -> Void)?,
+                 saved: SavedPDFHighlight? = nil, savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)? = nil) {
+    let changed = self.hasSelectedCard != hasSelectedCard || self.saved != saved || (self.perform == nil) != (perform == nil)
+    let targetChanged = self.saved?.card.id != saved?.card.id || self.saved?.segment != saved?.segment
     self.perform = perform
     self.covers = covers
-    let changed = self.hasSelectedCard != hasSelectedCard
+    self.saved = saved
+    self.savedAction = savedAction
     self.hasSelectedCard = hasSelectedCard
-    if activating || perform == nil { selectionChanged() }
-    else if changed || !pageBounds.isEmpty { updateButtons(force: changed) }
+    if changed { refreshSelection(force: true, resetScroll: targetChanged) }
+    else if !pageBounds.isEmpty { updateButtons(force: false) }
   }
 
-  @objc private func selectionChanged() {
+  @objc private func selectionChanged() { refreshSelection(force: false) }
+
+  private func refreshSelection(force: Bool, resetScroll: Bool = false) {
+    let wasSaved = showingSaved
     pageBounds = []
     selectionLines = []
     if perform != nil, let document = pdf.document, let selection = pdf.readableSelection(pdf.currentSelection) {
@@ -61,7 +90,12 @@ import SwiftUI
         selectionLines = PDFHighlightResolver.lineRects(from: selection, document: document)
       }
     }
-    guard !selectionLines.isEmpty else {
+    showingSaved = selectionLines.isEmpty && saved != nil && savedAction != nil
+    if showingSaved, let saved, let document = pdf.document {
+      let lines = saved.card.highlightPicHash == nil ? saved.lines : PDFHighlightResolver.expandBlockRectsIfNeeded(saved.lines, in: document)
+      pageBounds = lines.compactMap { line in document.page(at: line.page).map { ($0, line.bounds) } }
+    }
+    guard !pageBounds.isEmpty else {
       pageBounds = []
       isHidden = true
       observations = []
@@ -69,20 +103,25 @@ import SwiftUI
       return
     }
     // The action view has stable identity while the selection moves or the reader redraws.
-    updateButtons(force: false)
-    strip.contentOffset = .zero
+    strip.accessibilityIdentifier = showingSaved ? "Saved PDF highlight actions" : "PDF selection actions"
+    updateButtons(force: force || wasSaved != showingSaved)
+    if resetScroll || !showingSaved || !wasSaved { strip.contentOffset = .zero }
     setNeedsLayout()
     isHidden = false
   }
 
   private func updateButtons(force: Bool) {
-    let emphasis = covers?(selectionLines) == true
+    let emphasis = showingSaved || covers?(selectionLines) == true
     guard force || buttons == nil || canEmphasize != emphasis else { return }
     canEmphasize = emphasis
     buttons?.removeFromSuperview()
     let view = UIHostingConfiguration {
-      PDFSelectionCommands(hasTarget: hasSelectedCard || emphasis, canEmphasize: emphasis) { [weak self] action in
-        self?.perform?(action)
+      PDFSelectionCommands(hasTarget: hasSelectedCard || emphasis, canEmphasize: emphasis,
+        selectedColor: showingSaved ? saved?.card.colorIndex : nil, hasText: !showingSaved || saved?.text.isEmpty == false,
+        deleteLabel: saved?.deleteLabel ?? "Delete Note") { [weak self] action in
+        guard let self else { return }
+        if showingSaved, let saved { savedAction?(saved, action) }
+        else { perform?(action) }
       }
     }.margins(.all, 0).makeContentView()
     size = view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)

@@ -2158,3 +2158,12 @@ the same whitespace normalization used on save.
   multiline highlights. Render the selected region after release and test
   its pixels and annotation alignment at each quarter-turn with a nonzero
   crop origin.
+
+### PDF action strips in the touch reader
+
+A saved card and PDFKit’s native text selection can refer to different
+passages. Track the tapped card and segment separately. Give a fresh text
+selection priority, and anchor the saved controls to visible rectangles in the
+current document. Place the strip above the rectangle-capture overlay so
+another crop can start outside the strip while its buttons remain reachable.
+Keep its horizontal scroll position when recoloring the same passage.

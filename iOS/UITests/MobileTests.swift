@@ -363,6 +363,10 @@ extension MobileTests {
     let undo = app.buttons["Undo"].firstMatch
     let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: undo)
     XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed)
+    let actions = app.scrollViews["Saved PDF highlight actions"]
+    XCTAssertTrue(actions.waitForExistence(timeout: 5))
+    XCTAssertTrue(crop.frame.contains(actions.frame))
+    XCTAssertTrue(actions.buttons["pdf-selection-Copy"].isHittable)
     let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     capture.name = "Rectangle captured in reader"
     capture.lifetime = .keepAlways
@@ -1175,6 +1179,49 @@ extension MobileTests {
     XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
     tap("Undo")
     tap("Redo")
+  }
+
+  func testSavedPDFHighlightActions() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleEndpointPassage"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    notebookDocumentAction("Adjust Highlight", in: app)
+    let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Legacy passage'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 6))
+    row.tap()
+    let bar = app.scrollViews["Saved PDF highlight actions"]
+    XCTAssertTrue(bar.waitForExistence(timeout: 6))
+    let start = app.descendants(matching: .any)["Start of highlight"].firstMatch.frame
+    let end = app.descendants(matching: .any)["End of highlight"].firstMatch.frame
+    let center = app.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: (start.midX + end.midX) / 2, dy: (start.midY + end.midY) / 2))
+    center.tap()
+    XCTAssertTrue(bar.exists)
+    let color = bar.buttons["pdf-selection-color-2"]
+    for _ in 0..<4 {
+      if color.exists && bar.frame.contains(color.frame) { break }
+      bar.swipeLeft()
+    }
+    XCTAssertTrue(color.isHittable)
+    color.tap()
+    XCTAssertTrue(color.isSelected)
+    let note = bar.buttons["pdf-selection-Add note"]
+    for _ in 0..<4 {
+      if note.exists && bar.frame.contains(note.frame) { break }
+      bar.swipeRight()
+    }
+    note.tap()
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+    center.tap()
+    XCTAssertTrue(bar.waitForExistence(timeout: 6))
+    bar.buttons["pdf-selection-As title"].tap()
+    notebookDocumentAction("Cards on this page", in: app)
+    let edited = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Active recall'")).firstMatch
+    XCTAssertTrue(edited.waitForExistence(timeout: 6))
+    edited.tap()
+    XCTAssertEqual(app.textFields["Title"].value as? String, "Active recall")
   }
 
   func testDragHighlightBoundary() {
@@ -2827,7 +2874,10 @@ private func notebookDocumentAction(_ label: String, in app: XCUIApplication) {
     button.tap()
   } else {
     openDocumentActions(app)
-    app.buttons[label].firstMatch.tap()
+    // The PDF toolbar underneath can expose an action with the same label.
+    let action = app.alerts.buttons[label].firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 5), label)
+    action.tap()
   }
 }
 

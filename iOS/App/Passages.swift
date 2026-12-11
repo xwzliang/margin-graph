@@ -129,6 +129,13 @@ extension NoteCard {
     let previous = effectiveSegments
     excerptSegments = parts
     if !custom { highlightText = passageText }
+    let removed = previous.filter { old in !parts.contains { $0.id == old.id } }
+    if !removed.isEmpty {
+      emphasisList.removeAll { phrase in
+        removed.contains { !ExcerptSegment.rangesOfPhrase(phrase, in: $0.text).isEmpty }
+          && !parts.contains { !ExcerptSegment.rangesOfPhrase(phrase, in: $0.text).isEmpty }
+      }
+    }
     guard previous.map(\.rects) != parts.map(\.rects) else { return }
     // If no passage has individual coordinates, retain the legacy anchor.
     guard
