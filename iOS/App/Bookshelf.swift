@@ -161,10 +161,7 @@ struct ShelfCover: View {
           }
           .overlay(alignment: .topLeading) {
             if let book {
-              Text(book.documentType.uppercased()).font(.system(size: 8.5, weight: .bold)).foregroundStyle(.white)
-                .padding(.horizontal, 5).padding(.vertical, 3)
-                .background(book.isMedia ? Color.indigo : MarginNoteTheme.badgePDFRed, in: RoundedRectangle(cornerRadius: 4))
-                .padding(6)
+              DocumentFormatStyle(book.documentType).badge
             }
           }
           .shadow(color: .black.opacity(0.12), radius: 4, y: 2).accessibilityHidden(true)

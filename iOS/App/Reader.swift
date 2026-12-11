@@ -331,6 +331,7 @@ struct Reader: View {
   @State private var followID: UUID?
   @State private var picking = false
   @State private var closing: Document?
+  @State private var tabContentWidth: CGFloat?
   @State private var reconnect: Document?
   @State private var review = false
   @State private var share: SharedFile?
@@ -1021,12 +1022,22 @@ struct Reader: View {
   }
 
   @ViewBuilder private var documentChoices: some View {
+    openDocuments
+    addDocuments
+  }
+
+  @ViewBuilder private var openDocuments: some View {
     ForEach(books) { book in
-      Button(book.title) {
+      Button {
         if pages.book?.id != book.id { show(book) }
         revealSource += 1
+      } label: {
+        Label(book.title, systemImage: pages.book?.id == book.id ? "checkmark" : DocumentFormatStyle(book.documentType).symbol)
       }
     }
+  }
+
+  @ViewBuilder private var addDocuments: some View {
     Button("Import PDF, EPUB or media") {
       reconnect = nil
       picking = true
@@ -1131,35 +1142,57 @@ struct Reader: View {
                 Button {
                   if !active { show(book) }
                 } label: {
-                  HStack(spacing: 6) {
-                    Image(systemName: book.isMedia ? "play.rectangle" : "doc.fill")
-                      .foregroundStyle(book.isMedia ? Color.secondary : MarginNoteTheme.badgePDFRed)
-                    Text(book.title).lineLimit(1).truncationMode(.middle)
-                      .font(.subheadline.weight(active ? .semibold : .regular))
-                  }.padding(.horizontal, 10).frame(maxWidth: 200, minHeight: 44)
-                    .background(active ? Color(uiColor: .systemBackground) : .clear)
-                    .overlay(alignment: .top) {
-                      if active { MarginNoteTheme.cursorBlue.frame(height: 2) }
-                    }.contentShape(Rectangle())
+                  DocumentTabLabel(format: DocumentFormatStyle(book.documentType), title: book.title,
+                                   active: active, count: books.count)
+                    .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain)
                   .accessibilityLabel("Document tab " + book.title)
                   .accessibilityAddTraits(active ? .isSelected : [])
                 if books.count > 1 {
-                  tool("Close tab " + book.title, "xmark") { closing = book }.font(.caption)
+                  tool("Close tab " + book.title, "xmark") { closing = book }
+                    .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
                 }
-              }.id(book.id)
+              }
+              .background {
+                if active {
+                  let shape = UnevenRoundedRectangle(topLeadingRadius: 5, topTrailingRadius: 5)
+                  shape.fill(Color(uiColor: .systemBackground))
+                    .overlay(alignment: .top) { Color.accentColor.frame(height: 2) }
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(Color.secondary.opacity(0.35), lineWidth: 0.5))
+                }
+              }
+              .id(book.id)
             }
           }
+          .padding(.leading, 8)
+          .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabContentWidth = $0 }
         }.onChange(of: pages.book?.id, initial: true) { _, id in
           if let id { proxy.scrollTo(id, anchor: .center) }
         }
       }
-      Menu { documentChoices } label: {
-        Image(systemName: "plus").frame(width: 44, height: 44)
-      }.accessibilityLabel("Add or switch document")
-    }.frame(height: 44)
-      .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.shelfBackground)
+      // Keep actions beside short tab lists and reachable when the tabs scroll.
+      .frame(maxWidth: tabContentWidth)
+      Menu { addDocuments } label: { tabAction("Add document", "plus") }
+      if books.count > 1 {
+        Menu {
+          Section("Study Documents (\(books.count))") { openDocuments }
+        } label: { tabAction("All study documents", "chevron.down") }
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+      .frame(height: 44)
+      .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.93))
       .overlay(alignment: .bottom) { Divider() }
+  }
+
+  private func tabAction(_ title: String, _ symbol: String) -> some View {
+    Label(title, systemImage: symbol).labelStyle(.iconOnly)
+      .font(.system(size: 11, weight: .semibold))
+      .foregroundStyle(.secondary)
+      .frame(width: 26, height: 26)
+      .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+      .frame(width: 44, height: 44).contentShape(Rectangle())
   }
 
   private var excerptButton: some View {

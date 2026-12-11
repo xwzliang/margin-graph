@@ -1904,3 +1904,16 @@ the same whitespace normalization used on save.
   on open, so avoid synthesizing one for restored mobile pagination.
   Revalidate the source edition and destination notebook after asynchronous
   rendering, including Save Copy. Roll back only files installed by that attempt.
+
+### Shared document appearance
+
+- Resolve the original format at the library boundary. An EPUB can have
+  a PDF as its active file. Use the shared format badge and tab label
+  for both platforms so the shelf and reader agree on the source type.
+- Size the visible tab label separately from its touch target. Paint the
+  selection across the whole tab, including the separate close control.
+- On the iOS 18.1 simulator, a SwiftUI Menu can expose nested buttons
+  that XCTest reports as unhittable even when tapping the visible menu
+  works. For the tab menus, verify the measured bounds and touch size,
+  tap the center relative to the app, then check the menu action's result.
+  After closing the second book, use More → Documents on narrow screens.

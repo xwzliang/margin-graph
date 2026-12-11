@@ -1275,6 +1275,19 @@ extension MobileTests {
       XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), label)
       button.tap()
     }
+    func openTabMenu(_ label: String) {
+      // iOS 18 exposes nested menu buttons without an XCTest hit point.
+      // Exercise the actual touch target and verify its menu item below.
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6))
+      let frame = button.frame
+      XCTAssertTrue(app.frame.contains(frame))
+      XCTAssertGreaterThanOrEqual(frame.width, 44)
+      XCTAssertGreaterThanOrEqual(frame.height, 44)
+      app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)
+      ).tap()
+    }
     let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
     XCTAssertTrue(notebook.waitForExistence(timeout: 12))
     notebook.tap()
@@ -1310,7 +1323,8 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
     tap("Document tab Companion")
     XCTAssertTrue(app.buttons["1 / 2"].waitForExistence(timeout: 5))
-    tap("Document tab Field notes")
+    openTabMenu("All study documents")
+    tap("Field notes")
     XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
     tap("Document Options")
     XCTAssertTrue(single.waitForExistence(timeout: 5))
@@ -1320,8 +1334,15 @@ extension MobileTests {
     tap("Close tab Companion")
     tap("Remove from notebook")
     XCTAssertFalse(app.buttons["Document tab Companion"].exists)
-    tap("More")
-    tap("Documents")
+    XCTAssertFalse(app.buttons["All study documents"].exists)
+    if app.frame.width >= 652 {
+      openTabMenu("Add document")
+    } else {
+      // The single remaining book no longer needs a tab strip on a phone.
+      XCTAssertFalse(first.exists)
+      tap("More")
+      tap("Documents")
+    }
     tap("Add Companion")
     XCTAssertTrue(app.buttons["Document tab Companion"].waitForExistence(timeout: 6))
   }

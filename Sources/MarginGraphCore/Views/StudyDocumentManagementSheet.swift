@@ -109,9 +109,9 @@ public struct StudyDocumentManagementSheet: View {
                     VStack(spacing: 6) {
                         ForEach(documents) { doc in
                             HStack(spacing: 12) {
-                                Image(systemName: docIconName(for: doc))
+                                Image(systemName: format(for: doc).symbol)
                                     .font(.system(size: 18))
-                                    .foregroundStyle(docIconColor(for: doc))
+                                    .foregroundStyle(format(for: doc).iconColor)
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(doc.title)
@@ -278,9 +278,9 @@ public struct StudyDocumentManagementSheet: View {
                     VStack(spacing: 6) {
                         ForEach(availableDocuments) { doc in
                             HStack(spacing: 12) {
-                                Image(systemName: docIconName(for: doc))
+                                Image(systemName: format(for: doc).symbol)
                                     .font(.system(size: 18))
-                                    .foregroundStyle(docIconColor(for: doc))
+                                    .foregroundStyle(format(for: doc).iconColor)
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(doc.title)
@@ -332,50 +332,9 @@ public struct StudyDocumentManagementSheet: View {
 
     // MARK: - Helpers
 
-    private func docIconName(for doc: Document) -> String {
+    private func format(for doc: Document) -> DocumentFormatStyle {
         let docType = doc.documentType.isEmpty ? MediaDocumentHelper.documentType(for: URL(fileURLWithPath: doc.filePath)) : doc.documentType
-        switch docType {
-        case "video": return "video.fill"
-        case "audio": return "waveform"
-        case "comic": return "photo.stack.fill"
-        case "markdown": return "arrow.down.doc.fill"
-        case "text", "rst": return "doc.plaintext.fill"
-        case "rtf", "djvu": return "doc.richtext.fill"
-        case "html": return "safari.fill"
-        case "chm": return "questionmark.folder.fill"
-        case "latex": return "function"
-        case "org": return "checklist"
-        case "asciidoc": return "text.alignleft"
-        case "epub", "mobi", "azw3", "pdb", "fb2": return "book.closed.fill"
-        default: return "doc.text.fill"
-        }
-    }
-
-    private func docIconColor(for doc: Document) -> Color {
-        let docType = doc.documentType.isEmpty ? MediaDocumentHelper.documentType(for: URL(fileURLWithPath: doc.filePath)) : doc.documentType
-        switch docType {
-        case "video": return Color(red: 0.15, green: 0.45, blue: 0.85)
-        case "audio": return Color(red: 0.12, green: 0.60, blue: 0.42)
-        case "comic": return Color(red: 0.88, green: 0.28, blue: 0.55)
-        case "mobi": return Color(red: 0.35, green: 0.55, blue: 0.85)
-        case "azw3": return Color(red: 0.85, green: 0.48, blue: 0.12)
-        case "pdb": return Color(red: 0.40, green: 0.55, blue: 0.30)
-        case "docx": return Color(red: 0.16, green: 0.42, blue: 0.82)
-        case "odt": return Color(red: 0.28, green: 0.35, blue: 0.78)
-        case "chm": return Color(red: 0.10, green: 0.55, blue: 0.70)
-        case "djvu": return Color(red: 0.65, green: 0.35, blue: 0.15)
-        case "latex": return Color(red: 0.15, green: 0.55, blue: 0.45)
-        case "asciidoc": return Color(red: 0.85, green: 0.35, blue: 0.25)
-        case "org": return Color(red: 0.45, green: 0.35, blue: 0.65)
-        case "rst": return Color(red: 0.25, green: 0.50, blue: 0.65)
-        case "fb2": return Color(red: 0.75, green: 0.45, blue: 0.15)
-        case "text": return Color(red: 0.45, green: 0.45, blue: 0.50)
-        case "markdown": return Color(red: 0.20, green: 0.65, blue: 0.70)
-        case "rtf": return Color(red: 0.50, green: 0.35, blue: 0.75)
-        case "html": return Color(red: 0.20, green: 0.60, blue: 0.35)
-        case "epub": return Color.orange
-        default: return Color(red: 0.85, green: 0.35, blue: 0.25)
-        }
+        return DocumentFormatStyle(docType)
     }
 
     @ViewBuilder

@@ -2416,53 +2416,6 @@ public struct DocumentCardView: View {
         return MediaDocumentHelper.documentType(for: url)
     }
 
-    private var badgeColor: Color {
-        switch docType {
-        case "video":
-            return Color(red: 0.15, green: 0.45, blue: 0.85) // Blue
-        case "audio":
-            return Color(red: 0.12, green: 0.60, blue: 0.42) // Emerald
-        case "epub":
-            return Color.orange
-        case "comic":
-            return Color(red: 0.88, green: 0.28, blue: 0.55) // Magenta/Pink for Comics
-        case "mobi":
-            return Color(red: 0.35, green: 0.55, blue: 0.85) // Steel Blue
-        case "azw3":
-            return Color(red: 0.85, green: 0.48, blue: 0.12) // Amazon Amber
-        case "pdb":
-            return Color(red: 0.40, green: 0.55, blue: 0.30) // Palm Olive
-        case "docx":
-            return Color(red: 0.16, green: 0.42, blue: 0.82) // Word Blue
-        case "odt":
-            return Color(red: 0.28, green: 0.35, blue: 0.78) // OpenDocument Indigo
-        case "chm":
-            return Color(red: 0.10, green: 0.55, blue: 0.70) // CHM Cyan
-        case "djvu":
-            return Color(red: 0.65, green: 0.35, blue: 0.15) // DjVu Amber
-        case "latex":
-            return Color(red: 0.15, green: 0.55, blue: 0.45) // TeX Emerald
-        case "asciidoc":
-            return Color(red: 0.85, green: 0.35, blue: 0.25) // AsciiDoc Coral
-        case "org":
-            return Color(red: 0.45, green: 0.35, blue: 0.65) // Org Purple
-        case "rst":
-            return Color(red: 0.25, green: 0.50, blue: 0.65) // RST Steel Blue
-        case "fb2":
-            return Color(red: 0.75, green: 0.45, blue: 0.15) // Amber/Bronze
-        case "text":
-            return Color(red: 0.45, green: 0.45, blue: 0.50) // Slate
-        case "markdown":
-            return Color(red: 0.20, green: 0.65, blue: 0.70) // Cyan/Teal
-        case "rtf":
-            return Color(red: 0.50, green: 0.35, blue: 0.75) // Purple
-        case "html":
-            return Color(red: 0.20, green: 0.60, blue: 0.35) // Forest Green
-        default:
-            return MarginNoteTheme.badgePDFRed
-        }
-    }
-
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             // Main clickable book cover + title button
@@ -2563,82 +2516,7 @@ public struct DocumentCardView: View {
                             .frame(maxWidth: .infinity, maxHeight: 180)
                         }
 
-                        // Top Left Type Badge
-                        HStack(spacing: 3) {
-                            if docType == "video" {
-                                Image(systemName: "video.fill")
-                                    .font(.system(size: 7.5))
-                                Text("VIDEO")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "audio" {
-                                Image(systemName: "waveform")
-                                    .font(.system(size: 7.5))
-                                Text("AUDIO")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "comic" {
-                                Text("COMIC")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "mobi" {
-                                Text("MOBI")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "azw3" {
-                                Text("AZW3")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "pdb" {
-                                Text("PDB")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "docx" {
-                                Text("DOCX")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "odt" {
-                                Text("ODT")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "chm" {
-                                Text("CHM")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "djvu" {
-                                Text("DJVU")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "latex" {
-                                Text("TEX")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "asciidoc" {
-                                Text("ADOC")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "org" {
-                                Text("ORG")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "rst" {
-                                Text("RST")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "fb2" {
-                                Text("FB2")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "text" {
-                                Text("TXT")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "markdown" {
-                                Text("MD")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "rtf" {
-                                Text("RTF")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "html" {
-                                Text("HTML")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else if docType == "epub" {
-                                Text("EPUB")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            } else {
-                                Text("PDF")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            }
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 3)
-                        .background(badgeColor, in: RoundedRectangle(cornerRadius: 2))
-                        .padding(5)
+                        DocumentFormatStyle(docType).badge
 
                         // Top Right Note Card Count Badge: ONLY show if cardCount > 0
                         if cardCount > 0 {

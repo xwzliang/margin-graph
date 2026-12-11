@@ -27,21 +27,6 @@ public struct DocumentTabBarView: View {
         self.onManageDocuments = onManageDocuments
     }
 
-    private var tabTitleMaxWidth: CGFloat {
-        switch documents.count {
-        case 0...2:
-            return 160
-        case 3...4:
-            return 125
-        case 5...7:
-            return 95
-        case 8...10:
-            return 75
-        default:
-            return 60
-        }
-    }
-
     private func scrollToActiveTab(proxy: ScrollViewProxy) {
         let matchingDoc = documents.first(where: { $0.id == activeDocument?.id || $0.md5 == activeDocument?.md5 })
         if let targetID = matchingDoc?.id {
@@ -88,7 +73,7 @@ public struct DocumentTabBarView: View {
                                             if activeDocument?.id == doc.id || activeDocument?.md5 == doc.md5 {
                                                 Label(doc.title, systemImage: "checkmark")
                                             } else {
-                                                Label(doc.title, systemImage: docIconName(for: doc))
+                                                Label(doc.title, systemImage: format(for: doc).symbol)
                                             }
                                         }
                                     }
@@ -152,70 +137,17 @@ public struct DocumentTabBarView: View {
         )
     }
 
-    private func docIconName(for doc: Document) -> String {
+    private func format(for doc: Document) -> DocumentFormatStyle {
         let docType = doc.documentType.isEmpty ? MediaDocumentHelper.documentType(for: URL(fileURLWithPath: doc.filePath)) : doc.documentType
-        switch docType {
-        case "video": return "video.fill"
-        case "audio": return "waveform"
-        case "comic": return "photo.stack.fill"
-        case "markdown": return "arrow.down.doc.fill"
-        case "text", "rst": return "doc.plaintext.fill"
-        case "rtf", "djvu": return "doc.richtext.fill"
-        case "html": return "safari.fill"
-        case "chm": return "questionmark.folder.fill"
-        case "latex": return "function"
-        case "org": return "checklist"
-        case "asciidoc": return "text.alignleft"
-        case "epub", "mobi", "azw3", "pdb", "fb2": return "book.closed.fill"
-        default: return "doc.text.fill"
-        }
-    }
-
-    private func docIconColor(for docType: String) -> Color {
-        switch docType {
-        case "video": return Color(red: 0.15, green: 0.45, blue: 0.85)
-        case "audio": return Color(red: 0.12, green: 0.60, blue: 0.42)
-        case "comic": return Color(red: 0.88, green: 0.28, blue: 0.55)
-        case "mobi": return Color(red: 0.35, green: 0.55, blue: 0.85)
-        case "azw3": return Color(red: 0.85, green: 0.48, blue: 0.12)
-        case "pdb": return Color(red: 0.40, green: 0.55, blue: 0.30)
-        case "docx": return Color(red: 0.16, green: 0.42, blue: 0.82)
-        case "odt": return Color(red: 0.28, green: 0.35, blue: 0.78)
-        case "chm": return Color(red: 0.10, green: 0.55, blue: 0.70)
-        case "djvu": return Color(red: 0.65, green: 0.35, blue: 0.15)
-        case "latex": return Color(red: 0.15, green: 0.55, blue: 0.45)
-        case "asciidoc": return Color(red: 0.85, green: 0.35, blue: 0.25)
-        case "org": return Color(red: 0.45, green: 0.35, blue: 0.65)
-        case "rst": return Color(red: 0.25, green: 0.50, blue: 0.65)
-        case "fb2": return Color(red: 0.75, green: 0.45, blue: 0.15)
-        case "text": return Color(red: 0.45, green: 0.45, blue: 0.50)
-        case "markdown": return Color(red: 0.20, green: 0.65, blue: 0.70)
-        case "rtf": return Color(red: 0.50, green: 0.35, blue: 0.75)
-        case "html": return Color(red: 0.20, green: 0.60, blue: 0.35)
-        case "epub": return Color.orange
-        default: return Color(red: 0.85, green: 0.35, blue: 0.25)
-        }
+        return DocumentFormatStyle(docType)
     }
 
     @ViewBuilder
     private func tabItem(for doc: Document) -> some View {
         let isActive = (activeDocument?.id == doc.id || activeDocument?.md5 == doc.md5)
         let isHovered = (hoveredDocID == doc.id)
-        let docType = doc.documentType.isEmpty ? MediaDocumentHelper.documentType(for: URL(fileURLWithPath: doc.filePath)) : doc.documentType
-
         HStack(spacing: 6) {
-            // Icon
-            Image(systemName: docIconName(for: doc))
-                .font(.system(size: 10))
-                .foregroundStyle(docIconColor(for: docType))
-
-            // Title
-            Text(doc.title)
-                .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                .frame(maxWidth: tabTitleMaxWidth, alignment: .leading)
+            DocumentTabLabel(format: format(for: doc), title: doc.title, active: isActive, count: documents.count)
 
             // Close (x) button
             if documents.count > 1, let onCloseDocument {

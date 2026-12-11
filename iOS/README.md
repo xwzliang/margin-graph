@@ -175,9 +175,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   and bookmarks. Narrow windows open the document first. Choose **Map** or
   **Outline** and tap the split icon to stack panes when height permits.
 - Switch documents with the tabs above the page. The **+** beside the tabs
-  adds a source. Closing a tab detaches that book from the notebook and
+  adds a source. With multiple books open, the down arrow lists them and
+  marks the current book. Closing a tab detaches that book from the notebook and
   keeps the book and cards. Reattach it from **More → Documents**. The tab
-  strip is hidden for a single book in a narrow window.
+  strip is hidden for a single book in a narrow window. Shelf badges,
+  tab icons and title widths follow the Mac reader. Mobile keeps the tab
+  and its close button at least 44 points tall for touch.
 - Tap a map card to show the same floating toolbar as on Mac. Tap the
   pencil or tap the selected card again to edit. Tap empty space to hide
   the toolbar. With both panes visible, selection also jumps to the source.
