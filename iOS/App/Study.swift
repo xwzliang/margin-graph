@@ -1,6 +1,5 @@
 import SwiftUI
 
-private let colorNames = MapCardToolbar.colorNames
 func palette(_ index: Int) -> UIColor { UIColor(MarginNoteTheme.cardColors(for: index).accent) }
 
 struct MapPaper: View {
@@ -508,6 +507,19 @@ struct MapCardLabel: View {
   }
 }
 
+private struct CardWritingBox: ViewModifier {
+  @Environment(\.colorScheme) private var scheme
+  let minHeight: CGFloat
+
+  func body(content: Content) -> some View {
+    content.padding(6)
+      .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+      .background(Color(uiColor: scheme == .dark ? .secondarySystemBackground : .white),
+                  in: RoundedRectangle(cornerRadius: 6))
+      .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.18), lineWidth: 1).allowsHitTesting(false) }
+  }
+}
+
 struct Editor: View {
   @State var card: NoteCard
   let cards: [NoteCard]
@@ -520,6 +532,11 @@ struct Editor: View {
   let read: (NoteCard, HighlightRect?) -> Void
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.colorScheme) private var scheme
+  @State private var tagInput = ""
+  @State private var addingExcerpt = false
+  private enum WritingField { case title, excerpt, notes }
+  @FocusState private var writing: WritingField?
   @State private var deck: UUID?
   @State private var formatting = false
   @State private var deleting = false
@@ -532,6 +549,7 @@ struct Editor: View {
   }
   private var canSave: Bool {
     card.videoStartTime?.isFinite == true || !card.searchableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !CardEditorTags.adding(tagInput, to: [], commaSeparated: true).isEmpty
   }
   func commit(delete: Bool = false, opening: UUID? = nil, textLink: Bool = false) {
     do {
@@ -540,7 +558,7 @@ struct Editor: View {
           try db.removeNotebookCard(card)
         } else {
           var saved = card
-          saved.tags = saved.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter
+          saved.tags = CardEditorTags.adding(tagInput, to: saved.tags, commaSeparated: true).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter
           { !$0.isEmpty }
           // A hidden synthetic root can make a stored child appear top-level.
           if let original {
@@ -588,64 +606,109 @@ struct Editor: View {
       dismiss()
     } catch { self.error = error.localizedDescription }
   }
+  private var excerptInput: some View {
+    CardEditorSection("Excerpt") {
+      TextField("Excerpt", text: $card.highlightText, prompt: Text(""), axis: .vertical)
+        .focused($writing, equals: .excerpt)
+        .font(.system(size: 12)).lineLimit(2...12)
+        .modifier(CardWritingBox(minHeight: 44))
+    }
+  }
+
   @ViewBuilder private var editorContent: some View {
     if linksOnly {
       TextLinksEditor(card: $card, db: db, showsDone: false) { commit(opening: $0, textLink: true) }
     } else {
       Form {
-        Section("Card") {
-          if let key = card.highlightPicHash, !key.isEmpty {
-            NavigationLink("Recognize text") {
-              if let url = store.library.imageURL(key) {
-                ImageTextReview(source: .saved(url), existing: card.highlightText, savingImage: false) {
-                  card.highlightText = $0
-                }
+        Section {
+          Group {
+            CardEditorPalette(selection: $card.colorIndex, extended: true)
+            CardEditorSection("Title") {
+              if original.map(MindMapLayers.isAnchor) == true {
+                Label(card.title, systemImage: "square.3.layers.3d")
+                Text("Use Mind maps to rename this map or change its starting cards.").font(.caption)
               } else {
-                ContentUnavailableView("Image unavailable", systemImage: "photo",
-                  description: Text("Import a library folder that includes this card’s image."))
+                TextEditor(text: $card.title)
+                  .focused($writing, equals: .title)
+                  .scrollContentBackground(.hidden)
+                  .accessibilityLabel("Title").accessibilityIdentifier("Title")
+                  .font(.system(size: 13)).lineSpacing(2)
+                  .frame(minHeight: 52, maxHeight: 118)
+                  .modifier(CardWritingBox(minHeight: 64))
+              }
+            }
+            if let key = card.highlightPicHash, !key.isEmpty {
+              NavigationLink("Recognize text") {
+                if let url = store.library.imageURL(key) {
+                  ImageTextReview(source: .saved(url), existing: card.highlightText, savingImage: false) {
+                    card.highlightText = $0
+                  }
+                } else {
+                  ContentUnavailableView("Image unavailable", systemImage: "photo",
+                    description: Text("Import a library folder that includes this card’s image."))
+                }
+              }
+              CardImage(key: key, limit: 520)
+            }
+            if original.map(MindMapLayers.isAnchor) != true {
+              if card.usesPassageEditor {
+                NavigationLink {
+                  PassageEditor(card: $card, canSave: canSave) { line in
+                    commit()
+                    if error == nil { read(card, line) }
+                  }
+                } label: {
+                  VStack(alignment: .leading, spacing: 4) {
+                    Text("Passages (\(card.effectiveSegments.count))")
+                    Text(card.highlightText.isEmpty ? card.passageText : card.highlightText)
+                      .font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
+                  }
+                }.accessibilityLabel("Passages")
+              } else if original == nil || original?.highlightText.isEmpty == false || (!addingExcerpt && !card.highlightText.isEmpty) {
+                excerptInput
+              }
+            }
+            CardEditorSection("Comments & Notes") {
+              if (card.richComments ?? []).isEmpty {
+                TextEditor(text: $card.notesText).font(.system(size: 12))
+                  .focused($writing, equals: .notes)
+                  .scrollContentBackground(.hidden)
+                  .accessibilityLabel("Comments & Notes")
+                  .modifier(CardWritingBox(minHeight: 110))
+              } else {
+                NotePreview(card: card).lineLimit(12)
+                  .modifier(CardWritingBox(minHeight: 110))
+              }
+              Button("Formatted notes", systemImage: "textformat") { formatting = true }
+                .buttonStyle(.borderless)
+            }
+            CardEditorTags(tags: $card.tags, input: $tagInput, acceptsCommaSeparated: true)
+            if original != nil {
+              VStack(alignment: .leading, spacing: 4) {
+                Divider()
+                Button(role: .destructive) { deleting = true } label: {
+                  Label("Delete Note Card", systemImage: "trash")
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(.red)
+                .accessibilityIdentifier("Delete card")
               }
             }
           }
-          CardImage(key: card.highlightPicHash, limit: 520)
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
+          .listRowInsets(EdgeInsets(top: 9, leading: 0, bottom: 9, trailing: 0))
+        }
+        Section("Organize") {
           if original == nil, let layer, let anchor = cards.first(where: { $0.id == layer }) {
             Toggle("Include in " + anchor.title, isOn: $addToLayer)
           }
-          if original.map(MindMapLayers.isAnchor) == true {
-            Label(card.title, systemImage: "square.3.layers.3d")
-            Text("Use Mind maps to rename this map or change its starting cards.").font(.caption)
-          } else {
-            TextField("Title", text: $card.title, axis: .vertical)
-              .accessibilityLabel("Title").accessibilityIdentifier("Title")
-            if !card.usesPassageEditor {
-              TextField("Excerpt", text: $card.highlightText, axis: .vertical)
-            } else {
-              NavigationLink {
-                PassageEditor(card: $card, canSave: canSave) { line in
-                  commit()
-                  if error == nil { read(card, line) }
-                }
-              } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                  Text("Passages (\(card.effectiveSegments.count))")
-                  Text(card.highlightText.isEmpty ? card.passageText : card.highlightText)
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
-                }
-              }.accessibilityLabel("Passages")
-            }
+          if let original, original.highlightText.isEmpty, !card.usesPassageEditor,
+             !MindMapLayers.isAnchor(original), (addingExcerpt || card.highlightText.isEmpty) {
+            if addingExcerpt { excerptInput }
+            else { Button("Add excerpt") { addingExcerpt = true } }
           }
-          if (card.richComments ?? []).isEmpty {
-            TextField("Notes or answer", text: $card.notesText, axis: .vertical).lineLimit(3...12)
-          } else {
-            NotePreview(card: card).lineLimit(12)
-          }
-          Button("Formatted notes", systemImage: "textformat") { formatting = true }
-          TextField(
-            "Tags, separated by commas",
-            text: Binding(
-              get: { card.tags.joined(separator: ",") },
-              set: { card.tags = $0.components(separatedBy: ",") }))
-        }
-        Section("Organize") {
+
           Picker("Parent", selection: $card.groupNoteId) {
             Text("Top level").tag(UUID?.none)
             ForEach(parents) { Text(String($0.heading.prefix(60))).tag(Optional($0.id)) }
@@ -662,15 +725,6 @@ struct Editor: View {
               $0 + $1.references(card).count
             }))
           }.accessibilityLabel("Text links")
-          Picker("Highlight", selection: $card.colorIndex) {
-            ForEach(colorNames.indices, id: \.self) { i in
-              Label {
-                Text(colorNames[i])
-              } icon: {
-                Image(systemName: "circle.fill").foregroundStyle(MarginNoteTheme.cardColors(for: i).accent)
-              }.tag(i)
-            }
-          }
           Picker("Add to deck", selection: $deck) {
             Text("No change").tag(UUID?.none)
             ForEach(store.decks) { Text($0.title).tag(Optional($0.id)) }
@@ -693,10 +747,15 @@ struct Editor: View {
           }
         }
         if original != nil { CopyDeepLink(url: card.deepLinkURL) }
-        if original != nil { Button("Delete card", role: .destructive) { deleting = true } }
       }
+      .scrollContentBackground(.hidden)
+      .background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
+      .contentMargins(.top, 10, for: .scrollContent)
+      .scrollDismissesKeyboard(.immediately)
       .accessibilityIdentifier("cardEditor.form")
-      .navigationTitle(original == nil ? "New card" : "Edit card").navigationBarTitleDisplayMode(
+      .toolbarBackground(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.96), for: .navigationBar)
+      .toolbarBackground(.visible, for: .navigationBar)
+      .navigationTitle(original == nil ? "New card" : "Edit Card").navigationBarTitleDisplayMode(
         .inline
       )
     }
@@ -705,9 +764,18 @@ struct Editor: View {
     NavigationStack {
       editorContent
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        if writing != nil {
+          ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button("Done") { writing = nil }.accessibilityIdentifier("cardEditor.finishTyping")
+          }
+        }
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") { dismiss() }.buttonStyle(.bordered).controlSize(.small)
+        }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { commit() }.disabled(!canSave)
+          Button("Save") { commit() }
+            .buttonStyle(.borderedProminent).tint(.blue).controlSize(.small).disabled(!canSave)
         }
       }
       .sheet(isPresented: $formatting) { FormattedEditor(card: $card) }

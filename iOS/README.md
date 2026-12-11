@@ -430,6 +430,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   copy its contents or link, choose a color, or delete the note. Moving
   your finger during the hold drags the branch in tree layout.
   The menu scrolls inside the map pane in short windows.
+- **Edit Details…** opens the card editor. Its first six color swatches,
+  title, comments, and tags follow the Mac layout. **More colors** opens
+  the extended mobile palette. You can add tags individually or enter
+  several separated by commas and save. Scroll down for card links,
+  review decks, and document actions. On iPadOS 18 and later, a regular
+  window uses the Mac sheet dimensions when they fit. Compact windows
+  use the available screen width.
 - Copy actions also appear in **Notebook Settings → Copy from Card** and
   the outline row menu. **Copy Title** copies the stored title. **Copy
   Note Content** uses the excerpt, then notes, then title. **Copy Video

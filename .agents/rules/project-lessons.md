@@ -2424,3 +2424,14 @@ is tight. Test a stationary hold, an actual reorder and reparent, and an
 iPad secondary-click after dismissing and reopening the menu.
 
 [Apple’s drag lift and simultaneous recognition documentation](https://developer.apple.com/documentation/uikit/uidraginteraction/allowssimultaneousrecognitionduringlift)
+
+### Card editor layout and keyboard access
+
+Keep presentation size separate from the editor’s identity. On iPadOS 18
+the fitted sheet can use the Mac dimensions, while a compact window uses
+the system proposal. Rotate with an unsaved tag and verify the draft
+before saving. Give the title a multiline editing surface that fills its
+visible box. A padded single-line control left most of the box outside
+the text input’s hit area. Exercise the lower organization rows after
+typing, and reopen the image card from a filtered outline to check the
+preview remains stable at the new sheet size.

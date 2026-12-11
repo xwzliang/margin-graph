@@ -1,5 +1,10 @@
 import SwiftUI
 
+enum CardEditorLayout {
+    static let plainSize = CGSize(width: 440, height: 520)
+    static let richSize = CGSize(width: 640, height: 610)
+}
+
 public struct CardEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -36,6 +41,7 @@ public struct CardEditorSheet: View {
     public var body: some View {
         #if os(macOS)
         let hasRichEditor = RichNoteComment.matching(card.richComments ?? [], in: card.notesText) != nil
+        let size = hasRichEditor ? CardEditorLayout.richSize : CardEditorLayout.plainSize
         #endif
         VStack(spacing: 0) {
             // Header
@@ -68,39 +74,10 @@ public struct CardEditorSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    // Color Palette Selector
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Card Color")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-
-                        HStack(spacing: 10) {
-                            ForEach(0..<6, id: \.self) { idx in
-                                let colors = MarginNoteTheme.cardColors(for: idx)
-                                Button {
-                                    colorIndex = idx
-                                } label: {
-                                    Circle()
-                                        .fill(colors.accent)
-                                        .frame(width: 22, height: 22)
-                                        .overlay(
-                                            Circle()
-                                                .stroke(Color.primary.opacity(0.6), lineWidth: colorIndex == idx ? 2.5 : 0)
-                                                .padding(-2)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Color \(idx + 1)")
-                            }
-                        }
-                    }
+                    CardEditorPalette(selection: $colorIndex)
 
                     // Title
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Title")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-
+                    CardEditorSection("Title") {
                         TextEditor(text: $title)
                             .accessibilityLabel("Title")
                             .font(.system(size: 13))
@@ -113,11 +90,7 @@ public struct CardEditorSheet: View {
 
                     // Excerpt (Read-only preview from PDF)
                     if !card.highlightText.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Excerpt")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.secondary)
-
+                        CardEditorSection("Excerpt") {
                             Text(card.highlightText)
                                 .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
@@ -128,11 +101,7 @@ public struct CardEditorSheet: View {
                     }
 
                     // Comments / Markdown Notes
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Comments & Notes")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-
+                    CardEditorSection("Comments & Notes") {
                         #if os(macOS)
                         if hasRichEditor {
                             RichNoteCommentView(text: notesText, comments: richComments ?? []) { text, comments in
@@ -149,51 +118,7 @@ public struct CardEditorSheet: View {
                         #endif
                     }
 
-                    // Tags
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Tags")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-
-                        if !tags.isEmpty {
-                            ScrollView(.horizontal) {
-                                HStack(spacing: 6) {
-                                    ForEach(tags, id: \.self) { tag in
-                                        HStack(spacing: 4) {
-                                            Text("#\(tag)")
-                                                .font(.system(size: 11, weight: .medium))
-                                            Button {
-                                                tags.removeAll { $0 == tag }
-                                            } label: {
-                                                Image(systemName: "xmark")
-                                                    .font(.system(size: 8, weight: .bold))
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                                        .foregroundStyle(.blue)
-                                    }
-                                }
-                            }.scrollIndicators(.hidden)
-                        }
-
-                        HStack {
-                            TextField("Add tag...", text: $newTagText)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12))
-                                .onSubmit {
-                                    addTag()
-                                }
-
-                            Button("Add") {
-                                addTag()
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(newTagText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
+                    CardEditorTags(tags: $tags, input: $newTagText)
 
                     // Delete Button
                     if let onDelete {
@@ -217,9 +142,10 @@ public struct CardEditorSheet: View {
             }
         }
         #if os(macOS)
-        .frame(width: hasRichEditor ? 640 : 440, height: hasRichEditor ? 610 : 520)
+        .frame(width: size.width, height: size.height)
         #else
-        .frame(idealWidth: 440, maxWidth: .infinity, idealHeight: 520, maxHeight: .infinity)
+        .frame(idealWidth: CardEditorLayout.plainSize.width, maxWidth: .infinity,
+               idealHeight: CardEditorLayout.plainSize.height, maxHeight: .infinity)
         .environment(\.colorScheme, .light)
         #endif
         .background(MarginNoteTheme.shelfBackground)
@@ -238,14 +164,6 @@ public struct CardEditorSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.82), lineWidth: 1))
     }
 
-    private func addTag() {
-        let cleaned = newTagText.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "#", with: "")
-        guard !cleaned.isEmpty, !tags.contains(cleaned) else { return }
-        tags.append(cleaned)
-        newTagText = ""
-    }
-
     private func saveAndDismiss() {
         var updated = card
         updated.title = title
@@ -259,6 +177,133 @@ public struct CardEditorSheet: View {
             dismiss()
         } catch {
             saveError = error.localizedDescription
+        }
+    }
+}
+
+struct CardEditorSection<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            content()
+        }
+    }
+}
+
+struct CardEditorPalette: View {
+    @Binding var selection: Int
+    var extended = false
+    @State private var expanded = false
+
+    private func swatch(_ index: Int) -> some View {
+        Button { selection = index } label: {
+            Circle().fill(MarginNoteTheme.cardColors(for: index).accent)
+                .frame(width: 22, height: 22)
+                .overlay {
+                    if selection == index { Circle().stroke(.primary.opacity(0.6), lineWidth: 2.5).padding(-2) }
+                }
+                #if os(iOS)
+                .frame(width: 44, height: 44)
+                #endif
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(MapCardToolbar.colorNames[index])
+        .accessibilityAddTraits(selection == index ? .isSelected : [])
+    }
+
+    var body: some View {
+        CardEditorSection("Card Color") {
+            #if os(iOS)
+            let currentIsExtended = (6..<MapCardToolbar.colorNames.count).contains(selection)
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(0..<6, id: \.self) { swatch($0) }
+                    if extended {
+                        Button { expanded.toggle() } label: {
+                            Image(systemName: expanded ? "chevron.up" : "ellipsis")
+                                .frame(width: 22, height: 22)
+                                .background(currentIsExtended ? MarginNoteTheme.cardColors(for: selection).accent : .clear, in: Circle())
+                                .foregroundStyle(currentIsExtended ? Color.black : .primary)
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(expanded ? "Fewer colors" : "More colors")
+                        .accessibilityValue(currentIsExtended ? MapCardToolbar.colorNames[selection] : "")
+                    }
+                }
+            }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+            if extended && expanded {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44, maximum: 44), spacing: 0)],
+                          alignment: .leading, spacing: 0) {
+                    ForEach(6..<MapCardToolbar.colorNames.count, id: \.self) { swatch($0) }
+                }
+            }
+            #else
+            HStack(spacing: 10) { ForEach(0..<6, id: \.self) { swatch($0) } }
+            #endif
+        }
+    }
+}
+
+struct CardEditorTags: View {
+    @Binding var tags: [String]
+    @Binding var input: String
+    var acceptsCommaSeparated = false
+
+    static func adding(_ input: String, to tags: [String], commaSeparated: Bool) -> [String] {
+        var result = tags
+        for raw in commaSeparated ? input.components(separatedBy: ",") : [input] {
+            let value = raw.replacingOccurrences(of: "#", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty && !result.contains(value) { result.append(value) }
+        }
+        return result
+    }
+
+    private func add() {
+        tags = Self.adding(input, to: tags, commaSeparated: acceptsCommaSeparated)
+        input = ""
+    }
+
+    var body: some View {
+        CardEditorSection("Tags") {
+            if !tags.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(tags.enumerated()), id: \.offset) { _, tag in
+                            Button { tags.removeAll { $0 == tag } } label: {
+                                HStack(spacing: 4) {
+                                    Text("#" + tag).font(.system(size: 11, weight: .medium))
+                                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                                .foregroundStyle(.blue)
+                                #if os(iOS)
+                                .frame(minWidth: 44, minHeight: 44)
+                                #endif
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityLabel("Remove tag " + tag)
+                        }
+                    }
+                }.scrollIndicators(.hidden)
+            }
+            HStack {
+                TextField("Add tag...", text: $input)
+                    .textFieldStyle(.roundedBorder).font(.system(size: 12))
+                    .onSubmit(add)
+                Button("Add", action: add)
+                    .buttonStyle(.bordered)
+                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
         }
     }
 }
