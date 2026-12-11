@@ -291,7 +291,6 @@ public enum MarginPackageExporter {
             let rel = folder.isEmpty ? filename : folder + "/" + filename
             let targetURL = stagingDir.appendingPathComponent(rel)
             try fileManager.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            #if os(macOS)
             if sourceURL.pathExtension.lowercased() == "pdf", hiddenPageNumberDocumentMD5s.contains(doc.md5) {
                 if let pdf = PDFDocument(url: sourceURL) {
                     let cleaner = PDFNotePageNumberCleaner(document: pdf)
@@ -305,9 +304,6 @@ public enum MarginPackageExporter {
             } else {
                 try fileManager.copyItem(at: sourceURL, to: targetURL)
             }
-            #else
-            try fileManager.copyItem(at: sourceURL, to: targetURL)
-            #endif
             packagedDocuments[index].filePath = targetURL.path
         }
 

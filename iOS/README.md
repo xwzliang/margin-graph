@@ -584,6 +584,13 @@ separately. The database can contain private notes, paths and retained
 import archives. Mobile paths may need relinking elsewhere. Never overwrite
 a live Mac library with a snapshot. There is no automatic merge or sync.
 
+**Hide Page Numbers** in the document toolbar or Document Options hides
+recognized printed footers for the current PDF. It also filters text selections,
+new excerpts and annotated PDF shares. Existing anchored excerpts are cleaned
+as one undoable change. Use **Share PDF without page numbers** for a reading
+copy or **Share original PDF** for the source. MarginNote package exports honor
+the setting for each included PDF.
+
 ## Scope
 
 The mobile target compiles shared database, model, layout, review and

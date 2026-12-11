@@ -82,32 +82,34 @@ struct HighlightResize {
   let after: NoteCard
 
   func apply(in db: Database, forward: Bool) throws {
+    try db.transaction(immediate: true) { try applyInTransaction(in: db, forward: forward) }
+  }
+
+  func applyInTransaction(in db: Database, forward: Bool) throws {
     let expected = forward ? before : after
     let replacement = forward ? after : before
-    try db.transaction(immediate: true) {
-      guard var current = try db.getCard(id: expected.id), current.topicId == expected.topicId,
-            current.bookMD5 == expected.bookMD5, current.highlightPicHash == expected.highlightPicHash,
-            current.mediaType == expected.mediaType, current.videoStartTime == expected.videoStartTime,
-            current.highlightText == expected.highlightText, current.highlightRects == expected.highlightRects,
-            current.startPage == expected.startPage, current.endPage == expected.endPage,
-            current.startPos == expected.startPos, current.endPos == expected.endPos,
-            current.excerptSegments == expected.excerptSegments,
-            PassageMarks(current) == PassageMarks(expected) else {
-        throw DatabaseError.open("This highlight changed. Select it again to adjust its boundaries.")
-      }
-      current.bookMD5 = replacement.bookMD5
-      current.highlightText = replacement.highlightText
-      current.highlightRects = replacement.highlightRects
-      current.startPage = replacement.startPage
-      current.endPage = replacement.endPage
-      current.startPos = replacement.startPos
-      current.endPos = replacement.endPos
-      current.excerptSegments = replacement.excerptSegments
-      current.emphasisList = replacement.emphasisList
-      current.emphasisRects = replacement.emphasisRects
-      current.updatedAt = Date()
-      try db.updateCard(current)
+    guard var current = try db.getCard(id: expected.id), current.topicId == expected.topicId,
+          current.bookMD5 == expected.bookMD5, current.highlightPicHash == expected.highlightPicHash,
+          current.mediaType == expected.mediaType, current.videoStartTime == expected.videoStartTime,
+          current.highlightText == expected.highlightText, current.highlightRects == expected.highlightRects,
+          current.startPage == expected.startPage, current.endPage == expected.endPage,
+          current.startPos == expected.startPos, current.endPos == expected.endPos,
+          current.excerptSegments == expected.excerptSegments,
+          PassageMarks(current) == PassageMarks(expected) else {
+      throw DatabaseError.open("This highlight changed. Select it again to adjust its boundaries.")
     }
+    current.bookMD5 = replacement.bookMD5
+    current.highlightText = replacement.highlightText
+    current.highlightRects = replacement.highlightRects
+    current.startPage = replacement.startPage
+    current.endPage = replacement.endPage
+    current.startPos = replacement.startPos
+    current.endPos = replacement.endPos
+    current.excerptSegments = replacement.excerptSegments
+    current.emphasisList = replacement.emphasisList
+    current.emphasisRects = replacement.emphasisRects
+    current.updatedAt = Date()
+    try db.updateCard(current)
   }
 }
 
@@ -120,6 +122,7 @@ struct HighlightResize {
   var save: ((HighlightResize) -> Void)?
   private let start = UIView()
   private let end = UIView()
+  private let footerMasks = CAShapeLayer()
   private let preview = CAShapeLayer()
   private weak var scroll: UIScrollView?
   private var observations: [NSKeyValueObservation] = []
@@ -133,6 +136,9 @@ struct HighlightResize {
     self.pdf = pdf
     super.init(frame: .zero)
     clipsToBounds = true
+    footerMasks.actions = ["path": NSNull()]
+    footerMasks.fillColor = UIColor.white.cgColor
+    layer.addSublayer(footerMasks)
     preview.fillColor = UIColor.systemBlue.withAlphaComponent(0.23).cgColor
     layer.addSublayer(preview)
     for knob in [start, end] {
@@ -163,7 +169,8 @@ struct HighlightResize {
       document = pdf.document
       passage = next
     }
-    if next != nil, let inner = pdf.documentView?.enclosingScroll, scroll !== inner {
+    let tracking = next != nil || (pdf as? NotebookPDFView)?.hidesPageNumbers == true
+    if tracking, let inner = pdf.documentView?.enclosingScroll, scroll !== inner {
       scroll = inner
       observations = [inner.observe(\.contentOffset) { [weak self] _, _ in
                         MainActor.assumeIsolated { self?.setNeedsLayout() }
@@ -171,7 +178,7 @@ struct HighlightResize {
                       inner.observe(\.zoomScale) { [weak self] _, _ in
                         MainActor.assumeIsolated { self?.setNeedsLayout() }
                        }]
-    } else if next == nil {
+    } else if !tracking {
       observations.removeAll()
       scroll = nil
     }
@@ -197,6 +204,17 @@ struct HighlightResize {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    if let reader = pdf as? NotebookPDFView, reader.hidesPageNumbers {
+      let path = CGMutablePath()
+      for page in reader.visiblePages {
+        let crop = page.bounds(for: reader.displayBox)
+        for footer in reader.pageNumbers.footers(on: page) {
+          let box = footer.bounds.insetBy(dx: -1, dy: -1).intersection(crop)
+          path.addRect(convert(reader.convert(box, from: page), from: reader))
+        }
+      }
+      footerMasks.path = path
+    } else { footerMasks.path = nil }
     for knob in [start, end] {
       let first = knob === start
       guard document === pdf.document, let line = first ? passage?.lines.first : passage?.lines.last,
@@ -281,10 +299,10 @@ struct HighlightResize {
     let from = first ? pos : fixed.handlePoint(start: true)
     let to = first ? fixed.handlePoint(start: false) : pos
     if snap {
-      return PDFHighlightResolver.selection(in: doc, startPage: doc.index(for: a), startPoint: from,
-                                            endPage: doc.index(for: b), endPoint: to)
+      return pdf.readableSelection(PDFHighlightResolver.selection(in: doc, startPage: doc.index(for: a), startPoint: from,
+                                            endPage: doc.index(for: b), endPoint: to))
     }
-    return doc.selection(from: a, at: from, to: b, at: to)
+    return pdf.readableSelection(doc.selection(from: a, at: from, to: b, at: to))
   }
 
   private func finish() {

@@ -90,6 +90,9 @@
 		BA87DB17EC214FBBBA819AA1 /* PDFRevision.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA87DB17EC214FBBBA819AA2 /* PDFRevision.swift */; };
 		C46FCA66FCF64004BFF934D1 /* DottedLineAnnotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C46FCA66FCF64004BFF934D2 /* DottedLineAnnotation.swift */; };
 		4CCB73C182004683AC927E71 /* PDFHighlightResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CCB73C182004683AC927E72 /* PDFHighlightResolver.swift */; };
+		5584BB88435F416FBB3B3048 /* PDFNotePageNumberCleaner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21F53C93200F4FFCB082ACED /* PDFNotePageNumberCleaner.swift */; };
+		9355EB7D51824EBD966DD712 /* PDFPageNumberExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5D47D2223BC4D01A022E09E /* PDFPageNumberExport.swift */; };
+		34BF0F92EDAD4AE485F2FA58 /* PDFPageNumberFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3F11C4FE14A48E98F688092 /* PDFPageNumberFilter.swift */; };
 		CA87DB17EC214FBBBA819AA1 /* PDFVersions.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA87DB17EC214FBBBA819AA2 /* PDFVersions.swift */; };
 		F5779EE4197B926AEF28AE4C /* Study.swift in Sources */ = {isa = PBXBuildFile; fileRef = 240C906DE69124532482D01D /* Study.swift */; };
 		272C7934BDEC4150AEE4170F /* MapSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CD9CE8424B04D47BEDBB4BA /* MapSearch.swift */; };
@@ -148,6 +151,9 @@
 		BA87DB17EC214FBBBA819AA2 /* PDFRevision.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFRevision.swift; path = ../Sources/MarginGraphCore/PDF/PDFRevision.swift; sourceTree = "<group>"; };
 		C46FCA66FCF64004BFF934D2 /* DottedLineAnnotation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DottedLineAnnotation.swift; path = ../Sources/MarginGraphCore/PDF/DottedLineAnnotation.swift; sourceTree = "<group>"; };
 		4CCB73C182004683AC927E72 /* PDFHighlightResolver.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFHighlightResolver.swift; path = ../Sources/MarginGraphCore/PDF/PDFHighlightResolver.swift; sourceTree = "<group>"; };
+		21F53C93200F4FFCB082ACED /* PDFNotePageNumberCleaner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFNotePageNumberCleaner.swift; path = ../Sources/MarginGraphCore/PDF/PDFNotePageNumberCleaner.swift; sourceTree = "<group>"; };
+		C5D47D2223BC4D01A022E09E /* PDFPageNumberExport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFPageNumberExport.swift; path = ../Sources/MarginGraphCore/PDF/PDFPageNumberExport.swift; sourceTree = "<group>"; };
+		D3F11C4FE14A48E98F688092 /* PDFPageNumberFilter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFPageNumberFilter.swift; path = ../Sources/MarginGraphCore/PDF/PDFPageNumberFilter.swift; sourceTree = "<group>"; };
 		CA87DB17EC214FBBBA819AA2 /* PDFVersions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFVersions.swift; path = App/PDFVersions.swift; sourceTree = "<group>"; };
 		240C906DE69124532482D01D /* Study.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Study.swift; path = App/Study.swift; sourceTree = "<group>"; };
 		1CD9CE8424B04D47BEDBB4BA /* MapSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapSearch.swift; path = App/MapSearch.swift; sourceTree = "<group>"; };
@@ -308,6 +314,9 @@
 				BA87DB17EC214FBBBA819AA2 /* PDFRevision.swift */,
 				C46FCA66FCF64004BFF934D2 /* DottedLineAnnotation.swift */,
 				4CCB73C182004683AC927E72 /* PDFHighlightResolver.swift */,
+				21F53C93200F4FFCB082ACED /* PDFNotePageNumberCleaner.swift */,
+				C5D47D2223BC4D01A022E09E /* PDFPageNumberExport.swift */,
+				D3F11C4FE14A48E98F688092 /* PDFPageNumberFilter.swift */,
 				CA87DB17EC214FBBBA819AA2 /* PDFVersions.swift */,
 				240C906DE69124532482D01D /* Study.swift */,
 				1CD9CE8424B04D47BEDBB4BA /* MapSearch.swift */,
@@ -591,6 +600,9 @@
 				BA87DB17EC214FBBBA819AA1 /* PDFRevision.swift in Sources */,
 				C46FCA66FCF64004BFF934D1 /* DottedLineAnnotation.swift in Sources */,
 				4CCB73C182004683AC927E71 /* PDFHighlightResolver.swift in Sources */,
+				5584BB88435F416FBB3B3048 /* PDFNotePageNumberCleaner.swift in Sources */,
+				9355EB7D51824EBD966DD712 /* PDFPageNumberExport.swift in Sources */,
+				34BF0F92EDAD4AE485F2FA58 /* PDFPageNumberFilter.swift in Sources */,
 				CA87DB17EC214FBBBA819AA1 /* PDFVersions.swift in Sources */,
 				F5779EE4197B926AEF28AE4C /* Study.swift in Sources */,
 				272C7934BDEC4150AEE4170F /* MapSearch.swift in Sources */,

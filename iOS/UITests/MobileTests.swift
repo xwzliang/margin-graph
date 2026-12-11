@@ -2818,6 +2818,43 @@ private func notebookDocumentAction(_ label: String, in app: XCUIApplication) {
 }
 
 extension MobileTests {
+  func testPrintedPageNumberToolbarAndUndo() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let oldOrientation = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = oldOrientation.isValidInterfaceOrientation ? oldOrientation : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-samplePageNumbers"]
+    app.launch()
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name + app.debugDescription)
+      return item
+    }
+    func capture(_ name: String) {
+      let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      image.name = name
+      image.lifetime = .keepAlways
+      add(image)
+    }
+    button("book-Numbered field notes").tap()
+    button("Document Options").tap()
+    button("Single Page").tap()
+    capture("Printed footer visible")
+    button("Hide Page Numbers").tap()
+    XCTAssertTrue(button("Show Page Numbers").isHittable)
+    let undo = button("Undo")
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: undo)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed)
+    capture("Printed footer hidden")
+    undo.tap()
+    XCTAssertTrue(button("Redo").isEnabled)
+    button("Redo").tap()
+    button("Show Page Numbers").tap()
+    XCTAssertTrue(button("Hide Page Numbers").isHittable)
+  }
+
   func testNotebookPaneToolbars() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

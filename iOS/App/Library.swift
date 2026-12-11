@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -82,8 +83,19 @@ struct MobileApp: App {
             load(try sampleEPUB(in: library.root))
             return
           }
-          let sample = try samplePDF()
-          if CommandLine.arguments.contains("-sampleDeepLinks") {
+          let sample = try samplePDF(numbered: CommandLine.arguments.contains("-samplePageNumbers"))
+          if CommandLine.arguments.contains("-samplePageNumbers") {
+            load(sample) { book in
+              UserDefaults.standard.removeObject(forKey: PDFPageNumberPreferences.key(for: book.md5))
+              guard let topic = try fixture.allTopics().first, let pdf = PDFDocument(url: sample),
+                    let page = pdf.page(at: 0), let selection = page.selection(for: page.bounds(for: .cropBox))
+              else { return }
+              try fixture.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Field observation",
+                highlightText: selection.string ?? "", notesText: "Keep 41", startPage: 0,
+                highlightRects: PDFHighlightResolver.lineRects(from: selection, document: pdf)))
+              try self.refresh()
+            }
+          } else if CommandLine.arguments.contains("-sampleDeepLinks") {
             load(sample) { book in
               let topic = Topic(id: UUID(uuidString: "11111111-1111-4111-8111-111111111111")!,
                                 title: "Linked notebook", bookMD5List: [book.md5])

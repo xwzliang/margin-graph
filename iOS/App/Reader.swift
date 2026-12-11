@@ -165,8 +165,34 @@ private struct PageCards: Identifiable {
   let cards: [NoteCard]
 }
 
+@MainActor final class NotebookPDFView: PDFView {
+  let pageNumbers = PDFPageNumberFilter()
+  var hidesPageNumbers = false
+
+  override func copy(_ sender: Any?) {
+    guard hidesPageNumbers else { super.copy(sender); return }
+    if let text = readableSelection(currentSelection)?.string { UIPasteboard.general.string = text }
+  }
+}
+
+extension PDFView {
+  func readableSelection(_ selection: PDFSelection?) -> PDFSelection? {
+    guard let selection, let reader = self as? NotebookPDFView, reader.hidesPageNumbers else { return selection }
+    return reader.pageNumbers.excludingPageNumbers(from: selection)
+  }
+}
+
 @MainActor final class Pages: ObservableObject {
-  let view = PDFView()
+  let view = NotebookPDFView()
+  @Published private(set) var hidesPageNumbers = false
+  func setPageNumbersHidden(_ hidden: Bool) {
+    guard let book, view.document != nil else { return }
+    UserDefaults.standard.set(hidden, forKey: PDFPageNumberPreferences.key(for: book.md5))
+    view.hidesPageNumbers = hidden
+    view.clearSelection()
+    hidesPageNumbers = hidden
+  }
+
   @Published var player: AVPlayer?
   @Published var book: Document?
   @Published var page = 0
@@ -216,6 +242,8 @@ private struct PageCards: Identifiable {
     if let book, book.isMedia, FileManager.default.fileExists(atPath: library.source(book).path) {
       player = AVPlayer(url: library.source(book))
     }
+    hidesPageNumbers = book.map { !$0.isMedia && PDFPageNumberPreferences.isHidden(for: $0.md5) } ?? false
+    view.hidesPageNumbers = hidesPageNumbers
     view.document = book.flatMap { $0.isMedia ? nil : PDFDocument(url: library.source($0)) }
     applyPageAppearance()
     view.autoScales = true
@@ -230,11 +258,16 @@ private struct PageCards: Identifiable {
   }
   func find() {
     guard let pdf = view.document, !query.isEmpty else { return }
-    guard
-      let match = pdf.findString(
-        query, fromSelection: view.currentSelection, withOptions: .caseInsensitive)
-        ?? pdf.findString(query, fromSelection: nil, withOptions: .caseInsensitive)
-    else {
+    func next(after selection: PDFSelection?) -> PDFSelection? {
+      var cursor = selection
+      while let match = pdf.findString(query, fromSelection: cursor, withOptions: .caseInsensitive) {
+        if let readable = view.readableSelection(match) { return readable }
+        cursor = match
+      }
+      return nil
+    }
+    let current = view.currentSelection
+    guard let match = next(after: current) ?? (current == nil ? nil : next(after: nil)) else {
       message = "No matches"
       return
     }
@@ -353,7 +386,7 @@ private struct PageCards: Identifiable {
   }
 
   func excerpt(topic: UUID) throws -> NoteCard {
-    guard let pdf = view.document, let selection = view.currentSelection,
+    guard let pdf = view.document, let selection = view.readableSelection(view.currentSelection),
       let text = selection.string, !text.isEmpty
     else {
       throw DatabaseError.open("Touch and hold PDF text, adjust the selection, then tap Excerpt.")
@@ -800,6 +833,28 @@ struct Reader: View {
 
   private var notebook: some View {
     workspace
+    .task(id: pages.hidesPageNumbers ? pages.book?.filePath : nil) {
+      guard pages.hidesPageNumbers, let book = pages.book else { return }
+      let url = store.library.source(book), database = db
+      do {
+        let changes = try await Task.detached(priority: .utility) {
+          guard let pdf = PDFDocument(url: url) else { throw CocoaError(.fileReadCorruptFile) }
+          let cleaner = PDFNotePageNumberCleaner(document: pdf)
+          return try database.cardsForDocument(md5: book.md5).compactMap { card -> HighlightResize? in
+            let clean = cleaner.clean(card)
+            return clean == card ? nil : HighlightResize(before: card, after: clean)
+          }
+        }.value
+        guard !Task.isCancelled, pages.hidesPageNumbers, pages.book?.id == book.id, !changes.isEmpty else { return }
+        let applied = try database.transaction(immediate: true) {
+          let current = try changes.filter { try database.getCard(id: $0.before.id) == $0.before }
+          for edit in current { try edit.applyInTransaction(in: database, forward: true) }
+          return current
+        }
+        mapHistory.recordPageNumberCleanup(applied)
+        if !applied.isEmpty { try refresh() }
+      } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
+    }
     .onChange(of: pages.book?.filePath) { closeMenu() }
     .onChange(of: mode) { closeMenu() }
     .onChange(of: selected) { _, id in
@@ -1235,6 +1290,9 @@ struct Reader: View {
       }
     }
     if let book = pages.book, pages.view.document != nil {
+      if pages.hidesPageNumbers {
+        row("Share PDF without page numbers") { sharePDF(highlighted: nil) }
+      }
       ShareLink(item: store.library.source(book)) { Text("Share original PDF") }
     }
   }
@@ -1268,15 +1326,7 @@ struct Reader: View {
       row("Replace PDF or restore version") {
         if let book = pages.book { versions = VersionRequest(book: book) }
       }
-      row("Share highlighted PDF") {
-        store.run {
-          let file = try SharedFile("Highlighted.pdf")
-          guard pdf.write(to: file.url) else {
-            throw DatabaseError.open("Could not write the highlighted PDF.")
-          }
-          share = file
-        }
-      }
+      row("Share highlighted PDF") { sharePDF(highlighted: pdf) }
     }
 
     row("Bibliography", systemImage: "book.closed") { bibliography = true }
@@ -1433,6 +1483,7 @@ struct Reader: View {
         onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,
         onRedoPDFReplacement: menu.redo ? { openVersion(menu.book, .redo) } : nil)
       Divider()
+      row(pageNumberTitle, systemImage: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle", action: togglePageNumbers)
       row("More document actions") { fromDocument = true; paneMenu = .documentActions }
       if !layout.both { row("Notebook Settings") { fromDocument = true; paneMenu = .settings } }
     } else {
@@ -1478,9 +1529,34 @@ struct Reader: View {
     ink = pages.book
   }
 
+  private var pageNumberTitle: String { pages.hidesPageNumbers ? "Show Page Numbers" : "Hide Page Numbers" }
+
+  private func sharePDF(highlighted: PDFDocument?) {
+    guard let book = pages.book else { return }
+    let original = store.library.source(book)
+    let hide = pages.hidesPageNumbers
+    Task {
+      do {
+        let file = try SharedFile(highlighted == nil ? "Reading copy.pdf" : "Highlighted.pdf")
+        let input = file.url.deletingLastPathComponent().appendingPathComponent("Annotated source.pdf")
+        defer { if highlighted != nil { try? FileManager.default.removeItem(at: input) } }
+        if let highlighted, !highlighted.write(to: input) { throw DatabaseError.open("Could not write the highlighted PDF.") }
+        let source = highlighted == nil ? original : input
+        try await Task.detached(priority: .userInitiated) {
+          try PDFPageNumberExport.write(source: source, destination: file.url, hidingPageNumbers: hide)
+        }.value
+        share = file
+      } catch { store.error = error.localizedDescription }
+    }
+  }
+
+  private func togglePageNumbers() {
+    pages.setPageNumbersHidden(!pages.hidesPageNumbers)
+  }
+
   private func documentTools(_ layout: NotebookLayoutActions) -> some View {
     let reflow = pages.book.map(store.library.canReflow) == true
-    let slots = (layout.both ? 0 : 4) + 8 + (reflow ? 1 : 0)
+    let slots = (layout.both ? 0 : 4) + 9 + (reflow ? 1 : 0)
     return NotebookToolbar(slots: slots) { width, available in
       if !layout.both {
         back(width)
@@ -1498,6 +1574,10 @@ struct Reader: View {
           }
         }
         Spacer(minLength: 0)
+        if available >= CGFloat(slots) * 27 {
+          PaneTool(title: pageNumberTitle, icon: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle",
+                   width: width, selected: pages.hidesPageNumbers, action: togglePageNumbers)
+        }
         PaneTool(title: "Find", icon: "magnifyingglass", width: width, selected: search) { search.toggle() }
         PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: width) { contents = true }
           .disabled(pages.view.document?.outlineRoot == nil)
@@ -1732,7 +1812,7 @@ struct Reader: View {
           }
         }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewSelectionChanged, object: pages.view)) { _ in
-          selectingPDFText = pages.view.currentSelection?.string?.isEmpty == false
+          selectingPDFText = pages.view.readableSelection(pages.view.currentSelection)?.string?.isEmpty == false
         }
         .task(id: linkedPassage) {
           // SwiftUI can report the pane size before PDFKit has a viewport.

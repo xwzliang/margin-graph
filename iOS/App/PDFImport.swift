@@ -19,6 +19,7 @@ actor PDFImport {
   static func extract(_ pdf: PDFDocument, topic: UUID, hash: String, cards: [NoteCard]) throws
     -> [NoteCard]
   {
+    let cleaner = PDFPageNumberPreferences.isHidden(for: hash) ? PDFNotePageNumberCleaner(document: pdf) : nil
     var known = Set<Mark>()
     var notes = [Int: Set<String>]()
     for card in cards
@@ -67,18 +68,22 @@ actor PDFImport {
           let lines = boxes.map(rect)
           // Earlier mobile versions stored one enclosing rectangle.
           let legacy = Mark(lines: [rect(annotation.bounds)], note: note)
-          let mark = Mark(lines: Set(lines), note: note)
-          guard !known.contains(legacy), known.insert(mark).inserted else { continue }
+          guard !known.contains(legacy) else { continue }
           let text = boxes.compactMap {
             page.selection(for: $0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
           }
           .filter { !$0.isEmpty }.joined(separator: "\n")
-          result.append(
-            NoteCard(
-              topicId: topic, bookMD5: hash,
-              title: text.isEmpty && note.isEmpty ? "Page " + String(index + 1) : "",
-              highlightText: text, notesText: note, startPage: index, endPage: index,
-              colorIndex: color, highlightRects: lines))
+          var card = NoteCard(topicId: topic, bookMD5: hash,
+            title: text.isEmpty && note.isEmpty ? "Page " + String(index + 1) : "",
+            highlightText: text, notesText: note, startPage: index, endPage: index,
+            colorIndex: color, highlightRects: lines)
+          if let cleaner { card = cleaner.clean(card) }
+          if card.highlightRects.isEmpty {
+            guard !note.isEmpty, notes[index, default: []].insert(note).inserted else { continue }
+          } else {
+            guard known.insert(Mark(lines: Set(card.highlightRects), note: note)).inserted else { continue }
+          }
+          result.append(card)
         }
       }
     }

@@ -165,22 +165,26 @@ struct ShareSheet: UIViewControllerRepresentable {
 }
 
 @MainActor
-func samplePDF() throws -> URL {
-  let url = URL.temporaryDirectory.appending(path: "Field notes.pdf")
+func samplePDF(numbered: Bool = false) throws -> URL {
+  let url = URL.temporaryDirectory.appending(path: numbered ? "Numbered field notes.pdf" : "Field notes.pdf")
   try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590)).writePDF(to: url) {
     context in
-    for (heading, body) in [
+    for (index, (heading, body)) in [
       (
         "Field notes",
         "Select a sentence, then tap Excerpt to save it as a card. Explore your cards in Map or Outline."
       ), ("Active recall", "Use Review to practise recalling an idea before revealing your notes."),
-    ] {
+    ].enumerated() {
       context.beginPage()
       heading.draw(
         at: CGPoint(x: 32, y: 65),
         withAttributes: [
           .font: UIFont.boldSystemFont(ofSize: 32), .foregroundColor: UIColor.systemTeal,
         ])
+      if numbered {
+        "Page \(index + 41)".draw(at: CGPoint(x: 185, y: 550),
+          withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+      }
       body.draw(
         in: CGRect(x: 32, y: 130, width: 350, height: 380),
         withAttributes: [.font: UIFont.systemFont(ofSize: 19)])

@@ -112,7 +112,7 @@ extension Library {
       try MarginPackageExporter.exportPackage(
         baseName: name, documents: content.books, relativePaths: content.paths,
         topics: content.topics, cards: content.cards, mediaStorage: MediaStorage(library: self),
-        destinationURL: file.url, hiddenPageNumberDocumentMD5s: [])
+        destinationURL: file.url, hiddenPageNumberDocumentMD5s: Set(content.books.map(\.md5).filter(PDFPageNumberPreferences.isHidden)))
       return file
     } catch {
       try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent())

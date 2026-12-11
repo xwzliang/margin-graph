@@ -471,7 +471,7 @@ extension Pages {
     guard let pdf = view.document, let book else { throw DatabaseError.open("Open a PDF first.") }
     let passage: NoteCard
     let candidates: [NoteCard]
-    if view.currentSelection?.string?.isEmpty == false {
+    if view.readableSelection(view.currentSelection)?.string?.isEmpty == false {
       passage = try excerpt(topic: topic)
       candidates = cards
     } else if let selected, let card = cards.first(where: { $0.id == selected }) {

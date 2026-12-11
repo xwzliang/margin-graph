@@ -43,6 +43,71 @@ final class StudyTests: XCTestCase {
     }
   }
 
+  @MainActor func testPrintedPageNumbersInSelectionsAndPackages() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(numbered: true), db: db)
+    let url = library.source(book)
+    let original = try Data(contentsOf: url)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let pages = Pages()
+    defer { UserDefaults.standard.removeObject(forKey: PDFPageNumberPreferences.key(for: book.md5)) }
+    pages.show(book, library: library, cards: [])
+    let pdf = try XCTUnwrap(pages.view.document)
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let selection = try XCTUnwrap(page.selection(for: page.bounds(for: .cropBox)))
+    pages.setPageNumbersHidden(false)
+    pages.view.setCurrentSelection(selection, animate: false)
+    var card = try pages.excerpt(topic: topic.id)
+    XCTAssertTrue(card.highlightText.contains("Page 41"))
+    card.notesText = "Keep 41"
+    try db.insertCard(card)
+    pages.setPageNumbersHidden(true)
+    pages.view.setCurrentSelection(selection, animate: false)
+    let clean = try pages.excerpt(topic: topic.id)
+    XCTAssertTrue(clean.highlightText.contains("Field notes"))
+    XCTAssertFalse(clean.highlightText.contains("Page 41"))
+    let footer = try XCTUnwrap(pdf.findString("Page 41", withOptions: []).first)
+    pages.view.setCurrentSelection(footer, animate: false)
+    XCTAssertThrowsError(try pages.excerpt(topic: topic.id))
+    pages.view.clearSelection()
+    pages.query = "Page 41"
+    pages.find()
+    XCTAssertEqual(pages.message, "No matches")
+    pages.query = "Active recall"
+    pages.find()
+    XCTAssertEqual(pages.page, 1)
+    let annotation = PDFAnnotation(bounds: footer.bounds(for: page), forType: .highlight, withProperties: nil)
+    page.addAnnotation(annotation)
+    XCTAssertTrue(try PDFImport.extract(pdf, topic: topic.id, hash: book.md5, cards: []).isEmpty)
+    annotation.contents = "Keep this annotation"
+    let imported = try PDFImport.extract(pdf, topic: topic.id, hash: book.md5, cards: [])
+    XCTAssertEqual(imported.count, 1)
+    XCTAssertEqual(imported.first?.notesText, annotation.contents)
+    XCTAssertTrue(imported.first?.highlightRects.isEmpty == true)
+    XCTAssertTrue(try PDFImport.extract(pdf, topic: topic.id, hash: book.md5, cards: imported).isEmpty)
+    let reopened = Pages()
+    reopened.show(book, library: library, cards: [])
+    XCTAssertTrue(reopened.hidesPageNumbers)
+    let archive = try library.exportPackage(.document(book.id), db: db)
+    let copy = Library(id: UUID())
+    defer {
+      try? FileManager.default.removeItem(at: copy.root)
+      try? FileManager.default.removeItem(at: archive.url.deletingLastPathComponent())
+    }
+    let (restored, missing) = try copy.importMarginNote(archive.url)
+    XCTAssertEqual(missing, 0)
+    let exported = try XCTUnwrap(restored.allDocuments().first)
+    let text = try XCTUnwrap(PDFDocument(url: copy.source(exported))?.string)
+    XCTAssertTrue(text.contains("Field notes"))
+    XCTAssertFalse(text.contains("Page 41"))
+    XCTAssertFalse(text.contains("Page 42"))
+    let saved = try XCTUnwrap(restored.getCard(id: card.id))
+    XCTAssertFalse(saved.highlightText.contains("Page 41"))
+    XCTAssertEqual(saved.notesText, "Keep 41")
+    XCTAssertEqual(try Data(contentsOf: url), original)
+    XCTAssertTrue(try XCTUnwrap(db.getCard(id: card.id)).highlightText.contains("Page 41"))
+  }
+
   @MainActor func testInkVersionsAndTransfer() async throws {
     let db = try Database(inMemory: true)
     let input = try annotatedSample(samplePDF(), in: library.root)

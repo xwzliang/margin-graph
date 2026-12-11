@@ -51,7 +51,7 @@ import SwiftUI
   @objc private func selectionChanged() {
     pageBounds = []
     selectionLines = []
-    if perform != nil, let document = pdf.document, let selection = pdf.currentSelection {
+    if perform != nil, let document = pdf.document, let selection = pdf.readableSelection(pdf.currentSelection) {
       pageBounds = selection.pages.compactMap { page in
         guard page.document === document else { return nil }
         let rect = selection.bounds(for: page)

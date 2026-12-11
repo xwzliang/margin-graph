@@ -2145,3 +2145,9 @@ the same whitespace normalization used on save.
   Remove an unavailable sidebar from the view hierarchy. A zero-width
   frame can leave its text field in the iOS accessibility tree. Own its
   search and color filter at notebook level so either layout can restore it.
+
+- A PDFKit reader can hide a printed footer while its native text selection
+  still contains the underlying glyphs. Use the shared page-number filter
+  on selections before copying, finding, excerpting or resizing a highlight.
+  Track the mask in page coordinates through scroll and zoom. Verify both
+  the rendered footer and selectable text after a native package round trip.

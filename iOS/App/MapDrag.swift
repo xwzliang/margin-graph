@@ -77,6 +77,7 @@ struct MapHistory {
   private enum Change {
     case selection(PDFSelectionEdit)
     case resize(HighlightResize)
+    case pageNumbers([HighlightResize])
     case emphasis(PassageEmphasisEdit)
     case title(MapTitleEdit)
     case move(MapMove)
@@ -88,6 +89,7 @@ struct MapHistory {
 
   func label(redoing: Bool) -> String? {
     switch redoing ? redo.last : undo.last {
+    case .pageNumbers: return redoing ? "Redo Remove Page Numbers from Notes" : "Undo Remove Page Numbers from Notes"
     case .selection, .resize, .emphasis: return passageLabel(redoing: redoing)
     case .title: return redoing ? "Redo Edit Title" : "Undo Edit Title"
     case .creation: return passageLabel(redoing: redoing) ?? (redoing ? "Redo Create Note" : "Undo Create Note")
@@ -110,6 +112,9 @@ struct MapHistory {
     return (redoing ? "Redo " : "Undo ") + (edit.removing ? "Delete Emphasis" : "Emphasize")
   }
   mutating func record(_ edit: PDFSelectionEdit) { record(.selection(edit)) }
+  mutating func recordPageNumberCleanup(_ edits: [HighlightResize]) {
+    if !edits.isEmpty { record(.pageNumbers(edits)) }
+  }
   mutating func record(_ edit: HighlightResize) { record(.resize(edit)) }
   mutating func record(_ edit: PassageEmphasisEdit) { record(.emphasis(edit)) }
   mutating func record(_ edit: MapTitleEdit) { record(.title(edit)) }
@@ -128,6 +133,12 @@ struct MapHistory {
     case .selection(let edit):
       try edit.apply(in: db, forward: redoing)
       id = edit.before.id
+    case .pageNumbers(let edits):
+      guard let first = edits.first else { return nil }
+      try db.transaction(immediate: true) {
+        for edit in edits { try edit.applyInTransaction(in: db, forward: redoing) }
+      }
+      id = first.before.id
     case .resize(let edit):
       try edit.apply(in: db, forward: redoing)
       id = edit.before.id
