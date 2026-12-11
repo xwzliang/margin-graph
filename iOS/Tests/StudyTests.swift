@@ -404,6 +404,32 @@ final class StudyTests: XCTestCase {
     XCTAssertEqual(PDFDocument(url: library.source(book))?.pageCount, 2)
   }
 
+  @MainActor func testVideoExcerptPosterAndPlaybackBoundary() async throws {
+    let db = try Database(inMemory: true)
+    let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Color bars", withExtension: "mp4"))
+    let book = try await library.importSource(file, db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let url = library.source(book)
+    let duration = try await AVURLAsset(url: url).load(.duration).seconds
+    let range = try XCTUnwrap(MediaExcerpt.nextThirtySeconds(at: 0.5, duration: duration))
+    XCTAssertEqual(range.end, 2, accuracy: 0.01)
+    let hash = try MediaStorage(library: library).generateVideoPosterFrame(url: url, timestampSeconds: range.start)
+    let card = range.card(for: book, topic: topic.id, after: [], poster: hash)
+    _ = try MapNoteCreation(card: card, layer: nil).insert(in: db, attachedTo: book)
+    XCTAssertEqual(try db.getCard(id: card.id)?.highlightPicHash, hash)
+    XCTAssertNotNil(UIImage(contentsOfFile: try XCTUnwrap(library.imageURL(hash)).path))
+    let pages = Pages()
+    pages.show(book, library: library, cards: [card])
+    let player = try XCTUnwrap(pages.player)
+    let ended = XCTNSNotificationExpectation(name: .AVPlayerItemDidPlayToEndTime, object: player.currentItem)
+    pages.playPassage(from: 0.5, to: 1.5)
+    await fulfillment(of: [ended], timeout: 10)
+    XCTAssertEqual(player.currentTime().seconds, 1.5, accuracy: 0.1)
+    XCTAssertEqual(player.rate, 0)
+    pages.show(nil, library: library, cards: [])
+    XCTAssertNil(pages.player)
+  }
+
   func testAudioAndTimestamp() async throws {
     let db = try Database(inMemory: true)
     let input = library.root.appending(path: "recording.wav")
@@ -424,6 +450,19 @@ final class StudyTests: XCTestCase {
     )
     try db.insertCard(card)
     XCTAssertEqual(try db.getCard(id: card.id)?.videoStartTime, 0.5)
+    let nearEnd = try XCTUnwrap(MediaExcerpt.nextThirtySeconds(at: 0.75, duration: 1))
+    let excerpt = nearEnd.card(for: book, topic: topic.id, after: [card], poster: nil)
+    _ = try MapNoteCreation(card: excerpt, layer: nil).insert(in: db, attachedTo: book)
+    let saved = try XCTUnwrap(db.getCard(id: excerpt.id))
+    XCTAssertEqual(saved.bookMD5, book.md5)
+    XCTAssertEqual(saved.mediaType, "audio")
+    XCTAssertEqual(saved.videoStartTime, 0.75)
+    XCTAssertEqual(saved.videoEndTime, 1)
+    XCTAssertEqual(saved.colorIndex, 1)
+    XCTAssertEqual(MediaExcerpt.nextThirtySeconds(at: 9, duration: 60)?.end, 39)
+    XCTAssertNil(MediaExcerpt.nextThirtySeconds(at: 1, duration: 1))
+    XCTAssertNil(MediaExcerpt.nextThirtySeconds(at: .nan, duration: 10))
+    XCTAssertNil(MediaExcerpt.nextThirtySeconds(at: 0, duration: .infinity))
   }
 }
 

@@ -234,7 +234,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   or replace it. Tap **Apply**, then save the card. If automatic recognition
   misses words, choose a supported language and tap **Recognize again**.
   Check reading order on multi-column pages. Smaller crops often help.
-- Add timestamp cards during playback. Open a card to return to its source.
+- In an audio or video notebook, **Excerpt 30s** saves the passage starting
+  at the current playhead and stops at the end of the recording if sooner.
+  Video excerpts include a poster frame when one is available. Select the
+  card to replay its saved range. The media title switches documents and
+  the book icon opens Bibliography. For a single timestamp, use **Document
+  Options → Document actions → Add timestamp card**.
 - **Notebook Settings → Three View (3-View)** places the Mac outline to the
   left of the map and document. Use its search box, color filter or fold
   controls to find a card. Selecting a row also selects its map card and

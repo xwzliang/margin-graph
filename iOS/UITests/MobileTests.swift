@@ -1780,6 +1780,76 @@ extension MobileTests {
     XCTAssertFalse(app.staticTexts["Manage Study Documents"].exists)
   }
 
+  func testMediaExcerptToolbar() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMedia"]
+    app.launch()
+    let book = app.buttons["book-Field recording"]
+    XCTAssertTrue(book.waitForExistence(timeout: 15), app.debugDescription)
+    book.tap()
+    let excerpt = app.buttons["Excerpt 30s"]
+    let bibliography = app.buttons["Bibliography"].firstMatch
+    let switcher = app.buttons["Switch media document"]
+    XCTAssertTrue(excerpt.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "enabled == true"), object: excerpt)], timeout: 10), .completed)
+    XCTAssertLessThan(switcher.frame.maxX, bibliography.frame.midX)
+    XCTAssertLessThan(bibliography.frame.maxX, excerpt.frame.midX)
+    for button in [switcher, bibliography, excerpt] {
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame))
+    }
+    tapVisibleCenter(bibliography, in: app)
+    XCTAssertTrue(app.navigationBars["Citation"].waitForExistence(timeout: 6))
+    app.buttons["Done"].firstMatch.tap()
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Media reader toolbar"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tapVisibleCenter(excerpt, in: app)
+    playSavedExcerpt("00:00 - 00:30", in: app)
+  }
+
+  func testVideoExcerptToolbar() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleVideo"]
+    let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Color bars", withExtension: "mp4"))
+    app.launchEnvironment["MG_TEST_VIDEO"] = try Data(contentsOf: fixture).base64EncodedString()
+    app.launch()
+    let book = app.buttons["book-Color bars"]
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    book.tap()
+    let excerpt = app.buttons["Excerpt 30s"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: excerpt)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+    tapVisibleCenter(excerpt, in: app)
+    playSavedExcerpt("00:00 - 00:02", in: app)
+  }
+
+  private func playSavedExcerpt(_ range: String, in app: XCUIApplication) {
+    if !app.buttons["Edit Card"].exists {
+      tapVisibleCenter(app.buttons["Restore study pane"], in: app)
+    }
+    let edit = app.buttons["Edit Card"].firstMatch
+    let editable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: edit)
+    XCTAssertEqual(XCTWaiter.wait(for: [editable], timeout: 6), .completed)
+    tapVisibleCenter(edit, in: app)
+    let editor = app.navigationBars["Edit card"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 6))
+    XCTAssertTrue(editor.buttons["Save"].isEnabled)
+    let replay = app.buttons["Save and play " + range]
+    let form = app.collectionViews["cardEditor.form"].firstMatch
+    for _ in 0..<5 where !replay.isHittable { form.swipeUp() }
+    XCTAssertTrue(replay.isHittable, app.debugDescription)
+    replay.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["Excerpt 30s"].waitForExistence(timeout: 6))
+  }
+
   func testDocumentTabs() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

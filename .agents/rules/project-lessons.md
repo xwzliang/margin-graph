@@ -2252,3 +2252,16 @@ Measure the list content before fitting a sheet. An iPad can report the
 new window orientation while the sheet’s controls still have their old
 coordinates. Rotation tests should wait for the sheet header to recenter
 and use a full-screen capture to check the result.
+
+### Audio and video excerpt cards
+
+Capture the playhead at the tap and clamp the end to the actual media
+duration. The Mac and mobile card should carry the same source hash,
+time range and map placement. On iOS, observe AVPlayerItem.duration for
+the open item before enabling capture. Set forwardPlaybackEndTime when
+playing the card and clear it after playback ends so the full recording
+can play again. Test the early stop on an actual local media file.
+
+Audio excerpts can have neither text nor an image. Their saved timestamp
+is sufficient content for the editor. Keep text recognition available
+for a video poster and keep PDF page navigation off timestamp cards.

@@ -500,7 +500,7 @@ struct Editor: View {
     return cards.filter { !excluded.contains($0.id) }
   }
   private var canSave: Bool {
-    !card.searchableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    card.videoStartTime?.isFinite == true || !card.searchableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
   func commit(delete: Bool = false, opening: UUID? = nil, textLink: Bool = false) {
     do {
@@ -646,12 +646,14 @@ struct Editor: View {
           }
         }
         if let time = card.videoStartTime, original != nil {
-          Button("Save and open at " + time.formatted() + " seconds") {
+          let label = card.videoEndTime != nil && card.mapVideoBadge != nil
+            ? "Save and play " + (card.mapVideoBadge ?? "") : "Save and open at " + time.formatted() + " seconds"
+          Button(label) {
             commit()
             if error == nil { read(card, nil) }
           }
         }
-        if let page = card.startPage, original != nil,
+        if let page = card.startPage, card.videoStartTime == nil, original != nil,
           !card.usesPassageEditor || card.effectiveSegments.allSatisfy({ $0.rects.isEmpty })
         {
           Button("Save and read page \(page+1)") {
@@ -662,6 +664,7 @@ struct Editor: View {
         if original != nil { CopyDeepLink(url: card.deepLinkURL) }
         if original != nil { Button("Delete card", role: .destructive) { deleting = true } }
       }
+      .accessibilityIdentifier("cardEditor.form")
       .navigationTitle(original == nil ? "New card" : "Edit card").navigationBarTitleDisplayMode(
         .inline
       )

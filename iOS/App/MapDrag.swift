@@ -6,10 +6,13 @@ struct MapNoteCreation {
   let card: NoteCard
   let layer: UUID?
 
-  func insert(in db: Database) throws -> MapNoteCreation {
+  func insert(in db: Database, attachedTo book: Document? = nil) throws -> MapNoteCreation {
     try db.transaction(immediate: true) {
       guard try db.getTopic(id: card.topicId) != nil, try db.getCard(id: card.id) == nil else {
         throw DatabaseError.open("The notebook or note changed. Reopen the notebook.")
+      }
+      if let book, try !db.documentsForTopic(id: card.topicId).contains(where: { $0.id == book.id }) {
+        throw DatabaseError.open("The media is no longer attached to this notebook.")
       }
       try db.insertCard(card)
       try LayerDraft.include(card, in: layer, db: db)

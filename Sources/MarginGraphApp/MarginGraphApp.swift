@@ -1909,47 +1909,13 @@ final class AppModel: ObservableObject {
 
     func createVideoExcerptCard(startTime: Double, endTime: Double, title: String) {
         guard let activeDocument, let topicID = selectedTopicID else { return }
-        let cardID = UUID()
-
-        // Generate poster frame
-        var posterHash: String? = nil
-        let videoURL = URL(fileURLWithPath: activeDocument.filePath)
-        if let hash = try? mediaStorage.generateVideoPosterFrame(url: videoURL, timestampSeconds: startTime) {
-            posterHash = hash
-        }
-
-        // Layout position adjacent to existing cards
-        let lastPos = mindMapCards.last?.mindPos ?? CGPoint(x: 100, y: 100)
-        let lastH = mindMapCards.last.map { TreeLayout.estimatedCardHeight(for: $0, width: 220) } ?? 100.0
-        let mindPos = CGPoint(x: lastPos.x, y: lastPos.y + lastH + 56.0)
-
-        // Choose next distinct color index so notes are color-coded on the timeline
-        let nextColor = (mindMapCards.count) % 6
-
-        let card = NoteCard(
-            id: cardID,
-            topicId: topicID,
-            bookMD5: activeDocument.md5,
-            title: title,
-            highlightText: "",
-            notesText: "",
-            mindPos: mindPos,
-            startPage: 0,
-            endPage: 0,
-            startPos: nil,
-            endPos: nil,
-            colorIndex: nextColor,
-            highlightPicHash: posterHash,
-            mediaType: activeDocument.documentType == "audio" ? "audio" : "video",
-            videoStartTime: startTime,
-            videoEndTime: endTime,
-            createdAt: Date(),
-            updatedAt: Date()
-        )
-
+        guard let range = MediaExcerpt(start: startTime, end: endTime) else { return }
+        let poster = activeDocument.documentType == "audio" ? nil : try? mediaStorage.generateVideoPosterFrame(
+            url: URL(fileURLWithPath: activeDocument.filePath), timestampSeconds: startTime)
+        let card = range.card(for: activeDocument, topic: topicID, title: title, after: mindMapCards, poster: poster)
         try? database.insertCard(card)
         reloadStudySet()
-        selectedCardID = cardID
+        selectedCardID = card.id
         objectWillChange.send()
     }
 

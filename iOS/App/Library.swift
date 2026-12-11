@@ -1,3 +1,4 @@
+import AVFoundation
 import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -54,6 +55,26 @@ struct MobileApp: App {
           }
           if let flag = CommandLine.arguments.first(where: { ["-sampleMarkdown", "-sampleTextBook"].contains($0) }) {
             load(try sampleTextBook(flag == "-sampleMarkdown" ? .markdown : .text, in: library.root))
+            return
+          }
+          if CommandLine.arguments.contains("-sampleVideo"),
+             let encoded = ProcessInfo.processInfo.environment["MG_TEST_VIDEO"], let bytes = Data(base64Encoded: encoded) {
+            let url = library.root.appending(path: "Color bars.mp4")
+            try bytes.write(to: url)
+            load(url)
+            return
+          }
+          if CommandLine.arguments.contains("-sampleMedia") {
+            let url = library.root.appending(path: "Field recording.wav")
+            let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000)!
+            buffer.frameLength = buffer.frameCapacity
+            buffer.floatChannelData![0].update(repeating: 0, count: 8000)
+            do {
+              let file = try AVAudioFile(forWriting: url, settings: format.settings)
+              for _ in 0..<36 { try file.write(from: buffer) }
+            }
+            load(url)
             return
           }
           if CommandLine.arguments.contains("-sampleWord"), let encoded = ProcessInfo.processInfo.environment["MG_TEST_DOCX"],

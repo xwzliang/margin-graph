@@ -194,20 +194,7 @@ public struct MediaPlaybackContainerView: View {
                     onManageDocuments?()
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: isVideo ? "video.fill" : "waveform")
-                        .font(.system(size: 11))
-                        .foregroundStyle(isVideo ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color(red: 0.12, green: 0.60, blue: 0.42))
-                    Text(document.title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
+                MediaDocumentLabel(document: document)
             }
             .menuStyle(.borderlessButton)
             .frame(maxWidth: 320, alignment: .leading)
@@ -220,18 +207,9 @@ public struct MediaPlaybackContainerView: View {
 
             // Quick 30s Excerpt Button
             Button {
-                quickExcerpt(duration: 30)
+                quickExcerpt()
             } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "scissors")
-                        .font(.system(size: 10))
-                    Text("Excerpt 30s")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                .foregroundStyle(Color.accentColor)
+                QuickMediaExcerptLabel()
             }
             .buttonStyle(.plain)
             .help("Create note card covering the current 30 seconds")
@@ -252,35 +230,7 @@ public struct MediaPlaybackContainerView: View {
     // MARK: - Audio Player View
 
     private var audioPlayerView: some View {
-        VStack(spacing: 20) {
-            ZStack {
-                Circle()
-                    .fill(LinearGradient(
-                        colors: [Color(red: 0.12, green: 0.60, blue: 0.42), Color(red: 0.08, green: 0.40, blue: 0.28)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ))
-                    .frame(width: 140, height: 140)
-                    .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
-
-                Image(systemName: "waveform")
-                    .font(.system(size: 54, weight: .light))
-                    .foregroundStyle(.white)
-            }
-
-            VStack(spacing: 4) {
-                Text(document.title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-
-                Text(MediaDocumentHelper.formatDuration(currentTime) + " / " + MediaDocumentHelper.formatDuration(duration))
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.7))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        MediaAudioArtwork(title: document.title, time: currentTime, duration: duration)
     }
 
     private var loadingPlaceholder: some View {
@@ -794,10 +744,9 @@ public struct MediaPlaybackContainerView: View {
         coordinator.setRate(rate)
     }
 
-    private func quickExcerpt(duration excerptLen: Double) {
-        let start = max(0, coordinator.currentTime)
-        let end = min(coordinator.duration, start + excerptLen)
-        onCreateVideoCard?(start, end, "")
+    private func quickExcerpt() {
+        guard let range = MediaExcerpt.nextThirtySeconds(at: currentTime, duration: duration) else { return }
+        onCreateVideoCard?(range.start, range.end, "")
     }
 
     private func handleCardSelected(_ cardID: UUID?) {

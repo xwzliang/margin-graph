@@ -223,7 +223,19 @@ extension PDFView {
     if !query.isEmpty { restartFind() }
   }
 
-  @Published var player: AVPlayer?
+  @Published private(set) var player: AVPlayer?
+  @Published private(set) var mediaDuration: Double = 0
+  private var mediaEvents = Set<AnyCancellable>()
+
+  func playPassage(from start: Double, to end: Double?) {
+    guard let player, let item = player.currentItem, start.isFinite, start >= 0 else { return }
+    let stop = end ?? (start + 5)
+    guard stop.isFinite, stop > start else { return }
+    item.forwardPlaybackEndTime = CMTime(seconds: stop, preferredTimescale: 600)
+    player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero,
+                toleranceAfter: .zero)
+    player.play()
+  }
   @Published var book: Document?
   @Published var page = 0
   @Published private(set) var trail = PDFPageTrail()
@@ -279,10 +291,21 @@ extension PDFView {
     query = ""
     findEvents.removeAll()
     findInFlight = false
+    mediaEvents.removeAll()
+    mediaDuration = 0
     player?.pause()
     player = nil
     if let book, book.isMedia, FileManager.default.fileExists(atPath: library.source(book).path) {
-      player = AVPlayer(url: library.source(book))
+      let item = AVPlayerItem(url: library.source(book))
+      player = AVPlayer(playerItem: item)
+      item.publisher(for: \.duration).receive(on: DispatchQueue.main).sink { [weak self, weak item] value in
+        guard let self, let item, item === self.player?.currentItem else { return }
+        self.mediaDuration = value.seconds.isFinite ? max(0, value.seconds) : 0
+      }.store(in: &mediaEvents)
+      NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
+        .receive(on: DispatchQueue.main).sink { [weak item] _ in
+          item?.forwardPlaybackEndTime = .invalid
+        }.store(in: &mediaEvents)
     }
     hidesPageNumbers = book.map { !$0.isMedia && PDFPageNumberPreferences.isHidden(for: $0.md5) } ?? false
     view.hidesPageNumbers = hidesPageNumbers
@@ -580,6 +603,7 @@ struct Reader: View {
   @State private var selectionDraft: NoteCard?
   @State private var followID: UUID?
   @State private var picking = false
+  @State private var savingMediaExcerpt = false
   @State private var documentManager: StudyDocumentSheetMode?
   @State private var importAfterManager = false
   @State private var closing: Document?
@@ -650,7 +674,8 @@ struct Reader: View {
   func reveal(_ card: NoteCard, at line: HighlightRect? = nil) {
     pdfToolbarID = nil
     let source = card.reviewSource(in: books)
-    if card.startPage != nil || !card.highlightRects.isEmpty || !card.excerptSegments.isEmpty,
+    if card.videoStartTime == nil,
+      card.startPage != nil || !card.highlightRects.isEmpty || !card.excerptSegments.isEmpty,
       let book = source
     {
       if pages.book?.id != book.id { show(book) }
@@ -660,7 +685,7 @@ struct Reader: View {
       let book = source
     {
       if pages.book?.id != book.id { show(book) }
-      pages.player?.seek(to: CMTime(seconds: time, preferredTimescale: 600))
+      pages.playPassage(from: time, to: card.videoEndTime)
     }
   }
 
@@ -1452,6 +1477,9 @@ struct Reader: View {
   }
 
   @ViewBuilder private var documentItems: some View {
+    if let player = pages.player {
+      row("Add timestamp card", systemImage: "bookmark") { player.pause(); newCard() }
+    }
     if let book = pages.book, store.library.hasEBook(book) {
       if store.library.canReflow(book) {
         row("Reading Appearance", systemImage: "textformat.size", action: openAppearance)
@@ -1888,7 +1916,7 @@ struct Reader: View {
 
   private func documentTools(_ layout: NotebookLayoutActions) -> some View {
     let reflow = pages.book.map(store.library.canReflow) == true
-    let slots = (layout.both ? 0 : 4) + 9 + (reflow ? 1 : 0)
+    let slots = (layout.both ? 0 : 4) + (pages.player == nil ? 9 : 6) + (reflow ? 1 : 0)
     return NotebookToolbar(slots: slots) { width, available in
       if !layout.both {
         back(width)
@@ -1929,9 +1957,51 @@ struct Reader: View {
                    selected: paneMenu == .appearance, action: openAppearance)
             .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.appearance: $0] }
         }
+      } else if let book = pages.book, pages.player != nil {
+        Menu {
+          openDocuments
+          Button("Manage Documents…") { documentManager = .manage }
+        } label: {
+          MediaDocumentLabel(document: book).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Switch media document").accessibilityValue(book.title)
+        Spacer(minLength: 0)
+        PaneTool(title: "Bibliography", icon: "book.closed", width: width) { bibliography = true }
+        Button(action: excerptMedia) {
+          QuickMediaExcerptLabel().frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .disabled(pages.mediaDuration <= 0 || savingMediaExcerpt)
       } else { Spacer(minLength: 0) }
       optionsButton(width)
     }.accessibilityElement(children: .contain).accessibilityIdentifier("document.toolbar")
+  }
+
+  private func excerptMedia() {
+    guard !savingMediaExcerpt, let book = pages.book, let player = pages.player,
+          let range = MediaExcerpt.nextThirtySeconds(at: player.currentTime().seconds, duration: pages.mediaDuration)
+    else { return }
+    let library = store.library, database = db, targetLayer = layer
+    var card = range.card(for: book, topic: topic.id, after: displayed, poster: nil)
+    savingMediaExcerpt = true
+    Task {
+      defer { savingMediaExcerpt = false }
+      let poster = book.documentType == "video" ? await Task.detached(priority: .userInitiated) {
+        try? MediaStorage(library: library).generateVideoPosterFrame(url: library.source(book), timestampSeconds: range.start)
+      }.value : nil
+      guard store.db === database else { return }
+      store.run {
+        card.highlightPicHash = poster
+        let creation = try MapNoteCreation(card: card, layer: targetLayer).insert(in: database, attachedTo: book)
+        mapHistory.record(creation)
+        try refresh()
+        if pages.book?.id == book.id {
+          selected = creation.card.id
+          locate(creation.card.id)
+          pages.playPassage(from: range.start, to: range.end)
+        }
+        UIAccessibility.post(notification: .announcement, argument: "Media excerpt saved")
+      }
+    }
   }
 
   private var documentTabs: some View {
@@ -2192,16 +2262,13 @@ struct Reader: View {
 
   @ViewBuilder private func reader(wide: Bool, split: Bool) -> some View {
     if let player = pages.player {
-      VStack {
-        VideoPlayer(player: player)
-        Button("Add timestamp card", systemImage: "bookmark") {
-          player.pause()
-          editing = NoteCard(
-            topicId: topic.id, bookMD5: pages.book?.md5,
-            mediaType: pages.book?.documentType ?? "video",
-            videoStartTime: player.currentTime().seconds.finiteTime)
-        }.padding()
-      }
+      VideoPlayer(player: player) {
+        if let book = pages.book, book.documentType == "audio" {
+          TimelineView(.periodic(from: .now, by: 1)) { _ in
+            MediaAudioArtwork(title: book.title, time: player.currentTime().seconds.finiteTime ?? 0, duration: pages.mediaDuration)
+          }.background(Color.black).allowsHitTesting(false)
+        }
+      }.background(Color.black)
     } else if let pdf = pages.view.document {
       VStack(spacing: 0) {
         PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary,
