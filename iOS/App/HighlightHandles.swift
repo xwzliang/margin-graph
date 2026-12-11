@@ -95,6 +95,7 @@ struct HighlightResize {
             PassageMarks(current) == PassageMarks(expected) else {
         throw DatabaseError.open("This highlight changed. Select it again to adjust its boundaries.")
       }
+      current.bookMD5 = replacement.bookMD5
       current.highlightText = replacement.highlightText
       current.highlightRects = replacement.highlightRects
       current.startPage = replacement.startPage
@@ -296,7 +297,7 @@ struct HighlightResize {
   }
 }
 
-private extension UIView {
+extension UIView {
   var enclosingScroll: UIScrollView? {
     var parent = superview
     while let view = parent {

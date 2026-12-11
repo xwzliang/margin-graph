@@ -107,6 +107,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   you have moved away from the selected card. The same panel imports PDF
   highlights and opens replacement, restore and redo previews. Restore
   and redo appear only when the corresponding version exists.
+- Select a word by touch or use **Find** to open the passage toolbar beside
+  the selection. Tap a color to create a highlighted card immediately. With
+  a card selected, **As title**, **Add note** and **Merge** apply the text to
+  that card. A selection inside a single existing highlight can use its card
+  directly. **Emphasize** is available inside a saved highlight. **More**
+  offers undo and redo for these edits. Swipe the strip sideways in a narrow
+  pane to reach the five colors, comment, tag and web research buttons.
 - To resize a saved text highlight, choose **More → Adjust Highlight** and
   select its passage, or select the card in split view. Drag either blue
   handle and lift your finger to save. Holding near a vertical edge scrolls

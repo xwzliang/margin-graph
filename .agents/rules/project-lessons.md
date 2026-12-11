@@ -1934,6 +1934,17 @@ the same whitespace normalization used on save.
   Keep the divider's touch regions adjacent along its axis, and commit
   the pane size only when the drag ends.
 
+### Contextual PDF selection actions
+
+- Anchor the shared action row to the visible PDF selection in viewport
+  coordinates. Observe the PDF scroll view so scrolling and zoom keep the
+  row attached. Only the visible strip should intercept touches. Flip the
+  row at edges and dock it for a selection spanning the viewport.
+- Clear a consumed native selection after applying a card command. A long
+  press inside the previous selection can begin dragging the selected
+  text. Verify both a Find result and a new finger selection, horizontal
+  access to the swatches, and undo after changing a title or creating a card.
+
 ### Resizing a PDF passage on touchscreens
 
 - Put the two touch targets in the PDF viewport and convert between page

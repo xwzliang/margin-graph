@@ -74,6 +74,43 @@ enum SelectionUse: String, CaseIterable {
   }
 }
 
+/// A contextual command changes only the field owned by that command. Undo
+/// reads the current card so a later comment, rename or move survives.
+struct PDFSelectionEdit {
+  let use: SelectionUse
+  let before: NoteCard
+  let after: NoteCard
+
+  var name: String {
+    switch use {
+    case .title: return "Set Card Title"
+    case .notes: return "Add Note"
+    case .passage: return "Merge Passage"
+    }
+  }
+
+  func apply(in db: Database, forward: Bool) throws {
+    switch use {
+    case .title:
+      try MapTitleEdit(id: before.id, topic: before.topicId, original: before.title,
+                       replacement: after.title).apply(in: db, forward: forward)
+    case .notes:
+      let expected = forward ? before : after
+      try db.transaction(immediate: true) {
+        guard var card = try db.getCard(id: before.id), card.topicId == before.topicId,
+              card.notesText == expected.notesText, card.richComments == expected.richComments else {
+          throw DatabaseError.open("This note changed. Reopen the card to review it.")
+        }
+        card.notesText = forward ? after.notesText : before.notesText
+        card.updatedAt = Date()
+        try db.updateCard(card)
+      }
+    case .passage:
+      try HighlightResize(before: before, after: after).apply(in: db, forward: forward)
+    }
+  }
+}
+
 extension NoteCard {
   var usesPassageEditor: Bool {
     !excerptSegments.isEmpty || Set(highlightRects.map(\.page)).count > 1
@@ -120,9 +157,9 @@ struct SelectionPicker: View {
   let books: [Document]
   let selected: UUID?
   let pdf: PDFDocument?
-  let choose: (NoteCard) -> Void
   @Environment(\.dismiss) private var dismiss
-  @State private var use = SelectionUse.passage
+  @State var use = SelectionUse.passage
+  let choose: (NoteCard) -> Void
   @State private var query = ""
   @State private var error: String?
 

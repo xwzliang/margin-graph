@@ -1068,6 +1068,60 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testPDFSelectionActionsAtPassage() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleEndpointPassage"]
+    app.launch()
+    func tap(_ name: String) {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name)
+      XCTAssertTrue(app.frame.contains(item.frame), name)
+      item.tap()
+    }
+    tap("book-Field notes")
+    tap("Find")
+    let find = app.textFields["Find in PDF"]
+    find.tap()
+    find.typeText("Active\n")
+    let bar = app.scrollViews["PDF selection actions"].firstMatch
+    let title = app.buttons["pdf-selection-As title"].firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue(bar.exists && app.frame.contains(bar.frame))
+    XCTAssertTrue(bar.frame.contains(title.frame))
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "PDF selection actions"
+    shot.lifetime = .keepAlways
+    add(shot)
+    title.tap()
+    tap("More")
+    tap("Cards on this page")
+    tapPresentedCard("Active, Recall the idea before checking your notes.", in: app)
+    XCTAssertEqual(app.textFields["Title"].value as? String, "Active")
+    tap("Cancel")
+    tap("More")
+    tap("Undo Set Card Title")
+
+    // Select a word by touch as well as by Find. The native handles and
+    // word menu must leave the adjacent app controls usable.
+    let text = app.otherElements.matching(NSPredicate(format: "label BEGINSWITH 'Use Review to'")).firstMatch
+    XCTAssertTrue(text.waitForExistence(timeout: 6))
+    text.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).press(forDuration: 1)
+    let color = app.buttons["pdf-selection-color-1"].firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 6))
+    for _ in 0..<4 {
+      if color.exists && color.isHittable && bar.frame.contains(color.frame) { break }
+      bar.swipeLeft()
+    }
+    XCTAssertTrue(color.isHittable && bar.frame.contains(color.frame))
+    color.tap()
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+    tap("More")
+    tap("Undo Create Excerpt")
+    tap("More")
+    tap("Redo Create Excerpt")
+  }
+
   func testDragHighlightBoundary() {
     continueAfterFailure = false
     let app = XCUIApplication()

@@ -24,16 +24,21 @@ private final class HighlightTap: UITapGestureRecognizer {
 final class ReaderPDFHost: UIView {
   let pdf: PDFView
   let handles: HighlightHandles
+  let selectionBar: PDFSelectionBar
 
   init(_ pdf: PDFView) {
     self.pdf = pdf
     handles = HighlightHandles(pdf: pdf)
+    selectionBar = PDFSelectionBar(pdf: pdf)
     super.init(frame: .zero)
     clipsToBounds = true
     addSubview(pdf)
     addSubview(handles)
     handles.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     handles.frame = bounds
+    addSubview(selectionBar)
+    selectionBar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    selectionBar.frame = bounds
   }
 
   @available(*, unavailable)
@@ -63,6 +68,9 @@ struct PDFSurface: UIViewRepresentable {
   let view: PDFView
   var passage: HighlightPassage? = nil
   var save: ((HighlightResize) -> Void)? = nil
+  var hasSelectedCard = false
+  var covers: (([HighlightRect]) -> Bool)?
+  var selectionAction: ((PDFSelectionCommand) -> Void)?
   let tapped: (CGPoint) -> Void
   func makeCoordinator() -> Coordinator { Coordinator(tapped) }
   func makeUIView(context: Context) -> ReaderPDFHost {
@@ -74,8 +82,10 @@ struct PDFSurface: UIViewRepresentable {
     context.coordinator.action = tapped
     uiView.handles.save = save
     uiView.handles.update(passage)
+    uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction)
   }
   static func dismantleUIView(_ host: ReaderPDFHost, coordinator: Coordinator) {
+    host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: nil)
     host.handles.update(nil)
     host.handles.save = nil
     host.pdf.removeGestureRecognizer(coordinator.tap)
@@ -282,6 +292,18 @@ private struct PageCards: Identifiable {
       lines.filter { $0.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(local) }.map(\.id))
   }
 
+  func owners(of lines: [HighlightRect]) -> Set<UUID> {
+    var owners: Set<UUID>?
+    for line in lines {
+      let matches = Set((anchors[line.page] ?? []).filter {
+        $0.bounds.insetBy(dx: -2, dy: -2).contains(line.bounds)
+      }.map(\.id))
+      owners = owners?.intersection(matches) ?? matches
+      if owners?.isEmpty == true { return [] }
+    }
+    return owners ?? []
+  }
+
   func cardsOnPage(_ index: Int, cards: [NoteCard]) -> [NoteCard] {
     guard let book, let pdf = view.document, (0..<pdf.pageCount).contains(index) else { return [] }
     let lines = anchors[index] ?? []
@@ -376,6 +398,7 @@ struct Reader: View {
   @State private var editingLinksFor: UUID?
   @State private var editing: NoteCard?
   @State private var selection: NoteCard?
+  @State private var selectionUse = SelectionUse.passage
   @State private var selectionDraft: NoteCard?
   @State private var followID: UUID?
   @State private var picking = false
@@ -803,13 +826,13 @@ struct Reader: View {
                 store.run {
                   if let id = try mapHistory.reverse(redoing: redo, db: db) {
                     try refresh()
-                    selected = id
+                    selected = cards.contains { $0.id == id } ? id : nil
                   }
                 }
               }
             }
           }
-          Button("Use selection in card") { store.run { selection = try pages.excerpt(topic: topic.id) } }
+          Button("Use selection in card") { store.run { selectionUse = .passage; selection = try pages.excerpt(topic: topic.id) } }
           Button("Capture image excerpt") { crop = true }
           Button("Draw on PDF", systemImage: "pencil.tip") { ink = pages.book }
           Button("Import PDF highlights") {
@@ -937,7 +960,7 @@ struct Reader: View {
         self.selectionDraft = nil
       }
     }) { excerpt in
-      SelectionPicker(selection: excerpt, cards: cards, books: books, selected: selected, pdf: pages.view.document) {
+      SelectionPicker(selection: excerpt, cards: cards, books: books, selected: selected, pdf: pages.view.document, use: selectionUse) {
         selectionDraft = $0
       }
     }
@@ -1415,9 +1438,61 @@ struct Reader: View {
     }
   }
 
+  @Environment(\.openURL) private var openURL
+
+  private func selectionAction(_ action: PDFSelectionCommand) {
+    store.run {
+      var excerpt = try pages.excerpt(topic: topic.id)
+      let pdf = pages.view.document
+      let owners = pages.owners(of: excerpt.highlightRects)
+      let owner = owners.count == 1 ? cards.first {
+        owners.contains($0.id) && $0.reviewSource(in: books)?.id == pages.book?.id
+      } : nil
+      let target = cards.first { $0.id == selected } ?? owner
+      switch action {
+      case .copy:
+        pages.view.copy(nil)
+        pages.view.clearSelection()
+      case .emphasize:
+        emphasize()
+      case .asTitle, .addNote, .merge:
+        let use: SelectionUse = action == .asTitle ? .title : (action == .addNote ? .notes : .passage)
+        if let target, use.accepts(target, selection: excerpt, books: books) {
+          let changed = try use.draft(target, selection: excerpt, books: books, pdf: pdf)
+          if changed != target {
+            let edit = PDFSelectionEdit(use: use, before: target, after: changed)
+            try edit.apply(in: db, forward: true)
+            mapHistory.record(edit)
+            try refresh()
+            selected = target.id
+            locate(target.id)
+          }
+        } else {
+          selectionUse = use
+          selection = excerpt
+        }
+        pages.view.clearSelection()
+      case .highlight(let index):
+        excerpt.colorIndex = index
+        let creation = try MapNoteCreation(card: excerpt, layer: layer).insert(in: db)
+        mapHistory.record(creation)
+        pages.view.clearSelection()
+        try refresh()
+        selected = creation.card.id
+        locate(creation.card.id)
+      case .comment, .tag:
+        editing = target ?? excerpt
+      case .research:
+        var url = URLComponents(string: "https://www.google.com/search")
+        url?.queryItems = [URLQueryItem(name: "q", value: excerpt.highlightText)]
+        if let address = url?.url { openURL(address) }
+      }
+    }
+  }
+
   private var reuseSelectionButton: some View {
     Button("Use selection in card", systemImage: "rectangle.stack.badge.plus") {
-      store.run { selection = try pages.excerpt(topic: topic.id) }
+      store.run { selectionUse = .passage; selection = try pages.excerpt(topic: topic.id) }
     }.labelStyle(.iconOnly)
   }
 
@@ -1449,7 +1524,8 @@ struct Reader: View {
             Text(pages.message).font(.caption)
           }.padding(8)
         }
-        PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary) { point in
+        PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary, hasSelectedCard: selected != nil,
+                   covers: { !pages.owners(of: $0).isEmpty }, selectionAction: selectionAction) { point in
           let edits = pages.removalEdits(at: point, cards: cards, books: books)
           if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits); return }
           let ids = pages.hits(at: point)

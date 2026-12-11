@@ -1096,6 +1096,65 @@ extension StudyTests {
     XCTAssertEqual(updated.emphasisRects, wordLines)
   }
 
+  @MainActor func testPDFSelectionToolbarPlacement() throws {
+    let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
+    func place(_ first: CGRect, _ last: CGRect, width: CGFloat = 720) throws -> (frame: CGRect, edge: CGFloat?) {
+      let placement = try XCTUnwrap(PDFSelectionBar.placement(in: bounds, first: first, last: last,
+                                                               size: CGSize(width: width, height: 44)))
+      XCTAssertTrue(bounds.contains(placement.frame))
+      return placement
+    }
+    let top = CGRect(x: -5, y: 12, width: 35, height: 15)
+    let bottom = CGRect(x: 280, y: 210, width: 44, height: 18)
+    let below = try place(top, top, width: 180)
+    XCTAssertEqual(below.edge, below.frame.minY)
+    XCTAssertGreaterThan(below.frame.minY, top.maxY)
+    let above = try place(bottom, bottom, width: 200)
+    XCTAssertEqual(above.edge, above.frame.maxY)
+    XCTAssertLessThan(above.frame.maxY, bottom.minY)
+    let docked = try place(top, bottom)
+    XCTAssertNil(docked.edge)
+    XCTAssertEqual(docked.frame.width, 312)
+  }
+
+  func testPDFSelectionEditUndoPreservesOtherFields() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Field notes")
+    try db.insertTopic(topic)
+    let card = NoteCard(topicId: topic.id, title: "Before", notesText: "First")
+    try db.insertCard(card)
+    let book = Document(title: "Field notes", filePath: "local.pdf", md5: "local", totalPages: 1)
+    let selection = NoteCard(topicId: topic.id, bookMD5: book.md5, highlightText: "Evidence", startPage: 0,
+                             highlightRects: [HighlightRect(page: 0, x: 1, y: 2, width: 20, height: 10)])
+    var history = MapHistory()
+    for use in [SelectionUse.passage, .notes, .title] {
+      let old = try XCTUnwrap(db.getCard(id: card.id))
+      let edit = PDFSelectionEdit(use: use, before: old, after: try use.draft(old, selection: selection, books: [book]))
+      try edit.apply(in: db, forward: true)
+      history.record(edit)
+    }
+    var saved = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertEqual(saved.bookMD5, book.md5)
+    XCTAssertEqual(saved.title, "Evidence")
+    XCTAssertEqual(saved.notesText, "First\n\nEvidence")
+    saved.tags = ["other edit"]
+    try db.updateCard(saved)
+    for _ in 0..<3 { _ = try history.reverse(redoing: false, db: db) }
+    let undone = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertEqual(undone.tags, saved.tags)
+    XCTAssertEqual(undone.title, card.title)
+    XCTAssertEqual(undone.notesText, card.notesText)
+    XCTAssertEqual(undone.bookMD5, card.bookMD5)
+    for _ in 0..<3 { _ = try history.reverse(redoing: true, db: db) }
+    XCTAssertEqual(try db.getCard(id: card.id)?.highlightRects, selection.highlightRects)
+    _ = try history.reverse(redoing: false, db: db)
+    var reformatted = try XCTUnwrap(db.getCard(id: card.id))
+    reformatted.richComments = [RichNoteComment(text: "Evidence", rtf: Data("styled".utf8))]
+    try db.updateCard(reformatted)
+    XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
+    XCTAssertEqual(try db.getCard(id: card.id)?.notesText, saved.notesText)
+  }
+
   @MainActor func testResizeOnePassagePreservesCustomTextAndUndo() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
