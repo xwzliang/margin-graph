@@ -1,4 +1,5 @@
 import AVKit
+import Combine
 import PDFKit
 import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
@@ -216,6 +217,7 @@ extension PDFView {
     view.hidesPageNumbers = hidden
     view.clearSelection()
     hidesPageNumbers = hidden
+    if !query.isEmpty { restartFind() }
   }
 
   @Published var player: AVPlayer?
@@ -223,8 +225,16 @@ extension PDFView {
   @Published var page = 0
   @Published private(set) var trail = PDFPageTrail()
   private var trails: [UUID: PDFPageTrail] = [:]
-  @Published var query = ""
-  @Published var message = ""
+  @Published var query = "" { didSet { if query != oldValue { restartFind() } } }
+  @Published private(set) var finding = false
+  @Published private(set) var matchCount = 0
+  @Published private(set) var matchIndex = 0
+  private var matches: [PDFSelection] = []
+  private var findEvents = Set<AnyCancellable>()
+  private var findDelay: Task<Void, Never>?
+  private var findInFlight = false
+  private var acceptsMatches = false
+  private var findReady = false
   private var anchors: [Int: [(id: UUID, bounds: CGRect)]] = [:]
   private(set) var emphasisAnchors: [Int: [(id: UUID, line: HighlightRect)]] = [:]
   private var marks: [PDFAnnotation] = []
@@ -264,7 +274,8 @@ extension PDFView {
     if let previous = self.book { trails[previous.id] = trail }
     self.book = book
     query = ""
-    message = ""
+    findEvents.removeAll()
+    findInFlight = false
     player?.pause()
     player = nil
     if let book, book.isMedia, FileManager.default.fileExists(atPath: library.source(book).path) {
@@ -273,6 +284,7 @@ extension PDFView {
     hidesPageNumbers = book.map { !$0.isMedia && PDFPageNumberPreferences.isHidden(for: $0.md5) } ?? false
     view.hidesPageNumbers = hidesPageNumbers
     view.document = book.flatMap { $0.isMedia ? nil : PDFDocument(url: library.source($0)) }
+    observeFind()
     applyPageAppearance()
     view.autoScales = true
     mark(cards)
@@ -308,22 +320,76 @@ extension PDFView {
     view.go(to: p)
     page = pdf.index(for: p)
   }
-  func find() {
-    guard let pdf = view.document, !query.isEmpty else { return }
-    func next(after selection: PDFSelection?) -> PDFSelection? {
-      var cursor = selection
-      while let match = pdf.findString(query, fromSelection: cursor, withOptions: .caseInsensitive) {
-        if let readable = view.readableSelection(match) { return readable }
-        cursor = match
-      }
-      return nil
+  private func observeFind() {
+    guard let pdf = view.document else { return }
+    let center = NotificationCenter.default
+    center.publisher(for: .PDFDocumentDidFindMatch, object: pdf)
+      .receive(on: DispatchQueue.main).sink { [weak self] event in
+        guard let self, event.object as? PDFDocument === view.document, acceptsMatches,
+              let match = event.userInfo?[PDFDocumentFoundSelectionKey] as? PDFSelection,
+              let readable = view.readableSelection(match) else { return }
+        matches.append(readable)
+      }.store(in: &findEvents)
+    center.publisher(for: .PDFDocumentDidEndFind, object: pdf)
+      .receive(on: DispatchQueue.main).sink { [weak self] event in
+        guard let self, event.object as? PDFDocument === view.document else { return }
+        findInFlight = false
+        if acceptsMatches {
+          acceptsMatches = false
+          matchCount = matches.count
+          finding = false
+          showMatch()
+        }
+        startFindIfReady()
+      }.store(in: &findEvents)
+  }
+
+  private func restartFind() {
+    findDelay?.cancel()
+    findReady = false
+    if acceptsMatches {
+      acceptsMatches = false
+      view.document?.cancelFindString()
     }
-    let current = view.currentSelection
-    guard let match = next(after: current) ?? (current == nil ? nil : next(after: nil)) else {
-      message = "No matches"
-      return
+    matches.removeAll()
+    matchCount = 0
+    matchIndex = 0
+    view.highlightedSelections = nil
+    view.clearSelection()
+    finding = !query.isEmpty && view.document != nil
+    guard finding else { return }
+    findDelay = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+      self?.findReady = true
+      self?.startFindIfReady()
     }
-    message = ""
+  }
+
+  // PDFKit sends an end notification even for a cancelled search. Drain
+  // that run before accepting matches for a new query on the same PDF.
+  private func startFindIfReady() {
+    guard findReady, !findInFlight, let pdf = view.document else { return }
+    findReady = false
+    findInFlight = true
+    acceptsMatches = true
+    pdf.beginFindString(query, withOptions: .caseInsensitive)
+  }
+
+  func stepMatch(forward: Bool) {
+    guard matchCount > 0 else { return }
+    matchIndex = (matchIndex + (forward ? 1 : matchCount - 1)) % matchCount
+    showMatch()
+  }
+
+  private func showMatch() {
+    guard let pdf = view.document, matches.indices.contains(matchIndex) else { return }
+    let match = matches[matchIndex]
+    // The text field owns keyboard focus. PDFKit can suppress its native
+    // selection tint then; highlightedSelections stays visible in the PDF.
+    if let marker = match.copy() as? PDFSelection {
+      marker.color = UIColor.systemBlue.withAlphaComponent(0.30)
+      view.highlightedSelections = [marker]
+    }
     let origin = page
     view.setCurrentSelection(match, animate: true)
     view.go(to: match)
@@ -751,6 +817,7 @@ struct Reader: View {
                       showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       VStack(spacing: 0) {
         documentTools(layout)
+        if search && pages.view.document != nil { findBar }
         if !books.isEmpty { documentTabs }
         reader(wide: wide, split: layout.both)
       }
@@ -1664,6 +1731,46 @@ struct Reader: View {
     }
   }
 
+  private func closeFind() {
+    findingText = false
+    search = false
+    pages.query = ""
+  }
+
+  private func findButton(_ label: String, _ icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityLabel(label)
+  }
+
+  private var findBar: some View {
+    HStack(spacing: 0) {
+      Image(systemName: "magnifyingglass").padding(.trailing, 6).accessibilityHidden(true)
+      TextField("Search in document…", text: $pages.query)
+        .accessibilityLabel("Find in PDF").autocorrectionDisabled().textInputAutocapitalization(.never)
+        .focused($findingText).submitLabel(.next).onSubmit {
+          pages.stepMatch(forward: true)
+          findingText = false
+        }
+        .onAppear { findingText = true }
+      if pages.matchCount > 0 {
+        Text("\(pages.matchIndex + 1) of \(pages.matchCount)").monospacedDigit()
+          .accessibilityIdentifier("pdf.find.count")
+        findButton("Previous Match", "chevron.up") { pages.stepMatch(forward: false) }
+          .keyboardShortcut(.return, modifiers: .shift)
+        findButton("Next Match", "chevron.down") { pages.stepMatch(forward: true) }
+      } else if !pages.query.isEmpty {
+        Text(pages.finding ? "Searching…" : "No matches")
+      }
+      findButton("Close PDF Find", "xmark.circle.fill", action: closeFind)
+        .keyboardShortcut(.cancelAction)
+    }
+    .font(.system(size: 13)).foregroundStyle(.secondary)
+    .padding(.leading, 12).padding(.trailing, 2)
+    .background(Color(uiColor: .secondarySystemBackground))
+    .overlay(alignment: .bottom) { Rectangle().fill(MarginNoteTheme.separatorColor).frame(height: 0.5) }
+  }
+
   private func documentTools(_ layout: NotebookLayoutActions) -> some View {
     let reflow = pages.book.map(store.library.canReflow) == true
     let slots = (layout.both ? 0 : 4) + 9 + (reflow ? 1 : 0)
@@ -1688,7 +1795,9 @@ struct Reader: View {
           PaneTool(title: pageNumberTitle, icon: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle",
                    width: width, selected: pages.hidesPageNumbers, action: togglePageNumbers)
         }
-        PaneTool(title: "Find", icon: "magnifyingglass", width: width, selected: search) { search.toggle() }
+        PaneTool(title: "Find", icon: "magnifyingglass", width: width, selected: search) {
+          if search { closeFind() } else { search = true }
+        }
         PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: width) { contents = true }
           .disabled(pages.view.document?.outlineRoot == nil)
         PaneTool(title: "Bibliography", icon: "book.closed", width: width) { bibliography = true }
@@ -1971,19 +2080,10 @@ struct Reader: View {
       }
     } else if let pdf = pages.view.document {
       VStack(spacing: 0) {
-        if search {
-          HStack {
-            TextField("Find in PDF", text: $pages.query).focused($findingText).textFieldStyle(.roundedBorder).onSubmit {
-              pages.find()
-            }
-            Button("Next") { pages.find() }
-            Text(pages.message).font(.caption)
-          }.padding(8)
-        }
         PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary,
                    capture: capturingRectangle ? saveRectangle : nil, hasSelectedCard: selected != nil,
-                   covers: { !pages.owners(of: $0).isEmpty }, savedHighlight: savedHighlight, savedAction: savedAction,
-                   selectionAction: selectionAction) { point in
+                   covers: { !pages.owners(of: $0).isEmpty }, savedHighlight: findingText ? nil : savedHighlight, savedAction: savedAction,
+                   selectionAction: findingText ? nil : selectionAction) { point in
           let edits = pages.removalEdits(at: point, cards: cards, books: books)
           if edits.count == 1, let edit = edits.first { showEmphasis(edit); return }
           if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits, tappedUnderline: true); return }

@@ -3182,3 +3182,61 @@ extension MobileTests {
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).exists)
   }
 }
+
+extension MobileTests {
+  func testLivePDFFindBar() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    app.buttons["Find"].tap()
+    let field = app.textFields["Find in PDF"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("notes")
+    let count = app.staticTexts["pdf.find.count"]
+    func check(_ value: String, page: String) {
+      let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", value), object: count)
+      XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed)
+      XCTAssertTrue(pdfTab(at: page, in: app).exists)
+    }
+    check("1 of 2", page: "1 / 2")
+    let previous = app.buttons["Previous Match"].firstMatch
+    let next = app.buttons["Next Match"].firstMatch
+    let close = app.buttons["Close PDF Find"]
+    let tab = app.buttons["Document tab Field notes"]
+    XCTAssertGreaterThanOrEqual(field.frame.minY, app.buttons["Find"].frame.maxY - 1)
+    XCTAssertLessThanOrEqual(close.frame.maxY, tab.frame.minY + 1)
+    XCTAssertLessThan(field.frame.maxX, previous.frame.midX)
+    XCTAssertLessThan(previous.frame.midX, next.frame.midX)
+    XCTAssertLessThan(next.frame.midX, close.frame.midX)
+    tapVisibleCenter(previous, in: app)
+    check("2 of 2", page: "2 / 2")
+    XCTAssertFalse(app.scrollViews["PDF selection actions"].exists)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "PDF Find matches"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tapVisibleCenter(next, in: app)
+    check("1 of 2", page: "1 / 2")
+    field.tap()
+    field.typeText("\n")
+    check("2 of 2", page: "2 / 2")
+    XCTAssertTrue(app.scrollViews["PDF selection actions"].waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("xyz")
+    XCTAssertTrue(app.staticTexts["No matches"].waitForExistence(timeout: 5))
+    XCTAssertFalse(previous.exists)
+    tapVisibleCenter(close, in: app)
+    XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+    app.buttons["Find"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 4))
+    XCTAssertFalse(count.exists)
+    XCTAssertFalse(app.staticTexts["No matches"].exists)
+  }
+}

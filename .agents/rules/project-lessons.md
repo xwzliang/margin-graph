@@ -2197,3 +2197,9 @@ Deliver PDFKit result counts after the Mac representable finishes
 left the Find bar showing “No matches” even while the PDF highlighted a
 real result. Key cached results by document and query. Verify both the
 selected passage and the counter when stepping past either end.
+
+On iOS, debounce typing and finish receiving the cancelled PDFKit search
+before starting another one on the same document. Scope match events to
+the open PDF, filter hidden footers, and keep an explicit viewport highlight
+while the Find field has keyboard focus. Test changing a query during the
+first search, closing the bar, and using the result as an excerpt.

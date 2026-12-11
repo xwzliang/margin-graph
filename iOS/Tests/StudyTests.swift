@@ -71,10 +71,10 @@ final class StudyTests: XCTestCase {
     XCTAssertThrowsError(try pages.excerpt(topic: topic.id))
     pages.view.clearSelection()
     pages.query = "Page 41"
-    pages.find()
-    XCTAssertEqual(pages.message, "No matches")
+    try await waitForPDFFind(pages)
+    XCTAssertEqual(pages.matchCount, 0)
     pages.query = "Active recall"
-    pages.find()
+    try await waitForPDFFind(pages)
     XCTAssertEqual(pages.page, 1)
     let box = footer.bounds(for: page).insetBy(dx: -3, dy: -3)
     let region = try XCTUnwrap(PDFCaptureRegion(page: page, from: box.origin, to: CGPoint(x: box.maxX, y: box.maxY)))
@@ -351,7 +351,7 @@ final class StudyTests: XCTestCase {
     let pages = Pages()
     pages.show(book, library: library, cards: [])
     pages.query = "Active recall"
-    pages.find()
+    try await waitForPDFFind(pages)
     let card = try pages.excerpt(topic: topic.id)
     XCTAssertEqual(card.startPage, 1)
     XCTAssertFalse(card.highlightRects.isEmpty)
@@ -1394,7 +1394,7 @@ extension StudyTests {
     pages.show(book, library: library, cards: [])
     let pdf = try XCTUnwrap(pages.view.document)
     pages.query = "Active recall"
-    pages.find()
+    try await waitForPDFFind(pages)
     var legacy = try pages.excerpt(topic: topic.id)
     let heading = try XCTUnwrap(legacy.highlightRects.first)
     legacy.startPos = CGPoint(x: heading.bounds.minX + 1, y: heading.bounds.midY)
@@ -1414,10 +1414,10 @@ extension StudyTests {
     XCTAssertEqual(pages.hits(at: point), [legacy.id])
     XCTAssertEqual(pages.cardsOnPage(1, cards: [imported]).map(\.id), [legacy.id])
     pages.query = "recalling"
-    pages.find()
+    try await waitForPDFFind(pages)
     XCTAssertThrowsError(try pages.emphasisEdits(topic: topic.id, selected: nil, cards: [imported], books: [book]))
     pages.query = "Active"
-    pages.find()
+    try await waitForPDFFind(pages)
     let mark = try XCTUnwrap(pages.emphasisEdits(topic: topic.id, selected: nil, cards: [imported], books: [book]).first)
     try mark.apply(in: db, forward: true)
     XCTAssertEqual(try db.getCard(id: legacy.id)?.highlightRects, [])
@@ -1428,7 +1428,7 @@ extension StudyTests {
     XCTAssertThrowsError(try mark.apply(in: db, forward: false))
 
     pages.query = "Field notes"
-    pages.find()
+    try await waitForPDFFind(pages)
     let first = try pages.excerpt(topic: topic.id)
     let firstLine = try XCTUnwrap(first.highlightRects.first)
     let draft = try SelectionUse.passage.draft(imported, selection: first, books: [book], pdf: pdf)
@@ -1527,14 +1527,14 @@ extension StudyTests {
     pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
     pages.show(book, library: library, cards: [])
     pages.query = "Active recall"
-    pages.find()
+    try await waitForPDFFind(pages)
     XCTAssertEqual(pages.page, 1, "The page counter must follow the search match")
     var first = try pages.excerpt(topic: topic.id)
     first.notesText = "Keep this note"
     first.tags = ["Study"]
     try db.insertCard(first)
     pages.query = "Field notes"
-    pages.find()
+    try await waitForPDFFind(pages)
     let second = try pages.excerpt(topic: topic.id)
     let draft = try SelectionUse.passage.draft(first, selection: second, books: [book])
     XCTAssertTrue(try XCTUnwrap(db.getCard(id: first.id)).excerptSegments.isEmpty)
@@ -3222,5 +3222,53 @@ extension StudyTests {
     XCTAssertFalse(trail.canGoForward)
     XCTAssertEqual(trail.visits, [0, 5, 6, 9])
     XCTAssertEqual(trail.step(forward: false), 6)
+  }
+}
+
+@MainActor private func waitForPDFFind(_ pages: Pages) async throws {
+  let clock = ContinuousClock()
+  let deadline = clock.now.advanced(by: .seconds(5))
+  while pages.finding, clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+  XCTAssertFalse(pages.finding, "PDFKit should finish searching for " + pages.query)
+}
+
+extension StudyTests {
+  @MainActor func testLivePDFFindNavigationAndReset() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let pages = Pages()
+    pages.show(book, library: library, cards: [])
+    // Change queries while the old PDFKit operation is delivering events.
+    let token = NotificationCenter.default.addObserver(forName: .PDFDocumentDidBeginFind,
+      object: pages.view.document, queue: .main) { _ in
+      MainActor.assumeIsolated {
+        if pages.query == "discard" { pages.query = "NoTeS" }
+      }
+    }
+    defer { NotificationCenter.default.removeObserver(token) }
+    pages.query = "discard"
+    try await waitForPDFFind(pages)
+    XCTAssertEqual(pages.matchCount, 2)
+    XCTAssertEqual(pages.matchIndex, 0)
+    XCTAssertEqual(pages.page, 0)
+    pages.stepMatch(forward: false)
+    XCTAssertEqual(pages.view.highlightedSelections?.first?.pages.first, pages.view.document?.page(at: 1))
+    XCTAssertEqual(pages.matchIndex, 1)
+    XCTAssertEqual(pages.page, 1)
+    XCTAssertEqual(pages.view.currentSelection?.string?.lowercased(), "notes")
+    pages.stepMatch(forward: true)
+    XCTAssertEqual(pages.matchIndex, 0)
+    XCTAssertEqual(pages.page, 0)
+    pages.query = "missing phrase"
+    try await waitForPDFFind(pages)
+    XCTAssertEqual(pages.matchCount, 0)
+    XCTAssertTrue(pages.view.highlightedSelections?.isEmpty ?? true)
+    XCTAssertNil(pages.view.currentSelection?.string)
+    pages.query = "notes"
+    pages.show(nil, library: library, cards: [])
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(pages.query, "")
+    XCTAssertEqual(pages.matchCount, 0)
+    XCTAssertFalse(pages.finding)
   }
 }

@@ -219,8 +219,8 @@ struct MobileApp: App {
               guard let topic = try fixture.allTopics().first else { return }
               let pages = Pages()
               pages.show(book, library: self.library, cards: [], page: 1)
-              pages.query = "Active recall"
-              pages.find()
+              let selection = pages.view.document?.findString("Active recall", withOptions: []).first
+              pages.view.setCurrentSelection(selection, animate: false)
               var card = try pages.excerpt(topic: topic.id)
               if CommandLine.arguments.contains("-sampleEndpointPassage"), let line = card.highlightRects.first {
                 card.title = "Legacy passage"

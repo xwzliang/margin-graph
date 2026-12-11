@@ -117,6 +117,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   results. Search uses the same word and prefix index as the Mac.
 - Use the bookmark button or its adjacent bookmarks list to save the current PDF page, return to a saved
   page, or swipe to remove a bookmark. Bookmarks travel with the database.
+- Tap the document toolbar’s magnifying glass to search the current PDF.
+  Matches appear as you type. The counter shows your position, and the up
+  and down arrows wrap between the first and last result. The selected
+  match can be excerpted. Close the Find bar to clear the search.
 - Scroll or tap blank paper to show the page number at the bottom of the
   document. Tap the number, press **⌘G**, or choose **Document Options →
   More document actions → Go to Page…** to jump. The arrows beside the menu
