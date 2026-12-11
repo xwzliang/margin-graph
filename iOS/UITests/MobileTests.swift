@@ -1068,6 +1068,60 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testPDFPassageEmphasis() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    openStudy(app)
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    book.tap()
+    tap("Find")
+    let search = app.textFields["Find in PDF"]
+    search.tap()
+    search.typeText("Field notes\n")
+    tap("Excerpt")
+    app.textFields["Title"].tap()
+    app.textFields["Title"].typeText("Evidence")
+    tap("Save")
+    func findField() {
+      search.tap()
+      let value = search.value as? String ?? ""
+      search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count) + "Field\n")
+    }
+    func command(_ label: String) {
+      tap("More")
+      tap(label)
+    }
+    findField()
+    command("Emphasize")
+    command("Undo Emphasize")
+    command("Redo Emphasize")
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "PDF passage emphasis"
+    shot.lifetime = .keepAlways
+    add(shot)
+    findField()
+    command("Emphasize")
+    tap("Delete Emphasis in Evidence")
+    command("Undo Delete Emphasis")
+    tap("Map")
+    let card = app.buttons["Evidence"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 6))
+    XCTAssertEqual(card.frame.width, 220, accuracy: 2)
+    let map = XCTAttachment(screenshot: app.screenshot())
+    map.name = "Emphasized MindMap card"
+    map.lifetime = .keepAlways
+    add(map)
+  }
+
   func testPassages() {
     continueAfterFailure = false
     let app = XCUIApplication()

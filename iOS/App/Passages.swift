@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 
 enum SelectionUse: String, CaseIterable {
@@ -271,5 +272,199 @@ struct PassageEditor: View {
     ) {
       Button("Replace excerpt", role: .destructive) { card.highlightText = card.passageText }
     }
+  }
+}
+
+private extension HighlightRect {
+  func matchesMark(_ other: HighlightRect) -> Bool {
+    page == other.page && abs(y - other.y) < 1 && abs(x - other.x) < 2 && abs(width - other.width) < 2
+  }
+
+  func fits(in lines: [HighlightRect]) -> Bool {
+    lines.contains { $0.page == page && $0.bounds.insetBy(dx: -2, dy: -2).contains(bounds) }
+  }
+}
+
+struct PassageMarks: Equatable {
+  var phrases: [String]
+  var rects: [HighlightRect]
+
+  init(_ card: NoteCard) {
+    phrases = card.emphasisList
+    rects = card.emphasisRects
+  }
+
+  mutating func include(_ lines: [HighlightRect]) {
+    for line in lines where !rects.contains(where: { $0.matchesMark(line) }) { rects.append(line) }
+  }
+}
+
+/// Map phrase-only imports to the card's PDF passages. Use native text ranges
+/// to preserve partial lines and UTF-16 offsets across a page boundary.
+struct EmphasisPassage {
+  let anchors: [HighlightRect]
+  private let text: String
+  private let pages: [(number: Int, page: PDFPage, range: NSRange)]
+
+  init(anchors: [HighlightRect], pdf: PDFDocument) {
+    self.anchors = anchors
+    var text = ""
+    var offset = 0
+    var pages: [(Int, PDFPage, NSRange)] = []
+    for number in Set(anchors.map(\.page)).sorted() {
+      guard let page = pdf.page(at: number), let value = page.string else { continue }
+      let length = (value as NSString).length
+      pages.append((number, page, NSRange(location: offset, length: length)))
+      text += value + "\n"
+      offset += length + 1
+    }
+    self.text = text
+    self.pages = pages
+  }
+
+  func lines(for phrase: String) -> [HighlightRect] {
+    var result: [HighlightRect] = []
+    for match in ExcerptSegment.rangesOfPhrase(phrase, in: text) {
+      let range = NSRange(match, in: text)
+      var lines: [HighlightRect] = []
+      var previous: Int?
+      var valid = true
+      for entry in pages {
+        let part = NSIntersectionRange(range, entry.range)
+        guard part.length > 0 else { continue }
+        let local = NSRange(location: part.location - entry.range.location, length: part.length)
+        guard previous.map({ $0 + 1 == entry.number }) ?? true,
+              let selection = entry.page.selection(for: local) else { valid = false; break }
+        previous = entry.number
+        for line in selection.selectionsByLine() {
+          let r = line.bounds(for: entry.page)
+          lines.append(HighlightRect(page: entry.number, x: r.minX, y: r.minY, width: r.width, height: r.height))
+        }
+      }
+      if valid && lines.allSatisfy({ $0.fits(in: anchors) }) { result += lines }
+    }
+    return result
+  }
+
+  static func contains(_ selection: NoteCard, in card: NoteCard, books: [Document], pdf: PDFDocument) -> Bool {
+    guard SelectionUse.passage.accepts(card, selection: selection, books: books),
+          let owner = card.bookMD5, !owner.isEmpty, !selection.highlightRects.isEmpty else { return false }
+    let anchors = card.lines(in: pdf)
+    return selection.highlightRects.allSatisfy { $0.fits(in: anchors) }
+  }
+}
+
+struct PassageEmphasisEdit: Identifiable {
+  let id = UUID()
+  let card: NoteCard
+  let phrase: String
+  let removing: Bool
+  let after: PassageMarks
+
+  init?(card: NoteCard, phrase: String, selection: [HighlightRect], pdf: PDFDocument, removing: Bool) {
+    let clean = ExcerptSegment.normalizedText(phrase)
+    guard !selection.isEmpty else { return nil }
+    func same(_ value: String) -> Bool {
+      ExcerptSegment.normalizedText(value).caseInsensitiveCompare(clean) == .orderedSame
+    }
+    let original = PassageMarks(card)
+    var marks = original
+    lazy var passage = EmphasisPassage(anchors: card.lines(in: pdf), pdf: pdf)
+    if marks.rects.isEmpty {
+      for existing in marks.phrases { marks.include(passage.lines(for: existing)) }
+    }
+    if removing {
+      guard clean.isEmpty || marks.phrases.contains(where: same) else { return nil }
+      let removed = selection + (clean.isEmpty ? [] : passage.lines(for: clean))
+      marks.phrases.removeAll(where: same)
+      let keep = marks.phrases.flatMap { passage.lines(for: $0) }
+      marks.rects.removeAll { rect in
+        removed.contains(where: { $0.matchesMark(rect) }) && !keep.contains(where: { $0.matchesMark(rect) })
+      }
+    } else {
+      guard !clean.isEmpty else { return nil }
+      if !marks.phrases.contains(where: same) { marks.phrases.append(clean) }
+      else if selection.allSatisfy({ line in marks.rects.contains(where: { $0.matchesMark(line) }) }) { return nil }
+      marks.include(selection)
+    }
+    guard marks != original else { return nil }
+    self.card = card
+    self.phrase = clean
+    self.after = marks
+    self.removing = removing
+  }
+
+  func apply(in db: Database, forward: Bool) throws {
+    try db.transaction(immediate: true) {
+      let before = PassageMarks(card)
+      guard var current = try db.getCard(id: card.id), current.topicId == card.topicId,
+            current.bookMD5 == card.bookMD5, current.highlightRects == card.highlightRects,
+            current.excerptSegments == card.excerptSegments, current.highlightText == card.highlightText,
+            PassageMarks(current) == (forward ? before : after) else {
+        throw DatabaseError.open("This passage changed. Reopen the notebook and select the text again.")
+      }
+      let result = forward ? after : before
+      current.emphasisList = result.phrases
+      current.emphasisRects = result.rects
+      current.updatedAt = Date()
+      try db.updateCard(current)
+    }
+  }
+}
+
+struct EmphasisChoices: Identifiable {
+  let id = UUID()
+  let edits: [PassageEmphasisEdit]
+}
+
+extension Pages {
+  func emphasisEdits(topic: UUID, selected: UUID?, cards: [NoteCard], books: [Document]) throws -> [PassageEmphasisEdit] {
+    guard let pdf = view.document, let book else { throw DatabaseError.open("Open a PDF first.") }
+    let passage: NoteCard
+    let candidates: [NoteCard]
+    if view.currentSelection?.string?.isEmpty == false {
+      passage = try excerpt(topic: topic)
+      candidates = cards
+    } else if let selected, let card = cards.first(where: { $0.id == selected }) {
+      passage = NoteCard(topicId: topic, bookMD5: book.md5, highlightText: card.highlightText,
+                         highlightRects: card.lines(in: pdf))
+      candidates = [card]
+    } else { throw DatabaseError.open("Select text inside an existing PDF highlight first.") }
+    let edits = candidates.compactMap { card -> PassageEmphasisEdit? in
+      guard EmphasisPassage.contains(passage, in: card, books: books, pdf: pdf) else { return nil }
+      let phrase = passage.highlightText
+      let lines = passage.highlightRects
+      return PassageEmphasisEdit(card: card, phrase: phrase, selection: lines, pdf: pdf, removing: false)
+        ?? PassageEmphasisEdit(card: card, phrase: phrase, selection: lines, pdf: pdf, removing: true)
+    }
+    guard !edits.isEmpty else { throw DatabaseError.open("Select text inside an existing highlight from this PDF.") }
+    return edits
+  }
+
+  func removalEdits(at point: CGPoint, cards: [NoteCard], books: [Document]) -> [PassageEmphasisEdit] {
+    guard let pdf = view.document, let book, let page = view.page(for: point, nearest: false) else { return [] }
+    let location = view.convert(point, to: page)
+    let pageNumber = pdf.index(for: page)
+    let tolerance = min(6, 4 / max(view.scaleFactor, 0.01))
+    var result: [PassageEmphasisEdit] = []
+    for hit in emphasisAnchors[pageNumber] ?? [] {
+      let r = hit.line.bounds
+      guard abs(location.y - (r.minY - 1)) <= tolerance,
+            ((r.minX - tolerance)...(r.maxX + tolerance)).contains(location.x),
+            let card = cards.first(where: { $0.id == hit.id }) else { continue }
+      let selection = NoteCard(topicId: card.topicId, bookMD5: book.md5, highlightRects: [hit.line])
+      guard SelectionUse.passage.accepts(card, selection: selection, books: books),
+            card.bookMD5?.isEmpty == false else { continue }
+      let passage = EmphasisPassage(anchors: card.lines(in: pdf), pdf: pdf)
+      let matches = card.emphasisList.filter {
+        passage.lines(for: $0).contains(where: { $0.matchesMark(hit.line) })
+      }
+      for phrase in (matches.isEmpty ? [""] : matches) where !result.contains(where: { $0.card.id == hit.id && $0.phrase == phrase && !phrase.isEmpty }) {
+        if let edit = PassageEmphasisEdit(card: card, phrase: phrase, selection: [hit.line], pdf: pdf, removing: true) {
+          result.append(edit)
+        }
+      }
+    }
+    return result
   }
 }

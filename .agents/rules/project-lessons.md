@@ -1934,6 +1934,16 @@ the same whitespace normalization used on save.
   Keep the divider's touch regions adjacent along its axis, and commit
   the pane size only when the drag ends.
 
+### PDF passage emphasis on mobile
+
+- Match the selected PDF text against a card’s document and per-line passage
+  bounds. The same words may appear elsewhere on a page or in another card.
+  When highlights overlap, let the reader choose the owner before changing it.
+- Some imports store emphasis phrases without rectangles. Resolve them within
+  the card’s bounds before the first geometry edit. Preserve unrelated marks
+  and compare the current emphasis before applying undo. Draw and hit-test the
+  dotted baseline at the same page coordinate on both platforms.
+
 ### MindMap card proportions
 
 - Resolve emphasis against the displayed excerpt after shortening link

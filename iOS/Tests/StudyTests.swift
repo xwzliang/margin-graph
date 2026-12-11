@@ -1078,6 +1078,62 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testPDFPassageEmphasis() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let original = try Data(contentsOf: library.source(book))
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    pages.show(book, library: library, cards: [])
+    let pdf = try XCTUnwrap(pages.view.document)
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    func select(_ phrase: String) throws {
+      let text = try XCTUnwrap(page.string) as NSString
+      let selection = try XCTUnwrap(page.selection(for: text.range(of: phrase)))
+      pages.view.setCurrentSelection(selection, animate: false)
+    }
+    try select("Field notes")
+    var owner = try pages.excerpt(topic: topic.id)
+    let overlapping = try pages.excerpt(topic: topic.id)
+    owner.emphasisList = ["notes"] // Older imports can have phrases without rectangles.
+    try db.insertCard(owner)
+    pages.mark([owner])
+    XCTAssertEqual(pages.emphasisAnchors[0]?.count, 1)
+    let legacy = try XCTUnwrap(pages.emphasisAnchors[0]?.first?.line)
+    try select("Select a sentence")
+    XCTAssertThrowsError(try pages.emphasisEdits(topic: topic.id, selected: owner.id, cards: [owner], books: [book]))
+    try select("Field")
+    var foreign = overlapping
+    foreign.bookMD5 = "another PDF"
+    let choices = try pages.emphasisEdits(topic: topic.id, selected: nil, cards: [owner, overlapping, foreign], books: [book])
+    XCTAssertEqual(choices.map(\.card.id), [owner.id, overlapping.id])
+    let add = try XCTUnwrap(choices.first)
+    try add.apply(in: db, forward: true)
+    var saved = try XCTUnwrap(db.getCard(id: owner.id))
+    XCTAssertEqual(saved.emphasisList, ["notes", "Field"])
+    XCTAssertEqual(saved.emphasisRects.count, 2)
+    XCTAssertTrue(saved.emphasisRects.contains(legacy))
+    saved.notesText = "Independent edit"
+    try db.updateCard(saved)
+    pages.mark([saved])
+    XCTAssertEqual(page.annotations.compactMap { $0 as? DottedLineAnnotation }.count, 2)
+    let field = try XCTUnwrap(saved.emphasisRects.first { $0 != legacy })
+    let point = pages.view.convert(CGPoint(x: field.bounds.midX, y: field.y - 1), from: page)
+    let remove = try XCTUnwrap(pages.removalEdits(at: point, cards: [saved], books: [book]).first)
+    XCTAssertTrue(remove.removing)
+    XCTAssertEqual(remove.phrase, "Field")
+    try remove.apply(in: db, forward: true)
+    XCTAssertEqual(try db.getCard(id: owner.id)?.emphasisRects, [legacy])
+    XCTAssertThrowsError(try add.apply(in: db, forward: false))
+    try remove.apply(in: db, forward: false)
+    try add.apply(in: db, forward: false)
+    let restored = try XCTUnwrap(db.getCard(id: owner.id))
+    XCTAssertEqual(PassageMarks(restored), PassageMarks(owner))
+    XCTAssertEqual(restored.notesText, "Independent edit")
+    XCTAssertEqual(try Data(contentsOf: library.source(book)), original)
+  }
+
   @MainActor func testPassageRoundTripAndNavigation() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

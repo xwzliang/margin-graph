@@ -144,6 +144,7 @@ private struct PageCards: Identifiable {
   @Published var query = ""
   @Published var message = ""
   private var anchors: [Int: [(id: UUID, bounds: CGRect)]] = [:]
+  private(set) var emphasisAnchors: [Int: [(id: UUID, line: HighlightRect)]] = [:]
   private var marks: [PDFAnnotation] = []
   var displayMode: PDFReaderDisplayMode {
     view.displayMode == .singlePage ? .singlePage : .continuous
@@ -204,9 +205,11 @@ private struct PageCards: Identifiable {
     for a in marks { a.page?.removeAnnotation(a) }
     marks = []
     anchors.removeAll()
+    emphasisAnchors.removeAll()
     guard let pdf = view.document, let book else { return }
     for card in cards where Database.bookHashesMatch(card.bookMD5 ?? "", book.md5) {
-      for r in card.lines(in: pdf) {
+      let lines = card.lines(in: pdf)
+      for r in lines {
         anchors[r.page, default: []].append((card.id, r.bounds))
         let a = PDFAnnotation(
           bounds: r.bounds, forType: .highlight,
@@ -215,6 +218,22 @@ private struct PageCards: Identifiable {
         a.color = palette(card.colorIndex).withAlphaComponent(0.65)
         pdf.page(at: r.page)?.addAnnotation(a)
         marks.append(a)
+      }
+      var emphasized = card.emphasisRects
+      if emphasized.isEmpty && !card.emphasisList.isEmpty {
+        let passage = EmphasisPassage(anchors: lines, pdf: pdf)
+        emphasized = card.emphasisList.flatMap { passage.lines(for: $0) }
+      }
+      var drawn = Set<HighlightRect>()
+      for line in emphasized where drawn.insert(line).inserted {
+        guard (0..<pdf.pageCount).contains(line.page), let page = pdf.page(at: line.page),
+              line.width > 0, line.height > 0, line.x.isFinite, line.y.isFinite,
+              (line.x + line.width).isFinite, (line.y + line.height).isFinite,
+              page.bounds(for: .mediaBox).intersects(line.bounds) else { continue }
+        let annotation = DottedLineAnnotation(line: line)
+        page.addAnnotation(annotation)
+        marks.append(annotation)
+        emphasisAnchors[line.page, default: []].append((card.id, line))
       }
     }
   }
@@ -351,6 +370,8 @@ struct Reader: View {
   @State private var contents = false
   @State private var bookmarks = false
   @State private var pageCards: PageCards?
+  @State private var emphasisChoices: EmphasisChoices?
+  @State private var selectingPDFText = false
   @State private var pickedCard: NoteCard?
   @State private var bibliography = false
   @State private var reference: BibTeXEntry?
@@ -749,6 +770,19 @@ struct Reader: View {
           }
           Button("Bookmarks", systemImage: "bookmark") { bookmarks = true }
           Button("Cards on this page", systemImage: "rectangle.stack") { showPageCards() }
+          Button("Emphasize", systemImage: "underline", action: emphasize)
+          ForEach([false, true], id: \.self) { redo in
+            if let label = mapHistory.emphasisLabel(redoing: redo) {
+              Button(label) {
+                store.run {
+                  if let id = try mapHistory.reverse(redoing: redo, db: db) {
+                    try refresh()
+                    selected = id
+                  }
+                }
+              }
+            }
+          }
           Button("Use selection in card") { store.run { selection = try pages.excerpt(topic: topic.id) } }
           Button("Capture image excerpt") { crop = true }
           Button("Draw on PDF", systemImage: "pencil.tip") { ink = pages.book }
@@ -880,6 +914,24 @@ struct Reader: View {
       SelectionPicker(selection: excerpt, cards: cards, books: books, selected: selected) {
         selectionDraft = $0
       }
+    }
+    .sheet(item: $emphasisChoices) { choices in
+      NavigationStack {
+        List(choices.edits) { edit in
+          Button {
+            emphasisChoices = nil
+            saveEmphasis(edit)
+          } label: {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(edit.removing ? "Delete Emphasis" : "Emphasize").font(.headline)
+              Text(edit.card.heading).lineLimit(2)
+              if !edit.phrase.isEmpty { Text(edit.phrase).font(.caption).lineLimit(2) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+          }.accessibilityLabel((edit.removing ? "Delete Emphasis" : "Emphasize") + " in " + edit.card.heading)
+        }
+        .navigationTitle("Passage emphasis").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { emphasisChoices = nil } } }
+      }.presentationDetents([.medium, .large])
     }
     .sheet(item: $freeNote) { draft in
       let editor = CardEditorSheet(card: draft, isNewNote: true) { saved in
@@ -1272,6 +1324,31 @@ struct Reader: View {
       .frame(width: 44, height: 44).contentShape(Rectangle())
   }
 
+  private func emphasize() {
+    store.run {
+      let choices = try pages.emphasisEdits(topic: topic.id, selected: selected, cards: cards, books: books)
+      if choices.count == 1, let edit = choices.first, !edit.removing { saveEmphasis(edit) }
+      else { emphasisChoices = EmphasisChoices(edits: choices) }
+    }
+  }
+
+  private func saveEmphasis(_ edit: PassageEmphasisEdit) {
+    store.run {
+      try edit.apply(in: db, forward: true)
+      mapHistory.record(edit)
+      pages.view.clearSelection()
+      try refresh()
+      selected = edit.card.id
+      locate(edit.card.id)
+    }
+  }
+
+  private var reuseSelectionButton: some View {
+    Button("Use selection in card", systemImage: "rectangle.stack.badge.plus") {
+      store.run { selection = try pages.excerpt(topic: topic.id) }
+    }.labelStyle(.iconOnly)
+  }
+
   private var excerptButton: some View {
     Button("Excerpt") { store.run { editing = try pages.excerpt(topic: topic.id) } }
       .buttonStyle(.borderedProminent)
@@ -1301,6 +1378,8 @@ struct Reader: View {
           }.padding(8)
         }
         PDFSurface(view: pages.view) { point in
+          let edits = pages.removalEdits(at: point, cards: cards, books: books)
+          if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits); return }
           let ids = pages.hits(at: point)
           guard !ids.isEmpty else { return }
           let matches = cards.filter { ids.contains($0.id) }
@@ -1312,6 +1391,9 @@ struct Reader: View {
           } else if !matches.isEmpty {
             pageCards = PageCards(title: "Overlapping highlights", cards: matches)
           }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .PDFViewSelectionChanged, object: pages.view)) { _ in
+          selectingPDFText = pages.view.currentSelection?.string?.isEmpty == false
         }
         .task(id: linkedPassage) {
           // SwiftUI can report the pane size before PDFKit has a viewport.
@@ -1355,9 +1437,16 @@ struct Reader: View {
           Spacer()
           ViewThatFits(in: .horizontal) {
             HStack {
-              Button("Use selection in card", systemImage: "rectangle.stack.badge.plus") {
-                store.run { selection = try pages.excerpt(topic: topic.id) }
-              }.labelStyle(.iconOnly)
+              if selectingPDFText {
+                Button(action: emphasize) {
+                  Image(systemName: "underline").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("Emphasize")
+              }
+              reuseSelectionButton
+              excerptButton
+            }
+            HStack {
+              reuseSelectionButton
               excerptButton
             }
             excerptButton

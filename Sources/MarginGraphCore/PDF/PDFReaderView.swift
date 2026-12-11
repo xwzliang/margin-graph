@@ -26,51 +26,6 @@ public struct PDFJumpTarget: Equatable, Sendable {
     }
 }
 
-public final class DottedLineAnnotation: PDFAnnotation {
-    public var lineStartPoint: CGPoint = .zero
-    public var lineEndPoint: CGPoint = .zero
-    public var strokeColor: NSColor = MarginNoteTheme.nsCursorColor
-    public var strokeLineWidth: CGFloat = 2.5
-    public var dashPattern: [CGFloat] = [2.5, 3.5]
-
-    public override init(bounds: CGRect, forType type: PDFAnnotationSubtype, withProperties properties: [AnyHashable : Any]?) {
-        super.init(bounds: bounds, forType: type, withProperties: properties)
-        self.color = MarginNoteTheme.nsCursorColor
-        self.interiorColor = .clear
-        let border = PDFBorder()
-        border.lineWidth = 0
-        self.border = border
-    }
-
-    public required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        self.color = MarginNoteTheme.nsCursorColor
-        self.interiorColor = .clear
-        let border = PDFBorder()
-        border.lineWidth = 0
-        self.border = border
-    }
-
-    public override func draw(with box: PDFDisplayBox, in context: CGContext) {
-        context.saveGState()
-        context.setStrokeColor(strokeColor.cgColor)
-        context.setLineWidth(strokeLineWidth)
-        context.setLineCap(.round)
-        context.setLineDash(phase: 0, lengths: dashPattern)
-        context.beginPath()
-
-        let clip = context.boundingBoxOfClipPath
-        let isLocalSpace = clip.origin.x < 1.0 && clip.origin.y < 1.0 && (lineStartPoint.x > clip.maxX || lineStartPoint.y > clip.maxY)
-        let p1 = isLocalSpace ? CGPoint(x: lineStartPoint.x - bounds.origin.x, y: lineStartPoint.y - bounds.origin.y) : lineStartPoint
-        let p2 = isLocalSpace ? CGPoint(x: lineEndPoint.x - bounds.origin.x, y: lineEndPoint.y - bounds.origin.y) : lineEndPoint
-
-        context.move(to: p1)
-        context.addLine(to: p2)
-        context.strokePath()
-        context.restoreGState()
-    }
-}
-
 public final class CursorHandleAnnotation: PDFAnnotation {
     public var isStart: Bool = true
     public var fillColor: NSColor = MarginNoteTheme.nsCursorColor {
@@ -1082,22 +1037,7 @@ public struct PDFReaderView: NSViewRepresentable {
                 let key = "\(line.page)_\(Int(line.y))_\(Int(line.x))_\(Int(line.width))"
                 if drawnEmphasisKeys.insert(key).inserted {
                     if let page = document.page(at: line.page) {
-                        let lineY = line.y - 1.0
-                        let startPt = CGPoint(x: line.x, y: lineY)
-                        let endPt = CGPoint(x: line.x + line.width, y: lineY)
-                        let annot = DottedLineAnnotation(
-                            bounds: CGRect(x: line.x - 2, y: lineY - 3, width: line.width + 4, height: 6),
-                            forType: .square,
-                            withProperties: nil
-                        )
-                        annot.lineStartPoint = startPt
-                        annot.lineEndPoint = endPt
-                        annot.strokeColor = MarginNoteTheme.nsCursorColor
-                        annot.color = MarginNoteTheme.nsCursorColor
-                        annot.strokeLineWidth = 2.5
-                        annot.dashPattern = [2.5, 3.5]
-                        annot.contents = "MarginGraph-card-emphasis"
-                        page.addAnnotation(annot)
+                        page.addAnnotation(DottedLineAnnotation(line: line))
                     }
                 }
             }
@@ -2177,22 +2117,7 @@ public final class InteractivePDFView: PDFView {
         // Immediately add DottedLineAnnotation to the PDF view for instant visual feedback
         for line in rects {
             guard let doc = document, let page = doc.page(at: line.page) else { continue }
-            let lineY = line.y - 1.0
-            let startPt = CGPoint(x: line.x, y: lineY)
-            let endPt = CGPoint(x: line.x + line.width, y: lineY)
-            let annot = DottedLineAnnotation(
-                bounds: CGRect(x: line.x - 2, y: lineY - 3, width: line.width + 4, height: 6),
-                forType: .square,
-                withProperties: nil
-            )
-            annot.lineStartPoint = startPt
-            annot.lineEndPoint = endPt
-            annot.strokeColor = MarginNoteTheme.nsCursorColor
-            annot.color = MarginNoteTheme.nsCursorColor
-            annot.strokeLineWidth = 2.5
-            annot.dashPattern = [2.5, 3.5]
-            annot.contents = "MarginGraph-card-emphasis"
-            page.addAnnotation(annot)
+            page.addAnnotation(DottedLineAnnotation(line: line))
         }
 
         // Update local in-memory card immediately so redraw won't drop emphasis
