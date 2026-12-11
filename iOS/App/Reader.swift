@@ -23,12 +23,17 @@ private final class HighlightTap: UITapGestureRecognizer {
 // the reading position before PDFKit sees the new bounds and repaginates.
 final class ReaderPDFHost: UIView {
   let pdf: PDFView
+  let handles: HighlightHandles
 
   init(_ pdf: PDFView) {
     self.pdf = pdf
+    handles = HighlightHandles(pdf: pdf)
     super.init(frame: .zero)
     clipsToBounds = true
     addSubview(pdf)
+    addSubview(handles)
+    handles.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    handles.frame = bounds
   }
 
   @available(*, unavailable)
@@ -56,6 +61,8 @@ final class ReaderPDFHost: UIView {
 
 struct PDFSurface: UIViewRepresentable {
   let view: PDFView
+  var passage: HighlightPassage? = nil
+  var save: ((HighlightResize) -> Void)? = nil
   let tapped: (CGPoint) -> Void
   func makeCoordinator() -> Coordinator { Coordinator(tapped) }
   func makeUIView(context: Context) -> ReaderPDFHost {
@@ -63,8 +70,14 @@ struct PDFSurface: UIViewRepresentable {
     view.addGestureRecognizer(tap)
     return ReaderPDFHost(view)
   }
-  func updateUIView(_ uiView: ReaderPDFHost, context: Context) { context.coordinator.action = tapped }
+  func updateUIView(_ uiView: ReaderPDFHost, context: Context) {
+    context.coordinator.action = tapped
+    uiView.handles.save = save
+    uiView.handles.update(passage)
+  }
   static func dismantleUIView(_ host: ReaderPDFHost, coordinator: Coordinator) {
+    host.handles.update(nil)
+    host.handles.save = nil
     host.pdf.removeGestureRecognizer(coordinator.tap)
     coordinator.action = { _ in }
   }
@@ -357,6 +370,8 @@ struct Reader: View {
   @State private var outlineQuery = ""
   @StateObject private var mapSearch = MapSearch()
   @State private var mapHistory = MapHistory()
+  @State private var passageID: UUID?
+  @State private var choosingHighlight = false
   @State private var freeNote: NoteCard?
   @State private var editingLinksFor: UUID?
   @State private var editing: NoteCard?
@@ -780,9 +795,10 @@ struct Reader: View {
           }
           Button("Bookmarks", systemImage: "bookmark") { bookmarks = true }
           Button("Cards on this page", systemImage: "rectangle.stack") { showPageCards() }
+          Button("Adjust Highlight", systemImage: "text.cursor") { choosingHighlight = true }
           Button("Emphasize", systemImage: "underline", action: emphasize)
           ForEach([false, true], id: \.self) { redo in
-            if let label = mapHistory.emphasisLabel(redoing: redo) {
+            if let label = mapHistory.passageLabel(redoing: redo) {
               Button(label) {
                 store.run {
                   if let id = try mapHistory.reverse(redoing: redo, db: db) {
@@ -924,6 +940,32 @@ struct Reader: View {
       SelectionPicker(selection: excerpt, cards: cards, books: books, selected: selected, pdf: pages.view.document) {
         selectionDraft = $0
       }
+    }
+    .sheet(isPresented: $choosingHighlight) {
+      NavigationStack {
+        let choices = cards.flatMap(editablePassages)
+        List(choices) { passage in
+          Button {
+            choosingHighlight = false
+            selected = passage.card.id
+            passageID = passage.id
+            locate(passage.card.id)
+            pages.reveal(passage.card, at: passage.lines.first)
+            revealSource += 1
+          } label: {
+            VStack(alignment: .leading) {
+              Text(passage.card.heading)
+              Text(passage.text).font(.caption).lineLimit(2)
+              if let line = passage.lines.first { Text("Page \(line.page + 1)").font(.caption) }
+            }
+          }
+        }
+        .overlay {
+          if choices.isEmpty { ContentUnavailableView("No text highlights", systemImage: "highlighter") }
+        }
+        .navigationTitle("Adjust Highlight").navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Cancel") { choosingHighlight = false } }
+      }.presentationDetents([.medium, .large])
     }
     .sheet(item: $emphasisChoices) { choices in
       NavigationStack {
@@ -1334,6 +1376,26 @@ struct Reader: View {
       .frame(width: 44, height: 44).contentShape(Rectangle())
   }
 
+  private func editablePassages(_ card: NoteCard) -> [HighlightPassage] {
+    guard let book = pages.book, card.reviewSource(in: books)?.id == book.id,
+          let pdf = pages.view.document else { return [] }
+    return HighlightPassage.passages(for: card, in: pdf)
+  }
+
+  private var activeHighlight: HighlightPassage? {
+    guard let selected, let card = cards.first(where: { $0.id == selected }) else { return nil }
+    let parts = editablePassages(card)
+    return parts.first { $0.id == passageID } ?? parts.first
+  }
+
+  private func saveBoundary(_ edit: HighlightResize) {
+    store.run {
+      try edit.apply(in: db, forward: true)
+      mapHistory.record(edit)
+      try refresh()
+    }
+  }
+
   private func emphasize() {
     store.run {
       let choices = try pages.emphasisEdits(topic: topic.id, selected: selected, cards: cards, books: books)
@@ -1387,13 +1449,20 @@ struct Reader: View {
             Text(pages.message).font(.caption)
           }.padding(8)
         }
-        PDFSurface(view: pages.view) { point in
+        PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary) { point in
           let edits = pages.removalEdits(at: point, cards: cards, books: books)
           if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits); return }
           let ids = pages.hits(at: point)
           guard !ids.isEmpty else { return }
           let matches = cards.filter { ids.contains($0.id) }
           if matches.count == 1, let card = matches.first {
+            if let page = pages.view.page(for: point, nearest: false), let pdf = pages.view.document {
+              let location = pages.view.convert(point, to: page)
+              let index = pdf.index(for: page)
+              passageID = editablePassages(card).first { part in
+                part.lines.contains { $0.page == index && $0.bounds.insetBy(dx: -2, dy: -2).contains(location) }
+              }?.id
+            }
             selected = card.id
             locate(card.id)
             toolbarID = card.id

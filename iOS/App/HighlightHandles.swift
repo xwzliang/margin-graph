@@ -1,0 +1,308 @@
+import PDFKit
+import UIKit
+
+/// One independently editable PDF passage. Imported endpoint-only cards
+/// acquire rectangles in memory when opened and persisted geometry on edit.
+struct HighlightPassage: Identifiable, Equatable {
+  let card: NoteCard
+  let id: UUID
+  let lines: [HighlightRect]
+
+  static func passages(for card: NoteCard, in pdf: PDFDocument) -> [Self] {
+    guard (card.highlightPicHash ?? "").isEmpty, card.videoStartTime == nil,
+          card.mediaType != "video" else { return [] }
+    let parts = card.excerptSegments
+    if parts.count < 2 {
+      let lines = PDFHighlightResolver.sortInReadingOrder(card.lines(in: pdf))
+      return lines.isEmpty ? [] : [Self(card: card, id: parts.first?.id ?? card.id, lines: lines)]
+    }
+    return parts.compactMap { part in
+      let lines = part.rects.filter {
+        (0..<pdf.pageCount).contains($0.page) && $0.width > 0 && $0.height > 0
+          && $0.x.isFinite && $0.y.isFinite && ($0.x + $0.width).isFinite && ($0.y + $0.height).isFinite
+      }
+      return lines.isEmpty ? nil : Self(card: card, id: part.id, lines: PDFHighlightResolver.sortInReadingOrder(lines))
+    }
+  }
+
+  var text: String { card.excerptSegments.first { $0.id == id }?.text ?? card.highlightText }
+
+  func edit(selection: PDFSelection, in pdf: PDFDocument) -> HighlightResize? {
+    let rects = PDFHighlightResolver.lineRects(from: selection, document: pdf)
+    let text = PDFHighlightResolver.normalizeExcerptParagraphs(selection)
+    guard let first = rects.first, let last = rects.last, !text.isEmpty, rects != lines else { return nil }
+    var result = card
+    if result.excerptSegments.isEmpty {
+      result.highlightText = text
+      result.highlightRects = rects
+      result.startPage = first.page
+      result.endPage = last.page
+    } else {
+      var parts = card.excerptSegments
+      guard let index = parts.firstIndex(where: { $0.id == id }) else { return nil }
+      parts[index].rects = rects
+      parts[index].text = text
+      result.setPassages(parts)
+    }
+    if result.excerptSegments.count <= 1 {
+      result.startPos = first.handlePoint(start: true)
+      result.endPos = last.handlePoint(start: false)
+    }
+    let remaining = result.lines(in: pdf)
+    let passages = result.effectiveSegments.map(\.text)
+    result.emphasisList.removeAll { phrase in
+      !ExcerptSegment.rangesOfPhrase(phrase, in: self.text).isEmpty
+        && !passages.contains { !ExcerptSegment.rangesOfPhrase(phrase, in: $0).isEmpty }
+    }
+    if !result.emphasisRects.isEmpty {
+      // A shortened multiline phrase can leave a whole line inside the new
+      // bounds. Keep that line only if a surviving phrase still owns it.
+      lazy var original = EmphasisPassage(anchors: lines, pdf: pdf)
+      lazy var updated = EmphasisPassage(anchors: remaining, pdf: pdf)
+      let oldMarks = card.emphasisList.flatMap { original.lines(for: $0) }
+      let newMarks = oldMarks.isEmpty ? [] : result.emphasisList.flatMap { updated.lines(for: $0) }
+      result.emphasisRects.removeAll { mark in
+        if mark.fits(in: lines) && !mark.fits(in: remaining) { return true }
+        return oldMarks.contains { $0.matchesMark(mark) } && !newMarks.contains { $0.matchesMark(mark) }
+      }
+    }
+    return HighlightResize(before: card, after: result)
+  }
+}
+
+private extension HighlightRect {
+  func handlePoint(start: Bool) -> CGPoint {
+    let y = height > 24 ? (start ? bounds.maxY - 11 : bounds.minY + 11) : bounds.midY
+    return CGPoint(x: start ? bounds.minX : bounds.maxX, y: y)
+  }
+}
+
+struct HighlightResize {
+  let before: NoteCard
+  let after: NoteCard
+
+  func apply(in db: Database, forward: Bool) throws {
+    let expected = forward ? before : after
+    let replacement = forward ? after : before
+    try db.transaction(immediate: true) {
+      guard var current = try db.getCard(id: expected.id), current.topicId == expected.topicId,
+            current.bookMD5 == expected.bookMD5, current.highlightPicHash == expected.highlightPicHash,
+            current.mediaType == expected.mediaType, current.videoStartTime == expected.videoStartTime,
+            current.highlightText == expected.highlightText, current.highlightRects == expected.highlightRects,
+            current.startPage == expected.startPage, current.endPage == expected.endPage,
+            current.startPos == expected.startPos, current.endPos == expected.endPos,
+            current.excerptSegments == expected.excerptSegments,
+            PassageMarks(current) == PassageMarks(expected) else {
+        throw DatabaseError.open("This highlight changed. Select it again to adjust its boundaries.")
+      }
+      current.highlightText = replacement.highlightText
+      current.highlightRects = replacement.highlightRects
+      current.startPage = replacement.startPage
+      current.endPage = replacement.endPage
+      current.startPos = replacement.startPos
+      current.endPos = replacement.endPos
+      current.excerptSegments = replacement.excerptSegments
+      current.emphasisList = replacement.emphasisList
+      current.emphasisRects = replacement.emphasisRects
+      current.updatedAt = Date()
+      try db.updateCard(current)
+    }
+  }
+}
+
+/// A viewport overlay receives touches only on its two knobs. The PDF view
+/// continues to own scrolling, zoom, word selection and annotation taps.
+@MainActor final class HighlightHandles: UIView {
+  private let pdf: PDFView
+  private weak var document: PDFDocument?
+  private var passage: HighlightPassage?
+  var save: ((HighlightResize) -> Void)?
+  private let start = UIView()
+  private let end = UIView()
+  private let preview = CAShapeLayer()
+  private weak var scroll: UIScrollView?
+  private var observations: [NSKeyValueObservation] = []
+  private var moving: UIView?
+  private var offset = CGPoint.zero
+  private var finger = CGPoint.zero
+  private var displayLink: CADisplayLink?
+  private var lastPoint: CGPoint?
+
+  init(pdf: PDFView) {
+    self.pdf = pdf
+    super.init(frame: .zero)
+    clipsToBounds = true
+    preview.fillColor = UIColor.systemBlue.withAlphaComponent(0.23).cgColor
+    layer.addSublayer(preview)
+    for knob in [start, end] {
+      let first = knob === start
+      knob.isExclusiveTouch = true
+      knob.bounds.size = CGSize(width: 44, height: 44)
+      let shape = CAShapeLayer()
+      let path = UIBezierPath(ovalIn: CGRect(x: 18, y: 18, width: 8, height: 8))
+      path.append(UIBezierPath(rect: CGRect(x: 21, y: first ? 22 : 4, width: 2, height: 18)))
+      shape.path = path.cgPath
+      shape.fillColor = UIColor.systemBlue.cgColor
+      knob.layer.addSublayer(shape)
+      knob.isAccessibilityElement = true
+      knob.accessibilityLabel = first ? "Start of highlight" : "End of highlight"
+      knob.accessibilityHint = "Drag to change the passage."
+      knob.isHidden = true
+      addSubview(knob)
+      knob.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func update(_ next: HighlightPassage?) {
+    if document !== pdf.document || next != passage {
+      finish()
+      document = pdf.document
+      passage = next
+    }
+    if next != nil, let inner = pdf.documentView?.enclosingScroll, scroll !== inner {
+      scroll = inner
+      observations = [inner.observe(\.contentOffset) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.setNeedsLayout() }
+                       },
+                      inner.observe(\.zoomScale) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.setNeedsLayout() }
+                       }]
+    } else if next == nil {
+      observations.removeAll()
+      scroll = nil
+    }
+    setNeedsLayout()
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil { finish() }
+  }
+
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard bounds.contains(point) else { return nil }
+    return [start, end].filter { !$0.isHidden && $0.frame.contains(point) }.min {
+      hypot($0.center.x-point.x, $0.center.y-point.y) < hypot($1.center.x-point.x, $1.center.y-point.y)
+    }
+  }
+
+  private func anchor(_ line: HighlightRect, first: Bool) -> CGPoint? {
+    guard let page = document?.page(at: line.page) else { return nil }
+    return convert(pdf.convert(line.handlePoint(start: first), from: page), from: pdf)
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    for knob in [start, end] {
+      let first = knob === start
+      guard document === pdf.document, let line = first ? passage?.lines.first : passage?.lines.last,
+            var point = anchor(line, first: first) else { knob.isHidden = true; continue }
+      if knob === moving { point = CGPoint(x: finger.x-offset.x, y: finger.y-offset.y) }
+      point.y += first ? -14 : 14
+      knob.isHidden = knob !== moving && !bounds.contains(point)
+      knob.center = CGPoint(x: min(max(22, point.x), max(22, bounds.width - 22)),
+                            y: min(max(22, point.y), max(22, bounds.height - 22)))
+    }
+  }
+
+  @objc private func pan(_ recognizer: UIPanGestureRecognizer) {
+    guard let knob = recognizer.view, let passage, let doc = document, pdf.document === doc else { finish(); return }
+    finger = recognizer.location(in: self)
+    switch recognizer.state {
+    case .began:
+      let first = knob === start
+      guard let line = first ? passage.lines.first : passage.lines.last, let base = anchor(line, first: first) else { return }
+      let travel = recognizer.translation(in: self)
+      offset = CGPoint(x: finger.x - travel.x - base.x, y: finger.y - travel.y - base.y)
+      moving = knob
+      let link = CADisplayLink(target: self, selector: #selector(tick))
+      link.preferredFramesPerSecond = 30
+      link.add(to: .main, forMode: .common)
+      displayLink = link
+    case .changed: setNeedsLayout()
+    case .ended:
+      guard moving === knob else { return }
+      let edit = selection(at: finger, snap: true).flatMap { passage.edit(selection: $0, in: doc) }
+      finish()
+      if let edit { save?(edit) }
+    case .cancelled, .failed: finish()
+    default: break
+    }
+  }
+
+  @objc private func tick() {
+    if let scroll {
+      let inset = scroll.adjustedContentInset
+      let limit = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
+      let edge: CGFloat = 32
+      let below = max(0, finger.y - (bounds.height - edge))
+      let above = max(0, edge - finger.y)
+      let speed = min(14, max(-14, (below - above) / 2))
+      if speed != 0 {
+        var position = scroll.contentOffset
+        position.y = min(limit, max(-inset.top, position.y + speed))
+        if position != scroll.contentOffset { scroll.setContentOffset(position, animated: false); lastPoint = nil }
+      }
+    }
+    updatePreview()
+  }
+
+  private func updatePreview() {
+    let point = CGPoint(x: finger.x-offset.x, y: finger.y-offset.y)
+    guard point != lastPoint else { return }
+    lastPoint = point
+    guard let selection = selection(at: finger, snap: false) else { preview.path = nil; return }
+    let path = UIBezierPath()
+    let visible = Set(pdf.visiblePages)
+    for line in selection.selectionsByLine() {
+      guard let page = line.pages.first, visible.contains(page) else { continue }
+      path.append(UIBezierPath(rect: convert(pdf.convert(line.bounds(for: page), from: page), from: pdf)))
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    preview.path = path.cgPath
+    CATransaction.commit()
+    setNeedsLayout()
+  }
+
+  private func selection(at touch: CGPoint, snap: Bool) -> PDFSelection? {
+    guard let doc = document, pdf.document === doc, let moving, let passage else { return nil }
+    let first = moving === start
+    let point = pdf.convert(CGPoint(x: touch.x - offset.x, y: touch.y - offset.y), from: self)
+    guard let page = pdf.page(for: point, nearest: true),
+          let fixed = first ? passage.lines.last : passage.lines.first,
+          let fixedPage = doc.page(at: fixed.page) else { return nil }
+    let pos = pdf.convert(point, to: page)
+    let a = first ? page : fixedPage, b = first ? fixedPage : page
+    let from = first ? pos : fixed.handlePoint(start: true)
+    let to = first ? fixed.handlePoint(start: false) : pos
+    if snap {
+      return PDFHighlightResolver.selection(in: doc, startPage: doc.index(for: a), startPoint: from,
+                                            endPage: doc.index(for: b), endPoint: to)
+    }
+    return doc.selection(from: a, at: from, to: b, at: to)
+  }
+
+  private func finish() {
+    displayLink?.invalidate()
+    displayLink = nil
+    moving = nil
+    lastPoint = nil
+    preview.path = nil
+    setNeedsLayout()
+  }
+}
+
+private extension UIView {
+  var enclosingScroll: UIScrollView? {
+    var parent = superview
+    while let view = parent {
+      if let scroll = view as? UIScrollView { return scroll }
+      parent = view.superview
+    }
+    return nil
+  }
+}

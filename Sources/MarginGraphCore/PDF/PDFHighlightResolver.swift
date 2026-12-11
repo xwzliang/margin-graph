@@ -156,4 +156,152 @@ public enum PDFHighlightResolver {
                                         endPage: card.endPage ?? page, endPoint: end) else { return [] }
         return lineRects(from: selection, document: document)
     }
+
+    public struct PhysicalLine {
+        public var text: String
+        public var bounds: CGRect
+        public var page: PDFPage
+
+        public init(text: String, bounds: CGRect, page: PDFPage) {
+            self.text = text
+            self.bounds = bounds
+            self.page = page
+        }
+    }
+
+    public static func groupPhysicalLines(_ selections: [PDFSelection]) -> [PhysicalLine] {
+        var rawChunks: [(page: PDFPage, bounds: CGRect, text: String)] = []
+        for sel in selections {
+            guard let p = sel.pages.first, let t = sel.string else { continue }
+            let b = sel.bounds(for: p)
+            rawChunks.append((page: p, bounds: b, text: t))
+        }
+
+        var lines: [PhysicalLine] = []
+        for chunk in rawChunks {
+            if let idx = lines.lastIndex(where: {
+                $0.page === chunk.page && abs($0.bounds.midY - chunk.bounds.midY) < 3.0
+            }) {
+                var line = lines[idx]
+                let leftToRight = line.bounds.minX <= chunk.bounds.minX
+                let firstText = leftToRight ? line.text : chunk.text
+                let secondText = leftToRight ? chunk.text : line.text
+
+                let joinedText: String
+                if firstText.hasSuffix("-") && !firstText.hasSuffix("--") {
+                    joinedText = firstText + secondText
+                } else if firstText.hasSuffix(" ") || secondText.hasPrefix(" ") {
+                    joinedText = firstText + secondText
+                } else {
+                    joinedText = firstText + " " + secondText
+                }
+
+                line.text = joinedText
+                line.bounds = line.bounds.union(chunk.bounds)
+                lines[idx] = line
+            } else {
+                lines.append(PhysicalLine(text: chunk.text, bounds: chunk.bounds, page: chunk.page))
+            }
+        }
+        return lines
+    }
+
+    public static func buildParagraphs(from lines: [PhysicalLine], fallbackRaw: String) -> String {
+        guard !lines.isEmpty else { return normalizeExcerptParagraphs(fallbackRaw) }
+
+        let minXs = lines.map { $0.bounds.minX }.sorted()
+        let baseMinX = minXs[Int(Double(minXs.count) * 0.2)]
+        let maxXs = lines.map { $0.bounds.maxX }.sorted()
+        let baseMaxX = maxXs[Int(Double(maxXs.count) * 0.8)]
+
+        var dyList: [CGFloat] = []
+        for i in 1..<lines.count {
+            if lines[i].page === lines[i-1].page {
+                let dy = lines[i-1].bounds.midY - lines[i].bounds.midY
+                if dy > 5 && dy < 60 {
+                    dyList.append(dy)
+                }
+            }
+        }
+        let normalDy = dyList.sorted().isEmpty ? 18.0 : dyList.sorted()[dyList.count / 2]
+
+        var paragraphs: [String] = []
+        var currentLines: [String] = []
+
+        func flush() {
+            if !currentLines.isEmpty {
+                paragraphs.append(currentLines.joined(separator: " "))
+                currentLines.removeAll()
+            }
+        }
+
+        for i in 0..<lines.count {
+            let line = lines[i]
+            let raw = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw.isEmpty {
+                flush()
+                continue
+            }
+
+            if i > 0 {
+                let prev = lines[i - 1]
+                let prevText = prev.text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                var isNewParagraph = false
+
+                // 1. Check vertical gap
+                if line.page === prev.page {
+                    let dy = prev.bounds.midY - line.bounds.midY
+                    if dy > normalDy * 1.42 {
+                        isNewParagraph = true
+                    }
+                }
+
+                // 2. Check bullet / numbered list
+                let isBullet = raw.hasPrefix("- ") || raw.hasPrefix("* ") || raw.hasPrefix("• ") || raw.hasPrefix("· ")
+                let isNumbered = raw.range(of: #"^\d+[\.\)]\s"#, options: .regularExpression) != nil
+                if isBullet || isNumbered {
+                    isNewParagraph = true
+                }
+
+                // 3. Check indent + short previous line + sentence end
+                let prevEndsWithPunct = prevText.hasSuffix(".") || prevText.hasSuffix("!") || prevText.hasSuffix("?") || prevText.hasSuffix("”") || prevText.hasSuffix("\"")
+                let prevEndedShort = prev.bounds.maxX < baseMaxX - 22.0
+                let currIndented = line.bounds.minX > baseMinX + 10.0
+
+                if prevEndsWithPunct && prevEndedShort && currIndented {
+                    isNewParagraph = true
+                }
+
+                if isNewParagraph {
+                    flush()
+                }
+            }
+
+            if let last = currentLines.last, last.hasSuffix("-") && !last.hasSuffix("--") {
+                currentLines[currentLines.count - 1] = String(last.dropLast()) + raw
+            } else {
+                currentLines.append(raw)
+            }
+        }
+        flush()
+
+        return paragraphs.joined(separator: "\n\n")
+    }
+
+    public static func normalizeExcerptParagraphs(_ selection: PDFSelection) -> String {
+        let lines = selection.selectionsByLine()
+        let rawText = selection.string ?? ""
+
+        guard !lines.isEmpty else {
+            return normalizeExcerptParagraphs(rawText)
+        }
+
+        let physicalLines = groupPhysicalLines(lines)
+        return buildParagraphs(from: physicalLines, fallbackRaw: rawText)
+    }
+
+    public static func normalizeExcerptParagraphs(_ rawText: String) -> String {
+        ExcerptSegment.normalizedText(rawText)
+    }
 }

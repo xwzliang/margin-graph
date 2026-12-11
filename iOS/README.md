@@ -107,6 +107,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   you have moved away from the selected card. The same panel imports PDF
   highlights and opens replacement, restore and redo previews. Restore
   and redo appear only when the corresponding version exists.
+- To resize a saved text highlight, choose **More → Adjust Highlight** and
+  select its passage, or select the card in split view. Drag either blue
+  handle and lift your finger to save. Holding near a vertical edge scrolls
+  the document. **More → Undo Update Highlight** restores the earlier range.
 - Imported cards that store only the start and end of a PDF selection regain
   their highlights when the source opens. Selecting the card jumps to the
   passage. Adding another passage keeps the original anchored text.

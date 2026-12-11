@@ -1078,6 +1078,67 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testShorteningMultilineEmphasisRemovesAllItsMarks() throws {
+    let pdf = try XCTUnwrap(PDFDocument(url: samplePDF()))
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let whole = try XCTUnwrap(page.selection(for: page.bounds(for: .mediaBox)))
+    let title = try XCTUnwrap(pdf.findString("Field notes", withOptions: []).first)
+    let word = try XCTUnwrap(pdf.findString("Field", withOptions: []).first)
+    let phrase = try XCTUnwrap(whole.string)
+    let lines = PDFHighlightResolver.lineRects(from: whole, document: pdf)
+    let wordLines = PDFHighlightResolver.lineRects(from: word, document: pdf)
+    XCTAssertGreaterThan(lines.count, 1)
+    let card = NoteCard(topicId: UUID(), highlightText: phrase, highlightRects: lines,
+                        emphasisList: [phrase, "Field"], emphasisRects: lines + wordLines)
+    let passage = try XCTUnwrap(HighlightPassage.passages(for: card, in: pdf).first)
+    let updated = try XCTUnwrap(passage.edit(selection: title, in: pdf)).after
+    XCTAssertEqual(updated.emphasisList, ["Field"])
+    XCTAssertEqual(updated.emphasisRects, wordLines)
+  }
+
+  @MainActor func testResizeOnePassagePreservesCustomTextAndUndo() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let pdf = try XCTUnwrap(PDFDocument(url: library.source(book)))
+    func selection(_ text: String) throws -> PDFSelection {
+      try XCTUnwrap(pdf.findString(text, withOptions: []).first)
+    }
+    let a = ExcerptSegment(text: "Field notes", rects: PDFHighlightResolver.lineRects(from: try selection("Field notes"), document: pdf))
+    let b = ExcerptSegment(text: "Active recall", rects: PDFHighlightResolver.lineRects(from: try selection("Active recall"), document: pdf))
+    var card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "A card",
+                        highlightText: "Custom wording", startPage: 0, endPage: 1,
+                        highlightRects: a.rects + b.rects, emphasisList: ["Field", "recall"],
+                        emphasisRects: PDFHighlightResolver.lineRects(from: try selection("Field"), document: pdf)
+                        + PDFHighlightResolver.lineRects(from: try selection("recall"), document: pdf), excerptSegments: [a, b])
+    try db.insertCard(card)
+    let part = try XCTUnwrap(HighlightPassage.passages(for: card, in: pdf).last)
+    let edit = try XCTUnwrap(part.edit(selection: try selection("Active"), in: pdf))
+    try edit.apply(in: db, forward: true)
+    var stored = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertEqual(stored.excerptSegments.map(\.id), [a.id, b.id])
+    XCTAssertEqual(stored.excerptSegments[0], a)
+    XCTAssertEqual(stored.excerptSegments[1].text, "Active")
+    XCTAssertEqual(stored.highlightText, "Custom wording")
+    XCTAssertEqual(stored.emphasisList, ["Field"])
+    XCTAssertEqual(stored.emphasisRects.count, 1)
+    stored.notesText = "Later comment"
+    try db.updateCard(stored)
+    var history = MapHistory()
+    history.record(edit)
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), card.id)
+    let undone = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertEqual(undone.notesText, "Later comment")
+    XCTAssertEqual(undone.emphasisRects, card.emphasisRects)
+    XCTAssertEqual(undone.excerptSegments, [a, b])
+    XCTAssertEqual(try history.reverse(redoing: true, db: db), card.id)
+    stored.highlightText = "Independent edit"
+    try db.updateCard(stored)
+    XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
+    card.highlightPicHash = "scan"
+    XCTAssertTrue(HighlightPassage.passages(for: card, in: pdf).isEmpty)
+  }
+
   @MainActor func testEndpointOnlyImportedPassage() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

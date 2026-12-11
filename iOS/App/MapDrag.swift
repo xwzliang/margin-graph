@@ -75,6 +75,7 @@ struct MapTitleEdit {
 
 struct MapHistory {
   private enum Change {
+    case resize(HighlightResize)
     case emphasis(PassageEmphasisEdit)
     case title(MapTitleEdit)
     case move(MapMove)
@@ -86,7 +87,7 @@ struct MapHistory {
 
   func label(redoing: Bool, freeform: Bool) -> String? {
     switch redoing ? redo.last : undo.last {
-    case .emphasis: return emphasisLabel(redoing: redoing)
+    case .resize, .emphasis: return passageLabel(redoing: redoing)
     case .title: return redoing ? "Redo Edit Title" : "Undo Edit Title"
     case .creation: return redoing ? "Redo Create Note" : "Undo Create Note"
     case .move where !freeform: return redoing ? "Redo map move" : "Undo map move"
@@ -94,10 +95,14 @@ struct MapHistory {
     }
   }
 
-  func emphasisLabel(redoing: Bool) -> String? {
+  func passageLabel(redoing: Bool) -> String? {
+    if case .resize = redoing ? redo.last : undo.last {
+      return redoing ? "Redo Update Highlight" : "Undo Update Highlight"
+    }
     guard case .emphasis(let edit) = redoing ? redo.last : undo.last else { return nil }
     return (redoing ? "Redo " : "Undo ") + (edit.removing ? "Delete Emphasis" : "Emphasize")
   }
+  mutating func record(_ edit: HighlightResize) { record(.resize(edit)) }
   mutating func record(_ edit: PassageEmphasisEdit) { record(.emphasis(edit)) }
   mutating func record(_ edit: MapTitleEdit) { record(.title(edit)) }
   mutating func record(_ move: MapMove) { record(.move(move)) }
@@ -112,6 +117,9 @@ struct MapHistory {
     guard let change = redoing ? redo.last : undo.last else { return nil }
     let id: UUID
     switch change {
+    case .resize(let edit):
+      try edit.apply(in: db, forward: redoing)
+      id = edit.before.id
     case .emphasis(let edit):
       try edit.apply(in: db, forward: redoing)
       id = edit.card.id

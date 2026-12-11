@@ -1934,6 +1934,16 @@ the same whitespace normalization used on save.
   Keep the divider's touch regions adjacent along its axis, and commit
   the pane size only when the drag ends.
 
+### Resizing a PDF passage on touchscreens
+
+- Put the two touch targets in the PDF viewport and convert between page
+  and view coordinates. Account for the distance from the initial touch
+  to the text edge so grabbing a knob does not move the boundary.
+- Track the selected segment by its stored ID. Draw the live selection in
+  a temporary layer during the pan. Resolve the final text on release and
+  save the segment, aggregate geometry and emphasis together in one undo
+  operation. Preserve separate custom excerpt text and unrelated card edits.
+
 ### Legacy PDF selection endpoints
 
 - Imported cards can have two PDFKit page points and no stored rectangles.

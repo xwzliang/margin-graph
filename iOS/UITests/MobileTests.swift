@@ -1068,6 +1068,56 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testDragHighlightBoundary() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleEndpointPassage"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    func command(_ label: String) { tap("More"); tap(label) }
+    tap("book-Field notes")
+    command("Adjust Highlight")
+    let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Legacy passage'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 6))
+    row.tap()
+    let first = app.descendants(matching: .any)["Start of highlight"].firstMatch
+    let last = app.descendants(matching: .any)["End of highlight"].firstMatch
+    XCTAssertTrue(last.waitForExistence(timeout: 6))
+    XCTAssertTrue(first.isHittable && last.isHittable)
+    XCTAssertTrue(app.frame.contains(first.frame) && app.frame.contains(last.frame))
+    let distance = last.frame.midX - first.frame.midX
+    XCTAssertGreaterThan(distance, 40)
+    let knob = last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    knob.press(forDuration: 0.25, thenDragTo: knob.withOffset(CGVector(dx: -distance * 0.49, dy: 0)))
+    XCTAssertLessThan(last.frame.midX - first.frame.midX, distance * 0.85)
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "Adjusted PDF highlight"
+    shot.lifetime = .keepAlways
+    add(shot)
+    command("Undo Update Highlight")
+    XCTAssertEqual(last.frame.midX - first.frame.midX, distance, accuracy: 3)
+    command("Redo Update Highlight")
+    tap("Bookshelf")
+    tap("book-Field notes")
+    command("Adjust Highlight")
+    XCTAssertTrue(row.waitForExistence(timeout: 6))
+    XCTAssertTrue(row.label.contains("Active"), row.label)
+    XCTAssertFalse(row.label.contains("Active recall"), row.label)
+    row.tap()
+    XCTAssertTrue(first.waitForExistence(timeout: 6))
+    let shortRange = last.frame.midX - first.frame.midX
+    let leading = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    leading.press(forDuration: 0.25, thenDragTo: leading.withOffset(CGVector(dx: shortRange * 0.40, dy: 0)))
+    XCTAssertLessThan(last.frame.midX - first.frame.midX, shortRange * 0.85)
+    command("Undo Update Highlight")
+    XCTAssertEqual(last.frame.midX - first.frame.midX, shortRange, accuracy: 3)
+  }
+
   func testEndpointOnlyImportedPassage() {
     continueAfterFailure = false
     let app = XCUIApplication()

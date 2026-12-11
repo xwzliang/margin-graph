@@ -285,7 +285,7 @@ struct PassageEditor: View {
   }
 }
 
-private extension HighlightRect {
+extension HighlightRect {
   func matchesMark(_ other: HighlightRect) -> Bool {
     page == other.page && abs(y - other.y) < 1 && abs(x - other.x) < 2 && abs(width - other.width) < 2
   }
