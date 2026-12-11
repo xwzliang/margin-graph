@@ -587,8 +587,7 @@ public struct MindMapCanvasView: View {
                             .stroke(Color(red: 0.05, green: 0.35, blue: 1.0), lineWidth: 3.2)
                     }
                 }
-                .opacity(isBeingDragged ? 0.78 : (isSearching ? (isMatch ? 1.0 : 0.28) : 1.0))
-                .shadow(color: isBeingDragged ? Color.black.opacity(0.25) : Color.clear, radius: 10, y: 5)
+                .mapCardEmphasis(dragging: isBeingDragged, dimmed: isSearching && !isMatch)
                 .scaleEffect(viewport.zoomScale, anchor: .topLeading)
                 .frame(width: frame.width * viewport.zoomScale, height: (frame.height + extraHeight) * viewport.zoomScale, alignment: .topLeading)
                 .zIndex(isBeingDragged || editingCardTitleID == card.id ? 100 : (isCurrentMatch ? 90 : (isCardSelected ? 60 : (isTargeted ? 50 : 1))))

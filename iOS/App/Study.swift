@@ -199,6 +199,7 @@ struct Study: View {
   let history: MapHistory
   let reverseMove: (Bool) -> Void
   @State private var drag = MapDrag()
+  @State private var freeformDrag = FreeformDrag()
   @State private var arranging = false
   var body: some View {
     let searching = map && search.presented && !search.query.isEmpty
@@ -222,49 +223,33 @@ struct Study: View {
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: $freeform, arranging: $arranging, toolbarID: $toolbarID, action: action, position: position,
+        resetPosition: { move($0, nil) },
         newNote: { point in newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y)) }
       ) {
         scale in
         ZStack(alignment: .topLeading) {
-          Canvas { context, _ in
-            for row in rows {
-              if let parent = row.card.groupNoteId,
-                let path = layout.connectorPath(parentID: parent, childID: row.id)
-              {
-                let dim = searching && !matchIDs.contains(parent) && !matchIDs.contains(row.id)
-                let color = MarginNoteTheme.cardColors(for: row.card.colorIndex).border
-                context.stroke(Path(path), with: .color(color.opacity(dim ? 0.18 : 1)), lineWidth: 2)
-              }
-            }
-            for link in links {
-              if let a = layout.frames[link.sourceCardId], let b = layout.frames[link.targetCardId] {
-                let path = MobileMapLayout.referencePath(a, b)
-                context.stroke(
-                  Path(path), with: .color(.teal), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
-              }
-            }
-          }.allowsHitTesting(false)
+          MapConnectors(rows: rows, links: links, frames: layout.frames, drag: freeformDrag,
+                        searching: searching, matches: matchIDs)
           ForEach(rows) { row in
             if let r = layout.frames[row.id] {
               let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
+              let surface = MapCardLabel(card: row.card)
+                .frame(width: r.width, alignment: .topLeading)
+                .mapCardSurface(border: tint.border, selected: (arranging ? toolbarID : selected) == row.id)
+                .overlay {
+                  if matchIDs.contains(row.id) {
+                    MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
+                  }
+                }
+                .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
               Group {
                 if freeform && arranging {
-                  MovableCard(
-                    card: row.card,
-                    move: { delta in
-                      move(
-                        row.card,
-                        delta.map { placement.destination(from: r.origin, drag: $0, scale: scale) })
-                    }, scale: scale)
-                    .padding(6)
-                    .frame(width: r.width, height: r.height)
-                    .background(tint.accent, in: RoundedRectangle(cornerRadius: 7))
+                  surface.modifier(MovableCard(card: row.card, scale: scale, drag: freeformDrag,
+                    select: { toolbarID = row.id }, move: { delta in
+                      move(row.card, placement.destination(from: r.origin, drag: delta, scale: scale))
+                    }))
                 } else {
-                  Button { select(row.card) } label: {
-                    MapCardLabel(card: row.card)
-                      .frame(width: r.width, alignment: .topLeading)
-                      .mapCardSurface(border: tint.border, selected: selected == row.id)
-                  }
+                  Button { select(row.card) } label: { surface }
                   .buttonStyle(.plain)
                   .accessibilityLabel(NoteTextLinks.displayText(row.card.heading))
                   .accessibilityHint(MindMapLayers.isAnchor(row.card) ? "Open map" : "")
@@ -273,16 +258,11 @@ struct Study: View {
                 }
               }
               .environment(\.colorScheme, .light)
-              .overlay {
-                if matchIDs.contains(row.id) {
-                  MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
-                }
-              }
-              .frame(width: r.width, height: r.height, alignment: .topLeading)
-              .opacity(searching && !matchIDs.contains(row.id) ? 0.28 : 1)
               .modifier(BranchDragSource(enabled: !freeform, card: row.card, cards: visibleCards,
                                          frames: layout.frames, drag: drag, commit: commit))
-              .offset(x: r.minX, y: r.minY).id(row.id)
+              .frame(width: r.width, height: r.height, alignment: .topLeading)
+              .offset(x: r.minX, y: r.minY)
+              .zIndex(freeformDrag.cardID == row.id ? 2 : 0).id(row.id)
               if !(freeform && arranging) && parents.contains(row.id) {
                 // Keep the fold target independent of the card drag recognizer.
                 let hit = min(72, max(26, 44 / scale))
@@ -626,35 +606,124 @@ struct Editor: View {
   }
 }
 
-private struct MovableCard: View {
-  let card: NoteCard
-  let move: (CGSize?) -> Void
-  let scale: CGFloat
-  @GestureState private var delta = CGSize.zero
+// Only the active card and its connectors observe translation during a drag.
+@Observable private final class FreeformDrag {
+  var cardID: UUID?
+  var offset = CGSize.zero
+}
+
+private struct MapConnectors: View {
+  let rows: [Branch]
+  let links: [CardLink]
+  let frames: [UUID: CGRect]
+  let drag: FreeformDrag
+  let searching: Bool
+  let matches: Set<UUID>
+
   var body: some View {
-    VStack(spacing: 0) {
-      Label(card.heading, systemImage: "arrow.up.and.down.and.arrow.left.and.right")
-        .font(.caption.bold()).lineLimit(2)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .accessibilityIdentifier("Move " + card.heading)
-        .accessibilityAction(named: "Move left") { move(CGSize(width: -20 * scale, height: 0)) }
-        .accessibilityAction(named: "Move right") { move(CGSize(width: 20 * scale, height: 0)) }
-        .accessibilityAction(named: "Move up") { move(CGSize(width: 0, height: -20 * scale)) }
-        .accessibilityAction(named: "Move down") { move(CGSize(width: 0, height: 20 * scale)) }
-        .gesture(
-          DragGesture(minimumDistance: 3, coordinateSpace: .global)
-            .updating($delta) { value, state, _ in state = value.translation }
-            .onEnded { move($0.translation) })
-      if card.mindPos != nil {
-        Button("Reset position") { move(nil) }.font(.caption).frame(minHeight: 36)
+    let moving = drag.cardID
+    ZStack {
+      if let moving {
+        // Keep the resting connectors in their own drawing layer. Only
+        // edges incident on this card redraw as the finger moves.
+        layer(rows.filter { $0.id != moving && $0.card.groupNoteId != moving },
+              links.filter { $0.sourceCardId != moving && $0.targetCardId != moving })
+        layer(rows.filter { $0.id == moving || $0.card.groupNoteId == moving },
+              links.filter { $0.sourceCardId == moving || $0.targetCardId == moving }, drag: drag)
+      } else {
+        layer(rows, links)
+      }
+    }.allowsHitTesting(false)
+  }
+
+  private func layer(_ rows: [Branch], _ links: [CardLink], drag: FreeformDrag? = nil) -> some View {
+    MapConnectorLayer(rows: rows, links: links, frames: frames, drag: drag, searching: searching, matches: matches)
+  }
+}
+
+private struct MapConnectorLayer: View {
+  let rows: [Branch]
+  let links: [CardLink]
+  let frames: [UUID: CGRect]
+  let drag: FreeformDrag?
+  let searching: Bool
+  let matches: Set<UUID>
+
+  var body: some View {
+    let moving = drag?.cardID
+    let offset = drag?.offset ?? .zero
+    func frame(_ id: UUID) -> CGRect? {
+      guard let frame = frames[id] else { return nil }
+      return moving == id ? frame.offsetBy(dx: offset.width, dy: offset.height) : frame
+    }
+    return Canvas { context, _ in
+      for row in rows {
+        if let parent = row.card.groupNoteId, let a = frame(parent), let b = frame(row.id) {
+          let dim = searching && !matches.contains(parent) && !matches.contains(row.id)
+          let color = MarginNoteTheme.cardColors(for: row.card.colorIndex).border
+          context.stroke(Path(TreeLayout.connectorPath(from: a, to: b)),
+                         with: .color(color.opacity(dim ? 0.18 : 1)), lineWidth: 2)
+        }
+      }
+      for link in links {
+        if let a = frame(link.sourceCardId), let b = frame(link.targetCardId) {
+          context.stroke(Path(MobileMapLayout.referencePath(a, b)), with: .color(.teal),
+                         style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+        }
       }
     }
-    .overlay {
-      if delta != .zero {
-        Text(card.heading).lineLimit(1).padding(8).background(.regularMaterial, in: Capsule())
-          .offset(x: delta.width / scale, y: delta.height / scale).allowsHitTesting(false)
-      }
+  }
+}
+
+private struct MovableCard: ViewModifier {
+  let card: NoteCard
+  let scale: CGFloat
+  let drag: FreeformDrag
+  let select: () -> Void
+  let move: (CGSize) -> Void
+  @GestureState private var dragging = false
+
+  func body(content: Content) -> some View {
+    // Move the drawing inside a fixed gesture target. A short horizontal
+    // drag must keep tracking while the card moves away from its origin.
+    content
+      .offset(drag.cardID == card.id ? drag.offset : .zero)
+      .contentShape(Rectangle())
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("Move " + card.heading)
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAction { select() }
+      .accessibilityAction(named: "Move left") { nudge(x: -20, y: 0) }
+      .accessibilityAction(named: "Move right") { nudge(x: 20, y: 0) }
+      .accessibilityAction(named: "Move up") { nudge(x: 0, y: -20) }
+      .accessibilityAction(named: "Move down") { nudge(x: 0, y: 20) }
+      .onTapGesture { select() }
+      .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+        .updating($dragging) { _, state, _ in state = true }
+        .onChanged { value in
+          if drag.cardID != card.id {
+            select()
+            drag.cardID = card.id
+          }
+          drag.offset = CGSize(width: value.translation.width / scale, height: value.translation.height / scale)
+        }
+        .onEnded { value in
+          move(value.translation)
+          clearDrag()
+        })
+      .onChange(of: dragging) { _, active in if !active { clearDrag() } }
+      .onDisappear { clearDrag() }
+  }
+
+  private func nudge(x: CGFloat, y: CGFloat) {
+    select()
+    move(CGSize(width: x * scale, height: y * scale))
+  }
+
+  private func clearDrag() {
+    if drag.cardID == card.id {
+      drag.cardID = nil
+      drag.offset = .zero
     }
   }
 }
@@ -767,6 +836,7 @@ private struct ZoomCanvas<Content: View>: View {
   @Binding var toolbarID: UUID?
   let action: (UUID, MapCardAction) -> Void
   let position: MapScrollPosition
+  let resetPosition: (NoteCard) -> Void
   let newNote: (CGPoint) -> Void
   @ViewBuilder let content: (CGFloat) -> Content
   private struct Pinch: Equatable {
@@ -877,7 +947,12 @@ private struct ZoomCanvas<Content: View>: View {
           }
         }
         if freeform && arranging {
-          Text("Drag a card by its title. Tap Done to pan.").font(.caption).foregroundStyle(.secondary)
+          HStack {
+            Text("Drag a card. Tap Done to pan.").font(.caption).foregroundStyle(.secondary)
+            if let card = cards.first(where: { $0.id == toolbarID }), card.mindPos != nil {
+              Button("Reset position") { resetPosition(card) }.font(.caption).frame(minHeight: 44)
+            }
+          }.frame(minHeight: 44)
         }
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 10) {
@@ -942,7 +1017,10 @@ private struct ZoomCanvas<Content: View>: View {
       if let label = history.label(redoing: false, freeform: freeform) { historyButton(redo: false, label: label) }
       if let label = history.label(redoing: true, freeform: freeform) { historyButton(redo: true, label: label) }
       if freeform {
-        Button(arranging ? "Done" : "Move cards") { arranging.toggle() }
+        Button(arranging ? "Done" : "Move cards") {
+          toolbarID = arranging ? nil : focus
+          arranging.toggle()
+        }
       }
     }.font(.subheadline).frame(minHeight: 44)
   }

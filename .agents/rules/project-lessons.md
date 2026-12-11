@@ -1955,3 +1955,20 @@ the same whitespace normalization used on save.
   through. Save the note and its child-map membership in one transaction.
   Record the stored note for undo and check for subsequent edits, references,
   review data and children before removing it.
+
+### Moving MindMap cards on touchscreens
+
+- Apply the freeform drag gesture to the painted card and lift that same
+  surface for tree drags. A replacement label can lose the scan, notes,
+  tags and intrinsic height. Keep position controls outside the card.
+- Keep the translation in canvas points and write the position on drop.
+  A separate drawing layer for incident edges can follow the moving card
+  without remeasuring the tree or redrawing the resting connectors.
+- Check a tagged excerpt before and after entering Move cards at a
+  non-default zoom. Verify the drag distance and that resetting one of
+  two positioned cards preserves the other card's position.
+- On iOS 18.1 a short horizontal move could be lost while the card also
+  handled taps. Offset the drawing inside a fixed rectangular hit target
+  and give the drag precedence there during arrangement. Verify both
+  tapping to select and dragging a second card.
+  [SwiftUI gesture composition](https://developer.apple.com/documentation/swiftui/composing-swiftui-gestures)

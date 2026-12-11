@@ -263,6 +263,11 @@ struct MindMapGrid: View {
 }
 
 extension View {
+    func mapCardEmphasis(dragging: Bool, dimmed: Bool) -> some View {
+        opacity(dragging ? 0.78 : (dimmed ? 0.28 : 1))
+            .shadow(color: dragging ? .black.opacity(0.25) : .clear, radius: 10, y: 5)
+    }
+
     func mapCardSurface(border: Color, selected: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7)
         return background(MarginNoteTheme.cardBodyBackground)

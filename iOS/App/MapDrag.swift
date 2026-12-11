@@ -200,10 +200,8 @@ struct BranchDragSource: ViewModifier {
 
   @ViewBuilder func body(content: Content) -> some View {
     if enabled {
-      content.onDrag { drag.begin(card.id, cards: cards, frames: frames) } preview: {
-        Text(card.heading).font(.caption.bold()).lineLimit(2).padding(10)
-          .frame(maxWidth: 220).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
-      }
+      // Lift the rendered source, including its crop and formatted text.
+      content.onDrag { drag.begin(card.id, cards: cards, frames: frames) }
       .accessibilityHint("Drag onto a card to nest, near its edge to reorder, or onto paper for the top level.")
       .accessibilityActions {
         let siblings = cards.filter { $0.groupNoteId == card.groupNoteId }.sorted(by: TreeLayout.cardOrder)

@@ -924,49 +924,97 @@ extension MobileTests {
   func testFreeformMap() {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest"]
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
-    openStudy(app)
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), label)
       button.tap()
     }
-    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'"))
-      .firstMatch
-    XCTAssertTrue(book.waitForExistence(timeout: 12))
-    book.tap()
-    tap("New card")
-    app.textFields["Title"].tap()
-    app.textFields["Title"].typeText("Move me")
-    tap("Save")
+    tap("book-Field notes")
     tap("Map")
     if !app.buttons["Move cards"].waitForExistence(timeout: 1) { tap("Use freeform layout") }
     tap("Zoom out")
-    let original = app.buttons["Move me"].frame
+    func capture(_ name: String) {
+      let attachment = XCTAttachment(screenshot: app.screenshot())
+      attachment.name = name
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    capture("Freeform card at rest")
+    let original = app.buttons["Active recall"].frame
     tap("Move cards")
-    let handle = app.descendants(matching: .any)["Move Move me"].firstMatch
+    let handle = app.descendants(matching: .any)["Move Active recall"].firstMatch
     XCTAssertTrue(handle.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(handle.frame.width, original.width, accuracy: 1)
+    XCTAssertEqual(handle.frame.height, original.height, accuracy: 1)
+    XCTAssertTrue(handle.label.contains("Recall the idea"), handle.label)
+    XCTAssertTrue(handle.label.contains("practice"), handle.label)
     let before = handle.frame.midY
     let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 24, dy: 90)))
     XCTAssertTrue(app.buttons["Reset position"].waitForExistence(timeout: 5), app.debugDescription)
+    capture("Freeform card after moving")
     tap("Done")
-    let moved = app.buttons["Move me"].frame
+    let moved = app.buttons["Active recall"].frame
     XCTAssertEqual(moved.midY - original.midY, 90, accuracy: 10)
     XCTAssertEqual(moved.midX - original.midX, 24, accuracy: 10)
     tap("Outline")
     tap("Map")
     XCTAssertTrue(app.buttons["83%"].waitForExistence(timeout: 4))
     tap("Move cards")
+    handle.tap()
+    XCTAssertTrue(app.frame.contains(app.buttons["Reset position"].frame))
     tap("Reset position")
     XCTAssertFalse(app.buttons["Reset position"].exists)
     XCTAssertEqual(handle.frame.midY, before, accuracy: 4)
     tap("Done")
     tap("Use tree layout")
-    tap("Move me")
+    tap("Active recall")
     openSelectedEditor(app)
     tap("Cancel")
+  }
+
+  func testResetOnlySelectedFreeformCard() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapDrag"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), label)
+      button.tap()
+    }
+    tap("book-Field notes")
+    tap("Map")
+    if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
+    tap("Fit map")
+    tap("Move cards")
+    func handle(_ title: String) -> XCUIElement {
+      app.descendants(matching: .any)["Move " + title].firstMatch
+    }
+    func moveRight(_ card: XCUIElement, velocity: XCUIGestureVelocity) {
+      let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 32, dy: 0)),
+                  withVelocity: velocity, thenHoldForDuration: 0.25)
+    }
+    let first = handle("Observe"), second = handle("Practice")
+    let origin = first.frame.minX
+    moveRight(first, velocity: 500)
+    XCTAssertTrue(app.buttons["Reset position"].waitForExistence(timeout: 3), app.debugDescription)
+    XCTAssertEqual(first.frame.minX, origin + 32, accuracy: 4)
+    moveRight(second, velocity: .slow)
+    let otherPosition = second.frame.origin
+    first.tap()
+    tap("Reset position")
+    XCTAssertEqual(first.frame.minX, origin, accuracy: 4)
+    XCTAssertEqual(second.frame.minX, otherPosition.x, accuracy: 1)
+    XCTAssertEqual(second.frame.minY, otherPosition.y, accuracy: 1)
+    XCTAssertFalse(app.buttons["Reset position"].exists)
+    second.tap()
+    XCTAssertTrue(app.buttons["Reset position"].isHittable)
+    tap("Done")
+    tap("Use tree layout")
   }
 }
 

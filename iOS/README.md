@@ -243,8 +243,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   ignore the extra order field. Use the + or − beside a branch to fold it
   or show its children.
 - In **Map**, tap **Freeform** to see saved card positions. Tap **Move cards**,
-  drag a title, then tap **Done** to pan or open cards again. Each drop saves
-  immediately. **Reset position** clears that card’s saved coordinates.
+  drag a card, then tap **Done** to pan or open cards again. The card and
+  its connectors follow your finger. Each drop saves immediately. Tap a
+  positioned card and choose **Reset position** below the map to clear its coordinates.
   **Tree** returns to automatic layout without clearing positions. The app
   remembers the view across notebooks. Overlapping cards are spaced apart
   on screen. The Mac tree uses positions as layout hints, so spacing can differ.
