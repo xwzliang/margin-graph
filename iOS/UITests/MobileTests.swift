@@ -3353,3 +3353,54 @@ extension MobileTests {
     XCTAssertTrue(app.staticTexts["No Bookmarks in this document"].waitForExistence(timeout: 5))
   }
 }
+
+extension MobileTests {
+  func testDocumentContentsPanel() throws {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Tide survey", withExtension: "docx"))
+    app.launchArguments = ["-isolatedStudyTest", "-sampleWord"]
+    app.launchEnvironment["MG_TEST_DOCX"] = try Data(contentsOf: source).base64EncodedString()
+    app.launch()
+    app.buttons["book-Tide survey"].tap()
+    let toolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch
+    let anchor = app.buttons["Table of contents"].firstMatch
+    let panel = app.descendants(matching: .any)["pdf.contents"].firstMatch
+    func open() {
+      XCTAssertTrue(anchor.waitForExistence(timeout: 5))
+      tapVisibleCenter(anchor, in: app)
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    }
+    let bounds = toolbar.frame
+    open()
+    let first = panel.buttons["Tide survey"]
+    let last = panel.buttons["Soundings"]
+    XCTAssertTrue(first.isSelected)
+    XCTAssertTrue(last.exists)
+    XCTAssertTrue(app.frame.contains(panel.frame))
+    XCTAssertGreaterThanOrEqual(panel.frame.minX, bounds.minX)
+    XCTAssertLessThanOrEqual(panel.frame.maxX, bounds.maxX)
+    let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    image.name = "Document contents"
+    image.lifetime = .keepAlways
+    add(image)
+    let search = panel.textFields["Search contents…"]
+    search.tap()
+    search.typeText("absent")
+    XCTAssertTrue(panel.staticTexts["No matching sections"].waitForExistence(timeout: 5))
+    panel.buttons["Clear contents search"].tap()
+    search.tap()
+    search.typeText("sound")
+    XCTAssertTrue(last.waitForExistence(timeout: 5))
+    last.tap()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    open()
+    XCTAssertTrue(last.isSelected)
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+  }
+}

@@ -326,9 +326,9 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           }
         }
       }.frame(width: size.width, height: size.height, alignment: .topLeading)
-      .accessibilityHidden(menuAnchor == .bookmarks || (menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading)))
+      .accessibilityHidden(menuAnchor?.isDocumentPanel == true || (menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading)))
       .overlayPreferenceValue(OptionsAnchor.self) { anchors in
-        if let menuAnchor, let anchor = anchors[menuAnchor] ?? (menuAnchor == .bookmarks ? anchors[.settings] : nil) {
+        if let menuAnchor, let anchor = anchors[menuAnchor] ?? (menuAnchor.isDocumentPanel ? anchors[.settings] : nil) {
           GeometryReader { proxy in
             let document = anchors[.documentPane].map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
             panel(actions, proxy[anchor], proxy.size, document)

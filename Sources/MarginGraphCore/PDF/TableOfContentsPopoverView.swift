@@ -1,12 +1,14 @@
 import SwiftUI
-import AppKit
 
 public struct TableOfContentsPopoverView: View {
     public var items: [PDFOutlineItem]
     public var currentPageIndex: Int
     public var cards: [NoteCard]
     public var totalPageCount: Int
-    public var onJumpToPage: (Int) -> Void
+    private var onSelect: (PDFOutlineItem) -> Void
+    private var pageTopY: CGFloat?
+    private var listHeight: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var query: String = ""
     @State private var expandedItemIDs: Set<UUID> = []
@@ -23,10 +25,38 @@ public struct TableOfContentsPopoverView: View {
         self.currentPageIndex = currentPageIndex
         self.cards = cards
         self.totalPageCount = totalPageCount
-        self.onJumpToPage = onJumpToPage
+        self.onSelect = { item in item.pageIndex.map(onJumpToPage) }
+        self.listHeight = 380
         // By default expand top-level items that have children
         let initialExpanded = Set(items.filter { !$0.children.isEmpty }.map { $0.id })
         self._expandedItemIDs = State(initialValue: initialExpanded)
+    }
+
+    init(items: [PDFOutlineItem], currentPageIndex: Int, cards: [NoteCard],
+         totalPageCount: Int, listHeight: CGFloat, pageTopY: CGFloat?, onSelect: @escaping (PDFOutlineItem) -> Void) {
+        self.init(items: items, currentPageIndex: currentPageIndex, cards: cards,
+                  totalPageCount: totalPageCount, onJumpToPage: { _ in })
+        self.pageTopY = pageTopY
+        self.listHeight = listHeight
+        self.onSelect = onSelect
+    }
+
+    private static func pageRanges(_ items: [PDFOutlineItem], total: Int) -> [UUID: Range<Int>] {
+        var ranges: [UUID: Range<Int>] = [:]
+        var nextStart = total
+        // Work backwards so a heading without a destination inherits its first child's start.
+        func visit(_ item: PDFOutlineItem) -> Int? {
+            var childStart: Int?
+            for child in item.children.reversed() {
+                if let page = visit(child) { childStart = page }
+            }
+            guard let page = item.pageIndex ?? childStart, (0..<max(0, total)).contains(page) else { return nil }
+            ranges[item.id] = page..<max(page, nextStart)
+            nextStart = page
+            return page
+        }
+        for item in items.reversed() { _ = visit(item) }
+        return ranges
     }
 
     public var noteCounts: [UUID: Int] {
@@ -34,67 +64,19 @@ public struct TableOfContentsPopoverView: View {
     }
 
     public static func calculateSectionNoteCounts(
-        items: [PDFOutlineItem],
-        cards: [NoteCard],
-        totalPageCount: Int
+        items: [PDFOutlineItem], cards: [NoteCard], totalPageCount: Int
     ) -> [UUID: Int] {
-        func preorder(_ list: [PDFOutlineItem]) -> [PDFOutlineItem] {
-            var result: [PDFOutlineItem] = []
-            for item in list {
-                result.append(item)
-                result.append(contentsOf: preorder(item.children))
-            }
-            return result
-        }
+        counts(in: pageRanges(items, total: totalPageCount), cards: cards)
+    }
 
-        func effectivePage(_ item: PDFOutlineItem) -> Int? {
-            if let p = item.pageIndex { return p }
-            for child in item.children {
-                if let cp = effectivePage(child) { return cp }
-            }
-            return nil
-        }
-
-        let flat = preorder(items)
-        guard !flat.isEmpty else { return [:] }
-
-        var cardCountByPage: [Int: Int] = [:]
+    private static func counts(in ranges: [UUID: Range<Int>], cards: [NoteCard]) -> [UUID: Int] {
+        var perPage: [Int: Int] = [:]
         for card in cards {
             if let page = card.startPage ?? card.highlightRects.first?.page ?? card.excerptSegments.first?.rects.first?.page {
-                cardCountByPage[page, default: 0] += 1
+                perPage[page, default: 0] += 1
             }
         }
-
-        var counts: [UUID: Int] = [:]
-
-        for i in 0..<flat.count {
-            let item = flat[i]
-            guard let startPage = effectivePage(item) else {
-                counts[item.id] = 0
-                continue
-            }
-
-            var nextStartPage = totalPageCount
-            for j in (i + 1)..<flat.count {
-                if let nextP = effectivePage(flat[j]) {
-                    nextStartPage = nextP
-                    break
-                }
-            }
-
-            let endPage = max(startPage, nextStartPage)
-            if startPage == endPage {
-                counts[item.id] = 0
-            } else {
-                var sum = 0
-                for p in startPage..<endPage {
-                    sum += cardCountByPage[p, default: 0]
-                }
-                counts[item.id] = sum
-            }
-        }
-
-        return counts
+        return ranges.mapValues { range in range.reduce(0) { $0 + perPage[$1, default: 0] } }
     }
 
     private struct FlattenedOutlineRow: Identifiable {
@@ -146,7 +128,11 @@ public struct TableOfContentsPopoverView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        let ranges = Self.pageRanges(items, total: totalPageCount)
+        let counts = Self.counts(in: ranges, cards: cards)
+        let current = PDFOutlineItem.current(in: items, page: currentPageIndex, topY: pageTopY)
+        let rows = flattenedRows
+        return VStack(spacing: 0) {
             // Header
             HStack(spacing: 8) {
                 Image(systemName: "list.bullet.rectangle")
@@ -159,7 +145,7 @@ public struct TableOfContentsPopoverView: View {
 
                 Spacer()
 
-                Text("\(items.count) sections")
+                Text(items.count == 1 ? "1 section" : "\(items.count) sections")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.secondary)
             }
@@ -173,6 +159,12 @@ public struct TableOfContentsPopoverView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Color.secondary)
 
+                #if os(iOS)
+                TextField("Search contents…", text: $query)
+                    .textFieldStyle(.plain).font(.system(size: 13))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.search).frame(minHeight: 34)
+                #else
                 FocusableSearchField(
                     text: $query,
                     placeholder: "Search contents…",
@@ -180,6 +172,7 @@ public struct TableOfContentsPopoverView: View {
                     onCancel: { query = "" }
                 )
                 .frame(height: 20)
+                #endif
 
                 if !query.isEmpty {
                     Button {
@@ -189,20 +182,20 @@ public struct TableOfContentsPopoverView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(Color.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).accessibilityLabel("Clear contents search")
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Color(white: 0.95), in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(white: 0.82), lineWidth: 0.7))
+            .background(colorScheme == .dark ? Color.white.opacity(0.08) : Color(white: 0.95), in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.35), lineWidth: 0.7))
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
 
             Divider()
 
             // Content Rows
-            if flattenedRows.isEmpty {
+            if rows.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "doc.plaintext")
                         .font(.system(size: 24))
@@ -216,93 +209,83 @@ public struct TableOfContentsPopoverView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 1) {
-                        ForEach(flattenedRows) { row in
-                            let isCurrent = row.item.pageIndex == currentPageIndex
-                            let isHovered = hoveredItemID == row.id
-
-                            HStack(alignment: .top, spacing: 6) {
-                                // Indentation
-                                if row.depth > 0 {
-                                    Spacer()
-                                        .frame(width: CGFloat(row.depth) * 14)
-                                }
-
-                                // Disclosure triangle if item has children
-                                if row.hasChildren {
-                                    Button {
-                                        if expandedItemIDs.contains(row.id) {
-                                            expandedItemIDs.remove(row.id)
-                                        } else {
-                                            expandedItemIDs.insert(row.id)
-                                        }
-                                    } label: {
-                                        Image(systemName: row.isExpanded ? "chevron.down" : "chevron.right")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(Color(white: 0.45))
-                                            .frame(width: 14, height: 18)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .padding(.top, 1)
-                                } else {
-                                    Spacer()
-                                        .frame(width: 14)
-                                }
-
-                                // Title & Note Count
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.item.title)
-                                        .font(.system(size: 12, weight: isCurrent ? .bold : .regular))
-                                        .foregroundStyle(isCurrent ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color.primary)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-
-                                    if let count = noteCounts[row.id], count > 0 {
-                                        Text("\(count) note(s)")
-                                            .font(.system(size: 10.5))
-                                            .foregroundStyle(Color(red: 0.20, green: 0.50, blue: 0.90))
-                                    }
-                                }
-
-                                Spacer()
-
-                                // Page Number
-                                if let page = row.item.pageIndex {
-                                    Text("\(page + 1)")
-                                        .font(.system(size: 10.5, weight: isCurrent ? .bold : .regular))
-                                        .foregroundStyle(isCurrent ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color.secondary)
-                                        .padding(.top, 1)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .fill(
-                                        isCurrent
-                                            ? Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.10)
-                                            : (isHovered ? Color.black.opacity(0.04) : Color.clear)
-                                    )
-                            )
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if let page = row.item.pageIndex {
-                                    onJumpToPage(page)
-                                }
-                            }
-                            .onHover { hovering in
-                                if hovering {
-                                    hoveredItemID = row.id
-                                } else if hoveredItemID == row.id {
-                                    hoveredItemID = nil
-                                }
-                            }
+                        ForEach(rows) { row in
+                            sectionRow(row, current: row.id == current, range: ranges[row.id], count: counts[row.id] ?? 0)
                         }
                     }
                     .padding(6)
                 }
-                .frame(maxHeight: 380)
+                .frame(maxHeight: listHeight)
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func sectionRow(_ row: FlattenedOutlineRow, current: Bool, range: Range<Int>?, count: Int) -> some View {
+        let blue = Color(red: 0.15, green: 0.45, blue: 0.85)
+        #if os(iOS)
+        let disclosureWidth: CGFloat = 44
+        let height: CGFloat = 44
+        #else
+        let disclosureWidth: CGFloat = 14
+        let height: CGFloat = 18
+        #endif
+
+        return HStack(spacing: 6) {
+            if row.hasChildren {
+                Button {
+                    if row.isExpanded { expandedItemIDs.remove(row.id) } else { expandedItemIDs.insert(row.id) }
+                } label: {
+                    Image(systemName: row.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                        .frame(width: disclosureWidth, height: height).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityLabel((row.isExpanded ? "Collapse " : "Expand ") + row.item.title)
+                    .disabled(!query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } else {
+                Color.clear.frame(width: disclosureWidth, height: 1).accessibilityHidden(true)
+            }
+            Button { onSelect(row.item) } label: {
+                HStack(alignment: .top, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.item.title)
+                            .font(.system(size: 12, weight: current ? .bold : .regular))
+                            .foregroundStyle(current ? blue : .primary).lineLimit(1)
+                        if count > 0 {
+                            Text(count == 1 ? "1 note" : "\(count) notes")
+                                .font(.system(size: 10.5)).foregroundStyle(blue)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if let page = row.item.pageIndex {
+                        Text("\(page + 1)").font(.system(size: 10.5, weight: current ? .bold : .regular))
+                            .foregroundStyle(current ? blue : .secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: height, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(row.item.pageIndex == nil)
+                .accessibilityLabel(row.item.title)
+                .accessibilityValue(sectionDescription(range: range, count: count))
+                .accessibilityAddTraits(current ? .isSelected : [])
+        }
+        .padding(.leading, CGFloat(min(row.depth, 6)) * 14)
+        .padding(.horizontal, 10)
+        #if os(macOS)
+        .padding(.vertical, 5)
+        #endif
+        .background(current ? blue.opacity(0.10) : (hoveredItemID == row.id ? Color.primary.opacity(0.04) : .clear),
+                    in: RoundedRectangle(cornerRadius: 5))
+        .onHover { hovering in
+            if hovering { hoveredItemID = row.id } else if hoveredItemID == row.id { hoveredItemID = nil }
+        }
+    }
+
+    private func sectionDescription(range: Range<Int>?, count: Int) -> String {
+        var parts: [String] = []
+        if let range {
+            parts.append(range.count > 1 ? "Pages \(range.lowerBound + 1)–\(range.upperBound)" : "Page \(range.lowerBound + 1)")
+        }
+        if count > 0 { parts.append(count == 1 ? "1 note" : "\(count) notes") }
+        return parts.joined(separator: ", ")
     }
 }

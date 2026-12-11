@@ -163,7 +163,10 @@ extension HighlightRect {
   var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
-enum NotebookMenuAnchor: Hashable { case settings, share, document, bookmarks, documentPane }
+enum NotebookMenuAnchor: Hashable {
+  case settings, share, document, bookmarks, contents, documentPane
+  var isDocumentPanel: Bool { self == .bookmarks || self == .contents }
+}
 
 struct OptionsAnchor: PreferenceKey {
   static var defaultValue: [NotebookMenuAnchor: Anchor<CGRect>] { [:] }
@@ -539,7 +542,7 @@ struct Reader: View {
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
   @Environment(\.dismiss) private var leaveNotebook
-  private enum PaneMenu { case settings, share, documentActions, bookmarks }
+  private enum PaneMenu { case settings, share, documentActions, bookmarks, contents }
   @State private var paneMenu: PaneMenu?
   @State private var fromDocument = false
   @State private var savedPages: Set<Int> = []
@@ -591,7 +594,8 @@ struct Reader: View {
   @State private var versions: VersionRequest?
   @State private var options: DocumentOptions?
   @State private var importing: Document?
-  @State private var contents = false
+  @State private var outline: [PDFOutlineItem] = []
+  @State private var contentsTopY: CGFloat?
   @State private var pageCards: PageCards?
   @State private var emphasisChoices: EmphasisChoices?
   @State private var selectingPDFText = false
@@ -625,6 +629,7 @@ struct Reader: View {
     pages.mark(cards)
   }
   func show(_ book: Document?, page: Int? = nil) {
+    if paneMenu == .contents { closeMenu() }
     savedPages = book.flatMap { try? db.getBookmarks(for: $0.md5) } ?? []
     let saved = book.flatMap { try? db.getDocument(id: $0.id) }
     pages.show(book, library: store.library, cards: cards, page: page ?? saved?.lastPageIndex)
@@ -807,6 +812,7 @@ struct Reader: View {
   private var menuAnchor: NotebookMenuAnchor? {
     guard options != nil || paneMenu != nil else { return nil }
     if paneMenu == .bookmarks { return .bookmarks }
+    if paneMenu == .contents { return .contents }
     if fromDocument { return .document }
     return paneMenu == .share ? .share : .settings
   }
@@ -1287,17 +1293,6 @@ struct Reader: View {
         reference = entry
       }
     }
-    .sheet(isPresented: $contents) {
-      NavigationStack {
-        List(chapters(pages.view.document?.outlineRoot)) { chapter in
-          Button(chapter.title) {
-            pages.go(to: chapter.destination)
-            revealSource += 1
-            contents = false
-          }.padding(.leading, CGFloat(min(chapter.depth, 6)) * 14)
-        }.navigationTitle("Contents").toolbar { Button("Done") { contents = false } }
-      }
-    }
     .sheet(isPresented: $review) {
       NavigationStack { Review(topic: topic.id).toolbar { Button("Done") { review = false } } }
     }
@@ -1449,10 +1444,8 @@ struct Reader: View {
         ShareLink(item: store.library.ebookSource(book)) { Text("Share original " + (format == .text ? "text" : format.name)) }
       }
     }
-    if pages.view.document?.outlineRoot != nil {
-      row("Table of contents") { contents = true }
-    }
     if let pdf = pages.view.document {
+      row("Table of contents", systemImage: "list.bullet.rectangle", action: openContents)
       row(pages.displayMode == .singlePage ? "Continuous Scroll" : "Single Page") {
         pages.setDisplayMode(pages.displayMode == .singlePage ? .continuous : .singlePage)
       }
@@ -1640,9 +1633,18 @@ struct Reader: View {
       case .settings: settingsItems(layout)
       case .share: exportItems
       case .documentActions: documentItems
-      case .bookmarks, nil: EmptyView()
+      case .bookmarks, .contents, nil: EmptyView()
       }
     }
+  }
+
+  private func openContents() {
+    guard let pdf = pages.view.document else { return }
+    outline = PDFOutlineItem.sections(in: pdf)
+    contentsTopY = pdf.page(at: pages.page).map { pages.view.convert(pages.view.bounds.origin, to: $0).y }
+    findingText = false
+    options = nil
+    paneMenu = .contents
   }
 
   private func openBookmarks() {
@@ -1665,29 +1667,44 @@ struct Reader: View {
 
   @ViewBuilder private func workspacePanel(_ layout: NotebookLayoutActions, button: CGRect, size: CGSize,
                                             document: CGRect) -> some View {
-    if paneMenu == .bookmarks, let pdf = pages.view.document, let book = pages.book {
+    if let menuAnchor, menuAnchor.isDocumentPanel, let pdf = pages.view.document, let book = pages.book {
+      let bookmarks = menuAnchor == .bookmarks
       let anchor = button.offsetBy(dx: -document.minX, dy: -document.minY)
       let space = max(anchor.minY, document.height - anchor.maxY)
       let listHeight = min(220, max(44, space - (savedPages.count > 1 ? 112 : 68)))
       ZStack(alignment: .topLeading) {
         Button(action: closeMenu) { Color.clear.contentShape(Rectangle()) }
-          .buttonStyle(.plain).accessibilityLabel("Close bookmarks")
+          .buttonStyle(.plain).accessibilityLabel(bookmarks ? "Close bookmarks" : "Close contents")
           .keyboardShortcut(.cancelAction)
         InWindowPopoverContainer(anchorFrame: anchor, containerWidth: document.width,
-                                 containerHeight: document.height, popoverWidth: 280, onDismiss: closeMenu) {
-          PDFBookmarksPanel(pages: savedPages, current: pages.page, document: pdf, listHeight: listHeight,
-                            jump: { page in
-            closeMenu()
-            if !layout.both && layout.current != "Read" { revealSource += 1 }
-            pages.go(page)
-          }, toggle: setBookmark, remove: { setBookmark($0, false) }, removeAll: {
-            store.run {
-              try db.deleteAllBookmarks(for: book.md5)
-              savedPages = []
+                                 containerHeight: document.height, popoverWidth: bookmarks ? 280 : 320, onDismiss: closeMenu) {
+          Group {
+            if bookmarks {
+              PDFBookmarksPanel(pages: savedPages, current: pages.page, document: pdf, listHeight: listHeight,
+                                jump: { page in
+                closeMenu()
+                if !layout.both && layout.current != "Read" { revealSource += 1 }
+                pages.go(page)
+              }, toggle: setBookmark, remove: { setBookmark($0, false) }, removeAll: {
+                store.run {
+                  try db.deleteAllBookmarks(for: book.md5)
+                  savedPages = []
+                }
+              })
+            } else {
+              TableOfContentsPopoverView(items: outline, currentPageIndex: pages.page,
+                cards: cards.filter { Database.bookHashesMatch($0.bookMD5 ?? "", book.md5) },
+                totalPageCount: pdf.pageCount, listHeight: min(380, max(44, space - 112)),
+                pageTopY: contentsTopY) { item in
+                  guard let destination = item.destination(in: pdf) else { return }
+                  closeMenu()
+                  if !layout.both && layout.current != "Read" { revealSource += 1 }
+                  pages.go(to: destination)
+                }
             }
-          })
+          }
           .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
-          .accessibilityIdentifier("pdf.bookmarks")
+          .accessibilityIdentifier(bookmarks ? "pdf.bookmarks" : "pdf.contents")
           .accessibilityAction(.escape, closeMenu)
         }
         .frame(width: document.width, height: document.height)
@@ -1841,8 +1858,9 @@ struct Reader: View {
         PaneTool(title: "Find", icon: "magnifyingglass", width: width, selected: search) {
           if search { closeFind() } else { search = true }
         }
-        PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: width) { contents = true }
-          .disabled(pages.view.document?.outlineRoot == nil)
+        PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: width,
+                 selected: paneMenu == .contents, action: openContents)
+          .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.contents: $0] }
         PaneTool(title: "Bibliography", icon: "book.closed", width: width) { bibliography = true }
         PaneTool(title: savedPages.contains(pages.page) ? "Remove bookmark" : "Add bookmark",
                  icon: savedPages.contains(pages.page) ? "bookmark.fill" : "bookmark", width: width) {
@@ -2210,25 +2228,6 @@ struct Reader: View {
 extension Double {
   fileprivate var finiteTime: Double? { isFinite && self >= 0 ? self : nil }
 }
-private struct Chapter: Identifiable {
-  let id = UUID()
-  let title: String
-  let depth: Int
-  let destination: PDFDestination
-}
-private func chapters(_ root: PDFOutline?, depth: Int = 0) -> [Chapter] {
-  guard let root, depth < 64 else { return [] }
-  var rows: [Chapter] = []
-  for i in 0..<root.numberOfChildren {
-    guard let child = root.child(at: i) else { continue }
-    if let destination = child.destination ?? (child.action as? PDFActionGoTo)?.destination {
-      rows.append(Chapter(title: child.label ?? "Section", depth: depth, destination: destination))
-    }
-    rows += chapters(child, depth: depth + 1)
-  }
-  return rows
-}
-
 // Select in the rendered page's coordinate system so rotated PDFs crop the visible pixels.
 struct ImageExcerpt: View {
   let page: PDFPage

@@ -833,6 +833,33 @@ final class PDFTests: XCTestCase {
         XCTAssertLessThanOrEqual(narrowRightEdge, narrowContainerWidth - margin)
     }
 
+    func testOutlinePreservesGroupingAndSamePageDestinations() throws {
+        let pdf = PDFDocument()
+        let page = PDFPage()
+        pdf.insert(page, at: 0)
+        let root = PDFOutline()
+        let group = PDFOutline()
+        group.label = "Part I"
+        root.insertChild(group, at: 0)
+        let points = [CGPoint(x: 25, y: 550), CGPoint(x: 25, y: 180)]
+        for (index, point) in points.enumerated() {
+            let node = PDFOutline()
+            node.label = "Heading"
+            let destination = PDFDestination(page: page, at: point)
+            if index == 0 { node.destination = destination } else { node.action = PDFActionGoTo(destination: destination) }
+            group.insertChild(node, at: index)
+        }
+        pdf.outlineRoot = root
+        let section = try XCTUnwrap(PDFOutlineItem.sections(in: pdf).first)
+        XCTAssertNil(section.pageIndex)
+        XCTAssertEqual(section.children.compactMap(\.pageIndex), [0, 0])
+        XCTAssertEqual(section.children.compactMap { $0.destination(in: pdf)?.point }, points)
+        XCTAssertEqual(PDFOutlineItem.current(in: [section], page: 0, topY: 700), section.children[0].id)
+        XCTAssertEqual(PDFOutlineItem.current(in: [section], page: 0, topY: 350), section.children[0].id)
+        XCTAssertEqual(PDFOutlineItem.current(in: [section], page: 0, topY: 180), section.children[1].id)
+        XCTAssertEqual(PDFOutlineItem.current(in: [section], page: 1, topY: nil), section.children[1].id)
+    }
+
     func testCalculateSectionNoteCounts() {
         let sec1_1 = PDFOutlineItem(title: "Section 1.1", pageIndex: 13)
         let sec1_2 = PDFOutlineItem(title: "Section 1.2", pageIndex: 16)

@@ -3,20 +3,6 @@ import AppKit
 import PDFKit
 import CryptoKit
 
-public struct PDFOutlineItem: Identifiable, Hashable, Sendable {
-    public var id: UUID
-    public var title: String
-    public var pageIndex: Int?
-    public var children: [PDFOutlineItem]
-
-    public init(id: UUID = UUID(), title: String, pageIndex: Int?, children: [PDFOutlineItem] = []) {
-        self.id = id
-        self.title = title
-        self.pageIndex = pageIndex
-        self.children = children
-    }
-}
-
 public final class PDFDocumentManager: @unchecked Sendable {
     public let url: URL
     public let document: PDFDocument
@@ -98,11 +84,7 @@ public final class PDFDocumentManager: @unchecked Sendable {
         self.title = (attributeTitle?.isEmpty == false ? attributeTitle : nil)
             ?? url.deletingPathExtension().lastPathComponent
 
-        if let root = document.outlineRoot {
-            self.outline = Self.makeOutlineItems(root: root, document: document)
-        } else {
-            self.outline = []
-        }
+        self.outline = PDFOutlineItem.sections(in: document)
     }
 
     public func page(at index: Int) -> PDFPage? {
@@ -151,35 +133,4 @@ public final class PDFDocumentManager: @unchecked Sendable {
         return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 
-    private static func makeOutlineItems(root: PDFOutline, document: PDFDocument) -> [PDFOutlineItem] {
-        var items: [PDFOutlineItem] = []
-        for index in 0..<root.numberOfChildren {
-            guard let child = root.child(at: index) else { continue }
-            items.append(makeOutlineItem(child, document: document))
-        }
-        return items
-    }
-
-    private static func makeOutlineItem(_ outline: PDFOutline, document: PDFDocument) -> PDFOutlineItem {
-        let pageIndex: Int?
-        if let page = outline.destination?.page {
-            let index = document.index(for: page)
-            pageIndex = index == NSNotFound ? nil : index
-        } else {
-            pageIndex = nil
-        }
-
-        var children: [PDFOutlineItem] = []
-        for index in 0..<outline.numberOfChildren {
-            if let child = outline.child(at: index) {
-                children.append(makeOutlineItem(child, document: document))
-            }
-        }
-
-        return PDFOutlineItem(
-            title: outline.label ?? "Untitled",
-            pageIndex: pageIndex,
-            children: children
-        )
-    }
 }

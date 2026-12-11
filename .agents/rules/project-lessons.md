@@ -2218,3 +2218,13 @@ the tap buttons in each row use the plain style. On iOS 18.1 the inherited
 plain style hid the swipe action. Exercise a partial swipe and the visible
 Delete button as well as the row’s independent trash button.
 [SwiftUI swipe-action button styles](https://www.neilmacy.co.uk/blog/swiftui-swipeactions-buttonstyle/)
+
+### PDF outline navigation on continuous ebook pages
+
+Two outline headings can share a printed page and have different destination
+points. Keep each node's outline path, including groups without a destination.
+Resolve the selected node's PDF destination or GoTo action against the open
+document. On iOS, compare the visible top in PDF page coordinates to the
+heading positions when reopening contents. A page index alone cannot tell
+which heading is in view. Compute section note counts once per outline update
+and scope the cards to the open document and notebook.

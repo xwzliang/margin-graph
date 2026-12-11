@@ -120,6 +120,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   page number and a text preview when available. Tap a row to jump, use its
   trash button or swipe to remove it, or choose **Delete All Bookmarks** to
   clear the current document. Bookmarks travel with the database.
+- Open **Table of contents** in the document toolbar to search chapter titles,
+  expand nested headings, and jump to their original positions in the PDF.
+  The highlighted section covers the current page. Note counts apply to
+  that section of the open document in the current notebook.
 - Tap the document toolbar’s magnifying glass to search the current PDF.
   Matches appear as you type. The counter shows your position, and the up
   and down arrows wrap between the first and last result. The selected
@@ -132,8 +136,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   **Go to Page…** on the active document tab.
 - Select text in a PDF and swipe its action strip to **Excerpt** or **Use
   selection in card**. Both are also under **More document actions**. Search
-  results also work as selections. The document toolbar opens the
-  table of contents when available. Share an annotated copy from
+  results also work as selections. Share an annotated copy from
   **Document Options → More document actions**.
 - **Document Options** uses the Mac reader's ellipsis panel at the trailing
   end of the toolbar above the tabs. The checkmark shows **Continuous Scroll**
