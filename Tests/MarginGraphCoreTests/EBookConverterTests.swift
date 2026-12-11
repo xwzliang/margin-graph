@@ -1,6 +1,7 @@
 import XCTest
 import PDFKit
 import AppKit
+import ImageIO
 @testable import MarginGraphCore
 
 final class EBookConverterTests: XCTestCase {
@@ -119,6 +120,29 @@ final class EBookConverterTests: XCTestCase {
         XCTAssertEqual(manager.pageCount, 2)
         XCTAssertEqual(manager.document.page(at: 0)?.bounds(for: .mediaBox).width, 400)
         XCTAssertEqual(manager.document.page(at: 0)?.bounds(for: .mediaBox).height, 600)
+    }
+
+    func testComicScanRespectsResolutionAndCameraOrientation() throws {
+        let folder = try XCTUnwrap(testDocsDir)
+        let scan = folder.appendingPathComponent("page.jpg")
+        let output = folder.appendingPathComponent("issue.pdf")
+        let rgb = try XCTUnwrap(CGContext(data: nil, width: 240, height: 360, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let image = try XCTUnwrap(rgb.makeImage())
+        let file = try XCTUnwrap(CGImageDestinationCreateWithURL(scan as CFURL, "public.jpeg" as CFString, 1, nil))
+        let properties: [CFString: Any] = [kCGImagePropertyOrientation: 6,
+                                           kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 144]
+        CGImageDestinationAddImage(file, image, properties as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(file))
+        XCTAssertEqual(try ComicPublication.render(directory: folder, fallbackTitle: "Issue", to: output), "Issue")
+        let page = try XCTUnwrap(PDFDocument(url: output)?.page(at: 0))
+        XCTAssertEqual(page.bounds(for: .mediaBox).size, CGSize(width: 180, height: 120))
+
+        let previous = try Data(contentsOf: output)
+        try Data("Invalid image".utf8).write(to: scan)
+        XCTAssertThrowsError(try ComicPublication.render(directory: folder, fallbackTitle: "Broken", to: output))
+        XCTAssertEqual(try Data(contentsOf: output), previous)
     }
 
     func testTXTDocumentConversion() throws {

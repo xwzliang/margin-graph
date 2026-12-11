@@ -18,6 +18,7 @@
 		08037031C2A343BB8FD32218 /* EPUBPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9674318D6A394B07B922812A /* EPUBPublication.swift */; };
 		AC037031C2A343BB8FD32218 /* TextPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC74318D6A394B07B922812A /* TextPublication.swift */; };
 		F62000000000000000000001 /* FictionBookPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62000000000000000000002 /* FictionBookPublication.swift */; };
+		CB2000000000000000000001 /* ComicPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2000000000000000000002 /* ComicPublication.swift */; };
 		4CFAA780F8FE7EB5ADFF4F5E /* StudyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BF7BD26FF47843B1509C895 /* StudyTests.swift */; };
 		50413432DF23FE96AD4EFB10 /* Database.swift in Sources */ = {isa = PBXBuildFile; fileRef = C72A3EA251B867E7EB1ADBAB /* Database.swift */; };
 		5B96ACF1399046C285FA0678 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A07B208A9A1F0EEA701DAE46 /* Foundation.framework */; };
@@ -123,6 +124,7 @@
 		9674318D6A394B07B922812A /* EPUBPublication.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = EPUBPublication.swift; path = ../Sources/MarginGraphCore/EBook/EPUBPublication.swift; sourceTree = "<group>"; };
 		AC74318D6A394B07B922812A /* TextPublication.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TextPublication.swift; path = ../Sources/MarginGraphCore/EBook/TextPublication.swift; sourceTree = "<group>"; };
 		F62000000000000000000002 /* FictionBookPublication.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FictionBookPublication.swift; path = ../Sources/MarginGraphCore/EBook/FictionBookPublication.swift; sourceTree = "<group>"; };
+		CB2000000000000000000002 /* ComicPublication.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComicPublication.swift; path = ../Sources/MarginGraphCore/EBook/ComicPublication.swift; sourceTree = "<group>"; };
 		10337409AFBD2762A4F54EBF /* MarginNoteTags.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarginNoteTags.swift; path = ../Sources/MarginGraphCore/MarginNoteTags.swift; sourceTree = "<group>"; };
 		11C8759A4CF5BA8211C38BF7 /* MobileTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MobileTests.swift; path = UITests/MobileTests.swift; sourceTree = "<group>"; };
 		1C397710F6FAEF280B9ACB25 /* MarginNoteMergedNotes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarginNoteMergedNotes.swift; path = ../Sources/MarginGraphCore/MindMap/MarginNoteMergedNotes.swift; sourceTree = "<group>"; };
@@ -347,6 +349,7 @@
 				9674318D6A394B07B922812A /* EPUBPublication.swift */,
 				AC74318D6A394B07B922812A /* TextPublication.swift */,
 				F62000000000000000000002 /* FictionBookPublication.swift */,
+				CB2000000000000000000002 /* ComicPublication.swift */,
 				7E4C623ACABBE50654DEDC1D /* MarkdownExporter.swift */,
 				B521D6AC681C4D87BA1B6173 /* AnkiExporter.swift */,
 				5962F0B2B8717105D8263386 /* OPMLExporter.swift */,
@@ -544,6 +547,7 @@
 				08037031C2A343BB8FD32218 /* EPUBPublication.swift in Sources */,
 				AC037031C2A343BB8FD32218 /* TextPublication.swift in Sources */,
 				F62000000000000000000001 /* FictionBookPublication.swift in Sources */,
+				CB2000000000000000000001 /* ComicPublication.swift in Sources */,
 				DF560646671F8A3DEA8E26EF /* MarkdownExporter.swift in Sources */,
 				AD2B955670CD412EA8487411 /* AnkiExporter.swift in Sources */,
 				5FF2A6B9A1BCCD3ED8CB4367 /* OPMLExporter.swift in Sources */,

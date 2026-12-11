@@ -55,6 +55,10 @@ struct MobileApp: App {
             load(try sampleTextBook(flag == "-sampleMarkdown" ? .markdown : .text, in: library.root))
             return
           }
+          if CommandLine.arguments.contains("-sampleComic") {
+            load(try sampleComic(in: library.root))
+            return
+          }
           if CommandLine.arguments.contains("-sampleFictionBook") {
             load(try sampleFictionBook(in: library.root, compressed: true))
             return

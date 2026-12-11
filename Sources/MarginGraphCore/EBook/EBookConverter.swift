@@ -403,71 +403,7 @@ public final class EBookConverter: Sendable {
             throw EBookConverterError.conversionFailed("Failed to unpack comic archive: \(err)")
         }
 
-        let supportedImageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "tiff", "tif", "bmp"]
-        guard let enumerator = FileManager.default.enumerator(at: tempDir, includingPropertiesForKeys: [.isRegularFileKey]) else {
-            throw EBookConverterError.conversionFailed("Unable to read extracted comic contents")
-        }
-
-        var imageURLs: [URL] = []
-        var comicTitle: String? = nil
-        var comicWriter: String? = nil
-
-        for case let fileURL as URL in enumerator {
-            let filename = fileURL.lastPathComponent
-            if filename.hasPrefix(".") || fileURL.path.contains("__MACOSX") { continue }
-
-            if filename.lowercased() == "comicinfo.xml",
-               let xmlStr = try? String(contentsOf: fileURL, encoding: .utf8) {
-                if let tRange = xmlStr.range(of: "<Title>([^<]+)</Title>", options: .regularExpression) {
-                    let sub = xmlStr[tRange]
-                    if let start = sub.firstIndex(of: ">"), let end = sub.lastIndex(of: "<"), start < end {
-                        comicTitle = String(sub[sub.index(after: start)..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    }
-                }
-                if let wRange = xmlStr.range(of: "<Writer>([^<]+)</Writer>", options: .regularExpression) {
-                    let sub = xmlStr[wRange]
-                    if let start = sub.firstIndex(of: ">"), let end = sub.lastIndex(of: "<"), start < end {
-                        comicWriter = String(sub[sub.index(after: start)..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    }
-                }
-            }
-
-            let ext = fileURL.pathExtension.lowercased()
-            if supportedImageExtensions.contains(ext) {
-                imageURLs.append(fileURL)
-            }
-        }
-
-        guard !imageURLs.isEmpty else {
-            throw EBookConverterError.conversionFailed("No valid comic page images found in archive")
-        }
-
-        // Sort images in natural reading order (page_1, page_2, page_10...)
-        imageURLs.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-
-        let masterPDF = PDFDocument()
-        for imgURL in imageURLs {
-            if let image = NSImage(contentsOf: imgURL), let page = PDFPage(image: image) {
-                masterPDF.insert(page, at: masterPDF.pageCount)
-            }
-        }
-
-        guard masterPDF.pageCount > 0 else {
-            throw EBookConverterError.conversionFailed("Failed to create PDF pages from comic images")
-        }
-
-        let fallbackTitle = cbzURL.deletingPathExtension().lastPathComponent
-        let finalTitle = (comicTitle?.isEmpty == false ? comicTitle : nil) ?? fallbackTitle
-        let finalAuthor = comicWriter ?? ""
-
-        masterPDF.documentAttributes = [
-            PDFDocumentAttribute.titleAttribute: finalTitle,
-            PDFDocumentAttribute.authorAttribute: finalAuthor
-        ]
-
-        guard masterPDF.write(to: targetPDF) else {
-            throw EBookConverterError.conversionFailed("Failed to save comic PDF to \(targetPDF.path)")
-        }
+        _ = try ComicPublication.render(directory: tempDir, fallbackTitle: cbzURL.deletingPathExtension().lastPathComponent, to: targetPDF)
     }
 
     // MARK: - 2b. CBT (Comic Book TAR) Converter
@@ -490,70 +426,7 @@ public final class EBookConverter: Sendable {
             throw EBookConverterError.conversionFailed("Failed to unpack comic tar archive: \(err)")
         }
 
-        let supportedImageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif", "tiff", "tif", "bmp"]
-        guard let enumerator = FileManager.default.enumerator(at: tempDir, includingPropertiesForKeys: [.isRegularFileKey]) else {
-            throw EBookConverterError.conversionFailed("Unable to read extracted comic tar contents")
-        }
-
-        var imageURLs: [URL] = []
-        var comicTitle: String? = nil
-        var comicWriter: String? = nil
-
-        for case let fileURL as URL in enumerator {
-            let filename = fileURL.lastPathComponent
-            if filename.hasPrefix(".") || fileURL.path.contains("__MACOSX") { continue }
-
-            if filename.lowercased() == "comicinfo.xml",
-               let xmlStr = try? String(contentsOf: fileURL, encoding: .utf8) {
-                if let tRange = xmlStr.range(of: "<Title>([^<]+)</Title>", options: .regularExpression) {
-                    let sub = xmlStr[tRange]
-                    if let start = sub.firstIndex(of: ">"), let end = sub.lastIndex(of: "<"), start < end {
-                        comicTitle = String(sub[sub.index(after: start)..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    }
-                }
-                if let wRange = xmlStr.range(of: "<Writer>([^<]+)</Writer>", options: .regularExpression) {
-                    let sub = xmlStr[wRange]
-                    if let start = sub.firstIndex(of: ">"), let end = sub.lastIndex(of: "<"), start < end {
-                        comicWriter = String(sub[sub.index(after: start)..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    }
-                }
-            }
-
-            let ext = fileURL.pathExtension.lowercased()
-            if supportedImageExtensions.contains(ext) {
-                imageURLs.append(fileURL)
-            }
-        }
-
-        guard !imageURLs.isEmpty else {
-            throw EBookConverterError.conversionFailed("No valid comic page images found in tar archive")
-        }
-
-        imageURLs.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-
-        let masterPDF = PDFDocument()
-        for imgURL in imageURLs {
-            if let image = NSImage(contentsOf: imgURL), let page = PDFPage(image: image) {
-                masterPDF.insert(page, at: masterPDF.pageCount)
-            }
-        }
-
-        guard masterPDF.pageCount > 0 else {
-            throw EBookConverterError.conversionFailed("Failed to create PDF pages from comic tar images")
-        }
-
-        let fallbackTitle = cbtURL.deletingPathExtension().lastPathComponent
-        let finalTitle = (comicTitle?.isEmpty == false ? comicTitle : nil) ?? fallbackTitle
-        let finalAuthor = comicWriter ?? ""
-
-        masterPDF.documentAttributes = [
-            PDFDocumentAttribute.titleAttribute: finalTitle,
-            PDFDocumentAttribute.authorAttribute: finalAuthor
-        ]
-
-        guard masterPDF.write(to: targetPDF) else {
-            throw EBookConverterError.conversionFailed("Failed to save comic PDF to \(targetPDF.path)")
-        }
+        _ = try ComicPublication.render(directory: tempDir, fallbackTitle: cbtURL.deletingPathExtension().lastPathComponent, to: targetPDF)
     }
 
     // MARK: - 3. FB2 / FB2.ZIP (FictionBook 2.0) Converter

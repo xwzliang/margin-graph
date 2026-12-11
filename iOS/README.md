@@ -18,6 +18,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   Markdown uses level-one and level-two
   headings. Plain text recognizes chapter headings such as “Chapter I”. Publisher scripts and remote assets
   are disabled. Encrypted chapters are unsupported.
+- Import a **CBZ** comic from Files to read its fixed pages. The reader sorts
+  image paths in natural order (page 2 before page 10), preserves each
+  page’s proportions and uses the title and writer from ComicInfo.xml
+  when available. Use **More → Share original CBZ** to retrieve the archive.
 - Choose **Reading Appearance…** in Document Options, or the type button
   beside bookmarks when it fits. Adjust font size, spacing and family,
   then tap **Apply**. Mobile batches changes so each adjustment does not

@@ -806,7 +806,9 @@ struct Reader: View {
         }
         Menu("Documents") { documentChoices }
         if let book = pages.book, store.library.hasEBook(book) {
-          Button("Reading Appearance", systemImage: "textformat.size") { appearance = book }
+          if store.library.canReflow(book) {
+            Button("Reading Appearance", systemImage: "textformat.size") { appearance = book }
+          }
           if let format = MobileBookFormat(rawValue: book.documentType) {
             ShareLink(item: store.library.ebookSource(book)) { Text("Share original " + (format == .text ? "text" : format.name)) }
           }
@@ -1283,7 +1285,7 @@ struct Reader: View {
     let below = button.midY <= size.height / 2
     let x = max(6, min(button.maxX - 205, size.width - 211))
     let panel = DocumentOptionsMenuView(
-      isReflowable: store.library.hasEBook(menu.book), displayMode: pages.displayMode,
+      isReflowable: store.library.canReflow(menu.book), displayMode: pages.displayMode,
       onSelectDisplayMode: { options = nil; pages.setDisplayMode($0) },
       onOpenReadingAppearance: { options = nil; appearance = menu.book },
       onImportHighlights: { options = nil; importing = menu.book },
@@ -1326,7 +1328,7 @@ struct Reader: View {
         }
         tool("Page cards", "rectangle.stack") { showPageCards() }
         tool("Open bookmarks", "bookmark") { bookmarks = true }
-        if let book = pages.book, store.library.hasEBook(book) {
+        if let book = pages.book, store.library.canReflow(book) {
           ViewThatFits(in: .horizontal) {
             tool("Open reading appearance", "textformat.size") { appearance = book }
             Color.clear.frame(width: 0, height: 0)

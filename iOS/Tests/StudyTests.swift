@@ -2731,3 +2731,35 @@ extension StudyTests {
     }
   }
 }
+
+extension StudyTests {
+  func testComicImportOrdersPagesAndRetainsOriginal() async throws {
+    let db = try Database(inMemory: true)
+    let input = try sampleComic(in: library.root)
+    let original = try Data(contentsOf: input)
+    let book = try await library.importSource(input, db: db)
+    XCTAssertEqual(book.title, "Light & Shadow")
+    XCTAssertEqual(book.documentType, "comic")
+    XCTAssertEqual(book.totalPages, 2)
+    XCTAssertFalse(library.canReflow(book))
+    let pdf = try XCTUnwrap(PDFDocument(url: library.source(book)))
+    XCTAssertEqual(pdf.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String, "Ada Marin")
+    for (index, width) in [400, 300].enumerated() {
+      let bounds = try XCTUnwrap(pdf.page(at: index)).bounds(for: .mediaBox)
+      XCTAssertEqual(bounds.width / bounds.height, CGFloat(width) / 500, accuracy: 0.001)
+    }
+    let again = try await library.importSource(input, db: db)
+    XCTAssertEqual(again.id, book.id)
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 0)
+    let restored = Library(stagingIn: library.root)
+    let (copy, lost) = try restored.importFolder(folder)
+    XCTAssertEqual(lost, 0)
+    XCTAssertEqual(try Data(contentsOf: restored.ebookSource(book)), original)
+    let target = Library(stagingIn: library.root)
+    try FileManager.default.createDirectory(at: target.root, withIntermediateDirectories: true)
+    XCTAssertTrue(try restored.move([book], db: copy, to: target, target: Database(inMemory: true)).isEmpty)
+    XCTAssertEqual(try Data(contentsOf: target.ebookSource(book)), original)
+    XCTAssertEqual(try Data(contentsOf: target.source(book)), try Data(contentsOf: library.source(book)))
+  }
+}

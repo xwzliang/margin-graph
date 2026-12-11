@@ -1913,6 +1913,15 @@ the same whitespace normalization used on save.
   in the refreshed catalog and for modal dismissal before pushing it.
   Clear the pending local destination when switching libraries.
 
+## Fixed-page comic import
+
+- Mac catalogs store CBZ as `comic`. Keep the archive separately from the
+  rendered PDF so transfers, reconnects and sharing preserve the edition.
+  Offer typography only for formats with reflowable text.
+- Sort image paths numerically, skip archive metadata directories, and draw
+  one page at a time. Preserve each image’s dimensions, resolution and
+  orientation so scans and landscape spreads retain their shape.
+
 ## EPUB import and reading appearance
 
 - Share the XML reading order, typography controls and CSS across platforms.

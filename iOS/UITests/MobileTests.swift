@@ -2657,3 +2657,27 @@ extension MobileTests {
     add(attachment)
   }
 }
+
+extension MobileTests {
+  func testComicReader() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleComic"]
+    app.launch()
+    let book = app.buttons["book-Light & Shadow"]
+    XCTAssertTrue(book.waitForExistence(timeout: 20))
+    book.tap()
+    if !app.buttons["Document Options"].exists { app.buttons["Read"].tap() }
+    app.buttons["Next page"].tap()
+    XCTAssertTrue(app.buttons["2 / 2"].waitForExistence(timeout: 5))
+    let attachment = XCTAttachment(screenshot: app.screenshot())
+    attachment.name = "Nightfall comic page"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    app.buttons["More"].tap()
+    let share = app.buttons["Share original CBZ"]
+    XCTAssertTrue(share.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(share.frame))
+    XCTAssertFalse(app.buttons["Reading Appearance"].exists)
+  }
+}

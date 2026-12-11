@@ -103,11 +103,12 @@ private typealias BookError = EPUBPublication.Invalid
 }
 
 enum MobileBookFormat: String {
-  case epub, markdown, text, fb2
+  case epub, markdown, text, fb2, comic
 
   init?(url: URL) {
     switch FictionBookPublication.sourceExtension(url) {
     case "fb2", "zfb2": self = .fb2
+    case "cbz": self = .comic
     case "epub": self = .epub
     case "md", "markdown": self = .markdown
     case "txt", "text": self = .text
@@ -117,6 +118,7 @@ enum MobileBookFormat: String {
 
   var fileExtension: String {
     switch self {
+    case .comic: return "cbz"
     case .fb2: return "fb2"
     case .epub: return "epub"
     case .markdown: return "md"
@@ -126,6 +128,7 @@ enum MobileBookFormat: String {
 
   var name: String {
     switch self {
+    case .comic: return "CBZ"
     case .fb2: return "FictionBook"
     case .epub: return "EPUB"
     case .markdown: return "Markdown"
@@ -145,6 +148,9 @@ enum MobileEBook {
     guard let format = MobileBookFormat(url: input) else { throw BookError("Unsupported ebook format.") }
     let book: any PrintablePublication
     switch format {
+    case .comic:
+      _ = try Library.unpack(input, into: directory)
+      return try ComicPublication.render(directory: directory, fallbackTitle: title, to: output)
     case .epub:
       do { _ = try Library.unpack(input, into: directory) }
       catch is CancellationError { throw CancellationError() }
@@ -211,6 +217,34 @@ enum MobileEBook {
 }
 
 #if DEBUG
+func sampleComic(in folder: URL) throws -> URL {
+  let url = folder.appending(path: "Crossings.cbz")
+  if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+  let archive = try Archive(url: url, accessMode: .create)
+  func add(_ path: String, _ data: Data) throws {
+    try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count)) { offset, count in
+      data.subdata(in: Int(offset)..<min(data.count, Int(offset) + count))
+    }
+  }
+  let xml = "<ComicInfo><Title>Light &amp; Shadow</Title><Writer>Ada Marin</Writer></ComicInfo>"
+  try add("Issue/ComicInfo.xml", Data(xml.utf8))
+  let format = UIGraphicsImageRendererFormat()
+  format.scale = 1
+  format.opaque = true
+  for (number, label, tint, width) in [(10, "Nightfall", UIColor.black, 300), (2, "Daybreak", UIColor.systemOrange, 400)] {
+    let size = CGSize(width: width, height: 500)
+    let data = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+      tint.setFill()
+      context.fill(CGRect(origin: .zero, size: size))
+      (label as NSString).draw(at: CGPoint(x: 22, y: 35),
+        withAttributes: [.font: UIFont.boldSystemFont(ofSize: 34), .foregroundColor: UIColor.white])
+    }
+    try add("Issue/page" + String(number) + ".png", data)
+    if number == 2 { try add("__MACOSX/._cover.png", data) }
+  }
+  return url
+}
+
 func sampleFictionBook(in folder: URL, compressed: Bool) throws -> URL {
   let xml = """
   <?xml version="1.0" encoding="utf-8"?>
@@ -304,7 +338,7 @@ extension TypographyOptions {
 
 extension MobileEBook {
   static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio, .plainText, .zip]
-    + ["md", "markdown", "text", "fb2", "zfb2"].compactMap { UTType(filenameExtension: $0) }
+    + ["md", "markdown", "text", "fb2", "zfb2", "cbz"].compactMap { UTType(filenameExtension: $0) }
 
   static func hash(_ url: URL) throws -> String {
     let file = try FileHandle(forReadingFrom: url)
@@ -333,6 +367,10 @@ extension Library {
 
   func hasEBook(_ book: Document) -> Bool {
     MobileBookFormat(rawValue: book.documentType) != nil && FileManager.default.fileExists(atPath: ebookSource(book).path)
+  }
+
+  func canReflow(_ book: Document) -> Bool {
+    book.documentType != MobileBookFormat.comic.rawValue && hasEBook(book)
   }
 
   func importEBook(_ input: URL, format: MobileBookFormat, title: String, db: Database, topic: UUID?, folder: UUID?) async throws -> Document {
@@ -416,7 +454,7 @@ extension Library {
   }
 
   func reflow(_ book: Document, options: TypographyOptions, separate: Bool, topic: UUID, db: Database) async throws -> Document {
-    guard let format = MobileBookFormat(rawValue: book.documentType) else { throw BookError("Unsupported ebook format.") }
+    guard let format = MobileBookFormat(rawValue: book.documentType), format != .comic else { throw BookError("This document has fixed pages.") }
     let original = ebookSource(book)
     let output = root.appending(path: book.id.uuidString + "-" + UUID().uuidString + ".pdf")
     var keep = false
