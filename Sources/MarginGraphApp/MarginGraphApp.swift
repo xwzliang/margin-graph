@@ -862,7 +862,7 @@ final class AppModel: ObservableObject {
             "tex", "latex", "adoc", "asciidoc", "org", "rst",
             "marginpkg", "marginnotes", "sqlite"
         ]
-        var types: [UTType] = [.pdf, .movie, .video, .audio, .mpeg4Movie, .quickTimeMovie, .mp3, .wav, .aiff, .epub, .plainText, .rtf, .rtfd, .html]
+        var types: [UTType] = [.pdf, .movie, .video, .audio, .mpeg4Movie, .quickTimeMovie, .mp3, .wav, .aiff, .epub, .zip, .plainText, .rtf, .rtfd, .html]
         for ext in extensions {
             if let t = UTType(filenameExtension: ext), !types.contains(t) {
                 types.append(t)

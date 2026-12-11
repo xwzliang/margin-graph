@@ -722,6 +722,13 @@ Structure each entry concisely with actionable rules:
   page coordinates. Check both the digest and the format when attaching an
   original, since the same bytes can be either Markdown or plain text.
 
+- FictionBook sections can contain more prose after a nested section.
+  Emit each run in reading order and point the contents entry to the first
+  page for that section. Resolve embedded illustrations by XML ID and
+  assign local filenames independently. Keep compressed originals as
+  `.zfb2` during staging, moves and transfers, including inputs originally
+  named `.fb2.zip`. A portable catalog uses `fb2` for either representation.
+
 - **Custom Typography Controls & Variant Caching for Reflowable eBooks (`TypographyOptions`, `EBookConverter`)**:
   - **Baseline Font Size Selection**:
     Analysis of standard professional digital book PDFs (e.g. *How to Take Smart Notes*, *Save the Cat!*) demonstrates that body text renders at ~14.4–15.0 pt on US Letter / A4 width pages. Setting baseline reflowable eBook body font size to 15.0 pt provides optimal desktop split-view readability (~10–12 words / 55–65 characters per line). Headings scale proportionally (`h1: 26pt`, `h2: 21pt`, `h3: 18pt`, `h4: 16pt`, `h5/h6: 15pt`), code blocks at `13pt`, and line-height defaults to `1.50`.

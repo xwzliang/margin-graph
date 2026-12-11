@@ -40,7 +40,7 @@ public enum MediaDocumentHelper {
     }
 
     public static func isReflowable(url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
+        let ext = FictionBookPublication.sourceExtension(url)
         if supportedReflowableExtensions.contains(ext) {
             return true
         }
@@ -62,7 +62,7 @@ public enum MediaDocumentHelper {
     }
 
     public static func documentType(for url: URL) -> String {
-        let ext = url.pathExtension.lowercased()
+        let ext = FictionBookPublication.sourceExtension(url)
         if supportedVideoExtensions.contains(ext) {
             return "video"
         } else if supportedAudioExtensions.contains(ext) {
@@ -109,7 +109,7 @@ public enum MediaDocumentHelper {
     }
 
     public static func isEBook(url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
+        let ext = FictionBookPublication.sourceExtension(url)
         return supportedEBookExtensions.contains(ext)
     }
 
@@ -119,7 +119,7 @@ public enum MediaDocumentHelper {
     }
 
     public static func isSupportedFile(url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
+        let ext = FictionBookPublication.sourceExtension(url)
         return supportedVideoExtensions.contains(ext) ||
                supportedAudioExtensions.contains(ext) ||
                supportedDocumentExtensions.contains(ext)

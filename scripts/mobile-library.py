@@ -41,7 +41,8 @@ def rendered_book(path, digest, directories):
     return None
 
 
-BOOK_SUFFIXES = {"epub": (".epub",), "markdown": (".md", ".markdown"), "text": (".txt", ".text")}
+BOOK_SUFFIXES = {"epub": (".epub",), "markdown": (".md", ".markdown"), "text": (".txt", ".text"),
+                 "fb2": (".fb2", ".zfb2", ".fb2.zip")}
 
 
 def book_original(catalog, rendered, kind):
@@ -55,7 +56,7 @@ def book_original(catalog, rendered, kind):
         if original.is_absolute():
             candidates.append(original)
     for candidate in candidates:
-        if candidate.suffix.lower() not in suffixes or not regular(candidate):
+        if not candidate.name.lower().endswith(suffixes) or not regular(candidate):
             continue
         if kind != "epub":
             return candidate
@@ -180,8 +181,15 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
                 if kind in BOOK_SUFFIXES:
                     # Never follow a path supplied by a transfer on restore.
                     suffix = BOOK_SUFFIXES[kind][0]
-                    original = path.with_suffix(suffix) if restore else book_original(catalog, path, kind)
+                    if restore:
+                        original = path.with_suffix(suffix)
+                        if kind == "fb2" and regular(path.with_suffix(".zfb2")):
+                            original = path.with_suffix(".zfb2")
+                    else:
+                        original = book_original(catalog, path, kind)
                     if original is not None and regular(original):
+                        if kind == "fb2" and original.name.lower().endswith((".zfb2", ".fb2.zip")):
+                            suffix = ".zfb2"
                         shutil.copyfile(original, target.with_suffix(suffix))
                 if kind not in ("audio", "video"):
                     missing += copy_history(copy, history, source, output, identifier, digest, raw or "", target, restore)

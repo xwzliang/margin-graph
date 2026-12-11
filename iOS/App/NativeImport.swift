@@ -107,7 +107,7 @@ extension Library {
     }
   }
 
-  static func unpack(_ url: URL, into directory: URL, notesOnly: Bool = false) throws -> [URL] {
+  static func unpack(_ url: URL, into directory: URL, singleFileExtensions: Set<String>? = nil) throws -> [URL] {
     let archive = try Archive(url: url, accessMode: .read)
     let fm = FileManager.default
     let capacity = try directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
@@ -118,14 +118,14 @@ extension Library {
       let parts = entry.path.split(separator: "/", omittingEmptySubsequences: false)
       guard entry.type != .symlink, !entry.path.contains("\\"), !entry.path.contains("\0"),
             !parts.dropLast().contains(""), !parts.contains(".."), !parts.contains(".") else {
-        throw DatabaseError.open("Unsafe path in MarginNote package.")
+        throw DatabaseError.open("Unsafe path in the archive.")
       }
       guard entry.type == .file, !parts.contains("__MACOSX"), !entry.path.contains("/._"),
             !entry.path.hasPrefix("._") else { continue }
-      if notesOnly {
+      if let singleFileExtensions {
         let ext = (entry.path as NSString).pathExtension.lowercased()
-        guard ["sqlite", "marginnotes"].contains(ext) else { continue }
-        guard files.isEmpty else { throw DatabaseError.open("Ambiguous retained notes database.") }
+        guard singleFileExtensions.contains(ext) else { continue }
+        guard files.isEmpty else { throw DatabaseError.open("The archive contains more than one matching document.") }
       }
       guard !parts.isEmpty, parts.last != "", files.count < 100_000,
             entry.uncompressedSize <= UInt64(remaining) else {
@@ -139,13 +139,13 @@ extension Library {
       var written: UInt64 = 0
       let checksum = try archive.extract(entry) { chunk in
         guard UInt64(chunk.count) <= entry.uncompressedSize - written else {
-          throw DatabaseError.open("Incorrect file size in MarginNote package.")
+          throw DatabaseError.open("Incorrect file size in the archive.")
         }
         try handle.write(contentsOf: chunk)
         written += UInt64(chunk.count)
       }
       guard checksum == entry.checksum, written == entry.uncompressedSize else {
-        throw DatabaseError.open("Damaged MarginNote package.")
+        throw DatabaseError.open("Damaged archive.")
       }
       remaining -= Int(written)
       files.append(output)

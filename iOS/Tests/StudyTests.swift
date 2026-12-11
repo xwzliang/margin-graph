@@ -2686,3 +2686,48 @@ extension StudyTests {
     }
   }
 }
+
+extension StudyTests {
+  func testFictionBookIllustrationChaptersAndOriginal() async throws {
+    let db = try Database(inMemory: true)
+    for compressed in [false, true] {
+      let input = try sampleFictionBook(in: library.root, compressed: compressed)
+      let book = try await library.importSource(input, db: db)
+      XCTAssertEqual(book.title, "Atlas & Tide")
+      XCTAssertEqual(book.documentType, "fb2")
+      let original = try Data(contentsOf: input)
+      XCTAssertEqual(try Data(contentsOf: library.ebookSource(book)), original)
+      XCTAssertEqual(library.ebookSource(book).pathExtension, compressed ? "zfb2" : "fb2")
+      let pdf = try XCTUnwrap(PDFDocument(url: library.source(book)))
+      XCTAssertEqual(pdf.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String, "Ada Marin")
+      let labels = (0..<(pdf.outlineRoot?.numberOfChildren ?? 0)).compactMap { pdf.outlineRoot?.child(at: $0)?.label }
+      XCTAssertEqual(labels, ["Departure", "Soundings", "Landfall"])
+      XCTAssertTrue(pdf.string?.contains("Back on deck.") == true)
+      let last = try XCTUnwrap(pdf.page(at: pdf.pageCount - 1))
+      XCTAssertEqual(pdf.outlineRoot?.child(at: 2)?.destination?.page, last)
+      XCTAssertTrue(last.string?.contains("Harbour lights.") == true)
+      let rgb = try XCTUnwrap(CGContext(data: nil, width: 120, height: 170, bitsPerComponent: 8,
+        bytesPerRow: 480, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      rgb.scaleBy(x: 0.2, y: 0.2)
+      last.draw(with: .mediaBox, to: rgb)
+      let pixels = try XCTUnwrap(rgb.data).assumingMemoryBound(to: UInt8.self)
+      XCTAssertTrue(stride(from: 0, to: 480 * 170, by: 4).contains {
+        pixels[$0] > 180 && pixels[$0 + 1] < 60 && pixels[$0 + 2] < 60
+      }, "The embedded illustration must appear in the printed PDF.")
+      let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+      XCTAssertEqual(missing, 0)
+      let restored = Library(stagingIn: library.root)
+      let (copy, lost) = try restored.importFolder(folder)
+      XCTAssertEqual(lost, 0)
+      XCTAssertEqual(try Data(contentsOf: restored.ebookSource(book)), original)
+      let topic = try XCTUnwrap(copy.allTopics().first { $0.bookMD5List.contains(book.md5) })
+      let options = TypographyOptions(fontSize: 23, lineSpacing: 1.75, fontStyle: .serif)
+      let updated = try await restored.reflow(book, options: options, separate: false, topic: topic.id, db: copy)
+      XCTAssertEqual(TypographyOptions.edition(at: restored.source(updated)), options)
+      let target = Library(stagingIn: library.root)
+      try FileManager.default.createDirectory(at: target.root, withIntermediateDirectories: true)
+      XCTAssertTrue(try restored.move([updated], db: copy, to: target, target: Database(inMemory: true)).isEmpty)
+      XCTAssertEqual(try Data(contentsOf: target.ebookSource(updated)), original)
+    }
+  }
+}

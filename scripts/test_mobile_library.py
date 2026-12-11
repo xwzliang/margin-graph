@@ -119,7 +119,8 @@ class TransferTests(unittest.TestCase):
             self.assertEqual((Path(path).read_bytes(), kind, key), (data, "epub", digest.upper()))
 
     def test_book_round_trip_keeps_original_and_active_pagination(self):
-        formats = [("epub", ".epub", ".epub"), ("markdown", ".Markdown", ".md"), ("text", ".TEXT", ".txt")]
+        formats = [("epub", ".epub", ".epub"), ("markdown", ".Markdown", ".md"), ("text", ".TEXT", ".txt"),
+                   ("fb2", ".FB2", ".fb2"), ("fb2", ".fb2.zip", ".zfb2"), ("fb2", ".ZFB2", ".zfb2")]
         for kind, ext, canonical in formats:
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -128,6 +129,9 @@ class TransferTests(unittest.TestCase):
                 if kind == "epub":
                     with zipfile.ZipFile(original, "w") as archive:
                         archive.writestr("META-INF/container.xml", "<container/>")
+                elif canonical == ".zfb2":
+                    with zipfile.ZipFile(original, "w") as archive:
+                        archive.writestr("book.fb2", "<FictionBook/>")
                 else:
                     original.write_text("Chapter I\nField notes.", encoding="utf-16" if kind == "text" else "utf-8")
                 (root / "Active.pdf").write_bytes(b"%PDF-fixed")

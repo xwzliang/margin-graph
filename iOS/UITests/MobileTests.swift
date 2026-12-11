@@ -2608,6 +2608,10 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["book-Field notes"].isHittable)
   }
 
+  func testFictionBookAppearance() {
+    checkBookAppearance("-sampleFictionBook", book: "Atlas & Tide", chapter: "Landfall")
+  }
+
   func testMarkdownAppearance() {
     checkBookAppearance("-sampleMarkdown", book: "Field journal", chapter: "Recall")
   }

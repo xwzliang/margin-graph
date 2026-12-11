@@ -30,6 +30,7 @@ final class EBookConverterTests: XCTestCase {
             ("manga.cbr", "comic", true),
             ("story.fb2", "fb2", true),
             ("story.zfb2", "fb2", true),
+            ("story.FB2.ZIP", "fb2", true),
             ("novel.txt", "text", true),
             ("notes.text", "text", true),
             ("guide.md", "markdown", true),
@@ -186,6 +187,38 @@ final class EBookConverterTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(manager.outline.count, 2)
         XCTAssertTrue(manager.outline.contains(where: { $0.title.contains("Memory Management") }))
         XCTAssertTrue(manager.outline.contains(where: { $0.title.contains("Concurrency") }))
+    }
+
+    func testCompressedFictionBookAndLegacyEncoding() throws {
+        let folder = try XCTUnwrap(testDocsDir)
+        let raw = folder.appendingPathComponent("Voyage.fb2")
+        let source = "<FictionBook><body><section><title><p>Берег</p></title><p>Вечер</p></section></body></FictionBook>"
+        try XCTUnwrap(source.data(using: .windowsCP1251)).write(to: raw)
+        let archive = folder.appendingPathComponent("Voyage.fb2.zip")
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = folder
+        zip.arguments = ["-q", archive.path, raw.lastPathComponent]
+        try zip.run()
+        zip.waitUntilExit()
+        XCTAssertEqual(zip.terminationStatus, 0)
+        let edition = try EBookConverter.ensureConvertedPDF(for: archive)
+        XCTAssertEqual(edition.title, "Voyage")
+        let pdf = try XCTUnwrap(PDFDocument(url: edition.pdfURL))
+        XCTAssertEqual(pdf.outlineRoot?.child(at: 0)?.label, "Берег")
+        XCTAssertTrue(pdf.string?.contains("Вечер") == true)
+        let second = folder.appendingPathComponent("second.fb2")
+        try Data(source.utf8).write(to: second)
+        let append = Process()
+        append.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        append.currentDirectoryURL = folder
+        append.arguments = ["-q", archive.path, second.lastPathComponent]
+        try append.run()
+        append.waitUntilExit()
+        XCTAssertEqual(append.terminationStatus, 0)
+        XCTAssertThrowsError(try EBookConverter.convertFB2(fb2URL: archive, targetPDF: folder.appendingPathComponent("ambiguous.pdf")))
+        try Data("<FictionBook><body><section/>".utf8).write(to: raw)
+        XCTAssertThrowsError(try FictionBookPublication(xml: raw, title: "Invalid", directory: folder))
     }
 
     func testFB2DocumentConversion() throws {

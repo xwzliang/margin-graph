@@ -60,13 +60,18 @@ struct Library: Identifiable {
   @discardableResult func importSource(
     _ url: URL, db: Database, replacing: Document? = nil, topic: UUID? = nil, folder: UUID? = nil
   ) async throws -> Document {
-    let staged = root.appending(path: UUID().uuidString).appendingPathExtension(url.pathExtension)
+    let staged = root.appending(path: UUID().uuidString).appendingPathExtension(FictionBookPublication.sourceExtension(url))
     try FileManager.default.copyItem(at: url, to: staged)
     defer { try? FileManager.default.removeItem(at: staged) }
     if let format = MobileBookFormat(url: url) {
       guard replacing == nil else { throw EPUBPublication.Invalid("Reconnect the exact rendered PDF to preserve page positions.") }
-      return try await importEBook(staged, format: format, title: url.deletingPathExtension().lastPathComponent,
+      let stem = url.deletingPathExtension()
+      let title = url.pathExtension.lowercased() == "zip" ? stem.deletingPathExtension().lastPathComponent : stem.lastPathComponent
+      return try await importEBook(staged, format: format, title: title,
                                   db: db, topic: topic, folder: folder)
+    }
+    if url.pathExtension.lowercased() == "zip" {
+      throw EPUBPublication.Invalid("Choose a FictionBook archive ending in .fb2.zip or .zfb2.")
     }
     let type = UTType(filenameExtension: url.pathExtension)
     let media = type?.conforms(to: .movie) == true || type?.conforms(to: .audio) == true
@@ -235,11 +240,10 @@ extension Library {
     var missing = 0
     for book in try db.allDocuments() {
       if !book.isMedia {
-        let original = ebookSource(book)
-        let archived = sources.appendingPathComponent(original.lastPathComponent)
-        let input = exporting ? original : archived
+        let input = ebookSource(book, in: exporting ? root : sources)
         if fm.fileExists(atPath: input.path) {
-          try Self.copyFile(input, to: exporting ? archived : original)
+          let destination = exporting ? sources : root
+          try Self.copyFile(input, to: destination.appendingPathComponent(input.lastPathComponent))
         }
       }
       let local = source(book)

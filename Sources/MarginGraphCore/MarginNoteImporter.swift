@@ -1012,7 +1012,7 @@ public final class MarginNoteImporter {
 
         // The PDF and media in a retained package are unnecessary for comment recovery.
         #if os(iOS)
-        guard let notes = try Library.unpack(package, into: directory, notesOnly: true).first else {
+        guard let notes = try Library.unpack(package, into: directory, singleFileExtensions: ["sqlite", "marginnotes"]).first else {
             throw DatabaseError.open("No notes database in retained MarginNote archive")
         }
         #else

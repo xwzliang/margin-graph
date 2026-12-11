@@ -77,7 +77,7 @@ public final class EBookConverter: Sendable {
     ]
 
     public static func isSupported(url: URL) -> Bool {
-        supportedExtensions.contains(url.pathExtension.lowercased())
+        supportedExtensions.contains(FictionBookPublication.sourceExtension(url))
     }
 
     public static func findExecutable(named name: String) -> URL? {
@@ -162,7 +162,7 @@ public final class EBookConverter: Sendable {
             throw EBookConverterError.fileNotFound(ebookURL.path)
         }
 
-        let ext = ebookURL.pathExtension.lowercased()
+        let ext = FictionBookPublication.sourceExtension(ebookURL)
         guard isSupported(url: ebookURL) else {
             throw EBookConverterError.unsupportedFormat(ext)
         }
@@ -238,7 +238,7 @@ public final class EBookConverter: Sendable {
         case "cbt":
             try convertCBT(cbtURL: ebookURL, targetPDF: targetPDF)
         case "fb2", "zfb2":
-            try convertFB2(fb2URL: ebookURL, targetPDF: targetPDF)
+            try convertFB2(fb2URL: ebookURL, targetPDF: targetPDF, options: options)
         case "txt", "text":
             try convertTXT(txtURL: ebookURL, targetPDF: targetPDF, options: options)
         case "md", "markdown":
@@ -558,170 +558,30 @@ public final class EBookConverter: Sendable {
 
     // MARK: - 3. FB2 / FB2.ZIP (FictionBook 2.0) Converter
 
-    public static func convertFB2(fb2URL: URL, targetPDF: URL) throws {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("FB2_\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        var rawXMLData: Data? = nil
-        if fb2URL.pathExtension.lowercased() == "zfb2" || fb2URL.path.lowercased().hasSuffix(".fb2.zip") {
+    public static func convertFB2(fb2URL: URL, targetPDF: URL, options: TypographyOptions = .default) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var xml = fb2URL
+        if FictionBookPublication.sourceExtension(fb2URL) == "zfb2" {
+            xml = directory.appendingPathComponent("book.xml")
+            try Data().write(to: xml)
+            let output = try FileHandle(forWritingTo: xml)
+            defer { try? output.close() }
             let unzip = Process()
             unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-            unzip.arguments = ["-q", "-o", fb2URL.path, "-d", tempDir.path]
+            unzip.arguments = ["-p", fb2URL.path, "*.[fF][bB]2", "-x", "__MACOSX/*", "*/._*", "._*"]
+            unzip.standardOutput = output
+            unzip.standardError = FileHandle.nullDevice
             try unzip.run()
             unzip.waitUntilExit()
-
-            if let enumerator = FileManager.default.enumerator(at: tempDir, includingPropertiesForKeys: nil) {
-                for case let fileURL as URL in enumerator {
-                    if fileURL.pathExtension.lowercased() == "fb2" {
-                        rawXMLData = try? Data(contentsOf: fileURL)
-                        break
-                    }
-                }
-            }
-        } else {
-            rawXMLData = try? Data(contentsOf: fb2URL)
+            guard unzip.terminationStatus == 0 else { throw EBookConverterError.conversionFailed("Cannot read the compressed FictionBook.") }
         }
-
-        guard let xmlData = rawXMLData, let xmlStr = String(data: xmlData, encoding: .utf8) ?? String(data: xmlData, encoding: .windowsCP1251) ?? String(data: xmlData, encoding: .isoLatin1) else {
-            throw EBookConverterError.conversionFailed("Unable to decode FB2 XML text")
-        }
-
-        // 1. Metadata
-        var title = fb2URL.deletingPathExtension().lastPathComponent
-        if let tRange = xmlStr.range(of: "<book-title>([^<]+)</book-title>", options: .regularExpression) {
-            let sub = xmlStr[tRange]
-            if let start = sub.firstIndex(of: ">"), let end = sub.lastIndex(of: "<"), start < end {
-                let parsed = String(sub[sub.index(after: start)..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !parsed.isEmpty { title = parsed }
-            }
-        }
-
-        var author = ""
-        var firstName = ""
-        var lastName = ""
-        if let fnRange = xmlStr.range(of: "<first-name>([^<]+)</first-name>", options: .regularExpression) {
-            let sub = xmlStr[fnRange]
-            if let s = sub.firstIndex(of: ">"), let e = sub.lastIndex(of: "<"), s < e {
-                firstName = String(sub[sub.index(after: s)..<e]).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        }
-        if let lnRange = xmlStr.range(of: "<last-name>([^<]+)</last-name>", options: .regularExpression) {
-            let sub = xmlStr[lnRange]
-            if let s = sub.firstIndex(of: ">"), let e = sub.lastIndex(of: "<"), s < e {
-                lastName = String(sub[sub.index(after: s)..<e]).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        }
-        author = [firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ")
-
-        // 2. Extract Base64 Binaries
-        let binaryRegex = try NSRegularExpression(pattern: "<binary\\s+[^>]*id=\"([^\"]+)\"[^>]*>([A-Za-z0-9+/=\\s]+)</binary>", options: .caseInsensitive)
-        let binMatches = binaryRegex.matches(in: xmlStr, options: [], range: NSRange(location: 0, length: xmlStr.utf16.count))
-        for m in binMatches {
-            if let idR = Range(m.range(at: 1), in: xmlStr), let dataR = Range(m.range(at: 2), in: xmlStr) {
-                let binID = String(xmlStr[idR])
-                let base64 = String(xmlStr[dataR]).components(separatedBy: .whitespacesAndNewlines).joined()
-                if let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) {
-                    let outURL = tempDir.appendingPathComponent(binID)
-                    try? data.write(to: outURL)
-                }
-            }
-        }
-
-        // 3. Extract Sections / Chapters
-        var sections: [String] = []
-        let sectionRegex = try NSRegularExpression(pattern: "<section>([\\s\\S]*?)</section>", options: .caseInsensitive)
-        let sMatches = sectionRegex.matches(in: xmlStr, options: [], range: NSRange(location: 0, length: xmlStr.utf16.count))
-        for m in sMatches {
-            if let r = Range(m.range(at: 1), in: xmlStr) {
-                sections.append(String(xmlStr[r]))
-            }
-        }
-
-        if sections.isEmpty {
-            if let bodyRange = xmlStr.range(of: "<body>([\\s\\S]*?)</body>", options: .regularExpression) {
-                let sub = xmlStr[bodyRange]
-                sections.append(String(sub))
-            } else {
-                sections.append(xmlStr)
-            }
-        }
-
-        // 4. Generate Chapter HTML files
-        var chapterURLs: [URL] = []
-        var tocItems: [(title: String, targetURL: URL)] = []
-
-        let bookHeaderHTML = """
-        <div class="book-cover-header">
-            <h1 class="book-title">\(escapeHTML(title))</h1>
-            \(author.isEmpty ? "" : "<p class=\"book-author\">\(escapeHTML(author))</p>")
-        </div>
-        """
-
-        for (idx, rawSec) in sections.enumerated() {
-            var chapTitle = "Section \(idx + 1)"
-            if let tRange = rawSec.range(of: "<title>\\s*<p>([^<]+)</p>\\s*</title>", options: .regularExpression) {
-                let sub = rawSec[tRange]
-                if let s = sub.range(of: "<p>")?.upperBound, let e = sub.range(of: "</p>")?.lowerBound, s < e {
-                    chapTitle = String(sub[s..<e]).trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-            }
-
-            var htmlSec = rawSec
-            // Transform FB2 tags into HTML
-            htmlSec = htmlSec.replacingOccurrences(of: "<empty-line/>", with: "<br/>")
-            htmlSec = htmlSec.replacingOccurrences(of: "<empty-line\\s*/>", with: "<br/>", options: .regularExpression)
-            htmlSec = htmlSec.replacingOccurrences(of: "l:href=\"#([^\"]+)\"", with: "src=\"$1\"", options: .regularExpression)
-            htmlSec = htmlSec.replacingOccurrences(of: "<image\\s+([^>]*)/?>", with: "<img $1/>", options: .regularExpression)
-            htmlSec = htmlSec.replacingOccurrences(of: "<title>\\s*<p>([\\s\\S]*?)</p>\\s*</title>", with: "<h2 class=\"chapter-title\">$1</h2>", options: .regularExpression)
-            htmlSec = htmlSec.replacingOccurrences(of: "<epigraph>", with: "<blockquote>")
-            htmlSec = htmlSec.replacingOccurrences(of: "</epigraph>", with: "</blockquote>")
-
-            let fullHTML = """
-            <!DOCTYPE html>
-            <html>
-            <head>
-            <meta charset="utf-8">
-            <style>
-              @page { margin: 40pt 48pt; size: letter; }
-              body {
-                font-family: -apple-system, "Georgia", "Times New Roman", serif;
-                font-size: 14pt;
-                line-height: 1.65;
-                color: #1a1a1a;
-                margin: 0;
-                padding: 40pt 48pt;
-              }
-              .book-cover-header { text-align: center; margin-bottom: 30pt; padding-bottom: 20pt; border-bottom: 1px solid #e0e0e0; }
-              .book-title { font-size: 26pt; font-family: -apple-system, sans-serif; font-weight: 700; margin-bottom: 8pt; }
-              .book-author { font-size: 15pt; color: #555; font-style: italic; }
-              .chapter-title { font-size: 20pt; font-family: -apple-system, sans-serif; font-weight: 600; margin-top: 10pt; margin-bottom: 16pt; color: #111; }
-              p { margin-top: 0; margin-bottom: 10pt; text-indent: 1.5em; text-align: justify; }
-              img { max-width: 100%; height: auto; display: block; margin: 16pt auto; border-radius: 4px; }
-              blockquote { margin: 16pt 24pt; font-style: italic; color: #444; border-left: 3px solid #ccc; padding-left: 12pt; }
-            </style>
-            </head>
-            <body>
-              \(idx == 0 ? bookHeaderHTML : "")
-              \(htmlSec)
-            </body>
-            </html>
-            """
-
-            let chapURL = tempDir.appendingPathComponent("chapter_\(idx).html")
-            try fullHTML.write(to: chapURL, atomically: true, encoding: .utf8)
-            chapterURLs.append(chapURL)
-            tocItems.append((title: chapTitle, targetURL: chapURL))
-        }
-
-        try renderHTMLChapters(
-            chapterURLs: chapterURLs,
-            readAccessURL: tempDir,
-            title: title,
-            author: author,
-            tocItems: tocItems,
-            targetPDF: targetPDF
-        )
+        let stem = fb2URL.deletingPathExtension()
+        let fallback = fb2URL.pathExtension.lowercased() == "zip" ? stem.deletingPathExtension().lastPathComponent : stem.lastPathComponent
+        let book = try FictionBookPublication(xml: xml, title: fallback, directory: directory)
+        try renderHTMLChapters(chapterURLs: book.chapters, readAccessURL: directory, title: book.title,
+                               author: book.author, tocItems: book.contents, targetPDF: targetPDF, options: options)
     }
 
     // MARK: - 4. TXT / Plain Text Converter

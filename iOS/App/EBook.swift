@@ -103,10 +103,11 @@ private typealias BookError = EPUBPublication.Invalid
 }
 
 enum MobileBookFormat: String {
-  case epub, markdown, text
+  case epub, markdown, text, fb2
 
   init?(url: URL) {
-    switch url.pathExtension.lowercased() {
+    switch FictionBookPublication.sourceExtension(url) {
+    case "fb2", "zfb2": self = .fb2
     case "epub": self = .epub
     case "md", "markdown": self = .markdown
     case "txt", "text": self = .text
@@ -116,6 +117,7 @@ enum MobileBookFormat: String {
 
   var fileExtension: String {
     switch self {
+    case .fb2: return "fb2"
     case .epub: return "epub"
     case .markdown: return "md"
     case .text: return "txt"
@@ -124,6 +126,7 @@ enum MobileBookFormat: String {
 
   var name: String {
     switch self {
+    case .fb2: return "FictionBook"
     case .epub: return "EPUB"
     case .markdown: return "Markdown"
     case .text: return "Plain text"
@@ -147,6 +150,17 @@ enum MobileEBook {
       catch is CancellationError { throw CancellationError() }
       catch { throw BookError("Cannot unpack this EPUB. Check the file and available storage. " + error.localizedDescription) }
       book = try EPUBPublication(directory: directory, fallbackTitle: title)
+    case .fb2:
+      var xml = input
+      if FictionBookPublication.sourceExtension(input) == "zfb2" {
+        let extraction = directory.appending(path: "archive", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: extraction, withIntermediateDirectories: false)
+        guard let file = try Library.unpack(input, into: extraction, singleFileExtensions: ["fb2"]).first else {
+          throw BookError("Choose an archive containing one FictionBook file.")
+        }
+        xml = file
+      }
+      book = try FictionBookPublication(xml: xml, title: title, directory: directory)
     case .markdown:
       book = try TextPublication.markdown(input, title: title, in: directory)
     case .text:
@@ -197,6 +211,32 @@ enum MobileEBook {
 }
 
 #if DEBUG
+func sampleFictionBook(in folder: URL, compressed: Bool) throws -> URL {
+  let xml = """
+  <?xml version="1.0" encoding="utf-8"?>
+  <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:art="http://www.w3.org/1999/xlink">
+  <description><title-info><book-title>Atlas &amp; Tide</book-title>
+  <author><first-name>Ada</first-name><last-name>Marin</last-name></author></title-info></description>
+  <body><section id="voyage"><title><p>Departure</p></title><p>The voyage begins.</p>
+  <section id="soundings"><title><p>Soundings</p></title><p>Depth at <emphasis>high tide</emphasis>.</p></section>
+  <p>Back on deck.</p></section>
+  <section id="landfall"><title><p>Landfall</p></title><p>Harbour lights.</p><image art:href="#plate/one"/></section></body>
+  <binary content-type="image/png" id="plate/one">iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAASklEQVR4nO3PAQkAMAzAsKmYf2mXchmHPlABzZzdr5rnB8DAwMDAwMDfBFwPuB5wPeB6wPWA6wHXA64HXA+4HnA94HrA9YDrAde7q84WxGYdVjIAAAAASUVORK5CYII=</binary></FictionBook>
+  """
+  if compressed {
+    let url = folder.appending(path: "Voyage.FB2.ZIP")
+    let archive = try Archive(url: url, accessMode: .create)
+    let bytes = Data(xml.utf8)
+    try archive.addEntry(with: "books/Voyage.fb2", type: .file, uncompressedSize: Int64(bytes.count)) { offset, size in
+      bytes.subdata(in: Int(offset)..<min(bytes.count, Int(offset) + size))
+    }
+    return url
+  }
+  let url = folder.appending(path: "Voyage.fb2")
+  try xml.write(to: url, atomically: true, encoding: .utf8)
+  return url
+}
+
 func sampleTextBook(_ format: MobileBookFormat, in folder: URL) throws -> URL {
   let markdown = format == .markdown
   let title = markdown ? "Field journal" : "Study journal"
@@ -263,8 +303,8 @@ extension TypographyOptions {
 }
 
 extension MobileEBook {
-  static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio, .plainText]
-    + ["md", "markdown", "text"].compactMap { UTType(filenameExtension: $0) }
+  static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio, .plainText, .zip]
+    + ["md", "markdown", "text", "fb2", "zfb2"].compactMap { UTType(filenameExtension: $0) }
 
   static func hash(_ url: URL) throws -> String {
     let file = try FileHandle(forReadingFrom: url)
@@ -279,9 +319,16 @@ extension MobileEBook {
 }
 
 extension Library {
-  func ebookSource(_ book: Document) -> URL {
-    let ext = MobileBookFormat(rawValue: book.documentType)?.fileExtension ?? "epub"
-    return root.appending(path: book.id.uuidString + "." + ext)
+  func ebookSource(_ book: Document, in directory: URL? = nil, attaching input: URL? = nil) -> URL {
+    let base = (directory ?? root).appending(path: book.id.uuidString)
+    let format = MobileBookFormat(rawValue: book.documentType)
+    if format == .fb2 {
+      let archive = base.appendingPathExtension("zfb2")
+      if input.map(FictionBookPublication.sourceExtension) == "zfb2" || FileManager.default.fileExists(atPath: archive.path) {
+        return archive
+      }
+    }
+    return base.appendingPathExtension(format?.fileExtension ?? "epub")
   }
 
   func hasEBook(_ book: Document) -> Bool {
@@ -299,7 +346,7 @@ extension Library {
       guard existing.documentType == format.rawValue else {
         throw BookError("A document with these contents is already in the library in another format.")
       }
-      let original = ebookSource(existing)
+      let original = ebookSource(existing, attaching: input)
       let install = !FileManager.default.fileExists(atPath: original.path)
       if install { try Self.copyFile(input, to: original) }
       do {
@@ -322,7 +369,7 @@ extension Library {
     guard let count = PDFDocument(url: pdf)?.pageCount, count > 0 else { throw BookError("Empty ebook PDF.") }
     var book = Document(title: title, filePath: "", md5: hash, totalPages: count, documentType: format.rawValue, folderId: folder)
     book.filePath = book.originalPDFName
-    let original = ebookSource(book)
+    let original = ebookSource(book, attaching: input)
     let destination = source(book)
     try Self.copyFile(input, to: original)
     var installedPDF = false
