@@ -102,21 +102,62 @@ private typealias BookError = EPUBPublication.Invalid
   }
 }
 
+enum MobileBookFormat: String {
+  case epub, markdown, text
+
+  init?(url: URL) {
+    switch url.pathExtension.lowercased() {
+    case "epub": self = .epub
+    case "md", "markdown": self = .markdown
+    case "txt", "text": self = .text
+    default: return nil
+    }
+  }
+
+  var fileExtension: String {
+    switch self {
+    case .epub: return "epub"
+    case .markdown: return "md"
+    case .text: return "txt"
+    }
+  }
+
+  var name: String {
+    switch self {
+    case .epub: return "EPUB"
+    case .markdown: return "Markdown"
+    case .text: return "Plain text"
+    }
+  }
+
+  var creator: String { "MarginGraph " + name }
+}
+
 enum MobileEBook {
   static func convert(_ input: URL, to output: URL, title: String, options: TypographyOptions) async throws -> String {
-    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let directory = URL.temporaryDirectory.resolvingSymlinksInPath()
+      .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
-    do { _ = try Library.unpack(input, into: directory) }
-    catch is CancellationError { throw CancellationError() }
-    catch { throw BookError("Cannot unpack this EPUB. Check the file and available storage. " + error.localizedDescription) }
-    let book = try EPUBPublication(directory: directory, fallbackTitle: title)
-    try await printBook(book, root: directory.resolvingSymlinksInPath(), to: output, options: options)
+    guard let format = MobileBookFormat(url: input) else { throw BookError("Unsupported ebook format.") }
+    let book: any PrintablePublication
+    switch format {
+    case .epub:
+      do { _ = try Library.unpack(input, into: directory) }
+      catch is CancellationError { throw CancellationError() }
+      catch { throw BookError("Cannot unpack this EPUB. Check the file and available storage. " + error.localizedDescription) }
+      book = try EPUBPublication(directory: directory, fallbackTitle: title)
+    case .markdown:
+      book = try TextPublication.markdown(input, title: title, in: directory)
+    case .text:
+      book = try TextPublication.plainText(input, title: title, in: directory)
+    }
+    try await printBook(book, root: directory, to: output, options: options, format: format)
     return book.title
   }
 
-  @MainActor private static func printBook(_ book: EPUBPublication, root: URL, to output: URL,
-                                          options: TypographyOptions) async throws {
+  @MainActor private static func printBook(_ book: any PrintablePublication, root: URL, to output: URL,
+                                          options: TypographyOptions, format: MobileBookFormat) async throws {
     // Block network subresources as well as top-level navigation. Only the
     // extracted book is granted file access. Publisher scripts stay disabled.
     let json = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#
@@ -145,7 +186,7 @@ enum MobileEBook {
     }
     if outline.numberOfChildren > 0 { pdf.outlineRoot = outline }
     pdf.documentAttributes = [
-      PDFDocumentAttribute.creatorAttribute: "MarginGraph EPUB",
+      PDFDocumentAttribute.creatorAttribute: format.creator,
       PDFDocumentAttribute.titleAttribute: book.title,
       PDFDocumentAttribute.authorAttribute: book.author,
       PDFDocumentAttribute.keywordsAttribute: [options.editionKeyword]
@@ -156,6 +197,18 @@ enum MobileEBook {
 }
 
 #if DEBUG
+func sampleTextBook(_ format: MobileBookFormat, in folder: URL) throws -> URL {
+  let markdown = format == .markdown
+  let title = markdown ? "Field journal" : "Study journal"
+  let url = folder.appending(path: title + (markdown ? ".Markdown" : ".TEXT"))
+  let body = (1...50).map { "Observation "+String($0)+". Record the evidence in your own words." }.joined(separator: "\r\n\r\n")
+  let text = markdown
+    ? "# Field journal\r\n\r\n" + body + "\r\n\r\n```\r\n# Sample code\r\n```\r\n## Recall\r\nReview the observations."
+    : "Chapter I\r\n\r\n" + body + "\r\n\r\nChapter II\r\nReview the observations."
+  try text.write(to: url, atomically: true, encoding: markdown ? .utf8 : .utf16)
+  return url
+}
+
 func sampleEPUB(in folder: URL) throws -> URL {
   let url = folder.appending(path: "Sample.epub")
   let archive = try Archive(url: url, accessMode: .create)
@@ -210,7 +263,8 @@ extension TypographyOptions {
 }
 
 extension MobileEBook {
-  static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio]
+  static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio, .plainText]
+    + ["md", "markdown", "text"].compactMap { UTType(filenameExtension: $0) }
 
   static func hash(_ url: URL) throws -> String {
     let file = try FileHandle(forReadingFrom: url)
@@ -225,19 +279,25 @@ extension MobileEBook {
 }
 
 extension Library {
-  func ebookSource(_ book: Document) -> URL { root.appending(path: book.id.uuidString + ".epub") }
-
-  func hasEBook(_ book: Document) -> Bool {
-    book.documentType == "epub" && FileManager.default.fileExists(atPath: ebookSource(book).path)
+  func ebookSource(_ book: Document) -> URL {
+    let ext = MobileBookFormat(rawValue: book.documentType)?.fileExtension ?? "epub"
+    return root.appending(path: book.id.uuidString + "." + ext)
   }
 
-  func importEPUB(_ input: URL, title: String, db: Database, topic: UUID?, folder: UUID?) async throws -> Document {
+  func hasEBook(_ book: Document) -> Bool {
+    MobileBookFormat(rawValue: book.documentType) != nil && FileManager.default.fileExists(atPath: ebookSource(book).path)
+  }
+
+  func importEBook(_ input: URL, format: MobileBookFormat, title: String, db: Database, topic: UUID?, folder: UUID?) async throws -> Document {
     let hash = try MobileEBook.hash(input)
     if let existing = try db.getDocumentByMD5(md5: hash) {
       // A Mac transfer may already contain the exact pagination used by
       // its highlights. Reattach the original without regenerating pages.
       guard FileManager.default.fileExists(atPath: source(existing).path) else {
-        throw BookError("Locate the original rendered PDF before attaching this EPUB.")
+        throw BookError("Locate the original rendered PDF before attaching this ebook.")
+      }
+      guard existing.documentType == format.rawValue else {
+        throw BookError("A document with these contents is already in the library in another format.")
       }
       let original = ebookSource(existing)
       let install = !FileManager.default.fileExists(atPath: original.path)
@@ -254,13 +314,13 @@ extension Library {
     defer { try? FileManager.default.removeItem(at: output) }
     let options = TypographyPreferences.shared.options(forDocumentMD5: hash)
     let name = try await MobileEBook.convert(input, to: output, title: title, options: options)
-    return try installEdition(input, pdf: output, title: name, hash: hash, db: db, topic: topic, folder: folder)
+    return try installEdition(input, format: format, pdf: output, title: name, hash: hash, db: db, topic: topic, folder: folder)
   }
 
-  private func installEdition(_ input: URL, pdf: URL, title: String, hash: String, db: Database,
+  private func installEdition(_ input: URL, format: MobileBookFormat, pdf: URL, title: String, hash: String, db: Database,
                               topic: UUID?, folder: UUID?, copying prior: Document? = nil) throws -> Document {
     guard let count = PDFDocument(url: pdf)?.pageCount, count > 0 else { throw BookError("Empty ebook PDF.") }
-    var book = Document(title: title, filePath: "", md5: hash, totalPages: count, documentType: "epub", folderId: folder)
+    var book = Document(title: title, filePath: "", md5: hash, totalPages: count, documentType: format.rawValue, folderId: folder)
     book.filePath = book.originalPDFName
     let original = ebookSource(book)
     let destination = source(book)
@@ -297,8 +357,8 @@ extension Library {
   // Reflow changes page coordinates. Never move an existing excerpt,
   // bookmark, drawing or replacement history onto different text.
   func needsSeparateEdition(_ book: Document, db: Database) throws -> Bool {
-    guard let pdf = PDFDocument(url: source(book)),
-          pdf.documentAttributes?[PDFDocumentAttribute.creatorAttribute] as? String == "MarginGraph EPUB",
+    guard let format = MobileBookFormat(rawValue: book.documentType), let pdf = PDFDocument(url: source(book)),
+          pdf.documentAttributes?[PDFDocumentAttribute.creatorAttribute] as? String == format.creator,
           try db.cardsForDocument(md5: book.md5).isEmpty,
           try db.getBookmarks(for: book.md5).isEmpty,
           try otherVersions(book, db: db).isEmpty else { return true }
@@ -309,6 +369,7 @@ extension Library {
   }
 
   func reflow(_ book: Document, options: TypographyOptions, separate: Bool, topic: UUID, db: Database) async throws -> Document {
+    guard let format = MobileBookFormat(rawValue: book.documentType) else { throw BookError("Unsupported ebook format.") }
     let original = ebookSource(book)
     let output = root.appending(path: book.id.uuidString + "-" + UUID().uuidString + ".pdf")
     var keep = false
@@ -316,7 +377,7 @@ extension Library {
     _ = try await MobileEBook.convert(original, to: output, title: book.title, options: options)
     try Task.checkCancellation()
     if separate {
-      return try installEdition(original, pdf: output, title: book.title + " · " + String(Int(options.fontSize)) + " pt",
+      return try installEdition(original, format: format, pdf: output, title: book.title + " · " + String(Int(options.fontSize)) + " pt",
                                 hash: MobileEBook.hash(output), db: db, topic: topic, folder: book.folderId, copying: book)
     }
     guard let count = PDFDocument(url: output)?.pageCount, count > 0 else { throw BookError("Empty ebook PDF.") }

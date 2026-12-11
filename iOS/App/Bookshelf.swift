@@ -203,7 +203,8 @@ struct Bookshelf<Libraries: View>: View {
   @State private var naming: Naming?
   @State private var name = ""
   @State private var removing: DocumentFolder?
-  @Binding var importing: Bool
+  let importBook: () -> Void
+  @Binding var importedBook: UUID?
   let wide: Bool
   @ViewBuilder let libraries: () -> Libraries
   @State private var finding = false
@@ -263,7 +264,7 @@ struct Bookshelf<Libraries: View>: View {
         }
       }
       Button("New folder") { edit(.create) }
-      Button("Import PDF, EPUB or media") { importing = true }
+      Button("Import PDF, ebook or media") { importBook() }
       if let folder {
         Button("Rename folder") { edit(.folder(folder.id), folder.name) }
         Button("Move folder") { moving = .folder(folder.id) }
@@ -314,7 +315,7 @@ struct Bookshelf<Libraries: View>: View {
 
   private func headerActions(_ folder: DocumentFolder?) -> some View {
     HStack(spacing: 12) {
-      Button("Import", systemImage: "square.and.arrow.down") { importing = true }
+      Button("Import", systemImage: "square.and.arrow.down") { importBook() }
         .foregroundStyle(.teal)
       Button(folder == nil ? "New Folder" : "New Subfolder", systemImage: "folder.badge.plus") { edit(.create) }
       libraries()
@@ -437,7 +438,7 @@ struct Bookshelf<Libraries: View>: View {
             Label(searching ? "No matches" : "No books here", systemImage: "books.vertical")
           } actions: {
             if !searching && !selecting {
-              Button("Import PDF, EPUB or media") { importing = true }
+              Button("Import PDF, ebook or media") { importBook() }
               if current == nil && store.books.isEmpty {
                 Button("Try a sample PDF") { store.run { store.load(try samplePDF()) } }
               }
@@ -540,19 +541,10 @@ struct Bookshelf<Libraries: View>: View {
     } message: { _ in
       Text("Books and subfolders will move up one level. Your files and notes will be kept.")
     }
-    .fileImporter(isPresented: $importing, allowedContentTypes: MobileEBook.importTypes) { result in
-      store.run {
-        let previous = Set(store.books.map(\.id))
-        let target = current
-        store.load(try result.get(), folder: target) { book in
-          if previous.contains(book.id) {
-            navigate(tree.location(book))
-            store.error = "This book is already in the library. Its folder is unchanged."
-          } else {
-            navigate(target)
-          }
-        }
-      }
+    .onChange(of: importedBook) { _, id in
+      guard let id, let book = store.books.first(where: { $0.id == id }) else { return }
+      navigate(tree.location(book))
+      importedBook = nil
     }
 
   }

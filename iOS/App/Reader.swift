@@ -807,7 +807,9 @@ struct Reader: View {
         Menu("Documents") { documentChoices }
         if let book = pages.book, store.library.hasEBook(book) {
           Button("Reading Appearance", systemImage: "textformat.size") { appearance = book }
-          ShareLink(item: store.library.ebookSource(book)) { Text("Share original EPUB") }
+          if let format = MobileBookFormat(rawValue: book.documentType) {
+            ShareLink(item: store.library.ebookSource(book)) { Text("Share original " + (format == .text ? "text" : format.name)) }
+          }
         }
         if pages.view.document?.outlineRoot != nil {
           Button("Table of contents") { contents = true }
@@ -1242,7 +1244,7 @@ struct Reader: View {
   }
 
   @ViewBuilder private var addDocuments: some View {
-    Button("Import PDF, EPUB or media") {
+    Button("Import PDF, ebook or media") {
       reconnect = nil
       picking = true
     }
@@ -1618,7 +1620,7 @@ struct Reader: View {
             : "Choose the original file to reconnect this book. Page numbers and highlights depend on the same edition."
         )
       } actions: {
-        Button(pages.book == nil ? "Import PDF, EPUB or media" : "Locate source") {
+        Button(pages.book == nil ? "Import PDF, ebook or media" : "Locate source") {
           reconnect = pages.book
           picking = true
         }

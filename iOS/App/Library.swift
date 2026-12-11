@@ -51,6 +51,10 @@ struct MobileApp: App {
             try activate(library, library.open(copy: snapshot))
             return
           }
+          if let flag = CommandLine.arguments.first(where: { ["-sampleMarkdown", "-sampleTextBook"].contains($0) }) {
+            load(try sampleTextBook(flag == "-sampleMarkdown" ? .markdown : .text, in: library.root))
+            return
+          }
           if CommandLine.arguments.contains("-sampleEPUB") {
             load(try sampleEPUB(in: library.root))
             return
@@ -328,10 +332,10 @@ struct Shelf: View {
   @EnvironmentObject var store: Store
   @State private var picking = false
   private enum Selection {
-    case source, snapshot, marginNote, importFolder, exportFolder
+    case source, shelfBook, snapshot, marginNote, importFolder, exportFolder
     var types: [UTType] {
       switch self {
-      case .source: return MobileEBook.importTypes
+      case .source, .shelfBook: return MobileEBook.importTypes
       case .snapshot, .marginNote: return [.data]
       default: return [.folder]
       }
@@ -346,7 +350,7 @@ struct Shelf: View {
   @State private var createdTopic: UUID?
   @State private var tab = MainNavigationTab.document
   @State private var folder: UUID?
-  @State private var importingBook = false
+  @State private var importedBook: UUID?
   @Environment(\.colorScheme) private var scheme
 
   @Environment(\.verticalSizeClass) private var verticalSize
@@ -544,9 +548,9 @@ struct Shelf: View {
 
   private func addMenu(wide: Bool) -> some View {
     Menu {
-      Button("Import PDF, EPUB or media") {
-        if tab == .document { importingBook = true }
-        else { selection = .source; picking = true }
+      Button("Import PDF, ebook or media") {
+        selection = tab == .document ? .shelfBook : .source
+        picking = true
       }
       marginNoteImport
       Button("New notebook") { creating = "notebook" }
@@ -587,7 +591,10 @@ struct Shelf: View {
   @ViewBuilder private func section(wide: Bool, short: Bool) -> some View {
     switch tab {
     case .document:
-      Bookshelf(current: $folder, importing: $importingBook, wide: wide) { libraries(sidebar: false) }
+      Bookshelf(current: $folder, importBook: {
+        selection = .shelfBook
+        picking = true
+      }, importedBook: $importedBook, wide: wide) { libraries(sidebar: false) }
     case .study:
       NotebookShelf(query: $filter).navigationTitle("Study")
     case .review:
@@ -665,6 +672,14 @@ struct Shelf: View {
         store.run {
           let url = try result.get()
           switch selection {
+          case .shelfBook:
+            let previous = Set(store.books.map(\.id))
+            store.load(url, folder: folder) { book in
+              importedBook = book.id
+              if previous.contains(book.id) {
+                store.error = "This book is already in the library. Its folder is unchanged."
+              }
+            }
           case .marginNote: openPackage(url, current: intoCurrent)
           case .source, .snapshot: store.load(url, snapshot: selection == .snapshot)
           case .importFolder, .exportFolder:

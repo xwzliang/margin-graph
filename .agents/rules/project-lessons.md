@@ -713,6 +713,15 @@ Structure each entry concisely with actionable rules:
   queue available for WebKit, and check the destination library and notebook
   before inserting. Exercise the normal file picker with an uncached book.
 
+- Resolve the ebook working directory before creating chapter URLs. On
+  physical iOS devices WebKit can reject a chapter spelled with a different
+  filesystem alias than its read-access directory. Simulator imports can
+  still pass. Verify a real chapter jump on a device.
+- Key retained book originals by the document's format and UUID. Transfer
+  the active PDF alongside the original so existing highlights keep their
+  page coordinates. Check both the digest and the format when attaching an
+  original, since the same bytes can be either Markdown or plain text.
+
 - **Custom Typography Controls & Variant Caching for Reflowable eBooks (`TypographyOptions`, `EBookConverter`)**:
   - **Baseline Font Size Selection**:
     Analysis of standard professional digital book PDFs (e.g. *How to Take Smart Notes*, *Save the Cat!*) demonstrates that body text renders at ~14.4–15.0 pt on US Letter / A4 width pages. Setting baseline reflowable eBook body font size to 15.0 pt provides optimal desktop split-view readability (~10–12 words / 55–65 characters per line). Headings scale proportionally (`h1: 26pt`, `h2: 21pt`, `h3: 18pt`, `h4: 16pt`, `h5/h6: 15pt`), code blocks at `13pt`, and line-height defaults to `1.50`.

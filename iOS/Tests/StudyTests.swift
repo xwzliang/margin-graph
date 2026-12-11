@@ -2644,3 +2644,45 @@ extension StudyTests {
     XCTAssertTrue(library.hasEBook(updated))
   }
 }
+
+extension StudyTests {
+  func testTextBookImportReflowAndTransfer() async throws {
+    let db = try Database(inMemory: true)
+    for format in [MobileBookFormat.markdown, .text] {
+      let input = try sampleTextBook(format, in: library.root)
+      let book = try await library.importSource(input, db: db)
+      XCTAssertEqual(book.documentType, format.rawValue)
+      XCTAssertEqual(book.title, format == .markdown ? "Field journal" : "Study journal")
+      let pdf = try XCTUnwrap(PDFDocument(url: library.source(book)))
+      XCTAssertEqual(pdf.outlineRoot?.numberOfChildren, 2)
+      XCTAssertEqual(pdf.outlineRoot?.child(at: 1)?.label, format == .markdown ? "Recall" : "Chapter II")
+      XCTAssertEqual(pdf.outlineRoot?.child(at: 1)?.destination?.page, pdf.page(at: pdf.pageCount - 1))
+      XCTAssertTrue(pdf.string?.contains("Observation 50.") == true)
+      XCTAssertTrue(pdf.page(at: pdf.pageCount - 1)?.string?.contains("Review the observations.") == true)
+      let same = try await library.importSource(input, db: db)
+      XCTAssertEqual(same.id, book.id)
+      let other = library.root.appending(path: "Different." + (format == .markdown ? "txt" : "md"))
+      try FileManager.default.copyItem(at: input, to: other)
+      do {
+        _ = try await library.importSource(other, db: db)
+        XCTFail("A matching digest with a different format must keep the original edition")
+      } catch is EPUBPublication.Invalid {}
+      let original = try Data(contentsOf: input)
+      XCTAssertEqual(try Data(contentsOf: library.ebookSource(book)), original)
+      let topic = try XCTUnwrap(db.allTopics().first { $0.bookMD5List.contains(book.md5) })
+      let options = TypographyOptions(fontSize: 26, lineSpacing: 2, fontStyle: .serif)
+      let updated = try await library.reflow(book, options: options, separate: false, topic: topic.id, db: db)
+      XCTAssertGreaterThan(updated.totalPages, book.totalPages)
+      XCTAssertEqual(TypographyOptions.edition(at: library.source(updated)), options)
+      try db.setBookmark(md5: updated.md5, pageIndex: 0, isBookmarked: true)
+      XCTAssertTrue(try library.needsSeparateEdition(updated, db: db))
+      let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+      XCTAssertEqual(missing, 0)
+      let restored = Library(stagingIn: library.root)
+      let (_, lost) = try restored.importFolder(folder)
+      XCTAssertEqual(lost, 0)
+      XCTAssertEqual(try Data(contentsOf: restored.ebookSource(updated)), original)
+      XCTAssertEqual(try Data(contentsOf: restored.source(updated)), try Data(contentsOf: library.source(updated)))
+    }
+  }
+}

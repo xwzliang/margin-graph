@@ -41,18 +41,24 @@ def rendered_book(path, digest, directories):
     return None
 
 
-def epub_original(catalog, rendered):
+BOOK_SUFFIXES = {"epub": (".epub",), "markdown": (".md", ".markdown"), "text": (".txt", ".text")}
+
+
+def book_original(catalog, rendered, kind):
     # Preserve the active PDF on both platforms. A Mac .source_path next
     # to the restored PDF would trigger automatic repagination on open.
-    candidates = [catalog, rendered.with_suffix(".epub")]
+    suffixes = BOOK_SUFFIXES[kind]
+    candidates = [catalog, *(rendered.with_suffix(ext) for ext in suffixes)]
     sidecar = rendered.with_suffix(".source_path")
     if regular(sidecar):
         original = Path(sidecar.read_text(encoding="utf-8").strip())
         if original.is_absolute():
             candidates.append(original)
     for candidate in candidates:
-        if candidate.suffix.lower() != ".epub" or not regular(candidate):
+        if candidate.suffix.lower() not in suffixes or not regular(candidate):
             continue
+        if kind != "epub":
+            return candidate
         if zipfile.is_zipfile(candidate):
             with zipfile.ZipFile(candidate) as archive:
                 if "META-INF/container.xml" in archive.namelist():
@@ -171,11 +177,12 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
                     continue
                 target = output / "Sources" / name
                 shutil.copyfile(path, target)
-                if kind == "epub":
+                if kind in BOOK_SUFFIXES:
                     # Never follow a path supplied by a transfer on restore.
-                    original = path.with_suffix(".epub") if restore else epub_original(catalog, path)
+                    suffix = BOOK_SUFFIXES[kind][0]
+                    original = path.with_suffix(suffix) if restore else book_original(catalog, path, kind)
                     if original is not None and regular(original):
-                        shutil.copyfile(original, target.with_suffix(".epub"))
+                        shutil.copyfile(original, target.with_suffix(suffix))
                 if kind not in ("audio", "video"):
                     missing += copy_history(copy, history, source, output, identifier, digest, raw or "", target, restore)
                 if restore:

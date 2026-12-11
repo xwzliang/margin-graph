@@ -63,9 +63,9 @@ struct Library: Identifiable {
     let staged = root.appending(path: UUID().uuidString).appendingPathExtension(url.pathExtension)
     try FileManager.default.copyItem(at: url, to: staged)
     defer { try? FileManager.default.removeItem(at: staged) }
-    if url.pathExtension.lowercased() == "epub" {
+    if let format = MobileBookFormat(url: url) {
       guard replacing == nil else { throw EPUBPublication.Invalid("Reconnect the exact rendered PDF to preserve page positions.") }
-      return try await importEPUB(staged, title: url.deletingPathExtension().lastPathComponent,
+      return try await importEBook(staged, format: format, title: url.deletingPathExtension().lastPathComponent,
                                   db: db, topic: topic, folder: folder)
     }
     let type = UTType(filenameExtension: url.pathExtension)

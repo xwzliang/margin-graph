@@ -2587,16 +2587,46 @@ extension MobileTests {
 
 extension MobileTests {
   func testNativeEPUBAppearance() {
+    checkBookAppearance("-sampleEPUB", book: "Field notes", chapter: "Recall")
+  }
+
+  func testShelfPresentsBookPicker() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 15))
+    let wideImport = app.buttons["Import"].firstMatch
+    if wideImport.exists && wideImport.isHittable {
+      wideImport.tap()
+    } else {
+      app.buttons["Add"].tap()
+      app.buttons["Import PDF, ebook or media"].tap()
+    }
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    cancel.tap()
+    XCTAssertTrue(app.buttons["book-Field notes"].isHittable)
+  }
+
+  func testMarkdownAppearance() {
+    checkBookAppearance("-sampleMarkdown", book: "Field journal", chapter: "Recall")
+  }
+
+  func testPlainTextAppearance() {
+    checkBookAppearance("-sampleTextBook", book: "Study journal", chapter: "Chapter II")
+  }
+
+  private func checkBookAppearance(_ fixture: String, book: String, chapter: String) {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-sampleEPUB"]
+    app.launchArguments = ["-isolatedStudyTest", fixture]
     app.launch()
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 20), label + app.debugDescription)
       button.tap()
     }
-    tap("book-Field notes")
+    tap("book-" + book)
     if !app.buttons["Document Options"].exists { tap("Read") }
     tap("Document Options")
     let appearance = app.buttons["Reading Appearance…"]
@@ -2616,6 +2646,10 @@ extension MobileTests {
     tap("Cancel")
     tap("More")
     tap("Table of contents")
-    tap("Recall")
+    tap(chapter)
+    let attachment = XCTAttachment(screenshot: app.screenshot())
+    attachment.name = book + " chapter"
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 }

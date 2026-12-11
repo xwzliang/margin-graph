@@ -118,30 +118,36 @@ class TransferTests(unittest.TestCase):
             restored.close()
             self.assertEqual((Path(path).read_bytes(), kind, key), (data, "epub", digest.upper()))
 
-    def test_epub_round_trip_keeps_original_and_active_pagination(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            identifier = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
-            with zipfile.ZipFile(root / "Book.epub", "w") as archive:
-                archive.writestr("META-INF/container.xml", "<container/>")
-            (root / "Active.pdf").write_bytes(b"%PDF-fixed")
-            (root / "Active.source_path").write_text(str(root / "Book.epub"))
-            db = sqlite3.connect(root / "library.sqlite")
-            db.executescript("""
-                CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT, md5 TEXT);
-                CREATE TABLE cards(highlight_pic_hash TEXT);
-            """)
-            db.execute("INSERT INTO documents VALUES (?, 'Active.pdf', 'epub', 'book')", (identifier,))
-            db.commit()
-            db.close()
-            self.assertEqual(transfer(root / "library.sqlite", root / "pack"), 0)
-            self.assertEqual(transfer(root / "pack", root / "restore", restore=True), 0)
-            self.assertEqual(transfer(root / "restore/MarginGraph.sqlite", root / "again"), 0)
-            for name in ("pack", "restore", "again"):
-                base = root / name / "Sources" / identifier
-                self.assertEqual(base.with_suffix(".epub").read_bytes(), (root / "Book.epub").read_bytes())
-                self.assertEqual(base.with_suffix(".pdf").read_bytes(), b"%PDF-fixed")
-                self.assertFalse(base.with_suffix(".source_path").exists())
+    def test_book_round_trip_keeps_original_and_active_pagination(self):
+        formats = [("epub", ".epub", ".epub"), ("markdown", ".Markdown", ".md"), ("text", ".TEXT", ".txt")]
+        for kind, ext, canonical in formats:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                identifier = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
+                original = root / ("Book" + ext)
+                if kind == "epub":
+                    with zipfile.ZipFile(original, "w") as archive:
+                        archive.writestr("META-INF/container.xml", "<container/>")
+                else:
+                    original.write_text("Chapter I\nField notes.", encoding="utf-16" if kind == "text" else "utf-8")
+                (root / "Active.pdf").write_bytes(b"%PDF-fixed")
+                (root / "Active.source_path").write_text(str(original))
+                db = sqlite3.connect(root / "library.sqlite")
+                db.executescript("""
+                    CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT, md5 TEXT);
+                    CREATE TABLE cards(highlight_pic_hash TEXT);
+                """)
+                db.execute("INSERT INTO documents VALUES (?, 'Active.pdf', ?, 'book')", (identifier, kind))
+                db.commit()
+                db.close()
+                self.assertEqual(transfer(root / "library.sqlite", root / "pack"), 0)
+                self.assertEqual(transfer(root / "pack", root / "restore", restore=True), 0)
+                self.assertEqual(transfer(root / "restore/MarginGraph.sqlite", root / "again"), 0)
+                for name in ("pack", "restore", "again"):
+                    base = root / name / "Sources" / identifier
+                    self.assertEqual(base.with_suffix(canonical).read_bytes(), original.read_bytes())
+                    self.assertEqual(base.with_suffix(".pdf").read_bytes(), b"%PDF-fixed")
+                    self.assertFalse(base.with_suffix(".source_path").exists())
 
     def test_rejects_escaping_image_and_discards_partial_copy(self):
         with tempfile.TemporaryDirectory() as tmp:

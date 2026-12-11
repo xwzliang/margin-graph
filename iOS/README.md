@@ -6,12 +6,14 @@ device builds. The Mac app still builds through Swift Package Manager.
 
 ## Study on mobile
 
-- Start with **Try a sample PDF**, import an unprotected EPUB, unlocked PDF,
+- Start with **Try a sample PDF**, import a Markdown file, plain-text book, unprotected EPUB, unlocked PDF,
   or playable audio or video from Files, or create an empty notebook with **+**.
-- **Import PDF, EPUB or media** accepts EPUBs from Files on the shelf or
+- **Import PDF, ebook or media** accepts EPUB, Markdown (`.md` or `.markdown`)
+  and plain text (`.txt` or `.text`) from Files on the shelf or
   inside a notebook. The app keeps the original and prints the chapters
   locally into a searchable PDF in reading order. The contents list jumps
-  to the start of each linked chapter. Publisher scripts and remote assets
+  to the start of each linked chapter. Markdown uses level-one and level-two
+  headings. Plain text recognizes chapter headings such as “Chapter I”. Publisher scripts and remote assets
   are disabled. Encrypted chapters are unsupported.
 - Choose **Reading Appearance…** in Document Options, or the type button
   beside bookmarks when it fits. Adjust font size, spacing and family,
@@ -21,7 +23,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   the new reading position. For books with cards, bookmarks, drawings,
   PDF history or an imported layout, **Save Copy** adds a separate edition
   to the current notebook. Existing notes stay attached to their pages.
-  **Share original EPUB** is in the reader’s More menu.
+  Use **Share original EPUB**, **Share original Markdown** or **Share original text**
+  in the reader’s More menu to retrieve the source file.
 - The library uses the Mac destinations **Document**, **Study**, **Review**
   and **Reference**. Wide windows put them on the left. Smaller windows
   keep them along the bottom. The magnifying glass searches across sections.
@@ -431,9 +434,9 @@ catalog PDF path and the active document-hash PDF in the adjacent Documents
 folder or the Mac app's Documents store. For a custom conversion directory,
 add `--documents "/path/to/Documents"`. Open unconverted books on Mac
 before packing a catalog so its existing page references have a PDF.
-For EPUBs the helper also carries the original when available. If only
-the PDF arrived, import the matching EPUB in Files to attach it by hash.
-Restoring on Mac keeps the active PDF and puts the EPUB beside it without
+For EPUB, Markdown and plain text the helper also carries the original when available.
+If only the PDF arrived, import the matching original in Files to attach it by hash.
+Restoring on Mac keeps the active PDF and puts the original beside it without
 triggering automatic repagination. Independently rendered Mac and mobile
 editions can have different page breaks.
 
