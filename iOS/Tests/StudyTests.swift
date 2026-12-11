@@ -1806,18 +1806,20 @@ extension StudyTests {
 }
 
 extension StudyTests {
-  func testReferenceLinesClearStackedCardsAndStayInsideCanvas() {
-    let a = CGRect(x: 20, y: 20, width: 220, height: 70)
-    let b = a.offsetBy(dx: 0, dy: 130)
-    for path in [MobileMapLayout.referencePath(a, b), MobileMapLayout.referencePath(b, a)] {
-      XCTAssertEqual(path.boundingBoxOfPath.minX, a.maxX, accuracy: 0.01)
-      XCTAssertGreaterThan(path.boundingBoxOfPath.maxX, a.maxX)
-      XCTAssertLessThan(path.boundingBoxOfPath.maxX, a.maxX + 40)
+  func testReferenceArrowsFollowTheDestinationWhenCardsMove() throws {
+    let a = UUID(), b = UUID()
+    let source = CGRect(x: 20, y: 20, width: 220, height: 70)
+    let link = CardLink(topicId: UUID(), sourceCardId: a, targetCardId: b)
+    for offset in [CGPoint(x: 0, y: 160), CGPoint(x: 320, y: 0), CGPoint(x: -310, y: 90)] {
+      let target = source.offsetBy(dx: offset.x, dy: offset.y)
+      let paths = ReferenceLinkGeometry.paths(links: [link], frames: [a: source, b: target])
+      let geometry = try XCTUnwrap(paths[link.id])
+      let arrow = geometry.arrow.boundingBoxOfPath
+      XCTAssertFalse(arrow.intersects(target))
+      XCTAssertTrue(target.insetBy(dx: -20, dy: -20).intersects(arrow))
+      XCTAssertEqual(geometry.path.currentPoint, CGPoint(x: target.midX, y: target.midY))
     }
-    let right = a.offsetBy(dx: 280, dy: 0)
-    let reverse = MobileMapLayout.referencePath(right, a).boundingBoxOfPath
-    XCTAssertEqual(reverse.minX, a.maxX, accuracy: 0.01)
-    XCTAssertEqual(reverse.maxX, right.minX, accuracy: 0.01)
+    XCTAssertTrue(ReferenceLinkGeometry.paths(links: [link], frames: [a: source]).isEmpty)
   }
 
   func testTextLinksAcrossNotebooks() throws {

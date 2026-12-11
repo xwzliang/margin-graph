@@ -404,7 +404,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   Canceling the card discards pending link changes. **Remove link** keeps
   both cards and their parent branches. **Save and open card** saves the
   draft and follows the reference, including its PDF or media position
-  when available. Map reference lines remain dashed.
+  when available. Dashed arrows point toward the linked card. Two-way
+  references have a head at each end, and overlapping references use separate
+  lanes. As on Mac, selecting a card shows its explicit references. Inline
+  text links stay visible between cards in the current map.
 - Select a MindMap card and choose **Notebook Settings → Copy from Card**, or touch and
   hold its outline row. **Copy Title** copies the stored title. **Copy Note
   Content** uses the excerpt, then notes, then title. **Copy Video Timestamp**

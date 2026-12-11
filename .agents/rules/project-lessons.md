@@ -2335,3 +2335,13 @@ hit shape inside each plain icon button's 44-point label, including
 the return arrow. Fit an explicitly chosen layer after its new viewport
 has a size. Use the shared canvas fit for this navigation and preserve
 the separate mobile Fit map action for viewing all cards at once.
+
+### MindMap reference arrows
+
+Draw reference paths and arrowheads from the same routed geometry on Mac
+and mobile. A route can bend exactly on a card edge. Carry the clearance
+across that bend to keep the head visible on the exposed path. Use both
+endpoints for a two-way reference and retain its direction when the note
+text also links the cards. Keep dash lengths in screen points during zoom.
+During a freeform drag, resolve the moving frame on demand and reuse the
+stationary paths. Include the full set of peer links when computing lanes.

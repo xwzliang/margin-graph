@@ -902,7 +902,7 @@ struct Reader: View {
       .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapPosition.headerHeight = $0 }
     Study(
       position: mapPosition,
-      cards: map ? visibleMapCards : cards, links: links + textLines, map: map, selected: selected,
+      cards: map ? visibleMapCards : cards, links: ReferenceLinkGeometry.displayed(explicit: links, text: textLines, selected: selected), map: map, selected: selected,
       matchIDs: Set(matches.map(\.id)), search: mapSearch,
       select: { projected in
         // Layout can infer a parent. Only the notebook card may enter the editor.

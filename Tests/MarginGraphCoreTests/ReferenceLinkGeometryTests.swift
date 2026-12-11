@@ -25,4 +25,30 @@ final class ReferenceLinkGeometryTests: XCTestCase {
         XCTAssertEqual(geometry.path.boundingBox.height, 0)
         XCTAssertGreaterThan(geometry.arrow.boundingBox.minX, frames[a]!.maxX)
     }
+    func testTwoWayReferenceDrawsBothHeadsAndReplacesDuplicateInlineLinks() throws {
+        let a = UUID(), b = UUID(), topic = UUID()
+        let link = CardLink(topicId: topic, sourceCardId: a, targetCardId: b, isBidirectional: true)
+        let text = CardLink(topicId: topic, sourceCardId: b, targetCardId: a)
+        let frames = [a: CGRect(x: 0, y: 0, width: 220, height: 60),
+                      b: CGRect(x: 0, y: 180, width: 220, height: 60)]
+        let links = ReferenceLinkGeometry.displayed(explicit: [link], text: [text], selected: a)
+        XCTAssertEqual(links, [link])
+        let geometry = try XCTUnwrap(ReferenceLinkGeometry.paths(links: links, frames: frames)[link.id])
+        var tips: [CGPoint] = []
+        geometry.arrow.applyWithBlock { element in
+            if element.pointee.type == .moveToPoint { tips.append(element.pointee.points[0]) }
+        }
+        XCTAssertEqual(tips.count, 2)
+        XCTAssertEqual(tips.map(\.y).sorted(), [67, 173])
+    }
+
+    func testDenseReferencesFollowSelectionWhileTextLinksStayVisible() {
+        let topic = UUID()
+        let links = (0..<16).map { _ in CardLink(topicId: topic, sourceCardId: UUID(), targetCardId: UUID()) }
+        let text = CardLink(topicId: topic, sourceCardId: UUID(), targetCardId: UUID())
+        XCTAssertEqual(ReferenceLinkGeometry.displayed(explicit: links, text: [text], selected: nil), [text])
+        XCTAssertEqual(ReferenceLinkGeometry.displayed(explicit: links, text: [text], selected: links[0].targetCardId),
+                       [links[0], text])
+    }
+
 }

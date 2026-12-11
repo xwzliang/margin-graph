@@ -1019,6 +1019,45 @@ extension MobileTests {
     tap("Close Search")
   }
 
+  func testDirectedMapReferences() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapArrows"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    if app.buttons["Use tree layout"].exists { app.buttons["Use tree layout"].tap() }
+    app.buttons["Fit map"].tap()
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let a = app.buttons["Observation"], b = app.buttons["Evidence"]
+    XCTAssertTrue(canvas.frame.contains(a.frame) && canvas.frame.contains(b.frame))
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    capture("Map reference arrows")
+    app.buttons["Zoom out"].tap()
+    XCTAssertTrue(a.isHittable && b.isHittable)
+    app.buttons["Use freeform layout"].tap()
+    app.buttons["Fit map"].tap()
+    app.buttons["Move cards"].tap()
+    let handle = app.descendants(matching: .any)["Move Evidence"].firstMatch
+    let point = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    point.press(forDuration: 0.3, thenDragTo: point.withOffset(CGVector(dx: 50, dy: 44)))
+    XCTAssertTrue(app.buttons["Reset position"].waitForExistence(timeout: 5))
+    app.buttons["Done"].tap()
+    app.buttons["Fit map"].tap()
+    XCTAssertTrue(canvas.frame.contains(a.frame) && canvas.frame.contains(b.frame))
+    XCTAssertGreaterThan(b.frame.midX - a.frame.midX, 15)
+    capture("Map reference arrows after moving")
+  }
+
   func testMapOverview() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -2463,7 +2502,7 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Center Linked Note"].exists)
     XCTAssertTrue(button("Next session").isSelected)
     XCTAssertFalse(app.navigationBars["Edit card"].exists)
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    button("Back").tap()
     XCTAssertFalse(app.buttons["Review prompt"].exists)
     tapFirstBodyLine(source)
     button("Open in Main MindMap").tap()

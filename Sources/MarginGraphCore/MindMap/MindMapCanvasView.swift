@@ -827,18 +827,13 @@ public struct MindMapCanvasView: View {
     }
 
     private var displayedReferenceLinks: [CardLink] {
-        let explicit = selectedCardID.map { id in links.filter { $0.sourceCardId == id || $0.targetCardId == id } }
-            ?? (links.count <= 15 ? links : [])
-        let pairs = Set(cachedTextLinks.map { "\($0.sourceCardId)-\($0.targetCardId)" })
-        return explicit.filter { !pairs.contains("\($0.sourceCardId)-\($0.targetCardId)") } + cachedTextLinks
+        ReferenceLinkGeometry.displayed(explicit: links, text: cachedTextLinks, selected: selectedCardID)
     }
 
     private func rebuildReferenceCache() {
         let references = displayedReferenceLinks
         cachedReferences = references
-        referenceGeometry = references.reduce(into: [:]) { result, link in
-            result[link.id] = ReferenceLinkGeometry.make(link: link, links: references, frames: layoutResult.frames)
-        }
+        referenceGeometry = ReferenceLinkGeometry.paths(links: references, frames: layoutResult.frames)
     }
 
     private func selectMapLayer(_ id: UUID?) {
@@ -984,12 +979,7 @@ public struct MindMapCanvasView: View {
                 ? ReferenceLinkGeometry.make(link: link, links: references, frames: frames)
                 : referenceGeometry[link.id] else { continue }
             guard geometry.path.boundingBoxOfPath.insetBy(dx: -12, dy: -12).intersects(visibleRect) else { continue }
-            context.stroke(
-                Path(geometry.path),
-                with: .color(Color.gray.opacity(0.20)),
-                style: StrokeStyle(lineWidth: 1.2 / viewport.zoomScale, dash: [6 / viewport.zoomScale, 4 / viewport.zoomScale])
-            )
-            context.fill(Path(geometry.arrow), with: .color(Color.gray.opacity(0.40)))
+            geometry.draw(in: context, scale: viewport.zoomScale)
 
         }
     }

@@ -119,24 +119,6 @@ struct MobileMapLayout {
     }
   }
 
-  // Reference lines have no arrowhead. Join facing edges when possible.
-  // Stacked cards share a lane inside the canvas’s 40-point trailing inset.
-  static func referencePath(_ a: CGRect, _ b: CGRect) -> CGPath {
-    let (left, right) = a.minX < b.minX ? (a, b) : (b, a)
-    if right.minX - left.maxX >= 30 {
-      return TreeLayout.connectorPath(from: left, to: right)
-    }
-    let lane = max(a.maxX, b.maxX) + 24
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: a.maxX, y: a.midY))
-    path.addArc(tangent1End: CGPoint(x: lane, y: a.midY),
-      tangent2End: CGPoint(x: lane, y: b.midY), radius: 10)
-    path.addArc(tangent1End: CGPoint(x: lane, y: b.midY),
-      tangent2End: CGPoint(x: b.maxX, y: b.midY), radius: 10)
-    path.addLine(to: CGPoint(x: b.maxX, y: b.midY))
-    return path
-  }
-
   func destination(from origin: CGPoint, drag: CGSize, scale: CGFloat) -> CGPoint {
     CGPoint(
       x: max(20, origin.x + drag.width / scale) - inset.x,
@@ -240,7 +222,7 @@ struct Study: View {
       ) {
         scale in
         ZStack(alignment: .topLeading) {
-          MapConnectors(rows: rows, links: links, frames: layout.frames, drag: freeformDrag,
+          MapConnectors(rows: rows, links: links, frames: layout.frames, drag: freeformDrag, scale: scale,
                         searching: searching, matches: matchIDs)
           ForEach(rows) { row in
             if let r = layout.frames[row.id] {
@@ -705,6 +687,12 @@ private struct MapConnectors: View {
   let links: [CardLink]
   let frames: [UUID: CGRect]
   let drag: FreeformDrag
+  let scale: CGFloat
+  @State private var restingPaths: [UUID: ReferenceLinkGeometry.Geometry] = [:]
+  private struct ReferenceLayout: Equatable {
+    let links: [CardLink]
+    let frames: [UUID: CGRect]
+  }
   let searching: Bool
   let matches: Set<UUID>
 
@@ -722,18 +710,25 @@ private struct MapConnectors: View {
         layer(rows, links)
       }
     }.allowsHitTesting(false)
+    .onChange(of: ReferenceLayout(links: links, frames: frames), initial: true) { _, layout in
+      restingPaths = ReferenceLinkGeometry.paths(links: layout.links, frames: layout.frames)
+    }
   }
 
   private func layer(_ rows: [Branch], _ links: [CardLink], drag: FreeformDrag? = nil) -> some View {
-    MapConnectorLayer(rows: rows, links: links, frames: frames, drag: drag, searching: searching, matches: matches)
+    MapConnectorLayer(rows: rows, links: links, peers: self.links, frames: frames, drag: drag,
+                      restingPaths: restingPaths, scale: scale, searching: searching, matches: matches)
   }
 }
 
 private struct MapConnectorLayer: View {
   let rows: [Branch]
   let links: [CardLink]
+  let peers: [CardLink]
   let frames: [UUID: CGRect]
   let drag: FreeformDrag?
+  let restingPaths: [UUID: ReferenceLinkGeometry.Geometry]
+  let scale: CGFloat
   let searching: Bool
   let matches: Set<UUID>
 
@@ -741,8 +736,8 @@ private struct MapConnectorLayer: View {
     let moving = drag?.cardID
     let offset = drag?.offset ?? .zero
     func frame(_ id: UUID) -> CGRect? {
-      guard let frame = frames[id] else { return nil }
-      return moving == id ? frame.offsetBy(dx: offset.width, dy: offset.height) : frame
+      guard let card = frames[id] else { return nil }
+      return id == moving ? card.offsetBy(dx: offset.width, dy: offset.height) : card
     }
     return Canvas { context, _ in
       for row in rows {
@@ -754,10 +749,9 @@ private struct MapConnectorLayer: View {
         }
       }
       for link in links {
-        if let a = frame(link.sourceCardId), let b = frame(link.targetCardId) {
-          context.stroke(Path(MobileMapLayout.referencePath(a, b)), with: .color(.teal),
-                         style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
-        }
+        let geometry = moving == nil ? restingPaths[link.id]
+          : ReferenceLinkGeometry.make(link: link, links: peers, frameFor: frame)
+        geometry?.draw(in: context, scale: scale)
       }
     }
   }

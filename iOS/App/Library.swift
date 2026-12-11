@@ -236,6 +236,22 @@ struct MobileApp: App {
               }
               try self.refresh()
             }
+          } else if CommandLine.arguments.contains("-sampleMapArrows") {
+            load(sample) { book in
+              guard let topic = try fixture.allTopics().first else { return }
+              var observation = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Observation",
+                                         notesText: "What did we see?", startPage: 0)
+              var evidence = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Evidence",
+                                      notesText: "What supports the observation?", startPage: 1)
+              observation.mindPos = CGPoint(x: 40, y: 40)
+              evidence.mindPos = CGPoint(x: 40, y: 280)
+              for card in [observation, evidence] { try fixture.insertCard(card) }
+              try fixture.insertLink(CardLink(topicId: topic.id, sourceCardId: observation.id,
+                                              targetCardId: evidence.id, label: "Supports"))
+              try fixture.insertLink(CardLink(topicId: topic.id, sourceCardId: evidence.id,
+                                              targetCardId: observation.id, label: "Refers back"))
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleOverview") {
             load(sample) { _ in
               guard let topic = try fixture.allTopics().first else { return }

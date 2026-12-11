@@ -408,6 +408,7 @@ struct LinkedMapPreview: View {
   @State private var topic: Topic?
   @State private var cards: [NoteCard] = []
   @State private var links: [CardLink] = []
+  @State private var textLinks: [CardLink] = []
   @State private var selected: UUID?
   @State private var position = MapScrollPosition()
   @StateObject private var focus = MapSearch()
@@ -500,7 +501,7 @@ struct LinkedMapPreview: View {
         }.accessibilityLabel("Center Linked Note")
       }.padding(.horizontal, 12)
       Divider()
-      Study(position: position, cards: cards, links: links, map: true, selected: selected,
+      Study(position: position, cards: cards, links: ReferenceLinkGeometry.displayed(explicit: links, text: textLinks, selected: selected), map: true, selected: selected,
             matchIDs: [], search: focus, select: { show($0.id) }, toolbarID: .constant(nil),
             edits: nil, fold: { card in
               if let index = cards.firstIndex(where: { $0.id == card.id }) { cards[index].isFolded.toggle() }
@@ -519,15 +520,16 @@ struct LinkedMapPreview: View {
     .task(id: request) {
       guard let request else { return }
       do {
-        let (notes, connections) = try await Task.detached(priority: .userInitiated) { [db] in
+        let (notes, connections, inline) = try await Task.detached(priority: .userInitiated) { [db] in
           let graph = try db.notebookGraph(id: request.topic.id)
           let notes = NoteCard.filterMarginNoteDocumentRootCard(from: graph.cards)
-          return (notes, graph.links + NoteTextLinks.connections(in: notes))
+          return (notes, graph.links, NoteTextLinks.connections(in: notes))
         }.value
         guard !Task.isCancelled else { return }
         topic = request.topic
         cards = notes
         links = connections
+        textLinks = inline
         zoom = 0.85
         show(request.target)
       } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
