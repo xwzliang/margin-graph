@@ -908,6 +908,25 @@ final class AppModel: ObservableObject {
             } else {
                 await importMarginNoteOrPackage(url: url)
             }
+        } else if MediaDocumentHelper.isEBook(url: url) {
+            // The synchronous converter waits for WebKit's main-queue callbacks.
+            // Leave the main queue available while preparing the managed copy.
+            guard pdfUpdateStatus == nil else { return }
+            pdfUpdateStatus = "Preparing " + url.lastPathComponent + "…"
+            defer { pdfUpdateStatus = nil }
+            let destination = importedDocumentsDirectory
+            let intendedLibrary = database
+            let intendedTopic = selectedTopicID
+            do {
+                let (copy, manager) = try await Task.detached(priority: .userInitiated) {
+                    let copy = try ManagedDocumentImport.copySource(url, into: destination)
+                    return (copy, try PDFDocumentManager(url: copy))
+                }.value
+                guard database === intendedLibrary, !attachToTopic || selectedTopicID == intendedTopic else { return }
+                openDocument(url: copy, attachToTopic: attachToTopic, preparedPDF: manager)
+            } catch {
+                NSAlert(error: error).runModal()
+            }
         } else {
             openDocument(url: url, attachToTopic: attachToTopic)
         }
@@ -1468,7 +1487,7 @@ final class AppModel: ObservableObject {
     }
 
     @discardableResult
-    func openDocument(url: URL, attachToTopic: Bool = false) -> Document? {
+    func openDocument(url: URL, attachToTopic: Bool = false, preparedPDF: PDFDocumentManager? = nil) -> Document? {
         let importedURL: URL
         do {
             importedURL = try ManagedDocumentImport.copySource(url, into: importedDocumentsDirectory)
@@ -1498,7 +1517,7 @@ final class AppModel: ObservableObject {
                 lastVisited: Date(),
                 documentType: docType
             )
-        } else if let manager = try? PDFDocumentManager(url: url) {
+        } else if let manager = preparedPDF ?? (try? PDFDocumentManager(url: url)) {
             loadedPDFManager = manager
             var existing = try? database.getDocumentByMD5(md5: manager.md5)
             existing?.filePath = manager.url.path

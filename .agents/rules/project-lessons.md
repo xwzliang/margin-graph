@@ -707,6 +707,12 @@ Structure each entry concisely with actionable rules:
 
 
 
+- The Mac shelf imports ebooks from a main-actor task. A synchronous WebKit
+  conversion there can time out while the same file passes converter tests.
+  Prepare the managed source and PDF on a background task, keep the main
+  queue available for WebKit, and check the destination library and notebook
+  before inserting. Exercise the normal file picker with an uncached book.
+
 - **Custom Typography Controls & Variant Caching for Reflowable eBooks (`TypographyOptions`, `EBookConverter`)**:
   - **Baseline Font Size Selection**:
     Analysis of standard professional digital book PDFs (e.g. *How to Take Smart Notes*, *Save the Cat!*) demonstrates that body text renders at ~14.4–15.0 pt on US Letter / A4 width pages. Setting baseline reflowable eBook body font size to 15.0 pt provides optimal desktop split-view readability (~10–12 words / 55–65 characters per line). Headings scale proportionally (`h1: 26pt`, `h2: 21pt`, `h3: 18pt`, `h4: 16pt`, `h5/h6: 15pt`), code blocks at `13pt`, and line-height defaults to `1.50`.
