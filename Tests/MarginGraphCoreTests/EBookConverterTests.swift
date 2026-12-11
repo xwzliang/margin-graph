@@ -312,6 +312,36 @@ final class EBookConverterTests: XCTestCase {
 
         let manager = try PDFDocumentManager(url: rtfURL)
         XCTAssertEqual(manager.pageCount, result.pageCount)
+        let large = TypographyOptions(fontSize: 24, lineSpacing: 2.0, fontStyle: .serif)
+        let edition = try EBookConverter.ensureConvertedPDF(for: rtfURL, options: large)
+        let rendered = try XCTUnwrap(PDFDocument(url: edition.pdfURL))
+        let text = try XCTUnwrap(rendered.page(at: 0)?.attributedString, rendered.string ?? "No searchable text")
+        XCTAssertTrue(text.string.contains("Scarlet"))
+        let font = try XCTUnwrap(text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        XCTAssertGreaterThanOrEqual(font.pointSize, 22)
+
+    }
+
+    func testRichTextPackageMaterializesItsPictureForPrinting() throws {
+        let folder = try XCTUnwrap(testDocsDir)
+        let rich = NSMutableAttributedString(string: "An illustrated log\n")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 4,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let picture = FileWrapper(regularFileWithContents: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])))
+        picture.preferredFilename = "Diagram.png"
+        rich.append(NSAttributedString(attachment: NSTextAttachment(fileWrapper: picture)))
+        let package = try rich.fileWrapper(from: NSRange(location: 0, length: rich.length),
+            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
+        let source = folder.appendingPathComponent("Illustrated log.rtfd")
+        try package.write(to: source, options: .atomic, originalContentsURL: nil)
+        let publication = try TextPublication.richText(source, title: "Illustrated log", in: folder)
+        let html = try String(contentsOf: XCTUnwrap(publication.chapters.first), encoding: .utf8)
+        XCTAssertTrue(html.contains("An illustrated log"))
+        XCTAssertTrue(html.contains("<img src=\"illustration-0.png\">"))
+        let rendered = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: folder.appendingPathComponent("illustration-0.png"))))
+        XCTAssertEqual(rendered.pixelsWide, 8)
+        XCTAssertEqual(rendered.pixelsHigh, 4)
     }
 
     func testHTMLDocumentConversion() throws {

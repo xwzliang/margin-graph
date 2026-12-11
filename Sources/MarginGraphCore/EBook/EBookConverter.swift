@@ -244,7 +244,7 @@ public final class EBookConverter: Sendable {
         case "md", "markdown":
             try convertMarkdown(mdURL: ebookURL, targetPDF: targetPDF, options: options)
         case "rtf", "rtfd":
-            try convertRTF(rtfURL: ebookURL, targetPDF: targetPDF)
+            try convertRTF(rtfURL: ebookURL, targetPDF: targetPDF, options: options)
         case "html", "htm", "xhtml", "webarchive":
             try convertHTML(htmlURL: ebookURL, targetPDF: targetPDF)
         case "mobi", "prc":
@@ -480,40 +480,8 @@ public final class EBookConverter: Sendable {
 
     // MARK: - 6. RTF / RTFD Converter
 
-    public static func convertRTF(rtfURL: URL, targetPDF: URL) throws {
-        let isRTFD = rtfURL.pathExtension.lowercased() == "rtfd"
-        let docType: NSAttributedString.DocumentType = isRTFD ? .rtfd : .rtf
-
-        guard let attrStr = try? NSAttributedString(url: rtfURL, options: [.documentType: docType], documentAttributes: nil) else {
-            throw EBookConverterError.conversionFailed("Unable to parse RTF document")
-        }
-
-        let htmlData: Data
-        do {
-            htmlData = try attrStr.data(
-                from: NSRange(location: 0, length: attrStr.length),
-                documentAttributes: [.documentType: NSAttributedString.DocumentType.html]
-            )
-        } catch {
-            throw EBookConverterError.conversionFailed("Failed to export RTF to HTML: \(error.localizedDescription)")
-        }
-
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("RTF_\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let indexURL = tempDir.appendingPathComponent("index.html")
-        try htmlData.write(to: indexURL)
-
-        let title = rtfURL.deletingPathExtension().lastPathComponent
-        try renderHTMLChapters(
-            chapterURLs: [indexURL],
-            readAccessURL: tempDir,
-            title: title,
-            author: "",
-            tocItems: [(title: title, targetURL: indexURL)],
-            targetPDF: targetPDF
-        )
+    public static func convertRTF(rtfURL: URL, targetPDF: URL, options: TypographyOptions = .default) throws {
+        try convertTextBook(rtfURL, to: targetPDF, options: options, prepare: TextPublication.richText)
     }
 
     // MARK: - 7. HTML / WebArchive Converter
@@ -2461,7 +2429,7 @@ private final class WebKitChapterRenderer: NSObject, WKNavigationDelegate, @unch
         """
         let userScript = WKUserScript(source: scriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
         config.userContentController.addUserScript(userScript)
-        self.webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 595, height: 842), configuration: config)
+        self.webView = WKWebView(frame: BookPageLayout.viewport, configuration: config)
         super.init()
         self.webView.navigationDelegate = self
     }
@@ -2510,14 +2478,13 @@ private final class WebKitChapterRenderer: NSObject, WKNavigationDelegate, @unch
                 style.appendChild(document.createTextNode(`\(self.customCSS)`));
                 (document.head || document.documentElement).appendChild(style);
             }
-            return Math.max(document.body ? document.body.scrollHeight : 842, document.documentElement ? document.documentElement.scrollHeight : 842, 842);
+            return \(BookPageLayout.contentHeight);
         })()
         """
         webView.evaluateJavaScript(js) { [weak self] heightVal, _ in
             guard let self = self, !self.isCompleted else { return }
-            let h = max(842, (heightVal as? CGFloat) ?? 842)
             let config = WKPDFConfiguration()
-            config.rect = CGRect(x: 0, y: 0, width: 595, height: h)
+            config.rect = BookPageLayout.bounds(contentHeight: heightVal as? CGFloat ?? 0)
             self.webView.createPDF(configuration: config) { [weak self] res in
                 guard let self = self, !self.isCompleted else { return }
                 self.safeFinish(result: res)

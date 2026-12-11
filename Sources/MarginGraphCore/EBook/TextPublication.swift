@@ -1,5 +1,14 @@
 import Foundation
 
+enum BookPageLayout {
+    static let viewport = CGRect(x: 0, y: 0, width: 595, height: 842)
+    static let contentHeight = "Math.max(document.body?.scrollHeight || 0, document.documentElement.scrollHeight)"
+
+    static func bounds(contentHeight: CGFloat) -> CGRect {
+        CGRect(origin: .zero, size: CGSize(width: viewport.width, height: max(viewport.height, contentHeight)))
+    }
+}
+
 protocol PrintablePublication {
     var title: String { get }
     var author: String { get }

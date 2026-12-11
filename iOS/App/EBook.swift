@@ -9,7 +9,7 @@ private typealias BookError = EPUBPublication.Invalid
 
 // Print layout preserves selectable text and paginates between lines.
 @MainActor private final class BookPaper: UIPrintPageRenderer {
-  override var paperRect: CGRect { CGRect(x: 0, y: 0, width: 595, height: 842) }
+  override var paperRect: CGRect { BookPageLayout.viewport }
   override var printableRect: CGRect { paperRect.insetBy(dx: 36, dy: 36) }
 
   func render(_ view: WKWebView) throws -> PDFDocument {
@@ -36,12 +36,15 @@ private typealias BookError = EPUBPublication.Invalid
   private var deadline: Task<Void, Never>?
   private let view: WKWebView
 
-  init(options: TypographyOptions, rules: WKContentRuleList) throws {
+  private let continuousPage: Bool
+
+  init(options: TypographyOptions, rules: WKContentRuleList, continuousPage: Bool) throws {
+    self.continuousPage = continuousPage
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.defaultWebpagePreferences.allowsContentJavaScript = false
     configuration.userContentController.add(rules)
-    let css = options.normalizingCSS + "\nimg, svg { max-height: 740pt !important; max-width: 100% !important; }"
+    let css = options.normalizingCSS + (continuousPage ? "" : "\nimg, svg { max-height: 740pt !important; max-width: 100% !important; }")
     let literal = String(decoding: try JSONEncoder().encode(css), as: UTF8.self)
     let script = """
       const style = document.createElementNS('http://www.w3.org/1999/xhtml', 'style');
@@ -50,7 +53,8 @@ private typealias BookError = EPUBPublication.Invalid
       """
     configuration.userContentController.addUserScript(WKUserScript(
       source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
-    view = WKWebView(frame: BookPaper().printableRect, configuration: configuration)
+    let paper = BookPaper()
+    view = WKWebView(frame: continuousPage ? paper.paperRect : paper.printableRect, configuration: configuration)
     super.init()
     view.navigationDelegate = self
   }
@@ -71,7 +75,28 @@ private typealias BookError = EPUBPublication.Invalid
       Task { @MainActor in self.finish(.failure(CancellationError())) }
     }
     try Task.checkCancellation()
-    return try BookPaper().render(view)
+    guard continuousPage else { return try BookPaper().render(view) }
+    // RTF uses a single content-height WebKit PDF page on the Mac.
+    let height: CGFloat = try await withCheckedThrowingContinuation { continuation in
+      view.evaluateJavaScript(BookPageLayout.contentHeight, in: nil, in: .defaultClient) { result in
+        continuation.resume(with: result.flatMap { value in
+          guard let number = value as? NSNumber else { return .failure(BookError("Could not measure the rich-text document.")) }
+          return .success(CGFloat(number.doubleValue))
+        })
+      }
+    }
+    let capture = WKPDFConfiguration()
+    let bounds = BookPageLayout.bounds(contentHeight: height)
+    // WebKit clips the requested rectangle to the view on iOS.
+    view.frame = bounds
+    view.layoutIfNeeded()
+    capture.rect = view.bounds
+    let data = try await view.pdf(configuration: capture)
+    guard let pdf = PDFDocument(data: data), let page = pdf.page(at: 0),
+          page.bounds(for: .mediaBox).height >= bounds.height - 1 else {
+      throw BookError("WebKit could not capture the complete rich-text page.")
+    }
+    return pdf
   }
 
   private func finish(_ result: Result<Void, Error>) {
@@ -103,11 +128,12 @@ private typealias BookError = EPUBPublication.Invalid
 }
 
 enum MobileBookFormat: String {
-  case epub, markdown, text, fb2, comic
+  case epub, markdown, text, fb2, comic, rtf
 
   init?(url: URL) {
     switch FictionBookPublication.sourceExtension(url) {
     case "fb2", "zfb2": self = .fb2
+    case "rtf": self = .rtf
     case "cbz": self = .comic
     case "epub": self = .epub
     case "md", "markdown": self = .markdown
@@ -118,6 +144,7 @@ enum MobileBookFormat: String {
 
   var fileExtension: String {
     switch self {
+    case .rtf: return "rtf"
     case .comic: return "cbz"
     case .fb2: return "fb2"
     case .epub: return "epub"
@@ -128,6 +155,7 @@ enum MobileBookFormat: String {
 
   var name: String {
     switch self {
+    case .rtf: return "RTF"
     case .comic: return "CBZ"
     case .fb2: return "FictionBook"
     case .epub: return "EPUB"
@@ -167,6 +195,8 @@ enum MobileEBook {
         xml = file
       }
       book = try FictionBookPublication(xml: xml, title: title, directory: directory)
+    case .rtf:
+      book = try TextPublication.richText(input, title: title, in: directory)
     case .markdown:
       book = try TextPublication.markdown(input, title: title, in: directory)
     case .text:
@@ -185,7 +215,7 @@ enum MobileEBook {
       forIdentifier: "MarginGraphOfflineBook", encodedContentRuleList: json) else {
       throw BookError("Could not configure offline ebook reading.")
     }
-    let renderer = try BookChapter(options: options, rules: rules)
+    let renderer = try BookChapter(options: options, rules: rules, continuousPage: format == .rtf)
     let pdf = PDFDocument()
     var starts: [URL: Int] = [:]
     for chapter in book.chapters {
@@ -217,6 +247,14 @@ enum MobileEBook {
 }
 
 #if DEBUG
+func sampleRichText(in folder: URL) throws -> URL {
+  let url = folder.appending(path: "Expedition log.rtf")
+  let paragraphs = (1...64).map { #"Observation "# + String($0) + #". Wind from the west.\par"# }.joined(separator: "\n")
+  let richText = #"{\rtf1\ansi{\fonttbl{\f0 Helvetica;}}{\colortbl;\red16\green88\blue160;}\f0\fs26\b Expedition log\b0\par Notes from the \i crossing\i0 .\par \cf1 Blue water\cf0 .\par "# + paragraphs + #"\par Landfall reached.}"#
+  try richText.write(to: url, atomically: true, encoding: .utf8)
+  return url
+}
+
 func sampleComic(in folder: URL) throws -> URL {
   let url = folder.appending(path: "Crossings.cbz")
   if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
@@ -337,7 +375,7 @@ extension TypographyOptions {
 }
 
 extension MobileEBook {
-  static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio, .plainText, .zip]
+  static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio, .plainText, .rtf, .zip]
     + ["md", "markdown", "text", "fb2", "zfb2", "cbz"].compactMap { UTType(filenameExtension: $0) }
 
   static func hash(_ url: URL) throws -> String {

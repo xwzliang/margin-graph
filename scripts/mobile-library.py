@@ -42,7 +42,7 @@ def rendered_book(path, digest, directories):
 
 
 BOOK_SUFFIXES = {"epub": (".epub",), "markdown": (".md", ".markdown"), "text": (".txt", ".text"),
-                 "comic": (".cbz",), "fb2": (".fb2", ".zfb2", ".fb2.zip")}
+                 "rtf": (".rtf",), "comic": (".cbz",), "fb2": (".fb2", ".zfb2", ".fb2.zip")}
 
 
 def book_original(catalog, rendered, kind):

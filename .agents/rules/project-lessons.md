@@ -1941,6 +1941,18 @@ the same whitespace normalization used on save.
   Revalidate the source edition and destination notebook after asynchronous
   rendering, including Save Copy. Roll back only files installed by that attempt.
 
+- When printing rich text, use the same HTML export on both platforms. Copy
+  image attachments into the chapter’s read-access directory. Propagate the
+  chosen typography to the actual renderer as well as its cache key.
+- On iOS, measure the document in the isolated WebKit content world, then
+  size the web view to enclose the PDF capture rectangle. Verify the last
+  paragraph after import and reflow. With Xcode 16.1, use an explicit
+  completion handler for the content-world JavaScript overload to obtain
+  the numeric height. [Apple’s capture bounds](https://developer.apple.com/documentation/webkit/wkpdfconfiguration/rect)
+- Check bold and italic in a PDF using a named font such as Georgia. PDFKit
+  can report a fallback font when extracting a system variable font. Keep
+  the parent PDFDocument alive while inspecting its attributed page text.
+
 ### Shared document appearance
 
 - Resolve the original format at the library boundary. An EPUB can have

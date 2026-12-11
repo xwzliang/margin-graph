@@ -2763,3 +2763,51 @@ extension StudyTests {
     XCTAssertEqual(try Data(contentsOf: target.source(book)), try Data(contentsOf: library.source(book)))
   }
 }
+
+extension StudyTests {
+  func testRichTextImportRetainsFormattingAndReflows() async throws {
+    let db = try Database(inMemory: true)
+    let input = try sampleRichText(in: library.root)
+    let original = try Data(contentsOf: input)
+    let book = try await library.importSource(input, db: db)
+    XCTAssertEqual(book.title, "Expedition log")
+    XCTAssertEqual(book.documentType, "rtf")
+    XCTAssertTrue(library.canReflow(book))
+    let pdf = try XCTUnwrap(PDFDocument(url: library.source(book)))
+    XCTAssertEqual(pdf.pageCount, 1)
+    let bounds = try XCTUnwrap(pdf.page(at: 0)).bounds(for: .mediaBox)
+    XCTAssertEqual(bounds.width, 595, accuracy: 1)
+    XCTAssertGreaterThan(bounds.height, 842)
+    XCTAssertTrue(pdf.string?.contains("Landfall reached.") == true)
+    XCTAssertEqual(pdf.outlineRoot?.child(at: 0)?.destination?.page, pdf.page(at: 0))
+    func font(_ passage: String, in pdf: PDFDocument) throws -> UIFont {
+      let text = try XCTUnwrap(pdf.page(at: 0)?.attributedString)
+      let range = (text.string as NSString).range(of: passage)
+      XCTAssertNotEqual(range.location, NSNotFound)
+      guard range.location != NSNotFound else { throw CocoaError(.fileReadCorruptFile) }
+      return try XCTUnwrap(text.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont)
+    }
+    let initialSize = try font("crossing", in: pdf).pointSize
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 0)
+    let restored = Library(stagingIn: library.root)
+    let (copy, lost) = try restored.importFolder(folder)
+    XCTAssertEqual(lost, 0)
+    let topic = try XCTUnwrap(copy.allTopics().first { $0.bookMD5List.contains(book.md5) })
+    let options = TypographyOptions(fontSize: 24, lineSpacing: 1.75, fontStyle: .serif)
+    let updated = try await restored.reflow(book, options: options, separate: false, topic: topic.id, db: copy)
+    let edition = try XCTUnwrap(PDFDocument(url: restored.source(updated)))
+    // PDFKit substitutes fonts when extracting the system variable font. Georgia
+    // has named bold and italic faces whose traits survive PDF text extraction.
+    let title = try font("Expedition log", in: edition)
+    XCTAssertTrue(title.fontDescriptor.symbolicTraits.contains(.traitBold), title.fontName)
+    let italic = try font("crossing", in: edition)
+    XCTAssertTrue(italic.fontDescriptor.symbolicTraits.contains(.traitItalic), italic.fontName)
+    XCTAssertGreaterThan(italic.pointSize, initialSize)
+    XCTAssertTrue(edition.string?.contains("Landfall reached.") == true)
+    let target = Library(stagingIn: library.root)
+    try FileManager.default.createDirectory(at: target.root, withIntermediateDirectories: true)
+    XCTAssertTrue(try restored.move([updated], db: copy, to: target, target: Database(inMemory: true)).isEmpty)
+    XCTAssertEqual(try Data(contentsOf: target.ebookSource(updated)), original)
+  }
+}
