@@ -275,7 +275,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   through the visible map. Tab creates a child and Return creates a sibling.
   Type the title and press Return to save or Escape to cancel. Space opens
   the selected card, and Delete opens its confirmation dialog. Tapping the
-  document returns keyboard control to the reader.
+  document returns keyboard control to the reader. With the notebook map
+  visible, ⌘+ and ⌘− zoom around the center of the map in 20% steps.
+  ⌘0 restores 100%. The separate **Fit map** button fits the cards.
   Child-map titles are managed in **Mind maps**.
   Cards use the Mac title strip and full-width cream body. Excerpts and
   comments wrap in the body. Image cards show the crop and keep recognized

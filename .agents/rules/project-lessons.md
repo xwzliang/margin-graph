@@ -2377,3 +2377,10 @@ Exercise two consecutive branches and type a space inside the title.
 On the iOS 18.1 simulators, XCTest can omit the Command modifier or the
 arrow event. Verify those inputs through Simulator and test UIKit command
 dispatch and text-field focus separately.
+
+For printable Command shortcuts, send a standalone Command key through
+XCTest before the first chord. On the iOS 18.1 simulator the first
+printable event can arrive without its requested modifier. Exercise two
+consecutive zoom steps in each direction. SwiftUI can retain the action
+from shortcut registration, so read the current zoom binding and viewport
+inside the action to keep each step centered at the current scale.

@@ -1019,6 +1019,44 @@ extension MobileTests {
     tap("Close Search")
   }
 
+  func testNotebookZoomShortcuts() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    let percentage = app.buttons["Map zoom percentage"]
+    XCTAssertTrue(percentage.waitForExistence(timeout: 6))
+    percentage.tap()
+    func expectZoom(_ expected: String) {
+      let change = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: percentage)
+      XCTAssertEqual(XCTWaiter.wait(for: [change], timeout: 4), .completed, "Actual zoom: \(percentage.label)")
+    }
+    expectZoom("100%")
+    // Attach the simulated hardware keyboard before sending a modified printable key.
+    app.typeKey(.command, modifierFlags: [])
+    func press(_ key: String, expect expected: String) {
+      app.typeKey(key, modifierFlags: .command)
+      expectZoom(expected)
+    }
+    press("-", expect: "83%")
+    press("-", expect: "69%")
+    press("0", expect: "100%")
+    app.buttons["Observation"].tap()
+    press("+", expect: "120%")
+    press("+", expect: "144%")
+    press("-", expect: "120%")
+    let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    picture.name = "Map zoom 120 percent"
+    picture.lifetime = .keepAlways
+    add(picture)
+  }
+
   func testMapHardwareKeyboard() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

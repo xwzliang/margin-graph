@@ -1058,6 +1058,10 @@ private struct ZoomCanvas<Content: View>: View {
     guard viewportSize.width > 0, viewportSize.height > 0 else { return 1 }
     return min(1, viewportSize.width / max(1, width), viewportSize.height / max(1, height))
   }
+  private var acceptsKeyboardCommands: Bool {
+    !browsing && editingTitleID == nil && !search.presented && !arranging
+  }
+
   var body: some View {
     let scale = min(3, max(minimumZoom, zoom * (pinch?.factor ?? 1)))
     let geometry = MapScrollGeometry(content: CGSize(width: width, height: height),
@@ -1242,8 +1246,7 @@ private struct ZoomCanvas<Content: View>: View {
       }
     }
     .background {
-      let acceptsKeys = !browsing && editingTitleID == nil && !search.presented && !arranging
-      MapKeyRoute(focus: keyboard, enabled: acceptsKeys, action: keyAction)
+      MapKeyRoute(focus: keyboard, enabled: acceptsKeyboardCommands, action: keyAction)
     }
     .onChange(of: scale, initial: true) { _, value in position.scale = value }
   }
@@ -1309,10 +1312,15 @@ private struct ZoomCanvas<Content: View>: View {
 
   private func zoomControls(_ geometry: MapScrollGeometry) -> some View {
     let scale = geometry.scale
+    func shortcut(_ key: KeyEquivalent) -> KeyboardShortcut? {
+      acceptsKeyboardCommands ? KeyboardShortcut(key) : nil
+    }
     func change(_ target: CGFloat) {
       let next = min(3, max(minimumZoom, target))
-      guard next != scale else { return }
-      let visible = geometry.visible(origin: position.origin)
+      guard next != zoom else { return }
+      // A registered keyboard shortcut can outlive the render that supplied its action.
+      let current = MapScrollGeometry(content: geometry.content, viewport: viewportSize, scale: zoom)
+      let visible = current.visible(origin: position.origin)
       zoomCenter = CGPoint(x: visible.midX, y: visible.midY)
       zoom = next
     }
@@ -1323,13 +1331,17 @@ private struct ZoomCanvas<Content: View>: View {
       }.accessibilityLabel(label)
     }
     return HStack(spacing: 0) {
-      icon("Zoom out", "minus") { change(scale / 1.2) }
+      icon("Zoom out", "minus") { change(zoom / 1.2) }
+        .keyboardShortcut(shortcut("-"))
       Button { change(1) } label: {
         Text(scale < 0.01 ? "<1%" : "\(Int(scale * 100))%").monospacedDigit().lineLimit(1).fixedSize()
           .font(.system(size: 12, weight: .medium))
           .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
       }
-      icon("Zoom in", "plus") { change(scale * 1.2) }
+      .accessibilityIdentifier("Map zoom percentage")
+      .keyboardShortcut(shortcut("0"))
+      icon("Zoom in", "plus") { change(zoom * 1.2) }
+        .keyboardShortcut(shortcut("+"))
       Divider().frame(height: 12)
       icon("Fit map", "arrow.up.left.and.arrow.down.right", action: fitMap)
     }
