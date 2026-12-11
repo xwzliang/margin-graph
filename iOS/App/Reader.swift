@@ -601,6 +601,7 @@ struct Reader: View {
   @State private var passageID: UUID?
   @State private var choosingHighlight = false
   @State private var freeNote: NoteCard?
+  @State private var paperPlacement: MapPaperPlacement?
   @State private var editingLinksFor: UUID?
   @State private var editing: NoteCard?
   @State private var selection: NoteCard?
@@ -718,10 +719,10 @@ struct Reader: View {
     revealedParents.formIntersection(displayed.filter(\.isFolded).map(\.id))
     selected = card.id
     linkedPassage = sourceDocument?.isMedia == true ? nil : PassageJump(card: card.id, sourceDocument: sourceDocument?.id)
+    mapPosition.focusRequest += 1
     if let sourceDocument {
       toolbarID = nil
       mapSearch.close()
-      mapPosition.focusRequest += 1
       if pages.book?.id != sourceDocument.id { show(sourceDocument, page: card.startPage) }
       revealSource += 1
     }
@@ -922,12 +923,14 @@ struct Reader: View {
           mapHistory.record(edit)
           try refresh()
         }
-      }, newNote: { point in
+      }, newNote: { point, location in
         guard abs(point.x) <= 100_000, abs(point.y) <= 100_000 else {
           store.error = "Create the note closer to the map origin."
           return
         }
-        freeNote = NoteCard(topicId: topic.id, mindPos: point)
+        let draft = NoteCard(topicId: topic.id, mindPos: point)
+        paperPlacement = MapPaperPlacement(card: draft.id, location: location)
+        freeNote = draft
       },
       move: { card, point in
         store.run {
@@ -1221,7 +1224,11 @@ struct Reader: View {
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { emphasisChoices = nil } } }
       }.presentationDetents([.medium, .large])
     }
-    .sheet(item: $freeNote) { draft in
+    .sheet(item: $freeNote, onDismiss: {
+      // Restore the paper point once the editor and keyboard release the pane.
+      if let paperPlacement, selected == paperPlacement.card { mapPosition.placement = paperPlacement }
+      paperPlacement = nil
+    }) { draft in
       let editor = CardEditorSheet(card: draft, isNewNote: true) { saved in
         let creation = try MapNoteCreation(card: saved, layer: layer).insert(in: db)
         mapHistory.record(creation)

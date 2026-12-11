@@ -309,8 +309,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   a deck, create one, or select a notebook to make a deck containing its
   current cards. Existing review progress is preserved. The trash button
   asks before deleting a note and keeps its children.
-- The map uses the Mac grid and 16 card colors. **Fit map** shows the full
-  map. Tap the percentage to return to 100%. The chevrons beside the divider
+- The map uses the Mac grid and 16 card colors. Jumping to a card can center
+  it even at the edge of the map. **Fit map** centers the full map in the pane.
+  Tap the percentage to return to 100%. The chevrons beside the divider
   collapse either pane. Use the split button to restore it.
 - Tap the magnifying glass in **Map** or press Command-F to search the
   current map. Choose **Title Only**, **Content Only** or **Title & Content**.

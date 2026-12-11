@@ -181,7 +181,7 @@ struct MapEdits {
   let action: (UUID, MapCardAction) -> Void
   let beginTitle: (NoteCard) -> Void
   let rename: (NoteCard, String) -> Void
-  let newNote: (CGPoint) -> Void
+  let newNote: (CGPoint, CGPoint) -> Void
   let move: (NoteCard, CGPoint?) -> Void
   let dropBranch: (UUID, MapDrop, [UUID: CGRect]) -> Void
   let history: MapHistory
@@ -236,7 +236,7 @@ struct Study: View {
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: edits == nil ? .constant(false) : $freeform, arranging: $arranging, toolbarID: $toolbarID, action: { edits?.action($0, $1) }, position: position,
         resetPosition: { edits?.move($0, nil) }, clearTitle: { titleCard = nil },
-        newNote: { point in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y)) }
+        newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
       ) {
         scale in
         ZStack(alignment: .topLeading) {
@@ -823,23 +823,31 @@ struct MapScrollGeometry {
   let viewport: CGSize
   let scale: CGFloat
 
-  // Leave room to bring the final card out from under the overview.
+  // Half a viewport on every side lets even an edge card reach the center.
+  var inset: CGSize { CGSize(width: viewport.width / 2, height: viewport.height / 2) }
+
   var scrollSize: CGSize {
-    func extent(_ length: CGFloat, _ window: CGFloat) -> CGFloat {
-      length * scale > window ? length * scale + window / 2 : window
-    }
-    return CGSize(width: extent(content.width, viewport.width),
-                  height: extent(content.height, viewport.height))
+    CGSize(width: max(content.width * scale, viewport.width) + viewport.width,
+           height: max(content.height * scale, viewport.height) + viewport.height)
+  }
+
+  func scrollPoint(_ canvas: CGPoint) -> CGPoint {
+    CGPoint(x: canvas.x * scale + inset.width, y: canvas.y * scale + inset.height)
+  }
+
+  func canvasPoint(_ scroll: CGPoint) -> CGPoint {
+    CGPoint(x: (scroll.x - inset.width) / scale, y: (scroll.y - inset.height) / scale)
   }
 
   func anchor(center: CGPoint, at location: UnitPoint = .center) -> UnitPoint {
     func fraction(_ point: CGFloat, length: CGFloat, window: CGFloat, alignment: CGFloat) -> CGFloat {
       let travel = length - window
       guard travel > 0 else { return 0 }
-      return min(1, max(0, (point * scale - window * alignment) / travel))
+      return min(1, max(0, (point - window * alignment) / travel))
     }
-    return UnitPoint(x: fraction(center.x, length: scrollSize.width, window: viewport.width, alignment: location.x),
-                     y: fraction(center.y, length: scrollSize.height, window: viewport.height, alignment: location.y))
+    let point = scrollPoint(center)
+    return UnitPoint(x: fraction(point.x, length: scrollSize.width, window: viewport.width, alignment: location.x),
+                     y: fraction(point.y, length: scrollSize.height, window: viewport.height, alignment: location.y))
   }
 
   func visible(origin: CGPoint) -> CGRect {
@@ -848,9 +856,46 @@ struct MapScrollGeometry {
   }
 }
 
+// Measure the actual scroll view after a sheet changes the keyboard insets.
+private struct MapPaperOrigin: UIViewRepresentable {
+  final class Probe {
+    weak var view: UIView?
+
+    @MainActor func place(_ point: CGPoint, at touch: CGPoint) {
+      guard let view else { return }
+      var ancestor = view.superview
+      while let current = ancestor {
+        if let scroll = current as? UIScrollView {
+          scroll.window?.layoutIfNeeded()
+          let location = view.convert(point, to: scroll)
+          scroll.setContentOffset(CGPoint(x: location.x - min(max(0, touch.x), scroll.bounds.width),
+                                          y: location.y - min(max(0, touch.y), scroll.bounds.height)), animated: false)
+          return
+        }
+        ancestor = current.superview
+      }
+    }
+  }
+
+  let probe: Probe
+  func makeUIView(context: Context) -> UIView {
+    let view = UIView()
+    view.isUserInteractionEnabled = false
+    probe.view = view
+    return view
+  }
+  func updateUIView(_ view: UIView, context: Context) {}
+}
+
+struct MapPaperPlacement: Equatable {
+  let card: UUID
+  let location: CGPoint
+}
+
 // Only lightweight overlays and the paper observe scrolling. Keep the tree
 // and PDF out of the per-frame update path.
 @Observable final class MapScrollPosition {
+  var placement: MapPaperPlacement?
   var focusRequest = 0
   var headerHeight: CGFloat = 0
   var scale: CGFloat = 1
@@ -929,7 +974,7 @@ private struct ZoomCanvas<Content: View>: View {
   let position: MapScrollPosition
   let resetPosition: (NoteCard) -> Void
   let clearTitle: () -> Void
-  let newNote: (CGPoint) -> Void
+  let newNote: (CGPoint, CGPoint) -> Void
   @ViewBuilder let content: (CGFloat) -> Content
   private struct Pinch: Equatable {
     let point: CGPoint
@@ -939,9 +984,11 @@ private struct ZoomCanvas<Content: View>: View {
   @GestureState private var pinch: Pinch?
   @State private var paneHeight: CGFloat = .infinity
   @State private var viewportSize = CGSize.zero
+  @State private var titleViewportHeight: CGFloat?
   @State private var controlsWidth: CGFloat = .infinity
   @State private var fitRequest = 0
   @State private var zoomCenter: CGPoint?
+  @State private var paperProbe = MapPaperOrigin.Probe()
   @Namespace private var scrollSpace
 
   private var minimumZoom: CGFloat {
@@ -968,23 +1015,29 @@ private struct ZoomCanvas<Content: View>: View {
               scale, anchor: .topLeading
             )
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
-            .frame(width: geometry.scrollSize.width, height: geometry.scrollSize.height, alignment: .topLeading)
+            .background { MapPaperOrigin(probe: paperProbe).allowsHitTesting(false).accessibilityHidden(true) }
             .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(scrollSpace)).origin } action: {
               position.origin = $0
             }
+            .frame(minWidth: viewportSize.width, minHeight: viewportSize.height, alignment: .topLeading)
+            .padding(.horizontal, geometry.inset.width)
+            .padding(.vertical, geometry.inset.height)
             .background {
               // The background spans the scaled scroll content, so its local
               // tap location already includes all scrolling in both axes.
               Color.clear.contentShape(Rectangle())
                 .onTapGesture { clearTitle(); toolbarID = nil }
                 .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
-                  newNote(CGPoint(x: tap.location.x / scale, y: tap.location.y / scale))
+                  let point = geometry.canvasPoint(tap.location)
+                  let touch = CGPoint(x: position.origin.x + point.x * scale,
+                                      y: position.origin.y + point.y * scale)
+                  newNote(point, touch)
                 })
                 .accessibilityHidden(true)
             }
-            .overlay { MapDropMarker(drag: drag, frames: frames, scale: scale) }
+            .overlay { MapDropMarker(drag: drag, frames: frames, geometry: geometry) }
             .onDrop(of: freeform || browsing ? [] : [MapDrag.type],
-                    delegate: MapDropDelegate(drag: drag, frames: frames, scale: scale, commit: commit))
+                    delegate: MapDropDelegate(drag: drag, frames: frames, geometry: geometry, commit: commit))
             .id("Map origin")
           }
           .accessibilityIdentifier("Mind map canvas")
@@ -1015,7 +1068,10 @@ private struct ZoomCanvas<Content: View>: View {
             }
           }
           .onChange(of: viewport.size, initial: true) { _, size in viewportSize = size }
-          .onChange(of: fitRequest) { _, _ in proxy.scrollTo("Map origin", anchor: .topLeading) }
+          .onChange(of: fitRequest) {
+            guard !bounds.isNull else { return }
+            proxy.scrollTo("Map origin", anchor: geometry.anchor(center: CGPoint(x: bounds.midX, y: bounds.midY)))
+          }
           .onChange(of: scale) { _, _ in
             if let zoomCenter {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: zoomCenter))
@@ -1026,21 +1082,42 @@ private struct ZoomCanvas<Content: View>: View {
           // scaled anchor when a hidden result folds away and focus returns.
           .onChange(of: freeform, initial: true) { center(search.current ?? focus, proxy, geometry) }
           .onChange(of: focus) { _, id in
-            if id != search.current { center(id, proxy, geometry) }
+            if id != search.current { revealFocus(id, proxy, geometry) }
+          }
+          .task(id: position.placement) {
+            guard let placement = position.placement else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            if freeform, focus == placement.card, let rect = frames[placement.card] {
+              paperProbe.place(CGPoint(x: rect.minX * scale, y: rect.minY * scale), at: placement.location)
+            }
+            position.placement = nil
           }
           .onChange(of: position.focusRequest) { center(focus, proxy, geometry) }
           .onChange(of: editingTitleID) { _, id in
-            if let id { center(id, proxy, geometry) }
+            if id != nil { titleViewportHeight = viewportSize.height }
+            center(id ?? focus, proxy, geometry)
+            if id == nil, titleViewportHeight == viewportSize.height { titleViewportHeight = nil }
           }
-          .onChange(of: history.revision) { center(focus, proxy, geometry) }
+          .onChange(of: history.revision) { revealFocus(focus, proxy, geometry) }
           .onChange(of: search.jump) { center(search.current, proxy, geometry) }
           // The initial scroll can run before the split pane has its final
           // width. Reapply focus after SwiftUI installs the resized canvas.
-          .task(id: viewportSize) {
-            guard viewportSize != .zero else { return }
+          .task(id: viewportSize.width) {
+            guard viewportSize.width > 0 else { return }
             await Task.yield()
             guard !Task.isCancelled else { return }
-            center(search.current ?? focus, proxy, geometry)
+            if frames.isEmpty {
+              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: .zero, at: .topLeading))
+            } else {
+              center(search.current ?? focus, proxy, geometry)
+            }
+          }
+          .onChange(of: viewportSize.height) {
+            // Follow the title through both keyboard presentation and dismissal.
+            guard let height = titleViewportHeight else { return }
+            center(editingTitleID ?? focus, proxy, geometry)
+            if editingTitleID == nil, viewportSize.height >= height { titleViewportHeight = nil }
           }
         }
         if !arranging, !fitsDock, let id = toolbarID, let card = cards.first(where: { $0.id == id }) {
@@ -1102,6 +1179,13 @@ private struct ZoomCanvas<Content: View>: View {
         }
       }
     }.onChange(of: scale, initial: true) { _, value in position.scale = value }
+  }
+
+  private func revealFocus(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {
+    // A note placed on visible paper stays under the touch when it becomes selected.
+    if freeform, let id, let rect = frames[id],
+       geometry.visible(origin: position.origin).contains(rect.origin) { return }
+    center(id, proxy, geometry)
   }
 
   private func center(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {

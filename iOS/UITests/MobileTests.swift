@@ -193,6 +193,7 @@ final class MobileTests: XCTestCase {
     tap("library-Review")
     tap("Practice")
     jump()
+    if pad { assertMapCardCentered("Active recall", in: app) }
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Review passage in notebook"
     shot.lifetime = .keepAlways
@@ -1099,7 +1100,8 @@ extension MobileTests {
     if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
     tap("Zoom in")
     let target = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.30))
-    let point = target.screenPoint
+    let point = CGPoint(x: canvas.frame.minX + 0.12 * canvas.frame.width,
+                        y: canvas.frame.minY + 0.30 * canvas.frame.height)
     target.doubleTap()
     let title = app.textViews["Title"]
     XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -1143,9 +1145,11 @@ extension MobileTests {
     tap("Zoom in")
     let middle = app.buttons["Middle"]
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
-    let spot = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.30))
-    let delta = CGVector(dx: spot.screenPoint.x - middle.frame.minX,
-                         dy: spot.screenPoint.y - middle.frame.minY)
+    // Leave room for the entire new card above Middle, including its selected toolbar.
+    let spot = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.15))
+    // Use app coordinates on both sides of the comparison, including in landscape.
+    let delta = CGVector(dx: canvas.frame.minX + canvas.frame.width * 0.16 - middle.frame.minX,
+                         dy: canvas.frame.minY + canvas.frame.height * 0.15 - middle.frame.minY)
     spot.doubleTap()
     let notes = app.textViews["Comments & Notes"]
     XCTAssertTrue(notes.waitForExistence(timeout: 5))
@@ -1181,6 +1185,7 @@ extension MobileTests {
       attachment.lifetime = .keepAlways
       add(attachment)
     }
+    assertMapCardCentered("Active recall", in: app)
     capture("Freeform card at rest")
     let original = app.buttons["Active recall"].frame
     tap("Move cards")
@@ -1190,7 +1195,6 @@ extension MobileTests {
     XCTAssertEqual(handle.frame.height, original.height, accuracy: 1)
     XCTAssertTrue(handle.label.contains("Recall the idea"), handle.label)
     XCTAssertTrue(handle.label.contains("practice"), handle.label)
-    let before = handle.frame.midY
     let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 24, dy: 90)))
     XCTAssertTrue(app.buttons["Reset position"].waitForExistence(timeout: 5), app.debugDescription)
@@ -1205,9 +1209,12 @@ extension MobileTests {
     tap("Move cards")
     handle.tap()
     XCTAssertTrue(app.frame.contains(app.buttons["Reset position"].frame))
+    // Reopening the map centers the selected card. Measure the reset in this viewport.
+    let beforeReset = handle.frame
     tap("Reset position")
     XCTAssertFalse(app.buttons["Reset position"].exists)
-    XCTAssertEqual(handle.frame.midY, before, accuracy: 4)
+    XCTAssertEqual(beforeReset.midY - handle.frame.midY, moved.midY - original.midY, accuracy: 4)
+    XCTAssertEqual(beforeReset.midX - handle.frame.midX, moved.midX - original.midX, accuracy: 4)
     tap("Done")
     tap("Use tree layout")
     tap("Active recall")
@@ -2534,7 +2541,8 @@ extension MobileTests {
     let done = button("Save card title")
     XCTAssertTrue(app.frame.contains(done.frame) && done.isHittable)
     done.tap()
-    XCTAssertTrue(button(saved).isHittable)
+    let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: button(saved))
+    XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 5), .completed)
     button("Undo").tap()
     XCTAssertTrue(button("Active recall").isHittable)
     button("Redo").tap()
@@ -3073,7 +3081,9 @@ extension MobileTests {
     let copy = button("Copy Deep Link")
     XCTAssertTrue(app.frame.contains(copy.frame))
     copy.tap()
-    button("Fit map").tap()
+    // Copy leaves the settings panel open. Dismiss it at the toolbar before fitting.
+    if copy.exists { tapVisibleCenter(button("Notebook Settings"), in: app) }
+    tapVisibleCenter(button("Fit map"), in: app)
     button("Collapse").tap()
     XCTAssertFalse(app.buttons["Linked passage"].exists)
     deliver(alias)
@@ -3200,6 +3210,15 @@ extension MobileTests {
   }
 }
 
+
+private func assertMapCardCentered(_ title: String, in app: XCUIApplication) {
+  let card = app.buttons[title].firstMatch
+  let canvas = app.scrollViews["Mind map canvas"].firstMatch
+  XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+  XCTAssertEqual(card.frame.midX, canvas.frame.midX, accuracy: 4)
+  // The tree centers the layout frame, including clearance below the visible card.
+  XCTAssertEqual(card.frame.midY, canvas.frame.midY, accuracy: 8)
+}
 
 // A pane swap changes the window coordinates of controls hosted in scroll
 // views. Exercise their visible touch targets without an AX scroll-to-visible.

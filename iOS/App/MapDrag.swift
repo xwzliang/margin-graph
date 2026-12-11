@@ -194,7 +194,7 @@ struct MapHistory {
   }
 
   func destination(_ point: CGPoint, frames: [UUID: CGRect], scale: CGFloat) -> MapDrop? {
-    targets?.drop(at: CGPoint(x: point.x / scale, y: point.y / scale), frames: frames, scale: scale)
+    targets?.drop(at: point, frames: frames, scale: scale)
   }
 
   func finish(_ provider: NSItemProvider, drop: MapDrop, commit: @escaping (UUID, MapDrop) -> Void) -> Bool {
@@ -213,11 +213,15 @@ struct MapHistory {
 struct MapDropDelegate: DropDelegate {
   let drag: MapDrag
   let frames: [UUID: CGRect]
-  let scale: CGFloat
+  let geometry: MapScrollGeometry
   let commit: (UUID, MapDrop) -> Void
 
+  private func destination(_ info: DropInfo) -> MapDrop? {
+    drag.destination(geometry.canvasPoint(info.location), frames: frames, scale: geometry.scale)
+  }
+
   func dropUpdated(info: DropInfo) -> DropProposal? {
-    let next = drag.destination(info.location, frames: frames, scale: scale)
+    let next = destination(info)
     if drag.marker != next { drag.marker = next }
     return DropProposal(operation: next == nil ? .forbidden : .move)
   }
@@ -228,7 +232,7 @@ struct MapDropDelegate: DropDelegate {
     drag.marker = nil
     let providers = info.itemProviders(for: [MapDrag.type])
     guard providers.count == 1, let provider = providers.first,
-      let drop = drag.destination(info.location, frames: frames, scale: scale)
+      let drop = destination(info)
     else { return false }
     return drag.finish(provider, drop: drop, commit: commit)
   }
@@ -237,27 +241,31 @@ struct MapDropDelegate: DropDelegate {
 struct MapDropMarker: View {
   let drag: MapDrag
   let frames: [UUID: CGRect]
-  let scale: CGFloat
+  let geometry: MapScrollGeometry
 
   var body: some View {
+    let scale = geometry.scale
     ZStack(alignment: .topLeading) {
       Color.clear
       switch drag.marker {
       case .child(let id):
         if let r = frames[id] {
+          let origin = geometry.scrollPoint(r.origin)
           RoundedRectangle(cornerRadius: 8).strokeBorder(Color.blue, lineWidth: 3)
             .frame(width: r.width * scale, height: r.height * scale)
             .overlay { MapChildBanner().scaleEffect(min(1, scale)) }
-            .offset(x: r.minX * scale, y: r.minY * scale)
+            .offset(x: origin.x, y: origin.y)
         }
       case .beside(let id, let after):
         if let r = frames[id] {
+          let edge = geometry.scrollPoint(CGPoint(x: r.minX, y: after ? r.maxY : r.minY))
           Capsule().fill(Color.blue).frame(width: r.width * scale, height: 4)
-            .offset(x: r.minX * scale, y: (after ? r.maxY : r.minY) * scale - 2)
+            .offset(x: edge.x, y: edge.y - 2)
         }
       case .root(let point):
+        let center = geometry.scrollPoint(point)
         Circle().fill(Color.blue).frame(width: 12, height: 12)
-          .offset(x: point.x * scale - 6, y: point.y * scale - 6)
+          .offset(x: center.x - 6, y: center.y - 6)
       case nil: EmptyView()
       }
     }.clipped().allowsHitTesting(false).accessibilityHidden(true)

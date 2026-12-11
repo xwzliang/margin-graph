@@ -1562,11 +1562,20 @@ the same whitespace normalization used on save.
   its frames for automatic mode. In freeform mode use the displayed frames
   for both connector paths and card hit areas. Resolve overlapping imports
   for display only. Never bulk-save the resulting offsets.
-- Give small maps a viewport-sized top-leading frame. Otherwise a two-axis
-  scroll view can recenter the canvas as its bounds grow during a move.
-  Convert global drag translation by the current scale and remove the
-  display inset before writing coordinates. Keep drag state local and
-  update only the moved card on release.
+- Give the scaled canvas half a viewport of scrollable space on every
+  edge. This lets the reader center even the first or only card. Measure
+  the projected canvas origin inside that padding for the grid, overview
+  and floating controls. Remove the padding before converting background
+  taps and drop locations into canvas coordinates. A freeform drag uses
+  a translation, so divide it by the zoom alone. Keep drag state local
+  and update only the moved card on release.
+- Keep the paper still when a freeform edit changes the height of the
+  controls. Reapply explicit focus after a pane-width change. SwiftUI
+  aligns the same anchor in the identified view and the viewport. A sheet
+  and its keyboard can change that viewport while the note is being saved.
+  Remember the touch in pane points, then restore it using the laid-out
+  scroll view when the freeform editor dismisses.
+  [ScrollViewProxy.scrollTo](https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:))
 - Launch arguments can override a mutable AppStorage preference on refresh.
   In UI tests select the desired layout through the visible control and
   measure the displacement at a non-unit zoom.
