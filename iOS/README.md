@@ -240,6 +240,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   card to replay its saved range. The media title switches documents and
   the book icon opens Bibliography. For a single timestamp, use **Document
   Options → Document actions → Add timestamp card**.
+- Drag the media timeline to scrub. Tap a saved range to select its map
+  card and replay the passage. For a custom range, tap **Mark Excerpt**,
+  move the playhead to the other end, then tap **Finish Excerpt**. The
+  five-second transport buttons and six playback speeds sit below the
+  filmstrip. They wrap to two rows in narrow panes.
 - **Notebook Settings → Three View (3-View)** places the Mac outline to the
   left of the map and document. Use its search box, color filter or fold
   controls to find a card. Selecting a row also selects its map card and

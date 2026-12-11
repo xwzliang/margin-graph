@@ -1813,6 +1813,52 @@ extension MobileTests {
     playSavedExcerpt("00:00 - 00:30", in: app)
   }
 
+  func testCustomMediaTimelineExcerpt() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMedia"]
+    app.launch()
+    let book = app.buttons["book-Field recording"]
+    XCTAssertTrue(book.waitForExistence(timeout: 15))
+    book.tap()
+    let mark = app.buttons["Mark Excerpt"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: mark)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+    let speed = app.buttons["Playback speed 1.5x"]
+    speed.tap()
+    XCTAssertTrue(speed.isSelected)
+    mark.tap()
+    app.buttons["Cancel marking"].tap()
+    XCTAssertTrue(mark.isHittable)
+    app.buttons["Forward 5 seconds"].tap()
+    mark.tap()
+    let finish = app.buttons["Finish Excerpt (00:05)"]
+    XCTAssertTrue(finish.waitForExistence(timeout: 4), app.debugDescription)
+    app.buttons["Rewind 5 seconds"].tap()
+    for control in [speed, finish, app.buttons["Cancel marking"], app.buttons["Play"]] {
+      XCTAssertTrue(control.isHittable && app.frame.contains(control.frame))
+    }
+    let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    picture.name = "Custom media timeline"
+    picture.lifetime = .keepAlways
+    add(picture)
+    finish.tap()
+    let timeline = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Media timeline")).firstMatch
+    XCTAssertTrue(timeline.exists)
+    let ruler = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.10))
+    let startOfRuler = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.10))
+    startOfRuler.press(forDuration: 0.15, thenDragTo: ruler)
+    let middle = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH '00:1' OR value BEGINSWITH '00:2'"), object: timeline)
+    XCTAssertEqual(XCTWaiter.wait(for: [middle], timeout: 3), .completed)
+    timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.65)).tap()
+    let replaying = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH '00:0'"), object: timeline)
+    XCTAssertEqual(XCTWaiter.wait(for: [replaying], timeout: 3), .completed)
+    playSavedExcerpt("00:00 - 00:05", in: app)
+  }
+
   func testVideoExcerptToolbar() throws {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -1826,6 +1872,10 @@ extension MobileTests {
     let excerpt = app.buttons["Excerpt 30s"]
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: excerpt)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+    let frame = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    frame.name = "Video filmstrip"
+    frame.lifetime = .keepAlways
+    add(frame)
     tapVisibleCenter(excerpt, in: app)
     playSavedExcerpt("00:00 - 00:02", in: app)
   }

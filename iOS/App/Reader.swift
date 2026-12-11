@@ -603,6 +603,7 @@ struct Reader: View {
   @State private var selectionDraft: NoteCard?
   @State private var followID: UUID?
   @State private var picking = false
+  @State private var mediaMark: Double?
   @State private var savingMediaExcerpt = false
   @State private var documentManager: StudyDocumentSheetMode?
   @State private var importAfterManager = false
@@ -658,6 +659,7 @@ struct Reader: View {
     pages.mark(cards)
   }
   func show(_ book: Document?, page: Int? = nil) {
+    if pages.book?.id != book?.id { mediaMark = nil }
     if paneMenu == .contents || paneMenu == .appearance { closeMenu() }
     savedPages = book.flatMap { try? db.getBookmarks(for: $0.md5) } ?? []
     let saved = book.flatMap { try? db.getDocument(id: $0.id) }
@@ -1977,9 +1979,14 @@ struct Reader: View {
   }
 
   private func excerptMedia() {
-    guard !savingMediaExcerpt, let book = pages.book, let player = pages.player,
+    guard let player = pages.player,
           let range = MediaExcerpt.nextThirtySeconds(at: player.currentTime().seconds, duration: pages.mediaDuration)
     else { return }
+    saveMediaExcerpt(range)
+  }
+
+  private func saveMediaExcerpt(_ range: MediaExcerpt) {
+    guard !savingMediaExcerpt, let book = pages.book else { return }
     let library = store.library, database = db, targetLayer = layer
     var card = range.card(for: book, topic: topic.id, after: displayed, poster: nil)
     savingMediaExcerpt = true
@@ -2261,14 +2268,17 @@ struct Reader: View {
   }
 
   @ViewBuilder private func reader(wide: Bool, split: Bool) -> some View {
-    if let player = pages.player {
-      VideoPlayer(player: player) {
-        if let book = pages.book, book.documentType == "audio" {
-          TimelineView(.periodic(from: .now, by: 1)) { _ in
-            MediaAudioArtwork(title: book.title, time: player.currentTime().seconds.finiteTime ?? 0, duration: pages.mediaDuration)
-          }.background(Color.black).allowsHitTesting(false)
-        }
-      }.background(Color.black)
+    if let player = pages.player, let book = pages.book {
+      let sourceCards = displayed.filter { $0.videoStartTime != nil && $0.reviewSource(in: books)?.id == book.id }
+      MediaReaderPlayback(player: player, book: book, url: store.library.source(book),
+                         duration: pages.mediaDuration, cards: sourceCards, selected: selected,
+                         mark: $mediaMark, save: saveMediaExcerpt) { id in
+        guard let card = sourceCards.first(where: { $0.id == id }) else { return }
+        selected = id
+        locate(id)
+        reveal(card)
+      }
+      .id(ObjectIdentifier(player))
     } else if let pdf = pages.view.document {
       VStack(spacing: 0) {
         PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary,
@@ -2460,5 +2470,69 @@ private struct LinkedReader: View {
   let showMap: Bool
   var body: some View {
     Reader(topic: destination.topic, db: db, initialCard: destination.cardID, openingLink: showMap)
+  }
+}
+
+private struct MediaReaderPlayback: View {
+  let player: AVPlayer
+  let book: Document
+  let url: URL
+  let duration: Double
+  let cards: [NoteCard]
+  let selected: UUID?
+  @Binding var mark: Double?
+  let save: (MediaExcerpt) -> Void
+  let select: (UUID) -> Void
+
+  @State private var time: Double = 0
+  @State private var playing = false
+  @State private var rate: Float = 1
+  @State private var observer: Any?
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if book.documentType == "audio" {
+        MediaAudioArtwork(title: book.title, time: time, duration: duration)
+          .background(Color.black).contentShape(Rectangle()).onTapGesture(perform: toggle)
+      } else {
+        VideoPlayer(player: player)
+      }
+      MediaTimeline(url: url, isVideo: book.documentType != "audio", cards: cards, selectedCardID: selected,
+                    currentTime: time, duration: duration, isPlaying: playing, playbackRate: rate,
+                    markInTime: $mark, seek: seek, togglePlayPause: toggle, setRate: { speed in
+                      player.defaultRate = speed
+                      if player.rate != 0 { player.rate = speed }
+                    }, save: save, select: select)
+    }
+    .onAppear {
+      time = player.currentTime().seconds.finiteTime ?? 0
+      guard observer == nil else { return }
+      observer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
+                                                queue: .main) { value in
+        if let seconds = value.seconds.finiteTime { time = seconds }
+      }
+    }
+    .onReceive(player.publisher(for: \.rate).receive(on: DispatchQueue.main)) { playing = $0 != 0 }
+    .onReceive(player.publisher(for: \.defaultRate).receive(on: DispatchQueue.main)) { rate = $0 }
+    .onDisappear {
+      if let observer { player.removeTimeObserver(observer) }
+      observer = nil
+    }
+  }
+
+  private func seek(_ seconds: Double) {
+    player.currentItem?.forwardPlaybackEndTime = .invalid
+    time = seconds
+    player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+  }
+
+  private func toggle() {
+    player.currentItem?.forwardPlaybackEndTime = .invalid
+    if player.rate != 0 {
+      player.pause()
+    } else {
+      if duration > 0 && time >= duration - 0.05 { seek(0) }
+      player.play()
+    }
   }
 }

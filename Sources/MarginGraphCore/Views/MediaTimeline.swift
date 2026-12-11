@@ -1,0 +1,554 @@
+import AVFoundation
+import SwiftUI
+
+#if os(macOS)
+public typealias FilmstripImage = NSImage
+#else
+public typealias FilmstripImage = UIImage
+#endif
+
+public struct FilmstripThumbnail: Identifiable, @unchecked Sendable {
+    public let id: Int
+    public let time: Double
+    public let image: FilmstripImage
+
+    public init(id: Int, time: Double, image: FilmstripImage) {
+        self.id = id
+        self.time = time
+        self.image = image
+    }
+}
+
+struct MediaTimeline: View {
+    let url: URL
+    let isVideo: Bool
+    let cards: [NoteCard]
+    let selectedCardID: UUID?
+    let currentTime: Double
+    let duration: Double
+    let isPlaying: Bool
+    let playbackRate: Float
+    @Binding var markInTime: Double?
+    let seek: (Double) -> Void
+    let togglePlayPause: () -> Void
+    let setRate: (Float) -> Void
+    let save: (MediaExcerpt) -> Void
+    let select: (UUID) -> Void
+    var scrubbingChanged: (Bool) -> Void = { _ in }
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var filmstripThumbnails: [FilmstripThumbnail] = []
+
+    private let speedOptions: [(rate: Float, label: String)] = [
+        (0.5, "0.5"),
+        (0.75, "0.75"),
+        (1.0, "1x"),
+        (1.25, "1.25"),
+        (1.5, "1.5x"),
+        (2.0, "2x")
+    ]
+
+    private struct Source: Equatable {
+        let url: URL
+        let duration: Double
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            filmstripTrack.frame(height: 68)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    playbackButtons
+                    timeLabel
+                    speedSegmentedPills
+                    Spacer(minLength: 2)
+                    markExcerptButton
+                }
+                VStack(spacing: 0) {
+                    HStack(spacing: 4) {
+                        playbackButtons
+                        Spacer(minLength: 2)
+                        markExcerptButton
+                    }
+                    HStack {
+                        timeLabel
+                        Spacer(minLength: 2)
+                        speedSegmentedPills
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .disabled(duration <= 0)
+            .background(scheme == .dark ? Color(white: 0.14) : MarginNoteTheme.shelfBackground)
+        }
+        .overlay(alignment: .top) { Rectangle().fill(MarginNoteTheme.separatorColor).frame(height: 0.5) }
+        .onDisappear { scrubbingChanged(false) }
+        .task(id: Source(url: url, duration: duration)) {
+            filmstripThumbnails = []
+            guard isVideo, duration.isFinite, duration > 0 else { return }
+            let frames = await Self.thumbnails(url: url, duration: duration)
+            if !Task.isCancelled { filmstripThumbnails = frames }
+        }
+    }
+
+    private var timeLabel: some View {
+        Text(MediaDocumentHelper.formatDuration(currentTime) + " / " + MediaDocumentHelper.formatDuration(duration))
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundStyle(.secondary).fixedSize()
+    }
+
+    @ViewBuilder private var playbackButtons: some View {
+        transportButton("Rewind 5 seconds", "gobackward.5") { seek(max(0, currentTime - 5)) }
+        transportButton(isPlaying ? "Pause" : "Play", isPlaying ? "pause.fill" : "play.fill", circle: true,
+                        action: togglePlayPause)
+            .keyboardShortcut(.space, modifiers: [])
+        transportButton("Forward 5 seconds", "goforward.5") { seek(min(duration, currentTime + 5)) }
+    }
+
+    private func transportButton(_ title: String, _ icon: String, circle: Bool = false,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: circle ? 14 : 13))
+                .frame(width: circle ? 30 : nil, height: 30)
+                .background(circle ? Color.secondary.opacity(0.12) : .clear, in: Circle())
+                .frame(minWidth: controlWidth, minHeight: rowHeight).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(title).help(title)
+    }
+
+    #if os(iOS)
+    private let controlWidth: CGFloat = 44
+    private let rowHeight: CGFloat = 44
+    #else
+    private let controlWidth: CGFloat = 18
+    private let rowHeight: CGFloat = 42
+    #endif
+
+    // MARK: - Speed Segmented Controls (MarginNote Style)
+
+    private var speedSegmentedPills: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<speedOptions.count, id: \.self) { idx in
+                let opt = speedOptions[idx]
+                let isSelected = abs(playbackRate - opt.rate) < 0.05
+                Button {
+                    setRate(opt.rate)
+                } label: {
+                    Text(opt.label)
+                        .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .background(isSelected ? Color.accentColor : Color.clear)
+                        .padding(.vertical, 8).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Playback speed " + opt.label)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+                if idx < speedOptions.count - 1 {
+                    Rectangle()
+                        .fill(Color.secondary.opacity(0.2))
+                        .frame(width: 0.5, height: 12)
+                }
+            }
+        }
+        .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 3.5))
+        .overlay(
+            RoundedRectangle(cornerRadius: 3.5)
+                .stroke(Color.secondary.opacity(0.2), lineWidth: 0.5)
+        )
+    }
+
+    // MARK: - Merged Mark Button
+
+    @ViewBuilder
+    private var markExcerptButton: some View {
+        HStack(spacing: 6) {
+            if let inTime = markInTime {
+                // In-Progress State: Second click performs Mark Out and immediately creates card
+                Button {
+                    handleMarkButton()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("Finish Excerpt (\(MediaDocumentHelper.formatDuration(inTime)))")
+                            .font(.system(size: 11.5, weight: .bold))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 4.5))
+                    .foregroundStyle(.white)
+                    .frame(minHeight: rowHeight).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Complete excerpt and create note card (no title)")
+
+                // Small cancel button to reset marking
+                Button {
+                    markInTime = nil
+                } label: {
+                    Image(systemName: "xmark.circle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: controlWidth, minHeight: rowHeight).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cancel marking").help("Cancel marking")
+            } else {
+                // Idle State: First click performs Mark In
+                Button {
+                    handleMarkButton()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "bookmark")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Mark Excerpt")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4.5)
+                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4.5))
+                    .frame(minHeight: rowHeight).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("First click sets start point (Mark In), second click sets end point (Mark Out)")
+            }
+        }
+    }
+
+    private func handleMarkButton() {
+        if let inTime = markInTime {
+            if let range = MediaExcerpt.marked(from: inTime, to: currentTime, duration: duration) {
+                save(range)
+            }
+            markInTime = nil
+        } else {
+            // First click: Mark In
+            markInTime = currentTime
+        }
+    }
+
+    // MARK: - Filmstrip Timeline Track (MarginNote Style)
+
+    private var filmstripTrack: some View {
+        GeometryReader { geo in
+            let totalW = max(1, geo.size.width)
+            let totalH: CGFloat = 68
+            let rulerH: CGFloat = 16
+            let bodyH: CGFloat = totalH - rulerH // 52 pt
+
+            ZStack(alignment: .topLeading) {
+                // 1. Dark Filmstrip Base
+                Color(white: 0.12)
+                    .frame(width: totalW, height: totalH)
+
+                // 2. Filmstrip Body (Thumbnails or Audio waveform)
+                filmstripBodyView(totalW: totalW, bodyH: bodyH)
+                    .offset(y: rulerH)
+
+                // 3. Ruler at Top with Ticks & Time Labels
+                rulerView(totalW: totalW, rulerH: rulerH)
+
+                // 4. Note Range Highlights with Card Colors (without center horizontal lines)
+                noteRangesView(totalW: totalW, bodyH: bodyH, rulerH: rulerH)
+
+                // 5. Active In-Progress Excerpt Box
+                if let inTime = markInTime, duration > 0 {
+                    activeMarkRangeView(inTime: inTime, totalW: totalW, bodyH: bodyH, rulerH: rulerH)
+                }
+
+                // 6. Playhead Indicator Needle & Vertical Bar (Dark grey, center-aligned)
+                if duration > 0 {
+                    let pct = min(1.0, max(0.0, currentTime / duration))
+                    let playheadX = pct * totalW
+                    playheadIndicator(x: playheadX, totalH: totalH, rulerH: rulerH)
+                }
+            }
+            .frame(width: totalW, height: totalH)
+            .clipped()
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Media timeline")
+            .accessibilityValue(MediaDocumentHelper.formatDuration(currentTime))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: seek(min(duration, currentTime + 5))
+                case .decrement: seek(max(0, currentTime - 5))
+                @unknown default: break
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard abs(value.translation.width) >= 3, duration > 0 else { return }
+                        scrubbingChanged(true)
+                        seek(min(1, max(0, value.location.x / totalW)) * duration)
+                    }
+                    .onEnded { value in
+                        scrubbingChanged(false)
+                        guard duration > 0 else { return }
+                        let time = min(1, max(0, value.location.x / totalW)) * duration
+                        if abs(value.translation.width) < 3, value.location.y >= rulerH, markInTime == nil,
+                           let card = cards.last(where: { card in
+                               guard let start = card.videoStartTime else { return false }
+                               return time >= start && time <= (card.videoEndTime ?? start + 5)
+                           }) {
+                            select(card.id)
+                        } else {
+                            seek(time)
+                        }
+                    }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func rulerView(totalW: CGFloat, rulerH: CGFloat) -> some View {
+        let tickInterval = rulerTickInterval(duration: duration, width: totalW)
+        ZStack(alignment: .topLeading) {
+            Color(white: 0.95)
+                .frame(width: totalW, height: rulerH)
+
+            if duration > 0 && tickInterval > 0 {
+                let count = Int(duration / tickInterval)
+                ForEach(0...count, id: \.self) { i in
+                    let t = Double(i) * tickInterval
+                    if t <= duration {
+                        let x = (t / duration) * totalW
+                        // Major tick mark
+                        Rectangle()
+                            .fill(Color(white: 0.6))
+                            .frame(width: 1, height: 4)
+                            .offset(x: x, y: rulerH - 4)
+
+                        // Time label matching MarginNote format (e.g. 3m20s)
+                        Text(MediaDocumentHelper.formatRulerTime(t))
+                            .font(.system(size: 8.5, weight: .regular, design: .monospaced))
+                            .foregroundStyle(Color(white: 0.35))
+                            .offset(x: max(2, min(totalW - 35, x - 12)), y: 1)
+                    }
+                }
+            }
+
+            // Bottom border of ruler
+            Rectangle()
+                .fill(Color.black.opacity(0.15))
+                .frame(width: totalW, height: 0.5)
+                .offset(y: rulerH - 0.5)
+        }
+    }
+
+    @ViewBuilder
+    private func filmstripBodyView(totalW: CGFloat, bodyH: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            if isVideo && !filmstripThumbnails.isEmpty {
+                HStack(spacing: 0) {
+                    let itemW = totalW / CGFloat(filmstripThumbnails.count)
+                    ForEach(filmstripThumbnails) { thumb in
+                        thumbnailImage(thumb)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: itemW, height: bodyH)
+                            .clipped()
+                    }
+                }
+                .frame(width: totalW, height: bodyH)
+            } else if isVideo {
+                // Placeholder segments while thumbnails load
+                HStack(spacing: 2) {
+                    let placeholderCount = max(4, Int(totalW / 60))
+                    let segmentW = totalW / CGFloat(placeholderCount)
+                    ForEach(0..<placeholderCount, id: \.self) { _ in
+                        Rectangle()
+                            .fill(Color(white: 0.22))
+                            .frame(width: segmentW - 2, height: bodyH)
+                    }
+                }
+                .frame(width: totalW, height: bodyH)
+                .background(Color(white: 0.16))
+            } else {
+                // Stylized audio waveform pattern
+                audioWaveformTrack(totalW: totalW, bodyH: bodyH)
+            }
+        }
+        .frame(width: totalW, height: bodyH)
+    }
+
+    @ViewBuilder
+    private func audioWaveformTrack(totalW: CGFloat, bodyH: CGFloat) -> some View {
+        HStack(spacing: 2) {
+            let barCount = max(10, Int(totalW / 4.0))
+            ForEach(0..<barCount, id: \.self) { i in
+                let factor = abs(sin(Double(i) * 0.25) * cos(Double(i) * 0.12))
+                let h = max(4, bodyH * CGFloat(0.2 + factor * 0.65))
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color(red: 0.12, green: 0.60, blue: 0.42).opacity(0.75))
+                    .frame(width: 2, height: h)
+            }
+        }
+        .frame(width: totalW, height: bodyH)
+        .background(Color(white: 0.14))
+    }
+
+    @ViewBuilder
+    private func noteRangesView(totalW: CGFloat, bodyH: CGFloat, rulerH: CGFloat) -> some View {
+        ForEach(cards, id: \.id) { card in
+            noteRange(card, width: totalW, height: bodyH, top: rulerH)
+        }
+    }
+
+    @ViewBuilder
+    private func noteRange(_ card: NoteCard, width totalW: CGFloat, height bodyH: CGFloat, top rulerH: CGFloat) -> some View {
+        if let start = card.videoStartTime, start.isFinite, duration > 0 {
+            let rawEnd = card.videoEndTime ?? (start + 5.0)
+            let end = min(duration, max(start + 0.5, rawEnd))
+            let x1 = (start / duration) * totalW
+            let x2 = (end / duration) * totalW
+            let boxW = max(8.0, x2 - x1)
+            let isSelected = (card.id == selectedCardID)
+            let colors = MarginNoteTheme.cardColors(for: card.colorIndex)
+
+            ZStack(alignment: .topLeading) {
+                // Translucent fill matching card accent
+                Rectangle()
+                    .fill(colors.accent.opacity(isSelected ? 0.38 : 0.22))
+                    .frame(width: boxW, height: bodyH)
+
+                // Outer perimeter outline (no horizontal line across center)
+                RoundedRectangle(cornerRadius: 2)
+                    .strokeBorder(colors.border, lineWidth: isSelected ? 2.0 : 1.5)
+                    .frame(width: boxW, height: bodyH)
+
+                // Left cap handle ([)
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(colors.border)
+                    .frame(width: isSelected ? 4.0 : 3.0, height: bodyH)
+                    .offset(x: 0, y: 0)
+
+                // Right cap handle (])
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(colors.border)
+                    .frame(width: isSelected ? 4.0 : 3.0, height: bodyH)
+                    .offset(x: boxW - (isSelected ? 4.0 : 3.0), y: 0)
+            }
+            .frame(width: boxW, height: bodyH)
+            .shadow(color: isSelected ? colors.border.opacity(0.5) : Color.clear, radius: 2)
+            .help(rangeTitle(card, start: start, end: end))
+            .offset(x: x1, y: rulerH)
+        }
+    }
+
+    private func rangeTitle(_ card: NoteCard, start: Double, end: Double) -> String {
+        let title = card.title.isEmpty ? "Media excerpt" : card.title
+        return "\(title) (\(MediaDocumentHelper.formatDuration(start)) - \(MediaDocumentHelper.formatDuration(end)))"
+    }
+
+    @ViewBuilder
+    private func activeMarkRangeView(inTime: Double, totalW: CGFloat, bodyH: CGFloat, rulerH: CGFloat) -> some View {
+        let start = min(inTime, currentTime)
+        let end = max(inTime, currentTime)
+        let x1 = (start / duration) * totalW
+        let x2 = (end / duration) * totalW
+        let boxW = max(6.0, x2 - x1)
+
+        ZStack(alignment: .topLeading) {
+            Rectangle()
+                .fill(Color.accentColor.opacity(0.30))
+                .frame(width: boxW, height: bodyH)
+
+            // Outer perimeter border
+            RoundedRectangle(cornerRadius: 2)
+                .strokeBorder(Color.accentColor, lineWidth: 2.0)
+                .frame(width: boxW, height: bodyH)
+
+            // Left cap handle
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.accentColor)
+                .frame(width: 3.5, height: bodyH)
+                .offset(x: 0, y: 0)
+
+            // Right cap handle
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.accentColor)
+                .frame(width: 3.5, height: bodyH)
+                .offset(x: boxW - 3.5, y: 0)
+        }
+        .frame(width: boxW, height: bodyH)
+        .offset(x: x1, y: rulerH)
+    }
+
+    @ViewBuilder
+    private func playheadIndicator(x: CGFloat, totalH: CGFloat, rulerH: CGFloat) -> some View {
+        let darkGrey = Color(white: 0.22)
+        let markerW: CGFloat = 11.0
+        let markerH: CGFloat = rulerH - 1.0 // 15pt
+        let lineW: CGFloat = 1.5
+
+        ZStack(alignment: .top) {
+            // Vertical bar through filmstrip and ruler, precisely centered at x = 0
+            Rectangle()
+                .fill(darkGrey)
+                .frame(width: lineW, height: totalH)
+                .offset(x: -lineW / 2.0, y: 0)
+
+            // Marker sign at ruler, precisely centered at x = 0
+            Path { path in
+                let halfW = markerW / 2.0
+                path.move(to: CGPoint(x: -halfW, y: 0))
+                path.addLine(to: CGPoint(x: halfW, y: 0))
+                path.addLine(to: CGPoint(x: halfW, y: markerH - 4.0))
+                path.addLine(to: CGPoint(x: 0, y: markerH))
+                path.addLine(to: CGPoint(x: -halfW, y: markerH - 4.0))
+                path.closeSubpath()
+            }
+            .fill(darkGrey)
+            .shadow(color: .black.opacity(0.3), radius: 1, y: 0.5)
+        }
+        .frame(width: 0, height: totalH)
+        .offset(x: x, y: 0)
+        .allowsHitTesting(false)
+    }
+
+    private func rulerTickInterval(duration: Double, width: CGFloat) -> Double {
+        guard duration > 0, width > 0 else { return 10 }
+        let targetCount = max(4, Int(width / 75.0))
+        let raw = duration / Double(targetCount)
+        let niceIntervals: [Double] = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600]
+        return niceIntervals.first(where: { $0 >= raw }) ?? (ceil(raw / 3600) * 3600)
+    }
+
+
+    private func thumbnailImage(_ thumbnail: FilmstripThumbnail) -> Image {
+        #if os(macOS)
+        Image(nsImage: thumbnail.image)
+        #else
+        Image(uiImage: thumbnail.image)
+        #endif
+    }
+
+    static func thumbnails(url: URL, duration: Double) async -> [FilmstripThumbnail] {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 160, height: 90)
+        // Keep short clips from repeating a distant keyframe across the strip.
+        let tolerance = CMTime(seconds: min(2, duration / 32), preferredTimescale: 600)
+        generator.requestedTimeToleranceBefore = tolerance
+        generator.requestedTimeToleranceAfter = tolerance
+        var frames: [FilmstripThumbnail] = []
+        for index in 0..<16 {
+            if Task.isCancelled { break }
+            let time = Double(index) * duration / 16
+            guard let frame = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)) else { continue }
+            #if os(macOS)
+            let image = NSImage(cgImage: frame.image, size: CGSize(width: 160, height: 90))
+            #else
+            let image = UIImage(cgImage: frame.image)
+            #endif
+            frames.append(FilmstripThumbnail(id: index, time: frame.actualTime.seconds, image: image))
+        }
+        return frames
+    }
+}

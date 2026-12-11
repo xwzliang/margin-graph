@@ -16,6 +16,13 @@ public struct MediaExcerpt {
         return Self(start: start, end: min(start + 30, duration))
     }
 
+    static func marked(from first: Double, to last: Double, duration: Double) -> Self? {
+        guard first.isFinite, last.isFinite, duration.isFinite, duration > 0 else { return nil }
+        let start = max(0, min(first, last))
+        let end = max(first, last)
+        return Self(start: start, end: min(duration, end - start < 0.5 ? start + 2 : end))
+    }
+
     public func card(for document: Document, topic: UUID, title: String = "",
               after cards: [NoteCard], poster: String?) -> NoteCard {
         let previous = cards.last?.mindPos ?? CGPoint(x: 100, y: 100)

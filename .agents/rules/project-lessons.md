@@ -2265,3 +2265,10 @@ can play again. Test the early stop on an actual local media file.
 Audio excerpts can have neither text nor an image. Their saved timestamp
 is sufficient content for the editor. Keep text recognition available
 for a video poster and keep PDF page navigation off timestamp cards.
+
+Keep the media timeline’s playhead observation inside the playback pane.
+Owners can replace an AVPlayer while reopening the same document. Scope
+its observer to the player instance and remove it from that same player.
+Generate filmstrip frames in a cancellable task keyed by source and
+loaded duration. Scrubs and five-second skips clear the saved passage’s
+end boundary so playback can move beyond the excerpt.
