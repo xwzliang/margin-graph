@@ -1,6 +1,23 @@
 import PDFKit
 
+extension HighlightRect {
+    func handlePoint(start: Bool) -> CGPoint {
+        // For tall legacy blocks, place the handles on the first and last lines.
+        let lineY = height > 24 ? (start ? y + height - 11 : y + 11) : y + height / 2
+        return CGPoint(x: start ? x : x + width, y: lineY)
+    }
+}
+
 public enum PDFHighlightResolver {
+    static func handleDimensions(for lineHeight: CGFloat) -> (stemWidth: CGFloat, stemHeight: CGFloat, knobRadius: CGFloat, knobSize: CGFloat) {
+        let ratio: CGFloat = 1.2
+        let rawHeight = lineHeight > 0 ? min(lineHeight, 28.0) : 14.0
+        let stemHeight = max(12.0, rawHeight * ratio)
+        let stemWidth: CGFloat = 2.0
+        let knobRadius: CGFloat = 3.2
+        return (stemWidth, stemHeight, knobRadius, knobRadius)
+    }
+
     public static func sortInReadingOrder(_ rects: [HighlightRect]) -> [HighlightRect] {
         rects.sorted { r1, r2 in
             if r1.page != r2.page {

@@ -86,15 +86,14 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     let selection = pdf.readableSelection(document.selection(from: page, at: start, to: end, at: pdf.convert(point, to: end)))
     if pan.state == .ended {
       clearPreview()
-      pdf.setCurrentSelection(selection, animate: false)
-      selectionBar.markDragSelection(selection)
+      if let selection { selectionBar.setDragSelection(selection) }
       return
     }
     // Publish a selection only at lift-off. Rebuilding the passage toolbar
     // on every pointer update would also put it under the moving finger.
     if pan.state == .began {
       pdf.clearSelection()
-      preview.fillColor = UIColor.systemBlue.withAlphaComponent(0.28).cgColor
+      preview.fillColor = UIColor(MarginNoteTheme.pdfDraftColor).cgColor
       pdf.layer.addSublayer(preview)
     }
     let path = CGMutablePath()
@@ -115,7 +114,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     self.pdf = pdf
     rectangle = PDFRectangleOverlay(pdf: pdf)
     handles = HighlightHandles(pdf: pdf)
-    selectionBar = PDFSelectionBar(pdf: pdf)
+    selectionBar = PDFSelectionBar(pdf: pdf, handles: handles)
     super.init(frame: .zero)
     clipsToBounds = true
     addSubview(pdf)
@@ -189,13 +188,11 @@ struct PDFSurface: UIViewRepresentable {
     uiView.dragToSelect = dragToSelect
     uiView.rectangle.save = capture
     uiView.handles.save = save
-    uiView.handles.update(passage)
     uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction,
-                                 saved: savedHighlight, savedAction: savedAction)
+                                 passage: passage, saved: savedHighlight, savedAction: savedAction)
   }
   static func dismantleUIView(_ host: ReaderPDFHost, coordinator: Coordinator) {
     host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: nil)
-    host.handles.update(nil)
     host.handles.save = nil
     host.dragToSelect = false
     host.rectangle.save = nil
@@ -281,6 +278,8 @@ private struct PageCards: Identifiable {
 }
 
 @MainActor final class NotebookPDFView: PDFView {
+  // A pane swap can replace the host while this PDF and its selection survive.
+  var draggedLines: [HighlightRect] = []
   let pageNumbers = PDFPageNumberFilter()
   var hidesPageNumbers = false
   var pendingReadingOffset: PDFDestination?
@@ -435,6 +434,7 @@ extension PDFView {
     }
     hidesPageNumbers = book.map { !$0.isMedia && PDFPageNumberPreferences.isHidden(for: $0.md5) } ?? false
     view.hidesPageNumbers = hidesPageNumbers
+    view.draggedLines = []
     view.document = book.flatMap { $0.isMedia ? nil : PDFDocument(url: library.source($0)) }
     observeFind()
     applyPageAppearance()
@@ -516,6 +516,9 @@ extension PDFView {
     matchCount = 0
     matchIndex = 0
     view.highlightedSelections = nil
+    // Find temporarily suspends the passage bar and can match exactly
+    // the range that was selected before the search.
+    view.draggedLines = []
     view.clearSelection()
     finding = !query.isEmpty && view.document != nil
     guard finding else { return }

@@ -144,7 +144,9 @@ device builds. The Mac app still builds through Swift Package Manager.
 - **Hand / Drag** lets you scroll with one finger or touch and hold a word
   to select it. Choose **Text Excerpt** to drag directly across words.
   Start on blank paper to scroll in either mode. Lift your finger to show
-  the passage actions. Switching document tabs restores **Hand / Drag**.
+  the passage actions. Drag either blue handle to refine the selection
+  before creating a card. These adjustments leave saved highlights and
+  Undo history untouched. Switching document tabs restores **Hand / Drag**.
   In narrow panes, **More document actions** includes **Capture image
   excerpt** and **Draw on PDF**. **Document Options** also includes the
   page number visibility setting.

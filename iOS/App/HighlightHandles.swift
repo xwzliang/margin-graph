@@ -1,4 +1,5 @@
 import PDFKit
+import SwiftUI
 import UIKit
 
 /// One independently editable PDF passage. Imported endpoint-only cards
@@ -70,13 +71,6 @@ struct HighlightPassage: Identifiable, Equatable {
   }
 }
 
-private extension HighlightRect {
-  func handlePoint(start: Bool) -> CGPoint {
-    let y = height > 24 ? (start ? bounds.maxY - 11 : bounds.minY + 11) : bounds.midY
-    return CGPoint(x: start ? bounds.minX : bounds.maxX, y: y)
-  }
-}
-
 struct HighlightResize {
   let before: NoteCard
   let after: NoteCard
@@ -118,10 +112,25 @@ struct HighlightResize {
 @MainActor final class HighlightHandles: UIView {
   private let pdf: PDFView
   private weak var document: PDFDocument?
-  private var passage: HighlightPassage?
+  enum Target: Equatable {
+    case draft([HighlightRect])
+    case saved(HighlightPassage)
+
+    var lines: [HighlightRect] {
+      switch self {
+      case .draft(let lines): return lines
+      case .saved(let passage): return passage.lines
+      }
+    }
+  }
+  private(set) var target: Target?
+  weak var selectionBar: PDFSelectionBar?
   var save: ((HighlightResize) -> Void)?
-  private let start = UIView()
-  private let end = UIView()
+  private final class Knob: UIView {
+    override class var layerClass: AnyClass { CAShapeLayer.self }
+  }
+  private let start = Knob()
+  private let end = Knob()
   private let footerMasks = CAShapeLayer()
   private let preview = CAShapeLayer()
   private weak var scroll: UIScrollView?
@@ -139,20 +148,13 @@ struct HighlightResize {
     footerMasks.actions = ["path": NSNull()]
     footerMasks.fillColor = UIColor.white.cgColor
     layer.addSublayer(footerMasks)
-    preview.fillColor = UIColor.systemBlue.withAlphaComponent(0.23).cgColor
+    preview.fillColor = UIColor(MarginNoteTheme.pdfDraftColor).cgColor
     layer.addSublayer(preview)
     for knob in [start, end] {
-      let first = knob === start
       knob.isExclusiveTouch = true
       knob.bounds.size = CGSize(width: 44, height: 44)
-      let shape = CAShapeLayer()
-      let path = UIBezierPath(ovalIn: CGRect(x: 18, y: 18, width: 8, height: 8))
-      path.append(UIBezierPath(rect: CGRect(x: 21, y: first ? 22 : 4, width: 2, height: 18)))
-      shape.path = path.cgPath
-      shape.fillColor = UIColor.systemBlue.cgColor
-      knob.layer.addSublayer(shape)
+      (knob.layer as? CAShapeLayer)?.fillColor = UIColor(MarginNoteTheme.cursorBlue).cgColor
       knob.isAccessibilityElement = true
-      knob.accessibilityLabel = first ? "Start of highlight" : "End of highlight"
       knob.accessibilityHint = "Drag to change the passage."
       knob.isHidden = true
       addSubview(knob)
@@ -163,11 +165,18 @@ struct HighlightResize {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  func update(_ next: HighlightPassage?) {
-    if document !== pdf.document || next != passage {
+  func update(_ next: Target?) {
+    if document !== pdf.document || next != target {
       finish()
       document = pdf.document
-      passage = next
+      target = next
+      if case .draft = next {
+        start.accessibilityLabel = "Start of selection"
+        end.accessibilityLabel = "End of selection"
+      } else {
+        start.accessibilityLabel = "Start of highlight"
+        end.accessibilityLabel = "End of highlight"
+      }
     }
     let tracking = next != nil || (pdf as? NotebookPDFView)?.hidesPageNumbers == true
     if tracking, let inner = pdf.documentView?.enclosingScroll, scroll !== inner {
@@ -217,26 +226,38 @@ struct HighlightResize {
     } else { footerMasks.path = nil }
     for knob in [start, end] {
       let first = knob === start
-      guard document === pdf.document, let line = first ? passage?.lines.first : passage?.lines.last,
+      guard document === pdf.document, let line = first ? target?.lines.first : target?.lines.last,
             var point = anchor(line, first: first) else { knob.isHidden = true; continue }
       if knob === moving { point = CGPoint(x: finger.x-offset.x, y: finger.y-offset.y) }
-      point.y += first ? -14 : 14
+      let dimensions = PDFHighlightResolver.handleDimensions(for: line.height)
+      let height = dimensions.stemHeight * pdf.scaleFactor
+      point.y += (first ? -1 : 1) * height / 2
       knob.isHidden = knob !== moving && !bounds.contains(point)
       knob.center = CGPoint(x: min(max(22, point.x), max(22, bounds.width - 22)),
                             y: min(max(22, point.y), max(22, bounds.height - 22)))
+      // The hit target stays inside the viewport. Draw at the real PDF edge
+      // even when the target must shift inward to remain reachable.
+      let x = point.x - knob.frame.minX, y = point.y - knob.frame.minY
+      let radius = dimensions.knobRadius
+      let path = CGMutablePath()
+      path.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius))
+      path.addRect(CGRect(x: x - dimensions.stemWidth / 2, y: first ? y : y - height,
+                          width: dimensions.stemWidth, height: height))
+      (knob.layer as? CAShapeLayer)?.path = path
     }
   }
 
   @objc private func pan(_ recognizer: UIPanGestureRecognizer) {
-    guard let knob = recognizer.view, let passage, let doc = document, pdf.document === doc else { finish(); return }
+    guard let knob = recognizer.view, let target, let doc = document, pdf.document === doc else { finish(); return }
     finger = recognizer.location(in: self)
     switch recognizer.state {
     case .began:
       let first = knob === start
-      guard let line = first ? passage.lines.first : passage.lines.last, let base = anchor(line, first: first) else { return }
+      guard let line = first ? target.lines.first : target.lines.last, let base = anchor(line, first: first) else { return }
       let travel = recognizer.translation(in: self)
       offset = CGPoint(x: finger.x - travel.x - base.x, y: finger.y - travel.y - base.y)
       moving = knob
+      if case .draft = target { selectionBar?.alpha = 0 }
       let link = CADisplayLink(target: self, selector: #selector(tick))
       link.preferredFramesPerSecond = 30
       link.add(to: .main, forMode: .common)
@@ -244,9 +265,15 @@ struct HighlightResize {
     case .changed: setNeedsLayout()
     case .ended:
       guard moving === knob else { return }
-      let edit = selection(at: finger, snap: true).flatMap { passage.edit(selection: $0, in: doc) }
+      let result = selection(at: finger, snap: true)
       finish()
-      if let edit { save?(edit) }
+      guard let result else { return }
+      switch target {
+      case .draft:
+        selectionBar?.setDragSelection(result)
+      case .saved(let passage):
+        if let edit = passage.edit(selection: result, in: doc) { save?(edit) }
+      }
     case .cancelled, .failed: finish()
     default: break
     }
@@ -288,11 +315,11 @@ struct HighlightResize {
   }
 
   private func selection(at touch: CGPoint, snap: Bool) -> PDFSelection? {
-    guard let doc = document, pdf.document === doc, let moving, let passage else { return nil }
+    guard let doc = document, pdf.document === doc, let moving, let target else { return nil }
     let first = moving === start
     let point = pdf.convert(CGPoint(x: touch.x - offset.x, y: touch.y - offset.y), from: self)
     guard let page = pdf.page(for: point, nearest: true),
-          let fixed = first ? passage.lines.last : passage.lines.first,
+          let fixed = first ? target.lines.last : target.lines.first,
           let fixedPage = doc.page(at: fixed.page) else { return nil }
     let pos = pdf.convert(point, to: page)
     let a = first ? page : fixedPage, b = first ? fixedPage : page
@@ -308,6 +335,7 @@ struct HighlightResize {
   private func finish() {
     displayLink?.invalidate()
     displayLink = nil
+    if moving != nil { selectionBar?.alpha = 1 }
     moving = nil
     lastPoint = nil
     preview.path = nil

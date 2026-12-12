@@ -26,8 +26,21 @@ public struct MarginNoteTheme {
     public static let cardBorder = Color(red: 0.84, green: 0.81, blue: 0.74)
     public static let cursorBlue = Color(red: 18/255.0, green: 101/255.0, blue: 221/255.0) // #1265dd
     public static let cursorBlueHex = "#1265dd"
+    private static let draft = (red: CGFloat(209)/255, green: CGFloat(220)/255,
+                                blue: CGFloat(235)/255, alpha: CGFloat(0.85))
     #if canImport(AppKit)
+    static let pdfDraftColor = NSColor(srgbRed: draft.red, green: draft.green, blue: draft.blue, alpha: draft.alpha)
     public static let nsCursorColor = NSColor(srgbRed: 18/255.0, green: 101/255.0, blue: 221/255.0, alpha: 1.0)
+    #else
+    // PDF highlight annotations multiply against the page. Remove the
+    // white component for the source-over touch overlay so it matches
+    // the same paper color without washing out the letters underneath.
+    static let pdfDraftColor: Color = {
+        let white = min(draft.red, draft.green, draft.blue)
+        let ink = 1 - white
+        return Color(.sRGB, red: (draft.red - white) / ink, green: (draft.green - white) / ink,
+                     blue: (draft.blue - white) / ink, opacity: draft.alpha * ink)
+    }()
     #endif
     public static let cardEditingBoxBackground = Color(white: 0.94).opacity(0.55)
 

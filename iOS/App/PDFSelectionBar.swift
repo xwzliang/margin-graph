@@ -42,23 +42,30 @@ struct SavedPDFHighlight: Equatable {
   private var perform: ((PDFSelectionCommand) -> Void)?
   private var covers: (([HighlightRect]) -> Bool)?
   private var selectionLines: [HighlightRect] = []
-  private var draggedLines: [HighlightRect] = []
+  private let handles: HighlightHandles
+  private var passage: HighlightPassage?
+  private var draggedLines: [HighlightRect] { (pdf as? NotebookPDFView)?.draggedLines ?? [] }
 
   // PDFKit can publish a programmatic selection without painting it on
   // iOS. Keep this tint tied to the passage, separate from Find's markers.
-  func markDragSelection(_ selection: PDFSelection?) {
-    guard let selection, let document = pdf.document else { return }
-    draggedLines = PDFHighlightResolver.lineRects(from: selection, document: document)
-    setNeedsLayout()
+  func setDragSelection(_ selection: PDFSelection) {
+    guard let reader = pdf as? NotebookPDFView, let document = pdf.document,
+          selection.pages.allSatisfy({ $0.document === document }) else { return }
+    let lines = PDFHighlightResolver.lineRects(from: selection, document: document)
+    guard !lines.isEmpty else { return }
+    reader.setCurrentSelection(selection, animate: false)
+    reader.draggedLines = lines
+    refreshSelection(force: false)
   }
 
-  init(pdf: PDFView) {
+  init(pdf: PDFView, handles: HighlightHandles) {
     self.pdf = pdf
+    self.handles = handles
     super.init(frame: .zero)
+    handles.selectionBar = self
     isHidden = true
     clipsToBounds = true
     let blue = UIColor(MarginNoteTheme.cursorBlue)
-    tint.fillColor = blue.withAlphaComponent(0.35).cgColor
     endpoints.strokeColor = blue.cgColor
     endpoints.lineWidth = 2
     endpoints.fillColor = blue.cgColor
@@ -82,16 +89,30 @@ struct SavedPDFHighlight: Equatable {
   required init?(coder: NSCoder) { fatalError() }
 
   func configure(hasSelectedCard: Bool, covers: (([HighlightRect]) -> Bool)?, perform: ((PDFSelectionCommand) -> Void)?,
+                 passage: HighlightPassage? = nil,
                  saved: SavedPDFHighlight? = nil, savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)? = nil) {
     let changed = self.hasSelectedCard != hasSelectedCard || self.saved != saved || (self.perform == nil) != (perform == nil)
     let targetChanged = self.saved?.card.id != saved?.card.id || self.saved?.segment != saved?.segment
     self.perform = perform
+    self.passage = passage
     self.covers = covers
     self.saved = saved
     self.savedAction = savedAction
     self.hasSelectedCard = hasSelectedCard
     if changed { refreshSelection(force: true, resetScroll: targetChanged) }
-    else if !pageBounds.isEmpty { updateButtons(force: false) }
+    else {
+      updateHandles()
+      if !pageBounds.isEmpty { updateButtons(force: false) }
+    }
+  }
+
+  private func updateHandles() {
+    // A native long press owns its own handles. Neither it nor a Find
+    // result should leave a saved card's endpoints active underneath.
+    if perform == nil { handles.update(nil) }
+    else if selectionLines.isEmpty { handles.update(passage.map(HighlightHandles.Target.saved)) }
+    else if selectionLines == draggedLines { handles.update(.draft(selectionLines)) }
+    else { handles.update(nil) }
   }
 
   @objc private func selectionChanged() { refreshSelection(force: false) }
@@ -110,7 +131,8 @@ struct SavedPDFHighlight: Equatable {
         selectionLines = PDFHighlightResolver.lineRects(from: selection, document: document)
       }
     }
-    if draggedLines != selectionLines { draggedLines = [] }
+    if perform != nil && draggedLines != selectionLines { (pdf as? NotebookPDFView)?.draggedLines = [] }
+    updateHandles()
     showingSaved = selectionLines.isEmpty && saved != nil && savedAction != nil
     if showingSaved, let saved, let document = pdf.document {
       let lines = saved.emphasis != nil || saved.card.highlightPicHash == nil ? saved.lines : PDFHighlightResolver.expandBlockRectsIfNeeded(saved.lines, in: document)
@@ -214,6 +236,7 @@ struct SavedPDFHighlight: Equatable {
       endpoints.path = nil
       return
     }
+    tint.fillColor = UIColor(edit == nil ? MarginNoteTheme.pdfDraftColor : MarginNoteTheme.cursorBlue.opacity(0.35)).cgColor
     let fill = CGMutablePath()
     let markers = CGMutablePath()
     for (index, line) in lines.enumerated() {
@@ -262,7 +285,7 @@ struct SavedPDFHighlight: Equatable {
   }
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    guard !isHidden, !strip.isHidden, strip.frame.contains(point) else { return nil }
+    guard !isHidden, alpha > 0, !strip.isHidden, strip.frame.contains(point) else { return nil }
     return strip.hitTest(convert(point, to: strip), with: event)
   }
 }

@@ -283,6 +283,49 @@ final class StudyTests: XCTestCase {
     }
   }
 
+  @MainActor func testDraftHandlesFollowSelectionWithoutEditingSavedPassage() throws {
+    let pages = Pages()
+    let view = pages.view
+    let pdf = try XCTUnwrap(PDFDocument(url: samplePDF()))
+    view.document = pdf
+    let title = try XCTUnwrap(pdf.findString("Field notes", withOptions: []).first)
+    let lines = PDFHighlightResolver.lineRects(from: title, document: pdf)
+    let card = NoteCard(topicId: UUID(), highlightText: "Field notes", highlightRects: lines)
+    let saved = try XCTUnwrap(HighlightPassage.passages(for: card, in: pdf).first)
+    func host() -> ReaderPDFHost {
+      let host = ReaderPDFHost(view)
+      host.frame = CGRect(x: 0, y: 0, width: 420, height: 600)
+      host.layoutIfNeeded()
+      host.handles.save = { _ in XCTFail("Selecting text must leave the saved card alone") }
+      host.selectionBar.configure(hasSelectedCard: true, covers: nil, perform: { _ in }, passage: saved)
+      return host
+    }
+    let first = host()
+    XCTAssertEqual(first.handles.target, .saved(saved))
+    first.selectionBar.setDragSelection(title)
+    XCTAssertEqual(first.handles.target, .draft(lines))
+    pages.setDisplayMode(.singlePage)
+    XCTAssertEqual(first.handles.target, .draft(lines))
+    pages.setDisplayMode(.continuous)
+    first.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: nil)
+    XCTAssertNil(first.handles.target)
+    let second = host()
+    XCTAssertEqual(second.handles.target, .draft(lines))
+    let other = try XCTUnwrap(pdf.findString("Active recall", withOptions: []).first)
+    view.setCurrentSelection(other, animate: false)
+    XCTAssertNil(second.handles.target)
+    view.clearSelection()
+    XCTAssertEqual(second.handles.target, .saved(saved))
+    let multi = try XCTUnwrap(title.copy() as? PDFSelection)
+    multi.add(other)
+    second.selectionBar.setDragSelection(multi)
+    let both = PDFHighlightResolver.lineRects(from: multi, document: pdf)
+    XCTAssertEqual(both.map(\.page), [0, 1])
+    XCTAssertEqual(second.handles.target, .draft(both))
+    view.clearSelection()
+    XCTAssertEqual(second.handles.target, .saved(saved))
+  }
+
   @MainActor func testTextToolStartsOnlyOnVisiblePDFWords() throws {
     let view = NotebookPDFView()
     let pdf = try XCTUnwrap(PDFDocument(url: samplePDF(numbered: true)))

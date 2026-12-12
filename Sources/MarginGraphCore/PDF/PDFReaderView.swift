@@ -1987,7 +1987,7 @@ public final class InteractivePDFView: PDFView {
         self.pendingSelection = pending
         guard let document else { return }
 
-        let lightBlue = NSColor(srgbRed: 209/255.0, green: 220/255.0, blue: 235/255.0, alpha: 0.85)
+        let lightBlue = MarginNoteTheme.pdfDraftColor
         for line in pending.rects {
             guard let page = document.page(at: line.page) else { continue }
             let rect = CGRect(x: line.x, y: line.y, width: line.width, height: line.height)
@@ -2669,12 +2669,7 @@ public final class InteractivePDFView: PDFView {
     }
 
     public static func handleDimensions(for lineHeight: CGFloat, scale: CGFloat = 1.0) -> (stemWidth: CGFloat, stemHeight: CGFloat, knobRadius: CGFloat, knobSize: CGFloat) {
-        let ratio: CGFloat = 1.2
-        let rawHeight = lineHeight > 0 ? min(lineHeight, 28.0) : 14.0
-        let stemHeight = max(12.0, rawHeight * ratio)
-        let stemWidth: CGFloat = 2.0
-        let knobRadius: CGFloat = 3.2
-        return (stemWidth, stemHeight, knobRadius, knobRadius)
+        PDFHighlightResolver.handleDimensions(for: lineHeight)
     }
 
     private func addHandle(to page: PDFPage, at point: CGPoint, lineHeight: CGFloat, accent: NSColor, isStart: Bool, isPending: Bool = false) {
@@ -3017,20 +3012,7 @@ public final class InteractivePDFView: PDFView {
     }
 
     private func endpoint(for rect: HighlightRect, start: Bool) -> CGPoint {
-        let effectiveHeight = min(rect.height, 22.0)
-        let y: CGFloat
-        if rect.height > 24.0 {
-            // For block/box rects that couldn't be broken into lines,
-            // start is at the top of the box, end is at the bottom
-            y = start ? CGFloat(rect.y + rect.height) - CGFloat(effectiveHeight / 2)
-                      : CGFloat(rect.y) + CGFloat(effectiveHeight / 2)
-        } else {
-            y = CGFloat(rect.y + rect.height / 2)
-        }
-        return CGPoint(
-            x: start ? CGFloat(rect.x) : CGFloat(rect.x + rect.width),
-            y: y
-        )
+        rect.handlePoint(start: start)
     }
 
     private func pageIndex(of page: PDFPage, in document: PDFDocument) -> Int? {

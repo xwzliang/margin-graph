@@ -2677,3 +2677,18 @@ After Redo on an adjusted highlight, XCTest returned a hit point of
 (-1, -1) for Back at both 25 and 30 points wide. Check the enabled state
 and window bounds, tap its measured center as for Undo and Redo, then
 verify that the bookshelf opens and the edited passage persists.
+
+### Adjusting a draft PDF selection
+
+A selected card can remain active beneath a new text selection. Give the
+handle overlay one explicit target at a time. A draft updates PDFKit on
+release. Only a saved passage may issue a card edit and create Undo history.
+Leave native long presses to PDFKit and hide saved endpoints during Find.
+Keep the draft geometry with the surviving PDF view when the host changes.
+Clear it on a new search even if the search matches the same words.
+
+Use the Mac endpoint and stem calculations in page coordinates. Scale the
+stem with the PDF and keep the knob and touch area in screen points. At a
+viewport edge, clamp the touch area independently so the stem still meets
+the selected text. Verify the excerpt in the editor after dragging both
+ends, plus Undo and Redo after moving an existing highlight.

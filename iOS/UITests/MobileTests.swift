@@ -1999,6 +1999,69 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testAdjustDraftPDFSelection() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    app.buttons["Text Excerpt"].tap()
+    let heading = app.otherElements["Field notes"].firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 5))
+    let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
+    let end = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+    let first = app.descendants(matching: .any)["Start of selection"].firstMatch
+    let last = app.descendants(matching: .any)["End of selection"].firstMatch
+    XCTAssertTrue(last.waitForExistence(timeout: 5), app.debugDescription)
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    for wide in [!tablet, tablet] {
+      device.orientation = wide ? .landscapeLeft : .portrait
+      let aligned = NSPredicate { _, _ in
+        guard (app.frame.width > app.frame.height) == wide, first.exists, last.exists else { return false }
+        let line = heading.frame
+        return abs(first.frame.midX - line.minX) < 8 && abs(last.frame.midX - line.maxX) < line.width * 0.15
+      }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: aligned, object: app)], timeout: 6),
+                     .completed, app.debugDescription)
+    }
+    XCTAssertTrue(first.isHittable && last.isHittable)
+    let initialStart = first.frame.midX
+    let span = last.frame.midX - initialStart
+    XCTAssertGreaterThan(span, 80)
+    func move(_ handle: XCUIElement, by fraction: CGFloat) {
+      XCTAssertTrue(app.frame.contains(handle.frame))
+      let point = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: span * fraction, dy: 0)),
+                  withVelocity: .slow, thenHoldForDuration: 0.1)
+    }
+    move(last, by: -0.51)
+    let newEnd = last.frame.midX
+    XCTAssertLessThan(newEnd - initialStart, span * 0.65)
+    XCTAssertEqual(first.frame.midX, initialStart, accuracy: 3)
+    move(first, by: 0.18)
+    XCTAssertGreaterThan(first.frame.midX, initialStart + 8)
+    XCTAssertEqual(last.frame.midX, newEnd, accuracy: 3)
+    let bar = app.scrollViews["PDF selection actions"].firstMatch
+    XCTAssertTrue(bar.isHittable && app.frame.contains(bar.frame))
+    XCTAssertFalse(app.buttons["Undo"].firstMatch.isEnabled)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Adjusted draft selection"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tapSelectionAction("Excerpt", in: app)
+    let excerpt = app.textFields.matching(NSPredicate(format: "value MATCHES 'i?eld ?'")).firstMatch
+    XCTAssertTrue(excerpt.waitForExistence(timeout: 5), app.debugDescription)
+    app.buttons["Cancel"].firstMatch.tap()
+    app.buttons["Capture area"].tap()
+    XCTAssertTrue(last.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(first.exists || bar.exists)
+  }
+
   func testPDFTextDragAndHand() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
