@@ -3307,6 +3307,76 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testCardEditorKeyboardActions() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    app.buttons["Observation"].firstMatch.tap()
+    let editor = app.navigationBars["Edit Card"]
+    func open() {
+      app.buttons["Edit Card"].firstMatch.tap()
+      XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      XCTAssertEqual(app.textViews["Title"].value as? String, "Observation")
+    }
+    func cancel() {
+      app.typeKey(".", modifierFlags: .command)
+    }
+    open()
+    app.typeKey(.command, modifierFlags: [])
+    app.buttons["Purple"].tap()
+    let notes = app.textViews["Comments & Notes"]
+    notes.tap()
+    notes.typeText("\nSecond paragraph")
+    XCTAssertTrue((notes.value as? String)?.contains("\n") == true)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Card editor keyboard draft"
+    shot.lifetime = .keepAlways
+    add(shot)
+    cancel()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    open()
+    XCTAssertEqual(notes.value as? String, "What did we see?")
+    XCTAssertTrue(app.buttons["Blue"].isSelected)
+    let tag = app.textFields["Add tag..."]
+    tag.tap()
+    tag.typeText("field")
+    XCTAssertEqual(tag.value as? String, "field")
+    tag.typeText("\n")
+    XCTAssertTrue(editor.exists)
+    XCTAssertTrue(app.buttons["Remove tag field"].waitForExistence(timeout: 5), app.debugDescription)
+    tapCardEditorButton("Formatted notes", in: app)
+    let sheet = app.navigationBars["Formatted notes"]
+    let rich = app.textViews["Note text"]
+    rich.tap()
+    rich.typeText("\nDiscard")
+    XCTAssertTrue((rich.value as? String)?.contains("\n") == true)
+    cancel()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(editor.exists)
+    XCTAssertEqual(notes.value as? String, "What did we see?")
+    cancel()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    open()
+    app.buttons["Orange"].tap()
+    tapCardEditorButton("Formatted notes", in: app)
+    XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+    // Send the literal line feed through XCTest to exercise native Return.
+    app.typeKey("\n", modifierFlags: [])
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(editor.exists)
+    app.typeKey("\n", modifierFlags: [])
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5), app.debugDescription)
+    open()
+    XCTAssertTrue(app.buttons["Orange"].isSelected)
+  }
+
   func testCardEditorLayoutAndDraft() {
     continueAfterFailure = false
     let app = XCUIApplication()

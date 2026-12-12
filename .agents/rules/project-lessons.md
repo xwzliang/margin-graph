@@ -2446,3 +2446,20 @@ returns to the inline edits, while Cancel on the card discards both.
 Use the same TextKit table decoder and read-only fallback in both views.
 Exercise these boundaries by editing an actual table cell and reopening
 the card to check the surrounding cells.
+
+### Card editor keyboard shortcuts and nested sheets
+
+Keep one registration for the two editor shortcuts. The card owns the
+optional formatting draft, and both toolbars dispatch to the active
+draft. On iPad, registering Return on both sheets could save the card
+prematurely or leave Save unresponsive after Apply. Verify consecutive
+Return presses across dismissal, and cancel each sheet with unsaved
+changes. A focused multiline field needs Return for a paragraph and the
+tag field uses it to add a tag.
+
+On the iOS 18.1 simulator, XCTest’s named Return and literal carriage
+return did not submit the sheet. A literal line feed sent through
+`typeKey` exercised the same Save action as pressing Return directly
+in Simulator. Reopen the card and check its persisted color as well.
+
+[Apple’s default keyboard action](https://developer.apple.com/documentation/swiftui/keyboardshortcut/defaultaction)

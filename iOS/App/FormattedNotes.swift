@@ -99,11 +99,12 @@ private struct TablePreview: UIViewRepresentable {
   }
 }
 
-@MainActor final class NoteDraft: NSObject, ObservableObject, UITextViewDelegate {
+@MainActor final class NoteDraft: NSObject, ObservableObject, Identifiable, UITextViewDelegate {
   let view: UITextView
   var onTextChange: ((String) -> Void)?
   private let editingTable: Bool
   private var original = NSAttributedString(string: "")
+  @Published var applyError: String?
   @Published private(set) var readOnly = false
   @Published private(set) var changed = false
   @Published private(set) var bold = false
@@ -266,16 +267,10 @@ struct NoteSurface: UIViewRepresentable {
 }
 
 struct FormattedEditor: View {
-  @Binding private var card: NoteCard
-  @StateObject private var draft: NoteDraft
-  @Environment(\.dismiss) private var dismiss
+  @ObservedObject var draft: NoteDraft
+  let cancel: () -> Void
+  let apply: () -> Void
   @State private var expanded = false
-  @State private var error: String?
-
-  init(card: Binding<NoteCard>) {
-    _card = card
-    _draft = StateObject(wrappedValue: NoteDraft(card: card.wrappedValue))
-  }
 
   private func style(_ name: String, _ icon: String, _ active: Bool, _ action: Selector)
     -> some View
@@ -383,29 +378,22 @@ struct FormattedEditor: View {
       .navigationTitle("Formatted notes").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button(draft.readOnly ? "Done" : "Cancel") { dismiss() }
+          Button(draft.readOnly ? "Done" : "Cancel", action: cancel)
         }
         if !draft.readOnly {
           ToolbarItem(placement: .confirmationAction) {
-            Button("Apply") {
-              do {
-                var updated = card
-                try draft.apply(to: &updated)
-                card = updated
-                dismiss()
-              } catch { self.error = error.localizedDescription }
-            }
+            Button("Apply", action: apply)
           }
         }
       }
       .interactiveDismissDisabled(draft.changed)
       .alert(
         "Could not apply formatting",
-        isPresented: Binding(get: { error != nil }, set: { _ in error = nil })
+        isPresented: Binding(get: { draft.applyError != nil }, set: { _ in draft.applyError = nil })
       ) {
         Button("OK") {}
       } message: {
-        Text(error ?? "")
+        Text(draft.applyError ?? "")
       }
     }
   }

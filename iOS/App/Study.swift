@@ -539,7 +539,7 @@ struct Editor: View {
   private enum WritingField { case title, excerpt, notes }
   @FocusState private var writing: WritingField?
   @State private var deck: UUID?
-  @State private var formatting = false
+  @State private var formatter: NoteDraft?
   @State private var inlineDraft: NoteDraft?
   @State private var deleting = false
   @State private var addToLayer = true
@@ -611,7 +611,7 @@ struct Editor: View {
     } catch { self.error = error.localizedDescription }
   }
   private var wantsInlineComments: Bool {
-    wideComments && !linksOnly && !formatting && !(card.richComments ?? []).isEmpty
+    wideComments && !linksOnly && formatter == nil && !(card.richComments ?? []).isEmpty
   }
 
   private func finishInlineComments() throws {
@@ -625,7 +625,7 @@ struct Editor: View {
   private func openFormatting() {
     do {
       try finishInlineComments()
-      formatting = true
+      formatter = NoteDraft(card: card)
     } catch { self.error = error.localizedDescription }
   }
 
@@ -801,6 +801,30 @@ struct Editor: View {
     }
   }
 
+  private var editorHandlesKeys: Bool { !deleting && error == nil && formatter?.applyError == nil }
+
+  // Both sheets share these actions so dismissing one cannot unregister
+  // the other's keyboard shortcut.
+  private func cancelEditor() {
+    guard editorHandlesKeys else { return }
+    if formatter != nil { formatter = nil }
+    else { dismiss() }
+  }
+
+  private func saveEditor() {
+    guard editorHandlesKeys else { return }
+    if let formatter {
+      do {
+        var updated = card
+        try formatter.apply(to: &updated)
+        card = updated
+        self.formatter = nil
+      } catch { formatter.applyError = error.localizedDescription }
+    } else if canSave {
+      commit()
+    }
+  }
+
   private var editor: some View {
     NavigationStack {
       editorContent
@@ -812,14 +836,19 @@ struct Editor: View {
           }
         }
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { dismiss() }.buttonStyle(.bordered).controlSize(.small)
+          Button("Cancel", action: cancelEditor).buttonStyle(.bordered).controlSize(.small)
+            .keyboardShortcut(editorHandlesKeys ? .cancelAction : nil)
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { commit() }
-            .buttonStyle(.borderedProminent).tint(.blue).controlSize(.small).disabled(!canSave)
+          Button("Save", action: saveEditor)
+            .buttonStyle(.borderedProminent).tint(.blue).controlSize(.small)
+            .keyboardShortcut(editorHandlesKeys ? .defaultAction : nil)
+            .disabled(formatter == nil && !canSave)
         }
       }
-      .sheet(isPresented: $formatting) { FormattedEditor(card: $card) }
+      .sheet(item: $formatter) { draft in
+        FormattedEditor(draft: draft, cancel: cancelEditor, apply: saveEditor)
+      }
       .onChange(of: wantsInlineComments, initial: true) { _, wanted in
         if wanted {
           if inlineDraft == nil { inlineDraft = NoteDraft(card: card) }

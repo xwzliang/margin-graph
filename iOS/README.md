@@ -438,7 +438,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   several separated by commas and save. Scroll down for card links,
   review decks, and document actions. On iPadOS 18 and later, a regular
   window uses the Mac sheet dimensions when they fit. Compact windows
-  use the available screen width.
+  use the available screen width. With a hardware keyboard, Return saves
+  when no text field is active. While writing, Return starts a new line
+  or adds the tag you typed. Escape or Command-period cancels the active
+  editor. In **Formatted notes**, cancel returns to the card draft.
 - Copy actions also appear in **Notebook Settings → Copy from Card** and
   the outline row menu. **Copy Title** copies the stored title. **Copy
   Note Content** uses the excerpt, then notes, then title. **Copy Video
