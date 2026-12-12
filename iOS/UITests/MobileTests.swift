@@ -2223,6 +2223,10 @@ extension MobileTests {
 
   func testSavedPDFHighlightActions() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleEndpointPassage"]
     app.launch()
@@ -2260,7 +2264,9 @@ extension MobileTests {
     notebookDocumentAction("Cards on this page", in: app)
     let edited = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Active recall'")).firstMatch
     XCTAssertTrue(edited.waitForExistence(timeout: 6))
-    edited.tap()
+    // The trailing area of a wide row must also open the card.
+    edited.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+    XCTAssertTrue(app.textViews["Title"].waitForExistence(timeout: 5))
     XCTAssertEqual(app.textViews["Title"].value as? String, "Active recall")
   }
 

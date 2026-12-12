@@ -1522,6 +1522,8 @@ struct Reader: View {
                 }
               }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
           }.buttonStyle(.plain)
         }
         .overlay {

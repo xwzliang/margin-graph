@@ -2708,3 +2708,11 @@ buttons so clipping and the 44-point touch height do not change the
 silhouette. Clamp the horizontal offset when a wider pane can show more
 actions. Test by scrolling to Delete in a narrow pane and then verifying
 that both Copy and Delete are visible in the expanded pane.
+
+### Tapping rows in Cards on this page
+
+The landscape iPhone list showed the new card title, but tapping the
+center of the row left the picker open. SwiftUI plain buttons can limit
+taps to the short label. Expand the label to the available row width and
+give it a rectangular content shape. Exercise a tap near the trailing
+edge and verify the title in the editor that opens after dismissal.
