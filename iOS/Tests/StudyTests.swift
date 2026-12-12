@@ -6,6 +6,27 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  func testDocumentTabLayoutFitsThePaneAndRestoresFullControls() {
+    for width in stride(from: CGFloat(320), through: 900, by: 0.5) {
+      for count in [1, 2, 8] {
+        let layout = DocumentTabLayout(width: width, count: count)
+        let close: CGFloat = count > 1 ? 44 : 0
+        let actions: CGFloat = count > 1 ? 88 : 44
+        let tab = layout.labelLimit + close
+        let content = count == 2 ? 2 * tab + DocumentTabLayout.spacing : tab
+        XCTAssertGreaterThanOrEqual(layout.labelLimit, 44)
+        XCTAssertLessThanOrEqual(content + actions + layout.manageWidth + 2 * layout.inset, width)
+      }
+    }
+    let narrow = DocumentTabLayout(width: 320, count: 2)
+    XCTAssertTrue(narrow.compact)
+    XCTAssertFalse(narrow.showsFormat)
+    let wide = DocumentTabLayout(width: 565, count: 2)
+    XCTAssertFalse(wide.compact)
+    XCTAssertTrue(wide.showsFormat)
+    XCTAssertGreaterThan(wide.labelLimit, narrow.labelLimit)
+  }
+
   @MainActor func testNotebookViewportSharesMacCoordinatesAndHonorsDocumentPrecedence() throws {
     let db = try Database(inMemory: true)
     let book = Document(title: "A", filePath: "/A.pdf", md5: "first", totalPages: 1)

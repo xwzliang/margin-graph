@@ -310,7 +310,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   Use **Add Document…** in the manager or **+** beside the tabs to search the
   library and attach a book. The manager also opens from **Notebook Settings
   → Documents** when the tab bar is hidden. Tabs and close buttons have
-  44-point touch targets.
+  44-point touch targets. Two tabs share the available space. In a narrow
+  pane, **Manage** becomes a sliders icon and the titles take priority over
+  file icons. The down arrow shows the full titles. Longer tab lists scroll.
 - Tap a map card to show the floating toolbar and the blue action buttons along
   its bottom edge. **Add Comment** opens the editor, **Link** edits text links,
   and **Branch Style** cycles the card color. Zoom in for sibling, child and

@@ -357,6 +357,34 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   }
 }
 
+// Keep both tabs complete when possible. Longer lists scroll, but even
+// their longest tab must leave its title and close button in the viewport.
+struct DocumentTabLayout {
+  static let target: CGFloat = 44
+  static let spacing: CGFloat = 2
+  let compact: Bool
+  let inset: CGFloat
+  let manageWidth: CGFloat
+  let labelLimit: CGFloat
+  let visibleWidth: CGFloat
+
+  init(width: CGFloat, count: Int) {
+    let multiple = count > 1
+    let actions = Self.target * (multiple ? 2 : 1)
+    let fullManage: CGFloat = 80
+    let normalTab = 96 + Self.target
+    compact = multiple && width < 2 * normalTab + Self.spacing + actions + fullManage + 16
+    inset = compact ? 2 : 8
+    manageWidth = compact ? Self.target : fullManage
+    visibleWidth = max(0, width - actions - manageWidth - 2 * inset)
+    let perTab = count == 2 ? floor((visibleWidth - Self.spacing) / 2) : visibleWidth
+    labelLimit = max(Self.target, perTab - (multiple ? Self.target : 0))
+  }
+
+  var showsFormat: Bool { labelLimit >= 88 }
+  var labelInset: CGFloat { labelLimit >= 96 ? 8 : 2 }
+}
+
 // One row per pane. Use Mac icon spacing when it fits and give adjacent
 // controls the available width in the smallest supported split.
 struct NotebookToolbar<Content: View>: View {

@@ -2155,10 +2155,19 @@ struct Reader: View {
   }
 
   private var documentTabs: some View {
+    GeometryReader { geometry in
+      tabRow(DocumentTabLayout(width: geometry.size.width, count: books.count))
+    }
+    .frame(height: 44)
+    .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.93))
+    .overlay(alignment: .bottom) { Divider() }
+  }
+
+  private func tabRow(_ layout: DocumentTabLayout) -> some View {
     HStack(spacing: 0) {
       ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 2) {
+          HStack(spacing: DocumentTabLayout.spacing) {
             ForEach(books) { book in
               let active = pages.book?.id == book.id
               HStack(spacing: 0) {
@@ -2166,8 +2175,9 @@ struct Reader: View {
                   if !active { show(book) }
                 } label: {
                   DocumentTabLabel(format: DocumentFormatStyle(book.documentType), title: book.title,
-                                   active: active, count: books.count)
-                    .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44)
+                                   active: active, count: books.count, showsFormat: layout.showsFormat)
+                    .padding(.horizontal, layout.labelInset)
+                    .frame(minWidth: 44, maxWidth: layout.labelLimit, minHeight: 44)
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
                   .accessibilityLabel("Document tab " + book.title)
@@ -2193,11 +2203,14 @@ struct Reader: View {
               .id(book.id)
             }
           }
-          .padding(.leading, 8)
+          .padding(.leading, layout.inset)
           .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabContentWidth = $0 }
         }.accessibilityIdentifier("document.tabs")
         .onChange(of: pages.book?.id, initial: true) { _, id in
           if let id { proxy.scrollTo(id, anchor: .center) }
+        }
+        .onChange(of: layout.visibleWidth) { _, _ in
+          if let id = pages.book?.id { proxy.scrollTo(id, anchor: .center) }
         }
       }
       // Keep actions beside short tab lists and reachable when the tabs scroll.
@@ -2209,16 +2222,17 @@ struct Reader: View {
           Section("Study Documents (\(books.count))") { openDocuments }
         } label: { tabAction("All study documents", "chevron.down") }
       }
-      Spacer(minLength: 4)
+      Spacer(minLength: 0)
       Button { documentManager = .manage } label: {
-        ManageDocumentsLabel().fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        if layout.compact {
+          tabAction("Manage Notebook Documents", "slider.horizontal.3")
+        } else {
+          ManageDocumentsLabel().fixedSize().frame(width: layout.manageWidth, height: 44).contentShape(Rectangle())
+        }
       }
       .buttonStyle(.plain).accessibilityLabel("Manage Notebook Documents")
-      .padding(.trailing, 8)
+      .padding(.trailing, layout.inset)
     }.frame(maxWidth: .infinity, alignment: .leading)
-      .frame(height: 44)
-      .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.93))
-      .overlay(alignment: .bottom) { Divider() }
   }
 
   private func tabAction(_ title: String, _ symbol: String) -> some View {

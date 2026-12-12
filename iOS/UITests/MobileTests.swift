@@ -2541,6 +2541,80 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Excerpt 30s"].waitForExistence(timeout: 6))
   }
 
+  func testDocumentTabsFitAfterResizing() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launch()
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 10))
+    notebook.tap()
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 6))
+    if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
+      openNotebookSettings(app)
+      app.buttons["Place panes side by side"].tap()
+    }
+    let strip = app.scrollViews["document.tabs"]
+    let first = app.buttons["Document tab Field notes"]
+    let second = app.buttons["Document tab Companion"]
+    let manage = app.buttons["Manage Notebook Documents"]
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func checkTabs() {
+      let visible = strip.frame.insetBy(dx: -1, dy: -1)
+      var trailing = visible.minX
+      for button in [first, app.buttons["Close tab Field notes"], second, app.buttons["Close tab Companion"]] {
+        let rect = button.frame
+        XCTAssertTrue(visible.contains(rect), "\(button.label) \(rect) outside \(visible)")
+        XCTAssertGreaterThanOrEqual(rect.minX, trailing - 1)
+        XCTAssertGreaterThanOrEqual(rect.width, 43.5)
+        XCTAssertGreaterThanOrEqual(rect.height, 43.5)
+        XCTAssertTrue(button.isHittable)
+        trailing = rect.maxX
+      }
+      for button in [app.buttons["Add document"], app.buttons["All study documents"], manage] {
+        let rect = button.frame
+        XCTAssertGreaterThanOrEqual(rect.minX, trailing - 1)
+        XCTAssertTrue(app.frame.contains(rect))
+        XCTAssertGreaterThanOrEqual(rect.width, 43.5)
+        trailing = rect.maxX
+      }
+    }
+    grip.doubleTap()
+    XCTAssertEqual(grip.frame.midX, app.frame.midX, accuracy: 3)
+    capture("Equal pane document tabs")
+    let center = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let direction: CGFloat = strip.frame.midX > grip.frame.midX ? 1 : -1
+    center.press(forDuration: 0.2, thenDragTo: center.withOffset(
+      CGVector(dx: direction * (app.frame.width / 2 - 280), dy: 0)))
+    XCTAssertEqual(manage.frame.width, 44, accuracy: 1)
+    checkTabs()
+    capture("Narrow document tabs")
+    tapVisibleCenter(second, in: app)
+    XCTAssertTrue(second.isSelected)
+    checkTabs()
+    let narrowWidth = manage.frame.width
+    grip.doubleTap()
+    app.buttons["Collapse study pane"].tap()
+    XCTAssertTrue(app.buttons["Restore study pane"].waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(manage.frame.width, narrowWidth)
+    XCTAssertTrue(second.isSelected)
+    checkTabs()
+    capture("Expanded document tabs")
+    tapVisibleCenter(first, in: app)
+    XCTAssertTrue(first.isSelected)
+  }
+
   func testDocumentTabs() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

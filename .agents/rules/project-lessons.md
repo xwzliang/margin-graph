@@ -2554,3 +2554,14 @@ unchanged, so PDFKit need not send a page-change event. When leaving
 a single-page PDF, save the displayed page even without a pending
 scroll, and clear the previous continuous offset. Verify switching
 back through the all-documents list before scrolling again.
+
+### Fit document tabs to the actual reader pane
+
+A horizontal scroll view gives its children room for their ideal widths.
+On a 320-point pane the fixed controls used to leave less room than the
+first tab and its close button needed. Reserve the trailing controls and
+close targets before sizing titles. For two tabs, fit both into the row.
+For longer lists, keep the selected tab in view as the viewport changes.
+Measure the tab and close frames against the scroll viewport, since a
+button can be inside the window and still sit behind a neighboring tool.
+Verify the selected document survives a divider drag and pane expansion.

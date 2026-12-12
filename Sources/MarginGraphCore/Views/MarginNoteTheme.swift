@@ -204,6 +204,7 @@ struct DocumentTabLabel: View {
     let title: String
     let active: Bool
     let count: Int
+    var showsFormat = true
     @ScaledMetric(relativeTo: .caption) private var titleSize: CGFloat = 11.5
 
     private var tabTitleMaxWidth: CGFloat {
@@ -223,9 +224,11 @@ struct DocumentTabLabel: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: format.symbol)
-                .font(.system(size: 10))
-                .foregroundStyle(format.iconColor)
+            if showsFormat {
+                Image(systemName: format.symbol)
+                    .font(.system(size: 10))
+                    .foregroundStyle(format.iconColor)
+            }
             Text(title)
                 .font(.system(size: titleSize, weight: active ? .semibold : .regular))
                 .lineLimit(1)
