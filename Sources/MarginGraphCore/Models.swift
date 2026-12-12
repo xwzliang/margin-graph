@@ -306,6 +306,10 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
     public var createdAt: Date
     public var updatedAt: Date
 
+    var heading: String {
+        [title, highlightText, notesText].first { !$0.isEmpty } ?? "Untitled card"
+    }
+
     /// The plain text used by Copy Note Content in the map and PDF reader.
     var clipboardContent: String {
         if !highlightText.isEmpty { return highlightText }

@@ -1068,7 +1068,15 @@ struct Reader: View {
 
   private var mapHeader: some View {
     MapLayerMenu(anchors: maps.anchors, current: layer, canCreate: cards.count > maps.anchors.count,
-                 choose: chooseMapLayer, present: { layerSheet = $0 })
+                 choose: chooseMapLayer, present: { layerSheet = $0 }, freeform: freeformMapEnabled,
+                 toggleLayout: {
+                   mapPosition.arranging = false
+                   toolbarID = nil
+                   freeformMapEnabled.toggle()
+                 }, moveCards: {
+                   toolbarID = selected
+                   mapPosition.arranging = true
+                 })
   }
 
   private func chooseMapLayer(_ id: UUID?) {
@@ -1268,7 +1276,7 @@ struct Reader: View {
           try db.updateCard(c)
           try refresh()
         }
-      }, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery
+      }, freeform: freeformMapEnabled, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery
     ).id(map ? layer : nil)
       .environment(\.openURL, OpenURLAction { url in
         guard map, case let .openCard(id) = DeepLinkHandler.parse(url) else { return .systemAction }
@@ -1276,7 +1284,7 @@ struct Reader: View {
         return .handled
       })
       .overlay(alignment: .top) {
-        if map && !mapSearch.presented { mapHeader.padding(.top, 2) }
+        if map && !mapSearch.presented && !mapPosition.selecting { mapHeader.padding(.top, 2) }
       }
       .overlay {
         if map && mapSearch.panel != nil {

@@ -1562,7 +1562,7 @@ extension MobileTests {
     }
     tap("book-Field notes")
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
+    setMapLayout(freeform: true, in: app)
     tap("Zoom in")
     XCTAssertFalse(app.buttons["Practice"].exists)
     tap("Search MindMap")
@@ -1635,17 +1635,23 @@ extension MobileTests {
     if app.buttons["Collapse document"].isHittable { app.buttons["Collapse document"].tap() }
     let percentage = app.buttons["Map zoom percentage"]
     percentage.tap()
-    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    setMapLayout(freeform: true, in: app)
     let overview = app.descendants(matching: .any).matching(identifier: "Map overview").element
     overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     let card = app.buttons["Middle"]
     XCTAssertTrue(card.isHittable)
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
     let pointer = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.35))
+    // Move the pointer onto blank paper after the touch-based menu and overview taps.
+    pointer.hover()
     let before = card.frame
     pointer.scroll(byDeltaX: 0, deltaY: 80)
+    let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      abs(card.frame.midY - before.midY) > 4
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 4), .completed,
+                   "Before: \(before), after: \(card.frame)")
     XCTAssertEqual(percentage.label, "100%")
-    XCTAssertGreaterThan(abs(card.frame.midY - before.midY), 4, "Before: \(before), after: \(card.frame)")
   }
 
   func testFitMapUsesVisibleCardsAndCurrentPane() {
@@ -1668,7 +1674,7 @@ extension MobileTests {
       app.buttons["Place panes side by side"].tap()
     }
     grip.doubleTap()
-    if app.buttons["Use tree layout"].exists { app.buttons["Use tree layout"].tap() }
+    setMapLayout(freeform: false, in: app)
     // The toolbar accessibility frame can extend under the sensor housing.
     // Its actual edge buttons have six points of padding on either side.
     var pane: CGRect {
@@ -1757,7 +1763,7 @@ extension MobileTests {
     app.launch()
     app.buttons["book-Field notes"].tap()
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use tree layout"].exists { app.buttons["Use tree layout"].tap() }
+    setMapLayout(freeform: false, in: app)
     app.buttons["Fit map"].tap()
     let parent = app.buttons["Observation"]
     func key(_ key: XCUIKeyboardKey) { app.typeKey(key, modifierFlags: []) }
@@ -1809,7 +1815,7 @@ extension MobileTests {
     }
     app.buttons["book-Field notes"].tap()
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use tree layout"].exists { app.buttons["Use tree layout"].tap() }
+    setMapLayout(freeform: false, in: app)
     app.buttons["Fit map"].tap()
     let parent = app.buttons["Observation"], child = app.buttons["Evidence"]
     XCTAssertTrue(parent.isHittable && child.isHittable)
@@ -1841,7 +1847,7 @@ extension MobileTests {
     app.launch()
     app.buttons["book-Field notes"].tap()
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use tree layout"].exists { app.buttons["Use tree layout"].tap() }
+    setMapLayout(freeform: false, in: app)
     app.buttons["Fit map"].tap()
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
     let a = app.buttons["Observation"], b = app.buttons["Evidence"]
@@ -1855,9 +1861,9 @@ extension MobileTests {
     capture("Map reference arrows")
     app.buttons["Zoom out"].tap()
     XCTAssertTrue(a.isHittable && b.isHittable)
-    app.buttons["Use freeform layout"].tap()
+    setMapLayout(freeform: true, in: app)
     app.buttons["Fit map"].tap()
-    app.buttons["Move cards"].tap()
+    startMovingCards(in: app)
     let handle = app.descendants(matching: .any)["Move Evidence"].firstMatch
     let point = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     point.press(forDuration: 0.3, thenDragTo: point.withOffset(CGVector(dx: 50, dy: 44)))
@@ -1885,7 +1891,7 @@ extension MobileTests {
       chooseStudyMode("Map", in: app)
     }
     openMap()
-    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    setMapLayout(freeform: true, in: app)
     let percent = app.buttons["Map zoom percentage"]
     percent.tap()
     app.buttons["Zoom in"].tap()
@@ -1927,7 +1933,7 @@ extension MobileTests {
     XCTAssertTrue(book.waitForExistence(timeout: 10))
     book.tap()
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    setMapLayout(freeform: true, in: app)
     let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(divider.waitForExistence(timeout: 5))
     if abs(app.buttons["Collapse document"].frame.midY - divider.frame.midY) < 2 {
@@ -1989,7 +1995,7 @@ extension MobileTests {
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 5), app.debugDescription)
     grip.doubleTap()
-    if app.buttons["Use freeform layout"].exists { tapVisibleCenter(app.buttons["Use freeform layout"], in: app) }
+    setMapLayout(freeform: true, in: app)
     let percent = app.buttons["Map zoom percentage"]
     tapVisibleCenter(percent, in: app)
     tapVisibleCenter(app.buttons["Zoom in"], in: app)
@@ -2059,12 +2065,12 @@ extension MobileTests {
       app.buttons["Place panes side by side"].tap()
     }
     grip.doubleTap()
-    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    setMapLayout(freeform: true, in: app)
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
     let overview = app.descendants(matching: .any)["Map overview"].firstMatch
     let show = app.buttons["Show Overview Window"]
     let zoom = app.buttons["Zoom out"]
-    let mode = app.buttons["Move cards"]
+    let mode = app.buttons["map.mode.select"]
     let middle = app.buttons["Middle"]
     func capture(_ name: String) {
       let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -2075,7 +2081,7 @@ extension MobileTests {
     func checkControls(_ control: XCUIElement) {
       let frame = control.frame
       XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(frame))
-      for (button, width) in [(mode, 44.0), (app.buttons["Use tree layout"], 44), (zoom, 28),
+      for (button, width) in [(mode, 44.0), (app.buttons["map.mode.drag"], 44), (zoom, 28),
                               (app.buttons["Map zoom percentage"], 36), (app.buttons["Zoom in"], 28),
                               (app.buttons["Fit map"], 28)] {
         XCTAssertTrue(button.isHittable && app.frame.contains(button.frame))
@@ -2119,7 +2125,7 @@ extension MobileTests {
     XCTAssertEqual(zoom.frame.minX - leading, 62, accuracy: 1)
     XCTAssertEqual(mode.frame.midX - leading, 34, accuracy: 1)
     XCTAssertEqual(canvas.frame.maxY - mode.frame.midY, 38, accuracy: 1)
-    XCTAssertEqual(mode.frame.midY - app.buttons["Use tree layout"].frame.midY, 44, accuracy: 1)
+    XCTAssertEqual(mode.frame.midY - app.buttons["map.mode.drag"].frame.midY, 44, accuracy: 1)
     tapVisibleCenter(app.buttons["Hide Overview Window"], in: app)
     XCTAssertTrue(show.waitForExistence(timeout: 4))
     checkControls(show)
@@ -2140,7 +2146,7 @@ extension MobileTests {
     XCTAssertTrue(book.waitForExistence(timeout: 10))
     book.tap()
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    setMapLayout(freeform: true, in: app)
     let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(divider.waitForExistence(timeout: 4))
     if abs(app.buttons["Collapse document"].frame.midY - divider.frame.midY) < 2 {
@@ -2244,6 +2250,93 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Finish"].isHittable)
   }
 
+  func testMapMultiSelection() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = tablet ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    setMapLayout(freeform: true, in: app)
+    let choices = openMapLayoutMenu(in: app)
+    XCTAssertTrue(choices.buttons["Move cards"].isHittable)
+    capture("Freeform layout choices")
+    choices.buttons["Use tree layout"].tap()
+    let zoom = app.buttons["Map zoom percentage"]
+    zoom.tap()
+    let drag = app.buttons["map.mode.drag"], select = app.buttons["map.mode.select"]
+    XCTAssertTrue(drag.isSelected)
+    XCTAssertFalse(select.isSelected)
+    let first = app.buttons["Review branch"].firstMatch
+    let second = app.buttons["Active recall"].firstMatch
+    let a = first.frame, b = second.frame
+    let source = pdfTab(at: "1 / 2", in: app)
+    if tablet { XCTAssertTrue(source.exists) }
+    capture("Drag mode")
+    select.tap()
+    XCTAssertTrue(select.isSelected)
+    let count = app.staticTexts["map.selection.count"]
+    let copy = app.buttons["Copy selected cards"]
+    XCTAssertTrue(count.waitForExistence(timeout: 5))
+    XCTAssertEqual(count.label, "0 selected")
+    XCTAssertFalse(copy.isEnabled)
+    for item in [count, copy, app.buttons["Select all cards"], app.buttons["Clear selection"], app.buttons["Finish selecting"]] {
+      XCTAssertTrue(app.frame.contains(item.frame) && item.isHittable, item.debugDescription)
+      if tablet { XCTAssertLessThanOrEqual(item.frame.maxX, app.buttons["Notebook Settings"].frame.maxX + 6) }
+    }
+    func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+      app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
+    }
+    point(a.midX, a.midY).tap()
+    XCTAssertEqual(count.label, "1 selected")
+    XCTAssertTrue(first.isSelected)
+    point(b.midX, b.midY).tap()
+    XCTAssertEqual(count.label, "2 selected")
+    XCTAssertTrue(copy.isEnabled)
+    point(a.midX, a.midY).tap()
+    XCTAssertEqual(count.label, "1 selected")
+    app.buttons["Clear selection"].tap()
+    XCTAssertEqual(count.label, "0 selected")
+    let area = a.union(b)
+    point(area.maxX + 6, area.maxY + 6).press(forDuration: 0.1,
+      thenDragTo: point(area.minX - 6, area.minY - 6))
+    XCTAssertEqual(count.label, "2 selected")
+    XCTAssertTrue(first.isSelected && second.isSelected)
+    capture("Select mode")
+    if tablet { XCTAssertTrue(source.exists) }
+    app.buttons["Zoom in"].tap()
+    XCTAssertEqual(count.label, "2 selected")
+    XCTAssertTrue(first.isSelected)
+    XCTAssertGreaterThan(first.frame.width, a.width)
+    app.buttons["Clear selection"].tap()
+    XCTAssertTrue(first.frame.midX.isFinite && first.frame.midY.isFinite, first.debugDescription)
+    tapVisibleCenter(first, in: app)
+    XCTAssertEqual(count.label, "1 selected")
+    app.buttons["Select all cards"].tap()
+    XCTAssertEqual(count.label, "2 selected", "Folded children must remain excluded")
+    drag.tap()
+    XCTAssertTrue(count.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(drag.isSelected)
+    select.tap()
+    XCTAssertEqual(count.label, "0 selected")
+    app.buttons["Finish selecting"].tap()
+    XCTAssertTrue(app.buttons["Mind maps"].waitForExistence(timeout: 4))
+    zoom.tap()
+    XCTAssertEqual(first.frame.midX, a.midX, accuracy: 2)
+    XCTAssertEqual(first.frame.midY, a.midY, accuracy: 2)
+  }
+
   func testMapZoomBeyondVisibleCapsule() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -2255,7 +2348,7 @@ extension MobileTests {
     app.launch()
     app.buttons["book-Field notes"].tap()
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    setMapLayout(freeform: true, in: app)
     let percent = app.buttons["Map zoom percentage"]
     XCTAssertTrue(percent.waitForExistence(timeout: 5))
     percent.tap()
@@ -2329,7 +2422,7 @@ extension MobileTests {
     }
     tap("book-Field notes")
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
+    setMapLayout(freeform: true, in: app)
     var overview: XCUIElement { app.descendants(matching: .any).matching(identifier: "Map overview").element }
     XCTAssertTrue(overview.waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertEqual(overview.frame.width, 150, accuracy: 1)
@@ -2341,7 +2434,7 @@ extension MobileTests {
     XCTAssertTrue(middle.isHittable, app.debugDescription)
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
     for (name, width) in [("Zoom out", 28.0), ("Map zoom percentage", 36), ("Zoom in", 28),
-                          ("Fit map", 28), ("Move cards", 44)] {
+                          ("Fit map", 28), ("map.mode.select", 44)] {
       let button = app.buttons[name].firstMatch
       XCTAssertTrue(canvas.frame.contains(button.frame), "Floating control outside map: " + name)
       XCTAssertFalse(button.frame.intersects(overview.frame), name)
@@ -2385,7 +2478,7 @@ extension MobileTests {
     tap("Show Overview Window")
     XCTAssertTrue(overview.waitForExistence(timeout: 4), app.debugDescription)
     XCTAssertTrue(app.frame.contains(overview.frame))
-    tap("Use tree layout")
+    setMapLayout(freeform: false, in: app)
   }
 
   func testCreateNoteOnMapPaper() {
@@ -2408,7 +2501,7 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Save"].isEnabled)
     tap("Cancel")
     XCTAssertTrue(app.staticTexts["No cards yet"].exists)
-    if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
+    setMapLayout(freeform: true, in: app)
     tap("Zoom in")
     let target = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.30))
     let point = CGPoint(x: canvas.frame.minX + 0.12 * canvas.frame.width,
@@ -2433,7 +2526,7 @@ extension MobileTests {
     tap("Edit selected card")
     XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save and read page'")).firstMatch.exists)
     tap("Cancel")
-    tap("Use tree layout")
+    setMapLayout(freeform: false, in: app)
     XCTAssertTrue(saved.exists)
   }
 
@@ -2449,7 +2542,7 @@ extension MobileTests {
     }
     tap("book-Field notes")
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
+    setMapLayout(freeform: true, in: app)
     let overview = app.descendants(matching: .any)["Map overview"].firstMatch
     if !overview.exists { tap("Show Overview Window") }
     overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -2462,7 +2555,10 @@ extension MobileTests {
     let delta = CGVector(dx: canvas.frame.minX + canvas.frame.width * 0.16 - middle.frame.minX,
                          dy: canvas.frame.minY + canvas.frame.height * 0.15 - middle.frame.minY)
     let menu = app.buttons["New Note"]
-    let edge = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.15))
+    // Stay inside the paper, clear of the 44-point scrollbar and split grip.
+    // The 160-point menu still has to shift left to fit.
+    let edge = canvas.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.15))
+      .withOffset(CGVector(dx: -72, dy: 0))
     spot.press(forDuration: 0.8)
     XCTAssertTrue(menu.waitForExistence(timeout: 4), "First press on paper")
     canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7)).tap()
@@ -2498,7 +2594,7 @@ extension MobileTests {
     // the existing pinned card must survive both scrolling and zoom.
     XCTAssertEqual(saved.frame.minX - middle.frame.minX, delta.dx, accuracy: 3)
     XCTAssertEqual(saved.frame.minY - middle.frame.minY, delta.dy, accuracy: 3)
-    tap("Use tree layout")
+    setMapLayout(freeform: false, in: app)
   }
 
   func testFreeformMap() {
@@ -2513,7 +2609,7 @@ extension MobileTests {
     }
     tap("book-Field notes")
     chooseStudyMode("Map", in: app)
-    if !app.buttons["Move cards"].waitForExistence(timeout: 1) { tap("Use freeform layout") }
+    setMapLayout(freeform: true, in: app)
     tap("Zoom out")
     func capture(_ name: String) {
       let attachment = XCTAttachment(screenshot: app.screenshot())
@@ -2524,7 +2620,7 @@ extension MobileTests {
     assertMapCardCentered("Active recall", in: app)
     capture("Freeform card at rest")
     let original = app.buttons["Active recall"].frame
-    tap("Move cards")
+    startMovingCards(in: app)
     let handle = app.descendants(matching: .any)["Move Active recall"].firstMatch
     XCTAssertTrue(handle.waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertEqual(handle.frame.width, original.width, accuracy: 1)
@@ -2542,7 +2638,7 @@ extension MobileTests {
     chooseStudyMode("Outline", in: app)
     chooseStudyMode("Map", in: app)
     XCTAssertTrue(app.buttons["83%"].waitForExistence(timeout: 4))
-    tap("Move cards")
+    startMovingCards(in: app)
     handle.tap()
     XCTAssertTrue(app.frame.contains(app.buttons["Reset position"].frame))
     // Reopening the map centers the selected card. Measure the reset in this viewport.
@@ -2552,7 +2648,7 @@ extension MobileTests {
     XCTAssertEqual(beforeReset.midY - handle.frame.midY, moved.midY - original.midY, accuracy: 4)
     XCTAssertEqual(beforeReset.midX - handle.frame.midX, moved.midX - original.midX, accuracy: 4)
     tap("Done")
-    tap("Use tree layout")
+    setMapLayout(freeform: false, in: app)
     tap("Active recall")
     openSelectedEditor(app)
     tap("Cancel")
@@ -2570,9 +2666,9 @@ extension MobileTests {
     }
     tap("book-Field notes")
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use freeform layout"].exists { tap("Use freeform layout") }
+    setMapLayout(freeform: true, in: app)
     tap("Fit map")
-    tap("Move cards")
+    startMovingCards(in: app)
     func handle(_ title: String) -> XCUIElement {
       app.descendants(matching: .any)["Move " + title].firstMatch
     }
@@ -2597,7 +2693,7 @@ extension MobileTests {
     second.tap()
     XCTAssertTrue(app.buttons["Reset position"].isHittable)
     tap("Done")
-    tap("Use tree layout")
+    setMapLayout(freeform: false, in: app)
   }
 }
 
@@ -5260,6 +5356,12 @@ extension MobileTests {
 
   func testDragMapBranches() {
     continueAfterFailure = false
+    // In landscape on the Mini, the first card's top edge is in the
+    // system drag-autoscroll zone directly below the layer button.
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleMapDrag"]
     app.launch()
@@ -5275,7 +5377,7 @@ extension MobileTests {
     }
     button("book-Field notes").tap()
     chooseStudyMode("Map", in: app)
-    if app.buttons["Use tree layout"].exists { button("Use tree layout").tap() }
+    setMapLayout(freeform: false, in: app)
     button("Fit map").tap()
     drag("Review", onto: "Observe", edge: 0.03)
     XCTAssertTrue(button("Undo").isEnabled)
@@ -5284,6 +5386,8 @@ extension MobileTests {
     XCTAssertGreaterThan(button("Review").frame.midY, button("Observe").frame.midY)
     button("Redo").tap()
     XCTAssertLessThan(button("Review").frame.midY, button("Observe").frame.midY)
+    // Redo centers Review and can put Practice in the iPad Dock's gesture area.
+    button("Fit map").tap()
     drag("Practice", onto: "Observe")
     button("Fit map").tap()
     XCTAssertGreaterThan(button("Practice").frame.midX, button("Observe").frame.midX)
@@ -5561,6 +5665,34 @@ private func tapVisibleCenter(_ item: XCUIElement, in app: XCUIApplication) {
   XCTAssertTrue(app.frame.contains(frame), item.debugDescription)
   app.coordinate(withNormalizedOffset: .zero).withOffset(
     CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)).tap()
+}
+
+private func openMapLayoutMenu(in app: XCUIApplication) -> XCUIElement {
+  let trigger = app.buttons["Mind maps"].firstMatch
+  XCTAssertTrue(trigger.waitForExistence(timeout: 6))
+  tapVisibleCenter(trigger, in: app)
+  let choices = app.descendants(matching: .any)["Map layer choices"].firstMatch
+  XCTAssertTrue(choices.waitForExistence(timeout: 5))
+  XCTAssertTrue(app.frame.contains(choices.frame))
+  return choices
+}
+
+private func setMapLayout(freeform: Bool, in app: XCUIApplication) {
+  let menu = openMapLayoutMenu(in: app)
+  let choice = menu.buttons[freeform ? "Use freeform layout" : "Use tree layout"]
+  if choice.exists {
+    choice.tap()
+  } else {
+    XCTAssertTrue(menu.buttons[freeform ? "Use tree layout" : "Use freeform layout"].exists)
+    tapVisibleCenter(app.buttons["Mind maps"].firstMatch, in: app)
+  }
+  XCTAssertTrue(menu.waitForNonExistence(timeout: 4))
+}
+
+private func startMovingCards(in app: XCUIApplication) {
+  let menu = openMapLayoutMenu(in: app)
+  menu.buttons["Move cards"].tap()
+  XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 4))
 }
 
 private func openNotebookSettings(_ app: XCUIApplication) {

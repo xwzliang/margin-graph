@@ -428,10 +428,17 @@ device builds. The Mac app still builds through Swift Package Manager.
   Orange marks the current match and blue marks other matches. Search
   temporarily opens folded paths. Closing it restores the saved folds.
   Narrow panes put navigation below the search field.
+- **Drag** pans the map and lets you open individual cards. Choose
+  **Select** to tap several cards or drag a rectangle across them.
+  Tap a selected card to remove it or tap blank paper to clear the group.
+  **Select all cards** includes cards beyond the screen in the current
+  layer and skips folded descendants. **Copy selected cards** combines
+  their note content in map order, with a blank line between cards.
+  Tap **Drag** or the × to leave selection without copying.
 - The overview in the lower right shows the current map and outlines the
   visible area in blue. Tap or drag inside it to navigate. Use the × to
   hide it and the map icon to reopen it. VoiceOver offers four pan actions.
-  In a landscape split, the layout and move buttons can sit above the zoom
+  In a landscape split, the Drag and Select buttons can sit above the zoom
   row to keep the overview in the lower right. A narrower pane lifts the
   overview above the controls if there is room below the center of the map.
   Otherwise, tap the map icon to open it. Very small panes hide the icon
@@ -462,12 +469,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   Mac and mobile read the same order from the library. Older versions
   ignore the extra order field. Use the + or − beside a branch to fold it
   or show its children.
-- In **Map**, tap **Free** beside zoom to switch to saved freeform
-  positions. Tap **Move**, drag a card, then tap **Done** to pan or open
-  cards again. The card and
-  its connectors follow your finger. Each drop saves immediately. Tap a
+- Open the layer menu at the top of the map (**Main MindMap** or the
+  current layer name) and choose **Use freeform layout** to show saved
+  positions. Open it again and choose **Move cards**. Drag a card, then
+  tap **Done** to resume panning. The card and its connectors follow
+  your finger. Each drop saves immediately. Tap a
   positioned card and choose **Reset position** below the map to clear its coordinates.
-  **Tree** returns to tree layout without clearing positions. The app
+  **Use tree layout** in the same menu keeps the saved positions. The app
   remembers the view across notebooks. Overlapping cards are spaced apart
   on screen. The Mac tree uses positions as layout hints, so spacing can differ.
 - In a card, open **Formatted notes** to type or select text and apply bold,

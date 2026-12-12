@@ -113,6 +113,9 @@ struct MapLayerMenu: View {
   let canCreate: Bool
   let choose: (UUID?) -> Void
   let present: (LayerSheet) -> Void
+  let freeform: Bool
+  let toggleLayout: () -> Void
+  let moveCards: () -> Void
   @State private var expanded = false
 
   var body: some View {
@@ -178,9 +181,21 @@ struct MapLayerMenu: View {
         Text(MapLayerLabel.newTitle).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
           .contentShape(Rectangle())
       }.disabled(!canCreate)
+      Divider()
+      layoutAction(freeform ? "Use tree layout" : "Use freeform layout", action: toggleLayout)
+      if freeform { layoutAction("Move cards", action: moveCards) }
     }
     .font(.subheadline)
     .padding(.horizontal, 10)
+  }
+
+  private func layoutAction(_ title: String, action: @escaping () -> Void) -> some View {
+    Button {
+      expanded = false
+      action()
+    } label: {
+      Text(title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+    }
   }
 
   private func choice(_ title: String, id: UUID?) -> some View {

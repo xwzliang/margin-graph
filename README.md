@@ -9,6 +9,14 @@ The macOS app supports
 - Flashcard review with Spaced Repetition (SRS)
 - Native MarginNote 3 database compatibility & import
 
+## Selecting cards on the map
+
+Choose **Select** beside the zoom controls on Mac, iPhone or iPad.
+Click or tap a card to toggle it, or drag a rectangle to add several
+cards at once. **Select all cards** includes offscreen cards on the
+current map and skips folded descendants. **Copy selected cards**
+places the note content on the clipboard with blank lines between cards.
+Choose **Drag** to return to panning without copying.
 
 ## References and Org-roam
 

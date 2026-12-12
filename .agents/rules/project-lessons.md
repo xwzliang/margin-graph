@@ -2973,3 +2973,36 @@ match priority over the saved origin during resizing. Preserve ordinary
 panning when search is closed. Check both scopes with a distant child on
 a zoomed freeform map. A correct result count can coexist with an empty
 viewport.
+
+### Selecting multiple MindMap cards
+
+Anchor the selection targets to the painted card bounds before adding
+space for connectors. Resolve the anchors in the viewport after zooming
+and scrolling. Keep the group separate from the reader's current passage
+so sweeping across cards cannot jump the PDF or open a card editor.
+
+On iOS, a fully transparent shape returned a non-finite accessibility
+frame after clearing selection. Give each target a stable Color.clear
+surface with a rectangular content shape. Draw its selected state in an
+overlay. Test a second tap after zooming and clearing, and check both the
+selection count and the original reader position.
+
+In the branch drag test, Redo centers the moved branch. Fit the map
+before starting the next drag so the iPad Dock does not capture the
+press at the bottom edge.
+
+After tapping the layer menu and overview, explicitly hover over blank
+paper before sending the iPad simulator a wheel event. Waiting longer
+after scrolling alone left the center card stationary. Check that the
+card actually moves and that zoom stays constant. See Apple's
+[XCUICoordinate pointer actions](https://developer.apple.com/documentation/xcuiautomation/xcuicoordinate).
+
+On compact screens, a press four percent in from the right can land
+inside the scrollbar. Leave room for the 44-point hit area and split
+grip while keeping the press within half a menu width of the edge.
+Verify the menu still shifts inward and remains inside the pane.
+
+On a landscape iPad Mini, Fit at 150% put the first reorder destination
+in the system autoscroll area below the layer button. The device recording
+showed the target sliding down during the hold. Use portrait for the
+stationary drag test and exercise the landscape controls separately.

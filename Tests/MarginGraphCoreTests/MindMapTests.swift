@@ -4,6 +4,25 @@ import SwiftUI
 @testable import MarginGraphCore
 
 final class MindMapTests: XCTestCase {
+    func testMapSelectionTogglesSweepsAndCopiesInMapOrder() {
+        let topic = UUID()
+        let first = NoteCard(topicId: topic, title: "A", highlightText: "First")
+        let second = NoteCard(topicId: topic, title: "B", notesText: "Second")
+        let other = NoteCard(topicId: topic, title: "Other")
+        let frames = [first.id: CGRect(x: 10, y: 10, width: 50, height: 30),
+                      second.id: CGRect(x: 100, y: 10, width: 50, height: 30)]
+        var selection = MapSelection()
+        selection.apply(from: CGPoint(x: 120, y: 12), to: CGPoint(x: 118, y: 13), frames: frames)
+        XCTAssertEqual(selection.ids, [second.id])
+        selection.apply(from: CGPoint(x: 180, y: 20), to: CGPoint(x: 5, y: 20), frames: frames)
+        XCTAssertEqual(selection.ids, [first.id, second.id])
+        XCTAssertEqual(selection.text(in: [first, other, second]), "First\n\nSecond")
+        selection.toggle(first.id)
+        XCTAssertEqual(selection.text(in: [first, other, second]), "Second")
+        selection.apply(from: .zero, to: .zero, frames: frames)
+        XCTAssertTrue(selection.ids.isEmpty)
+    }
+
     @MainActor
     func testCardToolbarStaysInPaneAtEveryEdge() {
         for width: CGFloat in [280, 320, 410, 434, 1024] {

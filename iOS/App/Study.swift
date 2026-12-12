@@ -21,9 +21,6 @@ struct MapPaper: View {
 }
 
 extension NoteCard {
-  var heading: String {
-    [title, highlightText, notesText].first { !$0.isEmpty } ?? "Untitled card"
-  }
   var searchableText: String {
     ([title, highlightText, notesText] + tags + excerptSegments.map(\.text)).joined(separator: " ")
   }
@@ -206,16 +203,15 @@ struct Study: View {
   @Binding var toolbarID: UUID?
   let edits: MapEdits?
   let fold: (NoteCard) -> Void
-  @AppStorage("freeformMap") private var freeform = false
+  var freeform = false
   @Binding var zoom: CGFloat
   @Binding var overviewExpanded: Bool?
   @Binding var query: String
   @State private var drag = MapDrag()
   @State private var freeformDrag = FreeformDrag()
-  @State private var arranging = false
+  private var arranging: Bool { position.arranging }
   @State private var keys = MapKeyboardFocus()
   var body: some View {
-    let freeform = edits != nil && self.freeform
     let searching = map && search.presented && !search.query.isEmpty
     let rows = Branch.rows(cards, expanded: !map && !query.isEmpty, revealing: matchIDs)
     let parents = Set(cards.compactMap(\.groupNoteId))
@@ -227,7 +223,7 @@ struct Study: View {
       let visibleCards = rows.map(\.card)
       let cardWidth = TreeLayoutConfiguration().nodeSize.width
       let fitsDock = cardWidth >= MapCardDock.requiredWidth(buttons: 3, scale: zoom)
-      let dockID = arranging || !fitsDock ? nil : toolbarID
+      let dockID = arranging || position.selecting || !fitsDock ? nil : toolbarID
       let extra = dockID.map { [$0: MapCardDock.height(scale: zoom)] } ?? [:]
       let placement = MobileMapLayout(visibleCards, freeform: freeform, extraHeights: extra, foldable: parents)
       let layout = placement.tree
@@ -267,7 +263,7 @@ struct Study: View {
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
         width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
-        freeform: edits == nil ? .constant(false) : $freeform, arranging: $arranging, toolbarID: $toolbarID, action: perform, position: position,
+        freeform: freeform, toolbarID: $toolbarID, action: perform, position: position,
         resetPosition: { edits?.move($0, nil) }, clearTitle: { position.titleCard = nil; if edits != nil { keys.select() } },
         newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
       ) {
@@ -295,7 +291,7 @@ struct Study: View {
                 }, headerTap: canRename ? selectCard : nil,
                 headerDoubleTap: startTitle)
                 .frame(width: r.width, alignment: .topLeading)
-              let highlighted = (arranging ? toolbarID : selected) == row.id
+              let highlighted = !position.selecting && (arranging ? toolbarID : selected) == row.id
               let surface = label.mapCardSurface(border: tint.border, selected: highlighted)
               let selection = MapCardSelection(card: row.card, selected: highlighted,
                 select: selectCard, editTitle: canRename ? startTitle : nil)
@@ -318,9 +314,10 @@ struct Study: View {
                   MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
                 }
               }
+              .anchorPreference(key: MapSelectionBounds.self, value: .bounds) { position.selecting ? [row.id: $0] : [:] }
               .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
               .environment(\.colorScheme, .light)
-              .modifier(BranchDragSource(enabled: edits != nil && !editing && !freeform, card: row.card, cards: visibleCards,
+              .modifier(BranchDragSource(enabled: edits != nil && !editing && !freeform && !position.selecting, card: row.card, cards: visibleCards,
                                          frames: layout.frames, drag: drag, commit: commit))
               .frame(width: r.width, height: r.height, alignment: .topLeading)
               .offset(x: r.minX, y: r.minY)
@@ -1348,6 +1345,8 @@ struct MapPaperPlacement: Equatable {
 // Only lightweight overlays and the paper observe scrolling. Keep the tree
 // and PDF out of the per-frame update path.
 @Observable final class MapScrollPosition {
+  var selecting = false
+  var arranging = false
   var titleCard: NoteCard?
   var placement: MapPaperPlacement?
   var fitRequested = false
@@ -1591,8 +1590,8 @@ private struct ZoomCanvas<Content: View>: View {
   let search: MapSearch
   @Binding var zoom: CGFloat
   @Binding var overviewExpanded: Bool?
-  @Binding var freeform: Bool
-  @Binding var arranging: Bool
+  let freeform: Bool
+  private var arranging: Bool { position.arranging }
   @Binding var toolbarID: UUID?
   let action: (UUID, MapCardAction) -> Void
   let position: MapScrollPosition
@@ -1649,12 +1648,12 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   private var acceptsKeyboardCommands: Bool {
-    !browsing && editingTitleID == nil && !search.presented && !arranging && menu == nil
+    !browsing && editingTitleID == nil && !search.presented && !arranging && !position.selecting && menu == nil
   }
 
   private var cornerLayout: MapCornerLayout {
     MapCornerLayout(viewport: viewportSize, zoomWidth: controlMetrics.zoomWidth,
-                    modeCount: browsing ? 0 : (freeform ? 2 : 1), preference: overviewExpanded)
+                    modeCount: browsing ? 0 : 2, preference: overviewExpanded)
   }
 
   var body: some View {
@@ -1676,7 +1675,7 @@ private struct ZoomCanvas<Content: View>: View {
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
             .background {
               MapPaperOrigin(probe: paperProbe, cardAt: { point in
-                guard menu == nil, editingTitleID == nil, !arranging else { return nil }
+                guard menu == nil, editingTitleID == nil, !arranging, !position.selecting else { return nil }
                 let canvas = CGPoint(x: point.x / scale, y: point.y / scale)
                 return cards.last { frames[$0.id]?.contains(canvas) == true }?.id
               }, openCard: { id, point in
@@ -1839,6 +1838,14 @@ private struct ZoomCanvas<Content: View>: View {
             viewportReady = true
           }
         }
+        .accessibilityHidden(position.selecting)
+        .overlayPreferenceValue(MapSelectionBounds.self) { anchors in
+          if position.selecting {
+            MapSelectionOverlay(cards: cards, bounds: anchors) {
+              position.selecting = false
+            }
+          }
+        }
         .overlay(alignment: .topLeading) {
           if !arranging && editingTitleID == nil {
             MobileMapScrollbars(geometry: geometry, bounds: bounds, position: position,
@@ -1909,7 +1916,7 @@ private struct ZoomCanvas<Content: View>: View {
             }
           }.allowsHitTesting(menu != nil)
         }
-        if !arranging, !fitsDock, let id = toolbarID, let card = cards.first(where: { $0.id == id }) {
+        if !arranging, !position.selecting, !fitsDock, let id = toolbarID, let card = cards.first(where: { $0.id == id }) {
           ScrollView(.horizontal, showsIndicators: false) {
             MapCardDock(color: card.colorIndex, width: viewportSize.width) { action(id, $0) }
               .frame(minWidth: viewportSize.width)
@@ -1917,10 +1924,11 @@ private struct ZoomCanvas<Content: View>: View {
         }
         if freeform && arranging {
           HStack {
-            Text("Drag a card. Tap Done to pan.").font(.caption).foregroundStyle(.secondary)
+            Text("Drag a card.").font(.caption).foregroundStyle(.secondary)
             if let card = cards.first(where: { $0.id == toolbarID }), card.mindPos != nil {
               Button("Reset position") { resetPosition(card) }.font(.caption).frame(minHeight: 44)
             }
+            Button("Done") { endArrangement() }.frame(minHeight: 44)
           }.frame(minHeight: 44)
         }
       }
@@ -1928,7 +1936,7 @@ private struct ZoomCanvas<Content: View>: View {
       // indicator. Keep its native bounds aligned with the measured viewport.
       .padding(.bottom, 1 / displayScale)
       .overlay(alignment: .topLeading) {
-        if menu == nil, !arranging, let id = toolbarID, let frame = frames[id],
+        if menu == nil, !arranging, !position.selecting, let id = toolbarID, let frame = frames[id],
           let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card)
         {
           FloatingCardActions(card: frame, color: card.colorIndex, geometry: geometry,
@@ -1937,7 +1945,12 @@ private struct ZoomCanvas<Content: View>: View {
         }
       }
     }
-    .onDisappear { memory?.flush() }
+    .onDisappear {
+      memory?.flush()
+      position.selecting = false
+      if arranging { endArrangement() }
+    }
+    .onChange(of: search.presented) { if search.presented { position.selecting = false } }
     .onChange(of: viewportSize) { menu = nil }
     .onChange(of: menu?.cardID.map { frames[$0] != nil }) { _, visible in
       if visible == false { menu = nil }
@@ -1983,29 +1996,24 @@ private struct ZoomCanvas<Content: View>: View {
     proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center))
   }
 
+  private func endArrangement() {
+    toolbarID = nil
+    position.arranging = false
+  }
+
   private func layoutControls(horizontal: Bool) -> some View {
     let layout = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
     return layout {
-      layoutButton(freeform ? "Use tree layout" : "Use freeform layout",
-                   freeform ? "Tree" : "Free") {
-        arranging = false
-        freeform.toggle()
+      MapModeButton(selecting: false, active: !position.selecting && !arranging) {
+        if arranging { endArrangement() }
+        position.selecting = false
       }
-      if freeform {
-        layoutButton(arranging ? "Done" : "Move cards", arranging ? "Done" : "Move", selected: arranging) {
-          toolbarID = arranging ? nil : focus
-          arranging.toggle()
-        }
-      }
+      MapModeButton(selecting: true, active: position.selecting) {
+        endArrangement()
+        keyboard.abandon()
+        position.selecting = true
+      }.disabled(editingTitleID != nil)
     }
-  }
-
-  private func layoutButton(_ title: String, _ label: String, selected: Bool = false,
-                            action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      MapModeLabel(title: label, selected: selected)
-        .frame(width: MapCornerLayout.target, height: MapCornerLayout.target).contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityLabel(title).help(title)
   }
 
   private func fitMap() {

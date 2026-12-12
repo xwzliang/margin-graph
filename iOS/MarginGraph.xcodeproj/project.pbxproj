@@ -78,6 +78,7 @@
 		FDC112B71F6C426ABBB89401 /* Database+MindMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDC112B71F6C426ABBB89402 /* Database+MindMap.swift */; };
 		FDC112B71F6C426ABBB89301 /* AddToDeckSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDC112B71F6C426ABBB89302 /* AddToDeckSheet.swift */; };
 		FDC112B71F6C426ABBB89201 /* MapCardToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDC112B71F6C426ABBB89202 /* MapCardToolbar.swift */; };
+		FDC112B71F6C426AFFF19201 /* MapSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDC112B71F6C426AFFF19202 /* MapSelection.swift */; };
 		1235CD736E794358825CCA64 /* MindMapSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A908E3DD96324752A40EE0FF /* MindMapSearch.swift */; };
 		BE421A736E794358825CCA64 /* MindMapDragTargets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD12E3DD96324752A40EE0FF /* MindMapDragTargets.swift */; };
 		942D686A2AC02C3B0F6BE374 /* DeepLinkHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33EB03A78DA3D83DA85E1ECA /* DeepLinkHandler.swift */; };
@@ -256,6 +257,7 @@
 		FDC112B71F6C426ABBB89402 /* Database+MindMap.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "Database+MindMap.swift"; path = "../Sources/MarginGraphCore/Database+MindMap.swift"; sourceTree = "<group>"; };
 		FDC112B71F6C426ABBB89302 /* AddToDeckSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AddToDeckSheet.swift; path = ../Sources/MarginGraphCore/Views/AddToDeckSheet.swift; sourceTree = "<group>"; };
 		FDC112B71F6C426ABBB89202 /* MapCardToolbar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapCardToolbar.swift; path = ../Sources/MarginGraphCore/MindMap/MapCardToolbar.swift; sourceTree = "<group>"; };
+		FDC112B71F6C426AFFF19202 /* MapSelection.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapSelection.swift; path = ../Sources/MarginGraphCore/MindMap/MapSelection.swift; sourceTree = "<group>"; };
 		A908E3DD96324752A40EE0FF /* MindMapSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MindMapSearch.swift; path = ../Sources/MarginGraphCore/MindMap/MindMapSearch.swift; sourceTree = "<group>"; };
 		BD12E3DD96324752A40EE0FF /* MindMapDragTargets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MindMapDragTargets.swift; path = ../Sources/MarginGraphCore/MindMap/MindMapDragTargets.swift; sourceTree = "<group>"; };
 		8C2C28428148AFA85D281B62 /* Models.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Models.swift; path = ../Sources/MarginGraphCore/Models.swift; sourceTree = "<group>"; };
@@ -418,6 +420,7 @@
 				FDC112B71F6C426ABBB89402 /* Database+MindMap.swift */,
 				FDC112B71F6C426ABBB89302 /* AddToDeckSheet.swift */,
 				FDC112B71F6C426ABBB89202 /* MapCardToolbar.swift */,
+				FDC112B71F6C426AFFF19202 /* MapSelection.swift */,
 				A908E3DD96324752A40EE0FF /* MindMapSearch.swift */,
 				BD12E3DD96324752A40EE0FF /* MindMapDragTargets.swift */,
 				0737C10B2C9D432DBA7A1E9A /* OutlineHierarchy.swift */,
@@ -636,6 +639,7 @@
 				FDC112B71F6C426ABBB89401 /* Database+MindMap.swift in Sources */,
 				FDC112B71F6C426ABBB89301 /* AddToDeckSheet.swift in Sources */,
 				FDC112B71F6C426ABBB89201 /* MapCardToolbar.swift in Sources */,
+				FDC112B71F6C426AFFF19201 /* MapSelection.swift in Sources */,
 				1235CD736E794358825CCA64 /* MindMapSearch.swift in Sources */,
 				BE421A736E794358825CCA64 /* MindMapDragTargets.swift in Sources */,
 				42AEE74FC1EB40CE49BAAD6C /* OutlineHierarchy.swift in Sources */,

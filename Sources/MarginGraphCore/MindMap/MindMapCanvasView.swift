@@ -48,7 +48,7 @@ public struct MindMapCanvasView: View {
     @State private var dragTargets: MindMapDragTargets?
     @State private var lastDropTargetCheck: TimeInterval = 0
     @State private var dragLocations: [UUID: CGPoint] = [:]
-    @State private var canvasMode: String = "Drag" // "Drag" or "Select"
+    @State private var selecting = false
     @State private var isHoveringScrollbars = false
     @State private var showMiniMap = true
     @State private var selectedMapLayerID: UUID?
@@ -177,7 +177,7 @@ public struct MindMapCanvasView: View {
                 .focusEffectDisabled()
                 .modifier(MindMapKeyboardHandler(
                     selectedCardID: selectedCardID,
-                    isEditingTitle: editingCardTitleID != nil,
+                    blocksCardCommands: selecting || editingCardTitleID != nil,
                     cards: cards,
                     frames: frames,
                     visibleCardIDs: layout.visibleCardIDs,
@@ -403,10 +403,20 @@ public struct MindMapCanvasView: View {
             .allowsHitTesting(false)
 
             // Note Cards with Viewport Culling
-            cardsView(visibleCards: visibleCards, frames: frames, staticFrames: layout.frames, canvasSize: proxy.size)
+            ZStack(alignment: .topLeading) {
+                cardsView(visibleCards: visibleCards, frames: frames, staticFrames: layout.frames, canvasSize: proxy.size)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .accessibilityHidden(selecting)
+            .allowsHitTesting(!selecting)
+            .overlayPreferenceValue(MapSelectionBounds.self) { anchors in
+                if selecting {
+                    MapSelectionOverlay(cards: visibleCards, bounds: anchors) { selecting = false }
+                }
+            }
 
             // Dedicated MindMap Card Floating Toolbar
-            if activeToolbarOwner == .mindMap,
+            if !selecting, activeToolbarOwner == .mindMap,
                draggingCardID == nil,
                let selectedID = selectedCardID,
                let card = cards.first(where: { $0.id == selectedID }),
@@ -432,15 +442,12 @@ public struct MindMapCanvasView: View {
                     .zIndex(180)
             }
 
-            // Main MindMap Floating Header (MarginNote 3 signature)
-            HStack {
-                Spacer()
+            if !selecting {
                 mainMindMapHeader
-                Spacer()
+                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .zIndex(150)
             }
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .zIndex(150)
 
             // Draggable Vertical & Horizontal Scrollbars
             scrollBars(proxy: proxy, frames: frames)
@@ -521,7 +528,7 @@ public struct MindMapCanvasView: View {
 
         ForEach(culledCards, id: \.id) { card in
             if let frame = frames[card.id] {
-                let isCardSelected = selectedCardID == card.id
+                let isCardSelected = !selecting && selectedCardID == card.id
                 let isTargeted = hoverTargetCardID == card.id
                 let isBeingDragged = draggingCardID == card.id
                 let extraHeight: CGFloat = isCardSelected ? 28 : 0
@@ -572,6 +579,7 @@ public struct MindMapCanvasView: View {
                     onOpenNoteLink?(url)
                     return .handled
                 })
+                .anchorPreference(key: MapSelectionBounds.self, value: .bounds) { selecting ? [card.id: $0] : [:] }
                 .frame(width: frame.width, height: frame.height + extraHeight, alignment: .top)
                 .overlay {
                     if isCurrentMatch {
@@ -679,17 +687,13 @@ public struct MindMapCanvasView: View {
     private var bottomLeftControls: some View {
         HStack(alignment: .bottom, spacing: MapControlMetrics.groupSpacing) {
             VStack(spacing: MapControlMetrics.modeSpacing) {
-                Button { canvasMode = "Drag" } label: {
-                    MapModeLabel(title: "Drag", selected: canvasMode == "Drag")
+                MapModeButton(selecting: false, active: !selecting) { selecting = false }
+                MapModeButton(selecting: true, active: selecting) {
+                    showingMapLayers = false
+                    selecting = true
                 }
-                .marginNoteTooltip("Pan / Drag Canvas")
-
-                Button { canvasMode = "Select" } label: {
-                    MapModeLabel(title: "Select", selected: canvasMode == "Select")
-                }
-                .marginNoteTooltip("Multi-Select Cards")
+                .disabled(editingCardTitleID != nil)
             }
-            .buttonStyle(.plain)
 
             MapZoomControls(scale: viewport.zoomScale) {
                 withAnimation(.easeOut(duration: 0.10)) { viewport.zoomOut(factor: 1.20) }
@@ -976,7 +980,7 @@ private struct ScrollWheelCatcherView: NSViewRepresentable {
 
 private struct MindMapKeyboardHandler: ViewModifier {
     let selectedCardID: UUID?
-    let isEditingTitle: Bool
+    let blocksCardCommands: Bool
     let cards: [NoteCard]
     let frames: [UUID: CGRect]
     let visibleCardIDs: Set<UUID>
@@ -991,7 +995,7 @@ private struct MindMapKeyboardHandler: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onKeyPress(.delete) {
-                guard !isEditingTitle else { return .ignored }
+                guard !blocksCardCommands else { return .ignored }
                 if let id = selectedCardID {
                     onDeleteCard?(id)
                     return .handled
@@ -999,7 +1003,7 @@ private struct MindMapKeyboardHandler: ViewModifier {
                 return .ignored
             }
             .onKeyPress(.return) {
-                guard !isEditingTitle else { return .ignored }
+                guard !blocksCardCommands else { return .ignored }
                 if let id = selectedCardID {
                     onNewSibling?(id)
                     return .handled
@@ -1007,7 +1011,7 @@ private struct MindMapKeyboardHandler: ViewModifier {
                 return .ignored
             }
             .onKeyPress(.tab) {
-                guard !isEditingTitle else { return .ignored }
+                guard !blocksCardCommands else { return .ignored }
                 if let id = selectedCardID {
                     onNewChild?(id)
                     return .handled
@@ -1015,7 +1019,7 @@ private struct MindMapKeyboardHandler: ViewModifier {
                 return .ignored
             }
             .onKeyPress(.space) {
-                guard !isEditingTitle else { return .ignored }
+                guard !blocksCardCommands else { return .ignored }
                 if let id = selectedCardID, let card = cards.first(where: { $0.id == id }) {
                     onEditCard?(card)
                     return .handled
@@ -1023,7 +1027,7 @@ private struct MindMapKeyboardHandler: ViewModifier {
                 return .ignored
             }
             .onKeyPress(.rightArrow) {
-                guard !isEditingTitle else { return .ignored }
+                guard !blocksCardCommands else { return .ignored }
                 if let curID = selectedCardID {
                     if let targetID = MindMapCanvasView.nextCardID(from: curID, direction: .right, cards: cards, frames: frames, visibleCardIDs: visibleCardIDs),
                        let targetCard = cards.first(where: { $0.id == targetID }) {
@@ -1037,7 +1041,7 @@ private struct MindMapKeyboardHandler: ViewModifier {
                 return .ignored
             }
             .onKeyPress(.leftArrow) {
-                guard !isEditingTitle else { return .ignored }
+                guard !blocksCardCommands else { return .ignored }
                 if let curID = selectedCardID {
                     if let targetID = MindMapCanvasView.nextCardID(from: curID, direction: .left, cards: cards, frames: frames, visibleCardIDs: visibleCardIDs),
                        let targetCard = cards.first(where: { $0.id == targetID }) {
@@ -1051,7 +1055,7 @@ private struct MindMapKeyboardHandler: ViewModifier {
                 return .ignored
             }
             .onKeyPress(.downArrow) {
-                guard !isEditingTitle else { return .ignored }
+                guard !blocksCardCommands else { return .ignored }
                 if let curID = selectedCardID {
                     if let targetID = MindMapCanvasView.nextCardID(from: curID, direction: .down, cards: cards, frames: frames, visibleCardIDs: visibleCardIDs),
                        let targetCard = cards.first(where: { $0.id == targetID }) {
@@ -1065,7 +1069,7 @@ private struct MindMapKeyboardHandler: ViewModifier {
                 return .ignored
             }
             .onKeyPress(.upArrow) {
-                guard !isEditingTitle else { return .ignored }
+                guard !blocksCardCommands else { return .ignored }
                 if let curID = selectedCardID {
                     if let targetID = MindMapCanvasView.nextCardID(from: curID, direction: .up, cards: cards, frames: frames, visibleCardIDs: visibleCardIDs),
                        let targetCard = cards.first(where: { $0.id == targetID }) {
