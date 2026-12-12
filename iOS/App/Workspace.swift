@@ -229,6 +229,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   var findingText: FocusState<Bool>.Binding
   var editingPage: Bool
   let revealSource: Int
+  let willSwapMap: () -> Void
   @State var showWide = true
   @State var showNarrow = false
   let menuAnchor: NotebookMenuAnchor?
@@ -299,6 +300,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           visible.wrappedValue = !both
         },
         swap: {
+          if !showOutline { willSwapMap() }
           reversed.wrappedValue.toggle()
           swapRevision += 1
         }, stack: { preferStack.toggle() })

@@ -285,7 +285,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   visible, ⌘+ or ⌘= zooms in and ⌘− zooms out in 20% steps around the
   center of the map. ⌘0 restores 100%, like **Actual Size** on Mac.
   Reopening a document restores the main MindMap’s last position and zoom.
-  The visible map stays in place when you resize the split or rotate the device.
+  The visible map stays in place when you resize the split, swap panes or
+  rotate the device, even when you have panned between distant cards.
   A document without a saved position uses the notebook’s position. Opening a
   link to a specific card takes you to that card.
   On iPad, hold Command while scrolling with a mouse or trackpad to zoom

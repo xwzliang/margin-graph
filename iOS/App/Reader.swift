@@ -963,7 +963,8 @@ struct Reader: View {
 
   private var workspace: some View {
     NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText, editingPage: jump,
-                      revealSource: revealSource, showWide: initialStudySplit ?? true,
+                      revealSource: revealSource, willSwapMap: { mapPosition.originBeforeSwap = mapPosition.origin },
+                      showWide: initialStudySplit ?? true,
                       showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       VStack(spacing: 0) {
         documentTools(layout)

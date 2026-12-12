@@ -2637,3 +2637,12 @@ Attach pointer hover tracking to the paper scroll view. On iPad, a hover
 handler on the full-size transparent scrollbar overlay blocked branch
 taps, finger panning and wheel scrolling even though both bars worked.
 Exercise those three interactions alongside the scrollbar gestures.
+
+### Carry live map coordinates through a pane swap
+
+Swapping panes deliberately recreates the canvas to refresh hit testing.
+The saved-document fallback uses Fit when no card intersects a restored
+viewport. Applying it to a live swap changed a view of blank paper from
+120% to 60%. Capture the paper origin before changing the pane identity
+and use the existing resize path once on the new canvas. Test both swap
+directions at non-default zoom with the viewport between distant cards.

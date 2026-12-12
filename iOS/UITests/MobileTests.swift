@@ -1346,6 +1346,65 @@ extension MobileTests {
     add(picture)
   }
 
+  func testSwapPreservesBlankMapViewport() throws {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleOverview"]
+    app.launch()
+    let book = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 10))
+    book.tap()
+    chooseStudyMode("Map", in: app)
+    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(divider.waitForExistence(timeout: 5))
+    if abs(app.buttons["Collapse document"].frame.midY - divider.frame.midY) < 2 {
+      notebookSetting("Place panes side by side", in: app)
+    }
+    divider.doubleTap()
+    let overview = app.descendants(matching: .any)["Map overview"].firstMatch
+    XCTAssertTrue(overview.waitForExistence(timeout: 5))
+    let zoom = app.buttons["Map zoom percentage"]
+    tapVisibleCenter(app.buttons["Zoom in"], in: app)
+    XCTAssertEqual(zoom.label, "120%")
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func center() throws -> [Int] {
+      let value = try XCTUnwrap(overview.value as? String)
+      let numbers = value.components(separatedBy: ", ").compactMap { Int($0.filter(\.isNumber)) }
+      XCTAssertEqual(numbers.count, 2)
+      return numbers
+    }
+    // The cards are 1,200 points apart. This point is deliberately between them.
+    overview.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.26)).tap()
+    let originalCenter = try center()
+    capture("Blank paper before swap")
+    for name in ["Blank paper after swap", "Blank paper after return"] {
+      let wasLeft = canvas.frame.midX < divider.frame.midX
+      openNotebookSettings(app)
+      app.buttons["Swap panes"].firstMatch.tap()
+      let moved = NSPredicate { _, _ in (canvas.frame.midX < divider.frame.midX) != wasLeft }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moved, object: app)], timeout: 5),
+                     .completed)
+      capture(name)
+      XCTAssertEqual(zoom.label, "120%")
+      for (before, after) in zip(originalCenter, try center()) {
+        XCTAssertEqual(before, after, accuracy: 2)
+      }
+    }
+    overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(app.buttons["Middle"].isHittable)
+  }
+
   func testResizeKeepsPannedMapInPlace() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
