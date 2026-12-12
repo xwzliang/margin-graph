@@ -894,6 +894,18 @@ final class MindMapTests: XCTestCase {
         XCTAssertEqual(MarginNoteTheme.topToolbarHeight, 44.0)
     }
 
+    func testStudyToolbarReservesNineTargetsBeforeExpandingGaps() {
+        typealias Bar = MarginNoteTheme.Toolbar
+        XCTAssertEqual(Bar.studySpacing(available: 240), 0)
+        XCTAssertEqual(Bar.studySpacing(available: 320 - 2 * Bar.studyInset), 4.25)
+        XCTAssertEqual(Bar.studySpacing(available: 318), 6)
+        XCTAssertEqual(Bar.studySpacing(available: 700), 6)
+        XCTAssertEqual(Bar.studyInset + Bar.toolWidth / 2, 23)
+        XCTAssertEqual(Bar.documentInset + Bar.toolWidth / 2, 29)
+        XCTAssertEqual(Bar.documentInset + Bar.utilityWidth / 2, 30)
+        XCTAssertEqual((Bar.bookmarkWidth + Bar.disclosureWidth) / 2 + Bar.bookmarkSpacing, 24)
+    }
+
     @MainActor
     func testSelectedCardHeaderFillsWidthWithoutWhiteBorder() {
         let card = NoteCard(

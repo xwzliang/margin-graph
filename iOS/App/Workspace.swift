@@ -441,19 +441,36 @@ struct DocumentTabPicker: View {
   }
 }
 
-// One row per pane. Use Mac icon spacing when it fits and give adjacent
-// controls the available width in the smallest supported split.
+// Split each gap between the adjacent buttons. This keeps Mac icon
+// centers while making the entire row tappable on a touch screen.
+struct NotebookToolbarLayout {
+  static let compactInset: CGFloat = 6
+  let inset: CGFloat
+  let available: CGFloat
+  let width: CGFloat
+
+  init(pane: CGFloat, slots: Int, study: Bool) {
+    let edge = MarginNoteTheme.Toolbar.studyInset
+    let gap = MarginNoteTheme.Toolbar.studySpacing(available: pane - 2 * edge)
+    inset = study ? edge - gap / 2 : Self.compactInset
+    available = max(0, pane - 2 * inset)
+    width = min(MarginNoteTheme.Toolbar.toolWidth + MarginNoteTheme.topToolbarButtonSpacing,
+                available / CGFloat(max(1, slots)))
+  }
+}
+
 struct NotebookToolbar<Content: View>: View {
   let slots: Int
+  var study = false
   @ViewBuilder let content: (_ buttonWidth: CGFloat, _ available: CGFloat) -> Content
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     GeometryReader { geometry in
-      let width = max(0, geometry.size.width - 12)
-      HStack(spacing: 0) { content(min(36, width / CGFloat(max(1, slots))), width) }
+      let row = NotebookToolbarLayout(pane: geometry.size.width, slots: slots, study: study)
+      HStack(spacing: 0) { content(row.width, row.available) }
         .buttonStyle(.plain)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, row.inset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .frame(height: MarginNoteTheme.topToolbarHeight)
@@ -465,19 +482,69 @@ struct NotebookToolbar<Content: View>: View {
 }
 
 struct PaneTool: View {
+  enum Style {
+    case annotation, back, history, study, share, pageNumber, search, contents
+    case bibliography, bookmark, disclosure, appearance, options
+
+    var size: CGFloat {
+      switch self {
+      case .share: 12
+      case .pageNumber: 15
+      case .bibliography: 14
+      case .disclosure: 8
+      default: MarginNoteTheme.Toolbar.iconSize
+      }
+    }
+
+    var box: CGFloat {
+      switch self {
+      case .pageNumber: 28
+      case .search, .contents, .bibliography, .bookmark, .disclosure: 24
+      default: 26
+      }
+    }
+
+    func weight(selected: Bool) -> Font.Weight {
+      switch self {
+      case .back: .semibold
+      case .study, .share, .search: selected ? .bold : .regular
+      case .annotation, .contents: selected ? .semibold : .regular
+      case .disclosure: .bold
+      case .appearance: .medium
+      default: .regular
+      }
+    }
+  }
+
   let title: String
   let icon: String
   let width: CGFloat
+  var style: Style = .annotation
   var selected = false
   let action: () -> Void
   @Environment(\.isEnabled) private var enabled
+  @Environment(\.colorScheme) private var scheme
+  private var tint: Color {
+    if !enabled { return Color.secondary.opacity(0.35) }
+    if selected { return style == .pageNumber ? .accentColor : MarginNoteTheme.Toolbar.selection }
+    switch style {
+    case .back, .history: return .primary
+    case .study, .share: return .secondary
+    default: return scheme == .dark ? Color.primary.opacity(0.75) : Color(white: style == .disclosure ? 0.45 : 0.35)
+    }
+  }
+  private var highlight: Color {
+    guard selected, style != .bookmark, style != .disclosure else { return .clear }
+    return tint.opacity(style == .annotation || style == .study || style == .share ? 0.15 : 0.12)
+  }
   var body: some View {
     Button(action: action) {
       Image(systemName: icon)
-        .font(.system(size: 14, weight: selected ? .semibold : .regular))
-        .foregroundStyle(selected ? MarginNoteTheme.cursorBlue : Color.primary.opacity(enabled ? 0.72 : 0.25))
-        .frame(width: min(width, 26), height: 26)
-        .background(selected ? MarginNoteTheme.cursorBlue.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 4))
+        .font(.system(size: style.size, weight: style.weight(selected: selected)))
+        .foregroundStyle(tint)
+        .offset(y: style == .share ? -0.5 : 0)
+        .frame(width: min(width, style.box), height: style.box)
+        .background(highlight, in: RoundedRectangle(cornerRadius: 4))
         .frame(width: width, height: MarginNoteTheme.topToolbarHeight)
         .contentShape(Rectangle())
     }.accessibilityLabel(title).accessibilityIdentifier(title)

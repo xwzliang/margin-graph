@@ -548,7 +548,7 @@ struct InkToolbar: View {
         history(width: width)
         if !layout.scrolls { Divider().frame(width: width, height: 16) }
       }
-      tool(.move, .hand, width: width)
+      tool(.move, .hand, width: width).padding(.leading, layout.leading)
       PaneTool(title: MarginNotePDFTool.text.tooltipTitle, icon: MarginNotePDFTool.text.icon,
                width: width) { leave(for: .text) }
       PaneTool(title: "Capture area", icon: MarginNotePDFTool.marquee.icon,

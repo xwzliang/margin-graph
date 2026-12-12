@@ -13,8 +13,8 @@ struct StudyMindMapPane<Content: View>: View {
         case settings
     }
 
-    private let selectionColor = Color(red: 0.15, green: 0.45, blue: 0.85)
-    private let buttonWidth: CGFloat = 30
+    private let selectionColor = MarginNoteTheme.Toolbar.selection
+    private let buttonWidth = MarginNoteTheme.Toolbar.toolWidth
 
     var body: some View {
         VStack(spacing: 0) {
@@ -43,12 +43,11 @@ struct StudyMindMapPane<Content: View>: View {
     private var toolbar: some View {
         GeometryReader { geometry in
             // Keep nine full-size hit targets and eight gaps even at the minimum split width.
-            let availableForGaps = geometry.size.width - 9 * buttonWidth
-            let spacing = min(MarginNoteTheme.topToolbarButtonSpacing, max(0, availableForGaps / 8))
+            let spacing = MarginNoteTheme.Toolbar.studySpacing(available: geometry.size.width)
             toolbarButtons(spacing: spacing)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, MarginNoteTheme.Toolbar.studyInset)
         .frame(height: MarginNoteTheme.topToolbarHeight)
         .background(MarginNoteTheme.headerBarBackground)
         .overlay(alignment: .bottom) {
@@ -115,7 +114,7 @@ struct StudyMindMapPane<Content: View>: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: iconSize ?? 13, weight: isSelected ? .bold : weight))
+                .font(.system(size: iconSize ?? MarginNoteTheme.Toolbar.iconSize, weight: isSelected ? .bold : weight))
                 .foregroundStyle(isSelected ? selectionColor : color)
                 .offset(y: iconOffsetY)
                 .frame(width: 26, height: 26)

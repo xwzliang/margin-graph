@@ -2877,3 +2877,24 @@ unhittable even with its frame inside the strip. Check the selected
 state, frame and result of tapping visible screen coordinates. Verify
 the tool changes after scrolling in both directions and returning
 from an ink draft. Keep the document utilities stationary.
+
+### Notebook toolbar geometry
+
+Check symbol centers as well as toolbar height. The Mac uses different
+widths for annotation tools, utilities and the bookmark disclosure. Share
+the Mac dimensions and give adjacent touch targets the intervening space.
+Keep the bookmark and its chevron 24 points apart at full width. Use the
+same leading inset and tool group divider for the ink draft so the pen
+stays under the finger when the toolbar changes.
+
+Test both sides of the scrolling threshold, including reflowable books
+and single panes. Measure the visible buttons in the running app. Check
+that each target fits within the window and that opening the edge panels
+does not displace the toolbar.
+
+In the compact EPUB reader, XCTest reported identical frames for
+the offscreen Text Box tool and the visible Table of Contents button
+after closing Reading Appearance. An accessibility scroll failed on
+the fixed button. Wait for the panel to disappear, check the button
+is outside the scroll strip, tap its visible center and verify that
+the requested chapter becomes available.

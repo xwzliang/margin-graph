@@ -320,8 +320,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   Undo and Redo stay visible when unavailable. The document toolbar provides
   rectangle, lasso and crop tools, ink, Text Box, Select Area, search,
   contents, bibliography, bookmarks, reading appearance
-  for reflowable documents and Document Options. The annotation tools return
-  to a single fully visible group as the pane widens. The PDF uses a shadow-free half-point
+  for reflowable documents and Document Options. Tap the bookmark to mark
+  the page or the adjacent arrow to open the list. The two pane toolbars
+  use the Mac icon positions when space permits. Touch targets extend
+  through the full toolbar height. Narrowing the pane reduces horizontal
+  spacing first, then lets the annotation tools scroll independently.
+  Widening it restores the complete row. The PDF uses a shadow-free half-point
   page break. Swapping panes moves each toolbar with its content. Drag the
   center grip to resize, double-tap it for equal panes,
   or tap either arrow to collapse that side. The arrows run along the

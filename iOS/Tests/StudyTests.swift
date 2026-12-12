@@ -6,6 +6,23 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  func testNotebookToolbarCentersMatchMac() {
+    for pane in stride(from: CGFloat(320), through: 900, by: 0.5) {
+      let row = NotebookToolbarLayout(pane: pane, slots: 9, study: true)
+      XCTAssertEqual(row.inset + row.width / 2, 23, accuracy: 0.001)
+      XCTAssertEqual(row.width, min(36, (pane - 46) / 8), accuracy: 0.001)
+      XCTAssertLessThanOrEqual(row.width * 9, row.available + 0.001)
+    }
+    let pdf = PDFToolLayout(available: 720 - 12, split: true, reflow: false)
+    XCTAssertEqual(6 + pdf.leading + pdf.width / 2, 29)
+    XCTAssertEqual(pdf.width + pdf.divider, 54.5)
+    XCTAssertEqual(6 + pdf.trailing + pdf.utility / 2, 30)
+    XCTAssertEqual((pdf.disclosure + pdf.bookmark) / 2, 24)
+    XCTAssertEqual((pdf.bookmark + pdf.utility) / 2 + pdf.beforeBookmark, 39)
+    XCTAssertEqual((pdf.disclosure + pdf.utility) / 2 + pdf.afterDisclosure, 35)
+    XCTAssertEqual((pdf.pageNumber + pdf.utility) / 2, 40)
+  }
+
   func testAnnotationToolsKeepUtilitiesFixedAndFitTheReader() {
     let collapsed = PDFToolLayout(available: 0, split: true, reflow: false)
     XCTAssertEqual(collapsed.stripWidth, 0)
@@ -14,7 +31,13 @@ final class StudyTests: XCTestCase {
         for reflow in [true, false] {
           let row = PDFToolLayout(available: available, split: split, reflow: reflow)
           let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0) + (row.showsPageNumbers ? 1 : 0)
-          XCTAssertLessThanOrEqual(row.stripWidth + CGFloat(fixed) * row.width, available + 0.001)
+          let left = row.leading + row.stripWidth + (split ? 0 : 4 * row.width)
+          let pair = row.beforeBookmark + row.bookmark + row.disclosure + row.afterDisclosure
+          let right = (row.showsPageNumbers ? row.pageNumber : 0) + (reflow ? 5 : 4) * row.utility + pair + row.trailing
+          XCTAssertLessThanOrEqual(left + right, available + 0.001)
+          for width in [row.utility, row.bookmark, row.disclosure, row.pageNumber] {
+            XCTAssertGreaterThanOrEqual(width, 20)
+          }
           XCTAssertGreaterThanOrEqual(row.visible, 4)
           if available >= CGFloat(fixed + 5) * 20 { XCTAssertGreaterThanOrEqual(row.visible, 5) }
           if available >= CGFloat(fixed + 6) * 20 { XCTAssertGreaterThanOrEqual(row.visible, 6) }
@@ -25,10 +48,11 @@ final class StudyTests: XCTestCase {
           XCTAssertEqual(row.scrolls, row.visible < MarginNotePDFTool.allCases.count)
           let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + 17
           if available >= CGFloat(fullCount) * 20 { XCTAssertFalse(row.scrolls) }
-          if available >= CGFloat(fullCount) * 36 + 25 {
+          if available >= 653 + (split ? 0 : 144) + (reflow ? 42 : 0) {
             XCTAssertFalse(row.scrolls)
             XCTAssertEqual(row.width, 36)
-            XCTAssertEqual(row.divider, 25)
+            XCTAssertEqual(row.divider, 18.5)
+            XCTAssertEqual(row.utility, 42)
           }
         }
       }

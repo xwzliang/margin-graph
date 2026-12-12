@@ -20,6 +20,28 @@ public struct MarginNoteTheme {
     public static let topToolbarHeight: CGFloat = 44.0
     public static let topToolbarButtonSpacing: CGFloat = 6
 
+    /// The notebook's visible symbols and control frames on macOS.
+    /// Touch layouts can include the gaps in adjacent hit targets.
+    public enum Toolbar {
+        public static let selection = Color(red: 0.15, green: 0.45, blue: 0.85)
+        public static let iconSize: CGFloat = 13
+        public static let toolWidth: CGFloat = 30
+        public static let studyInset: CGFloat = 8
+        public static let documentInset: CGFloat = 14
+        public static let groupSpacing: CGFloat = 12
+        public static let utilitySpacing: CGFloat = 10
+        public static let utilityWidth: CGFloat = 32
+        public static let pageNumberWidth: CGFloat = 28
+        public static let bookmarkWidth: CGFloat = 26
+        public static let bookmarkSpacing: CGFloat = 2
+        public static let disclosureWidth: CGFloat = 18
+        public static let bibliographyIcon = "books.vertical"
+
+        public static func studySpacing(available: CGFloat) -> CGFloat {
+            min(topToolbarButtonSpacing, max(0, (available - 9 * toolWidth) / 8))
+        }
+    }
+
     // Card Colors (Pastels strictly aligned with MarginNote 3)
     public static let cardDefault = Color(red: 0.96, green: 0.94, blue: 0.86) // #f5efdc
     public static let cardBodyBackground = Color(red: 245/255.0, green: 239/255.0, blue: 220/255.0) // #f5efdc

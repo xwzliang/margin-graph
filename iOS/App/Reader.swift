@@ -734,6 +734,14 @@ extension PDFView {
 // utilities in place and fit a whole number of tools before scrolling.
 struct PDFToolLayout {
   let width: CGFloat
+  let utility: CGFloat
+  let pageNumber: CGFloat
+  let bookmark: CGFloat
+  let disclosure: CGFloat
+  let leading: CGFloat
+  let trailing: CGFloat
+  let beforeBookmark: CGFloat
+  let afterDisclosure: CGFloat
   let visible: Int
   let showsPageNumbers: Bool
   let divider: CGFloat
@@ -751,8 +759,39 @@ struct PDFToolLayout {
     visible = allFit ? tools : min(tools, max(minimum, capacity - (showsPageNumbers ? 1 : 0)))
     scrolls = visible < tools
     let slots = CGFloat(fixed + visible + (showsPageNumbers ? 1 : 0))
-    divider = scrolls ? 0 : min(25, max(0, available - 30 * slots))
-    width = min(36, max(0, available - divider) / slots)
+    // Include half the surrounding gaps in touch targets. At full width,
+    // the first annotation is 29 pt from the left and More is 30 pt
+    // from the right, with the bookmark and its disclosure 24 pt apart.
+    typealias Bar = MarginNoteTheme.Toolbar
+    let tool = Bar.toolWidth + MarginNoteTheme.topToolbarButtonSpacing
+    let action = Bar.utilityWidth + Bar.utilitySpacing
+    let edge = Bar.documentInset - NotebookToolbarLayout.compactInset
+    let group = 2 * Bar.groupSpacing + 0.5 - MarginNoteTheme.topToolbarButtonSpacing
+    let left = edge - MarginNoteTheme.topToolbarButtonSpacing / 2
+    let right = edge - Bar.utilitySpacing / 2
+    let count = CGFloat(tools + (split ? 0 : 4))
+    let actions = CGFloat(reflow ? 5 : 4) // Find, contents, bibliography, More, appearance
+    let number = Bar.pageNumberWidth + Bar.utilitySpacing
+    let pair = Bar.bookmarkWidth + Bar.bookmarkSpacing + Bar.disclosureWidth
+    let utilities = actions * action + number + pair + Bar.utilitySpacing
+    let space = Bar.groupSpacing - (MarginNoteTheme.topToolbarButtonSpacing + Bar.utilitySpacing) / 2
+    let ideal = left + count * tool + group + space + utilities + right
+    let minimumRow = 20 * slots
+    let scale = scrolls ? 0 : min(1, max(0, (available - minimumRow) / (ideal - minimumRow)))
+    let compact = scrolls ? max(0, available) / slots : 20
+    func fit(_ full: CGFloat) -> CGFloat { compact + scale * (full - compact) }
+    width = fit(tool)
+    utility = fit(action)
+    pageNumber = fit(number)
+    bookmark = fit(Bar.bookmarkWidth)
+    // Give the small chevron the inner gap and an equal amount from
+    // the outside gap, keeping the center of each symbol unchanged.
+    disclosure = fit(Bar.disclosureWidth + 2 * Bar.bookmarkSpacing)
+    leading = left * scale
+    trailing = right * scale
+    beforeBookmark = Bar.utilitySpacing / 2 * scale
+    afterDisclosure = (Bar.utilitySpacing / 2 - Bar.bookmarkSpacing) * scale
+    divider = group * scale
   }
 }
 
@@ -1859,7 +1898,8 @@ struct Reader: View {
 
   private func undoRedo(_ redo: Bool, width: CGFloat) -> some View {
     let label = mapHistory.label(redoing: redo)
-    return PaneTool(title: redo ? "Redo" : "Undo", icon: redo ? "arrow.uturn.forward" : "arrow.uturn.backward", width: width) {
+    return PaneTool(title: redo ? "Redo" : "Undo", icon: redo ? "arrow.uturn.forward" : "arrow.uturn.backward",
+                    width: width, style: .history) {
       store.run {
         if let id = try mapHistory.reverse(redoing: redo, db: db) { try finishMove(id) }
       }
@@ -1868,31 +1908,32 @@ struct Reader: View {
   }
 
   private func back(_ width: CGFloat) -> some View {
-    PaneTool(title: "Back", icon: "chevron.left", width: width) { leaveNotebook() }
+    PaneTool(title: "Back", icon: "chevron.left", width: width, style: .back) { leaveNotebook() }
   }
 
   private func studyTools(_ layout: NotebookLayoutActions) -> some View {
-    NotebookToolbar(slots: 9) { width, _ in
+    NotebookToolbar(slots: 9, study: true) { width, _ in
       back(width)
       undoRedo(false, width: width)
       undoRedo(true, width: width)
-      PaneTool(title: "Toggle Outline", icon: "list.bullet", width: width, selected: layout.outlineVisible, action: layout.toggleOutline)
-      PaneTool(title: "Edit Card", icon: "square.and.pencil", width: width) {
+      PaneTool(title: "Toggle Outline", icon: "list.bullet", width: width, style: .study,
+               selected: layout.outlineVisible, action: layout.toggleOutline)
+      PaneTool(title: "Edit Card", icon: "square.and.pencil", width: width, style: .study) {
         editing = cards.first(where: { $0.id == selected }) ?? displayed.first ?? cards.first
       }.disabled(cards.isEmpty)
-      PaneTool(title: "Share / Export", icon: "square.and.arrow.up", width: width) {
+      PaneTool(title: "Share / Export", icon: "square.and.arrow.up", width: width, style: .share, selected: paneMenu == .share) {
         options = nil
         fromDocument = false
         paneMenu = .share
       }.anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.share: $0] }
-      PaneTool(title: "Export to Emacs Org", icon: "arrow.down.document", width: width, action: exportOrg)
+      PaneTool(title: "Export to Emacs Org", icon: "arrow.down.document", width: width, style: .study, action: exportOrg)
       Spacer(minLength: 0)
-      PaneTool(title: "Search MindMap", icon: "magnifyingglass", width: width, selected: mapSearch.presented) {
+      PaneTool(title: "Search MindMap", icon: "magnifyingglass", width: width, style: .study, selected: mapSearch.presented) {
         toolbarID = nil
         layout.choose("Map")
         if mapSearch.presented { mapSearch.close() } else { mapSearch.presented = true }
       }.keyboardShortcut("f", modifiers: .command)
-      PaneTool(title: "Notebook Settings", icon: "ellipsis", width: width) {
+      PaneTool(title: "Notebook Settings", icon: "ellipsis", width: width, style: .study, selected: paneMenu == .settings) {
         options = nil
         fromDocument = false
         paneMenu = .settings
@@ -1962,7 +2003,7 @@ struct Reader: View {
   }
 
   private func optionsButton(_ width: CGFloat) -> some View {
-    PaneTool(title: "Document Options", icon: "ellipsis", width: width) {
+    PaneTool(title: "Document Options", icon: "ellipsis", width: width, style: .options, selected: options != nil) {
       findingText = false
       paneMenu = nil
       fromDocument = true
@@ -2345,28 +2386,32 @@ struct Reader: View {
         PaneTool(title: "Restore study pane", icon: "rectangle.split.2x1", width: width, action: layout.restoreStudy)
       }
       if pages.view.document != nil {
-        annotationTools(tools)
+        annotationTools(tools).padding(.leading, tools.leading)
         Spacer(minLength: 0)
         if tools.showsPageNumbers {
           PaneTool(title: pageNumberTitle, icon: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle",
-                   width: width, selected: pages.hidesPageNumbers, action: togglePageNumbers)
+                   width: tools.pageNumber, style: .pageNumber, selected: pages.hidesPageNumbers, action: togglePageNumbers)
         }
-        PaneTool(title: "Find", icon: "magnifyingglass", width: width, selected: search) {
+        PaneTool(title: "Find", icon: "magnifyingglass", width: tools.utility, style: .search, selected: search) {
           if search { closeFind() } else { search = true }
         }
-        PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: width,
+        PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: tools.utility, style: .contents,
                  selected: paneMenu == .contents, action: openContents)
           .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.contents: $0] }
-        PaneTool(title: "Bibliography", icon: "book.closed", width: width) { bibliography = true }
-        PaneTool(title: savedPages.contains(pages.page) ? "Remove bookmark" : "Add bookmark",
-                 icon: savedPages.contains(pages.page) ? "bookmark.fill" : "bookmark", width: width) {
-          setBookmark(pages.page, !savedPages.contains(pages.page))
-        }
-        PaneTool(title: "Open bookmarks", icon: "chevron.down", width: width,
+        PaneTool(title: "Bibliography", icon: MarginNoteTheme.Toolbar.bibliographyIcon,
+                 width: tools.utility, style: .bibliography) { bibliography = true }
+        let bookmarked = savedPages.contains(pages.page)
+        PaneTool(title: bookmarked ? "Remove bookmark" : "Add bookmark",
+                 icon: bookmarked ? "bookmark.fill" : "bookmark", width: tools.bookmark,
+                 style: .bookmark, selected: bookmarked) {
+          setBookmark(pages.page, !bookmarked)
+        }.padding(.leading, tools.beforeBookmark)
+        PaneTool(title: "Open bookmarks", icon: "chevron.down", width: tools.disclosure, style: .disclosure,
                  selected: paneMenu == .bookmarks, action: openBookmarks)
           .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.bookmarks: $0] }
+          .padding(.trailing, tools.afterDisclosure)
         if reflow {
-          PaneTool(title: "Reading Appearance", icon: "textformat.size", width: width,
+          PaneTool(title: "Reading Appearance", icon: "textformat.size", width: tools.utility, style: .appearance,
                    selected: paneMenu == .appearance, action: openAppearance)
             .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.appearance: $0] }
         }
@@ -2379,13 +2424,15 @@ struct Reader: View {
         }
         .accessibilityLabel("Switch media document").accessibilityValue(book.title)
         Spacer(minLength: 0)
-        PaneTool(title: "Bibliography", icon: "book.closed", width: width) { bibliography = true }
+        PaneTool(title: "Bibliography", icon: MarginNoteTheme.Toolbar.bibliographyIcon,
+                 width: width, style: .bibliography) { bibliography = true }
         Button(action: excerptMedia) {
           QuickMediaExcerptLabel().frame(minHeight: 44).contentShape(Rectangle())
         }
         .disabled(pages.mediaDuration <= 0 || savingMediaExcerpt)
       } else { Spacer(minLength: 0) }
-      optionsButton(width)
+      optionsButton(pages.view.document == nil ? width : tools.utility)
+        .padding(.trailing, pages.view.document == nil ? 0 : tools.trailing)
     }.accessibilityElement(children: .contain).accessibilityIdentifier("document.toolbar")
   }
 

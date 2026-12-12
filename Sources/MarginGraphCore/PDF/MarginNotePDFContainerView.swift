@@ -169,9 +169,9 @@ public struct MarginNotePDFContainerView: View {
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     // Row 1: PDF Annotation Toolbar (MarginNote 3 standard)
-                    HStack(spacing: 12) {
+                    HStack(spacing: MarginNoteTheme.Toolbar.groupSpacing) {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: MarginNoteTheme.Toolbar.groupSpacing) {
                 // Main Tools Group
                 HStack(spacing: MarginNoteTheme.topToolbarButtonSpacing) {
                     toolButton(.hand)
@@ -199,7 +199,7 @@ public struct MarginNotePDFContainerView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 // Right Utility Icons
-                HStack(spacing: 10) {
+                HStack(spacing: MarginNoteTheme.Toolbar.utilitySpacing) {
                     Button {
                         hidesPageNumbers.toggle()
                         UserDefaults.standard.set(hidesPageNumbers, forKey: PDFPageNumberPreferences.key(for: manager.md5))
@@ -208,7 +208,7 @@ public struct MarginNotePDFContainerView: View {
                         Image(systemName: hidesPageNumbers ? "number.circle.fill" : "number.circle")
                             .font(.system(size: 15))
                             .foregroundStyle(hidesPageNumbers ? Color.accentColor : Color(white: 0.35))
-                            .frame(width: 28, height: 28)
+                            .frame(width: MarginNoteTheme.Toolbar.pageNumberWidth, height: 28)
                             .background(RoundedRectangle(cornerRadius: 4)
                                 .fill(hidesPageNumbers ? Color.accentColor.opacity(0.12) : Color.clear))
                     }
@@ -232,13 +232,13 @@ public struct MarginNotePDFContainerView: View {
                     } label: {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 13, weight: isSearching ? .bold : .regular))
-                            .foregroundStyle(isSearching ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color(white: 0.35))
+                            .foregroundStyle(isSearching ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
                             .frame(width: 24, height: 24)
                             .background(
                                 RoundedRectangle(cornerRadius: 4)
-                                    .fill(isSearching ? Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.12) : Color.clear)
+                                    .fill(isSearching ? MarginNoteTheme.Toolbar.selection.opacity(0.12) : Color.clear)
                             )
-                            .enlargedHitTarget(width: 32, height: 28)
+                            .enlargedHitTarget(width: MarginNoteTheme.Toolbar.utilityWidth, height: 28)
                     }
                     .buttonStyle(.plain)
                     .marginNoteTooltip("Search")
@@ -256,13 +256,13 @@ public struct MarginNotePDFContainerView: View {
                     } label: {
                         Image(systemName: "list.bullet.rectangle")
                             .font(.system(size: 13, weight: showTableOfContentsPopover ? .semibold : .regular))
-                            .foregroundStyle(showTableOfContentsPopover ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color(white: 0.35))
+                            .foregroundStyle(showTableOfContentsPopover ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
                             .frame(width: 24, height: 24)
                             .background(
                                 RoundedRectangle(cornerRadius: 4)
-                                    .fill(showTableOfContentsPopover ? Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.12) : Color.clear)
+                                    .fill(showTableOfContentsPopover ? MarginNoteTheme.Toolbar.selection.opacity(0.12) : Color.clear)
                             )
-                            .enlargedHitTarget(width: 32, height: 28)
+                            .enlargedHitTarget(width: MarginNoteTheme.Toolbar.utilityWidth, height: 28)
                     }
                     .buttonStyle(.plain)
                     .marginNoteTooltip("Table of Contents")
@@ -280,7 +280,7 @@ public struct MarginNotePDFContainerView: View {
                     }
 
                     // Bookmarks: Direct toggle + Dropdown for listing and deleting
-                    HStack(spacing: 2) {
+                    HStack(spacing: MarginNoteTheme.Toolbar.bookmarkSpacing) {
                         Button {
                             let isBookmarked = bookmarkedPages.contains(currentPageIndex)
                             let newBookmarked = !isBookmarked
@@ -293,9 +293,9 @@ public struct MarginNotePDFContainerView: View {
                         } label: {
                             Image(systemName: bookmarkedPages.contains(currentPageIndex) ? "bookmark.fill" : "bookmark")
                                 .font(.system(size: 13))
-                                .foregroundStyle(bookmarkedPages.contains(currentPageIndex) ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color(white: 0.35))
+                                .foregroundStyle(bookmarkedPages.contains(currentPageIndex) ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
                                 .frame(width: 20, height: 24)
-                                .enlargedHitTarget(width: 26, height: 28)
+                                .enlargedHitTarget(width: MarginNoteTheme.Toolbar.bookmarkWidth, height: 28)
                         }
                         .buttonStyle(.plain)
                         .marginNoteTooltip(bookmarkedPages.contains(currentPageIndex) ? "Remove Bookmark" : "Bookmark")
@@ -314,7 +314,7 @@ public struct MarginNotePDFContainerView: View {
                                 .font(.system(size: 8, weight: .bold))
                                 .foregroundStyle(Color(white: 0.45))
                                 .frame(width: 12, height: 24)
-                                .enlargedHitTarget(width: 18, height: 28)
+                                .enlargedHitTarget(width: MarginNoteTheme.Toolbar.disclosureWidth, height: 28)
                         }
                         .buttonStyle(.plain)
                         .marginNoteTooltip("Bookmarks List")
@@ -342,13 +342,13 @@ public struct MarginNotePDFContainerView: View {
                         } label: {
                             Image(systemName: "textformat.size")
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(showTypographyPopover ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color(white: 0.35))
+                                .foregroundStyle(showTypographyPopover ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
                                 .frame(width: 26, height: 26)
                                 .background(
                                     RoundedRectangle(cornerRadius: 4)
-                                        .fill(showTypographyPopover ? Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.12) : Color.clear)
+                                        .fill(showTypographyPopover ? MarginNoteTheme.Toolbar.selection.opacity(0.12) : Color.clear)
                                 )
-                                .enlargedHitTarget(width: 32, height: 28)
+                                .enlargedHitTarget(width: MarginNoteTheme.Toolbar.utilityWidth, height: 28)
                         }
                         .buttonStyle(.plain)
                         .marginNoteTooltip("Reading Appearance (Font Size, Spacing, Font)")
@@ -375,13 +375,13 @@ public struct MarginNotePDFContainerView: View {
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 13))
-                            .foregroundStyle(showMoreOptionsPopover ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color(white: 0.35))
+                            .foregroundStyle(showMoreOptionsPopover ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
                             .frame(width: 26, height: 26)
                             .background(
                                 RoundedRectangle(cornerRadius: 4)
-                                    .fill(showMoreOptionsPopover ? Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.12) : Color.clear)
+                                    .fill(showMoreOptionsPopover ? MarginNoteTheme.Toolbar.selection.opacity(0.12) : Color.clear)
                             )
-                            .enlargedHitTarget(width: 32, height: 28)
+                            .enlargedHitTarget(width: MarginNoteTheme.Toolbar.utilityWidth, height: 28)
                     }
                     .buttonStyle(.plain)
                     .marginNoteTooltip("Document Options")
@@ -395,7 +395,7 @@ public struct MarginNotePDFContainerView: View {
                     )
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, MarginNoteTheme.Toolbar.documentInset)
             .frame(height: MarginNoteTheme.topToolbarHeight)
             .background(MarginNoteTheme.headerBarBackground)
             .overlay(
@@ -959,8 +959,8 @@ public struct MarginNotePDFContainerView: View {
         } label: {
             ZStack(alignment: .bottom) {
                 Image(systemName: tool.icon)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color(white: 0.35))
+                    .font(.system(size: MarginNoteTheme.Toolbar.iconSize, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
                     .frame(width: 26, height: 26)
 
                 if tool == .highlighter {
@@ -972,9 +972,9 @@ public struct MarginNotePDFContainerView: View {
             }
             .background(
                 RoundedRectangle(cornerRadius: 4)
-                    .fill(isSelected ? Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.15) : Color.clear)
+                    .fill(isSelected ? MarginNoteTheme.Toolbar.selection.opacity(0.15) : Color.clear)
             )
-            .enlargedHitTarget(width: 30, height: 28)
+            .enlargedHitTarget(width: MarginNoteTheme.Toolbar.toolWidth, height: 28)
         }
         .buttonStyle(.plain)
         .marginNoteTooltip(tool.tooltipTitle)

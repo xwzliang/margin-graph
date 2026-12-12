@@ -5365,7 +5365,14 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["2.00x"].isSelected)
     XCTAssertTrue(app.staticTexts["16 pt"].exists)
     tap("Cancel")
-    tap("Table of contents")
+    XCTAssertTrue(app.descendants(matching: .any)["pdf.appearance"].firstMatch.waitForNonExistence(timeout: 5))
+    // On compact screens an offscreen annotation can have the same AX
+    // frame as Contents. Tap the visible utility and verify chapter access.
+    let contents = app.buttons["Table of contents"].firstMatch
+    XCTAssertTrue(contents.waitForExistence(timeout: 5))
+    let strip = app.scrollViews["PDF annotation tools"].firstMatch
+    XCTAssertLessThanOrEqual(strip.frame.maxX, contents.frame.minX)
+    tapVisibleCenter(contents, in: app)
     tap(chapter)
     let attachment = XCTAttachment(screenshot: app.screenshot())
     attachment.name = book + " chapter"
@@ -5559,9 +5566,11 @@ extension MobileTests {
       for label in labels {
         let frame = button(label).frame
         XCTAssertTrue(app.frame.contains(frame), label)
+        XCTAssertEqual(frame.height, 44, accuracy: 1, label)
+        XCTAssertGreaterThanOrEqual(frame.width, 19.5, label)
         if let previous {
           XCTAssertEqual(previous.midY, frame.midY, accuracy: 1, label)
-          XCTAssertLessThan(previous.midX, frame.midX, label)
+          XCTAssertLessThanOrEqual(previous.maxX, frame.minX + 0.5, label)
         }
         previous = frame
       }
@@ -5580,6 +5589,14 @@ extension MobileTests {
       docLabels.insert(contentsOf: ["Highlighter", "Eraser", "Text Box", "Select Area"], at: 6)
     }
     checkRow(docLabels)
+    capture("Reader toolbar")
+    let document = app.descendants(matching: .any)["document.toolbar"].firstMatch.frame
+    if tablet && document.width >= 665 {
+      XCTAssertEqual(button("Hand / Drag").frame.midX - document.minX, 29, accuracy: 1)
+      XCTAssertEqual(button("Pen and marker").frame.midX - button("Crop Excerpt").frame.midX, 54.5, accuracy: 1)
+      XCTAssertEqual(button("Open bookmarks").frame.midX - button("Add bookmark").frame.midX, 24, accuracy: 1)
+      XCTAssertEqual(document.maxX - button("Document Options").frame.midX, 30, accuracy: 1)
+    }
     let tab = button("Document tab Field notes")
     XCTAssertGreaterThanOrEqual(tab.frame.minY, button("Find").frame.maxY - 1)
     let mapLabels = ["Back", "Undo", "Redo", "Toggle Outline", "Edit Card", "Share / Export",
@@ -5599,6 +5616,10 @@ extension MobileTests {
     button("Continuous Scroll").tap()
     if !tablet { button("Restore study pane").tap() }
     checkRow(mapLabels)
+    let study = app.descendants(matching: .any)["study.toolbar"].firstMatch.frame
+    XCTAssertEqual(button("Back").frame.midX - study.minX, 23, accuracy: 1)
+    XCTAssertEqual(study.maxX - button("Notebook Settings").frame.midX, 23, accuracy: 1)
+    XCTAssertEqual(button("Undo").frame.midX - button("Back").frame.midX, min(36, (study.width - 46) / 8), accuracy: 1)
     XCTAssertFalse(button("Undo").isEnabled)
     XCTAssertFalse(button("Redo").isEnabled)
     capture(tablet ? "Wide study" : "Compact study")
@@ -5610,6 +5631,7 @@ extension MobileTests {
     button("Search MindMap").tap()
     button("Notebook Settings").tap()
     XCTAssertTrue(app.frame.contains(button("New card").frame))
+    capture("Study settings panel")
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.75)).tap()
     if !tablet {
       device.orientation = .landscapeLeft
