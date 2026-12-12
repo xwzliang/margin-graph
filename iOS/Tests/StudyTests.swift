@@ -1819,9 +1819,55 @@ extension StudyTests {
     XCTAssertEqual(try db.getCard(id: card.id)?.emphasisList, card.emphasisList)
   }
 
+  @MainActor func testPassageToolbarTracksTheVisibleKnobAndStaysInPane() throws {
+    let bounds = CGRect(x: 0, y: 0, width: 600, height: 240)
+    let first = CGRect(x: 75, y: 30, width: 380, height: 15)
+    let last = CGRect(x: 60, y: 55, width: 340, height: 20)
+    let start = CGPoint(x: first.minX, y: first.minY - 5)
+    let end = CGPoint(x: last.maxX, y: last.maxY + 8)
+    let size = CGSize(width: 260, height: 44)
+    let below = try XCTUnwrap(PDFSelectionBar.placement(in: bounds, first: first, last: last,
+                                                        size: size, startKnob: start, endKnob: end))
+    XCTAssertEqual(below.anchor, end.x)
+    XCTAssertEqual(below.frame.midX, end.x)
+    XCTAssertGreaterThanOrEqual(below.frame.minY, end.y + 22)
+    let above = try XCTUnwrap(PDFSelectionBar.placement(in: bounds, first: first.offsetBy(dx: 0, dy: 150),
+      last: last.offsetBy(dx: 0, dy: 150), size: size, startKnob: CGPoint(x: start.x, y: start.y + 150),
+      endKnob: CGPoint(x: end.x, y: end.y + 150)))
+    XCTAssertEqual(above.anchor, start.x)
+    XCTAssertEqual(above.frame.minX, 10)
+    XCTAssertLessThanOrEqual(above.frame.maxY, start.y + 150 - 22)
+    for width in [CGFloat(220), 320, 375, 430, 560, 800] {
+      let pane = CGRect(x: 23, y: 8, width: width, height: 260)
+      for x in [pane.minX, pane.midX, pane.maxX] {
+        let result = try XCTUnwrap(PDFSelectionBar.placement(in: pane, first: first, last: last,
+          size: size, endKnob: CGPoint(x: x, y: end.y)))
+        XCTAssertTrue(pane.contains(result.frame))
+        XCTAssertGreaterThanOrEqual(result.anchor - result.frame.minX, 21)
+        XCTAssertGreaterThanOrEqual(result.frame.maxX - result.anchor, 21)
+      }
+    }
+  }
+
+  @MainActor func testPassageToolbarTouchSizing() {
+    func measure(large: Bool) -> CGSize {
+      let view = UIHostingConfiguration {
+        PDFSelectionCommands(hasTarget: false, canEmphasize: false, largeTargets: large) { _ in }
+      }.margins(.all, 0).makeContentView()
+      return view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+    }
+    let normal = measure(large: false)
+    let accessible = measure(large: true)
+    XCTAssertEqual(PDFPassageStyle.pillHeight, 40)
+    XCTAssertEqual(normal.height, 44)
+    XCTAssertLessThanOrEqual(normal.width, 370)
+    XCTAssertGreaterThanOrEqual(accessible.height, 44)
+    XCTAssertGreaterThanOrEqual(accessible.width, 11 * 44)
+  }
+
   @MainActor func testPDFSelectionToolbarPlacement() throws {
     let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
-    func place(_ first: CGRect, _ last: CGRect, width: CGFloat = 720) throws -> (frame: CGRect, edge: CGFloat?) {
+    func place(_ first: CGRect, _ last: CGRect, width: CGFloat = 720) throws -> (frame: CGRect, edge: CGFloat?, anchor: CGFloat) {
       let placement = try XCTUnwrap(PDFSelectionBar.placement(in: bounds, first: first, last: last,
                                                                size: CGSize(width: width, height: 44)))
       XCTAssertTrue(bounds.contains(placement.frame))
@@ -2596,6 +2642,37 @@ extension StudyTests {
     let after = try XCTUnwrap(view.visibleReadingPosition())
     XCTAssertEqual(after.index, before.index)
     XCTAssertEqual(after.offset, before.offset, accuracy: 2)
+  }
+
+  @MainActor func testResizePreservesOnlyAnOnscreenPassage() throws {
+    let view = NotebookPDFView()
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 420, height: 600)
+    let pdf = try XCTUnwrap(PDFDocument(url: samplePDF()))
+    view.document = pdf
+    host.layoutIfNeeded()
+    view.autoScales = false
+    view.scaleFactor = 1
+    let first = try XCTUnwrap(pdf.page(at: 0))
+    let second = try XCTUnwrap(pdf.page(at: 1))
+    let title = try XCTUnwrap(pdf.findString("Active recall", withOptions: []).first)
+    host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: { _ in })
+    host.selectionBar.setDragSelection(title)
+    view.go(to: PDFDestination(page: first, at: CGPoint(x: 0, y: 160)))
+    view.layoutIfNeeded()
+    XCTAssertTrue(host.selectionBar.visiblePassage?.page === second)
+    host.frame.size.height = 200
+    host.layoutIfNeeded()
+    XCTAssertTrue(first === view.topVisiblePage)
+    XCTAssertTrue(view.bounds.contains(view.convert(title.bounds(for: second), from: second)))
+    view.go(to: first)
+    view.layoutIfNeeded()
+    XCTAssertNil(host.selectionBar.visiblePassage)
+    let before = view.convert(view.bounds.origin, to: first)
+    host.frame.size.height = 310
+    host.layoutIfNeeded()
+    XCTAssertNil(host.selectionBar.visiblePassage)
+    XCTAssertEqual(view.convert(view.bounds.origin, to: first).y, before.y, accuracy: 2)
   }
 
   @MainActor func testResizeKeepsZoomedReadingPointAndSelection() async throws {

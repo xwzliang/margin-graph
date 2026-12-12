@@ -150,10 +150,18 @@ device builds. The Mac app still builds through Swift Package Manager.
   In narrow panes, **More document actions** includes **Capture image
   excerpt** and **Draw on PDF**. **Document Options** also includes the
   page number visibility setting.
-- Select text in a PDF and swipe its action strip to **Excerpt** or **Use
-  selection in card**. Both are also under **More document actions**. Search
-  results also work as selections. Share an annotated copy from
-  **Document Options → More document actions**.
+- Select text in a PDF to show the Mac passage actions, followed by
+  **Excerpt** and **Use selection in card**. Both are also under **More
+  document actions**. Search results work as selections. Share an annotated
+  copy from **Document Options → More document actions**.
+- The toolbar points to the end of a dragged selection or flips above its
+  start when space is tight. Swipe sideways for actions that don't fit.
+  Widen the pane to see the full row again. Rotating keeps an onscreen
+  passage in view. If you already scrolled away, the reader keeps your
+  current place instead. The 40-point bar has a 44-point touch height.
+  Color and icon buttons are 28 and 31 points wide. Accessibility text
+  sizes, VoiceOver, Switch Control and AssistiveTouch expand the buttons
+  to at least 44 points wide.
 - **Document Options** uses the Mac reader's ellipsis panel at the trailing
   end of the toolbar above the tabs. The checkmark shows **Continuous Scroll**
   or **Single Page**. The choice applies across tabs in the open reader. Switching

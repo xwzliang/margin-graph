@@ -53,6 +53,22 @@ enum PDFSelectionCommand: Equatable {
     #endif
 }
 
+enum PDFPassageStyle {
+    static let radius: CGFloat = 7
+    static let arrowHeight: CGFloat = 7
+    static let horizontalPadding: CGFloat = 10
+    static let verticalPadding: CGFloat = 6
+    static let buttonHeight: CGFloat = 28
+    static let itemSpacing: CGFloat = 5
+    static let iconWidth: CGFloat = 26
+    static let labelPadding: CGFloat = 3
+    static let pillHeight = buttonHeight + 2 * verticalPadding
+    static let fontSize: CGFloat = 11.5
+    static let shadowRadius: CGFloat = 6
+    static let shadowY: CGFloat = 3
+    static let background = Color(white: 0.17).opacity(0.96)
+}
+
 /// The action order, labels and palette follow the passage from Mac to touch.
 struct PDFSelectionCommands: View {
     let hasTarget: Bool
@@ -60,16 +76,29 @@ struct PDFSelectionCommands: View {
     var selectedColor: Int? = nil
     var hasText = true
     var deleteLabel = "Delete Note"
-    let perform: (PDFSelectionCommand) -> Void
-
     #if os(iOS)
-    private let minimum: CGFloat = 44
+    var largeTargets = false
+    // Include the space between symbols in the touchable button labels.
+    private var minimum: CGFloat { largeTargets ? 44 : PDFPassageStyle.buttonHeight }
+    private let height: CGFloat = 44
+    private let spacing: CGFloat = 0
+    private let paletteSpacing: CGFloat = 0
+    private let iconWidth = PDFPassageStyle.iconWidth + PDFPassageStyle.itemSpacing
+    private let textPadding = PDFPassageStyle.labelPadding + PDFPassageStyle.itemSpacing / 2
+    private var labelSize: CGFloat { largeTargets ? 15 : PDFPassageStyle.fontSize }
     #else
     private let minimum: CGFloat = 0
+    private let height = PDFPassageStyle.buttonHeight
+    private let spacing = PDFPassageStyle.itemSpacing
+    private let paletteSpacing: CGFloat = 4
+    private let iconWidth = PDFPassageStyle.iconWidth
+    private let textPadding = PDFPassageStyle.labelPadding
+    private let labelSize = PDFPassageStyle.fontSize
     #endif
+    let perform: (PDFSelectionCommand) -> Void
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: spacing) {
             textButton("Copy", .copy)
             if canEmphasize { textButton("Emphasize", .emphasize).disabled(!hasText) }
             if hasTarget {
@@ -78,7 +107,7 @@ struct PDFSelectionCommands: View {
                 textButton("Merge", .merge).disabled(selectedColor != nil)
             }
             separator
-            HStack(spacing: 4) {
+            HStack(spacing: paletteSpacing) {
                 ForEach(0..<5) { index in
                     let names = ["Yellow", "Green", "Blue", "Red", "Purple"]
                     Button {
@@ -87,7 +116,7 @@ struct PDFSelectionCommands: View {
                         Circle().fill(MarginNoteTheme.cardColors(for: index).accent)
                             .frame(width: 13, height: 13)
                             .overlay { if selectedColor == index { Circle().stroke(.white, lineWidth: 2) } }
-                            .frame(width: max(20, minimum), height: max(26, minimum))
+                            .frame(width: max(20, minimum), height: height)
                             .contentShape(Rectangle())
                     }
                     #if os(macOS)
@@ -127,9 +156,9 @@ struct PDFSelectionCommands: View {
 
     private func textButton(_ name: String, _ action: PDFSelectionCommand) -> some View {
         Button { perform(action) } label: {
-            Text(name).font(.system(size: minimum > 0 ? 13 : 11.5, weight: .medium))
-                .padding(.horizontal, 3)
-                .frame(minWidth: minimum, minHeight: max(28, minimum)).contentShape(Rectangle())
+            Text(name).font(.system(size: labelSize, weight: .medium))
+                .padding(.horizontal, textPadding)
+                .frame(minWidth: minimum, minHeight: height).contentShape(Rectangle())
         }
         #if os(macOS)
         .toolbarHitTarget()
@@ -140,7 +169,7 @@ struct PDFSelectionCommands: View {
     private func iconButton(_ name: String, _ icon: String, _ action: PDFSelectionCommand) -> some View {
         Button { perform(action) } label: {
             Image(systemName: icon).font(.system(size: 12)).foregroundStyle(action == .delete ? Color(red: 0.95, green: 0.40, blue: 0.40) : .white.opacity(0.9))
-                .frame(width: max(26, minimum), height: max(28, minimum)).contentShape(Rectangle())
+                .frame(width: max(iconWidth, minimum), height: height).contentShape(Rectangle())
         }
         .accessibilityLabel(name).help(name)
         #if os(macOS)
@@ -168,7 +197,7 @@ struct PDFEmphasisCommands: View {
             .accessibilityLabel("Delete Emphasis")
             .help("Delete Emphasis")
         }
-        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white)
+        .font(.system(size: PDFPassageStyle.fontSize, weight: .medium)).foregroundStyle(.white)
         .buttonStyle(.plain).fixedSize()
     }
 }

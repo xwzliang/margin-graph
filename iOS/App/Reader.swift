@@ -143,6 +143,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     guard pdf.frame != bounds else { return }
     let page = pdf.currentPage
     let destination = readingPosition()
+    let passage = selectionBar.visiblePassage
     pdf.frame = bounds
     guard let destination, destination.page?.document === pdf.document else { return }
     pdf.layoutIfNeeded()
@@ -152,6 +153,15 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     if let page, page !== destination.page, page.document === pdf.document,
        pdf.convert(page.bounds(for: pdf.displayBox), from: page).minY >= pdf.bounds.maxY {
       pdf.go(to: page)
+    }
+    // The page itself can still be visible while its selected line and
+    // toolbar have fallen outside the shorter viewport. Scroll only enough
+    // to recover that line, leaving room for the endpoint touch targets.
+    if let passage, passage.page.document === pdf.document, let scroll = observedScroll {
+      let rect = pdf.convert(passage.rect, from: passage.page)
+      if !pdf.bounds.intersects(rect) {
+        scroll.scrollRectToVisible(scroll.convert(rect, from: pdf).insetBy(dx: -22, dy: -44), animated: false)
+      }
     }
   }
 

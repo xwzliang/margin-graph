@@ -2692,3 +2692,19 @@ stem with the PDF and keep the knob and touch area in screen points. At a
 viewport edge, clamp the touch area independently so the stem still meets
 the selected text. Verify the excerpt in the editor after dragging both
 ends, plus Undo and Redo after moving an existing highlight.
+
+### Anchoring PDF actions during rotation
+
+On iPhone, restoring the top reading position after rotation kept the
+previous page visible but lost the selected line on the next page. Capture
+the visible portion of the passage in page coordinates before resizing.
+After restoring the reading position, scroll just enough to recover that
+portion if it left the viewport. Skip this when the reader has already
+scrolled away. Check both cases and reopen Edit Card after rotation.
+
+Anchor the arrow to the painted knob. Its touch target may shift inward
+at a pane edge. Draw the 40-point body and arrow outside the scrolling
+buttons so clipping and the 44-point touch height do not change the
+silhouette. Clamp the horizontal offset when a wider pane can show more
+actions. Test by scrolling to Delete in a narrow pane and then verifying
+that both Copy and Delete are visible in the expanded pane.

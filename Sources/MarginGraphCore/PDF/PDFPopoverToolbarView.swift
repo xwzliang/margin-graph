@@ -72,8 +72,8 @@ public struct PDFPopoverToolbarView: View {
                     Spacer()
                         .frame(width: max(14, arrowOffset))
                     TriangleUp()
-                        .fill(Color(white: 0.17).opacity(0.96))
-                        .frame(width: 14, height: 7)
+                        .fill(PDFPassageStyle.background)
+                        .frame(width: 2 * PDFPassageStyle.arrowHeight, height: PDFPassageStyle.arrowHeight)
                     Spacer()
                 }
             }
@@ -90,14 +90,14 @@ public struct PDFPopoverToolbarView: View {
                     PDFEmphasisCommands(phrase: phrase, research: onResearch, delete: onDeleteEmphasis)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, PDFPassageStyle.horizontalPadding)
+            .padding(.vertical, PDFPassageStyle.verticalPadding)
             .background(
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(Color(white: 0.17).opacity(0.96))
+                RoundedRectangle(cornerRadius: PDFPassageStyle.radius)
+                    .fill(PDFPassageStyle.background)
             )
-            .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .shadow(color: .black.opacity(0.35), radius: PDFPassageStyle.shadowRadius, y: PDFPassageStyle.shadowY)
+            .contentShape(RoundedRectangle(cornerRadius: PDFPassageStyle.radius))
             .onHover { hovering in
                 if hovering {
                     NSCursor.arrow.set()
@@ -110,8 +110,8 @@ public struct PDFPopoverToolbarView: View {
                     Spacer()
                         .frame(width: max(14, arrowOffset))
                     TriangleDown()
-                        .fill(Color(white: 0.17).opacity(0.96))
-                        .frame(width: 14, height: 7)
+                        .fill(PDFPassageStyle.background)
+                        .frame(width: 2 * PDFPassageStyle.arrowHeight, height: PDFPassageStyle.arrowHeight)
                     Spacer()
                 }
             }
@@ -141,7 +141,7 @@ private struct ToolbarButtonHitTarget: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .frame(minWidth: minWidth, minHeight: 28)
+            .frame(minWidth: minWidth, minHeight: PDFPassageStyle.buttonHeight)
             .contentShape(Rectangle())
             .onHover { hovering in
                 if hovering {

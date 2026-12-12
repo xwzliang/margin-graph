@@ -26,7 +26,7 @@ struct SavedPDFHighlight: Equatable {
 @MainActor final class PDFSelectionBar: UIView {
   private let pdf: PDFView
   private let strip = UIScrollView()
-  private let arrow = CAShapeLayer()
+  private let pill = CAShapeLayer()
   private let tint = CAShapeLayer()
   private let endpoints = CAShapeLayer()
   private weak var documentScroll: UIScrollView?
@@ -37,7 +37,6 @@ struct SavedPDFHighlight: Equatable {
   private var saved: SavedPDFHighlight?
   private var showingSaved = false
   private var savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)?
-  private var size = CGSize.zero
   private var pageBounds: [(PDFPage, CGRect)] = []
   private var perform: ((PDFSelectionCommand) -> Void)?
   private var covers: (([HighlightRect]) -> Bool)?
@@ -45,6 +44,17 @@ struct SavedPDFHighlight: Equatable {
   private let handles: HighlightHandles
   private var passage: HighlightPassage?
   private var draggedLines: [HighlightRect] { (pdf as? NotebookPDFView)?.draggedLines ?? [] }
+
+  // Ask before PDFKit resizes. A selected card may be several pages away
+  // after manual scrolling, so only preserve a passage actually in view.
+  var visiblePassage: (page: PDFPage, rect: CGRect)? {
+    guard !isHidden else { return nil }
+    for (page, rect) in pageBounds.reversed() where page.document === pdf.document {
+      let visible = pdf.convert(rect, from: page).intersection(pdf.bounds)
+      if !visible.isEmpty { return (page, pdf.convert(visible, to: page)) }
+    }
+    return nil
+  }
 
   // PDFKit can publish a programmatic selection without painting it on
   // iOS. Keep this tint tied to the passage, separate from Find's markers.
@@ -71,14 +81,29 @@ struct SavedPDFHighlight: Equatable {
     endpoints.fillColor = blue.cgColor
     layer.addSublayer(tint)
     layer.addSublayer(endpoints)
-    strip.backgroundColor = UIColor(white: 0.17, alpha: 0.96)
-    strip.layer.cornerRadius = 7
+    // Keep the Mac pill and its shadow independent of the scroll view's
+    // clipping and the taller touch targets.
+    pill.fillColor = UIColor(PDFPassageStyle.background).cgColor
+    pill.shadowColor = UIColor.black.cgColor
+    pill.shadowOpacity = 0.35
+    pill.shadowRadius = PDFPassageStyle.shadowRadius
+    pill.shadowOffset = CGSize(width: 0, height: PDFPassageStyle.shadowY)
+    pill.actions = ["path": NSNull(), "shadowPath": NSNull(), "hidden": NSNull()]
+    layer.addSublayer(pill)
+    strip.layer.cornerRadius = PDFPassageStyle.radius
+    strip.contentInsetAdjustmentBehavior = .never
     strip.indicatorStyle = .white
     strip.showsVerticalScrollIndicator = false
     strip.accessibilityIdentifier = "PDF selection actions"
-    arrow.fillColor = strip.backgroundColor?.cgColor
-    layer.addSublayer(arrow)
     addSubview(strip)
+    registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (bar: PDFSelectionBar, _) in
+      bar.accessibilityChanged()
+    }
+    for name in [UIAccessibility.voiceOverStatusDidChangeNotification,
+                 UIAccessibility.switchControlStatusDidChangeNotification,
+                 UIAccessibility.assistiveTouchStatusDidChangeNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged), name: name, object: nil)
+    }
     NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged),
                                            name: .PDFViewSelectionChanged, object: pdf)
     NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged),
@@ -155,11 +180,17 @@ struct SavedPDFHighlight: Equatable {
     isHidden = false
   }
 
+  @objc private func accessibilityChanged() {
+    if !pageBounds.isEmpty { updateButtons(force: true) }
+  }
+
   private func updateButtons(force: Bool) {
     let emphasis = showingSaved || covers?(selectionLines) == true
     guard force || buttons == nil || canEmphasize != emphasis else { return }
     canEmphasize = emphasis
     buttons?.removeFromSuperview()
+    let largeTargets = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+      || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning || UIAccessibility.isAssistiveTouchRunning
     let view = UIHostingConfiguration {
       if showingSaved, let saved, let mark = saved.emphasis {
         PDFEmphasisCommands(phrase: mark.phrase, research: { [weak self] in self?.savedAction?(saved, .research) },
@@ -167,18 +198,19 @@ struct SavedPDFHighlight: Equatable {
       } else {
         PDFSelectionCommands(hasTarget: hasSelectedCard || emphasis, canEmphasize: emphasis,
           selectedColor: showingSaved ? saved?.card.colorIndex : nil, hasText: !showingSaved || saved?.text.isEmpty == false,
-          deleteLabel: saved?.deleteLabel ?? "Delete Note") { [weak self] action in
+          deleteLabel: saved?.deleteLabel ?? "Delete Note", largeTargets: largeTargets) { [weak self] action in
           guard let self else { return }
           if showingSaved, let saved { savedAction?(saved, action) }
           else { perform?(action) }
         }
       }
     }.margins(.all, 0).makeContentView()
-    size = view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-    view.frame = CGRect(origin: CGPoint(x: 6, y: 0), size: size)
+    let size = view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+    let inset = PDFPassageStyle.horizontalPadding - PDFPassageStyle.itemSpacing / 2
+    view.frame = CGRect(origin: CGPoint(x: inset, y: 0), size: size)
     buttons = view
     strip.addSubview(view)
-    strip.contentSize = CGSize(width: size.width + 12, height: size.height)
+    strip.contentSize = CGSize(width: size.width + 2 * inset, height: size.height)
     setNeedsLayout()
   }
 
@@ -199,31 +231,41 @@ struct SavedPDFHighlight: Equatable {
       let part = convert(pdf.convert(rect, from: page), from: pdf).intersection(bounds)
       return part.isEmpty ? nil : part
     }
-    // Prefer below the last visible portion, away from the native text menu
-    // and selection knobs. Flip above the first portion near the bottom.
+    func knob(_ first: Bool) -> CGPoint? {
+      guard let center = handles.knobGeometry(first: first)?.center else { return nil }
+      let point = convert(center, from: handles)
+      return bounds.contains(point) ? point : nil
+    }
     guard let first = visible.first, let last = visible.last,
           let placement = Self.placement(in: bounds, first: first, last: last, size: strip.contentSize,
-                                         underline: showingSaved && saved?.emphasis != nil) else {
+                                         underline: showingSaved && saved?.emphasis != nil,
+                                         startKnob: knob(true), endKnob: knob(false)) else {
       strip.isHidden = true
-      arrow.isHidden = true
+      pill.isHidden = true
       return
     }
     strip.frame = placement.frame
     strip.isHidden = false
-    guard let edge = placement.edge else { arrow.isHidden = true; return }
-    let below = edge == strip.frame.minY
-    let anchor = below ? last.midX : first.midX
-    let tip = min(max(strip.frame.minX + 10, anchor), strip.frame.maxX - 10)
-    let triangle = UIBezierPath()
-    triangle.move(to: CGPoint(x: tip - 7, y: edge))
-    triangle.addLine(to: CGPoint(x: tip, y: edge + (below ? -7 : 7)))
-    triangle.addLine(to: CGPoint(x: tip + 7, y: edge))
-    triangle.close()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    arrow.path = triangle.cgPath
-    arrow.isHidden = false
-    CATransaction.commit()
+    // A wider pane may fit the entire row after a horizontal swipe.
+    let maxOffset = max(0, strip.contentSize.width - strip.bounds.width)
+    if !strip.isDragging && !strip.isDecelerating && strip.contentOffset.x > maxOffset {
+      strip.contentOffset.x = maxOffset
+    }
+    let body = strip.frame.insetBy(dx: 0, dy: (strip.frame.height - PDFPassageStyle.pillHeight) / 2)
+    let path = UIBezierPath(roundedRect: body, cornerRadius: PDFPassageStyle.radius)
+    if let edge = placement.edge {
+      let below = edge == placement.frame.minY
+      let y = below ? body.minY : body.maxY
+      let height = PDFPassageStyle.arrowHeight
+      let x = placement.anchor
+      path.move(to: CGPoint(x: x - height, y: y))
+      path.addLine(to: CGPoint(x: x, y: y + (below ? -height : height)))
+      path.addLine(to: CGPoint(x: x + height, y: y))
+      path.close()
+    }
+    pill.path = path.cgPath
+    pill.shadowPath = path.cgPath
+    pill.isHidden = false
   }
 
   private func drawPassage(_ edit: PassageEmphasisEdit?) {
@@ -259,29 +301,38 @@ struct SavedPDFHighlight: Equatable {
     endpoints.path = markers
   }
 
-  static func placement(in bounds: CGRect, first: CGRect, last: CGRect,
-                        size: CGSize, underline: Bool = false) -> (frame: CGRect, edge: CGFloat?)? {
+  static func placement(in bounds: CGRect, first: CGRect, last: CGRect, size: CGSize,
+                        underline: Bool = false, startKnob: CGPoint? = nil, endKnob: CGPoint? = nil)
+    -> (frame: CGRect, edge: CGFloat?, anchor: CGFloat)? {
     let safe = bounds.insetBy(dx: 4, dy: 4)
     let width = min(safe.width, size.width)
     let height = size.height
     guard width >= 44, height > 0, height <= safe.height else { return nil }
+    // Keep the scrolling hit area clear of each knob's full touch target.
+    // Native selections have their own menu and handles. Dotted emphasis
+    // prefers the space above the marked phrase.
     let gap: CGFloat = underline ? 8 : 23
-    let below = last.maxY + gap
-    let above = first.minY - gap - height
+    let below = max(last.maxY, endKnob.map { $0.y + 22 } ?? (last.maxY + gap))
+    let above = min(first.minY, startKnob.map { $0.y - 22 } ?? (first.minY - gap)) - height
     let anchor: CGFloat, y: CGFloat, edge: CGFloat?
     if underline && above >= safe.minY {
       anchor = first.midX; y = above; edge = y + height
     } else if below + height <= safe.maxY {
-      anchor = last.midX; y = below; edge = y
+      anchor = endKnob?.x ?? last.midX; y = below; edge = y
     } else if above >= safe.minY {
-      anchor = first.midX; y = above; edge = y + height
+      anchor = startKnob?.x ?? first.midX; y = above; edge = y + height
     } else {
       // A selection can span every visible page. Dock inside the viewport
       // so all actions remain reachable, even with both endpoints offscreen.
       anchor = safe.midX; y = safe.maxY - height; edge = nil
     }
-    let x = min(max(safe.minX, anchor - width / 2), safe.maxX - width)
-    return (CGRect(x: x, y: y, width: width, height: height), edge)
+    // Use the Mac margins where they fit, then spend that space on actions.
+    let left = min(10, (bounds.width - width) / 2)
+    let right = min(18, bounds.width - width - left)
+    let x = min(max(bounds.minX + left, anchor - width / 2), bounds.maxX - right - width)
+    let clearance = 3 * PDFPassageStyle.arrowHeight
+    let tip = min(max(x + clearance, anchor), x + width - clearance)
+    return (CGRect(x: x, y: y, width: width, height: height), edge, tip)
   }
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

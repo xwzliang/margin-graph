@@ -211,6 +211,18 @@ struct HighlightResize {
     return convert(pdf.convert(line.handlePoint(start: first), from: page), from: pdf)
   }
 
+  // Use the painted endpoint for the toolbar arrow. The 44-point hit
+  // target can be shifted inward when the knob is near a pane edge.
+  func knobGeometry(first: Bool) -> (center: CGPoint, height: CGFloat, width: CGFloat, radius: CGFloat)? {
+    guard document === pdf.document, let line = first ? target?.lines.first : target?.lines.last,
+          var point = anchor(line, first: first) else { return nil }
+    if moving === (first ? start : end) { point = CGPoint(x: finger.x-offset.x, y: finger.y-offset.y) }
+    let dimensions = PDFHighlightResolver.handleDimensions(for: line.height)
+    let height = dimensions.stemHeight * pdf.scaleFactor
+    point.y += (first ? -1 : 1) * height / 2
+    return (point, height, dimensions.stemWidth, dimensions.knobRadius)
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     if let reader = pdf as? NotebookPDFView, reader.hidesPageNumbers {
@@ -226,23 +238,16 @@ struct HighlightResize {
     } else { footerMasks.path = nil }
     for knob in [start, end] {
       let first = knob === start
-      guard document === pdf.document, let line = first ? target?.lines.first : target?.lines.last,
-            var point = anchor(line, first: first) else { knob.isHidden = true; continue }
-      if knob === moving { point = CGPoint(x: finger.x-offset.x, y: finger.y-offset.y) }
-      let dimensions = PDFHighlightResolver.handleDimensions(for: line.height)
-      let height = dimensions.stemHeight * pdf.scaleFactor
-      point.y += (first ? -1 : 1) * height / 2
+      guard let (point, height, width, radius) = knobGeometry(first: first) else { knob.isHidden = true; continue }
       knob.isHidden = knob !== moving && !bounds.contains(point)
       knob.center = CGPoint(x: min(max(22, point.x), max(22, bounds.width - 22)),
                             y: min(max(22, point.y), max(22, bounds.height - 22)))
       // The hit target stays inside the viewport. Draw at the real PDF edge
       // even when the target must shift inward to remain reachable.
       let x = point.x - knob.frame.minX, y = point.y - knob.frame.minY
-      let radius = dimensions.knobRadius
       let path = CGMutablePath()
       path.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius))
-      path.addRect(CGRect(x: x - dimensions.stemWidth / 2, y: first ? y : y - height,
-                          width: dimensions.stemWidth, height: height))
+      path.addRect(CGRect(x: x - width / 2, y: first ? y : y - height, width: width, height: height))
       (knob.layer as? CAShapeLayer)?.path = path
     }
   }

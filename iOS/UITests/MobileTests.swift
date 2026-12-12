@@ -2093,6 +2093,18 @@ extension MobileTests {
     start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
     let bar = app.scrollViews["PDF selection actions"].firstMatch
     XCTAssertTrue(bar.waitForExistence(timeout: 5) && app.frame.contains(bar.frame))
+    let copy = bar.buttons["pdf-selection-Copy"].firstMatch
+    let reuse = bar.buttons["pdf-selection-Use selection in card"].firstMatch
+    let yellow = bar.buttons["pdf-selection-color-0"].firstMatch
+    XCTAssertEqual(bar.frame.height, 44, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(yellow.frame.height, 44)
+    XCTAssertGreaterThanOrEqual(yellow.frame.width, 28)
+    XCTAssertTrue(copy.isHittable && bar.frame.contains(copy.frame))
+    if app.frame.width >= 393 && yellow.frame.width < 44 {
+      XCTAssertTrue(reuse.isHittable && bar.frame.contains(reuse.frame), app.debugDescription)
+    }
+    let knob = app.descendants(matching: .any)["End of selection"].firstMatch
+    XCTAssertLessThanOrEqual(knob.frame.maxY, bar.frame.minY + 1)
     capture("Text tool selection")
     tapSelectionAction("Excerpt", in: app)
     let excerpt = app.textFields.matching(NSPredicate(format: "value CONTAINS 'ield note'")).firstMatch
@@ -2156,6 +2168,57 @@ extension MobileTests {
     XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
     tap("Undo")
     tap("Redo")
+  }
+
+  func testPassageToolbarExpandsAfterScrolling() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleEndpointPassage"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    notebookDocumentAction("Adjust Highlight", in: app)
+    let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Legacy passage'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 6))
+    row.tap()
+    let bar = app.scrollViews["Saved PDF highlight actions"].firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    let copy = bar.buttons["pdf-selection-Copy"].firstMatch
+    let edit = bar.buttons["pdf-selection-Edit Card"].firstMatch
+    let remove = bar.buttons["pdf-selection-Delete Note"].firstMatch
+    func visible(_ button: XCUIElement) -> Bool {
+      button.exists && button.isHittable && bar.frame.contains(button.frame)
+    }
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    XCTAssertTrue(visible(copy))
+    for _ in 0..<4 {
+      if visible(remove) { break }
+      bar.swipeLeft()
+    }
+    XCTAssertTrue(visible(remove) && visible(edit), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(bar.frame))
+    capture("Scrolled passage toolbar")
+    if UIDevice.current.userInterfaceIdiom == .phone { device.orientation = .landscapeLeft }
+    let collapse = app.buttons["Collapse study pane"].firstMatch
+    if collapse.waitForExistence(timeout: 4) { tapVisibleCenter(collapse, in: app) }
+    XCTAssertTrue(app.buttons["Restore study pane"].waitForExistence(timeout: 5))
+    let ready = NSPredicate { _, _ in bar.exists && visible(copy) && visible(remove) }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: app)], timeout: 6),
+                   .completed, app.debugDescription)
+    XCTAssertTrue(app.frame.contains(bar.frame))
+    capture("Expanded passage toolbar")
+    tapVisibleCenter(edit, in: app)
+    XCTAssertTrue(app.textViews["Title"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.textViews["Title"].value as? String, "Legacy passage")
+    app.buttons["Cancel"].firstMatch.tap()
   }
 
   func testSavedPDFHighlightActions() {
