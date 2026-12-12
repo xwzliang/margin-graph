@@ -9,9 +9,33 @@ struct HighlightPassage: Identifiable, Equatable {
   let id: UUID
   let lines: [HighlightRect]
 
-  static func passages(for card: NoteCard, in pdf: PDFDocument) -> [Self] {
-    guard (card.highlightPicHash ?? "").isEmpty, card.videoStartTime == nil,
-          card.mediaType != "video" else { return [] }
+  /// A capture starts with a crop box. After a drag it has ordinary text
+  /// lines. Only offer a destructive text edit if PDFKit can reproduce the
+  /// stored wording, including the reader's printed page number filter.
+  @MainActor static func imageTextLines(for card: NoteCard, anchors: [HighlightRect],
+                                        in view: NotebookPDFView) -> [HighlightRect]? {
+    guard let pdf = view.document, !card.highlightText.isEmpty, card.excerptSegments.isEmpty,
+          card.videoStartTime == nil, card.mediaType != "video",
+          let first = anchors.first, let last = anchors.last else { return nil }
+    let range: PDFSelection?
+    if anchors.count == 1 {
+      range = pdf.page(at: first.page)?.selection(for: first.bounds)
+    } else {
+      range = PDFHighlightResolver.selection(in: pdf, startPage: first.page, startPoint: first.handlePoint(start: true),
+                                             endPage: last.page, endPoint: last.handlePoint(start: false))
+    }
+    guard let selection = view.readableSelection(range),
+          PDFHighlightResolver.normalizeExcerptParagraphs(selection) == card.highlightText else { return nil }
+    let lines = PDFHighlightResolver.lineRects(from: selection, document: pdf)
+    return lines.isEmpty ? nil : PDFHighlightResolver.sortInReadingOrder(lines)
+  }
+
+  static func passages(for card: NoteCard, in pdf: PDFDocument, imageTextLines: [HighlightRect]? = nil) -> [Self] {
+    guard card.videoStartTime == nil, card.mediaType != "video" else { return [] }
+    if !(card.highlightPicHash ?? "").isEmpty {
+      guard let imageTextLines, !imageTextLines.isEmpty else { return [] }
+      return [Self(card: card, id: card.id, lines: imageTextLines)]
+    }
     let parts = card.excerptSegments
     if parts.count < 2 {
       let lines = PDFHighlightResolver.sortInReadingOrder(card.lines(in: pdf))

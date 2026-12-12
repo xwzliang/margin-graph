@@ -593,9 +593,35 @@ extension MobileTests {
     capture.name = "Rectangle captured in reader"
     capture.lifetime = .keepAlways
     add(capture)
+    let first = app.descendants(matching: .any)["Start of highlight"].firstMatch
+    let last = app.descendants(matching: .any)["End of highlight"].firstMatch
+    XCTAssertTrue(last.waitForExistence(timeout: 5))
+    for handle in [first, last] {
+      XCTAssertTrue(crop.frame.contains(handle.frame))
+      XCTAssertGreaterThanOrEqual(handle.frame.width, 44)
+      XCTAssertGreaterThanOrEqual(handle.frame.height, 44)
+      XCTAssertFalse(actions.frame.contains(CGPoint(x: handle.frame.midX, y: handle.frame.midY)))
+    }
     app.buttons["Capture area"].tap()
     XCTAssertTrue(crop.waitForNonExistence(timeout: 5))
     XCTAssertTrue(app.buttons["Hand / Drag"].isSelected)
+    XCTAssertTrue(first.isHittable && last.isHittable)
+    let width = last.frame.midX - first.frame.midX
+    XCTAssertGreaterThan(width, 40)
+    let knob = last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    knob.press(forDuration: 0.25, thenDragTo: knob.withOffset(CGVector(dx: -width * 0.45, dy: 0)))
+    XCTAssertTrue(last.waitForExistence(timeout: 5))
+    let shortened = last.frame.midX - first.frame.midX
+    XCTAssertLessThan(shortened, width * 0.85)
+    let adjusted = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    adjusted.name = "Adjusted image excerpt"
+    adjusted.lifetime = .keepAlways
+    add(adjusted)
+    undo.tap()
+    XCTAssertEqual(last.frame.midX - first.frame.midX, width, accuracy: 3)
+    app.buttons["Redo"].firstMatch.tap()
+    XCTAssertEqual(last.frame.midX - first.frame.midX, shortened, accuracy: 3)
+    undo.tap()
     undo.tap()
     XCTAssertTrue(app.buttons["Redo"].firstMatch.isEnabled)
     app.buttons["Redo"].firstMatch.tap()

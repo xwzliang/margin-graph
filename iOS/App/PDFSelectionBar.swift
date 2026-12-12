@@ -160,7 +160,8 @@ struct SavedPDFHighlight: Equatable {
     updateHandles()
     showingSaved = selectionLines.isEmpty && saved != nil && savedAction != nil
     if showingSaved, let saved, let document = pdf.document {
-      let lines = saved.emphasis != nil || saved.card.highlightPicHash == nil ? saved.lines : PDFHighlightResolver.expandBlockRectsIfNeeded(saved.lines, in: document)
+      let expandCrop = saved.emphasis == nil && saved.card.highlightPicHash != nil && passage == nil
+      let lines = expandCrop ? PDFHighlightResolver.expandBlockRectsIfNeeded(saved.lines, in: document) : saved.lines
       pageBounds = lines.compactMap { line in document.page(at: line.page).map { ($0, line.bounds) } }
     }
     guard !pageBounds.isEmpty else {

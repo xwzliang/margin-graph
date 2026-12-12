@@ -2752,3 +2752,18 @@ right pane to 127 points of height. Keep capture active during rotation
 to portrait, pinch by 1.4 in the split pane and compare the second
 heading before and after. The first can move above the visible area.
 Check that the scale survives returning to Hand and Undo stays disabled.
+
+### Image excerpts with selectable PDF text
+
+A rectangle excerpt has two geometries. The original crop can include
+white space, figures and several lines of text. Use the complete crop for
+taps, and use PDFKit's actual text lines for the handles and action strip.
+Resolve them during annotation refresh. Reuse the capture's page number
+filter and paragraph normalization before comparing the saved wording.
+Block expansion alone can return a picture's bounds when no text exists.
+Do not let a drag replace corrected OCR or a composite image excerpt.
+
+On release, update the text and page anchors through highlight history.
+Keep the saved bitmap and its key intact. Check a second drag or Redo
+after the stored geometry changes from one box to multiple lines. Undo
+must restore the original crop and preserve comments added since the drag.

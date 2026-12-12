@@ -252,7 +252,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   enclosed text and a link to the region on its source page. Use two fingers
   to scroll or pinch to zoom without leaving capture mode. Tap the rectangle
   again or choose **Hand / Drag** to finish. Undo and Redo reverse or restore
-  a capture.
+  a capture. When the excerpt matches selectable PDF text, drag a blue
+  handle to change the highlighted words while keeping the original
+  picture. **Undo** restores the earlier text and its page region. Scans
+  without selectable text and excerpts with corrected wording keep their
+  image actions without text handles.
 - For a whole page or a scan that needs recognition, tap **Image excerpt options**
   beside the active rectangle or under **More document actions**.
   Select a region or the whole page and tap

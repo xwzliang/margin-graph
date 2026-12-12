@@ -853,6 +853,61 @@ final class StudyTests: XCTestCase {
 }
 
 extension StudyTests {
+  @MainActor func testCapturedTextHandlesPreserveImageAndRestoreCrop() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 500, height: 700)
+    pages.show(book, library: library, cards: [])
+    let pdf = try XCTUnwrap(pages.view.document)
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let region = try XCTUnwrap(PDFCaptureRegion(page: page, from: .zero, to: CGPoint(x: 400, y: 600)))
+    let card = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: library)
+    let url = try XCTUnwrap(library.imageURL(XCTUnwrap(card.highlightPicHash)))
+    let bytes = try Data(contentsOf: url)
+    try db.insertCard(card)
+    func passage(_ item: NoteCard) -> HighlightPassage? {
+      pages.mark([item])
+      return HighlightPassage.passages(for: item, in: pdf, imageTextLines: pages.imageTextLines[item.id]).first
+    }
+    let original = try XCTUnwrap(passage(card))
+    XCTAssertGreaterThan(original.lines.count, 1)
+    XCTAssertEqual(original.lines.first?.bounds, pdf.findString("Field notes", withOptions: []).first?.bounds(for: page))
+    XCTAssertEqual(try db.getCard(id: card.id)?.highlightRects, card.highlightRects)
+    let word = try XCTUnwrap(pdf.findString("Field", withOptions: []).first)
+    let edit = try XCTUnwrap(original.edit(selection: word, in: pdf))
+    try edit.apply(in: db, forward: true)
+    var stored = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertEqual(stored.highlightText, "Field")
+    XCTAssertEqual(stored.highlightPicHash, card.highlightPicHash)
+    XCTAssertEqual(passage(stored)?.lines, stored.highlightRects)
+    stored.notesText = "Later comment"
+    try db.updateCard(stored)
+    var history = MapHistory()
+    history.record(edit)
+    _ = try history.reverse(redoing: false, db: db)
+    let restored = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertEqual(restored.highlightRects, card.highlightRects)
+    XCTAssertEqual(restored.startPos, card.startPos)
+    XCTAssertEqual(restored.endPos, card.endPos)
+    XCTAssertEqual(restored.highlightText, card.highlightText)
+    XCTAssertEqual(restored.notesText, stored.notesText)
+    XCTAssertEqual(passage(restored)?.lines, original.lines)
+    _ = try history.reverse(redoing: true, db: db)
+    XCTAssertEqual(try db.getCard(id: card.id)?.highlightRects, stored.highlightRects)
+    XCTAssertEqual(try Data(contentsOf: url), bytes)
+    stored.highlightPicHash = "replacement"
+    try db.updateCard(stored)
+    XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
+    var corrected = card
+    corrected.highlightText = "Proofread scan"
+    XCTAssertNil(passage(corrected))
+    corrected.highlightText = ""
+    XCTAssertNil(passage(corrected))
+    XCTAssertNil(pages.imageTextLines[card.id])
+  }
+
   @MainActor func testInlineRectangleUsesDisplayedPageAndKeepsSourceAnchor() async throws {
     let db = try Database(inMemory: true)
     let url = library.root.appending(path: "Coordinate sample.pdf")
@@ -904,6 +959,7 @@ extension StudyTests {
       XCTAssertLessThan(pixel[1], 80, "rotation " + String(rotation))
       let mark = try XCTUnwrap(PDFCaptureRegion(page: page, from: blue.origin, to: CGPoint(x: blue.maxX, y: blue.maxY)))
       let annotated = try mark.excerpt(in: pages.view, book: book, topic: topic.id, library: library)
+      XCTAssertNil(HighlightPassage.imageTextLines(for: annotated, anchors: annotated.highlightRects, in: pages.view))
       let path = try XCTUnwrap(library.imageURL(XCTUnwrap(annotated.highlightPicHash)))
       let color = averageColor(try XCTUnwrap(UIImage(contentsOfFile: path.path)?.cgImage))
       XCTAssertGreaterThan(color[2], 180)

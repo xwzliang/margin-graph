@@ -385,6 +385,7 @@ extension PDFView {
   private var acceptsMatches = false
   private var findReady = false
   private var anchors: [Int: [(id: UUID, bounds: CGRect)]] = [:]
+  private(set) var imageTextLines: [UUID: [HighlightRect]] = [:]
   private(set) var emphasisAnchors: [Int: [(id: UUID, line: HighlightRect)]] = [:]
   private var marks: [PDFAnnotation] = []
   var displayMode: PDFReaderDisplayMode {
@@ -578,12 +579,20 @@ extension PDFView {
     for a in marks { a.page?.removeAnnotation(a) }
     marks = []
     anchors.removeAll()
+    imageTextLines.removeAll()
     emphasisAnchors.removeAll()
     guard let pdf = view.document, let book else { return }
     for card in cards where Database.bookHashesMatch(card.bookMD5 ?? "", book.md5) {
       let lines = card.lines(in: pdf)
       for r in lines { anchors[r.page, default: []].append((card.id, r.bounds)) }
-      let visible = card.highlightPicHash == nil ? lines : PDFHighlightResolver.expandBlockRectsIfNeeded(lines, in: pdf)
+      // Resolve once per annotation refresh, never during scrolling or
+      // SwiftUI layout. Keep the full crop as the tap target until edited.
+      var visible = lines
+      if !(card.highlightPicHash ?? "").isEmpty {
+        let text = HighlightPassage.imageTextLines(for: card, anchors: lines, in: view)
+        imageTextLines[card.id] = text
+        visible = text ?? PDFHighlightResolver.expandBlockRectsIfNeeded(lines, in: pdf)
+      }
       for r in visible {
         let a = PDFAnnotation(
           bounds: r.bounds, forType: .highlight,
@@ -669,7 +678,7 @@ extension PDFView {
   func reveal(_ card: NoteCard, at target: HighlightRect? = nil) {
     guard let pdf = view.document else { return }
     view.pendingReadingOffset = nil
-    let lines = card.lines(in: pdf)
+    let lines = imageTextLines[card.id] ?? card.lines(in: pdf)
     if let line = target.flatMap({ lines.contains($0) ? $0 : nil }) ?? lines.first,
       let page = pdf.page(at: line.page) {
       trail.visit(from: self.page, to: line.page)
@@ -2136,6 +2145,7 @@ struct Reader: View {
 
   private func togglePageNumbers() {
     pages.setPageNumbersHidden(!pages.hidesPageNumbers)
+    pages.mark(cards)
   }
 
   private func toggleRectangle() {
@@ -2434,7 +2444,7 @@ struct Reader: View {
   private func editablePassages(_ card: NoteCard) -> [HighlightPassage] {
     guard let book = pages.book, highlightSource(card)?.id == book.id,
           let pdf = pages.view.document else { return [] }
-    return HighlightPassage.passages(for: card, in: pdf)
+    return HighlightPassage.passages(for: card, in: pdf, imageTextLines: pages.imageTextLines[card.id])
   }
 
   private var activeHighlight: HighlightPassage? {
@@ -2475,7 +2485,7 @@ struct Reader: View {
       guard PassageMarks(card) == PassageMarks(edit.card) else { return nil }
       return SavedPDFHighlight(card: card, segment: nil, lines: edit.selection, emphasis: edit)
     }
-    let anchors = card.lines(in: pdf)
+    let anchors = pages.imageTextLines[id] ?? card.lines(in: pdf)
     let part = card.excerptSegments.first { $0.id == passageID } ?? card.excerptSegments.first { !$0.rects.isEmpty }
     let lines = part.map { passage in anchors.filter(Set(passage.rects).contains) } ?? anchors
     let resolved = lines.isEmpty && card.excerptSegments.count <= 1 ? anchors : lines
