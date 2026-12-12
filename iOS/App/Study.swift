@@ -1417,11 +1417,11 @@ private struct MobileMapScrollbars: View {
   let lift: CGFloat
   let proxy: ScrollViewProxy
   let hovering: Bool
-  @Environment(\.mapDividerEdge) private var divider
+  @Environment(\.mapScrollbarClearance) private var clearance
 
   var body: some View {
     MapScrollbars(viewport: geometry.viewport, bounds: bounds, visible: geometry.visible(origin: position.origin),
-                  hovering: hovering, overviewLift: lift, divider: divider) { origin in
+                  hovering: hovering, overviewLift: lift, clearance: clearance) { origin in
       proxy.scrollTo("Map origin", anchor: geometry.anchor(center: origin, at: .topLeading))
     }
   }

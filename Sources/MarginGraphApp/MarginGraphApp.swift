@@ -3195,7 +3195,7 @@ struct StudyWorkspaceView: View {
                         maxPDF: maxPDF
                     )
                     .frame(width: 52, height: 28)
-                    .offset(x: activeDividerX - 26, y: totalHeight * 0.74 - 14)
+                    .offset(x: activeDividerX - 26, y: totalHeight * NotebookDivider.heightFraction - 14)
                     .zIndex(300)
                 }
 
@@ -3203,7 +3203,7 @@ struct StudyWorkspaceView: View {
                 if isReaderOnly {
                     edgeRestoreHandle(side: .leading)
                         .frame(width: 26, height: 28)
-                        .offset(x: 0, y: totalHeight * 0.74 - 14)
+                        .offset(x: 0, y: totalHeight * NotebookDivider.heightFraction - 14)
                         .zIndex(300)
                 }
 
@@ -3211,7 +3211,7 @@ struct StudyWorkspaceView: View {
                 if isMindMapOnly {
                     edgeRestoreHandle(side: .trailing)
                         .frame(width: 26, height: 28)
-                        .offset(x: totalWidth - 26, y: totalHeight * 0.74 - 14)
+                        .offset(x: totalWidth - 26, y: totalHeight * NotebookDivider.heightFraction - 14)
                         .zIndex(300)
                 }
             }
@@ -3348,7 +3348,7 @@ struct StudyWorkspaceView: View {
         minPDF: CGFloat,
         maxPDF: CGFloat
     ) -> some View {
-        HStack(spacing: 1) {
+        NotebookDivider.pill {
             Button {
                 guard !isDraggingSplitDivider else { return }
                 savedSplitPDFWidth = currentPDFWidth
@@ -3356,20 +3356,12 @@ struct StudyWorkspaceView: View {
                     model.workspaceMode = .readerOnly
                 }
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(Color(white: 0.35))
-                    .frame(width: 14, height: 22)
+                NotebookDivider.arrow("chevron.left")
                     .enlargedHitTarget(width: 20, height: 26)
             }
             .buttonStyle(.plain)
             .help("Collapse MindMap (Document Only)")
-
-            Circle()
-                .fill(Color(white: 0.50))
-                .frame(width: 3.5, height: 3.5)
-                .padding(.horizontal, 1)
-
+        } trailing: {
             Button {
                 guard !isDraggingSplitDivider else { return }
                 savedSplitPDFWidth = currentPDFWidth
@@ -3377,24 +3369,12 @@ struct StudyWorkspaceView: View {
                     model.workspaceMode = .mindMapOnly
                 }
             } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(Color(white: 0.35))
-                    .frame(width: 14, height: 22)
+                NotebookDivider.arrow("chevron.right")
                     .enlargedHitTarget(width: 20, height: 26)
             }
             .buttonStyle(.plain)
             .help("Collapse Document (MindMap Only)")
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
-        .background(
-            Capsule()
-                .fill(Color(white: 0.98).opacity(0.80))
-                .background(.ultraThinMaterial, in: Capsule())
-                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                .overlay(Capsule().stroke(Color(white: 0.82).opacity(0.70), lineWidth: 0.75))
-        )
         .onHover { inside in
             if inside {
                 NSCursor.resizeLeftRight.set()
@@ -3420,13 +3400,6 @@ struct StudyWorkspaceView: View {
 
     private func edgeRestoreHandle(side: EdgeSide) -> some View {
         let isLeading = (side == .leading)
-        let shape = UnevenRoundedRectangle(
-            topLeadingRadius: isLeading ? 0 : 14,
-            bottomLeadingRadius: isLeading ? 0 : 14,
-            bottomTrailingRadius: isLeading ? 14 : 0,
-            topTrailingRadius: isLeading ? 14 : 0
-        )
-
         return Button {
             withAnimation(.easeInOut(duration: 0.2)) {
                 model.workspaceMode = .splitView
@@ -3435,32 +3408,7 @@ struct StudyWorkspaceView: View {
                 }
             }
         } label: {
-            HStack(spacing: 0) {
-                if isLeading {
-                    Spacer(minLength: 2)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(Color(white: 0.35))
-                        .frame(width: 14, height: 22)
-                    Spacer(minLength: 4)
-                } else {
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(Color(white: 0.35))
-                        .frame(width: 14, height: 22)
-                    Spacer(minLength: 2)
-                }
-            }
-            .frame(width: 26, height: 28)
-            .background(
-                shape
-                    .fill(Color(white: 0.98).opacity(0.80))
-                    .background(.ultraThinMaterial, in: shape)
-                    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                    .overlay(shape.stroke(Color(white: 0.82).opacity(0.70), lineWidth: 0.75))
-            )
-            .contentShape(shape)
+            NotebookDivider.restore(leading: isLeading)
         }
         .buttonStyle(.plain)
         .enlargedHitTarget(width: 32, height: 34)

@@ -335,10 +335,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   through the full toolbar height. Narrowing the pane reduces horizontal
   spacing first, then lets the annotation tools scroll independently.
   Widening it restores the complete row. The PDF uses a shadow-free half-point
-  page break. Swapping panes moves each toolbar with its content. Drag the
-  center grip to resize, double-tap it for equal panes,
-  or tap either arrow to collapse that side. The arrows run along the
-  divider to leave room for separate touch targets. The MindMap grid
+  page break. Swapping panes moves each toolbar with its content.
+  Drag anywhere on the divider capsule to resize, double-tap it for equal
+  panes, or tap an arrow to collapse that side. The capsule sits 74% down
+  the window as on Mac. Short landscape windows move it up to clear the
+  map controls. Stacked panes use up and down arrows.
+  In side-by-side layouts, tap the tab on the collapsed edge or drag it
+  inward to restore the previous split. The MindMap grid
   follows the cards as you pan and zoom, using the same spacing as on Mac.
   Double-tap a card’s colored title strip to rename it in place. Tap **Done**
   to save or **Cancel** to discard the draft. The curved arrows undo and redo
@@ -361,9 +364,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   Drag either MindMap scrollbar to move along one axis, or tap its
   track to jump. VoiceOver can adjust each scrollbar in 10% steps.
   The bars follow the cards and the current view, including blank paper
-  you have panned into. When a divider shares an edge, the bar moves
-  inward to leave room for the grip. A very short pane can omit the
-  vertical bar. You can still pan the map or use the overview.
+  you have panned into. The vertical track ends above the divider or
+  restore tab. In stacked panes, the horizontal bar moves above the grip.
+  Very short panes can omit the vertical bar. You can still pan the map
+  or use the overview.
   Child-map titles are managed in **Mind maps**.
   Cards use the Mac title strip and full-width cream body. Excerpts and
   comments wrap in the body. Image cards show the crop and keep recognized
@@ -420,8 +424,6 @@ device builds. The Mac app still builds through Swift Package Manager.
   or its reopen button, Fit leaves room for dragging below the layer
   button and around the lower controls. It keeps the largest zoom that
   fits. Tap the percentage to return to 100%.
-  The chevrons beside the divider
-  collapse either pane. Use the split button to restore it.
 - Tap the magnifying glass in **Map** or press Command-F to search the
   current map. Choose **Title Only**, **Content Only** or **Title & Content**.
   Content includes notes, highlights, excerpt segments and tags. Use the

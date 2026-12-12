@@ -2759,6 +2759,22 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testNotebookDividerGeometry() {
+    XCTAssertEqual(NotebookDivider.centerY(height: 700), 518, accuracy: 0.01)
+    XCTAssertEqual(NotebookDivider.centerY(height: 350), 206)
+    XCTAssertEqual(NotebookDivider.centerY(height: 200), 100)
+    XCTAssertEqual(NotebookDivider.touchSize, 44)
+    let clearance = NotebookDivider.scrollClearance(height: 700, across: true)
+    XCTAssertEqual(700 - clearance.belowVertical, 518 - 22 - 6)
+    XCTAssertEqual(NotebookDivider.scrollClearance(height: 700, across: false).belowHorizontal, 56)
+    let width = 2 * NotebookDivider.reach
+    for x in stride(from: CGFloat(0), to: 44, by: 0.5) {
+      XCTAssertEqual(NotebookDivider.tappedSide(x: x), true)
+      XCTAssertEqual(NotebookDivider.tappedSide(x: width - x), false)
+    }
+    XCTAssertNil(NotebookDivider.tappedSide(x: width / 2))
+  }
+
   func testWorkspaceBoundsAndRotation() {
     let phone = CGSize(width: 393, height: 690)
     let pad = CGSize(width: 744, height: 990)

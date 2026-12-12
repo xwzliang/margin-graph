@@ -221,21 +221,26 @@ struct MapScrollbars: View {
     let visible: CGRect
     var hovering = false
     var overviewLift: CGFloat = 0
-    var divider: Edge?
+    struct Clearance {
+        var belowVertical: CGFloat = 0
+        var belowHorizontal: CGFloat = 0
+    }
+    var clearance = Clearance()
     let scroll: (CGPoint) -> Void
 
     var body: some View {
         if !bounds.isEmpty && !visible.isEmpty {
             ZStack(alignment: .topLeading) {
-                if viewport.height >= 140 + overviewLift + 50 {
-                    let y = MapScrollTrack(length: viewport.height - 140 - overviewLift,
+                // Keep the track on the paper edge, ending above the overview
+                // or the divider's touch target, whichever comes first.
+                let verticalLength = viewport.height - max(140 + overviewLift, 16 + clearance.belowVertical)
+                if verticalLength >= 50 {
+                    let y = MapScrollTrack(length: verticalLength,
                                            cards: bounds.minY...bounds.maxY, visible: visible.minY...visible.maxY)
                     MapScrollbar(vertical: true, track: y, hovering: hovering) {
                         scroll(CGPoint(x: visible.minX, y: $0))
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                    // The split grip extends 22 points into the canvas.
-                    .padding(.trailing, divider == .trailing ? 22 : 0)
                     .padding(.top, 16)
                 }
                 if viewport.width >= 134 {
@@ -246,7 +251,7 @@ struct MapScrollbars: View {
                     }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     // A stacked divider and the zoom row share the lower edge.
-                    .padding(.bottom, divider == .bottom ? 56 : 0)
+                    .padding(.bottom, clearance.belowHorizontal)
                     .padding(.leading, 84)
                 }
             }

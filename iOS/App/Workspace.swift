@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension EnvironmentValues {
-  @Entry var mapDividerEdge: Edge?
+  @Entry var mapScrollbarClearance = MapScrollbars.Clearance()
 }
 
 // Measure the actual notebook window, including Split View and Stage Manager.
@@ -48,68 +48,74 @@ struct PaneSplit {
   }
 }
 
+extension NotebookDivider {
+  // Leave the lower corner of a short landscape canvas free for its overview.
+  static func centerY(height: CGFloat) -> CGFloat {
+    let clearance = MapControlMetrics.leading + OverviewProjection.size.height + touchSize / 2 + MapCornerLayout.gap
+    return min(height * heightFraction, max(height / 2, height - clearance))
+  }
+
+  static func scrollClearance(height: CGFloat, across: Bool) -> MapScrollbars.Clearance {
+    if !across { return .init(belowHorizontal: 56) }
+    return .init(belowVertical: height - centerY(height: height) + touchSize / 2 + MapCornerLayout.gap)
+  }
+
+  static func tappedSide(x: CGFloat) -> Bool? {
+    if x < touchSize { return true }
+    if x >= touchSize + 2 * halfGap { return false }
+    return nil
+  }
+}
+
 // Only the grip reads the live drag. PDFKit and the map resize once on release.
 private struct PaneHandle: View {
   let split: PaneSplit
   @Binding var fraction: Double
   let hideDocument: () -> Void
   let hideCards: () -> Void
-
-  private func collapse(leading: Bool) -> some View {
-    let document = leading != split.reversed
-    let icon =
-      split.across
-      ? (leading ? "chevron.left" : "chevron.right")
-      : (leading ? "chevron.up" : "chevron.down")
-    return Button(action: document ? hideDocument : hideCards) {
-      Image(systemName: icon).font(.system(size: 10, weight: .bold))
-        .foregroundStyle(.secondary)
-        .frame(width: 44, height: 44).contentShape(Rectangle())
-    }.accessibilityLabel(document ? "Collapse document" : "Collapse study pane")
-      .offset(
-        x: split.across ? 0 : (leading ? -44 : 44),
-        y: split.across ? (leading ? -44 : 44) : 0)
-  }
   @GestureState private var translation: CGFloat?
+  @Environment(\.colorScheme) private var scheme
 
-  var body: some View {
+  private func collapse(_ leading: Bool) {
+    if leading != split.reversed { hideDocument() } else { hideCards() }
+  }
+
+  private func arrowTarget(_ leading: Bool) -> some View {
+    Color.clear
+      .frame(width: NotebookDivider.touchSize, height: NotebookDivider.touchSize)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(leading != split.reversed ? "Collapse document" : "Collapse study pane")
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAction { collapse(leading) }
+      .offset(x: (leading ? -1 : 1) * (NotebookDivider.touchSize / 2 + NotebookDivider.halfGap))
+  }
+
+  private var grip: some View {
     let across = split.across
-    let center = split.divider + PaneSplit.gap / 2
-    let preview = split.documentDelta(
-      split.moved(split.documentDelta(translation ?? 0)) - split.document)
-    ZStack {
-      Rectangle().fill(.separator)
-        .frame(width: across ? 1 : nil, height: across ? nil : 1)
-        .allowsHitTesting(false)
-      if translation != nil {
-        Rectangle().fill(Color.accentColor)
-          .frame(width: across ? 2 : nil, height: across ? nil : 2)
-          .offset(x: across ? preview : 0, y: across ? 0 : preview)
-          .allowsHitTesting(false)
+    let drag = DragGesture(minimumDistance: 3, coordinateSpace: .global)
+      .updating($translation) { value, state, _ in
+        state = across ? value.translation.width : value.translation.height
+      }.onEnded { value in
+        fraction = split.fraction(after: split.documentDelta(
+          across ? value.translation.width : value.translation.height))
       }
-      Capsule()
-        .fill(.regularMaterial)
-        .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.75))
-        .frame(width: across ? 15 : 102, height: across ? 102 : 15)
-        .opacity(translation == nil ? 1 : 0)
-        .allowsHitTesting(false)
-      Capsule().fill(translation == nil ? Color.secondary : Color.accentColor)
-        .frame(width: across ? 4 : 18, height: across ? 18 : 4)
-        .offset(x: across ? preview : 0, y: across ? 0 : preview)
-        .frame(width: 44, height: 44)
-        .contentShape(Rectangle())
-        .gesture(
-          DragGesture(minimumDistance: 3, coordinateSpace: .global)
-            .updating($translation) { value, state, _ in
-              state = across ? value.translation.width : value.translation.height
-            }.onEnded { value in
-              fraction = split.fraction(after: split.documentDelta(
-                across ? value.translation.width : value.translation.height))
-            }
-        )
-        .simultaneousGesture(TapGesture(count: 2).onEnded { fraction = 0.5 })
+    let equal = TapGesture(count: 2).onEnded { fraction = 0.5 }
+    let tap = SpatialTapGesture().onEnded { value in
+      if let leading = NotebookDivider.tappedSide(x: value.location.x) { collapse(leading) }
+    }
+    return ZStack {
+      NotebookDivider.pill {
+        NotebookDivider.arrow(across ? "chevron.left" : "chevron.up").frame(width: 20, height: 26)
+      } trailing: {
+        NotebookDivider.arrow(across ? "chevron.right" : "chevron.down").frame(width: 20, height: 26)
+      }
+      .accessibilityHidden(true)
+      arrowTarget(true)
+      arrowTarget(false)
+      Color.clear.frame(width: NotebookDivider.touchSize, height: NotebookDivider.touchSize)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Resize panes")
+        .accessibilityIdentifier(across ? "divider.sideBySide" : "divider.stacked")
         .accessibilityValue("Document \(Int((split.fraction(after: 0) * 100).rounded())) percent")
         .accessibilityHint("Drag to resize or double-tap to make both panes equal.")
         .accessibilityAdjustableAction { direction in
@@ -121,13 +127,61 @@ private struct PaneHandle: View {
         }
         .accessibilityAction { fraction = 0.5 }
         .accessibilityAction(named: "Equal panes") { fraction = 0.5 }
-      if translation == nil && (across || split.available >= 460) {
-        collapse(leading: true)
-        collapse(leading: false)
+    }
+    .frame(width: 2 * NotebookDivider.reach, height: NotebookDivider.touchSize)
+    .contentShape(Rectangle())
+    // Every point on the pill can begin a resize. A double tap must win
+    // over either single-tap action, even if it lands on a chevron.
+    .gesture(drag.exclusively(before: equal.exclusively(before: tap)))
+  }
+
+  var body: some View {
+    let across = split.across
+    let center = split.divider + PaneSplit.gap / 2
+    let preview = split.documentDelta(
+      split.moved(split.documentDelta(translation ?? 0)) - split.document)
+    GeometryReader { proxy in
+      let x = across ? center : proxy.size.width / 2
+      let y = across ? NotebookDivider.centerY(height: proxy.size.height) : center
+      ZStack(alignment: .topLeading) {
+        Rectangle().fill(scheme == .dark ? Color(uiColor: .separator) : MarginNoteTheme.separatorColor)
+          .frame(width: across ? PaneSplit.gap : proxy.size.width, height: across ? proxy.size.height : PaneSplit.gap)
+          .offset(x: across ? split.divider : 0, y: across ? 0 : split.divider)
+          .allowsHitTesting(false)
+        if translation != nil {
+          Rectangle().fill(Color.accentColor.opacity(0.85))
+            .frame(width: across ? 2 : proxy.size.width, height: across ? proxy.size.height : 2)
+            .shadow(color: .black.opacity(0.18), radius: 2)
+            .offset(x: across ? center + preview - 1 : 0, y: across ? 0 : center + preview - 1)
+            .allowsHitTesting(false)
+        }
+        grip.offset(x: x - NotebookDivider.reach + (across ? preview : 0),
+                    y: y - NotebookDivider.touchSize / 2 + (across ? 0 : preview))
       }
     }
-    .frame(width: across ? 44 : nil, height: across ? nil : 44)
-    .offset(x: across ? center - 22 : 0, y: across ? 0 : center - 22)
+  }
+}
+
+private struct PaneRestore: View {
+  let leading: Bool
+  let restore: () -> Void
+
+  var body: some View {
+    GeometryReader { proxy in
+      let size = NotebookDivider.touchSize
+      Button(action: restore) {
+        NotebookDivider.restore(leading: leading)
+          .frame(width: size, height: size, alignment: leading ? .leading : .trailing)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Restore Split View")
+      .simultaneousGesture(DragGesture(minimumDistance: 8).onEnded { value in
+        if (leading ? value.translation.width : -value.translation.width) >= 8 { restore() }
+      })
+      .offset(x: leading ? 0 : proxy.size.width - size,
+              y: NotebookDivider.centerY(height: proxy.size.height) - size / 2)
+    }
   }
 }
 
@@ -271,6 +325,9 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         across: across, fraction: across ? widthRatio : heightRatio, reversed: reversed.wrappedValue,
         minimumDocumentWidth: sidebarWidth > 0 ? 360 : 320
       )
+      let showRestore = !both && across && hasSource && !drawing && !findingText.wrappedValue && !editingPage
+      let clearance = (both || showRestore) && split.reversed
+        ? NotebookDivider.scrollClearance(height: size.height, across: across) : MapScrollbars.Clearance()
       let actions = NotebookLayoutActions(
         current: current, both: both, across: across, canSplit: canSplit, canStack: both && wide && tall && !three,
         viewMode: reading ? .document : (three ? .three : (both ? .split : .map)),
@@ -317,7 +374,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           if !reading {
             cards(!showOutline, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
               .transformAnchorPreference(key: OptionsAnchor.self, value: .bounds) { $0[.studyPane] = $1 }
-              .environment(\.mapDividerEdge, both && split.reversed ? (across ? .trailing : .bottom) : nil)
+              .environment(\.mapScrollbarClearance, clearance)
               .clipped().contentShape(Rectangle())
           }
         }
@@ -336,6 +393,11 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
               }
             ).id(across).id(swapRevision)
               .allowsHitTesting(!drawing).accessibilityHidden(drawing)
+          } else if showRestore {
+            PaneRestore(leading: reading == split.reversed) {
+              visible.wrappedValue = true
+              if reading { mode = lastStudy }
+            }
           }
         }
       }.frame(width: size.width, height: size.height, alignment: .topLeading)

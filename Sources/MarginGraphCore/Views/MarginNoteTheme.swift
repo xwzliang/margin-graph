@@ -154,6 +154,59 @@ public extension Notification.Name {
     static let marginGraphZoomReset = Notification.Name("marginGraphZoomReset")
 }
 
+/// The desktop divider and its collapsed state use the same artwork on touch screens.
+/// Each platform supplies its own hit regions and drag handling.
+public enum NotebookDivider {
+    public static let heightFraction: CGFloat = 0.74
+    public static let touchSize: CGFloat = 44
+    public static let halfGap: CGFloat = 6
+    public static let reach = touchSize + halfGap
+
+    @MainActor public static func arrow(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 8.5, weight: .bold))
+            .foregroundStyle(Color(white: 0.35))
+            .frame(width: 14, height: 22)
+    }
+
+    @MainActor public static func surface<S: Shape>(_ shape: S) -> some View {
+        shape.fill(Color(white: 0.98).opacity(0.80))
+            .background(.ultraThinMaterial, in: shape)
+            .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+            .overlay(shape.stroke(Color(white: 0.82).opacity(0.70), lineWidth: 0.75))
+    }
+
+    @MainActor public static func pill<Leading: View, Trailing: View>(
+        @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 1) {
+            leading()
+            Circle().fill(Color(white: 0.50))
+                .frame(width: 3.5, height: 3.5)
+                .padding(.horizontal, 1)
+            trailing()
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(surface(Capsule()))
+    }
+
+    @MainActor public static func restore(leading: Bool) -> some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: leading ? 0 : 14, bottomLeadingRadius: leading ? 0 : 14,
+            bottomTrailingRadius: leading ? 14 : 0, topTrailingRadius: leading ? 14 : 0
+        )
+        return HStack(spacing: 0) {
+            Spacer(minLength: leading ? 2 : 4)
+            arrow(leading ? "chevron.right" : "chevron.left")
+            Spacer(minLength: leading ? 4 : 2)
+        }
+        .frame(width: 26, height: 28)
+        .background(surface(shape))
+        .contentShape(shape)
+    }
+}
+
 struct DocumentFormatStyle {
     let docType: String
 

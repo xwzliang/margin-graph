@@ -3042,3 +3042,18 @@ already installed. Repeating that on every update steals focus back from
 the PDF. Exercise both a fresh launch and entry after another map test.
 
 [Apple’s first responder guidance](https://developer.apple.com/documentation/uikit/uiresponder/becomefirstresponder())
+
+### Shared notebook divider and edge tabs
+
+Use the same visible arrows, dot and capsule on Mac and mobile. On touch
+screens, resolve drag, double tap and single tap exclusively over the whole
+capsule. Reserve a neutral area around the center dot. Test a drag starting
+on a chevron and a tap on the painted symbol, as well as the full 44-point
+targets. Wait for the pane to disappear after a single tap because the
+second tap can still reset the split. Determine orientation from the
+divider identifier. The arrows share a row in both orientations.
+
+The Mac grip sits 74% down the workspace. Raise it on short mobile windows
+to clear the overview. Stop the map scrollbar above the grip or the edge
+tab so its painted track stays next to the edge. Check both scroll axes,
+a pane swap, and reopening each pane at the last committed width.

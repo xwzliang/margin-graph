@@ -1669,7 +1669,7 @@ extension MobileTests {
     notebook.tap()
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 6))
-    if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
+    if grip.identifier == "divider.stacked" {
       openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
@@ -1936,7 +1936,7 @@ extension MobileTests {
     setMapLayout(freeform: true, in: app)
     let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(divider.waitForExistence(timeout: 5))
-    if abs(app.buttons["Collapse document"].frame.midY - divider.frame.midY) < 2 {
+    if divider.identifier == "divider.stacked" {
       notebookSetting("Place panes side by side", in: app)
     }
     divider.doubleTap()
@@ -2060,7 +2060,7 @@ extension MobileTests {
     notebook.tap()
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 6))
-    if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
+    if grip.identifier == "divider.stacked" {
       openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
@@ -2149,7 +2149,7 @@ extension MobileTests {
     setMapLayout(freeform: true, in: app)
     let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(divider.waitForExistence(timeout: 4))
-    if abs(app.buttons["Collapse document"].frame.midY - divider.frame.midY) < 2 {
+    if divider.identifier == "divider.stacked" {
       openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
@@ -2199,6 +2199,13 @@ extension MobileTests {
     checkBars()
     capture("Scrollbars split")
     XCTAssertFalse(vertical.frame.intersects(divider.frame))
+    // The canvas accessibility frame extends under the phone's sensor
+    // housing. The last toolbar icon sits 23 points from the usable edge.
+    let trailing = app.buttons["Notebook Settings"].firstMatch.frame.midX + 23
+    XCTAssertEqual(vertical.frame.maxX, trailing, accuracy: 2)
+    if canvas.frame.midX < divider.frame.midX {
+      XCTAssertLessThanOrEqual(vertical.frame.maxY, divider.frame.minY)
+    }
     checkDrags()
     if app.frame.height >= 600 {
       func layout(_ name: String) {
@@ -3352,8 +3359,102 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testNotebookDividerAndEdgeRestore() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 6))
+    if grip.identifier == "divider.stacked" { notebookSetting("Place panes side by side", in: app) }
+    let document = app.buttons["Collapse document"].firstMatch
+    let study = app.buttons["Collapse study pane"].firstMatch
+    let restore = app.buttons["Restore Split View"].firstMatch
+    let tab = app.buttons["Document tab Field notes"]
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func checkTarget(_ item: XCUIElement) {
+      XCTAssertTrue(item.isHittable && app.frame.contains(item.frame), item.debugDescription)
+      XCTAssertGreaterThanOrEqual(item.frame.width, 43.9)
+      XCTAssertGreaterThanOrEqual(item.frame.height, 43.9)
+    }
+    func checkSplit(_ x: CGFloat) {
+      XCTAssertTrue(grip.waitForExistence(timeout: 4))
+      XCTAssertEqual(grip.identifier, "divider.sideBySide")
+      XCTAssertEqual(grip.frame.midX, x, accuracy: 2)
+      for control in [grip, study, document] { checkTarget(control) }
+      XCTAssertFalse(study.frame.intersects(document.frame))
+      XCTAssertEqual(document.frame.midY, grip.frame.midY, accuracy: 1)
+      XCTAssertEqual(study.frame.midY, grip.frame.midY, accuracy: 1)
+      XCTAssertEqual(abs(study.frame.midX - grip.frame.midX), 28, accuracy: 1)
+      XCTAssertEqual(abs(document.frame.midX - grip.frame.midX), 28, accuracy: 1)
+      XCTAssertEqual(study.frame.midX < document.frame.midX, canvas.frame.midX < tab.frame.midX)
+      if app.frame.height > 600 {
+        let top = app.descendants(matching: .any)["document.toolbar"].firstMatch.frame.minY
+        XCTAssertEqual(grip.frame.midY, top + (app.frame.maxY - top) * 0.74, accuracy: 22)
+      }
+    }
+    func center(_ item: XCUIElement) -> XCUICoordinate {
+      item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    }
+    grip.doubleTap()
+    let originalX = grip.frame.midX
+    checkSplit(originalX)
+    capture("Notebook divider")
+    let arrow = center(grip).withOffset(CGVector(dx: 14, dy: 0))
+    arrow.press(forDuration: 0.15, thenDragTo: arrow.withOffset(CGVector(dx: 35, dy: 0)))
+    let moved = grip.frame.midX
+    XCTAssertGreaterThan(moved, originalX + 18)
+    checkSplit(moved)
+    let direction: CGFloat = study.frame.midX < moved ? -1 : 1
+    center(grip).withOffset(CGVector(dx: 14 * direction, dy: 0)).tap()
+    XCTAssertTrue(restore.waitForExistence(timeout: 4))
+    XCTAssertTrue(tab.exists && !canvas.exists)
+    checkTarget(restore)
+    XCTAssertEqual(restore.frame.midX < moved, direction < 0)
+    capture("Document edge restore")
+    restore.tap()
+    checkSplit(moved)
+    center(grip).withOffset(CGVector(dx: -14 * direction, dy: 0)).tap()
+    XCTAssertTrue(restore.waitForExistence(timeout: 4))
+    XCTAssertTrue(canvas.exists && !tab.exists)
+    checkTarget(restore)
+    XCTAssertEqual(restore.frame.midX < moved, direction > 0)
+    capture("Map edge restore")
+    let edge = center(restore)
+    edge.press(forDuration: 0.15, thenDragTo: edge.withOffset(CGVector(dx: 65 * direction, dy: 0)))
+    checkSplit(moved)
+    grip.doubleTap()
+    checkSplit(originalX)
+    notebookSetting("Swap panes", in: app)
+    checkSplit(originalX)
+    tapVisibleCenter(document, in: app)
+    XCTAssertTrue(restore.waitForExistence(timeout: 4))
+    XCTAssertTrue(canvas.exists && !tab.exists)
+    XCTAssertEqual(restore.frame.midX < originalX, direction < 0)
+    restore.tap()
+    checkSplit(originalX)
+    notebookSetting("Swap panes", in: app)
+    checkSplit(originalX)
+  }
+
   func testWorkspace() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    // Both destinations need room for two 230-point panes in this test.
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleAnnotations"]
     app.launch()
@@ -3381,14 +3482,16 @@ extension MobileTests {
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 5), app.debugDescription)
     let collapse = app.buttons["Collapse document"]
-    if wide && abs(collapse.frame.midY - grip.frame.midY) < 2 {
+    if wide && grip.identifier == "divider.stacked" {
       openNotebookActions(app)
       tap("Place panes side by side")
-      XCTAssertEqual(collapse.frame.midX, grip.frame.midX, accuracy: 2)
+      XCTAssertEqual(grip.identifier, "divider.sideBySide")
+      XCTAssertEqual(collapse.frame.midY, grip.frame.midY, accuracy: 2)
     }
     grip.doubleTap()
     let initial = grip.frame
     XCTAssertTrue(app.frame.contains(initial))
+    XCTAssertEqual(grip.identifier, wide ? "divider.sideBySide" : "divider.stacked")
     let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: wide ? 35 : 0, dy: wide ? 0 : 45)))
     func position(_ frame: CGRect) -> CGFloat { wide ? frame.midX : frame.midY }
@@ -3458,7 +3561,8 @@ extension MobileTests {
       let collapse = app.buttons["Collapse document"]
       XCTAssertTrue(collapse.waitForExistence(timeout: 4))
       XCTAssertEqual(collapse.frame.midY, grip.frame.midY, accuracy: 2)
-      XCTAssertGreaterThanOrEqual(abs(collapse.frame.midX - grip.frame.midX), 43)
+      XCTAssertEqual(grip.identifier, "divider.stacked")
+      XCTAssertEqual(abs(collapse.frame.midX - grip.frame.midX), 28, accuracy: 1)
       openNotebookActions(app)
       tap("Place panes side by side")
       XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
@@ -3946,7 +4050,7 @@ extension MobileTests {
     let strip = app.scrollViews["document.tabs"]
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 6))
-    if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
+    if grip.identifier == "divider.stacked" {
       openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
@@ -4036,7 +4140,7 @@ extension MobileTests {
     notebook.tap()
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 6))
-    if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
+    if grip.identifier == "divider.stacked" {
       openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
@@ -4131,11 +4235,12 @@ extension MobileTests {
       XCTAssertTrue(maps.exists)
       XCTAssertLessThan(maps.frame.midX, first.frame.midX)
       tap("Collapse study pane")
-      XCTAssertFalse(maps.exists)
+      // The capsule waits for a possible double tap before collapsing.
+      XCTAssertTrue(maps.waitForNonExistence(timeout: 4))
       tap("Restore study pane")
       XCTAssertTrue(maps.waitForExistence(timeout: 4))
       tap("Collapse document")
-      XCTAssertFalse(first.exists)
+      XCTAssertTrue(first.waitForNonExistence(timeout: 4))
       openNotebookActions(app)
       tap("Show document")
       tap("Open bookmarks")
@@ -4763,8 +4868,7 @@ extension MobileTests {
     notebook.tap()
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 5), app.debugDescription)
-    let collapse = app.buttons["Collapse document"]
-    if abs(collapse.frame.midY - grip.frame.midY) < 2 {
+    if grip.identifier == "divider.stacked" {
       openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
@@ -5434,7 +5538,7 @@ extension MobileTests {
     if orientation.isLandscape {
       let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
       XCTAssertTrue(grip.waitForExistence(timeout: 6))
-      if abs(button("Collapse document").frame.midY - grip.frame.midY) < 2 {
+      if grip.identifier == "divider.stacked" {
         openNotebookActions(app)
         button("Place panes side by side").tap()
       }
