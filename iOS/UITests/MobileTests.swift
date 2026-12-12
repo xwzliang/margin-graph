@@ -1298,13 +1298,15 @@ extension MobileTests {
     app.launch()
     app.buttons["book-Field notes"].tap()
     chooseStudyMode("Map", in: app)
-    if !app.buttons["Document Options"].exists { notebookSetting("Show document", in: app) }
+    notebookSetting("Split View (2-View)", in: app)
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 5), app.debugDescription)
+    grip.doubleTap()
     if app.buttons["Use freeform layout"].exists { tapVisibleCenter(app.buttons["Use freeform layout"], in: app) }
     let percent = app.buttons["Map zoom percentage"]
     tapVisibleCenter(percent, in: app)
     tapVisibleCenter(app.buttons["Zoom in"], in: app)
     let overview = app.descendants(matching: .any).matching(identifier: "Map overview").element
-    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
     let middle = app.buttons["Middle"]
     overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -1996,8 +1998,14 @@ extension MobileTests {
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 6), label + app.debugDescription)
-      XCTAssertTrue(app.frame.contains(button.frame), label)
-      tapVisibleCenter(button, in: app)
+      let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+      let row = panel.buttons[label].firstMatch
+      if row.exists {
+        // Rows in a short, scrolled panel can be clipped inside the app frame.
+        row.tap()
+      } else {
+        tapVisibleCenter(button, in: app)
+      }
     }
     let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Annotated sample,'")).firstMatch
     XCTAssertTrue(book.waitForExistence(timeout: 10))
@@ -2005,10 +2013,16 @@ extension MobileTests {
     notebookDocumentAction("Import PDF highlights", in: app)
     tap("Import")
     chooseStudyMode("Map", in: app)
-    if !app.buttons["Document Options"].exists { notebookSetting("Show document", in: app) }
+    notebookSetting("Split View (2-View)", in: app)
     let wide = app.frame.width >= 641
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 5), app.debugDescription)
+    let collapse = app.buttons["Collapse document"]
+    if wide && abs(collapse.frame.midY - grip.frame.midY) < 2 {
+      openNotebookSettings(app)
+      tap("Place panes side by side")
+      XCTAssertEqual(collapse.frame.midX, grip.frame.midX, accuracy: 2)
+    }
     grip.doubleTap()
     let initial = grip.frame
     XCTAssertTrue(app.frame.contains(initial))
@@ -2029,7 +2043,12 @@ extension MobileTests {
     openNotebookSettings(app)
     tap("Swap panes")
     XCTAssertLessThan(position(grip.frame), position(initial) - 20)
-    XCTAssertTrue(find.isHittable)
+    captureLayout("After pane swap")
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in find.isHittable }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, find.debugDescription)
+    tapVisibleCenter(find, in: app)
+    XCTAssertTrue(app.textFields["Find in PDF"].waitForExistence(timeout: 4), app.debugDescription)
+    tap("Close PDF Find")
     if wide {
       XCTAssertNotEqual(find.frame.midX < map.frame.midX, toolsOnLeft)
       tap("Document Options")

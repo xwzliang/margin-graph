@@ -2499,3 +2499,13 @@ Measure an off-center card across divider drags and both rotations at
 non-default zoom. In landscape the iPhone scroll accessibility frame
 extends under the sensor housing. Measure horizontal offsets from the
 visible study toolbar after the rotation animation finishes.
+
+### Verify touch targets after swapping unequal notebook panes
+
+On iOS 18.1, swapping unequal notebook panes could move the PDF toolbar
+visually while its Find button still reported its old screen position.
+Disabling touches on the closed settings overlay alone did not restore
+the button. Refresh the pane hosts on the explicit swap action and keep
+the reader state above them. Preserve their identity during a resize
+or rotation. Exercise both side-by-side and stacked panes by tapping
+Find at its visible center, checking the search field, then dismissing it.

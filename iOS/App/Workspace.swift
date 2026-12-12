@@ -236,6 +236,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   @State private var compactOutline = false
   @AppStorage("documentRight") private var documentRight = true
   @AppStorage("documentBelow") private var documentBelow = false
+  @State private var swapRevision = 0
   @State private var lastStudy = "Map"
   @AppStorage("stackNotebookPanes") private var preferStack = false
   @AppStorage("notebookWidthFraction") private var widthFraction = 0.5
@@ -293,7 +294,10 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           if three && both { mode = showOutline ? "Outline" : "Map" }
           visible.wrappedValue = !both
         },
-        swap: { reversed.wrappedValue.toggle() }, stack: { preferStack.toggle() })
+        swap: {
+          reversed.wrappedValue.toggle()
+          swapRevision += 1
+        }, stack: { preferStack.toggle() })
       HStack(spacing: 0) {
         if sidebarWidth > 0 {
           sidebar().frame(width: sidebarWidth).clipped()
@@ -309,7 +313,11 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
             cards(!showOutline, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
               .clipped().contentShape(Rectangle())
           }
-        }.overlay(alignment: .topLeading) {
+        }
+        // A pane swap moves the hosted controls to the other side of the
+        // window. Refresh their hit regions only on that explicit action.
+        .id(swapRevision)
+        .overlay(alignment: .topLeading) {
           if both {
             PaneHandle(
               split: split, fraction: fraction,
@@ -328,12 +336,15 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
       }.frame(width: size.width, height: size.height, alignment: .topLeading)
       .accessibilityHidden(menuAnchor?.isDocumentPanel == true || (menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading)))
       .overlayPreferenceValue(OptionsAnchor.self) { anchors in
-        if let menuAnchor, let anchor = anchors[menuAnchor] ?? (menuAnchor.isDocumentPanel ? anchors[.settings] : nil) {
-          GeometryReader { proxy in
-            let document = anchors[.documentPane].map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
-            panel(actions, proxy[anchor], proxy.size, document)
+        Group {
+          if let menuAnchor, let anchor = anchors[menuAnchor] ?? (menuAnchor.isDocumentPanel ? anchors[.settings] : nil) {
+            GeometryReader { proxy in
+              let document = anchors[.documentPane].map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
+              panel(actions, proxy[anchor], proxy.size, document)
+            }
           }
         }
+        .allowsHitTesting(menuAnchor != nil)
       }
       .onChange(of: current) { _, value in
         if value != "Read" { lastStudy = value }
