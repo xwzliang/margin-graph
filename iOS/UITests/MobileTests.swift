@@ -3197,6 +3197,73 @@ extension MobileTests {
     XCTAssertEqual(result, .completed, "Initial \(initial), scrolled \(scrolled), reopened \(heading.frame.midY)")
   }
 
+  func testPDFOffsetAcrossDividerAndDocumentTabs() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launch()
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 10))
+    notebook.tap()
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 5), app.debugDescription)
+    let collapse = app.buttons["Collapse document"]
+    if abs(collapse.frame.midY - grip.frame.midY) < 2 {
+      openNotebookSettings(app)
+      app.buttons["Place panes side by side"].tap()
+    }
+    grip.doubleTap()
+    let heading = app.otherElements["Field notes"].firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 5))
+    let initial = heading.frame.midY
+    let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)),
+                withVelocity: .slow, thenHoldForDuration: 0.4)
+    let scrolled = heading.frame.midY
+    XCTAssertLessThan(scrolled, initial - 15)
+    let strip = app.scrollViews["document.tabs"]
+    func headingOffset() -> CGFloat {
+      // Fit-to-width changes the text size when the divider moves.
+      let rect = heading.frame
+      return (rect.midY - strip.frame.maxY) / rect.height
+    }
+    let originalOffset = headingOffset()
+    let originalX = grip.frame.midX
+    let handle = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    handle.press(forDuration: 0.2, thenDragTo: handle.withOffset(CGVector(dx: 40, dy: 0)))
+    XCTAssertGreaterThan(grip.frame.midX, originalX + 20)
+    XCTAssertEqual(headingOffset(), originalOffset, accuracy: 0.07)
+    grip.doubleTap()
+    func checkHeading(_ expected: CGFloat, after action: String) {
+      let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        abs(grip.frame.midX - originalX) <= 2 && abs(heading.frame.midY - expected) <= 4
+      }, object: nil)
+      let result = XCTWaiter.wait(for: [settled], timeout: 4)
+      XCTAssertEqual(result, .completed, "\(action): expected y \(expected), got \(heading.frame), divider \(grip.frame.midX) vs \(originalX)")
+    }
+    checkHeading(scrolled, after: "Restoring divider")
+
+    func switchTo(_ title: String) {
+      let tab = app.buttons["Document tab " + title]
+      tab.tap()
+      XCTAssertTrue(tab.isSelected)
+      XCTAssertTrue(heading.waitForExistence(timeout: 5))
+    }
+    switchTo("Companion")
+    checkHeading(initial, after: "Opening Companion")
+    switchTo("Field notes")
+    checkHeading(scrolled, after: "Returning to Field notes")
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "PDF position after switching tabs"
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
   func testReaderRotationKeepsSource() {
     continueAfterFailure = false
     let app = XCUIApplication()

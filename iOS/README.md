@@ -118,6 +118,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   results. Search uses the same word and prefix index as the Mac.
 - In Continuous Scroll, reopening a PDF restores the reading position
   within the page. The Mac and mobile readers share the same page coordinates.
+  Resizing a pane keeps the top of the passage in view, including the end
+  of a page just above a page break. If rotation would hide the current
+  page completely, the reader brings it back into view.
   Jumping to a card or an explicit page takes priority.
 - Tap the bookmark icon to save the current PDF page. Its adjacent arrow
   opens the Mac bookmarks panel inside the document pane. Each row shows a

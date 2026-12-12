@@ -2520,3 +2520,14 @@ zero is also a saved position when reimporting a document. Defer the
 initial destination until PDFKit has a viewport, and clear it on a
 card or page jump. Verify reopening with a text line’s screen position
 as well as the page number.
+
+### Keep the top visible PDF page through a pane resize
+
+In continuous mode, PDFKit can report the second page as current while
+the end of the first page is still visible. Use the same top-edge page
+for resizing and saving, then restore the visible corner in page space.
+If a tall pane showed nearly two pages and rotation puts the previously
+current page entirely below the viewport, bring that page back into view.
+Test with a partial page above the break and with a page jump before
+rotation. For fit-to-width checks, measure the distance from the tab
+strip to a heading in units of its rendered height as the scale changes.

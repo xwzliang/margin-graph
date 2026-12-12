@@ -2329,6 +2329,36 @@ extension StudyTests {
     XCTAssertEqual(try XCTUnwrap(next.view.visibleReadingPosition()).offset, 0, accuracy: 2)
   }
 
+  @MainActor func testResizeKeepsTheVisibleTailOfThePreviousPage() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let pages = Pages()
+    let view = pages.view
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 375, height: 400)
+    host.layoutIfNeeded()
+    pages.show(book, library: library, cards: [])
+    let pdf = try XCTUnwrap(view.document)
+    let first = try XCTUnwrap(pdf.page(at: 0))
+    let second = try XCTUnwrap(pdf.page(at: 1))
+    view.autoScales = false
+    view.scaleFactor = 1.2
+    view.go(to: second)
+    view.layoutIfNeeded()
+    let scroll = try XCTUnwrap(view.documentView?.enclosingScroll)
+    scroll.contentOffset.y -= 84
+    view.layoutIfNeeded()
+    let before = try XCTUnwrap(view.visibleReadingPosition())
+    XCTAssertEqual(before.index, 0)
+    XCTAssertTrue(view.currentPage === second)
+    XCTAssertEqual(before.offset, first.bounds(for: .cropBox).height - 70, accuracy: 3)
+    host.frame.size = CGSize(width: 442, height: 320)
+    host.layoutIfNeeded()
+    let after = try XCTUnwrap(view.visibleReadingPosition())
+    XCTAssertEqual(after.index, before.index)
+    XCTAssertEqual(after.offset, before.offset, accuracy: 2)
+  }
+
   @MainActor func testResizeKeepsZoomedReadingPointAndSelection() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

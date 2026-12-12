@@ -68,16 +68,23 @@ final class ReaderPDFHost: UIView {
     guard pdf.superview === self, !bounds.isEmpty else { return }
     defer { (pdf as? NotebookPDFView)?.restoreReadingOffsetIfReady() }
     guard pdf.frame != bounds else { return }
+    let page = pdf.currentPage
     let destination = readingPosition()
     pdf.frame = bounds
     guard let destination, destination.page?.document === pdf.document else { return }
     pdf.layoutIfNeeded()
     pdf.go(to: destination)
+    // A tall pane can show almost two complete pages. After rotation,
+    // keeping the previous page's tail can push the reading page offscreen.
+    if let page, page !== destination.page, page.document === pdf.document,
+       pdf.convert(page.bounds(for: pdf.displayBox), from: page).minY >= pdf.bounds.maxY {
+      pdf.go(to: page)
+    }
   }
 
   private func readingPosition() -> PDFDestination? {
     guard !pdf.bounds.isEmpty, pdf.displayMode == .singlePageContinuous,
-          let page = pdf.currentPage else { return nil }
+          let page = pdf.topVisiblePage else { return nil }
     let visible = pdf.convert(page.bounds(for: pdf.displayBox), from: page).intersection(pdf.bounds)
     guard !visible.isEmpty else { return nil }
     let point = pdf.convert(visible.origin, to: page)
@@ -214,7 +221,7 @@ private struct PageCards: Identifiable {
   func visibleReadingPosition() -> (index: Int, offset: CGFloat)? {
     guard let document, pendingReadingOffset == nil, !bounds.isEmpty else { return nil }
     let top = CGPoint(x: bounds.midX, y: bounds.minY)
-    guard let page = displayMode == .singlePageContinuous ? page(for: top, nearest: true) : currentPage,
+    guard let page = topVisiblePage,
           page.document === document else { return nil }
     let box = page.bounds(for: .cropBox)
     let offset = box.maxY - convert(top, to: page).y
@@ -229,6 +236,13 @@ private struct PageCards: Identifiable {
 }
 
 extension PDFView {
+  // PDFKit can switch currentPage as soon as the next page occupies
+  // most of the viewport. Resize and reopening should use the same edge.
+  fileprivate var topVisiblePage: PDFPage? {
+    guard displayMode == .singlePageContinuous else { return currentPage }
+    return page(for: CGPoint(x: bounds.midX, y: bounds.minY), nearest: true) ?? currentPage
+  }
+
   func readableSelection(_ selection: PDFSelection?) -> PDFSelection? {
     guard let selection, let reader = self as? NotebookPDFView, reader.hidesPageNumbers else { return selection }
     return reader.pageNumbers.excludingPageNumbers(from: selection)
