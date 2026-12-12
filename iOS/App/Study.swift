@@ -1389,6 +1389,24 @@ struct MapCornerLayout {
   }
 }
 
+// Observe the paper position here so scrolling never rebuilds the card hierarchy.
+private struct MobileMapScrollbars: View {
+  let geometry: MapScrollGeometry
+  let bounds: CGRect
+  let position: MapScrollPosition
+  let lift: CGFloat
+  let proxy: ScrollViewProxy
+  let hovering: Bool
+  @Environment(\.mapDividerEdge) private var divider
+
+  var body: some View {
+    MapScrollbars(viewport: geometry.viewport, bounds: bounds, visible: geometry.visible(origin: position.origin),
+                  hovering: hovering, overviewLift: lift, divider: divider) { origin in
+      proxy.scrollTo("Map origin", anchor: geometry.anchor(center: origin, at: .topLeading))
+    }
+  }
+}
+
 private struct MobileOverview: View {
   let cards: [NoteCard]
   let frames: [UUID: CGRect]
@@ -1559,6 +1577,7 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var fitCenter = CGPoint.zero
   @State private var zoomCenter: CGPoint?
   @State private var paperProbe = MapPaperOrigin.Probe()
+  @State private var hoveringPaper = false
   private struct MenuTarget {
     var point: CGPoint
     var cardID: UUID?
@@ -1639,6 +1658,10 @@ private struct ZoomCanvas<Content: View>: View {
                     delegate: MapDropDelegate(drag: drag, frames: frames, geometry: geometry, commit: commit))
             .id("Map origin")
           }
+          .scrollIndicators(.hidden)
+          // A hover recognizer on the overlay also intercepts finger input
+          // on the empty space between the two tracks.
+          .onHover { hoveringPaper = $0 }
           .accessibilityIdentifier("Mind map canvas")
           .overlay {
             if cards.isEmpty {
@@ -1754,6 +1777,12 @@ private struct ZoomCanvas<Content: View>: View {
             }
             resizeOrigin = nil
             viewportReady = true
+          }
+        }
+        .overlay(alignment: .topLeading) {
+          if !arranging && editingTitleID == nil {
+            MobileMapScrollbars(geometry: geometry, bounds: bounds, position: position,
+                                lift: corners.lift, proxy: proxy, hovering: hoveringPaper)
           }
         }
         .overlay(alignment: .bottomLeading) {

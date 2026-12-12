@@ -22,6 +22,37 @@ final class MindMapTests: XCTestCase {
         }
     }
 
+    func testScrollTrackFollowsVisibleCardsAndPreservesGrabOffset() {
+        let track = MapScrollTrack(length: 300, cards: -80...880, visible: 200...600)
+        XCTAssertEqual(track.minimum, -200)
+        XCTAssertEqual(track.range, 800)
+        XCTAssertEqual(track.thumb, 100)
+        XCTAssertEqual(track.offset, 100)
+        XCTAssertEqual(track.origin(for: 0), -200)
+        XCTAssertEqual(track.origin(for: 150), 200)
+        XCTAssertEqual(track.origin(for: 300), 600)
+        XCTAssertEqual(track.origin(for: 105, grabbedAt: 105), 200)
+        XCTAssertEqual(track.origin(for: 155, grabbedAt: 105), 400)
+        XCTAssertEqual(track.origin(for: 500, grabbedAt: 105), 600)
+        XCTAssertEqual(track.origin(for: -50, grabbedAt: 190), -200)
+    }
+
+    func testScrollTrackIncludesPannedPaperAndCapsThumbSize() {
+        let before = MapScrollTrack(length: 200, cards: 0...800, visible: -800 ... -400)
+        XCTAssertEqual(before.progress, 0)
+        XCTAssertEqual(before.origin(at: 1), 520)
+        let after = MapScrollTrack(length: 200, cards: 0...800, visible: 1200...1600)
+        XCTAssertEqual(after.progress, 1)
+        XCTAssertEqual(after.origin(at: 0), -120)
+        let full = MapScrollTrack(length: 200, cards: 0...50, visible: -200...200)
+        XCTAssertEqual(full.travel, 0)
+        XCTAssertEqual(full.origin(for: 120), -200)
+        for length: CGFloat in [50, 600] {
+            let huge = MapScrollTrack(length: length, cards: 0...50000, visible: 0...300)
+            XCTAssertEqual(huge.thumb, max(24, length * 0.08))
+        }
+    }
+
     func testOverviewProjectionRoundTrip() throws {
         XCTAssertNil(OverviewProjection(bounds: .null))
         for bounds in [CGRect(x: -400, y: 30, width: 1900, height: 260),

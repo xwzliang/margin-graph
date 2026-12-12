@@ -35,6 +35,138 @@ struct MapZoomBackground: View {
     }
 }
 
+/// Track coordinates are in screen points. The range follows the cards in
+/// canvas points, including any extra paper the user has panned into view.
+struct MapScrollTrack: Equatable {
+    let length: CGFloat
+    let thumb: CGFloat
+    let progress: CGFloat
+    let minimum: CGFloat
+    let range: CGFloat
+    var travel: CGFloat { length - thumb }
+    var offset: CGFloat { progress * travel }
+
+    init(length: CGFloat, cards: ClosedRange<CGFloat>, visible: ClosedRange<CGFloat>) {
+        self.length = length
+        minimum = min(cards.lowerBound - 120, visible.lowerBound)
+        let end = max(cards.upperBound + 120, visible.upperBound)
+        let span = visible.upperBound - visible.lowerBound
+        range = max(0, end - minimum - span)
+        progress = range > 0 ? min(1, max(0, (visible.lowerBound - minimum) / range)) : 0
+        let ratio = span / max(1, end - minimum)
+        thumb = min(length, max(24, length * max(0.08, ratio)))
+    }
+
+    func origin(at fraction: CGFloat) -> CGFloat {
+        minimum + min(1, max(0, fraction)) * range
+    }
+
+    func origin(for point: CGFloat, grabbedAt start: CGFloat? = nil) -> CGFloat {
+        guard travel > 0 else { return minimum }
+        if let start, (offset...offset + thumb).contains(start) {
+            return origin(at: progress + (point - start) / travel)
+        }
+        return origin(at: (point - thumb / 2) / travel)
+    }
+}
+
+private struct MapScrollbar: View {
+    let vertical: Bool
+    let track: MapScrollTrack
+    let hovering: Bool
+    let move: (CGFloat) -> Void
+    @GestureState private var grabbed: MapScrollTrack?
+    @Environment(\.colorScheme) private var scheme
+
+    private func coordinate(_ point: CGPoint) -> CGFloat { vertical ? point.y : point.x }
+
+    var body: some View {
+        #if os(iOS)
+        let hit: CGFloat = 44
+        let color: Color = scheme == .dark ? .white : .black
+        #else
+        let hit: CGFloat = 20
+        let color = Color.black
+        #endif
+        let active = grabbed != nil
+        let axis = grabbed ?? track
+        let inset: CGFloat = 10
+        ZStack(alignment: .topLeading) {
+            Capsule()
+                .fill(color.opacity(hovering || active ? 0.08 : 0.03))
+                .frame(width: vertical ? 6 : axis.length, height: vertical ? axis.length : 6)
+            Capsule()
+                .fill(color.opacity(active ? 0.55 : (hovering ? 0.38 : 0.22)))
+                .frame(width: vertical ? 6 : track.thumb, height: vertical ? track.thumb : 6)
+                .offset(x: vertical ? 0 : track.offset, y: vertical ? track.offset : 0)
+        }
+        .offset(x: vertical ? hit / 2 - inset : 0, y: vertical ? 0 : hit / 2 - inset)
+        .frame(width: vertical ? hit : axis.length, height: vertical ? axis.length : hit)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 1)
+            .updating($grabbed) { _, start, _ in
+                // Freeze the conversion as the viewport changes the scrollable range.
+                if start == nil { start = track }
+            }
+            .onChanged { value in
+                move(axis.origin(for: coordinate(value.location), grabbedAt: coordinate(value.startLocation)))
+            })
+        .onTapGesture { point in
+            let location = coordinate(point)
+            guard !(track.offset...track.offset + track.thumb).contains(location) else { return }
+            withAnimation(.easeInOut(duration: 0.15)) { move(track.origin(for: location)) }
+        }
+        .allowsHitTesting(active || track.travel > 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(vertical ? "Vertical map scrollbar" : "Horizontal map scrollbar")
+        .accessibilityValue("\(Int((track.progress * 100).rounded()))%")
+        .accessibilityAdjustableAction { direction in
+            move(track.origin(at: track.progress + (direction == .increment ? 0.1 : -0.1)))
+        }
+        .accessibilityHidden(track.travel <= 0)
+    }
+}
+
+struct MapScrollbars: View {
+    let viewport: CGSize
+    let bounds: CGRect
+    let visible: CGRect
+    var hovering = false
+    var overviewLift: CGFloat = 0
+    var divider: Edge?
+    let scroll: (CGPoint) -> Void
+
+    var body: some View {
+        if !bounds.isEmpty && !visible.isEmpty {
+            ZStack(alignment: .topLeading) {
+                if viewport.height >= 140 + overviewLift + 50 {
+                    let y = MapScrollTrack(length: viewport.height - 140 - overviewLift,
+                                           cards: bounds.minY...bounds.maxY, visible: visible.minY...visible.maxY)
+                    MapScrollbar(vertical: true, track: y, hovering: hovering) {
+                        scroll(CGPoint(x: visible.minX, y: $0))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    // The split grip extends 22 points into the canvas.
+                    .padding(.trailing, divider == .trailing ? 22 : 0)
+                    .padding(.top, 16)
+                }
+                if viewport.width >= 134 {
+                    let x = MapScrollTrack(length: max(50, viewport.width - 250),
+                                           cards: bounds.minX...bounds.maxX, visible: visible.minX...visible.maxX)
+                    MapScrollbar(vertical: false, track: x, hovering: hovering) {
+                        scroll(CGPoint(x: $0, y: visible.minY))
+                    }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    // A stacked divider and the zoom row share the lower edge.
+                    .padding(.bottom, divider == .bottom ? 56 : 0)
+                    .padding(.leading, 84)
+                }
+            }
+            .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
+        }
+    }
+}
+
 /// Use the same aspect fit (including letterboxing) for drawing and navigation.
 struct OverviewProjection: Equatable {
     static let size = CGSize(width: 150, height: 100)

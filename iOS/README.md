@@ -290,6 +290,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   link to a specific card takes you to that card.
   On iPad, hold Command while scrolling with a mouse or trackpad to zoom
   around the pointer. Scroll without a modifier to pan the map.
+  Drag either MindMap scrollbar to move along one axis, or tap its
+  track to jump. VoiceOver can adjust each scrollbar in 10% steps.
+  The bars follow the cards and the current view, including blank paper
+  you have panned into. When a divider shares an edge, the bar moves
+  inward to leave room for the grip. A very short pane can omit the
+  vertical bar. You can still pan the map or use the overview.
   Child-map titles are managed in **Mind maps**.
   Cards use the Mac title strip and full-width cream body. Excerpts and
   comments wrap in the body. Image cards show the crop and keep recognized

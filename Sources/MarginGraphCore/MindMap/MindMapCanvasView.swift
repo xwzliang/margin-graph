@@ -49,10 +49,6 @@ public struct MindMapCanvasView: View {
     @State private var lastDropTargetCheck: TimeInterval = 0
     @State private var dragLocations: [UUID: CGPoint] = [:]
     @State private var canvasMode: String = "Drag" // "Drag" or "Select"
-    @State private var isDraggingVScroll = false
-    @State private var vScrollStartPanY: CGFloat = 0
-    @State private var isDraggingHScroll = false
-    @State private var hScrollStartPanX: CGFloat = 0
     @State private var isHoveringScrollbars = false
     @State private var showMiniMap = true
     @State private var selectedMapLayerID: UUID?
@@ -966,108 +962,14 @@ public struct MindMapCanvasView: View {
                 guard let frame = frames[entry.key] else { return bounds }
                 return bounds.union(frame)
             }
-            let cardsBounds = movingBounds.insetBy(dx: -120, dy: -120)
-            let visibleOrigin = viewport.screenToCanvas(.zero)
-            let visibleEnd = viewport.screenToCanvas(CGPoint(x: proxy.size.width, y: proxy.size.height))
-            let visibleRect = CGRect(
-                x: min(visibleOrigin.x, visibleEnd.x),
-                y: min(visibleOrigin.y, visibleEnd.y),
-                width: max(1, abs(visibleEnd.x - visibleOrigin.x)),
-                height: max(1, abs(visibleEnd.y - visibleOrigin.y))
-            )
-            let domain = cardsBounds.union(visibleRect)
-
-            // Vertical Scrollbar
-            let trackHeight = max(50, proxy.size.height - 140)
-            let visibleRatioY = min(1.0, max(0.08, visibleRect.height / max(1, domain.height)))
-            let thumbHeight = max(24, trackHeight * visibleRatioY)
-            let scrollableRangeY = max(1, domain.height - visibleRect.height)
-            let currentProgressY = max(0.0, min(1.0, (visibleRect.minY - domain.minY) / scrollableRangeY))
-            let thumbY = currentProgressY * (trackHeight - thumbHeight)
-
-            let vScrollGesture = DragGesture(minimumDistance: 1)
-                .onChanged { value in
-                    if !isDraggingVScroll {
-                        isDraggingVScroll = true
-                        vScrollStartPanY = viewport.panOffset.y
-                    }
-                    let deltaFraction = value.translation.height / max(1, trackHeight - thumbHeight)
-                    let deltaCanvasY = deltaFraction * scrollableRangeY
-                    viewport.panOffset.y = vScrollStartPanY - deltaCanvasY * viewport.zoomScale
-                }
-                .onEnded { _ in
-                    isDraggingVScroll = false
-                }
-
-            ZStack(alignment: .top) {
-                // Track
-                Capsule()
-                    .fill(Color.black.opacity(isHoveringScrollbars || isDraggingVScroll ? 0.08 : 0.03))
-                    .frame(width: 6, height: trackHeight)
-                    .contentShape(Rectangle())
-                    .onTapGesture { loc in
-                        let targetProgress = max(0.0, min(1.0, (loc.y - thumbHeight / 2) / max(1, trackHeight - thumbHeight)))
-                        let targetMinY = domain.minY + targetProgress * scrollableRangeY
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            viewport.panOffset.y = -targetMinY * viewport.zoomScale
-                        }
-                    }
-
-                // Thumb
-                Capsule()
-                    .fill(Color.black.opacity(isDraggingVScroll ? 0.55 : (isHoveringScrollbars ? 0.38 : 0.22)))
-                    .frame(width: 6, height: thumbHeight)
-                    .offset(y: thumbY)
-                    .highPriorityGesture(vScrollGesture)
+            let visible = CGRect(origin: viewport.screenToCanvas(.zero),
+                                 size: CGSize(width: proxy.size.width / viewport.zoomScale,
+                                              height: proxy.size.height / viewport.zoomScale))
+            MapScrollbars(viewport: proxy.size, bounds: movingBounds, visible: visible,
+                          hovering: isHoveringScrollbars) { origin in
+                viewport.panOffset = CGPoint(x: -origin.x * viewport.zoomScale,
+                                             y: -origin.y * viewport.zoomScale)
             }
-            .frame(width: 12, height: trackHeight)
-            .position(x: proxy.size.width - 10, y: 16 + trackHeight / 2)
-
-            // Horizontal Scrollbar
-            let trackWidth = max(50, proxy.size.width - 250)
-            let visibleRatioX = min(1.0, max(0.08, visibleRect.width / max(1, domain.width)))
-            let thumbWidth = max(24, trackWidth * visibleRatioX)
-            let scrollableRangeX = max(1, domain.width - visibleRect.width)
-            let currentProgressX = max(0.0, min(1.0, (visibleRect.minX - domain.minX) / scrollableRangeX))
-            let thumbX = currentProgressX * (trackWidth - thumbWidth)
-
-            let hScrollGesture = DragGesture(minimumDistance: 1)
-                .onChanged { value in
-                    if !isDraggingHScroll {
-                        isDraggingHScroll = true
-                        hScrollStartPanX = viewport.panOffset.x
-                    }
-                    let deltaFraction = value.translation.width / max(1, trackWidth - thumbWidth)
-                    let deltaCanvasX = deltaFraction * scrollableRangeX
-                    viewport.panOffset.x = hScrollStartPanX - deltaCanvasX * viewport.zoomScale
-                }
-                .onEnded { _ in
-                    isDraggingHScroll = false
-                }
-
-            ZStack(alignment: .leading) {
-                // Track
-                Capsule()
-                    .fill(Color.black.opacity(isHoveringScrollbars || isDraggingHScroll ? 0.08 : 0.03))
-                    .frame(width: trackWidth, height: 6)
-                    .contentShape(Rectangle())
-                    .onTapGesture { loc in
-                        let targetProgress = max(0.0, min(1.0, (loc.x - thumbWidth / 2) / max(1, trackWidth - thumbWidth)))
-                        let targetMinX = domain.minX + targetProgress * scrollableRangeX
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            viewport.panOffset.x = -targetMinX * viewport.zoomScale
-                        }
-                    }
-
-                // Thumb
-                Capsule()
-                    .fill(Color.black.opacity(isDraggingHScroll ? 0.55 : (isHoveringScrollbars ? 0.38 : 0.22)))
-                    .frame(width: thumbWidth, height: 6)
-                    .offset(x: thumbX)
-                    .highPriorityGesture(hScrollGesture)
-            }
-            .frame(width: trackWidth, height: 12)
-            .position(x: 84 + trackWidth / 2, y: proxy.size.height - 10)
         }
     }
 

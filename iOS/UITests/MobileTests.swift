@@ -1491,6 +1491,118 @@ extension MobileTests {
     XCTAssertTrue(overview.waitForExistence(timeout: 4))
   }
 
+  func testMapScrollbars() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleOverview"]
+    app.launch()
+    let book = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 10))
+    book.tap()
+    chooseStudyMode("Map", in: app)
+    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(divider.waitForExistence(timeout: 4))
+    if abs(app.buttons["Collapse document"].frame.midY - divider.frame.midY) < 2 {
+      openNotebookSettings(app)
+      app.buttons["Place panes side by side"].tap()
+    }
+    divider.doubleTap()
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let overview = app.descendants(matching: .any)["Map overview"].firstMatch
+    let vertical = app.descendants(matching: .any)["Vertical map scrollbar"].firstMatch
+    let horizontal = app.descendants(matching: .any)["Horizontal map scrollbar"].firstMatch
+    let middle = app.buttons["Middle"].firstMatch
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func center() {
+      overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+      XCTAssertTrue(middle.isHittable)
+    }
+    func checkBars() {
+      for bar in [horizontal, vertical] {
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(bar.frame), bar.debugDescription)
+        XCTAssertTrue(app.frame.contains(bar.frame))
+        XCTAssertGreaterThanOrEqual(min(bar.frame.width, bar.frame.height), 44)
+      }
+      XCTAssertFalse(vertical.frame.intersects(overview.frame))
+    }
+    func checkDrags() {
+      let before = middle.frame
+      func drag(_ bar: XCUIElement, _ dx: CGFloat, _ dy: CGFloat) {
+        // Touch the six-point painted track, including beside the pane divider.
+        let edge: CGFloat = 1 - 10.0 / 44
+        let start = bar.coordinate(withNormalizedOffset: CGVector(dx: dx == 0 ? edge : 0.5, dy: dy == 0 ? edge : 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)),
+                    withVelocity: .slow, thenHoldForDuration: 0.2)
+      }
+      drag(horizontal, 22, 0)
+      XCTAssertLessThan(middle.frame.midX, before.midX - 30)
+      XCTAssertEqual(middle.frame.midY, before.midY, accuracy: 2)
+      center()
+      drag(vertical, 0, 18)
+      XCTAssertLessThan(middle.frame.midY, before.midY - 25)
+      XCTAssertEqual(middle.frame.midX, before.midX, accuracy: 2)
+    }
+    center()
+    checkBars()
+    capture("Scrollbars split")
+    XCTAssertFalse(vertical.frame.intersects(divider.frame))
+    checkDrags()
+    if app.frame.height >= 600 {
+      func layout(_ name: String) {
+        openNotebookSettings(app)
+        let choice = app.buttons[name].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 4))
+        choice.tap()
+      }
+      layout("Stack panes")
+      if canvas.frame.midY > divider.frame.midY { layout("Swap panes") }
+      let above = NSPredicate { _, _ in canvas.frame.midY < divider.frame.midY }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: above, object: app)], timeout: 5),
+                     .completed, app.debugDescription)
+      center()
+      checkBars()
+      XCTAssertFalse(horizontal.frame.intersects(divider.frame))
+      XCTAssertFalse(horizontal.frame.intersects(app.buttons["Zoom in"].frame))
+      capture("Scrollbars stacked")
+      checkDrags()
+      layout("Swap panes")
+      layout("Place panes side by side")
+    }
+    tapVisibleCenter(app.buttons["Collapse document"], in: app)
+    XCTAssertTrue(divider.waitForNonExistence(timeout: 5))
+    center()
+    checkBars()
+    capture("Scrollbars full")
+    checkDrags()
+    func jumpToEnd(_ bar: XCUIElement, _ x: CGFloat, _ y: CGFloat) {
+      bar.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+      let end = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "100%"), object: bar)
+      XCTAssertEqual(XCTWaiter.wait(for: [end], timeout: 5), .completed, bar.debugDescription)
+    }
+    jumpToEnd(horizontal, 0.98, 0.5)
+    jumpToEnd(vertical, 0.5, 0.98)
+    XCTAssertTrue(app.buttons["Finish"].isHittable)
+    capture("Scrollbars finish")
+    center()
+    tapVisibleCenter(app.buttons["Fit map"], in: app)
+    capture("Scrollbars fit")
+    tapVisibleCenter(app.buttons["Hide Overview Window"], in: app)
+    capture("Scrollbars fit hidden")
+    XCTAssertTrue(app.buttons["Start"].isHittable)
+    XCTAssertTrue(app.buttons["Finish"].isHittable)
+  }
+
   func testMapOverview() {
     continueAfterFailure = false
     let app = XCUIApplication()

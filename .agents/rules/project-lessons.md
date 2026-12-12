@@ -2619,3 +2619,21 @@ sensor housing.
 When testing Fit after entering a child map, scroll cardEditor.form
 if the new card's inclusion switch is absent. A short iPad landscape
 sheet can defer creating the Organize section until it scrolls into view.
+
+### Use the same MindMap scrollbar coordinates on Mac and iOS
+
+Calculate the scroll range from the visible canvas and the card bounds
+with 120 canvas points of padding. Native mobile scroll indicators also
+count the extra paper used to center edge cards. Keep the grab offset
+and range from the start of the drag as that paper moves. Observe the
+scroll origin in the controls so a drag does not rebuild the card layout.
+
+The split grip has a 44-point hit area. Test dragging the painted six-point
+track in split and full views. Wait for an animated track jump to reach
+its endpoint before checking the card. Pass the percentage as a predicate
+argument so a quoted percent sign is compared literally.
+
+Attach pointer hover tracking to the paper scroll view. On iPad, a hover
+handler on the full-size transparent scrollbar overlay blocked branch
+taps, finger panning and wheel scrolling even though both bars worked.
+Exercise those three interactions alongside the scrollbar gestures.

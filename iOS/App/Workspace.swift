@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var mapDividerEdge: Edge?
+}
+
 // Measure the actual notebook window, including Split View and Stage Manager.
 struct PaneSplit {
   static let gap: CGFloat = 1
@@ -311,6 +315,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           }
           if !reading {
             cards(!showOutline, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
+              .environment(\.mapDividerEdge, both && split.reversed ? (across ? .trailing : .bottom) : nil)
               .clipped().contentShape(Rectangle())
           }
         }
