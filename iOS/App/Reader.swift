@@ -809,13 +809,7 @@ struct Reader: View {
   @State private var appearanceRender: Task<Void, Never>?
   @State private var appearancePreview: PreparedBookLayout?
   @State private var appearancePosition = BookReadingPosition()
-  private struct InkRequest: Identifiable {
-    let book: Document
-    let page: Int
-    let tool: InkTool
-    var id: UUID { book.id }
-  }
-  @State private var ink: InkRequest?
+  @State private var ink: InkSession?
   @State private var versions: VersionRequest?
   @State private var options: DocumentOptions?
   @State private var importing: Document?
@@ -1091,13 +1085,17 @@ struct Reader: View {
 
   private var workspace: some View {
     NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText, editingPage: jump,
-                      revealSource: revealSource, willSwapMap: { mapPosition.originBeforeSwap = mapPosition.origin },
+                      drawing: ink != nil, revealSource: revealSource, willSwapMap: { mapPosition.originBeforeSwap = mapPosition.origin },
                       showWide: initialStudySplit ?? true,
                       showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       VStack(spacing: 0) {
-        documentTools(layout)
+        if let ink, let book = pages.book {
+          InkToolbar(session: ink, book: book, library: store.library, db: db, finish: finishInk)
+        } else {
+          documentTools(layout)
+        }
         if search && pages.view.document != nil { findBar }
-        if !books.isEmpty { documentTabs }
+        if !books.isEmpty { documentTabs.disabled(ink != nil) }
         reader(wide: wide, split: layout.both)
           .overlay {
             if paneMenu == .appearance, let appearancePreview {
@@ -1117,7 +1115,8 @@ struct Reader: View {
           studyContent(map: map, split: split, matches: matches)
         }
       }.background { if map { MapPaper(position: mapPosition) } }
-    } sidebar: { outlineSidebar }
+        .disabled(ink != nil).allowsHitTesting(ink == nil).accessibilityHidden(ink != nil)
+    } sidebar: { outlineSidebar.disabled(ink != nil).allowsHitTesting(ink == nil) }
   }
 
   @ViewBuilder private func studyContent(map: Bool, split: Bool, matches: [NoteCard]) -> some View {
@@ -1337,6 +1336,7 @@ struct Reader: View {
       }
     }
     .navigationTitle(topic.title).navigationBarTitleDisplayMode(.inline)
+    .navigationBarBackButtonHidden(ink != nil)
     .toolbar(.hidden, for: .navigationBar)
     .sheet(item: $preview, onDismiss: {
       if let id = previewMainID {
@@ -1388,7 +1388,7 @@ struct Reader: View {
     }
     .onChange(of: store.books) { _, catalog in
       // Another window can switch the PDF while this reader stays open.
-      guard let current = pages.book, !current.isMedia,
+      guard ink == nil, let current = pages.book, !current.isMedia,
         let updated = catalog.first(where: { $0.id == current.id }),
         updated.filePath != current.filePath else { return }
       let page = pages.page
@@ -1602,13 +1602,6 @@ struct Reader: View {
         .environment(\.openReviewPassage) { card, book in focusLink(card, sourceDocument: book) }
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
-    .fullScreenCover(item: $ink) { request in
-      InkEditor(book: request.book, library: store.library, db: db, cards: cards,
-                initialPage: request.page, initialTool: request.tool) { updated, page in
-        store.run { try refresh() }
-        show(updated, page: page)
-      }
-    }
     .sheet(item: $versions) { request in
       PDFVersions(book: request.book, library: store.library, db: db, initialPage: pages.page,
                   initialAction: request.action) { updated in
@@ -2118,8 +2111,39 @@ struct Reader: View {
   }
 
   private func openInk(_ tool: InkTool) {
-    guard let book = pages.book else { return }
-    ink = InkRequest(book: book, page: pages.page, tool: tool)
+    guard let pdf = pages.view.document, !pdf.isEncrypted, pdf.allowsCommenting else {
+      store.error = "Open an unencrypted PDF that allows comments."
+      return
+    }
+    closeFind()
+    jump = false
+    pdfTool = .hand
+    pdfToolbarID = nil
+    pages.view.clearSelection()
+    ink = InkSession(pages: pages, tool: tool)
+  }
+
+  private func finishInk(_ updated: Document?) {
+    guard let ink, let book = pages.book else { return }
+    if updated == nil { ink.discard() }
+    self.ink = nil
+    pages.view.clearSelection()
+    // A newly saved version has the same page geometry. Bind the reader to
+    // its actual file and restore the zoom and scroll offset after layout.
+    // On cancel also pick up a replacement made by a different window.
+    guard let current = updated ?? (try? db.getDocument(id: book.id)),
+          current.filePath != book.filePath else { return }
+    let view = pages.view
+    let scale = view.scaleFactor
+    let offset = view.documentView?.enclosingScroll?.contentOffset
+    let page = pages.page
+    store.run { try refresh() }
+    show(current, page: page)
+    if updated != nil {
+      if abs(view.scaleFactor - scale) > 0.001 { view.scaleFactor = scale }
+      view.layoutIfNeeded()
+      if let offset { view.documentView?.enclosingScroll?.setContentOffset(offset, animated: false) }
+    }
   }
 
   private var pageNumberTitle: String { pages.hidesPageNumbers ? "Show Page Numbers" : "Hide Page Numbers" }
@@ -2635,10 +2659,11 @@ struct Reader: View {
       .id(ObjectIdentifier(player))
     } else if let pdf = pages.view.document {
       VStack(spacing: 0) {
-        PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary,
+        PDFSurface(view: pages.view, passage: ink == nil ? activeHighlight : nil, save: saveBoundary,
                    dragToSelect: pdfTool == .text, capture: capturingRectangle ? saveRectangle : nil, hasSelectedCard: selected != nil,
                    covers: { !pages.owners(of: $0).isEmpty }, savedHighlight: findingText ? nil : savedHighlight, savedAction: savedAction,
-                   selectionAction: findingText ? nil : selectionAction) { point in
+                   selectionAction: findingText || ink != nil ? nil : selectionAction) { point in
+          guard ink == nil else { return }
           let edits = pages.removalEdits(at: point, cards: cards, books: books)
           if edits.count == 1, let edit = edits.first { showEmphasis(edit); return }
           if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits, tappedUnderline: true); return }
@@ -2684,9 +2709,13 @@ struct Reader: View {
           }
         }
         .overlay {
-          PageNavigator(pages: pages, count: pdf.pageCount,
-                        showingPassage: capturingRectangle || selectingPDFText || pdfToolbarID != nil, jumping: $jump)
-            .id(ObjectIdentifier(pdf))
+          if let ink {
+            InkOverlay(session: ink, pages: pages)
+          } else {
+            PageNavigator(pages: pages, count: pdf.pageCount,
+                          showingPassage: capturingRectangle || selectingPDFText || pdfToolbarID != nil, jumping: $jump)
+              .id(ObjectIdentifier(pdf))
+          }
         }
       }
     } else {

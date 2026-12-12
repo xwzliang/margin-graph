@@ -204,16 +204,18 @@ device builds. The Mac app still builds through Swift Package Manager.
   the card discards the changes. Separately edited excerpt wording stays
   independent until you choose **Use passage text instead**. The source PDF
   stays unchanged.
-- Choose the pen, highlighter or eraser in the document toolbar to open
-  **Draw on PDF** with that tool selected. Swipe left across the drawing
-  tools in a narrow pane to reach the rest. Search, bookmarks and the other
-  document controls stay in place. Choose a color and a width for the pen
-  or translucent marker. On iPad,
-  **Pencil only** ignores finger strokes. Switch to **Pan** to pinch and
-  move the page. Use the arrows or tap the page number to change pages.
-- **Erase** removes whole MarginGraph strokes, including ones saved earlier.
+- Choose the pen, highlighter or eraser in the document toolbar to draw
+  directly on the open PDF. Swipe left across the tools in a narrow pane
+  to reach the rest. The map stays visible in split view. Finish or cancel
+  the draft before switching tabs or editing cards.
+- Choose a color and width for the pen or translucent highlighter. Tap the
+  active tool again to hide or show the palette. **Pencil only** on iPad
+  ignores finger strokes. Switch to **Hand / Drag** to pinch and move the
+  page. Use the arrows or tap the page number to change pages.
+- **Eraser** removes whole MarginGraph strokes, including ones saved earlier.
   Other PDF marks and notebook highlights stay separate. Undo and redo work
-  across pages while the editor is open. Cancel discards the draft.
+  across pages while drawing. Tap the cross to cancel or the checkmark to
+  save. Discarding a draft also restores any saved strokes you erased.
 - **Save version** writes standard PDF ink to a new local version shared
   by all notebooks using that book. The original stays available through
   **Replace PDF or restore version**. A new version clears the redo branch

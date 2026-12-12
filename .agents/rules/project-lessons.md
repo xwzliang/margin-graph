@@ -2767,3 +2767,25 @@ On release, update the text and page anchors through highlight history.
 Keep the saved bitmap and its key intact. Check a second drag or Redo
 after the stored geometry changes from one box to multiple lines. Undo
 must restore the original crop and preserve comments added since the drag.
+
+### Drawing in the reader without moving the document
+
+Reuse the reader's PDFView and attach only the touch surface above it.
+Switching to Hand should remove the surface so PDFKit can pan and zoom.
+Keep the document visible when rotation would leave just the map. Prevent
+navigation and document switches while a draft is open. Defer changes
+from another window until the draft ends and keep the version check on
+save. A draft stays in the current PDF when saving fails.
+
+A tall viewport often contains two pages. Resolve the page under the
+initial touch and use that index for the entire stroke, including eraser
+samples. Recording a stroke must never call go(to:) on the touched page.
+Undo or Redo can navigate to a page that's no longer visible. Discard
+replays only the draft in reverse without navigating, so prior ink and
+notebook highlights survive. Verify by drawing across the second heading
+while the first page is still visible, then rotate and undo.
+
+After dismissing the PDF replacement sheet on iPad, XCTest reported an
+offscreen hit point for the visible Document Options button. Check the
+frame against the window and tap its center, then verify the actual
+restore and redo actions.

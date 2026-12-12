@@ -228,6 +228,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   let hasSource: Bool
   var findingText: FocusState<Bool>.Binding
   var editingPage: Bool
+  var drawing = false
   let revealSource: Int
   let willSwapMap: () -> Void
   @State var showWide = true
@@ -271,7 +272,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
       let showOutline = current == "Outline" || (three && sidebarWidth == 0 && compactOutline)
       // A software keyboard can temporarily leave too little height for
       // stacked panes. Keep the active PDF search visible until submission.
-      let reading = current == "Read" || (!canSplit && (findingText.wrappedValue || editingPage))
+      let reading = current == "Read" || (drawing && !both) || (!canSplit && (findingText.wrappedValue || editingPage))
       let split = PaneSplit(
         size: CGSize(width: size.width - sidebarWidth - (sidebarWidth > 0 ? PaneSplit.gap : 0), height: size.height),
         across: across, fraction: across ? widthRatio : heightRatio, reversed: reversed.wrappedValue,
@@ -342,7 +343,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
                 lastStudy = current
                 mode = "Read"
               }
-            ).id(across)
+            ).id(across).allowsHitTesting(!drawing).accessibilityHidden(drawing)
           }
         }
       }.frame(width: size.width, height: size.height, alignment: .topLeading)

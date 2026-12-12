@@ -109,6 +109,9 @@ final class MobileTests: XCTestCase {
 
   func testDrawOnPDF() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
@@ -122,47 +125,114 @@ final class MobileTests: XCTestCase {
     let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes, 1 card'")).firstMatch
     XCTAssertTrue(notebook.waitForExistence(timeout: 12))
     notebook.tap()
+    let heading = app.otherElements["Field notes"].firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 5))
+    let before = heading.frame
     tap("Pen and marker")
-    let canvas = app.otherElements["Drawing surface"]
+    let canvas = app.otherElements["Drawing surface"].firstMatch
     XCTAssertTrue(canvas.waitForExistence(timeout: 8), app.debugDescription)
-    func draw() {
-      let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45))
-      let end = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55))
+    XCTAssertTrue(app.frame.contains(canvas.frame))
+    XCTAssertTrue(app.buttons["Pen"].firstMatch.isSelected)
+    XCTAssertEqual(before.midY, heading.frame.midY, accuracy: 1)
+    XCTAssertEqual(before.width, heading.frame.width, accuracy: 1)
+    let save = app.buttons["Save"].firstMatch
+    func draw(at y: CGFloat) {
+      let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: y))
+      let end = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: y + 0.05))
       start.press(forDuration: 0.1, thenDragTo: end)
     }
-    tap("Pan")
-    XCTAssertTrue(app.staticTexts["Pinch to zoom and drag to move the page."].waitForExistence(timeout: 5))
+    func capture(_ title: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = title
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    tap("Hand / Drag")
+    XCTAssertTrue(canvas.waitForNonExistence(timeout: 5))
     tap("Pen")
     if UIDevice.current.userInterfaceIdiom == .pad {
-      let pencil = app.descendants(matching: .any)["Pencil only"].firstMatch
+      let pencil = app.buttons["Pencil only"].firstMatch
       XCTAssertTrue(pencil.waitForExistence(timeout: 5), app.debugDescription)
       pencil.tap()
-      draw()
-      XCTAssertFalse(app.navigationBars["Draw on PDF"].buttons["Save"].isEnabled)
+      draw(at: 0.3)
+      XCTAssertFalse(save.isEnabled)
       pencil.tap()
     }
     tap("Red")
-    draw()
+    draw(at: 0.3)
+    XCTAssertTrue(save.isEnabled)
+    capture("Inline pen in document pane")
     tap("Undo")
-    XCTAssertFalse(app.navigationBars["Draw on PDF"].buttons["Save"].isEnabled)
+    XCTAssertFalse(save.isEnabled)
     tap("Redo")
+    tap("Hand / Drag")
     tap("Next drawing page")
-    tap("Marker")
-    draw()
+    tap("Highlighter")
+    draw(at: 0.65)
+    capture("Inline marker on second page")
     tap("Cancel")
     tap("Keep drawing")
     tap("Save")
     tap("Save version")
-    XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(canvas.waitForNonExistence(timeout: 10), app.debugDescription)
     tap("Pen and marker")
     XCTAssertTrue(canvas.waitForExistence(timeout: 8))
-    tap("Erase")
-    draw()
-    XCTAssertTrue(app.navigationBars["Draw on PDF"].buttons["Save"].isEnabled)
+    tap("Eraser")
+    draw(at: 0.65)
+    XCTAssertTrue(save.isEnabled)
     tap("Cancel")
     tap("Discard changes")
+    XCTAssertTrue(canvas.waitForNonExistence(timeout: 5))
     notebookDocumentAction("Replace PDF or restore version", in: app)
     XCTAssertTrue(app.buttons["Restore previous PDF"].waitForExistence(timeout: 8))
+  }
+
+  func testInkAcrossVisiblePagesAndRotation() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let heading = app.otherElements["Active recall"].firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 6))
+    let before = heading.frame
+    app.buttons["Pen and marker"].firstMatch.tap()
+    let surface = app.otherElements["Drawing surface"].firstMatch
+    XCTAssertTrue(surface.waitForExistence(timeout: 5))
+    let pen = app.buttons["Pen"].firstMatch
+    XCTAssertTrue(pen.isSelected)
+    pen.tap()
+    XCTAssertFalse(app.buttons["Red"].firstMatch.exists)
+    XCTAssertTrue(surface.frame.contains(before), app.debugDescription)
+    let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: before.minX - app.frame.minX, dy: before.midY - app.frame.minY))
+    start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: before.width, dy: 0)))
+    let save = app.buttons["Save"].firstMatch
+    XCTAssertTrue(save.isEnabled)
+    XCTAssertEqual(heading.frame.midY, before.midY, accuracy: 1)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Pen on partially visible second page"
+    shot.lifetime = .keepAlways
+    add(shot)
+    device.orientation = .landscapeLeft
+    XCTAssertTrue(surface.waitForExistence(timeout: 5))
+    for label in ["Hand / Drag", "Pen", "Highlighter", "Eraser", "Undo", "Redo", "Cancel", "Save"] {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.exists && app.frame.contains(button.frame), label)
+    }
+    XCTAssertTrue(save.isEnabled && pen.isSelected)
+    device.orientation = .portrait
+    app.buttons["Undo"].firstMatch.tap()
+    XCTAssertFalse(save.isEnabled)
+    app.buttons["Redo"].firstMatch.tap()
+    XCTAssertTrue(save.isEnabled)
+    app.buttons["Cancel"].firstMatch.tap()
+    app.buttons["Discard changes"].firstMatch.tap()
+    XCTAssertTrue(surface.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Hand / Drag"].firstMatch.isSelected)
   }
 
   func testJumpFromReviewToNotebook() {
@@ -481,7 +551,7 @@ extension MobileTests {
     XCTAssertLessThanOrEqual(strip.frame.maxX, find.frame.minX + 1)
     capture("Drawing tools on narrow toolbar")
     strip.buttons["Highlighter"].firstMatch.tap()
-    let marker = app.buttons["Marker"].firstMatch
+    let marker = app.buttons["Highlighter"].firstMatch
     XCTAssertTrue(marker.waitForExistence(timeout: 6) && marker.isSelected)
     app.buttons["Cancel"].firstMatch.tap()
     if grip.exists { grip.doubleTap() }
@@ -492,7 +562,7 @@ extension MobileTests {
     XCTAssertTrue(app.frame.contains(strip.frame))
     capture("Full annotation toolbar")
     strip.buttons["Eraser"].firstMatch.tap()
-    let erase = app.buttons["Erase"].firstMatch
+    let erase = app.buttons["Eraser"].firstMatch
     XCTAssertTrue(erase.waitForExistence(timeout: 6) && erase.isSelected)
     app.buttons["Cancel"].firstMatch.tap()
   }
@@ -2107,7 +2177,10 @@ extension MobileTests {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), label + " " + app.debugDescription)
       XCTAssertTrue(app.frame.contains(button.frame), label)
-      button.tap()
+      // After the version sheet closes, AX can report (-1, -1) for the
+      // visible toolbar. Exercise its real hit region, as in openDocumentActions.
+      if label == "Document Options" { tapVisibleCenter(button, in: app) }
+      else { button.tap() }
     }
     func versions() {
       notebookDocumentAction("Replace PDF or restore version", in: app)

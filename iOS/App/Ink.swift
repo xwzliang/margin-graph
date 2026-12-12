@@ -1,12 +1,7 @@
 import PDFKit
 import SwiftUI
 
-enum InkTool: String, CaseIterable {
-  case move = "Pan"
-  case pen = "Pen"
-  case marker = "Marker"
-  case erase = "Erase"
-}
+enum InkTool { case move, pen, marker, erase }
 
 enum InkColor: String, CaseIterable, Sendable {
   case black, blue, red, green, yellow
@@ -123,17 +118,29 @@ enum InkEdit: Sendable {
 }
 
 @MainActor final class InkSession: ObservableObject {
-  let pages = Pages()
-  @Published var tool = InkTool.pen
+  let pages: Pages
+  @Published private(set) var tool: InkTool
+  @Published private(set) var showsPalette = true
   @Published var pencilOnly = false
   @Published var pen = InkColor.blue
   @Published var marker = InkColor.yellow
   @Published var size = 1
   @Published var problem = ""
-  @Published var page = 0
+  var page: Int { pages.page }
   @Published var saving = false
   @Published private(set) var history: [Change] = []
   @Published private(set) var future: [Change] = []
+
+  init(pages: Pages, tool: InkTool) {
+    self.pages = pages
+    self.tool = tool
+  }
+
+  func select(_ tool: InkTool) {
+    showsPalette = self.tool != tool || !showsPalette
+    self.tool = tool
+    pages.view.clearSelection()
+  }
   // Adding and erasing the same draft stroke is a no-op. Keep its undo
   // history, but do not create a PDF revision or invalidate redo for it.
   private var changed = Set<UUID>()
@@ -159,12 +166,11 @@ enum InkEdit: Sendable {
   func go(_ index: Int) {
     guard let pdf = pages.view.document, (0..<pdf.pageCount).contains(index) else { return }
     pages.go(index)
-    page = index
   }
-  func apply(_ change: Change, reversing: Bool) {
+  private func apply(_ change: Change, reversing: Bool, reveal: Bool = false) {
     guard let target = pages.view.document?.page(at: change.page) else { return }
     changed.formSymmetricDifference([change.id])
-    if page != change.page { go(change.page) }
+    if reveal && !pages.view.visiblePages.contains(target) { go(change.page) }
     if change.adds != reversing {
       target.addAnnotation(change.annotation)
     } else {
@@ -172,18 +178,18 @@ enum InkEdit: Sendable {
     }
     pages.view.annotationsChanged(on: target)
   }
-  func record(_ change: Change) {
+  private func record(_ change: Change) {
     apply(change, reversing: false)
     history.append(change)
     future.removeAll()
   }
-  func draw(_ points: [CGPoint]) {
+  func draw(_ points: [CGPoint], on page: Int) {
     let stroke = InkStroke(points: points, width: width, color: color, marker: tool == .marker)
     do {
       record(Change(edit: .add(page, stroke), page: page, annotation: try stroke.annotation()))
     } catch { problem = error.localizedDescription }
   }
-  func erase(at point: CGPoint) {
+  func erase(at point: CGPoint, on page: Int) {
     guard let target = pages.view.document?.page(at: page),
       let mark = target.annotations.reversed().first(where: {
         InkStroke.hit($0, at: point, tolerance: 10 / max(pages.view.scaleFactor, 0.01))
@@ -193,13 +199,21 @@ enum InkEdit: Sendable {
   }
   func undo() {
     guard let last = history.popLast() else { return }
-    apply(last, reversing: true)
+    apply(last, reversing: true, reveal: true)
     future.append(last)
   }
   func redo() {
     guard let next = future.popLast() else { return }
-    apply(next, reversing: false)
+    apply(next, reversing: false, reveal: true)
     history.append(next)
+  }
+
+  func discard() {
+    // The reader owns the PDF. Reverse only this draft's annotations
+    // without navigating through its pages or resetting the viewport.
+    for change in history.reversed() { apply(change, reversing: true) }
+    history.removeAll()
+    future.removeAll()
   }
 }
 
@@ -236,15 +250,18 @@ private final class InkInput: UIView {
       guard touch.type == .pencil else { return }
       reset()
     }
+    let view = session.pages.view
+    guard let page = view.page(for: touch.location(in: view), nearest: false),
+          let pdf = view.document, page.document === pdf else { return }
     active = touch
-    startPage = session.page
+    startPage = pdf.index(for: page)
     preview.strokeColor =
       session.color.value.withAlphaComponent(session.tool == .marker ? 0.35 : 1).cgColor
     preview.lineWidth = session.width * session.pages.view.scaleFactor
     append(touch)
   }
   private func append(_ touch: UITouch) {
-    guard let session, session.page == startPage,
+    guard let session,
       let page = session.pages.view.document?.page(at: startPage)
     else { return }
     let view = session.pages.view
@@ -261,10 +278,10 @@ private final class InkInput: UIView {
         for i in 1..<max(1, steps) {
           let t = CGFloat(i) / CGFloat(steps)
           session.erase(
-            at: CGPoint(x: last.x + (point.x - last.x) * t, y: last.y + (point.y - last.y) * t))
+            at: CGPoint(x: last.x + (point.x - last.x) * t, y: last.y + (point.y - last.y) * t), on: startPage)
         }
       }
-      session.erase(at: point)
+      session.erase(at: point, on: startPage)
     } else if points.isEmpty {
       path.move(to: local)
     } else {
@@ -280,7 +297,6 @@ private final class InkInput: UIView {
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
     guard let active, touches.contains(active) else { return }
     defer { reset() }
-    guard session?.page == startPage else { return }
     append(active)
     finishSegment()
   }
@@ -289,7 +305,7 @@ private final class InkInput: UIView {
   }
   private func finishSegment() {
     guard !points.isEmpty, let session else { return }
-    if session.tool != .erase { session.draw(points) }
+    if session.tool != .erase { session.draw(points, on: startPage) }
     points.removeAll()
     path = UIBezierPath()
     preview.path = nil
@@ -303,181 +319,155 @@ private final class InkInput: UIView {
 }
 
 private struct InkSurface: UIViewRepresentable {
-  @ObservedObject var session: InkSession
-  func makeUIView(context: Context) -> UIView {
-    let container = UIView()
-    let view = session.pages.view
+  let session: InkSession
+  func makeUIView(context: Context) -> InkInput {
     let input = InkInput()
     input.session = session
-    for child in [view as UIView, input] {
-      child.frame = container.bounds
-      child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      container.addSubview(child)
-    }
-    return container
+    return input
   }
-  func updateUIView(_ container: UIView, context: Context) {
-    container.isUserInteractionEnabled = !session.saving
-    container.subviews.last?.isHidden = session.tool == .move
+  func updateUIView(_ input: InkInput, context: Context) {
+    input.session = session
   }
 }
 
-struct InkEditor: View {
+/// Overlay the existing PDF host. Hand mode removes only the input layer,
+/// leaving PDFKit's scrolling and pinch gestures on the same document.
+struct InkOverlay: View {
+  @ObservedObject var session: InkSession
+  @ObservedObject var pages: Pages
+  @State private var jump = false
+  @State private var number = ""
+
+  var body: some View {
+    ZStack(alignment: .bottom) {
+      if session.saving {
+        Color.black.opacity(0.08)
+        ProgressView("Saving PDF…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+          .frame(maxHeight: .infinity)
+      } else if session.tool == .move {
+        if let pdf = pages.view.document {
+          HStack(spacing: 0) {
+            Button { session.go(pages.page - 1) } label: {
+              Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Previous drawing page").disabled(pages.page == 0)
+            Button {
+              number = String(pages.page + 1)
+              jump = true
+            } label: {
+              Text("\(pages.page + 1) / \(pdf.pageCount)").monospacedDigit()
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            Button { session.go(pages.page + 1) } label: {
+              Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Next drawing page").disabled(pages.page + 1 >= pdf.pageCount)
+          }
+          .buttonStyle(.borderless)
+          .background(.regularMaterial, in: Capsule()).padding(.bottom, 10)
+        }
+      } else {
+        InkSurface(session: session).id(session.tool)
+        if session.showsPalette && session.tool != .erase {
+          palette.padding(.horizontal, 6).padding(.bottom, 8)
+        }
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    .alert("Go to page", isPresented: $jump) {
+      TextField("Page", text: $number).keyboardType(.numberPad)
+      Button("Go") { if let n = Int(number) { session.go(n - 1) } }
+      Button("Cancel", role: .cancel) {}
+    }
+  }
+
+  private var palette: some View {
+    HStack(spacing: 0) {
+      ForEach(InkColor.allCases, id: \.self) { color in
+        Button {
+          if session.tool == .marker { session.marker = color } else { session.pen = color }
+        } label: {
+          Circle().fill(Color(uiColor: color.value)).frame(width: 23, height: 23)
+            .overlay(Circle().stroke(.secondary, lineWidth: 1))
+            .overlay {
+              if session.color == color {
+                Image(systemName: "checkmark").font(.caption.bold())
+                  .foregroundStyle(color == .yellow ? .black : .white)
+              }
+            }
+            .frame(minWidth: 28, maxWidth: 40, minHeight: 44).contentShape(Rectangle())
+        }.accessibilityLabel(color.rawValue.capitalized)
+          .accessibilityAddTraits(session.color == color ? .isSelected : [])
+      }
+      Picker("Width", selection: $session.size) {
+        Text("S").tag(0)
+        Text("M").tag(1)
+        Text("L").tag(2)
+      }.pickerStyle(.segmented).frame(minWidth: 96, maxWidth: 138)
+    }
+    .buttonStyle(.plain).padding(.horizontal, 8)
+    .background(.regularMaterial, in: Capsule())
+    .overlay(Capsule().strokeBorder(.secondary.opacity(0.35), lineWidth: 0.75))
+    .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+  }
+}
+
+struct InkToolbar: View {
+  @ObservedObject var session: InkSession
   let book: Document
   let library: Library
   let db: Database
-  let cards: [NoteCard]
-  let initialPage: Int
-  var initialTool: InkTool = .pen
-  let saved: (Document, Int) -> Void
-  @Environment(\.dismiss) private var dismiss
-  @StateObject private var session = InkSession()
+  let finish: (Document?) -> Void
   @State private var discard = false
   @State private var confirm = false
-  @State private var opened = false
-  @State private var ready = false
-  @State private var jump = false
-  @State private var number = ""
+
+  private func tool(_ tool: InkTool, _ command: MarginNotePDFTool, width: CGFloat) -> some View {
+    PaneTool(title: command.tooltipTitle, icon: command.icon, width: width,
+             selected: session.tool == tool) { session.select(tool) }
+  }
+
   var body: some View {
-    NavigationStack {
-      if ready, let pdf = session.pages.view.document {
-        VStack(spacing: 8) {
-          Picker("Tool", selection: $session.tool) {
-            ForEach(InkTool.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-          }.pickerStyle(.segmented).padding(.horizontal)
-          if session.tool == .pen || session.tool == .marker {
-            HStack {
-              ForEach(InkColor.allCases, id: \.self) { color in
-                Button {
-                  if session.tool == .marker { session.marker = color } else { session.pen = color }
-                } label: {
-                  Circle().fill(Color(uiColor: color.value)).frame(width: 24, height: 24)
-                    .overlay(Circle().stroke(.secondary, lineWidth: 1))
-                    .overlay {
-                      if session.color == color {
-                        Image(systemName: "checkmark").foregroundStyle(
-                          color == .yellow ? .black : .white)
-                      }
-                    }
-                    .frame(minWidth: 34, minHeight: 40)
-                }.accessibilityLabel(color.rawValue.capitalized).accessibilityAddTraits(
-                  session.color == color ? .isSelected : [])
-              }
-              Picker("Width", selection: $session.size) {
-                Text("S").tag(0)
-                Text("M").tag(1)
-                Text("L").tag(2)
-              }.pickerStyle(.segmented).frame(maxWidth: 155)
-            }.padding(.horizontal)
-          } else {
-            Text(
-              session.tool == .move
-                ? "Pinch to zoom and drag to move the page."
-                : "Touch a MarginGraph stroke to erase it."
-            )
-            .font(.caption).frame(minHeight: 40)
-          }
-          if session.pencilOnly && session.tool != .move {
-            Text("Only Apple Pencil can draw or erase.").font(.caption)
-          }
-          InkSurface(session: session)
-            .onReceive(
-              NotificationCenter.default.publisher(
-                for: .PDFViewPageChanged, object: session.pages.view)
-            ) { _ in
-              guard let page = session.pages.view.currentPage else { return }
-              let index = pdf.index(for: page)
-              if index < pdf.pageCount { session.page = index }
-            }
-            .task {
-              await Task.yield()
-              session.pages.view.layoutIfNeeded()
-              session.go(initialPage)
-            }
-          HStack {
-            Button("Undo", systemImage: "arrow.uturn.backward", action: session.undo).disabled(
-              session.history.isEmpty)
-            Button("Redo", systemImage: "arrow.uturn.forward", action: session.redo).disabled(
-              session.future.isEmpty)
-            Spacer()
-            if UIDevice.current.userInterfaceIdiom == .pad {
-              Toggle("Pencil only", isOn: $session.pencilOnly)
-                .toggleStyle(.button).labelStyle(.titleOnly)
-            }
-            Button("Previous drawing page", systemImage: "chevron.left") {
-              session.go(session.page - 1)
-            }.disabled(session.page == 0)
-            Button("\(session.page+1) / \(pdf.pageCount)") {
-              number = String(session.page + 1)
-              jump = true
-            }
-            Button("Next drawing page", systemImage: "chevron.right") {
-              session.go(session.page + 1)
-            }.disabled(session.page + 1 >= pdf.pageCount)
-          }.labelStyle(.iconOnly).buttonStyle(.bordered).padding(.horizontal)
-        }.navigationTitle("Draw on PDF").navigationBarTitleDisplayMode(.inline)
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-              Button("Cancel") { if !session.hasChanges { dismiss() } else { discard = true } }
-                .disabled(session.saving)
-            }
-            ToolbarItem(placement: .confirmationAction) {
-              Button("Save") { confirm = true }.disabled(!session.hasChanges || session.saving)
-            }
-          }
-          .disabled(session.saving)
-          .overlay {
-            if session.saving {
-              ProgressView("Saving PDF…").padding().background(
-                .regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            }
-          }
-      } else if opened {
-        ContentUnavailableView(
-          "Markup unavailable", systemImage: "lock.doc",
-          description: Text("Open an unencrypted PDF that allows comments.")
-        )
-        .toolbar { Button("Done") { dismiss() } }
-      } else {
-        ProgressView()
+    let pencil = UIDevice.current.userInterfaceIdiom == .pad
+    NotebookToolbar(slots: pencil ? 9 : 8) { width, _ in
+      tool(.move, .hand, width: width)
+      tool(.pen, .pen, width: width).accessibilityHint("Tap again to toggle the palette")
+      tool(.marker, .highlighter, width: width)
+        .accessibilityHint("Tap again to toggle the palette")
+        .overlay {
+          Circle().fill(Color(uiColor: session.marker.value)).frame(width: 4, height: 4)
+            .offset(y: 9).allowsHitTesting(false)
+        }
+      tool(.erase, .eraser, width: width)
+      if pencil {
+        PaneTool(title: "Pencil only", icon: "applepencil", width: width, selected: session.pencilOnly) {
+          session.pencilOnly.toggle()
+        }
       }
+      Spacer(minLength: 0)
+      PaneTool(title: "Undo", icon: "arrow.uturn.backward", width: width, action: session.undo)
+        .disabled(session.history.isEmpty).keyboardShortcut("z", modifiers: .command)
+      PaneTool(title: "Redo", icon: "arrow.uturn.forward", width: width, action: session.redo)
+        .disabled(session.future.isEmpty).keyboardShortcut("z", modifiers: [.command, .shift])
+      PaneTool(title: "Cancel", icon: "xmark", width: width) {
+        if session.hasChanges { discard = true } else { finish(nil) }
+      }
+      PaneTool(title: "Save", icon: "checkmark", width: width) { confirm = true }
+        .disabled(!session.hasChanges)
     }
-    .task {
-      guard !opened else { return }
-      session.tool = initialTool
-      let view = session.pages.view
-      view.displayMode = .singlePage
-      session.pages.show(book, library: library, cards: cards, page: initialPage)
-      ready = view.document.map { !$0.isEncrypted && $0.allowsCommenting } ?? false
-      opened = true
-    }
+    .disabled(session.saving)
     .alert("Keep drawing?", isPresented: $discard) {
-      Button("Discard changes", role: .destructive) { dismiss() }
+      Button("Discard changes", role: .destructive) { finish(nil) }
       Button("Keep drawing", role: .cancel) {}
     }
     .alert("Save marked PDF?", isPresented: $confirm) {
       Button("Save version") { save() }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text(
-        "All notebooks using this book will show the marks. You can restore the previous PDF from More. Saving a new version replaces any redo history."
-      )
+      Text("All notebooks using this book will show the marks. You can restore the previous PDF from More. Saving a new version replaces any redo history.")
     }
-    .alert("Go to page", isPresented: $jump) {
-      TextField("Page", text: $number).keyboardType(.numberPad)
-      Button("Go") { if let n = Int(number) { session.go(n - 1) } }
-      Button("Cancel", role: .cancel) {}
-    }
-    .alert(
-      "Drawing",
-      isPresented: Binding(
-        get: { !session.problem.isEmpty }, set: { if !$0 { session.problem = "" } })
-    ) {
-      Button("OK") {}
-    } message: {
-      Text(session.problem)
-    }
+    .alert("Drawing", isPresented: Binding(
+      get: { !session.problem.isEmpty }, set: { if !$0 { session.problem = "" } })
+    ) { Button("OK") {} } message: { Text(session.problem) }
   }
+
   private func save() {
     guard !session.saving else { return }
     session.saving = true
@@ -488,8 +478,7 @@ struct InkEditor: View {
         let updated = try await Task.detached(priority: .userInitiated) { [book, library, db] in
           try InkEdit.save(edits, book: book, library: library, db: db)
         }.value
-        saved(updated, session.page)
-        dismiss()
+        finish(updated)
       } catch { session.problem = error.localizedDescription }
     }
   }

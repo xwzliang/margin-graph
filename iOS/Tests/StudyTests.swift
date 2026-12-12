@@ -541,13 +541,13 @@ final class StudyTests: XCTestCase {
   @MainActor func testInkDraft() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
-    let session = InkSession()
+    let session = InkSession(pages: Pages(), tool: .pen)
     session.pages.view.displayMode = .singlePage
     session.pages.show(book, library: library, cards: [])
-    session.draw([CGPoint(x: 100,y: 100)])
+    session.draw([CGPoint(x: 100,y: 100)], on: session.page)
     session.go(1)
-    session.draw([CGPoint(x: 70,y: 70),CGPoint(x: 180,y: 180)])
-    session.erase(at: CGPoint(x: 100,y: 100))
+    session.draw([CGPoint(x: 70,y: 70),CGPoint(x: 180,y: 180)], on: session.page)
+    session.erase(at: CGPoint(x: 100,y: 100), on: session.page)
     XCTAssertEqual(session.history.count, 3)
     XCTAssertEqual(session.edits.count, 1)
     session.undo()
@@ -558,10 +558,43 @@ final class StudyTests: XCTestCase {
     XCTAssertFalse(session.hasChanges)
     session.redo()
     XCTAssertTrue(session.hasChanges)
-    session.draw([CGPoint(x: 50,y: 80),CGPoint(x: 70,y: 120)])
+    session.draw([CGPoint(x: 50,y: 80),CGPoint(x: 70,y: 120)], on: session.page)
     XCTAssertTrue(session.future.isEmpty)
     XCTAssertNil(try library.versions(book, db: db).previous)
     XCTAssertTrue(try XCTUnwrap(PDFDocument(url: library.source(book))?.page(at: 0)).annotations.isEmpty)
+  }
+
+  @MainActor func testInlineInkDiscardRestoresOnlyItsOwnChanges() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 400, height: 900)
+    pages.show(book, library: library, cards: [])
+    let pdf = try XCTUnwrap(pages.view.document)
+    let first = try XCTUnwrap(pdf.page(at: 0))
+    let second = try XCTUnwrap(pdf.page(at: 1))
+    let prior = InkStroke(points: [CGPoint(x: 60, y: 60), CGPoint(x: 160, y: 60)],
+                          width: 3, color: .blue, marker: false)
+    let note = PDFAnnotation(bounds: CGRect(x: 80, y: 50, width: 30, height: 16), forType: .highlight, withProperties: nil)
+    first.addAnnotation(try prior.annotation())
+    first.addAnnotation(note)
+    let session = InkSession(pages: pages, tool: .marker)
+    let start = pages.page
+    session.draw([CGPoint(x: 70, y: 500), CGPoint(x: 160, y: 500)], on: 1)
+    XCTAssertEqual(pages.page, start)
+    XCTAssertEqual(second.annotations.compactMap(InkStroke.identifier).count, 1)
+    session.select(.erase)
+    session.erase(at: CGPoint(x: 100, y: 60), on: 0)
+    XCTAssertTrue(first.annotations.compactMap(InkStroke.identifier).isEmpty)
+    XCTAssertEqual(session.edits.count, 2)
+    session.discard()
+    XCTAssertTrue(pages.view.document === pdf)
+    XCTAssertEqual(pages.page, start)
+    XCTAssertEqual(first.annotations.compactMap(InkStroke.identifier), [prior.id])
+    XCTAssertTrue(first.annotations.contains(note))
+    XCTAssertTrue(second.annotations.isEmpty)
+    XCTAssertTrue(session.history.isEmpty && session.future.isEmpty && !session.hasChanges)
+    XCTAssertNil(try library.versions(book, db: db).previous)
   }
 
   func testMaterializedNotebookReviewShelf() throws {
