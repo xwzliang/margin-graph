@@ -274,11 +274,17 @@ extension PDFView {
   }
 
   func flushPosition(_ save: (String, Int, Double) -> Void) {
-    guard positionSave != nil else { return }
+    // Switching to Single Page can keep the badge on page two without
+    // a page-change event, even when the saved top edge was on page one.
+    guard positionSave != nil || displayMode == .singlePage else { return }
     positionSave?.cancel()
     positionSave = nil
-    guard let book, let position = view.visibleReadingPosition() else { return }
-    save(book.md5, position.index, position.offset)
+    guard let book else { return }
+    if displayMode == .singlePage, view.document?.page(at: page) != nil {
+      save(book.md5, page, 0)
+    } else if let position = view.visibleReadingPosition() {
+      save(book.md5, position.index, position.offset)
+    }
   }
   @Published private(set) var trail = PDFPageTrail()
   private var trails: [UUID: PDFPageTrail] = [:]

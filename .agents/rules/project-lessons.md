@@ -2545,3 +2545,12 @@ adds drift when the destination is restored at the edge.
 Exercise short and tall PDFs in the same host. At a page break the
 center can lie on the next page. Check the page and offset at the top
 and compare the heading position over repeated tab switches.
+
+### Keep Single Page navigation when switching mobile tabs
+
+Continuous Scroll can save the end of the previous page above the
+selected page. Moving to Single Page can leave the page indicator
+unchanged, so PDFKit need not send a page-change event. When leaving
+a single-page PDF, save the displayed page even without a pending
+scroll, and clear the previous continuous offset. Verify switching
+back through the all-documents list before scrolling again.

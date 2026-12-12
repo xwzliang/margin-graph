@@ -215,6 +215,25 @@ final class StudyTests: XCTestCase {
     try FileManager.default.removeItem(at: library.root)
   }
 
+  @MainActor func testSinglePageTabSavesItsPageWithoutAnotherScroll() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 650)
+    pages.show(book, library: library, cards: [], page: 1)
+    XCTAssertEqual(try XCTUnwrap(pages.view.visibleReadingPosition()).index, 0)
+    pages.setDisplayMode(.singlePage)
+    pages.flushPosition { hash, index, offset in
+      do { try db.updateDocumentPosition(md5: hash, pageIndex: index, pageOffsetY: offset) }
+      catch { XCTFail(error.localizedDescription) }
+    }
+    let saved = try XCTUnwrap(db.getDocument(id: book.id))
+    XCTAssertEqual(saved.lastPageIndex, 1)
+    XCTAssertEqual(saved.lastPageOffsetY, 0)
+    pages.show(saved, library: library, cards: [])
+    XCTAssertEqual(pages.page, 1)
+  }
+
   @MainActor func testDisplayModeKeepsPageAndSelection() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
