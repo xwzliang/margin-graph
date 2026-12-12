@@ -1147,14 +1147,16 @@ struct Reader: View {
 
   private var workspace: some View {
     NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText, editingPage: jump,
-                      drawing: ink != nil, revealSource: revealSource, willSwapMap: { mapPosition.originBeforeSwap = mapPosition.origin },
+                      drawing: ink != nil, revealSource: revealSource,
                       showWide: initialStudySplit ?? true,
                       showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       VStack(spacing: 0) {
         if let ink, let book = pages.book {
           InkToolbar(session: ink, book: book, library: store.library, db: db, split: layout.both, finish: finishInk)
         } else {
-          documentTools(layout)
+          // Refresh the toolbar hit regions after a swap. Keep the live
+          // PDF and map mounted while the menu releases its pane anchors.
+          documentTools(layout).id(layout.swapRevision)
         }
         if search && pages.view.document != nil { findBar }
         if !books.isEmpty { documentTabs.disabled(ink != nil) }
@@ -1170,7 +1172,7 @@ struct Reader: View {
       let split = layout.both
       let matches = map ? mapSearch.matches(in: displayed) : []
       VStack(spacing: 0) {
-        studyTools(layout)
+        studyTools(layout).id(layout.swapRevision)
         if layout.viewMode == .three && !map {
           outlineSidebar
         } else {

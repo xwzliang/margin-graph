@@ -1353,7 +1353,6 @@ struct MapPaperPlacement: Equatable {
   var fitRequested = false
   var focusRequest = 0
   @ObservationIgnored var requestedCard: UUID?
-  @ObservationIgnored var originBeforeSwap: CGPoint?
   var headerHeight: CGFloat = 0
   var scale: CGFloat = 1
   var origin = CGPoint.zero
@@ -1737,12 +1736,7 @@ private struct ZoomCanvas<Content: View>: View {
           }
           .onChange(of: viewport.size, initial: true) { _, size in
             guard size.width > 0, size.height > 0 else { return }
-            // Swapping recreates the pane for hit testing. Restore its live
-            // position even when the user has panned between distant cards.
-            if let origin = position.originBeforeSwap {
-              position.originBeforeSwap = nil
-              resizeOrigin = geometry.visible(origin: origin).origin
-            } else if viewportReady, resizeOrigin == nil {
+            if viewportReady, resizeOrigin == nil {
               resizeOrigin = geometry.visible(origin: position.origin).origin
             }
             // An explicit close survives resizing. A temporary expansion in

@@ -2505,9 +2505,9 @@ visible study toolbar after the rotation animation finishes.
 On iOS 18.1, swapping unequal notebook panes could move the PDF toolbar
 visually while its Find button still reported its old screen position.
 Disabling touches on the closed settings overlay alone did not restore
-the button. Refresh the pane hosts on the explicit swap action and keep
-the reader state above them. Preserve their identity during a resize
-or rotation. Exercise both side-by-side and stacked panes by tapping
+the button. Refresh the toolbar and divider identities on the explicit
+swap action. Keep the PDF and the canvas mounted, including during a
+resize or rotation. Exercise both side-by-side and stacked panes by tapping
 Find at its visible center, checking the search field, then dismissing it.
 
 ### Restore within-page PDF positions on mobile
@@ -2640,12 +2640,11 @@ Exercise those three interactions alongside the scrollbar gestures.
 
 ### Carry live map coordinates through a pane swap
 
-Swapping panes deliberately recreates the canvas to refresh hit testing.
 The saved-document fallback uses Fit when no card intersects a restored
 viewport. Applying it to a live swap changed a view of blank paper from
-120% to 60%. Capture the paper origin before changing the pane identity
-and use the existing resize path once on the new canvas. Test both swap
-directions at non-default zoom with the viewport between distant cards.
+120% to 60%. Keep the mounted canvas and its scroll position during a
+swap. Use the resize path only when the viewport dimensions change.
+Test both swap directions at non-default zoom between distant cards.
 
 ### Keep edge cards reachable after Fit
 
@@ -2898,3 +2897,15 @@ after closing Reading Appearance. An accessibility scroll failed on
 the fixed button. Wait for the panel to disappear, check the button
 is outside the scroll strip, tap its visible center and verify that
 the requested chapter becomes available.
+
+### Physical iPad pane swaps
+
+On the Mini, swapping panes from the anchored notebook menu could
+freeze the app and continuously log an AttributeGraph cycle. The same
+tests passed in Simulator. Deferring the swap alone still reproduced
+the loop with a zoomed map. Limit identity changes to the moving
+toolbars and divider. Keep the live PDF and map in the same layout.
+Check both swap directions, the mirrored divider position after the
+transition, Find at its visible location and the same map center at
+120% zoom. Watch Xcode's staging log during a stall because a repeating
+cycle can fill gigabytes before XCTest times out.

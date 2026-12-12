@@ -219,6 +219,7 @@ struct NotebookLayoutActions {
   let choose: (String) -> Void
   let restoreStudy: () -> Void
   let toggleDocument: () -> Void
+  let swapRevision: Int
   let swap: () -> Void
   let stack: () -> Void
 }
@@ -230,7 +231,6 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   var editingPage: Bool
   var drawing = false
   let revealSource: Int
-  let willSwapMap: () -> Void
   @State var showWide = true
   @State var showNarrow = false
   let menuAnchor: NotebookMenuAnchor?
@@ -305,8 +305,8 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           if three && both { mode = showOutline ? "Outline" : "Map" }
           visible.wrappedValue = !both
         },
+        swapRevision: swapRevision,
         swap: {
-          if !showOutline { willSwapMap() }
           reversed.wrappedValue.toggle()
           swapRevision += 1
         }, stack: { preferStack.toggle() })
@@ -327,9 +327,6 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
               .clipped().contentShape(Rectangle())
           }
         }
-        // A pane swap moves the hosted controls to the other side of the
-        // window. Refresh their hit regions only on that explicit action.
-        .id(swapRevision)
         .overlay(alignment: .topLeading) {
           if both {
             PaneHandle(
@@ -343,7 +340,8 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
                 lastStudy = current
                 mode = "Read"
               }
-            ).id(across).allowsHitTesting(!drawing).accessibilityHidden(drawing)
+            ).id(across).id(swapRevision)
+              .allowsHitTesting(!drawing).accessibilityHidden(drawing)
           }
         }
       }.frame(width: size.width, height: size.height, alignment: .topLeading)

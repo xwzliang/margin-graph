@@ -3165,7 +3165,10 @@ extension MobileTests {
     let toolsOnLeft = find.frame.midX < map.frame.midX
     openNotebookSettings(app)
     tap("Swap panes")
-    XCTAssertLessThan(position(grip.frame), position(initial) - 20)
+    let mirrored = 2 * position(initial) - resized
+    let swapped = NSPredicate { _, _ in abs(position(grip.frame) - mirrored) <= 3 }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: swapped, object: app)], timeout: 4),
+                   .completed, grip.debugDescription)
     captureLayout("After pane swap")
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in find.isHittable }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, find.debugDescription)
@@ -3185,7 +3188,9 @@ extension MobileTests {
     openNotebookSettings(app)
     captureLayout("Settings after swap")
     tap("Swap panes")
-    XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
+    let restored = NSPredicate { _, _ in abs(position(grip.frame) - resized) <= 3 }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: app)], timeout: 4),
+                   .completed, grip.debugDescription)
     tap("Fit map")
     if !app.buttons["100%"].exists {
       app.buttons.matching(NSPredicate(format: "label ENDSWITH '%'")).firstMatch.tap()
@@ -5719,7 +5724,13 @@ extension MobileTests {
       capture("Compact map")
       notebookSetting("Split View (2-View)", in: app)
       XCTAssertTrue(document.waitForExistence(timeout: 5))
-      XCTAssertGreaterThan(settings.frame.minY, document.frame.minY)
+      // A previous pane swap persists independently for stacked layouts.
+      let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
+      XCTAssertTrue(divider.waitForExistence(timeout: 5))
+      let upper = min(settings.frame.maxY, document.frame.maxY)
+      let lower = max(settings.frame.minY, document.frame.minY)
+      XCTAssertLessThan(upper, divider.frame.midY)
+      XCTAssertGreaterThan(lower, divider.frame.midY)
     }
     notebookSetting("MindMap Only", in: app)
     XCTAssertTrue(document.waitForNonExistence(timeout: 5))
