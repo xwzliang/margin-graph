@@ -172,9 +172,9 @@ extension HighlightRect {
   var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
-enum NotebookMenuAnchor: Hashable {
-  case settings, share, document, bookmarks, contents, appearance, documentPane
-  var isDocumentPanel: Bool { self == .bookmarks || self == .contents || self == .appearance }
+enum NotebookMenuAnchor: String {
+  case settings, share, document, bookmarks, contents, appearance, documents, documentPane
+  var isDocumentPanel: Bool { self == .bookmarks || self == .contents || self == .appearance || self == .documents }
 }
 
 struct OptionsAnchor: PreferenceKey {
@@ -629,7 +629,7 @@ struct Reader: View {
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
   @Environment(\.dismiss) private var leaveNotebook
-  private enum PaneMenu { case settings, share, documentActions, bookmarks, contents, appearance }
+  private enum PaneMenu { case settings, share, documentActions, bookmarks, contents, appearance, documents }
   @State private var paneMenu: PaneMenu?
   @State private var fromDocument = false
   @State private var savedPages: Set<Int> = []
@@ -953,6 +953,7 @@ struct Reader: View {
   }
   private var menuAnchor: NotebookMenuAnchor? {
     guard options != nil || paneMenu != nil else { return nil }
+    if paneMenu == .documents { return .documents }
     if paneMenu == .bookmarks { return .bookmarks }
     if paneMenu == .contents { return .contents }
     if paneMenu == .appearance { return .appearance }
@@ -1753,13 +1754,15 @@ struct Reader: View {
     addDocuments
   }
 
+  private func selectDocument(_ book: Document) {
+    closeMenu()
+    if pages.book?.id != book.id { show(book) }
+    revealSource += 1
+  }
+
   @ViewBuilder private var openDocuments: some View {
     ForEach(books) { book in
-      Button {
-        closeMenu()
-        if pages.book?.id != book.id { show(book) }
-        revealSource += 1
-      } label: {
+      Button { selectDocument(book) } label: {
         Label(book.title, systemImage: pages.book?.id == book.id ? "checkmark" : DocumentFormatStyle(book.documentType).symbol)
       }
     }
@@ -1837,7 +1840,7 @@ struct Reader: View {
       case .settings: settingsItems(layout)
       case .share: exportItems
       case .documentActions: documentItems
-      case .bookmarks, .contents, .appearance, nil: EmptyView()
+      case .bookmarks, .contents, .appearance, .documents, nil: EmptyView()
       }
     }
   }
@@ -1880,10 +1883,13 @@ struct Reader: View {
 
   @ViewBuilder private func workspacePanel(_ layout: NotebookLayoutActions, button: CGRect, size: CGSize,
                                             document: CGRect) -> some View {
-    if let menuAnchor, menuAnchor.isDocumentPanel, let pdf = pages.view.document, let book = pages.book {
-      let bookmarks = menuAnchor == .bookmarks
-      let appearance = menuAnchor == .appearance
-      let panelName = appearance ? "appearance" : (bookmarks ? "bookmarks" : "contents")
+    if let menuAnchor, menuAnchor.isDocumentPanel, let book = pages.book {
+      let panelName = menuAnchor.rawValue
+      let panelWidth: CGFloat = switch menuAnchor {
+      case .documents: 360
+      case .contents: 320
+      default: 280
+      }
       let anchor = button.offsetBy(dx: -document.minX, dy: -document.minY)
       let space = max(anchor.minY, document.height - anchor.maxY)
       let listHeight = min(220, max(44, space - (savedPages.count > 1 ? 112 : 68)))
@@ -1892,9 +1898,12 @@ struct Reader: View {
           .buttonStyle(.plain).accessibilityLabel("Close " + panelName)
           .keyboardShortcut(.cancelAction)
         InWindowPopoverContainer(anchorFrame: anchor, containerWidth: document.width,
-                                 containerHeight: document.height, popoverWidth: menuAnchor == .contents ? 320 : 280, onDismiss: closeMenu) {
+                                 containerHeight: document.height, popoverWidth: panelWidth, onDismiss: closeMenu) {
           Group {
-            if appearance {
+            if menuAnchor == .documents {
+              DocumentTabPicker(books: books, selected: book.id, select: selectDocument)
+                .frame(maxHeight: min(420, max(44, space - 24)))
+            } else if menuAnchor == .appearance {
               ReadingAppearance(library: store.library, book: book, topic: topic.id, db: db,
                                 maxHeight: max(44, space - 24), preview: $appearancePreview,
                                 rendering: $appearanceRender, cancel: closeMenu) { updated in
@@ -1907,7 +1916,7 @@ struct Reader: View {
                   if !layout.both && layout.current != "Read" { revealSource += 1 }
                 }
               }.id(book.id)
-            } else if bookmarks {
+            } else if menuAnchor == .bookmarks, let pdf = pages.view.document {
               PDFBookmarksPanel(pages: savedPages, current: pages.page, document: pdf, listHeight: listHeight,
                                 jump: { page in
                 closeMenu()
@@ -1919,7 +1928,7 @@ struct Reader: View {
                   savedPages = []
                 }
               })
-            } else {
+            } else if let pdf = pages.view.document {
               TableOfContentsPopoverView(items: outline, currentPageIndex: pages.page,
                 cards: cards.filter { Database.bookHashesMatch($0.bookMD5 ?? "", book.md5) },
                 totalPageCount: pdf.pageCount, listHeight: min(380, max(44, space - 112)),
@@ -1932,7 +1941,7 @@ struct Reader: View {
             }
           }
           .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
-          .accessibilityIdentifier("pdf." + panelName)
+          .accessibilityIdentifier(menuAnchor == .documents ? "document.picker" : "pdf." + panelName)
           .accessibilityAction(.escape, closeMenu)
         }
         .frame(width: document.width, height: document.height)
@@ -2163,8 +2172,19 @@ struct Reader: View {
     .overlay(alignment: .bottom) { Divider() }
   }
 
+  // An earlier tab can disappear or the user can reselect the current
+  // document while its ID stays the same. Leave manual scrolling alone.
+  private struct TabTarget: Equatable {
+    let selection: UUID?
+    let order: [UUID]
+    let width: CGFloat
+    let reveal: Int
+  }
+
   private func tabRow(_ layout: DocumentTabLayout) -> some View {
-    HStack(spacing: 0) {
+    let target = TabTarget(selection: pages.book?.id, order: books.map(\.id),
+                           width: layout.visibleWidth, reveal: revealSource)
+    return HStack(spacing: 0) {
       ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: DocumentTabLayout.spacing) {
@@ -2206,11 +2226,8 @@ struct Reader: View {
           .padding(.leading, layout.inset)
           .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabContentWidth = $0 }
         }.accessibilityIdentifier("document.tabs")
-        .onChange(of: pages.book?.id, initial: true) { _, id in
-          if let id { proxy.scrollTo(id, anchor: .center) }
-        }
-        .onChange(of: layout.visibleWidth) { _, _ in
-          if let id = pages.book?.id { proxy.scrollTo(id, anchor: .center) }
+        .onChange(of: target, initial: true) { _, target in
+          if let id = target.selection { proxy.scrollTo(id, anchor: .center) }
         }
       }
       // Keep actions beside short tab lists and reachable when the tabs scroll.
@@ -2218,9 +2235,13 @@ struct Reader: View {
       Button { documentManager = .addExisting } label: { tabAction("Add document", "plus") }
         .buttonStyle(.plain)
       if books.count > 1 {
-        Menu {
-          Section("Study Documents (\(books.count))") { openDocuments }
+        Button {
+          findingText = false
+          options = nil
+          paneMenu = .documents
         } label: { tabAction("All study documents", "chevron.down") }
+        .buttonStyle(.plain)
+        .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.documents: $0] }
       }
       Spacer(minLength: 0)
       Button { documentManager = .manage } label: {

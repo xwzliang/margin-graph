@@ -2541,6 +2541,97 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Excerpt 30s"].waitForExistence(timeout: 6))
   }
 
+  func testLongDocumentTabsKeepSelectionVisible() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-manyTabs"]
+    app.launch()
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 12))
+    notebook.tap()
+    let strip = app.scrollViews["document.tabs"]
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 6))
+    if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
+      openNotebookSettings(app)
+      app.buttons["Place panes side by side"].tap()
+    }
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func volume(_ number: Int) -> String { "Field observations and study exercises — volume \(number)" }
+    func check(_ number: Int, _ name: String) {
+      let tab = app.buttons["Document tab " + volume(number)]
+      let close = app.buttons["Close tab " + volume(number)]
+      let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        guard strip.exists, tab.exists, close.exists, tab.isSelected else { return false }
+        let area = strip.frame.insetBy(dx: -1, dy: -1)
+        return area.contains(tab.frame.union(close.frame)) && tab.isHittable && close.isHittable
+      }, object: nil)
+      let result = XCTWaiter.wait(for: [visible], timeout: 5)
+      capture(name)
+      XCTAssertEqual(result, .completed, "\(name) strip \(strip.frame), tab \(tab.frame), close \(close.frame)")
+    }
+    check(11, "Long tabs on open")
+    grip.doubleTap()
+    let handle = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let direction: CGFloat = strip.frame.midX > grip.frame.midX ? 1 : -1
+    handle.press(forDuration: 0.2, thenDragTo: handle.withOffset(
+      CGVector(dx: direction * (app.frame.width / 2 - 280), dy: 0)))
+    check(11, "Long tabs at minimum width")
+    grip.doubleTap()
+    device.orientation = .portrait
+    check(11, "Long tabs in portrait")
+    device.orientation = .landscapeLeft
+    check(11, "Long tabs after rotation")
+    let toolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch.frame
+    strip.swipeRight()
+    let currentTab = app.buttons["Document tab " + volume(11)]
+    XCTAssertFalse(strip.frame.contains(currentTab.frame))
+    let picker = app.descendants(matching: .any)["document.picker"].firstMatch
+    func openPicker() {
+      tapVisibleCenter(app.buttons["All study documents"], in: app)
+      XCTAssertTrue(picker.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.frame.contains(picker.frame))
+      XCTAssertGreaterThanOrEqual(picker.frame.minX, toolbar.minX)
+      XCTAssertLessThanOrEqual(picker.frame.maxX, toolbar.maxX)
+      let active = app.buttons[volume(11)].firstMatch
+      XCTAssertTrue(active.isSelected && active.isHittable)
+      XCTAssertTrue(picker.frame.insetBy(dx: -1, dy: -1).contains(active.frame))
+    }
+    openPicker()
+    capture("Long document list")
+    app.buttons[volume(11)].firstMatch.tap()
+    check(11, "Long tabs after reselection")
+    openPicker()
+    let target = app.buttons[volume(3)].firstMatch
+    for _ in 0..<4 {
+      if target.isHittable && picker.frame.contains(target.frame) { break }
+      picker.swipeDown()
+    }
+    XCTAssertTrue(target.isHittable)
+    target.tap()
+    check(3, "Long tabs after selection")
+    tapVisibleCenter(app.buttons["Manage Notebook Documents"], in: app)
+    let detach = app.buttons["Detach Field notes"]
+    XCTAssertTrue(detach.waitForExistence(timeout: 5))
+    detach.tap()
+    app.buttons["Done"].tap()
+    check(3, "Long tabs after removal")
+    tapVisibleCenter(app.buttons["Close tab " + volume(3)], in: app)
+    XCTAssertTrue(app.buttons["Remove from notebook"].waitForExistence(timeout: 4))
+    app.buttons["Cancel"].tap()
+    check(3, "Long tabs after cancel")
+  }
+
   func testDocumentTabsFitAfterResizing() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -2631,18 +2722,15 @@ extension MobileTests {
       XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), label)
       button.tap()
     }
-    func openTabMenu(_ label: String) {
-      // iOS 18 exposes nested menu buttons without an XCTest hit point.
-      // Exercise the actual touch target and verify its menu item below.
+    func tapTabAction(_ label: String) {
+      // Exercise the tab bar's actual touch targets. Both the reader's
+      // Add button and the map's Zoom In button use the plus symbol.
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 6))
       let frame = button.frame
-      XCTAssertTrue(app.frame.contains(frame))
       XCTAssertGreaterThanOrEqual(frame.width.rounded(.toNearestOrEven), 44)
       XCTAssertGreaterThanOrEqual(frame.height.rounded(.toNearestOrEven), 44)
-      app.coordinate(withNormalizedOffset: .zero).withOffset(
-        CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)
-      ).tap()
+      tapVisibleCenter(button, in: app)
     }
     let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
     XCTAssertTrue(notebook.waitForExistence(timeout: 12))
@@ -2680,7 +2768,7 @@ extension MobileTests {
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     tap("Document tab Companion")
     XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
-    openTabMenu("All study documents")
+    tapTabAction("All study documents")
     tap("Field notes")
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     tap("Document Options")
@@ -2696,7 +2784,7 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Document tab Companion"].exists)
     XCTAssertFalse(app.buttons["All study documents"].exists)
     XCTAssertTrue(first.exists)
-    tap("Add document")
+    tapTabAction("Add document")
     XCTAssertTrue(app.staticTexts["Add Existing Document"].waitForExistence(timeout: 5))
     let search = app.textFields["Search library documents…"]
     search.tap()

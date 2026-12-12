@@ -2565,3 +2565,15 @@ For longer lists, keep the selected tab in view as the viewport changes.
 Measure the tab and close frames against the scroll viewport, since a
 button can be inside the window and still sit behind a neighboring tool.
 Verify the selected document survives a divider drag and pane expansion.
+
+### Reveal a document tab after the tab list changes
+
+Removing an earlier document shifts the active tab even when its ID and
+the width of the pane stay the same. Observe the ordered IDs and explicit
+requests to reveal the document along with the selection and width. Avoid
+tracking the scroll offset so readers can browse the strip freely.
+
+The iOS system menu clipped the volume numbers of long titles even when
+XCTest could find each button by its full name. Wrap the titles in the
+reader's bounded panel. Check screenshots with a shared title prefix and
+verify the selected row, tab and close button inside their own viewports.

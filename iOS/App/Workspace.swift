@@ -385,6 +385,49 @@ struct DocumentTabLayout {
   var labelInset: CGFloat { labelLimit >= 96 ? 8 : 2 }
 }
 
+// System menus truncate common title prefixes before the volume number.
+struct DocumentTabPicker: View {
+  let books: [Document]
+  let selected: UUID
+  let select: (Document) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text("Study Documents (\(books.count))").font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 8)
+      Divider()
+      ViewThatFits(in: .vertical) {
+        rows.fixedSize(horizontal: false, vertical: true)
+        ScrollViewReader { proxy in
+          ScrollView { rows }
+            .onAppear { proxy.scrollTo(selected, anchor: .center) }
+        }
+      }
+    }.font(.subheadline).buttonStyle(.plain)
+  }
+
+  private var rows: some View {
+    VStack(spacing: 0) {
+      ForEach(books) { book in
+        let active = book.id == selected
+        Button { select(book) } label: {
+          HStack(spacing: 10) {
+            Image(systemName: active ? "checkmark" : DocumentFormatStyle(book.documentType).symbol)
+              .frame(width: 18).foregroundStyle(active ? Color.accentColor : .secondary)
+            Text(book.title).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+          }
+          .padding(.horizontal, 12).padding(.vertical, 6)
+          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          .background(active ? Color.accentColor.opacity(0.1) : Color.clear)
+          .contentShape(Rectangle())
+        }
+        .accessibilityLabel(book.title).accessibilityAddTraits(active ? .isSelected : [])
+        .id(book.id)
+      }
+    }
+  }
+}
+
 // One row per pane. Use Mac icon spacing when it fits and give adjacent
 // controls the available width in the smallest supported split.
 struct NotebookToolbar<Content: View>: View {

@@ -275,7 +275,7 @@ struct MobileApp: App {
               }
               try self.refresh()
             }
-          } else if CommandLine.arguments.contains("-sampleOverview") {
+          } else if CommandLine.arguments.contains("-sampleOverview") || CommandLine.arguments.contains("-manyTabs") {
             load(sample) { _ in
               guard let topic = try fixture.allTopics().first else { return }
               for (index, title) in ["Start", "Middle", "Finish"].enumerated() {
@@ -283,6 +283,16 @@ struct MobileApp: App {
                 var card = NoteCard(topicId: topic.id, title: title, mindPos: point)
                 card.colorIndex = index
                 try fixture.insertCard(card)
+              }
+              if CommandLine.arguments.contains("-manyTabs") {
+                for number in 1...12 {
+                  let title = "Field observations and study exercises — volume \(number)"
+                  let book = Document(title: title, filePath: title + ".pdf", md5: UUID().uuidString, totalPages: 2)
+                  try FileManager.default.copyItem(at: sample, to: self.library.source(book))
+                  try fixture.insertDocument(book)
+                  try fixture.addDocument(to: topic.id, md5: book.md5)
+                  if number == 11 { try fixture.updateTopicLastDocument(id: topic.id, md5: book.md5) }
+                }
               }
               try self.refresh()
             }
