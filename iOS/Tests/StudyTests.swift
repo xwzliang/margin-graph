@@ -283,6 +283,31 @@ final class StudyTests: XCTestCase {
     }
   }
 
+  @MainActor func testTextToolStartsOnlyOnVisiblePDFWords() throws {
+    let view = NotebookPDFView()
+    let pdf = try XCTUnwrap(PDFDocument(url: samplePDF(numbered: true)))
+    view.document = pdf
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 420, height: 600)
+    host.layoutIfNeeded()
+    view.scaleFactor = 0.9
+    view.layoutIfNeeded()
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    func point(_ text: String) throws -> CGPoint {
+      let match = try XCTUnwrap(pdf.findString(text, withOptions: []).first)
+      let rect = view.convert(match.bounds(for: page), from: page)
+      return CGPoint(x: rect.midX, y: rect.midY)
+    }
+    let title = try point("Field")
+    let footer = try point("41")
+    XCTAssertTrue(host.textAnchor(at: title)?.0 === page)
+    XCTAssertNil(host.textAnchor(at: CGPoint(x: title.x, y: title.y + 38)))
+    XCTAssertNotNil(host.textAnchor(at: footer))
+    view.hidesPageNumbers = true
+    XCTAssertNil(host.textAnchor(at: footer))
+    XCTAssertTrue(host.textAnchor(at: title)?.0 === page)
+  }
+
   @MainActor func testPrintedPageNumbersInSelectionsAndPackages() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(numbered: true), db: db)

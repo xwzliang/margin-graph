@@ -42,6 +42,15 @@ struct SavedPDFHighlight: Equatable {
   private var perform: ((PDFSelectionCommand) -> Void)?
   private var covers: (([HighlightRect]) -> Bool)?
   private var selectionLines: [HighlightRect] = []
+  private var draggedLines: [HighlightRect] = []
+
+  // PDFKit can publish a programmatic selection without painting it on
+  // iOS. Keep this tint tied to the passage, separate from Find's markers.
+  func markDragSelection(_ selection: PDFSelection?) {
+    guard let selection, let document = pdf.document else { return }
+    draggedLines = PDFHighlightResolver.lineRects(from: selection, document: document)
+    setNeedsLayout()
+  }
 
   init(pdf: PDFView) {
     self.pdf = pdf
@@ -101,6 +110,7 @@ struct SavedPDFHighlight: Equatable {
         selectionLines = PDFHighlightResolver.lineRects(from: selection, document: document)
       }
     }
+    if draggedLines != selectionLines { draggedLines = [] }
     showingSaved = selectionLines.isEmpty && saved != nil && savedAction != nil
     if showingSaved, let saved, let document = pdf.document {
       let lines = saved.emphasis != nil || saved.card.highlightPicHash == nil ? saved.lines : PDFHighlightResolver.expandBlockRectsIfNeeded(saved.lines, in: document)
@@ -161,7 +171,7 @@ struct SavedPDFHighlight: Equatable {
         MainActor.assumeIsolated { self?.setNeedsLayout() }
       }]
     }
-    drawEmphasis(showingSaved ? saved?.emphasis : nil)
+    drawPassage(showingSaved ? saved?.emphasis : nil)
     let visible = pageBounds.compactMap { page, rect -> CGRect? in
       guard page.document === pdf.document else { return nil }
       let part = convert(pdf.convert(rect, from: page), from: pdf).intersection(bounds)
@@ -194,22 +204,24 @@ struct SavedPDFHighlight: Equatable {
     CATransaction.commit()
   }
 
-  private func drawEmphasis(_ edit: PassageEmphasisEdit?) {
+  private func drawPassage(_ edit: PassageEmphasisEdit?) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    guard let edit, let document = pdf.document else {
+    let lines = edit?.phraseLines ?? draggedLines
+    guard !lines.isEmpty, let document = pdf.document else {
       tint.path = nil
       endpoints.path = nil
       return
     }
     let fill = CGMutablePath()
     let markers = CGMutablePath()
-    for (index, line) in edit.phraseLines.enumerated() {
+    for (index, line) in lines.enumerated() {
       guard let page = document.page(at: line.page) else { continue }
       let rect = convert(pdf.convert(line.bounds, from: page), from: pdf)
       if rect.intersects(bounds) { fill.addRect(rect) }
-      for first in [true, false] where first ? index == 0 : index == edit.phraseLines.count - 1 {
+      guard edit != nil else { continue }
+      for first in [true, false] where first ? index == 0 : index == lines.count - 1 {
         let x = first ? line.bounds.minX : line.bounds.maxX
         func point(_ y: CGFloat) -> CGPoint {
           convert(pdf.convert(CGPoint(x: x, y: y), from: page), from: pdf)

@@ -2,51 +2,6 @@ import SwiftUI
 import AppKit
 import PDFKit
 
-public enum MarginNotePDFTool: String, CaseIterable, Identifiable {
-    case hand = "Hand"
-    case text = "Text"
-    case marquee = "Marquee"
-    case lasso = "Lasso"
-    case crop = "Crop"
-    case pen = "Pen"
-    case highlighter = "Highlighter"
-    case eraser = "Eraser"
-    case textbox = "TextBox"
-    case list = "List"
-
-    public var id: String { rawValue }
-
-    public var icon: String {
-        switch self {
-        case .hand: return "hand.draw"
-        case .text: return "character.cursor.ibeam"
-        case .marquee: return "rectangle.dashed"
-        case .lasso: return "point.topleft.down.to.point.bottomright.curvepath"
-        case .crop: return "bolt.fill"
-        case .pen: return "pencil.tip"
-        case .highlighter: return "highlighter"
-        case .eraser: return "eraser"
-        case .textbox: return "t.square"
-        case .list: return "list.bullet.rectangle"
-        }
-    }
-
-    public var tooltipTitle: String {
-        switch self {
-        case .hand: return "Hand / Drag"
-        case .text: return "Text Excerpt"
-        case .marquee: return "Rect Excerpt"
-        case .lasso: return "Lasso Excerpt"
-        case .crop: return "Crop Excerpt"
-        case .pen: return "Pen"
-        case .highlighter: return "Highlighter"
-        case .eraser: return "Eraser"
-        case .textbox: return "Text Box"
-        case .list: return "Select Area"
-        }
-    }
-}
-
 private struct PDFToolbarButtonFrameKey: PreferenceKey {
     static let defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {

@@ -2659,3 +2659,21 @@ shorter pan. Apply the adjustment only to explicit Fit.
 Check hittability with the overview still open. A six-point visual gap
 between a card and the overview was insufficient when the card moved
 into the horizontal scrollbar's touch area on a landscape iPhone.
+
+### Direct PDF text drags on iOS
+
+A programmatic selection can open the passage toolbar with the correct
+excerpt while PDFKit leaves the text visibly unmarked. Check the actual
+pixels as well as the card draft. Draw the temporary tint from page-space
+line rectangles in the existing passage overlay so it follows scrolling
+and zoom, clears when the selection changes and leaves Find markers alone.
+
+Restrict the one-finger recognizer to Text Excerpt and check the initial
+touch against the returned word's bounds. Blank paper should still scroll.
+Preview the drag locally and publish one PDFKit selection on release.
+Verify Hand scrolling, long-press selection and switching out of Capture.
+
+After Redo on an adjusted highlight, XCTest returned a hit point of
+(-1, -1) for Back at both 25 and 30 points wide. Check the enabled state
+and window bounds, tap its measured center as for Undo and Redo, then
+verify that the bookshelf opens and the edited passage persists.

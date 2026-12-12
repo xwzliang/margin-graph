@@ -1999,6 +1999,52 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testPDFTextDragAndHand() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    app.buttons["book-Field notes"].tap()
+    let hand = app.buttons["Hand / Drag"].firstMatch
+    let text = app.buttons["Text Excerpt"].firstMatch
+    XCTAssertTrue(hand.waitForExistence(timeout: 6) && hand.isSelected)
+    app.buttons["Capture area"].tap()
+    XCTAssertTrue(app.staticTexts["Drag to excerpt"].waitForExistence(timeout: 5))
+    text.tap()
+    XCTAssertTrue(text.isSelected && !hand.isSelected)
+    XCTAssertFalse(app.staticTexts["Drag to excerpt"].exists)
+    let heading = app.otherElements["Field notes"].firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+    let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
+    let end = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+    let bar = app.scrollViews["PDF selection actions"].firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 5) && app.frame.contains(bar.frame))
+    capture("Text tool selection")
+    tapSelectionAction("Excerpt", in: app)
+    let excerpt = app.textFields.matching(NSPredicate(format: "value CONTAINS 'ield note'")).firstMatch
+    XCTAssertTrue(excerpt.waitForExistence(timeout: 5), app.debugDescription)
+    app.buttons["Cancel"].firstMatch.tap()
+    hand.tap()
+    XCTAssertTrue(hand.isSelected && !text.isSelected)
+    let before = heading.frame
+    let pan = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+    pan.press(forDuration: 0.05, thenDragTo: pan.withOffset(CGVector(dx: 0, dy: -45)),
+              withVelocity: .slow, thenHoldForDuration: 0.3)
+    XCTAssertLessThan(heading.frame.minY, before.minY - 12)
+    capture("Hand tool")
+  }
+
   func testPDFSelectionActionsAtPassage() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -2126,7 +2172,11 @@ extension MobileTests {
     command("Undo Update Highlight")
     XCTAssertEqual(last.frame.midX - first.frame.midX, distance, accuracy: 3)
     command("Redo Update Highlight")
-    tap("Back")
+    // After Redo, AX can report a hit point of (-1, -1) for the visible
+    // toolbar. Exercise the same measured touch path as Undo and Redo.
+    let back = app.buttons["Back"].firstMatch
+    XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isEnabled)
+    tapVisibleCenter(back, in: app)
     tap("book-Field notes")
     command("Adjust Highlight")
     XCTAssertTrue(row.waitForExistence(timeout: 6))
@@ -4752,9 +4802,9 @@ extension MobileTests {
       add(shot)
     }
     button("book-Field notes").tap()
-    var docLabels = ["Capture area", "Pen and marker", "Find", "Table of contents", "Bibliography",
+    var docLabels = ["Hand / Drag", "Text Excerpt", "Capture area", "Pen and marker", "Find", "Table of contents", "Bibliography",
                      "Add bookmark", "Open bookmarks", "Document Options"]
-    if app.buttons["Highlighter"].exists { docLabels.insert(contentsOf: ["Highlighter", "Eraser"], at: 2) }
+    if app.buttons["Highlighter"].exists { docLabels.insert(contentsOf: ["Highlighter", "Eraser"], at: 4) }
     checkRow(docLabels)
     let tab = button("Document tab Field notes")
     XCTAssertGreaterThanOrEqual(tab.frame.minY, button("Find").frame.maxY - 1)

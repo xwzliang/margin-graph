@@ -22,13 +22,87 @@ private final class HighlightTap: UITapGestureRecognizer {
 
 // SwiftUI can resize both axes at once when rotating a split notebook. Capture
 // the reading position before PDFKit sees the new bounds and repaginates.
-final class ReaderPDFHost: UIView {
+final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   let pdf: PDFView
   let handles: HighlightHandles
   let selectionBar: PDFSelectionBar
   let rectangle: PDFRectangleOverlay
   private weak var observedScroll: UIScrollView?
   private var lastScrollSignal: TimeInterval = 0
+
+  private lazy var textPan: UIPanGestureRecognizer = {
+    let pan = UIPanGestureRecognizer(target: self, action: #selector(selectText))
+    pan.maximumNumberOfTouches = 1
+    pan.delegate = self
+    return pan
+  }()
+  private var textStart: (PDFPage, CGPoint)?
+  private let preview = CAShapeLayer()
+  var dragToSelect = false {
+    didSet {
+      guard oldValue != dragToSelect else { return }
+      if dragToSelect {
+        pdf.addGestureRecognizer(textPan)
+      } else {
+        pdf.removeGestureRecognizer(textPan)
+        clearPreview()
+      }
+    }
+  }
+
+  // PDFKit can return the nearest word for a point well outside the line.
+  // Give the scroll view all drags starting on empty paper.
+  func textAnchor(at point: CGPoint) -> (PDFPage, CGPoint)? {
+    guard let page = pdf.page(for: point, nearest: false) else { return nil }
+    let location = pdf.convert(point, to: page)
+    guard let word = pdf.readableSelection(page.selectionForWord(at: location)),
+          pdf.convert(word.bounds(for: page), from: page).contains(point) else { return nil }
+    return (page, location)
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    // Let a second finger exceed maximumNumberOfTouches so pinch can win,
+    // even when that finger lands on blank paper.
+    if gestureRecognizer.numberOfTouches > 0 { return true }
+    textStart = textAnchor(at: touch.location(in: pdf))
+    return textStart != nil
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+    other === observedScroll?.panGestureRecognizer
+  }
+
+  private func clearPreview() {
+    preview.removeFromSuperlayer()
+    textStart = nil
+  }
+
+  @objc private func selectText(_ pan: UIPanGestureRecognizer) {
+    let point = pan.location(in: pdf)
+    guard pan.state == .began || pan.state == .changed || pan.state == .ended,
+          let (page, start) = textStart, let document = pdf.document, page.document === document,
+          let end = pdf.page(for: point, nearest: true) else { clearPreview(); return }
+    let selection = pdf.readableSelection(document.selection(from: page, at: start, to: end, at: pdf.convert(point, to: end)))
+    if pan.state == .ended {
+      clearPreview()
+      pdf.setCurrentSelection(selection, animate: false)
+      selectionBar.markDragSelection(selection)
+      return
+    }
+    // Publish a selection only at lift-off. Rebuilding the passage toolbar
+    // on every pointer update would also put it under the moving finger.
+    if pan.state == .began {
+      pdf.clearSelection()
+      preview.fillColor = UIColor.systemBlue.withAlphaComponent(0.28).cgColor
+      pdf.layer.addSublayer(preview)
+    }
+    let path = CGMutablePath()
+    for line in selection?.selectionsByLine() ?? [] {
+      for page in line.pages { path.addRect(pdf.convert(line.bounds(for: page), from: page)) }
+    }
+    preview.path = path
+  }
 
   @objc private func readerScrolled(_ pan: UIPanGestureRecognizer) {
     let now = ProcessInfo.processInfo.systemUptime
@@ -96,6 +170,7 @@ struct PDFSurface: UIViewRepresentable {
   let view: PDFView
   var passage: HighlightPassage? = nil
   var save: ((HighlightResize) -> Void)? = nil
+  var dragToSelect = false
   var capture: ((PDFCaptureRegion) -> Void)?
   var hasSelectedCard = false
   var covers: (([HighlightRect]) -> Bool)?
@@ -111,6 +186,7 @@ struct PDFSurface: UIViewRepresentable {
   }
   func updateUIView(_ uiView: ReaderPDFHost, context: Context) {
     context.coordinator.action = tapped
+    uiView.dragToSelect = dragToSelect
     uiView.rectangle.save = capture
     uiView.handles.save = save
     uiView.handles.update(passage)
@@ -121,6 +197,7 @@ struct PDFSurface: UIViewRepresentable {
     host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: nil)
     host.handles.update(nil)
     host.handles.save = nil
+    host.dragToSelect = false
     host.rectangle.save = nil
     host.pdf.removeGestureRecognizer(coordinator.tap)
     coordinator.action = { _ in }
@@ -681,7 +758,8 @@ struct Reader: View {
   @State private var share: SharedFile?
   @State private var search = false
   @FocusState private var findingText: Bool
-  @State private var capturingRectangle = false
+  @State private var pdfTool: MarginNotePDFTool = .hand
+  private var capturingRectangle: Bool { pdfTool == .marquee }
   @State private var crop = false
   @State private var appearanceRender: Task<Void, Never>?
   @State private var appearancePreview: PreparedBookLayout?
@@ -1144,7 +1222,7 @@ struct Reader: View {
         if !applied.isEmpty { try refresh() }
       } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
     }
-    .onChange(of: pages.book?.filePath) { capturingRectangle = false; jump = false; pdfToolbarID = nil; closeMenu() }
+    .onChange(of: pages.book?.filePath) { pdfTool = .hand; jump = false; pdfToolbarID = nil; closeMenu() }
     .onChange(of: mode) { closeMenu() }
     .onChange(of: pdfToolbarID) { if pdfToolbarID == nil { tappedEmphasis = nil } }
     .onChange(of: toolbarID) { if toolbarID != nil { pdfToolbarID = nil } }
@@ -1651,7 +1729,9 @@ struct Reader: View {
       row("Emphasize", systemImage: "underline", action: emphasize)
       row("Excerpt", systemImage: "highlighter") { selectionAction(.excerpt) }
       row("Use selection in card") { store.run { selectionUse = .passage; selection = try pages.excerpt(topic: topic.id) } }
-      row("Capture image excerpt") { toggleRectangle() }
+      row(MarginNotePDFTool.hand.tooltipTitle, systemImage: MarginNotePDFTool.hand.icon) { pdfTool = .hand }
+      row(MarginNotePDFTool.text.tooltipTitle, systemImage: MarginNotePDFTool.text.icon) { pdfTool = .text }
+      row("Capture image excerpt", systemImage: MarginNotePDFTool.marquee.icon) { toggleRectangle() }
       row("Draw on PDF", systemImage: "pencil.tip") { openInk(.pen) }
       row("Import PDF highlights") {
         importing = pages.book
@@ -2013,7 +2093,7 @@ struct Reader: View {
   }
 
   private func toggleRectangle() {
-    capturingRectangle.toggle()
+    pdfTool = capturingRectangle ? .hand : .marquee
     if capturingRectangle { pdfToolbarID = nil; pages.view.clearSelection() }
   }
 
@@ -2071,8 +2151,12 @@ struct Reader: View {
 
   private func documentTools(_ layout: NotebookLayoutActions) -> some View {
     let reflow = pages.book.map(store.library.canReflow) == true
-    let slots = (layout.both ? 0 : 4) + (pages.player == nil ? 9 : 6) + (reflow ? 1 : 0)
-    return NotebookToolbar(slots: slots) { width, available in
+    let slots = (layout.both ? 0 : 4) + (pages.player == nil ? 11 : 6) + (reflow ? 1 : 0)
+    return NotebookToolbar(slots: slots) { baseWidth, available in
+      // Keep the first two tools together. On narrow panes move drawing
+      // and page-number commands to the document menu before crowding them.
+      let extra = min(3, max(0, Int(available / 25) - (slots - 3)))
+      let width = pages.view.document == nil ? baseWidth : min(36, available / CGFloat(slots - 3 + extra))
       if !layout.both {
         back(width)
         undoRedo(false, width: width)
@@ -2080,16 +2164,21 @@ struct Reader: View {
         PaneTool(title: "Restore study pane", icon: "rectangle.split.2x1", width: width, action: layout.restoreStudy)
       }
       if pages.view.document != nil {
-        if available >= CGFloat(slots) * 28 {
-          PaneTool(title: "Capture area", icon: "rectangle.dashed", width: width, selected: capturingRectangle, action: toggleRectangle)
-          PaneTool(title: "Pen and marker", icon: "pencil.tip", width: width) { openInk(.pen) }
-          if available >= CGFloat(slots + 2) * width {
-            PaneTool(title: "Highlighter", icon: "highlighter", width: width) { openInk(.marker) }
-            PaneTool(title: "Eraser", icon: "eraser", width: width) { openInk(.erase) }
+        ForEach([MarginNotePDFTool.hand, .text]) { tool in
+          PaneTool(title: tool.tooltipTitle, icon: tool.icon, width: width, selected: pdfTool == tool) { pdfTool = tool }
+        }
+        if extra >= 1 {
+          PaneTool(title: "Capture area", icon: MarginNotePDFTool.marquee.icon, width: width, selected: capturingRectangle, action: toggleRectangle)
+        }
+        if extra >= 2 {
+          PaneTool(title: "Pen and marker", icon: MarginNotePDFTool.pen.icon, width: width) { openInk(.pen) }
+          if available >= CGFloat(slots + 2) * 36 {
+            PaneTool(title: "Highlighter", icon: MarginNotePDFTool.highlighter.icon, width: width) { openInk(.marker) }
+            PaneTool(title: "Eraser", icon: MarginNotePDFTool.eraser.icon, width: width) { openInk(.erase) }
           }
         }
         Spacer(minLength: 0)
-        if available >= CGFloat(slots) * 27 {
+        if extra == 3 {
           PaneTool(title: pageNumberTitle, icon: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle",
                    width: width, selected: pages.hidesPageNumbers, action: togglePageNumbers)
         }
@@ -2465,7 +2554,7 @@ struct Reader: View {
     } else if let pdf = pages.view.document {
       VStack(spacing: 0) {
         PDFSurface(view: pages.view, passage: activeHighlight, save: saveBoundary,
-                   capture: capturingRectangle ? saveRectangle : nil, hasSelectedCard: selected != nil,
+                   dragToSelect: pdfTool == .text, capture: capturingRectangle ? saveRectangle : nil, hasSelectedCard: selected != nil,
                    covers: { !pages.owners(of: $0).isEmpty }, savedHighlight: findingText ? nil : savedHighlight, savedAction: savedAction,
                    selectionAction: findingText ? nil : selectionAction) { point in
           let edits = pages.removalEdits(at: point, cards: cards, books: books)
@@ -2524,10 +2613,10 @@ struct Reader: View {
             Text("Drag to excerpt").font(.caption)
             Spacer()
             Button("Image excerpt options", systemImage: "text.viewfinder") {
-              capturingRectangle = false
+              pdfTool = .hand
               crop = true
             }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-            Button("Done") { capturingRectangle = false }.frame(minWidth: 44, minHeight: 44)
+            Button("Done") { pdfTool = .hand }.frame(minWidth: 44, minHeight: 44)
           }.padding(.horizontal, 10)
 
         }

@@ -141,6 +141,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   entry move one page at a time. After a jump, the floating back and forward
   buttons revisit earlier locations in that document. VoiceOver also offers
   **Go to Page…** on the active document tab.
+- **Hand / Drag** lets you scroll with one finger or touch and hold a word
+  to select it. Choose **Text Excerpt** to drag directly across words.
+  Start on blank paper to scroll in either mode. Lift your finger to show
+  the passage actions. Switching document tabs restores **Hand / Drag**.
+  In narrow panes, **More document actions** includes **Capture image
+  excerpt** and **Draw on PDF**. **Document Options** also includes the
+  page number visibility setting.
 - Select text in a PDF and swipe its action strip to **Excerpt** or **Use
   selection in card**. Both are also under **More document actions**. Search
   results also work as selections. Share an annotated copy from
