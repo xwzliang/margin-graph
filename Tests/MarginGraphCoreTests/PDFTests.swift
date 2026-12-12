@@ -968,6 +968,26 @@ final class PDFTests: XCTestCase {
         XCTAssertEqual(topInDoc.y, visibleCenterInDoc, accuracy: 1.0, "The top line of the note should be centered vertically in the viewport")
     }
 
+    func testPDFClickReclaimsEditingCommandsFromAnotherPane() throws {
+        let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let reader = InteractivePDFView(frame: frame)
+        window.contentView = reader
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        reader.document = document
+        reader.selectionTool = .rectMarquee
+        reader.layoutSubtreeIfNeeded()
+        let other = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
+        reader.addSubview(other)
+        XCTAssertTrue(window.makeFirstResponder(other))
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown,
+            location: CGPoint(x: frame.midX, y: frame.midY), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        reader.mouseDown(with: click)
+        XCTAssertTrue(window.firstResponder === reader)
+    }
+
     func testSubtlePDFPageSeparatorsConfiguration() {
         let pdfView = InteractivePDFView()
         pdfView.displaysPageBreaks = true

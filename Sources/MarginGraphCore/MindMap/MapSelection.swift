@@ -71,8 +71,14 @@ struct MapSelectionBounds: PreferenceKey {
 struct MapSelectionOverlay: View {
     let cards: [NoteCard]
     let bounds: [UUID: Anchor<CGRect>]
+    var copyText: (String) -> Void = MapCardCopyActions.copy
     let done: () -> Void
     @State private var selection = MapSelection()
+    #if os(iOS)
+    @State private var keyboard = MapKeyboardFocus()
+    #else
+    @FocusState private var focused: Bool
+    #endif
 
     var body: some View {
         GeometryReader { pane in
@@ -83,7 +89,7 @@ struct MapSelectionOverlay: View {
                 guard viewport.intersects(frame) else { return nil }
                 return Target(id: card.id, label: NoteTextLinks.displayText(card.heading), frame: frame)
             }
-            Surface(targets: visible, selection: $selection)
+            Surface(targets: visible, selection: $selection, focus: focus)
                 .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
                 .clipped()
                 .overlay(alignment: .top) {
@@ -91,8 +97,51 @@ struct MapSelectionOverlay: View {
                         .padding(.top, 8)
                 }
         }
+        #if os(iOS)
+        .background {
+            MapKeyRoute(focus: keyboard, enabled: true, keys: MapKey.selectionKeys) { key in
+                switch key {
+                case .selectAll: selectAll()
+                case .copySelection: copySelection()
+                case .finishSelection: done()
+                default: break
+                }
+            }
+        }
+        .onDisappear { keyboard.abandon() }
+        #else
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onCommand(#selector(NSResponder.selectAll(_:)), perform: selectAll)
+        .onCommand(#selector(NSText.copy(_:)), perform: copySelection)
+        .onExitCommand(perform: done)
+        .task {
+            await Task.yield()
+            if !Task.isCancelled { focus() }
+        }
+        #endif
         .onChange(of: cards.map(\.id)) { _, ids in selection.ids.formIntersection(ids) }
         .accessibilityAction(.escape, done)
+    }
+
+    private func focus() {
+        #if os(iOS)
+        keyboard.select()
+        #else
+        focused = true
+        #endif
+    }
+
+    private func selectAll() {
+        focus()
+        selection.ids = Set(cards.map(\.id))
+    }
+
+    private func copySelection() {
+        guard !selection.ids.isEmpty else { return }
+        copyText(selection.text(in: cards))
+        done()
     }
 
     private struct Target: Identifiable {
@@ -104,6 +153,7 @@ struct MapSelectionOverlay: View {
     private struct Surface: View {
         let targets: [Target]
         @Binding var selection: MapSelection
+        let focus: () -> Void
         @GestureState private var box: CGRect?
 
         var body: some View {
@@ -125,7 +175,7 @@ struct MapSelectionOverlay: View {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(target.label)
                         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityAction { selection.toggle(target.id) }
+                        .accessibilityAction { focus(); selection.toggle(target.id) }
                         .offset(x: target.frame.minX, y: target.frame.minY)
                 }
                 if let box {
@@ -144,6 +194,7 @@ struct MapSelectionOverlay: View {
                     }
                 }
                 .onEnded { drag in
+                    focus()
                     selection.apply(from: drag.startLocation, to: drag.location,
                                     frames: Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0.frame) }))
                 })
@@ -156,14 +207,11 @@ struct MapSelectionOverlay: View {
                 .font(.system(size: 12, weight: .medium)).monospacedDigit().lineLimit(1)
                 .padding(.horizontal, 10)
                 .accessibilityIdentifier("map.selection.count")
-            command("Select all cards", "checkmark.circle") { selection.ids = Set(cards.map(\.id)) }
-            command("Clear selection", "circle") { selection.ids.removeAll() }
+            command("Select all cards", "checkmark.circle", action: selectAll)
+            command("Clear selection", "circle") { focus(); selection.ids.removeAll() }
                 .disabled(selection.ids.isEmpty)
-            command("Copy selected cards", "doc.on.doc") {
-                MapCardCopyActions.copy(selection.text(in: cards))
-                done()
-            }
-            .disabled(selection.ids.isEmpty)
+            command("Copy selected cards", "doc.on.doc", action: copySelection)
+                .disabled(selection.ids.isEmpty)
             command("Finish selecting", "xmark", action: done)
         }
         .buttonStyle(.plain)

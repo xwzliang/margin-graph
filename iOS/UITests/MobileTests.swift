@@ -2250,6 +2250,53 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Finish"].isHittable)
   }
 
+  func testMapSelectionKeyboard() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = tablet ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    setMapLayout(freeform: false, in: app)
+    app.buttons["Map zoom percentage"].tap()
+    app.buttons["map.mode.select"].tap()
+    let count = app.staticTexts["map.selection.count"]
+    XCTAssertTrue(count.waitForExistence(timeout: 5))
+    func selectAll() {
+      app.typeKey("a", modifierFlags: .command)
+      let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '2 selected'"), object: count)
+      XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 4), .completed, count.label)
+    }
+    app.typeKey(.command, modifierFlags: [])
+    app.typeKey("c", modifierFlags: .command)
+    XCTAssertEqual(count.label, "0 selected")
+    selectAll()
+    XCTAssertTrue(app.buttons["Copy selected cards"].isEnabled)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Keyboard selection"
+    shot.lifetime = .keepAlways
+    add(shot)
+    app.buttons["Clear selection"].tap()
+    if tablet {
+      app.buttons["Document tab Field notes"].tap()
+      app.typeKey("a", modifierFlags: .command)
+      XCTAssertEqual(count.label, "0 selected")
+    }
+    tapVisibleCenter(app.buttons["Active recall"].firstMatch, in: app)
+    XCTAssertEqual(count.label, "1 selected")
+    selectAll()
+    // XCTest drops Escape on iOS 18.1. The hosted test dispatches that
+    // command through UIKit, including the focus handoff to a text field.
+    app.buttons["Finish selecting"].tap()
+    XCTAssertTrue(count.waitForNonExistence(timeout: 3))
+    XCTAssertTrue(app.buttons["map.mode.drag"].isSelected)
+  }
+
   func testMapMultiSelection() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

@@ -2,6 +2,17 @@ import SwiftUI
 
 enum MapKey: CaseIterable {
   case left, right, up, down, child, sibling, edit, delete
+  case selectAll, copySelection, finishSelection
+
+  static let selectionKeys: [Self] = [.selectAll, .copySelection, .finishSelection]
+  static let cardKeys = allCases.filter { !selectionKeys.contains($0) }
+
+  var modifiers: UIKeyModifierFlags {
+    switch self {
+    case .selectAll, .copySelection: .command
+    default: []
+    }
+  }
 
   var input: String {
     switch self {
@@ -13,6 +24,9 @@ enum MapKey: CaseIterable {
     case .sibling: "\r"
     case .edit: " "
     case .delete: UIKeyCommand.inputDelete
+    case .selectAll: "a"
+    case .copySelection: "c"
+    case .finishSelection: UIKeyCommand.inputEscape
     }
   }
 
@@ -46,10 +60,12 @@ enum MapKey: CaseIterable {
 struct MapKeyRoute: UIViewRepresentable {
   let focus: MapKeyboardFocus
   let enabled: Bool
+  var keys = MapKey.cardKeys
   let action: (MapKey) -> Void
 
   func makeUIView(context: Context) -> MapKeyView {
-    let view = MapKeyView()
+    let view = MapKeyView(keys: keys)
+    view.action = enabled ? action : nil
     focus.view = view
     return view
   }
@@ -61,8 +77,20 @@ struct MapKeyRoute: UIViewRepresentable {
 
 final class MapKeyView: UIView, UIGestureRecognizerDelegate {
   var action: ((MapKey) -> Void)?
-  private lazy var commands = MapKey.allCases.map { key in
-    let command = UIKeyCommand(input: key.input, modifierFlags: [], action: #selector(UIWindow.runMapCommand(_:)))
+  fileprivate let keys: [MapKey]
+  private var focusOnAttachment: Bool
+
+  init(frame: CGRect = .zero, keys: [MapKey] = MapKey.cardKeys) {
+    self.keys = keys
+    focusOnAttachment = keys == MapKey.selectionKeys
+    super.init(frame: frame)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  private lazy var commands = keys.map { key in
+    let command = UIKeyCommand(input: key.input, modifierFlags: key.modifiers, action: #selector(UIWindow.runMapCommand(_:)))
     command.wantsPriorityOverSystemBehavior = true
     return command
   }
@@ -132,6 +160,16 @@ final class MapKeyView: UIView, UIGestureRecognizerDelegate {
     updateCommands()
   }
 
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    // The Select overlay can appear before its UIView has a window.
+    // Register once, without reclaiming focus after a document tap.
+    if window != nil, focusOnAttachment {
+      focusOnAttachment = false
+      selectMap()
+    }
+  }
+
   override func willMove(toWindow newWindow: UIWindow?) {
     if newWindow !== window { leaveMap() }
     super.willMove(toWindow: newWindow)
@@ -142,17 +180,36 @@ final class MapKeyView: UIView, UIGestureRecognizerDelegate {
     }
     return false
   }
+
+  // iPadOS can route the system Edit menu directly to the first responder
+  // instead of invoking a custom key command on the hosting controller.
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(selectAll(_:)) || action == #selector(copy(_:)) {
+      return canBecomeFirstResponder && keys.contains(.selectAll)
+    }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  override func selectAll(_ sender: Any?) { enqueue(.selectAll) }
+  override func copy(_ sender: Any?) { enqueue(.copySelection) }
+
+  fileprivate func enqueue(_ key: MapKey) {
+    guard let window, keys.contains(key), canBecomeFirstResponder,
+          window.rootViewController?.presentedViewController == nil else { return }
+    // Finish dispatching the current press before inserting a focused title
+    // field. Otherwise the same Tab can move focus out of the new editor.
+    DispatchQueue.main.async { [weak self, weak window] in
+      guard let self, let window, Self.activeViews.object(forKey: window) === self,
+            self.canBecomeFirstResponder, window.rootViewController?.presentedViewController == nil else { return }
+      self.action?(key)
+    }
+  }
 }
+
 private extension UIWindow {
   @objc func runMapCommand(_ command: UIKeyCommand) {
     guard let view = MapKeyView.activeViews.object(forKey: self),
-          rootViewController?.presentedViewController == nil,
-          let key = MapKey.allCases.first(where: { $0.input == command.input }) else { return }
-    // Finish dispatching the current press before inserting a focused title
-    // field. Otherwise the same Tab can move focus out of the new editor.
-    DispatchQueue.main.async { [weak self, weak view] in
-      guard let self, let view, MapKeyView.activeViews.object(forKey: self) === view else { return }
-      view.action?(key)
-    }
+          let key = view.keys.first(where: { $0.input == command.input && $0.modifiers == command.modifierFlags }) else { return }
+    view.enqueue(key)
   }
 }

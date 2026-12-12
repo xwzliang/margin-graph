@@ -245,7 +245,8 @@ final class StudyTests: XCTestCase {
     var handled: [MapKey] = []
     map.action = { handled.append($0) }
     map.selectMap()
-    for key in MapKey.allCases {
+    XCTAssertFalse(map.canPerformAction(#selector(UIResponder.selectAll(_:)), withSender: nil))
+    for key in MapKey.cardKeys {
       let command = try XCTUnwrap(controller.keyCommands?.first {
         $0.input == key.input && $0.modifierFlags.isEmpty && $0.wantsPriorityOverSystemBehavior
       }, "Missing \(key) in \(controller.keyCommands?.compactMap(\.input) ?? [])")
@@ -253,7 +254,7 @@ final class StudyTests: XCTestCase {
       XCTAssertTrue(UIApplication.shared.sendAction(selector, to: window, from: command, for: nil))
     }
     await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
-    XCTAssertEqual(handled, MapKey.allCases)
+    XCTAssertEqual(handled, [.left, .right, .up, .down, .child, .sibling, .edit, .delete])
     let field = UITextField(frame: CGRect(x: 0, y: 410, width: 200, height: 44))
     controller.view.addSubview(field)
     // The text-entry notification is scoped to its own window and pane.
@@ -262,6 +263,87 @@ final class StudyTests: XCTestCase {
     map.selectMap()
     map.removeFromSuperview()
     XCTAssertFalse(controller.keyCommands?.contains { $0.input == MapKey.child.input } ?? false)
+  }
+
+  @MainActor func testSelectionCommandsWaitForWindowAttachment() throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let controller = UIViewController()
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    let map = MapKeyView(keys: MapKey.selectionKeys)
+    map.action = { _ in }
+    map.updateCommands()
+    XCTAssertFalse(map.isFirstResponder)
+    controller.view.addSubview(map)
+    XCTAssertTrue(map.isFirstResponder)
+    map.leaveMap()
+    map.updateCommands()
+    XCTAssertFalse(map.isFirstResponder)
+    XCTAssertFalse(controller.keyCommands?.contains { $0.input == "a" && $0.modifierFlags == .command } ?? false)
+  }
+
+  @MainActor func testSelectionCommandsFollowTheActivePane() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let topic = UUID()
+    let cards = [NoteCard(topicId: topic, title: "A", highlightText: "First"),
+                 NoteCard(topicId: topic, title: "B", notesText: "Second")]
+    var copied: [String] = []
+    var exits = 0
+    let overlay = MapSelectionOverlay(cards: cards, bounds: [:], copyText: { copied.append($0) }, done: { exits += 1 })
+    let controller = UIHostingController(rootView: overlay)
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    window.layoutIfNeeded()
+    func command(_ input: String, _ modifiers: UIKeyModifierFlags) -> UIKeyCommand? {
+      controller.keyCommands?.first {
+        $0.input == input && $0.modifierFlags == modifiers && $0.wantsPriorityOverSystemBehavior
+      }
+    }
+    func send(_ input: String, _ modifiers: UIKeyModifierFlags) async throws {
+      let key = try XCTUnwrap(command(input, modifiers))
+      let selector = try XCTUnwrap(key.action)
+      XCTAssertTrue(UIApplication.shared.sendAction(selector, to: window, from: key, for: nil))
+      await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    }
+    for _ in 0..<50 where command("a", .command) == nil { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertNil(command("a", []))
+    XCTAssertNil(command("\t", []))
+    try await send("c", .command)
+    XCTAssertTrue(copied.isEmpty)
+    XCTAssertEqual(exits, 0)
+    try await send("a", .command)
+    try await send("c", .command)
+    XCTAssertEqual(copied, ["First\n\nSecond"])
+    XCTAssertEqual(exits, 1)
+    try await send(UIKeyCommand.inputEscape, [])
+    XCTAssertEqual(exits, 2)
+    XCTAssertEqual(copied.count, 1)
+
+    // UIKit can send Edit menu selectors directly to the first responder.
+    XCTAssertTrue(UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil))
+    XCTAssertTrue(UIApplication.shared.sendAction(#selector(UIResponder.copy(_:)), to: nil, from: nil, for: nil))
+    await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    XCTAssertEqual(copied, ["First\n\nSecond", "First\n\nSecond"])
+    XCTAssertEqual(exits, 3)
+
+    // A queued command must not copy once a text field takes focus.
+    let pending = try XCTUnwrap(command("c", .command))
+    XCTAssertTrue(UIApplication.shared.sendAction(try XCTUnwrap(pending.action), to: window, from: pending, for: nil))
+    let field = UITextField(frame: CGRect(x: 20, y: 80, width: 180, height: 44))
+    controller.view.addSubview(field)
+    XCTAssertTrue(field.becomeFirstResponder())
+    XCTAssertNil(command("a", .command))
+    XCTAssertNil(command("c", .command))
+    XCTAssertNil(command(UIKeyCommand.inputEscape, []))
+    await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    XCTAssertEqual(copied.count, 2)
+    XCTAssertEqual(exits, 3)
   }
 
   @MainActor func testLongInlineTitleAndHardwareReturn() async throws {

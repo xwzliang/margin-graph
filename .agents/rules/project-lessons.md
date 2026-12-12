@@ -3017,3 +3017,28 @@ widened map can conceal the problem. Also fold the new parent and expand
 it again. When a fold hides the selected child, use its nearest visible
 ancestor for map focus. Jumping to the first unrelated root put Expand
 under the overview on a landscape iPhone.
+
+### Keep Select mode shortcuts in the active pane
+
+Register only the commands for the current map mode. Match modifiers as
+well as key input, and check ownership again when a deferred command runs.
+A text field or a sheet can take focus before the next main queue turn.
+On macOS, a custom PDF mouse handler can return before PDFKit takes focus.
+Make the reader first responder on a page click after excluding its toolbar.
+Verify ⌘A highlights PDF text while the map selection stays unchanged, then
+click a card and verify ⌘A selects the unfolded cards.
+
+On the iOS 18.1 iPhone simulator, XCTest reported sending both named Escape
+and U+001B without dismissing Select mode. Test the registered UIKit action
+in a hosted window and press Escape directly in Simulator as well. Exercise
+the copy callback with an injected destination to check ordering without
+replacing the device clipboard.
+
+On the Mini, a SwiftUI task could run before the selection view joined
+its window even after yielding. Tracing the same key sequence showed a
+nil window on entry and a successful registration on the next card tap.
+Register the selection shortcuts once in didMoveToWindow with an action
+already installed. Repeating that on every update steals focus back from
+the PDF. Exercise both a fresh launch and entry after another map test.
+
+[Apple’s first responder guidance](https://developer.apple.com/documentation/uikit/uiresponder/becomefirstresponder())

@@ -16,7 +16,9 @@ Click or tap a card to toggle it, or drag a rectangle to add several
 cards at once. **Select all cards** includes offscreen cards on the
 current map and skips folded descendants. **Copy selected cards**
 places the note content on the clipboard with blank lines between cards.
-Choose **Drag** to return to panning without copying.
+With the map focused, press **⌘A** to select all cards or **⌘C** to
+copy the selection and return to panning. Press **Escape** or choose
+**Drag** to leave selection without copying.
 
 ## References and Org-roam
 

@@ -2112,6 +2112,9 @@ public final class InteractivePDFView: PDFView {
             }
         }
 
+        // Custom selection paths can consume the click before PDFKit gets
+        // it. Give the document its editing commands back from the map.
+        window?.makeFirstResponder(self)
         guard let page = page(for: viewPoint, nearest: true) else {
             holdTracker?.timer?.invalidate()
             holdTracker = nil

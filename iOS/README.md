@@ -435,7 +435,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   **Select all cards** includes cards beyond the screen in the current
   layer and skips folded descendants. **Copy selected cards** combines
   their note content in map order, with a blank line between cards.
-  Tap **Drag** or the × to leave selection without copying.
+  With a hardware keyboard, press **⌘A** to select all cards and **⌘C**
+  to copy the selection and return to Drag. Press **Escape**, tap **Drag**
+  or tap × to leave without copying. After using the document pane, tap
+  the map to give it keyboard control again.
 - The overview in the lower right shows the current map and outlines the
   visible area in blue. Tap or drag inside it to navigate. Use the × to
   hide it and the map icon to reopen it. VoiceOver offers four pan actions.
