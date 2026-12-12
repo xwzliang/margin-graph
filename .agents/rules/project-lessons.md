@@ -2727,3 +2727,28 @@ GeometryReader and pass the current value into PaneSplit. Keep the binding
 for writes on release. Measure the actual divider and the PDF heading
 after a reset, then switch tabs and check the same reading position.
 Start the test scroll on blank paper to avoid selecting the heading.
+
+### PDF capture and drawing controls
+
+Keep capture in the annotation group. A separate Done row shortened
+the PDF viewport by 44 points each time the tool changed. The overlay
+should only draw the rectangle. Attach its single-touch pan to PDFView
+while active and give it precedence over the reader pan. Let PDFKit
+receive pinches and other multi-touch gestures. Verify zoom changes
+without creating an undo entry, then capture and undo a real rectangle.
+
+The Mac scrolls the left annotation group independently of document
+utilities. On iPhone the scroll view's accessibility frame can extend
+into the status area. Exercise the swipe at the visible button height.
+Check that Find stays put and both ends return when the pane expands.
+
+Passing a separate State value to the full-screen drawing editor opened
+Pen from the Highlighter shortcut. Store the tool, page and document
+together in the presented item. Verify the selected segment after each
+shortcut, including a different tool on the next presentation.
+
+On the physical iPad Mini, XCTest clipped a landscape pinch in the
+right pane to 127 points of height. Keep capture active during rotation
+to portrait, pinch by 1.4 in the split pane and compare the second
+heading before and after. The first can move above the visible area.
+Check that the scale survives returning to Hand and Undo stays disabled.

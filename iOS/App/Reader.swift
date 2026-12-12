@@ -702,6 +702,29 @@ extension PDFView {
   }
 }
 
+// Only the annotation group scrolls on the Mac. Keep the document
+// utilities in place and fit a whole number of tools before scrolling.
+struct PDFToolLayout {
+  let width: CGFloat
+  let visible: Int
+  let showsPageNumbers: Bool
+  let divider: CGFloat
+  let scrolls: Bool
+  var stripWidth: CGFloat { CGFloat(visible) * width + divider }
+
+  init(available: CGFloat, split: Bool, reflow: Bool, capturing: Bool) {
+    let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0)
+    let capacity = Int(available / 25) - fixed
+    let tools = capturing ? 7 : 6
+    showsPageNumbers = capacity >= 5
+    visible = min(tools, max(capturing ? 4 : 3, capacity - (showsPageNumbers ? 1 : 0)))
+    scrolls = visible < tools
+    let slots = CGFloat(fixed + visible + (showsPageNumbers ? 1 : 0))
+    divider = scrolls ? 0 : min(25, max(0, available - 30 * slots))
+    width = min(36, max(0, available - divider) / slots)
+  }
+}
+
 struct Reader: View {
   let topic: Topic
   let db: Database
@@ -777,8 +800,13 @@ struct Reader: View {
   @State private var appearanceRender: Task<Void, Never>?
   @State private var appearancePreview: PreparedBookLayout?
   @State private var appearancePosition = BookReadingPosition()
-  @State private var inkTool = InkTool.pen
-  @State private var ink: Document?
+  private struct InkRequest: Identifiable {
+    let book: Document
+    let page: Int
+    let tool: InkTool
+    var id: UUID { book.id }
+  }
+  @State private var ink: InkRequest?
   @State private var versions: VersionRequest?
   @State private var options: DocumentOptions?
   @State private var importing: Document?
@@ -1565,8 +1593,9 @@ struct Reader: View {
         .environment(\.openReviewPassage) { card, book in focusLink(card, sourceDocument: book) }
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
-    .fullScreenCover(item: $ink) { book in
-      InkEditor(book: book, library: store.library, db: db, cards: cards, initialPage: pages.page, initialTool: inkTool) { updated, page in
+    .fullScreenCover(item: $ink) { request in
+      InkEditor(book: request.book, library: store.library, db: db, cards: cards,
+                initialPage: request.page, initialTool: request.tool) { updated, page in
         store.run { try refresh() }
         show(updated, page: page)
       }
@@ -1746,7 +1775,9 @@ struct Reader: View {
       row("Use selection in card") { store.run { selectionUse = .passage; selection = try pages.excerpt(topic: topic.id) } }
       row(MarginNotePDFTool.hand.tooltipTitle, systemImage: MarginNotePDFTool.hand.icon) { pdfTool = .hand }
       row(MarginNotePDFTool.text.tooltipTitle, systemImage: MarginNotePDFTool.text.icon) { pdfTool = .text }
-      row("Capture image excerpt", systemImage: MarginNotePDFTool.marquee.icon) { toggleRectangle() }
+      row(capturingRectangle ? "Finish capture" : "Capture image excerpt",
+          systemImage: MarginNotePDFTool.marquee.icon) { toggleRectangle() }
+      row("Image excerpt options", systemImage: "text.viewfinder") { openImageOptions() }
       row("Draw on PDF", systemImage: "pencil.tip") { openInk(.pen) }
       row("Import PDF highlights") {
         importing = pages.book
@@ -2078,8 +2109,8 @@ struct Reader: View {
   }
 
   private func openInk(_ tool: InkTool) {
-    inkTool = tool
-    ink = pages.book
+    guard let book = pages.book else { return }
+    ink = InkRequest(book: book, page: pages.page, tool: tool)
   }
 
   private var pageNumberTitle: String { pages.hidesPageNumbers ? "Show Page Numbers" : "Hide Page Numbers" }
@@ -2110,6 +2141,11 @@ struct Reader: View {
   private func toggleRectangle() {
     pdfTool = capturingRectangle ? .hand : .marquee
     if capturingRectangle { pdfToolbarID = nil; pages.view.clearSelection() }
+  }
+
+  private func openImageOptions() {
+    pdfTool = .hand
+    crop = true
   }
 
   private func saveRectangle(_ region: PDFCaptureRegion) {
@@ -2164,14 +2200,47 @@ struct Reader: View {
     .overlay(alignment: .bottom) { Rectangle().fill(MarginNoteTheme.separatorColor).frame(height: 0.5) }
   }
 
+  private func annotationTools(_ tools: PDFToolLayout) -> some View {
+    let width = tools.width
+    return ScrollView(.horizontal) {
+      HStack(spacing: 0) {
+        ForEach([MarginNotePDFTool.hand, .text]) { tool in
+          PaneTool(title: tool.tooltipTitle, icon: tool.icon, width: width,
+                   selected: pdfTool == tool) { pdfTool = tool }
+        }
+        PaneTool(title: "Capture area", icon: MarginNotePDFTool.marquee.icon, width: width,
+                 selected: capturingRectangle, action: toggleRectangle)
+          .accessibilityHint(capturingRectangle ? "Finish capture" : "Drag a rectangle to save an image card")
+        if capturingRectangle {
+          PaneTool(title: "Image excerpt options", icon: "text.viewfinder", width: width, action: openImageOptions)
+        }
+        if tools.divider > 0 {
+          Divider().frame(width: tools.divider, height: 16)
+        }
+        PaneTool(title: "Pen and marker", icon: MarginNotePDFTool.pen.icon, width: width) { openInk(.pen) }
+        PaneTool(title: "Highlighter", icon: MarginNotePDFTool.highlighter.icon, width: width) { openInk(.marker) }
+          .overlay {
+            Circle().fill(Color(uiColor: InkColor.yellow.value)).frame(width: 4, height: 4)
+              .offset(y: 9).allowsHitTesting(false)
+          }
+        PaneTool(title: "Eraser", icon: MarginNotePDFTool.eraser.icon, width: width) { openInk(.erase) }
+      }
+      .scrollTargetLayout()
+    }
+    .scrollTargetBehavior(.viewAligned)
+    .scrollDisabled(!tools.scrolls)
+    .scrollIndicators(.hidden)
+    .frame(width: tools.stripWidth)
+    .accessibilityIdentifier("PDF annotation tools")
+    .id(capturingRectangle)
+  }
+
   private func documentTools(_ layout: NotebookLayoutActions) -> some View {
     let reflow = pages.book.map(store.library.canReflow) == true
     let slots = (layout.both ? 0 : 4) + (pages.player == nil ? 11 : 6) + (reflow ? 1 : 0)
     return NotebookToolbar(slots: slots) { baseWidth, available in
-      // Keep the first two tools together. On narrow panes move drawing
-      // and page-number commands to the document menu before crowding them.
-      let extra = min(3, max(0, Int(available / 25) - (slots - 3)))
-      let width = pages.view.document == nil ? baseWidth : min(36, available / CGFloat(slots - 3 + extra))
+      let tools = PDFToolLayout(available: available, split: layout.both, reflow: reflow, capturing: capturingRectangle)
+      let width = pages.view.document == nil ? baseWidth : tools.width
       if !layout.both {
         back(width)
         undoRedo(false, width: width)
@@ -2179,21 +2248,9 @@ struct Reader: View {
         PaneTool(title: "Restore study pane", icon: "rectangle.split.2x1", width: width, action: layout.restoreStudy)
       }
       if pages.view.document != nil {
-        ForEach([MarginNotePDFTool.hand, .text]) { tool in
-          PaneTool(title: tool.tooltipTitle, icon: tool.icon, width: width, selected: pdfTool == tool) { pdfTool = tool }
-        }
-        if extra >= 1 {
-          PaneTool(title: "Capture area", icon: MarginNotePDFTool.marquee.icon, width: width, selected: capturingRectangle, action: toggleRectangle)
-        }
-        if extra >= 2 {
-          PaneTool(title: "Pen and marker", icon: MarginNotePDFTool.pen.icon, width: width) { openInk(.pen) }
-          if available >= CGFloat(slots + 2) * 36 {
-            PaneTool(title: "Highlighter", icon: MarginNotePDFTool.highlighter.icon, width: width) { openInk(.marker) }
-            PaneTool(title: "Eraser", icon: MarginNotePDFTool.eraser.icon, width: width) { openInk(.erase) }
-          }
-        }
+        annotationTools(tools)
         Spacer(minLength: 0)
-        if extra == 3 {
+        if tools.showsPageNumbers {
           PaneTool(title: pageNumberTitle, icon: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle",
                    width: width, selected: pages.hidesPageNumbers, action: togglePageNumbers)
         }
@@ -2617,23 +2674,9 @@ struct Reader: View {
           }
         }
         .overlay {
-          if !capturingRectangle {
-            PageNavigator(pages: pages, count: pdf.pageCount,
-                          showingPassage: selectingPDFText || pdfToolbarID != nil, jumping: $jump)
-              .id(ObjectIdentifier(pdf))
-          }
-        }
-        if capturingRectangle {
-          HStack {
-            Text("Drag to excerpt").font(.caption)
-            Spacer()
-            Button("Image excerpt options", systemImage: "text.viewfinder") {
-              pdfTool = .hand
-              crop = true
-            }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-            Button("Done") { pdfTool = .hand }.frame(minWidth: 44, minHeight: 44)
-          }.padding(.horizontal, 10)
-
+          PageNavigator(pages: pages, count: pdf.pageCount,
+                        showingPassage: capturingRectangle || selectingPDFText || pdfToolbarID != nil, jumping: $jump)
+            .id(ObjectIdentifier(pdf))
         }
       }
     } else {

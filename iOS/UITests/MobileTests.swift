@@ -435,6 +435,125 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testAnnotationToolsScrollAndReturnOnExpansion() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let strip = app.scrollViews["PDF annotation tools"].firstMatch
+    XCTAssertTrue(strip.waitForExistence(timeout: 6), app.debugDescription)
+    func visible(_ label: String) -> Bool {
+      let item = strip.buttons[label].firstMatch
+      return item.exists && strip.frame.insetBy(dx: -1, dy: -1).contains(item.frame) && item.isHittable
+    }
+    func capture(_ title: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = title
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    if grip.exists {
+      let center = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      let direction: CGFloat = strip.frame.midX > grip.frame.midX ? 1 : -1
+      center.press(forDuration: 0.15, thenDragTo: center.withOffset(CGVector(dx: direction * 130, dy: 0)))
+    }
+    let find = app.buttons["Find"].firstMatch
+    let initial = find.frame
+    XCTAssertTrue(visible("Hand / Drag") && visible("Capture area"))
+    if !visible("Eraser") {
+      // SwiftUI includes the status area in the horizontal scroll view's
+      // accessibility frame. Swipe at the actual toolbar button height.
+      let y = initial.midY - app.frame.minY
+      let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: strip.frame.maxX - app.frame.minX - 10, dy: y))
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -strip.frame.width, dy: 0)))
+    }
+    let end = NSPredicate { _, _ in visible("Highlighter") && visible("Eraser") }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: end, object: app)], timeout: 5),
+                   .completed, app.debugDescription)
+    XCTAssertEqual(find.frame, initial)
+    XCTAssertLessThanOrEqual(strip.frame.maxX, find.frame.minX + 1)
+    capture("Drawing tools on narrow toolbar")
+    strip.buttons["Highlighter"].firstMatch.tap()
+    let marker = app.buttons["Marker"].firstMatch
+    XCTAssertTrue(marker.waitForExistence(timeout: 6) && marker.isSelected)
+    app.buttons["Cancel"].firstMatch.tap()
+    if grip.exists { grip.doubleTap() }
+    device.orientation = .landscapeLeft
+    let expanded = NSPredicate { _, _ in visible("Hand / Drag") && visible("Eraser") }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expanded, object: app)], timeout: 6),
+                   .completed, app.debugDescription)
+    XCTAssertTrue(app.frame.contains(strip.frame))
+    capture("Full annotation toolbar")
+    strip.buttons["Eraser"].firstMatch.tap()
+    let erase = app.buttons["Erase"].firstMatch
+    XCTAssertTrue(erase.waitForExistence(timeout: 6) && erase.isSelected)
+    app.buttons["Cancel"].firstMatch.tap()
+  }
+
+  func testCaptureKeepsViewportAndAllowsPinch() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let heading = app.otherElements["Field notes"].firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 5))
+    let before = heading.frame
+    let capture = app.buttons["Capture area"].firstMatch
+    capture.tap()
+    let paper = app.otherElements["Page crop"].firstMatch
+    XCTAssertTrue(paper.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(capture.isSelected)
+    let scan = app.buttons["Image excerpt options"].firstMatch
+    XCTAssertTrue(scan.isHittable && app.frame.contains(scan.frame))
+    XCTAssertEqual(capture.frame.midY, scan.frame.midY, accuracy: 1)
+    XCTAssertEqual(before.midY, heading.frame.midY, accuracy: 1)
+    XCTAssertEqual(before.width, heading.frame.width, accuracy: 1)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Capture in document toolbar"
+    shot.lifetime = .keepAlways
+    add(shot)
+    // On a physical Mini XCTest clips a landscape pinch on the trailing
+    // pane to a 127-point strip. Rotate with capture active so both touches
+    // start inside the PDF. Keep the split and use its new fitted scale.
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      device.orientation = .portrait
+      let rotated = NSPredicate { _, _ in paper.exists && paper.frame.height > paper.frame.width * 2 }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: rotated, object: app)], timeout: 6),
+                     .completed, app.debugDescription)
+      XCTAssertTrue(capture.isSelected && scan.isHittable)
+    }
+    // The first heading may leave the viewport when zooming in around
+    // the center of the split. Track the second heading on a tall page.
+    let reference = UIDevice.current.userInterfaceIdiom == .pad
+      ? app.otherElements["Active recall"].firstMatch : heading
+    let fitted = reference.frame.width
+    paper.pinch(withScale: 1.4, velocity: 1)
+    XCTAssertTrue(capture.isSelected)
+    XCTAssertFalse(app.buttons["Undo"].firstMatch.isEnabled)
+    XCTAssertGreaterThan(reference.frame.width, fitted * 1.05)
+    let zoom = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    zoom.name = "Zoomed capture"
+    zoom.lifetime = .keepAlways
+    add(zoom)
+    let zoomed = reference.frame
+    app.buttons["Hand / Drag"].tap()
+    XCTAssertTrue(paper.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(zoomed.width, reference.frame.width, accuracy: 1)
+    XCTAssertEqual(zoomed.midY, reference.frame.midY, accuracy: 1)
+  }
+
   func testImageExcerptAndTransferMenu() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -474,8 +593,9 @@ extension MobileTests {
     capture.name = "Rectangle captured in reader"
     capture.lifetime = .keepAlways
     add(capture)
-    app.buttons["Done"].tap()
-    XCTAssertFalse(crop.exists)
+    app.buttons["Capture area"].tap()
+    XCTAssertTrue(crop.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Hand / Drag"].isSelected)
     undo.tap()
     XCTAssertTrue(app.buttons["Redo"].firstMatch.isEnabled)
     app.buttons["Redo"].firstMatch.tap()
@@ -2082,10 +2202,10 @@ extension MobileTests {
     let text = app.buttons["Text Excerpt"].firstMatch
     XCTAssertTrue(hand.waitForExistence(timeout: 6) && hand.isSelected)
     app.buttons["Capture area"].tap()
-    XCTAssertTrue(app.staticTexts["Drag to excerpt"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Image excerpt options"].waitForExistence(timeout: 5))
     text.tap()
     XCTAssertTrue(text.isSelected && !hand.isSelected)
-    XCTAssertFalse(app.staticTexts["Drag to excerpt"].exists)
+    XCTAssertFalse(app.buttons["Image excerpt options"].exists)
     let heading = app.otherElements["Field notes"].firstMatch
     XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
     let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
@@ -2612,6 +2732,10 @@ extension MobileTests {
 extension MobileTests {
   func testImageRecognition() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
@@ -2668,11 +2792,19 @@ extension MobileTests {
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: loaded, object: app)],
                                   timeout: 8), .completed)
     guard let initial = editorImage() else { return XCTFail("Missing editor preview") }
+    func capturePreview(_ title: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = title
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    capturePreview("Filtered scan on open")
     let deadline = Date().addingTimeInterval(3)
     repeat {
       XCTAssertFalse(app.staticTexts["Image unavailable"].exists)
       XCTAssertEqual(editorImage(), initial, "The image row collapsed or moved while idle")
     } while Date() < deadline
+    capturePreview("Filtered scan after three seconds")
     tap("Recognize text")
     XCTAssertTrue(again.waitForExistence(timeout: 60))
     tap("Replace")
@@ -4938,7 +5070,10 @@ extension MobileTests {
     button("book-Field notes").tap()
     var docLabels = ["Hand / Drag", "Text Excerpt", "Capture area", "Pen and marker", "Find", "Table of contents", "Bibliography",
                      "Add bookmark", "Open bookmarks", "Document Options"]
-    if app.buttons["Highlighter"].exists { docLabels.insert(contentsOf: ["Highlighter", "Eraser"], at: 4) }
+    let strip = app.scrollViews["PDF annotation tools"].firstMatch
+    if strip.frame.insetBy(dx: -1, dy: -1).contains(button("Eraser").frame) {
+      docLabels.insert(contentsOf: ["Highlighter", "Eraser"], at: 4)
+    }
     checkRow(docLabels)
     let tab = button("Document tab Field notes")
     XCTAssertGreaterThanOrEqual(tab.frame.minY, button("Find").frame.maxY - 1)

@@ -204,8 +204,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   the card discards the changes. Separately edited excerpt wording stays
   independent until you choose **Use passage text instead**. The source PDF
   stays unchanged.
-- Choose the pen in the document toolbar to write with a finger or Apple Pencil.
-  Choose Pen or a translucent Marker, a color and a width. On iPad,
+- Choose the pen, highlighter or eraser in the document toolbar to open
+  **Draw on PDF** with that tool selected. Swipe left across the drawing
+  tools in a narrow pane to reach the rest. Search, bookmarks and the other
+  document controls stay in place. Choose a color and a width for the pen
+  or translucent marker. On iPad,
   **Pencil only** ignores finger strokes. Switch to **Pan** to pinch and
   move the page. Use the arrows or tap the page number to change pages.
 - **Erase** removes whole MarginGraph strokes, including ones saved earlier.
@@ -244,12 +247,15 @@ device builds. The Mac app still builds through Swift Package Manager.
   a new replacement clears redo. Stored copies consume space. Exporting a
   library folder carries the reachable history in **Versions** alongside
   the active PDFs in **Sources**. A database-only snapshot contains no PDFs.
-- For scanned pages and diagrams, use the dashed rectangle in the document toolbar.
-  Drag over the PDF and lift to save an image card with the enclosed text.
-  Tap **Done** to resume reading. The card links back to the rectangle on
-  its source page. Use the toolbar’s Undo or Redo to reverse or restore a capture.
+- For scanned pages and diagrams, tap the dashed rectangle in the document
+  toolbar. Drag with one finger and lift to save an image card with the
+  enclosed text and a link to the region on its source page. Use two fingers
+  to scroll or pinch to zoom without leaving capture mode. Tap the rectangle
+  again or choose **Hand / Drag** to finish. Undo and Redo reverse or restore
+  a capture.
 - For a whole page or a scan that needs recognition, tap **Image excerpt options**
-  while the rectangle tool is active. Select a region or the whole page and tap
+  beside the active rectangle or under **More document actions**.
+  Select a region or the whole page and tap
   **Recognize text**. Recognition runs locally on the selected image. Tap
   the preview to zoom, correct the text and tap **Save**. This keeps the
   image and its page link. Search finds the new card. The PDF stays unchanged.
@@ -283,8 +289,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   Edit Card, Share / Export, Org export, Search MindMap and Notebook Settings.
   Undo and Redo stay visible when unavailable. The document toolbar provides
   capture, ink, search, contents, bibliography, bookmarks, reading appearance
-  for reflowable documents and Document Options. Wider panes also give direct
-  access to the highlighter and eraser. The PDF uses a shadow-free half-point
+  for reflowable documents and Document Options. The annotation tools return
+  to a single fully visible group as the pane widens. The PDF uses a shadow-free half-point
   page break. Swapping panes moves each toolbar with its content. Drag the
   center grip to resize, double-tap it for equal panes,
   or tap either arrow to collapse that side. The arrows run along the

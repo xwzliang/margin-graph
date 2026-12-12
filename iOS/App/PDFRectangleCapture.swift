@@ -66,14 +66,27 @@ struct PDFCaptureRegion {
   }
 }
 
-@MainActor final class PDFRectangleOverlay: UIView {
+@MainActor final class PDFRectangleOverlay: UIView, UIGestureRecognizerDelegate {
   private weak var pdf: PDFView?
   private var start: (page: PDFPage, point: CGPoint)?
   private let marquee = CAShapeLayer()
+  private lazy var pan: UIPanGestureRecognizer = {
+    let pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
+    pan.maximumNumberOfTouches = 1
+    pan.delegate = self
+    return pan
+  }()
   var save: ((PDFCaptureRegion) -> Void)? {
     didSet {
-      isHidden = save == nil
-      if isHidden { clear() }
+      guard (save == nil) != (oldValue == nil) else { return }
+      if save != nil {
+        pdf?.addGestureRecognizer(pan)
+        isHidden = false
+      } else {
+        pan.view?.removeGestureRecognizer(pan)
+        isHidden = true
+        clear()
+      }
     }
   }
 
@@ -81,23 +94,29 @@ struct PDFCaptureRegion {
     self.pdf = pdf
     super.init(frame: .zero)
     isHidden = true
+    // Paint above PDFKit without intercepting its taps, two-finger
+    // scrolls or pinches. The single-finger drag lives on the PDF itself.
+    isUserInteractionEnabled = false
     clipsToBounds = true
     isAccessibilityElement = true
     accessibilityLabel = "Page crop"
+    accessibilityHint = "Drag to excerpt. Use two fingers to scroll or zoom."
     marquee.actions = ["path": NSNull()]
     marquee.fillColor = UIColor.systemYellow.withAlphaComponent(0.15).cgColor
     marquee.strokeColor = UIColor.systemYellow.cgColor
     marquee.lineWidth = 2
     layer.addSublayer(marquee)
-    let pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
-    pan.maximumNumberOfTouches = 1
-    addGestureRecognizer(pan)
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   private func clear() { start = nil; marquee.path = nil }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+    other === pdf?.documentView?.enclosingScroll?.panGestureRecognizer
+  }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -107,7 +126,7 @@ struct PDFCaptureRegion {
   override var bounds: CGRect { didSet { if bounds.size != oldValue.size { clear() } } }
 
   @objc private func drag(_ pan: UIPanGestureRecognizer) {
-    guard let pdf else { return }
+    guard let pdf, pan.numberOfTouches <= 1 else { clear(); return }
     let point = pan.location(in: pdf)
     if pan.state == .began {
       let delta = pan.translation(in: pdf)

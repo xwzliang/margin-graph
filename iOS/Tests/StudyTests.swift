@@ -6,6 +6,49 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  func testAnnotationToolsKeepUtilitiesFixedAndFitTheReader() {
+    for available in stride(from: CGFloat(308), through: 1250, by: 1) {
+      for split in [true, false] {
+        for reflow in [true, false] {
+          for capturing in [true, false] {
+            let row = PDFToolLayout(available: available, split: split, reflow: reflow, capturing: capturing)
+            let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0) + (row.showsPageNumbers ? 1 : 0)
+            XCTAssertLessThanOrEqual(row.stripWidth + CGFloat(fixed) * row.width, available + 0.001)
+            XCTAssertGreaterThanOrEqual(row.visible, capturing ? 4 : 3)
+            XCTAssertGreaterThanOrEqual(row.width, 20)
+            XCTAssertEqual(row.scrolls, row.visible < (capturing ? 7 : 6))
+            let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + (capturing ? 14 : 13)
+            if available >= CGFloat(fullCount) * 36 + 25 {
+              XCTAssertFalse(row.scrolls)
+              XCTAssertEqual(row.width, 36)
+              XCTAssertEqual(row.divider, 25)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @MainActor func testCaptureDragFollowsActiveReaderAndLeavesNavigationIntact() throws {
+    let pdf = NotebookPDFView()
+    let host = ReaderPDFHost(pdf)
+    let existing = pdf.gestureRecognizers ?? []
+    let overlay = host.rectangle
+    XCTAssertTrue(overlay.isHidden)
+    overlay.save = { _ in XCTFail("A tool change should not save a card") }
+    let added = (pdf.gestureRecognizers ?? []).filter { !existing.contains($0) }
+    XCTAssertEqual(added.count, 1)
+    let drag = try XCTUnwrap(added.first as? UIPanGestureRecognizer)
+    XCTAssertEqual(drag.maximumNumberOfTouches, 1)
+    XCTAssertFalse(overlay.isUserInteractionEnabled)
+    overlay.save = { _ in }
+    XCTAssertTrue(drag.view === pdf)
+    overlay.save = nil
+    XCTAssertTrue(overlay.isHidden)
+    XCTAssertNil(drag.view)
+    XCTAssertEqual(pdf.gestureRecognizers ?? [], existing)
+  }
+
   func testDocumentTabLayoutFitsThePaneAndRestoresFullControls() {
     for width in stride(from: CGFloat(320), through: 900, by: 0.5) {
       for count in [1, 2, 8] {
