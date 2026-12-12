@@ -3626,6 +3626,33 @@ extension StudyTests {
     XCTAssertThrowsError(try source.exportPackage(.document(book.id), db: db))
   }
 
+  func testSearchLayoutWrapsOnlyWhenControlsNeedTheSpace() {
+    XCTAssertEqual(MindMapSearchLayout.target, 44)
+    XCTAssertFalse(MindMapSearchLayout.wraps(width: 280, scope: 72, navigation: 0))
+    XCTAssertFalse(MindMapSearchLayout.wraps(width: 320, scope: 72, navigation: 65))
+    XCTAssertTrue(MindMapSearchLayout.wraps(width: 320, scope: 44, navigation: 163))
+    XCTAssertFalse(MindMapSearchLayout.wraps(width: 372, scope: 44, navigation: 163))
+    XCTAssertTrue(MindMapSearchLayout.wraps(width: 372, scope: 72, navigation: 179))
+    XCTAssertFalse(MindMapSearchLayout.wraps(width: 420, scope: 72, navigation: 179))
+  }
+
+  @MainActor func testHostedMindMapSearchKeepsItsFieldWhenResized() {
+    let search = MapSearch()
+    search.presented = true
+    search.input = "review"
+    search.query = search.input
+    let topic = UUID()
+    let matches = ["Review plan", "Review prompt", "Review later"].map { NoteCard(topicId: topic, title: $0) }
+    search.choose(matches[1].id)
+    let host = UIHostingController(rootView: MapSearchBar(search: search, matches: matches))
+    for (width, height): (CGFloat, CGFloat) in [(566, 44), (320, 88), (367, 44), (720, 44)] {
+      let size = host.sizeThatFits(in: CGSize(width: width, height: 200))
+      XCTAssertEqual(size.height, height, accuracy: 1, "Pane width \(width)")
+      XCTAssertEqual(search.input, "review")
+      XCTAssertEqual(search.current, matches[1].id)
+    }
+  }
+
   func testMapSearchScopesAndTemporaryFolds() throws {
     let topic = UUID()
     var root = NoteCard(topicId: topic, title: "Recall")

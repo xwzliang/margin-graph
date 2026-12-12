@@ -1544,6 +1544,100 @@ extension MobileTests {
 
 
 extension MobileTests {
+  func testMindMapSearchPanelsFollowTheSplit() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText", "-stackNotebookPanes", "NO",
+                           "-documentRight", "YES", "-freeformMap", "NO"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 6))
+    grip.doubleTap()
+    let originalWidth = grip.frame.midX
+    let query = app.textFields["map.find.query"]
+    let count = app.staticTexts["map.find.count"]
+    let list = app.buttons["Matching Notes List"].firstMatch
+    let results = app.descendants(matching: .any)["map.find.results"].firstMatch
+    let scope = app.buttons["Search Scope"].firstMatch
+    let choices = app.descendants(matching: .any)["map.find.scope"].firstMatch
+    let close = app.buttons["Close Search"].firstMatch
+    let bar = app.descendants(matching: .any)["map.find.bar"].firstMatch
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func checkBar(rows: Int) {
+      XCTAssertTrue(bar.waitForExistence(timeout: 4))
+      XCTAssertEqual(bar.frame.height, CGFloat(rows) * 44, accuracy: 1)
+      XCTAssertEqual(query.value as? String, "review")
+      XCTAssertEqual(count.label, "1 of 3")
+      let buttons = [scope, app.buttons["Previous Match"], app.buttons["Next Match"], list, close]
+      for item in buttons {
+        XCTAssertGreaterThanOrEqual(item.frame.width, 43.9)
+        XCTAssertGreaterThanOrEqual(item.frame.height, 43.9)
+        XCTAssertTrue(bar.frame.insetBy(dx: -1, dy: -1).contains(item.frame))
+      }
+      XCTAssertEqual(list.frame.midY - scope.frame.midY, rows == 1 ? 0 : 44, accuracy: 1)
+      XCTAssertLessThanOrEqual(query.frame.maxX, scope.frame.minX + 1)
+    }
+    func checkPanel(_ panel: XCUIElement, button: XCUIElement, width: CGFloat) {
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+      let frame = panel.frame
+      let left = app.buttons["Back"].firstMatch.frame.minX - 6
+      let right = app.buttons["Notebook Settings"].firstMatch.frame.maxX + 6
+      XCTAssertTrue(app.frame.contains(frame))
+      XCTAssertGreaterThanOrEqual(frame.minX, left + 10)
+      XCTAssertLessThanOrEqual(frame.maxX, right - 10)
+      XCTAssertEqual(frame.width, min(right - left - 24, width), accuracy: 2)
+      XCTAssertGreaterThanOrEqual(frame.minY, button.frame.maxY)
+      XCTAssertTrue((frame.minX...frame.maxX).contains(button.frame.midX))
+    }
+    app.buttons["Search MindMap"].tap()
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    query.tap()
+    query.typeText("review")
+    XCTAssertTrue(list.waitForExistence(timeout: 5))
+    checkBar(rows: 1)
+    tapVisibleCenter(list, in: app)
+    checkPanel(results, button: list, width: 320)
+    capture("Search matching cards")
+    let labels = results.buttons.allElementsBoundByIndex.map(\.label).joined(separator: " ")
+    XCTAssertTrue(labels.contains("Continue study"))
+    XCTAssertFalse(labels.contains("://note/"))
+    let first = results.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'map.result.'")).firstMatch
+    XCTAssertTrue(first.isSelected)
+    XCTAssertGreaterThanOrEqual(first.frame.height, 43.9)
+    tapVisibleCenter(first, in: app)
+    XCTAssertTrue(results.waitForNonExistence(timeout: 4))
+    let center = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    center.press(forDuration: 0.18, thenDragTo: center.withOffset(CGVector(dx: -240, dy: 0)))
+    XCTAssertLessThan(grip.frame.midX, originalWidth - 20)
+    checkBar(rows: 2)
+    tapVisibleCenter(list, in: app)
+    checkPanel(results, button: list, width: 320)
+    capture("Narrow matching cards")
+    tapVisibleCenter(first, in: app)
+    grip.doubleTap()
+    XCTAssertEqual(grip.frame.midX, originalWidth, accuracy: 2)
+    checkBar(rows: 1)
+    tapVisibleCenter(scope, in: app)
+    checkPanel(choices, button: scope, width: 180)
+    capture("Search scope")
+    tapVisibleCenter(app.buttons["Title Only"], in: app)
+    XCTAssertTrue(choices.waitForNonExistence(timeout: 4))
+    XCTAssertEqual(scope.value as? String, "Title")
+    XCTAssertEqual(count.label, "1 of 2")
+    tapVisibleCenter(close, in: app)
+    XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+  }
+
   func testFindInMindMap() {
     continueAfterFailure = false
     let app = XCUIApplication()

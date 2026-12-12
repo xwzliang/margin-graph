@@ -3049,6 +3049,7 @@ struct StudyWorkspaceView: View {
     @State private var outlineWidth: CGFloat = 240
     @State private var dragStartOutlineWidth: CGFloat? = nil
     @State private var bibliographyDocument: Document?
+    @State private var mapSearchPanel: MindMapSearchPanel?
 
     var body: some View {
         GeometryReader { workspaceGeo in
@@ -3490,7 +3491,7 @@ struct StudyWorkspaceView: View {
     private var mindMapPane: some View {
         StudyMindMapPane(model: model) {
             if model.isMindMapSearchPresented {
-                MindMapSearchBarView(model: model)
+                MindMapSearchBarView(model: model, panel: $mapSearchPanel)
             }
             MindMapCanvasView(
                 cards: model.mindMapCards,
@@ -3549,6 +3550,15 @@ struct StudyWorkspaceView: View {
                 currentSearchMatchID: model.matchingMindMapCards.indices.contains(model.currentMindMapMatchIndex) ? model.matchingMindMapCards[model.currentMindMapMatchIndex].id : nil,
                 isSearchActive: model.isMindMapSearchPresented
             )
+        }
+        .mindMapSearchPanel(mapSearchPanel, scope: $model.mindMapSearchScope,
+                            matches: mapSearchPanel == .results ? model.matchingMindMapCards : [],
+                            query: model.mindMapSearchQuery, current: model.selectedCardID,
+                            dismiss: { mapSearchPanel = nil }) { card in
+            mapSearchPanel = nil
+            guard let index = model.matchingMindMapCards.firstIndex(where: { $0.id == card.id }) else { return }
+            model.currentMindMapMatchIndex = index
+            model.jumpToCurrentMindMapMatch()
         }
     }
 

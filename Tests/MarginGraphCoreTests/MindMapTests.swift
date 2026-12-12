@@ -956,6 +956,15 @@ final class MindMapTests: XCTestCase {
         }
     }
 
+    func testMindMapSearchLayoutFitsTheMinimumMacSplit() {
+        XCTAssertEqual(MindMapSearchLayout.rowHeight, 32)
+        XCTAssertEqual(MindMapSearchLayout.target, 18)
+        XCTAssertEqual(MindMapSearchLayout.trailing, 14)
+        XCTAssertFalse(MindMapSearchLayout.wraps(width: 320, scope: 44, navigation: 110))
+        XCTAssertTrue(MindMapSearchLayout.wraps(width: 320, scope: 76, navigation: 141))
+        XCTAssertFalse(MindMapSearchLayout.wraps(width: 400, scope: 76, navigation: 141))
+    }
+
     func testMindMapSearchMatchesTitleAndContent() {
         let topic = UUID()
         let card1 = NoteCard(

@@ -3086,3 +3086,17 @@ Check first open before touching Fit or resetting the divider. Reopen
 the same notebook and compare card positions and zoom. Tests of a
 specific zoom step should first select Actual Size. Measure inline link
 taps relative to the rendered card width.
+
+### Keep MindMap search stable across split changes
+
+Measure the scope and navigation controls with the current labels and
+match count. Move navigation to a second row only when the remaining
+width would crowd the field. Keep one field in the layout so a resize
+preserves typing and selection.
+
+On iOS the split handle can paint over a panel attached to the map.
+Resolve both the pane and button anchors in the workspace overlay, then
+position and constrain the panel in pane coordinates. Test the actual
+divider drag and return to equal panes with a double tap. Setting the
+split fraction in launch arguments overrides subsequent saved changes.
+Check that results show note link labels without internal URLs.

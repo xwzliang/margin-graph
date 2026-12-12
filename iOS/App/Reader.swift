@@ -1174,7 +1174,9 @@ struct Reader: View {
   }
 
   private var workspace: some View {
-    NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText, editingPage: jump,
+    @Bindable var filter = mapSearch
+    let matches = filter.matches(in: displayed)
+    return NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText, editingPage: jump,
                       drawing: ink != nil, revealSource: revealSource,
                       showWide: initialStudySplit ?? true,
                       showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
@@ -1198,17 +1200,20 @@ struct Reader: View {
       }
     } cards: { map, layout in
       let split = layout.both
-      let matches = map ? mapSearch.matches(in: displayed) : []
       VStack(spacing: 0) {
         studyTools(layout).id(layout.swapRevision)
         if layout.viewMode == .three && !map {
           outlineSidebar
         } else {
-          studyContent(map: map, split: split, matches: matches)
+          studyContent(map: map, split: split, matches: map ? matches : [])
         }
       }.background { if map { MapPaper(position: mapPosition) } }
         .disabled(ink != nil).allowsHitTesting(ink == nil).accessibilityHidden(ink != nil)
+        .mindMapSearchPane()
     } sidebar: { outlineSidebar.disabled(ink != nil).allowsHitTesting(ink == nil) }
+    .mindMapSearchPanel(filter.panel, scope: $filter.scope, matches: matches,
+                        query: filter.query, current: filter.current,
+                        dismiss: { filter.panel = nil }, select: { filter.choose($0.id) })
   }
 
   @ViewBuilder private func studyContent(map: Bool, split: Bool, matches: [NoteCard]) -> some View {
@@ -1286,11 +1291,6 @@ struct Reader: View {
       .overlay(alignment: .top) {
         if map && !mapSearch.presented && !mapPosition.selecting {
           mapHeader.padding(.top, MapCornerLayout.layerInset)
-        }
-      }
-      .overlay {
-        if map && mapSearch.panel != nil {
-          MapSearchPanel(search: mapSearch, matches: matches)
         }
       }
       .onChange(of: mapSearch.jump) {

@@ -433,7 +433,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   arrows or the matching cards list to jump to a result and its source page.
   Orange marks the current match and blue marks other matches. Search
   temporarily opens folded paths. Closing it restores the saved folds.
-  Narrow panes put navigation below the search field.
+  The Mac and mobile apps share the search bar and results list. On iOS,
+  each search button has a 44-point touch target. If the controls would
+  crowd the field, match navigation moves below it. Widen the pane to
+  return to one row without losing the query or current match. The scope
+  and results panels stay inside the map pane and scroll when space is tight.
 - **Drag** pans the map and lets you open individual cards. Choose
   **Select** to tap several cards or drag a rectangle across them.
   Tap a selected card to remove it or tap blank paper to clear the group.
