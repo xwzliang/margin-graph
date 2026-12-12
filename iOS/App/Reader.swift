@@ -866,6 +866,7 @@ struct Reader: View {
       viewportMemory = memory
       if layer == nil { mapZoom = memory.location?.zoom ?? 1 }
     }
+    if pages.book?.filePath != (saved ?? book)?.filePath { pdfTool = .hand }
     pages.show(saved ?? book, library: store.library, cards: cards, page: page)
     if let book {
       store.run {
@@ -1090,7 +1091,7 @@ struct Reader: View {
                       showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       VStack(spacing: 0) {
         if let ink, let book = pages.book {
-          InkToolbar(session: ink, book: book, library: store.library, db: db, finish: finishInk)
+          InkToolbar(session: ink, book: book, library: store.library, db: db, split: layout.both, finish: finishInk)
         } else {
           documentTools(layout)
         }
@@ -1271,7 +1272,7 @@ struct Reader: View {
         if !applied.isEmpty { try refresh() }
       } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
     }
-    .onChange(of: pages.book?.filePath) { pdfTool = .hand; jump = false; pdfToolbarID = nil; closeMenu() }
+    .onChange(of: pages.book?.filePath) { jump = false; pdfToolbarID = nil; closeMenu() }
     .onChange(of: mode) { closeMenu() }
     .onChange(of: pdfToolbarID) { if pdfToolbarID == nil { tappedEmphasis = nil } }
     .onChange(of: toolbarID) { if toolbarID != nil { pdfToolbarID = nil } }
@@ -2123,8 +2124,9 @@ struct Reader: View {
     ink = InkSession(pages: pages, tool: tool)
   }
 
-  private func finishInk(_ updated: Document?) {
+  private func finishInk(_ updated: Document?, then tool: MarginNotePDFTool) {
     guard let ink, let book = pages.book else { return }
+    defer { pdfTool = tool }
     if updated == nil { ink.discard() }
     self.ink = nil
     pages.view.clearSelection()

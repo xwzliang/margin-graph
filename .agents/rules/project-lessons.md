@@ -2789,3 +2789,29 @@ After dismissing the PDF replacement sheet on iPad, XCTest reported an
 offscreen hit point for the visible Document Options button. Check the
 frame against the window and tap its center, then verify the actual
 restore and redo actions.
+
+### Navigating with ink selected
+
+A drawing view that owns all touches prevents PDFKit from scrolling and
+can mistake the first finger of a pinch for a stroke. Make the preview
+passive. Attach the stroke recognizer to PDFView and keep it possible
+until lift. Fail it when a second finger arrives, or for finger input in
+Pencil-only mode. Preserve coalesced samples for single-touch strokes.
+Do not change PDFKit's scroll recognizer settings.
+
+Keep all segments of a stroke provisional until lift, even if the path
+leaves the page and comes back. Eraser previews can hide ink but must
+restore its visibility on cancellation without consuming Redo. Exercise
+a pinch with a pending redo and check that page scale changes. On a
+portrait Mini, test scrolling before zooming back out because both sample
+pages can nearly fit after the pinch.
+
+Share PDFToolLayout between normal and drawing toolbars. Compare each
+button center before and after entering ink when the full strip fits.
+Reset the annotation tool at document load. A deferred file-path observer
+can otherwise override the user's chosen next tool after saving a version.
+
+In the rotation test, wait for the landscape drawing surface to change
+height before checking toolbar bounds. Then verify the original portrait
+surface and Undo frame have returned and Undo is hittable. The device
+orientation notification alone can precede the actual button transition.

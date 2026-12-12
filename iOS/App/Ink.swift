@@ -1,5 +1,6 @@
 import PDFKit
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 enum InkTool { case move, pen, marker, erase }
 
@@ -189,13 +190,27 @@ enum InkEdit: Sendable {
       record(Change(edit: .add(page, stroke), page: page, annotation: try stroke.annotation()))
     } catch { problem = error.localizedDescription }
   }
-  func erase(at point: CGPoint, on page: Int) {
+  // A second finger can turn an eraser touch into a pinch. Hide hits
+  // immediately, but leave history (including Redo) alone until lift.
+  private var erasing: [Change] = []
+
+  func previewErase(at point: CGPoint, on page: Int) {
     guard let target = pages.view.document?.page(at: page),
       let mark = target.annotations.reversed().first(where: {
-        InkStroke.hit($0, at: point, tolerance: 10 / max(pages.view.scaleFactor, 0.01))
+        $0.shouldDisplay && InkStroke.hit($0, at: point, tolerance: 10 / max(pages.view.scaleFactor, 0.01))
       }), let id = InkStroke.identifier(mark)
     else { return }
-    record(Change(edit: .remove(page, id), page: page, annotation: mark))
+    erasing.append(Change(edit: .remove(page, id), page: page, annotation: mark))
+    mark.shouldDisplay = false
+    pages.view.annotationsChanged(on: target)
+  }
+  func finishErase(commit: Bool) {
+    for change in erasing {
+      change.annotation.shouldDisplay = true
+      if commit { record(change) }
+      else if let page = change.annotation.page { pages.view.annotationsChanged(on: page) }
+    }
+    erasing.removeAll()
   }
   func undo() {
     guard let last = history.popLast() else { return }
@@ -209,6 +224,7 @@ enum InkEdit: Sendable {
   }
 
   func discard() {
+    finishErase(commit: false)
     // The reader owns the PDF. Reverse only this draft's annotations
     // without navigating through its pages or resetting the viewport.
     for change in history.reversed() { apply(change, reversing: true) }
@@ -217,58 +233,56 @@ enum InkEdit: Sendable {
   }
 }
 
-// Keep high-frequency input in one shape layer. PDFKit handles crop origins,
-// rotation and zoom when converting a completed touch into page coordinates.
-private final class InkInput: UIView {
+// Keep the recognizer possible until lift-off. A second finger can then
+// hand the original touches to PDFKit's scroll and pinch recognizers.
+private final class InkInput: UIGestureRecognizer, UIGestureRecognizerDelegate {
   weak var session: InkSession?
-  private let preview = CAShapeLayer()
+  let preview = CAShapeLayer()
   private var path = UIBezierPath()
+  private var segments: [[CGPoint]] = []
   private var points: [CGPoint] = []
   private weak var active: UITouch?
-  private var startPage = -1
+  private weak var startPage: PDFPage?
+  private var index = -1
 
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    backgroundColor = .clear
-    isMultipleTouchEnabled = true
-    isAccessibilityElement = true
-    accessibilityLabel = "Drawing surface"
-    accessibilityTraits = .allowsDirectInteraction
+  init(session: InkSession) {
+    self.session = session
+    super.init(target: nil, action: nil)
+    delegate = self
+    requiresExclusiveTouchType = true
+    preview.actions = ["path": NSNull()]
     preview.fillColor = nil
     preview.lineCap = .round
     preview.lineJoin = .round
-    layer.addSublayer(preview)
   }
-  required init?(coder: NSCoder) { fatalError() }
 
-  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-    guard let session, !session.saving,
-      let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first,
-      !session.pencilOnly || touch.type == .pencil
-    else { return }
-    if active != nil {
-      guard touch.type == .pencil else { return }
-      reset()
-    }
-    let view = session.pages.view
-    guard let page = view.page(for: touch.location(in: view), nearest: false),
-          let pdf = view.document, page.document === pdf else { return }
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+    guard let view else { return false }
+    return other.view?.isDescendant(of: view) == true
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard active == nil, touches.count == 1, let touch = touches.first,
+          let session, !session.saving, !session.pencilOnly || touch.type == .pencil,
+          let view = view as? PDFView, let pdf = view.document,
+          let page = view.page(for: touch.location(in: view), nearest: false),
+          page.document === pdf else { state = .failed; return }
     active = touch
-    startPage = pdf.index(for: page)
+    startPage = page
+    index = pdf.index(for: page)
     preview.strokeColor =
       session.color.value.withAlphaComponent(session.tool == .marker ? 0.35 : 1).cgColor
     preview.lineWidth = session.width * session.pages.view.scaleFactor
     append(touch)
   }
   private func append(_ touch: UITouch) {
-    guard let session,
-      let page = session.pages.view.document?.page(at: startPage)
-    else { return }
+    guard let session, let page = startPage, page.document === session.pages.view.document else { return }
     let view = session.pages.view
-    let local = touch.location(in: self)
-    let point = view.convert(convert(local, to: view), to: page)
+    let local = touch.location(in: view)
+    let point = view.convert(local, to: page)
     guard page.bounds(for: .cropBox).contains(point) else {
-      finishSegment()
+      if !points.isEmpty { segments.append(points); points.removeAll() }
       return
     }
     if session.tool == .erase {
@@ -277,11 +291,11 @@ private final class InkInput: UIView {
         let steps = min(512, Int(distance * view.scaleFactor / 6))
         for i in 1..<max(1, steps) {
           let t = CGFloat(i) / CGFloat(steps)
-          session.erase(
-            at: CGPoint(x: last.x + (point.x - last.x) * t, y: last.y + (point.y - last.y) * t), on: startPage)
+          session.previewErase(
+            at: CGPoint(x: last.x + (point.x - last.x) * t, y: last.y + (point.y - last.y) * t), on: index)
         }
       }
-      session.erase(at: point, on: startPage)
+      session.previewErase(at: point, on: index)
     } else if points.isEmpty {
       path.move(to: local)
     } else {
@@ -289,29 +303,32 @@ private final class InkInput: UIView {
     }
     points.append(point)
   }
-  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
     guard let active, touches.contains(active) else { return }
-    for touch in event?.coalescedTouches(for: active) ?? [active] { append(touch) }
+    for touch in event.coalescedTouches(for: active) ?? [active] { append(touch) }
     preview.path = path.cgPath
   }
-  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-    guard let active, touches.contains(active) else { return }
-    defer { reset() }
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard let active, touches.contains(active), let session, !session.saving,
+          let page = startPage, page.document === session.pages.view.document else { state = .failed; return }
     append(active)
-    finishSegment()
+    if session.tool == .erase {
+      session.finishErase(commit: true)
+    } else {
+      if !points.isEmpty { segments.append(points) }
+      for segment in segments { session.draw(segment, on: index) }
+    }
+    state = .recognized
   }
-  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-    if let active, touches.contains(active) { reset() }
-  }
-  private func finishSegment() {
-    guard !points.isEmpty, let session else { return }
-    if session.tool != .erase { session.draw(points, on: startPage) }
-    points.removeAll()
-    path = UIBezierPath()
-    preview.path = nil
-  }
-  private func reset() {
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+
+  override func reset() {
+    super.reset()
+    session?.finishErase(commit: false)
     active = nil
+    startPage = nil
+    segments.removeAll()
     points.removeAll()
     path = UIBezierPath()
     preview.path = nil
@@ -320,13 +337,25 @@ private final class InkInput: UIView {
 
 private struct InkSurface: UIViewRepresentable {
   let session: InkSession
-  func makeUIView(context: Context) -> InkInput {
-    let input = InkInput()
-    input.session = session
-    return input
+  func makeCoordinator() -> InkInput { InkInput(session: session) }
+  func makeUIView(context: Context) -> UIView {
+    let surface = UIView()
+    surface.isUserInteractionEnabled = false
+    surface.isAccessibilityElement = true
+    surface.accessibilityLabel = "Drawing surface"
+    surface.accessibilityTraits = .allowsDirectInteraction
+    surface.layer.addSublayer(context.coordinator.preview)
+    session.pages.view.addGestureRecognizer(context.coordinator)
+    return surface
   }
-  func updateUIView(_ input: InkInput, context: Context) {
-    input.session = session
+  func updateUIView(_ surface: UIView, context: Context) {
+    surface.accessibilityHint = session.pencilOnly
+      ? "Draw with Apple Pencil. Drag to scroll or pinch to zoom."
+      : "Draw with one finger. Use two fingers to scroll or zoom."
+  }
+  static func dismantleUIView(_ surface: UIView, coordinator: InkInput) {
+    coordinator.view?.removeGestureRecognizer(coordinator)
+    coordinator.session?.finishErase(commit: false)
   }
 }
 
@@ -415,7 +444,9 @@ struct InkToolbar: View {
   let book: Document
   let library: Library
   let db: Database
-  let finish: (Document?) -> Void
+  let split: Bool
+  let finish: (Document?, MarginNotePDFTool) -> Void
+  @State private var nextTool: MarginNotePDFTool = .hand
   @State private var discard = false
   @State private var confirm = false
 
@@ -424,10 +455,41 @@ struct InkToolbar: View {
              selected: session.tool == tool) { session.select(tool) }
   }
 
+  private func leave(for tool: MarginNotePDFTool) {
+    guard session.hasChanges else { finish(nil, tool); return }
+    nextTool = tool
+    discard = true
+  }
+
+  @ViewBuilder private func history(width: CGFloat) -> some View {
+    PaneTool(title: "Undo", icon: "arrow.uturn.backward", width: width, action: session.undo)
+      .disabled(session.history.isEmpty).keyboardShortcut("z", modifiers: .command)
+    PaneTool(title: "Redo", icon: "arrow.uturn.forward", width: width, action: session.redo)
+      .disabled(session.future.isEmpty).keyboardShortcut("z", modifiers: [.command, .shift])
+  }
+
+  private func cancel(width: CGFloat) -> some View {
+    PaneTool(title: "Cancel", icon: "xmark", width: width) { leave(for: .hand) }
+  }
+
   var body: some View {
     let pencil = UIDevice.current.userInterfaceIdiom == .pad
-    NotebookToolbar(slots: pencil ? 9 : 8) { width, _ in
+    NotebookToolbar(slots: pencil ? 11 : 10) { compactWidth, available in
+      let layout = PDFToolLayout(available: available, split: split, reflow: library.canReflow(book), capturing: false)
+      // Keep the same annotation positions when the whole strip fits.
+      // In a scrolled strip bring every tool into reach for the draft.
+      let width = layout.scrolls ? compactWidth : layout.width
+      if !split {
+        cancel(width: width)
+        history(width: width)
+        if !layout.scrolls { Divider().frame(width: width, height: 16) }
+      }
       tool(.move, .hand, width: width)
+      PaneTool(title: MarginNotePDFTool.text.tooltipTitle, icon: MarginNotePDFTool.text.icon,
+               width: width) { leave(for: .text) }
+      PaneTool(title: "Capture area", icon: MarginNotePDFTool.marquee.icon,
+               width: width) { leave(for: .marquee) }
+      if layout.divider > 0 { Divider().frame(width: layout.divider, height: 16) }
       tool(.pen, .pen, width: width).accessibilityHint("Tap again to toggle the palette")
       tool(.marker, .highlighter, width: width)
         .accessibilityHint("Tap again to toggle the palette")
@@ -442,33 +504,37 @@ struct InkToolbar: View {
         }
       }
       Spacer(minLength: 0)
-      PaneTool(title: "Undo", icon: "arrow.uturn.backward", width: width, action: session.undo)
-        .disabled(session.history.isEmpty).keyboardShortcut("z", modifiers: .command)
-      PaneTool(title: "Redo", icon: "arrow.uturn.forward", width: width, action: session.redo)
-        .disabled(session.future.isEmpty).keyboardShortcut("z", modifiers: [.command, .shift])
-      PaneTool(title: "Cancel", icon: "xmark", width: width) {
-        if session.hasChanges { discard = true } else { finish(nil) }
+      if split {
+        history(width: width)
+        cancel(width: width)
       }
       PaneTool(title: "Save", icon: "checkmark", width: width) { confirm = true }
         .disabled(!session.hasChanges)
     }
     .disabled(session.saving)
-    .alert("Keep drawing?", isPresented: $discard) {
-      Button("Discard changes", role: .destructive) { finish(nil) }
+    .alert(nextTool == .hand ? "Keep drawing?" : "Finish drawing?", isPresented: $discard) {
+      if nextTool != .hand { Button("Save version") { save(then: nextTool) } }
+      Button("Discard changes", role: .destructive) { finish(nil, nextTool) }
       Button("Keep drawing", role: .cancel) {}
+    } message: {
+      if nextTool != .hand { versionNotice }
     }
     .alert("Save marked PDF?", isPresented: $confirm) {
-      Button("Save version") { save() }
+      Button("Save version") { save(then: .hand) }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("All notebooks using this book will show the marks. You can restore the previous PDF from More. Saving a new version replaces any redo history.")
+      versionNotice
     }
     .alert("Drawing", isPresented: Binding(
       get: { !session.problem.isEmpty }, set: { if !$0 { session.problem = "" } })
     ) { Button("OK") {} } message: { Text(session.problem) }
   }
 
-  private func save() {
+  private var versionNotice: Text {
+    Text("All notebooks using this book will show the marks. You can restore the previous PDF from More. Saving a new version replaces any redo history.")
+  }
+
+  private func save(then tool: MarginNotePDFTool) {
     guard !session.saving else { return }
     session.saving = true
     let edits = session.edits
@@ -478,7 +544,7 @@ struct InkToolbar: View {
         let updated = try await Task.detached(priority: .userInitiated) { [book, library, db] in
           try InkEdit.save(edits, book: book, library: library, db: db)
         }.value
-        finish(updated)
+        finish(updated, tool)
       } catch { session.problem = error.localizedDescription }
     }
   }

@@ -209,9 +209,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   to reach the rest. The map stays visible in split view. Finish or cancel
   the draft before switching tabs or editing cards.
 - Choose a color and width for the pen or translucent highlighter. Tap the
-  active tool again to hide or show the palette. **Pencil only** on iPad
-  ignores finger strokes. Switch to **Hand / Drag** to pinch and move the
-  page. Use the arrows or tap the page number to change pages.
+  active tool again to hide or show the palette. With a drawing tool
+  selected, scroll or pinch with two fingers. In **Pencil only** mode on
+  iPad, one finger can also scroll. **Hand / Drag** shows page arrows
+  and a page number you can tap to jump.
+- **Text Excerpt** and **Capture area** stay available while drawing.
+  If you have unsaved strokes, choose **Save version** or **Discard
+  changes** to switch tools, or **Keep drawing** to stay with the draft.
 - **Eraser** removes whole MarginGraph strokes, including ones saved earlier.
   Other PDF marks and notebook highlights stay separate. Undo and redo work
   across pages while drawing. Tap the cross to cancel or the checkmark to

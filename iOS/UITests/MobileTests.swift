@@ -187,6 +187,107 @@ final class MobileTests: XCTestCase {
     XCTAssertTrue(app.buttons["Restore previous PDF"].waitForExistence(timeout: 8))
   }
 
+  func testZoomAndNavigateWhileDrawing() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    app.buttons["Pen and marker"].firstMatch.tap()
+    let surface = app.otherElements["Drawing surface"].firstMatch
+    XCTAssertTrue(surface.waitForExistence(timeout: 5))
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    let heading = app.otherElements[pad ? "Active recall" : "Field notes"].firstMatch
+    let width = heading.frame.width
+    let undo = app.buttons["Undo"].firstMatch, save = app.buttons["Save"].firstMatch
+    XCTAssertGreaterThan(width, 0)
+    surface.pinch(withScale: 1.4, velocity: 1)
+    XCTAssertGreaterThan(heading.frame.width, width * 1.05)
+    XCTAssertTrue(app.buttons["Pen"].firstMatch.isSelected)
+    XCTAssertFalse(undo.isEnabled || save.isEnabled)
+    let zoomed = heading.frame
+    let start = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.39))
+    start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 85, dy: 32)))
+    XCTAssertTrue(undo.isEnabled && save.isEnabled)
+    XCTAssertEqual(heading.frame.midY, zoomed.midY, accuracy: 2)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Pen at reader zoom"
+    shot.lifetime = .keepAlways
+    add(shot)
+    undo.tap()
+    let redo = app.buttons["Redo"].firstMatch
+    XCTAssertFalse(save.isEnabled)
+    app.buttons["Eraser"].firstMatch.tap()
+    if pad {
+      // A portrait Mini nearly fits both sample pages after zooming out.
+      // Exercise finger navigation while there is still room to scroll.
+      app.buttons["Pencil only"].firstMatch.tap()
+      let y = heading.frame.midY
+      let from = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6))
+      from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -110)))
+      XCTAssertLessThan(heading.frame.midY, y - 20)
+      XCTAssertTrue(redo.isEnabled && !save.isEnabled)
+      app.buttons["Pencil only"].firstMatch.tap()
+    }
+    surface.pinch(withScale: 0.8, velocity: -1)
+    XCTAssertLessThan(heading.frame.width, zoomed.width * 0.95)
+    XCTAssertTrue(redo.isEnabled && !undo.isEnabled && !save.isEnabled)
+    redo.tap()
+    XCTAssertTrue(save.isEnabled)
+    app.buttons["Cancel"].firstMatch.tap()
+    app.buttons["Discard changes"].firstMatch.tap()
+    XCTAssertTrue(surface.waitForNonExistence(timeout: 5))
+  }
+
+  func testSwitchFromInkToExcerptTools() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let strip = app.scrollViews["PDF annotation tools"].firstMatch
+    XCTAssertTrue(strip.waitForExistence(timeout: 6))
+    let commands = ["Hand / Drag", "Text Excerpt", "Capture area", "Pen and marker", "Highlighter", "Eraser"]
+    let originalFrames = commands.map { strip.buttons[$0].firstMatch.frame }
+    strip.buttons["Pen and marker"].firstMatch.tap()
+    let surface = app.otherElements["Drawing surface"].firstMatch
+    XCTAssertTrue(surface.waitForExistence(timeout: 5))
+    for (index, label) in commands.enumerated() {
+      let item = app.buttons[label == "Pen and marker" ? "Pen" : label].firstMatch
+      XCTAssertTrue(app.frame.contains(item.frame), label)
+      XCTAssertEqual(item.frame.midX, originalFrames[index].midX, accuracy: 1, label)
+    }
+    app.buttons["Text Excerpt"].firstMatch.tap()
+    XCTAssertTrue(surface.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(strip.buttons["Text Excerpt"].firstMatch.isSelected)
+    strip.buttons["Highlighter"].firstMatch.tap()
+    XCTAssertTrue(surface.waitForExistence(timeout: 5))
+    let start = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.25))
+    start.press(forDuration: 0.12, thenDragTo: start.withOffset(CGVector(dx: 60, dy: 10)))
+    let capture = app.buttons["Capture area"].firstMatch
+    capture.tap()
+    let prompt = app.alerts["Finish drawing?"].firstMatch
+    XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(prompt.frame))
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Switch tools with a draft"
+    shot.lifetime = .keepAlways
+    add(shot)
+    prompt.buttons["Keep drawing"].tap()
+    XCTAssertTrue(app.buttons["Highlighter"].firstMatch.isSelected && app.buttons["Save"].firstMatch.isEnabled)
+    capture.tap()
+    prompt.buttons["Save version"].tap()
+    XCTAssertTrue(app.otherElements["Page crop"].firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(capture.isSelected)
+    XCTAssertFalse(surface.exists)
+  }
+
   func testInkAcrossVisiblePagesAndRotation() {
     continueAfterFailure = false
     let device = XCUIDevice.shared, original = device.orientation
@@ -217,15 +318,27 @@ final class MobileTests: XCTestCase {
     shot.name = "Pen on partially visible second page"
     shot.lifetime = .keepAlways
     add(shot)
+    let portrait = surface.frame
+    let undo = app.buttons["Undo"].firstMatch
+    let portraitUndo = undo.frame
     device.orientation = .landscapeLeft
-    XCTAssertTrue(surface.waitForExistence(timeout: 5))
+    let landscape = NSPredicate { _, _ in surface.exists && surface.frame.height < portrait.height }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: landscape, object: app)], timeout: 5),
+                   .completed, app.debugDescription)
     for label in ["Hand / Drag", "Pen", "Highlighter", "Eraser", "Undo", "Redo", "Cancel", "Save"] {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.exists && app.frame.contains(button.frame), label)
     }
     XCTAssertTrue(save.isEnabled && pen.isSelected)
     device.orientation = .portrait
-    app.buttons["Undo"].firstMatch.tap()
+    // Orientation changes before the split and toolbar finish resizing.
+    // Tap only once the actual ink toolbar is back over the portrait page.
+    let restored = NSPredicate { _, _ in
+      surface.frame == portrait && undo.frame == portraitUndo && undo.isHittable
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: app)], timeout: 5),
+                   .completed, app.debugDescription)
+    undo.tap()
     XCTAssertFalse(save.isEnabled)
     app.buttons["Redo"].firstMatch.tap()
     XCTAssertTrue(save.isEnabled)
