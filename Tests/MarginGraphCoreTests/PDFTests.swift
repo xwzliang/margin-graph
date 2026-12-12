@@ -1117,6 +1117,55 @@ final class PDFTests: XCTestCase {
         XCTAssertEqual(dividerXExtreme, 320, "Divider should not go past minimum MindMap width")
     }
 
+    func testSplitResizePreservesPDFReadingEdge() async throws {
+        let document = PDFDocument()
+        for index in 0..<3 {
+            let page = PDFPage()
+            page.setBounds(CGRect(x: 0, y: 0, width: 420, height: 590), for: .mediaBox)
+            document.insert(page, at: index)
+        }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1440, height: 800),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let reader = InteractivePDFView(frame: CGRect(x: 0, y: 0, width: 720, height: 740))
+        window.contentView?.addSubview(reader)
+        reader.autoScales = true
+        reader.displayMode = .singlePageContinuous
+        reader.document = document
+        reader.layoutSubtreeIfNeeded()
+        func resize(_ width: CGFloat, _ height: CGFloat, page: Int, offset: CGFloat) async throws {
+            let before = try XCTUnwrap(reader.currentVisiblePosition())
+            XCTAssertEqual(before.pageIndex, page)
+            XCTAssertEqual(before.pageOffsetY, offset, accuracy: 2)
+            reader.setFrameSize(CGSize(width: width, height: height))
+            reader.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(250))
+            let position = try XCTUnwrap(reader.currentVisiblePosition())
+            XCTAssertEqual(position.pageIndex, page)
+            XCTAssertEqual(position.pageOffsetY, offset, accuracy: 2)
+        }
+        func toggleSplit() {
+            for _ in 0..<3 {
+                for step in -12...12 {
+                    reader.setFrameSize(CGSize(width: 720 + 60 * abs(step), height: 696))
+                    reader.layoutSubtreeIfNeeded()
+                }
+            }
+        }
+        reader.restorePosition(pageIndex: 0, pageOffsetY: 0)
+        try await Task.sleep(for: .milliseconds(250))
+        try await resize(1440, 696, page: 0, offset: 0)
+        toggleSplit()
+        try await resize(720, 740, page: 0, offset: 0)
+        reader.restorePosition(pageIndex: 0, pageOffsetY: 505)
+        try await Task.sleep(for: .milliseconds(250))
+        try await resize(1440, 696, page: 0, offset: 505)
+        reader.restorePosition(pageIndex: 1, pageOffsetY: 125)
+        try await Task.sleep(for: .milliseconds(250))
+        toggleSplit()
+        try await resize(720, 740, page: 1, offset: 125)
+        try await resize(1040, 740, page: 1, offset: 125)
+    }
+
     func testMixedSizeTabsRestoreTheTopPageAndOffsetTogether() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

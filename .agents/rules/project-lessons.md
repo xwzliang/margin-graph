@@ -3057,3 +3057,16 @@ The Mac grip sits 74% down the workspace. Raise it on short mobile windows
 to clear the overview. Stop the map scrollbar above the grip or the edge
 tab so its painted track stays next to the edge. Check both scroll axes,
 a pane swap, and reopening each pane at the last committed width.
+
+### Keep a continuous Mac PDF at the same reading position
+
+When an auto-scaled PDF changes width, PDFKit can center the page and move
+the visible passage. Capture the page and point at the top of the pane
+before resizing. The badge may already show the next page. Convert the
+point back after layout and constrain the clip view directly to avoid
+adding history or saving an intermediate position. Pin the document start
+during animated size changes to prevent accumulated pixel rounding.
+
+Exercise repeated split changes at the start, across a page break and
+partway down a later page. Compare the page and offset in PDF coordinates.
+The scroll bar fraction changes as the number of visible lines changes.

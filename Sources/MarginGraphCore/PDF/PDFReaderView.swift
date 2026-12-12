@@ -1064,6 +1064,34 @@ public final class InteractivePDFView: PDFView {
         pdfScrollView ?? documentView?.enclosingScrollView
     }
 
+    public override func setFrameSize(_ newSize: NSSize) {
+        // PDFKit centers the page when a continuous reader changes width.
+        // Keep the page point at the top of the pane, even when the badge
+        // is already showing the next page. Avoid adding a navigation jump.
+        guard newSize.width != bounds.width, newSize.width > 0, newSize.height > 0, !bounds.isEmpty,
+              window != nil, autoScales, displayMode == .singlePageContinuous,
+              let page = topVisiblePage, let scroll = activeScrollView else {
+            super.setFrameSize(newSize)
+            return
+        }
+        let point = convert(readingEdge, to: page)
+        let clip = scroll.contentView
+        // Avoid accumulating pixel rounding at the start during an animated split.
+        let top = clip.isFlipped ? \CGRect.minY : \CGRect.maxY
+        let atStart = abs(clip.bounds[keyPath: top] - clip.documentRect[keyPath: top]) <= 1
+        let restoring = isRestoringPosition
+        isRestoringPosition = true
+        defer { isRestoringPosition = restoring }
+        super.setFrameSize(newSize)
+        let projectedY = atStart ? clip.documentRect[keyPath: top]
+            : clip.convert(convert(point, from: page), from: self).y
+        var target = clip.bounds
+        target.origin.y += projectedY - target[keyPath: top]
+        guard target.origin.y.isFinite else { return }
+        clip.scroll(to: clip.constrainBoundsRect(target).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
     public func scrollToCenter(target: PDFJumpTarget, animated: Bool = true) {
         guard let doc = document,
               target.pageIndex >= 0 && target.pageIndex < doc.pageCount,

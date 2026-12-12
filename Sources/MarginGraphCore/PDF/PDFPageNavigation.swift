@@ -4,7 +4,7 @@ import SwiftUI
 extension PDFView {
     // The badge can already show page two while the top edge is on page one.
     // Measure the exact edge so each save/restore cycle uses the same point.
-    private var readingEdge: CGPoint {
+    var readingEdge: CGPoint {
         #if os(macOS)
         let y = isFlipped ? bounds.minY : bounds.maxY
         #else
