@@ -2068,10 +2068,12 @@ extension MobileTests {
     func checkControls(_ control: XCUIElement) {
       let frame = control.frame
       XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(frame))
-      for button in [mode, app.buttons["Use tree layout"], zoom, app.buttons["Zoom in"], app.buttons["Fit map"]] {
+      for (button, width) in [(mode, 44.0), (app.buttons["Use tree layout"], 44), (zoom, 28),
+                              (app.buttons["Map zoom percentage"], 36), (app.buttons["Zoom in"], 28),
+                              (app.buttons["Fit map"], 28)] {
         XCTAssertTrue(button.isHittable && app.frame.contains(button.frame))
         XCTAssertFalse(button.frame.intersects(frame), button.label)
-        XCTAssertGreaterThanOrEqual(button.frame.width, 43.5)
+        XCTAssertEqual(button.frame.width, width, accuracy: 0.5)
         XCTAssertGreaterThanOrEqual(button.frame.height, 43.5)
       }
     }
@@ -2103,7 +2105,14 @@ extension MobileTests {
     tapVisibleCenter(app.buttons["Collapse document"], in: app)
     XCTAssertTrue(grip.waitForNonExistence(timeout: 5))
     centerCard("Full width overview")
-    XCTAssertEqual(mode.frame.midY, zoom.frame.midY, accuracy: 1)
+    XCTAssertEqual(zoom.frame.midY - mode.frame.midY, 5, accuracy: 1)
+    // The landscape scroll view extends under the sensor housing. The
+    // Back icon is centered 23 points from the usable study pane edge.
+    let leading = app.buttons["Back"].firstMatch.frame.midX - 23
+    XCTAssertEqual(zoom.frame.minX - leading, 62, accuracy: 1)
+    XCTAssertEqual(mode.frame.midX - leading, 34, accuracy: 1)
+    XCTAssertEqual(canvas.frame.maxY - mode.frame.midY, 38, accuracy: 1)
+    XCTAssertEqual(mode.frame.midY - app.buttons["Use tree layout"].frame.midY, 44, accuracy: 1)
     tapVisibleCenter(app.buttons["Hide Overview Window"], in: app)
     XCTAssertTrue(show.waitForExistence(timeout: 4))
     checkControls(show)
@@ -2228,8 +2237,80 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Finish"].isHittable)
   }
 
+  func testMapZoomBeyondVisibleCapsule() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    let percent = app.buttons["Map zoom percentage"]
+    XCTAssertTrue(percent.waitForExistence(timeout: 5))
+    percent.tap()
+    func tapEdge(_ name: String, _ dy: CGFloat, expected: String) {
+      let frame = app.buttons[name].firstMatch.frame
+      XCTAssertTrue(app.frame.contains(frame))
+      // Exercise the unpainted part of the 44-point button above or
+      // below the 26-point capsule, in screen coordinates.
+      app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY + dy)).tap()
+      XCTAssertEqual(percent.label, expected)
+    }
+    tapEdge("Zoom in", -18, expected: "120%")
+    tapEdge("Map zoom percentage", 18, expected: "100%")
+    tapEdge("Zoom out", 18, expected: "83%")
+    tapEdge("Map zoom percentage", -18, expected: "100%")
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Field notes map controls"
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
+  func testMapZoomWithAccessibilityText() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleOverview",
+                           "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    let percentage = app.buttons["Map zoom percentage"]
+    XCTAssertTrue(percentage.waitForExistence(timeout: 5))
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let overview = app.descendants(matching: .any)["Map overview"].firstMatch
+    for name in ["Zoom out", "Map zoom percentage", "Zoom in", "Fit map"] {
+      let item = app.buttons[name].firstMatch
+      XCTAssertEqual(item.frame.width, 44, accuracy: 0.01, name)
+      XCTAssertEqual(item.frame.height, 44, accuracy: 0.01, name)
+      XCTAssertTrue(canvas.frame.contains(item.frame), name)
+      if overview.exists { XCTAssertFalse(overview.frame.intersects(item.frame), name) }
+    }
+    percentage.tap()
+    app.buttons["Zoom in"].tap()
+    XCTAssertEqual(percentage.label, "120%")
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Accessible map controls"
+    shot.lifetime = .keepAlways
+    add(shot)
+    percentage.tap()
+    XCTAssertEqual(percentage.label, "100%")
+  }
+
   func testMapOverview() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleOverview"]
     app.launch()
@@ -2252,15 +2333,17 @@ extension MobileTests {
     center.tap()
     XCTAssertTrue(middle.isHittable, app.debugDescription)
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
-    for name in ["Zoom out", "Zoom in", "Fit map", "Move cards"] {
+    for (name, width) in [("Zoom out", 28.0), ("Map zoom percentage", 36), ("Zoom in", 28),
+                          ("Fit map", 28), ("Move cards", 44)] {
       let button = app.buttons[name].firstMatch
       XCTAssertTrue(canvas.frame.contains(button.frame), "Floating control outside map: " + name)
       XCTAssertFalse(button.frame.intersects(overview.frame), name)
-      XCTAssertGreaterThanOrEqual(button.frame.height, 44, name)
-      XCTAssertGreaterThanOrEqual(button.frame.width, 44, name)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 43.5, name)
+      XCTAssertEqual(button.frame.width, width, accuracy: 0.5, name)
     }
+    XCTAssertEqual(app.buttons["Fit map"].frame.maxX - app.buttons["Zoom out"].frame.minX, 120.5, accuracy: 1)
     XCTAssertEqual(canvas.frame.maxY - app.buttons["Zoom in"].frame.midY, 33, accuracy: 2)
-    let shot = XCTAttachment(screenshot: app.screenshot())
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Floating map controls"
     shot.lifetime = .keepAlways
     add(shot)

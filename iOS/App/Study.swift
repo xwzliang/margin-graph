@@ -1362,7 +1362,10 @@ struct MapPaperPlacement: Equatable {
 // Size from the viewport and controls only, so panning never moves the HUD.
 struct MapCornerLayout {
   static let gap: CGFloat = 6
-  static let target: CGFloat = 44
+  static let target = MapControlMetrics.touchHeight
+  static let modePadding = (target - MapControlMetrics.modeDiameter) / 2
+  static let groupGap = MapControlMetrics.groupSpacing - modePadding
+  static let modeLift = (MapControlMetrics.modeDiameter - MapControlMetrics.zoomHeight) / 2
   static let zoomInset = MapControlMetrics.bottom - (target - MapControlMetrics.zoomHeight) / 2
   let stackModes: Bool
   let lift: CGFloat
@@ -1374,9 +1377,9 @@ struct MapCornerLayout {
     let overview = OverviewProjection.size
     let inset = MapControlMetrics.leading
     let width = viewport.width - 2 * inset
-    let rowWidth = zoomWidth + (modeCount > 0 ? Self.target + Self.gap : 0)
+    let rowWidth = zoomWidth + (modeCount > 0 ? Self.target - Self.modePadding + Self.groupGap : 0)
     let besideZoom = width >= zoomWidth + Self.gap + overview.width
-    let rowHeight = max(1, CGFloat(modeCount)) * Self.target
+    let rowHeight = max(1, CGFloat(modeCount)) * Self.target + (modeCount > 0 ? Self.modeLift : 0)
     let raisedBy = besideZoom ? 0 : rowHeight + Self.zoomInset
     let topDistance = raisedBy + inset + overview.height
     fits = width >= overview.width && viewport.height >= topDistance + inset
@@ -1613,7 +1616,15 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var resizeOrigin: CGPoint?
   @State private var viewportSize = CGSize.zero
   @State private var titleViewportHeight: CGFloat?
-  @State private var zoomWidth = 4 * MapCornerLayout.target + 1
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+  @State private var assistiveTouch = UIAccessibility.isAssistiveTouchRunning
+
+  private var controlMetrics: MapControlMetrics {
+    MapControlMetrics(largeTargets: typeSize.isAccessibilitySize || voiceOver || switchControl || assistiveTouch)
+  }
+
   @State private var fitRequest = 0
   @State private var fitCenter = CGPoint.zero
   @State private var zoomCenter: CGPoint?
@@ -1642,7 +1653,7 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   private var cornerLayout: MapCornerLayout {
-    MapCornerLayout(viewport: viewportSize, zoomWidth: zoomWidth,
+    MapCornerLayout(viewport: viewportSize, zoomWidth: controlMetrics.zoomWidth,
                     modeCount: browsing ? 0 : (freeform ? 2 : 1), preference: overviewExpanded)
   }
 
@@ -1834,16 +1845,22 @@ private struct ZoomCanvas<Content: View>: View {
           if showsCanvasControls() {
             let stacked = corners.stackModes && !cards.isEmpty
             let controls = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-              : AnyLayout(HStackLayout(alignment: .bottom, spacing: MapCornerLayout.gap))
+              : AnyLayout(HStackLayout(alignment: .bottom, spacing: MapCornerLayout.groupGap))
             controls {
-              if !browsing { layoutControls(horizontal: stacked) }
+              if !browsing {
+                layoutControls(horizontal: stacked)
+                  .padding(.leading, -MapCornerLayout.modePadding)
+                  .padding(.bottom, stacked ? 0 : MapCornerLayout.modeLift)
+              }
               zoomControls(geometry)
-                .fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { zoomWidth = $0 }
             }
-            .padding(.horizontal, MapControlMetrics.leading)
+            .fixedSize()
+            .padding(.leading, MapControlMetrics.leading)
             .padding(.bottom, MapCornerLayout.zoomInset)
           }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.assistiveTouchStatusDidChangeNotification)) { _ in
+          assistiveTouch = UIAccessibility.isAssistiveTouchRunning
         }
         .overlay(alignment: .bottomTrailing) {
           if !cards.isEmpty && corners.fits && showsCanvasControls(lift: corners.lift) {
@@ -1966,12 +1983,12 @@ private struct ZoomCanvas<Content: View>: View {
     let layout = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
     return layout {
       layoutButton(freeform ? "Use tree layout" : "Use freeform layout",
-                   freeform ? "list.bullet.indent" : "point.3.connected.trianglepath.dotted") {
+                   freeform ? "Tree" : "Free") {
         arranging = false
         freeform.toggle()
       }
       if freeform {
-        layoutButton(arranging ? "Done" : "Move cards", arranging ? "checkmark" : "arrow.up.and.down.and.arrow.left.and.right") {
+        layoutButton(arranging ? "Done" : "Move cards", arranging ? "Done" : "Move", selected: arranging) {
           toolbarID = arranging ? nil : focus
           arranging.toggle()
         }
@@ -1979,15 +1996,12 @@ private struct ZoomCanvas<Content: View>: View {
     }
   }
 
-  private func layoutButton(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+  private func layoutButton(_ title: String, _ label: String, selected: Bool = false,
+                            action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      Image(systemName: icon).font(.system(size: 14, weight: .medium))
-        .frame(width: 36, height: 36)
-        .background(.regularMaterial, in: Circle())
-        .overlay { Circle().stroke(.primary.opacity(0.1), lineWidth: 1) }
-        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+      MapModeLabel(title: label, selected: selected)
         .frame(width: MapCornerLayout.target, height: MapCornerLayout.target).contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityLabel(title)
+    }.buttonStyle(.plain).accessibilityLabel(title).help(title)
   }
 
   private func fitMap() {
@@ -2002,10 +2016,6 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   private func zoomControls(_ geometry: MapScrollGeometry) -> some View {
-    let scale = geometry.scale
-    func shortcut(_ key: KeyEquivalent) -> KeyboardShortcut? {
-      acceptsKeyboardCommands ? KeyboardShortcut(key) : nil
-    }
     func change(_ target: CGFloat) {
       let next = min(3, max(minimumZoom, target))
       guard next != zoom else { return }
@@ -2015,29 +2025,9 @@ private struct ZoomCanvas<Content: View>: View {
       zoomCenter = CGPoint(x: visible.midX, y: visible.midY)
       zoom = next
     }
-    func icon(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-      Button(action: action) {
-        Image(systemName: symbol).font(.system(size: 11, weight: .bold))
-          .frame(width: MapCornerLayout.target, height: MapCornerLayout.target).contentShape(Rectangle())
-      }.accessibilityLabel(label)
-    }
-    return HStack(spacing: 0) {
-      icon("Zoom out", "minus") { change(zoom / 1.2) }
-        .keyboardShortcut(shortcut("-"))
-      Button { change(1) } label: {
-        Text(scale < 0.01 ? "<1%" : "\(Int(scale * 100))%").monospacedDigit().lineLimit(1).fixedSize()
-          .font(.system(size: 12, weight: .medium))
-          .frame(minWidth: MapCornerLayout.target, minHeight: MapCornerLayout.target).contentShape(Rectangle())
-      }
-      .accessibilityIdentifier("Map zoom percentage")
-      .keyboardShortcut(shortcut("0"))
-      icon("Zoom in", "plus") { change(zoom * 1.2) }
-        .keyboardShortcut(shortcut("+"))
-      Divider().frame(height: 12)
-      icon("Fit map", "arrow.up.left.and.arrow.down.right", action: fitMap)
-    }
-    .buttonStyle(.plain).foregroundStyle(Color(white: 0.30))
-    .background { MapZoomBackground() }
+    return MapZoomControls(scale: geometry.scale, metrics: controlMetrics, shortcuts: acceptsKeyboardCommands,
+                           zoomOut: { change(zoom / 1.2) }, reset: { change(1) },
+                           zoomIn: { change(zoom * 1.2) }, fit: fitMap)
   }
 }
 

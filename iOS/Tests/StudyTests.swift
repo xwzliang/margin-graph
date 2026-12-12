@@ -1856,6 +1856,24 @@ extension StudyTests {
     }
   }
 
+  func testMapControlsShareDesktopGeometryAndExpandForAccessibility() {
+    let standard = MapControlMetrics(largeTargets: false)
+    let large = MapControlMetrics(largeTargets: true)
+    XCTAssertEqual(standard.zoomWidth, 120.5)
+    XCTAssertEqual(large.zoomWidth, 176.5)
+    XCTAssertEqual(MapControlMetrics.zoomHeight, 26)
+    XCTAssertEqual(MapControlMetrics.modeDiameter + MapControlMetrics.modeSpacing, MapCornerLayout.target)
+    XCTAssertEqual(MapCornerLayout.zoomInset + MapCornerLayout.target / 2, 33)
+    XCTAssertEqual(MapCornerLayout.zoomInset + MapCornerLayout.modeLift + MapCornerLayout.target / 2, 38)
+    for width in stride(from: CGFloat(320), through: 600, by: 0.5) {
+      let pane = CGSize(width: width, height: 328)
+      let normal = MapCornerLayout(viewport: pane, zoomWidth: standard.zoomWidth, modeCount: 2, preference: nil)
+      XCTAssertTrue(normal.expanded)
+      XCTAssertEqual(normal.lift, 0)
+      XCTAssertEqual(normal.stackModes, width < 354.5)
+    }
+  }
+
   func testMapCornersPreserveTheCenterAndRestoreTheWideLayout() {
     func corners(_ width: CGFloat, _ height: CGFloat, modes: Int = 2, expanded: Bool? = nil) -> MapCornerLayout {
       MapCornerLayout(viewport: CGSize(width: width, height: height), zoomWidth: 176.5,
@@ -1886,7 +1904,7 @@ extension StudyTests {
           let top = height - layout.lift - 16 - 100
           XCTAssertGreaterThanOrEqual(top, height / 2 + 22)
           if layout.lift == 0 {
-            let rowWidth = 176.5 + (layout.stackModes || count == 0 ? 0 : 50)
+            let rowWidth = 176.5 + (layout.stackModes || count == 0 ? 0 : 46)
             XCTAssertLessThanOrEqual(16 + rowWidth + 6, width - 16 - 150)
           }
         }

@@ -1,9 +1,18 @@
 import SwiftUI
 
-enum MapControlMetrics {
+struct MapControlMetrics {
     static let leading: CGFloat = 16
     static let bottom: CGFloat = 20
+    static let modeDiameter: CGFloat = 36
+    static let modeSpacing: CGFloat = 8
+    static let groupSpacing: CGFloat = 10
     static let zoomHeight: CGFloat = 26
+    static let touchHeight: CGFloat = 44
+
+    let largeTargets: Bool
+    var iconWidth: CGFloat { largeTargets ? Self.touchHeight : 28 }
+    var percentWidth: CGFloat { largeTargets ? Self.touchHeight : 36 }
+    var zoomWidth: CGFloat { 3 * iconWidth + percentWidth + 0.5 }
 }
 
 struct MapLayerLabel: View {
@@ -25,13 +34,92 @@ struct MapLayerLabel: View {
     }
 }
 
-struct MapZoomBackground: View {
+struct MapModeLabel: View {
+    let title: String
+    let selected: Bool
+
     var body: some View {
-        Capsule()
-            .fill(Color(white: 0.98).opacity(0.95))
-            .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-            .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
-            .frame(height: MapControlMetrics.zoomHeight)
+        let accent = MarginNoteTheme.Toolbar.selection
+        let size = MapControlMetrics.modeDiameter
+        Text(title)
+            .font(.system(size: 11, weight: selected ? .bold : .regular))
+            .foregroundStyle(selected ? accent : Color(white: 0.35))
+            .lineLimit(1)
+            .frame(width: size, height: size)
+            .background {
+                Circle()
+                    .fill(Color(white: 0.98).opacity(0.95))
+                    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                    .overlay(Circle().stroke(selected ? accent.opacity(0.35) : .black.opacity(0.08), lineWidth: 1))
+            }
+    }
+}
+
+struct MapZoomControls: View {
+    let scale: CGFloat
+    var metrics = MapControlMetrics(largeTargets: false)
+    var shortcuts = false
+    let zoomOut: () -> Void
+    let reset: () -> Void
+    let zoomIn: () -> Void
+    let fit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            control("Zoom out", "Zoom Out (⌘-)", key: "-", action: zoomOut) { icon("minus").accessibilityLabel("Zoom out") }
+            control("Map zoom percentage", "Reset Zoom (100%, ⌘0)", key: "0", action: reset) {
+                Text(scale < 0.01 ? "<1%" : "\(Int(scale * 100))%")
+                    .font(.system(size: metrics.largeTargets ? 12 : 9.5, weight: .medium))
+                    .foregroundStyle(Color(white: 0.30))
+                    .lineLimit(1)
+                    .frame(width: metrics.percentWidth, height: MapControlMetrics.zoomHeight)
+            }
+            control("Zoom in", "Zoom In (⌘+)", key: "+", action: zoomIn) { icon("plus").accessibilityLabel("Zoom in") }
+            Rectangle().fill(Color.black.opacity(0.12)).frame(width: 0.5, height: 12)
+            control("Fit map", "Zoom to Fit", action: fit) {
+                icon("arrow.up.left.and.arrow.down.right", small: true).accessibilityLabel("Fit map")
+            }
+        }
+        .buttonStyle(MapZoomButtonStyle())
+        .background {
+            Capsule()
+                .fill(Color(white: 0.98).opacity(0.95))
+                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
+                .frame(height: MapControlMetrics.zoomHeight)
+        }
+    }
+
+    private func icon(_ name: String, small: Bool = false) -> some View {
+        Image(systemName: name)
+            .font(.system(size: metrics.largeTargets ? 11 : (small ? 8.5 : 9.5), weight: .bold))
+            .foregroundStyle(Color(white: 0.35))
+            .frame(width: metrics.iconWidth, height: MapControlMetrics.zoomHeight)
+    }
+
+    private func control<Label: View>(_ name: String, _ tooltip: String, key: KeyEquivalent? = nil,
+                                      action: @escaping () -> Void, @ViewBuilder label: () -> Label) -> some View {
+        Button(action: action, label: label)
+            #if os(macOS)
+            .marginNoteTooltip(tooltip)
+            #else
+            .accessibilityIdentifier(name)
+            .keyboardShortcut(shortcuts ? key.map { KeyboardShortcut($0) } : nil)
+            #endif
+    }
+}
+
+private struct MapZoomButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(configuration.isPressed ? Color.black.opacity(0.12) : Color.clear)
+            )
+            #if os(iOS)
+            .frame(height: MapControlMetrics.touchHeight)
+            #endif
+            .contentShape(Rectangle())
     }
 }
 

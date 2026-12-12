@@ -677,112 +677,31 @@ public struct MindMapCanvasView: View {
     }
 
     private var bottomLeftControls: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            // Mode buttons (Drag / Select)
-            VStack(spacing: 8) {
-                Button {
-                    canvasMode = "Drag"
-                } label: {
-                    Text("Drag")
-                        .font(.system(size: 11, weight: canvasMode == "Drag" ? .bold : .regular))
-                        .foregroundStyle(canvasMode == "Drag" ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color(white: 0.35))
-                        .frame(width: 36, height: 36)
-                        .background(
-                            Circle()
-                                .fill(Color(white: 0.98).opacity(0.95))
-                                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                                .overlay(
-                                    Circle()
-                                        .stroke(canvasMode == "Drag" ? Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.35) : Color.black.opacity(0.08), lineWidth: 1)
-                                )
-                        )
+        HStack(alignment: .bottom, spacing: MapControlMetrics.groupSpacing) {
+            VStack(spacing: MapControlMetrics.modeSpacing) {
+                Button { canvasMode = "Drag" } label: {
+                    MapModeLabel(title: "Drag", selected: canvasMode == "Drag")
                 }
-                .buttonStyle(.plain)
                 .marginNoteTooltip("Pan / Drag Canvas")
 
-                Button {
-                    canvasMode = "Select"
-                } label: {
-                    Text("Select")
-                        .font(.system(size: 11, weight: canvasMode == "Select" ? .bold : .regular))
-                        .foregroundStyle(canvasMode == "Select" ? Color(red: 0.15, green: 0.45, blue: 0.85) : Color(white: 0.35))
-                        .frame(width: 36, height: 36)
-                        .background(
-                            Circle()
-                                .fill(Color(white: 0.98).opacity(0.95))
-                                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                                .overlay(
-                                    Circle()
-                                        .stroke(canvasMode == "Select" ? Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.35) : Color.black.opacity(0.08), lineWidth: 1)
-                                )
-                        )
+                Button { canvasMode = "Select" } label: {
+                    MapModeLabel(title: "Select", selected: canvasMode == "Select")
                 }
-                .buttonStyle(.plain)
                 .marginNoteTooltip("Multi-Select Cards")
             }
+            .buttonStyle(.plain)
 
-            // Zoom controls pill
-            HStack(spacing: 0) {
-                Button {
-                    withAnimation(.easeOut(duration: 0.10)) {
-                        viewport.zoomOut(factor: 1.20)
-                    }
-                } label: {
-                    Image(systemName: "minus")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(Color(white: 0.35))
-                        .frame(width: 28, height: 26)
-                        .contentShape(Rectangle())
+            MapZoomControls(scale: viewport.zoomScale) {
+                withAnimation(.easeOut(duration: 0.10)) { viewport.zoomOut(factor: 1.20) }
+            } reset: {
+                withAnimation(.easeInOut(duration: 0.15)) { viewport.resetZoom() }
+            } zoomIn: {
+                withAnimation(.easeOut(duration: 0.10)) { viewport.zoomIn(factor: 1.20) }
+            } fit: {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    viewport.zoomToFit(nodes: Array(layoutResult.frames.values))
                 }
-                .buttonStyle(MindMapPillButtonStyle())
-                .marginNoteTooltip("Zoom Out (⌘-)")
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        viewport.resetZoom()
-                    }
-                } label: {
-                    Text("\(Int(viewport.zoomScale * 100))%")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(Color(white: 0.30))
-                        .frame(width: 36, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(MindMapPillButtonStyle())
-                .marginNoteTooltip("Reset Zoom (100%)")
-
-                Button {
-                    withAnimation(.easeOut(duration: 0.10)) {
-                        viewport.zoomIn(factor: 1.20)
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(Color(white: 0.35))
-                        .frame(width: 28, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(MindMapPillButtonStyle())
-                .marginNoteTooltip("Zoom In (⌘+)")
-
-                Divider()
-                    .frame(height: 12)
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        viewport.zoomToFit(nodes: Array(layoutResult.frames.values))
-                    }
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(Color(white: 0.35))
-                        .frame(width: 28, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(MindMapPillButtonStyle())
-                .marginNoteTooltip("Zoom to Fit (⌘0)")
             }
-            .background { MapZoomBackground() }
         }
         .padding(.leading, MapControlMetrics.leading)
         .padding(.bottom, MapControlMetrics.bottom)
@@ -1174,16 +1093,5 @@ private struct MindMapKeyboardHandler: ViewModifier {
                 }
                 return .ignored
             }
-    }
-}
-
-private struct MindMapPillButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(configuration.isPressed ? Color.black.opacity(0.12) : Color.clear)
-            )
-            .contentShape(Rectangle())
     }
 }

@@ -436,10 +436,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   overview above the controls if there is room below the center of the map.
   Otherwise, tap the map icon to open it. Very small panes hide the icon
   until the overview fits again. Closing it with × keeps it closed on resize.
-- The zoom controls float over the lower-left corner of the map. The slim
-  capsule has 44-point touch targets. Minus and plus zoom around the
-  center in the same steps as on Mac. Pinch to zoom around your fingers. At the edge of the map,
-  scrolling stops when the canvas reaches its limit.
+- The lower-left zoom controls use the Mac's 120.5 × 26 point capsule.
+  Their touch areas are 44 points tall. Accessibility text sizes,
+  VoiceOver, Switch Control and AssistiveTouch also expand each button
+  to 44 points wide. Minus and plus zoom around the center in the same
+  steps as on Mac. Tap the percentage to reset to 100% or the diagonal
+  arrows to fit all visible cards. Pinch to zoom around your fingers.
 - Drag the center grip and release to resize. Double-tap it to restore equal
   panes. VoiceOver users can adjust **Resize panes** or select **Equal panes**.
   **Notebook Settings → More notebook actions → Swap panes** changes the order. When both layouts fit,
@@ -460,12 +462,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   Mac and mobile read the same order from the library. Older versions
   ignore the extra order field. Use the + or − beside a branch to fold it
   or show its children.
-- In **Map**, the round layout button beside zoom switches to saved freeform
-  positions. Tap the four-arrow **Move cards** button, drag a card, then
-  tap the **Done** checkmark to pan or open cards again. The card and
+- In **Map**, tap **Free** beside zoom to switch to saved freeform
+  positions. Tap **Move**, drag a card, then tap **Done** to pan or open
+  cards again. The card and
   its connectors follow your finger. Each drop saves immediately. Tap a
   positioned card and choose **Reset position** below the map to clear its coordinates.
-  The list icon returns to tree layout without clearing positions. The app
+  **Tree** returns to tree layout without clearing positions. The app
   remembers the view across notebooks. Overlapping cards are spaced apart
   on screen. The Mac tree uses positions as layout hints, so spacing can differ.
 - In a card, open **Formatted notes** to type or select text and apply bold,

@@ -2947,3 +2947,19 @@ a hit point of (-1, -1) for the visible Undo button. Scope the toggle to
 the document toolbar, wait for the named Undo and Redo history actions,
 then tap the visible centers and verify the resulting state. Check the
 actual printed footer in the before, hidden and restored screenshots.
+
+### Map zoom and mode button alignment
+
+Use a single set of metrics for the painted zoom row and its corner
+layout. A fixed 44-point button width made the 120.5-point capsule
+176.5 points wide, forcing the overview up even when the Mac row fit.
+Use the wider row for accessibility. Keep the 44-point touch height
+separate from the 26-point capsule and 36-point circles. The circle
+centers sit five points above the zoom row for their bottoms to align.
+
+On a landscape iPhone, the scroll view's accessibility frame can extend
+under the sensor housing. Measure the usable leading edge from the Back
+button's center minus its 23-point inset. Allow for subpixel rounding
+when checking button sizes. Use full-screen captures after rotation
+because application-only captures can contain part of the previous
+orientation even after the controls have moved.
