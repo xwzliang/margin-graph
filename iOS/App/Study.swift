@@ -1491,6 +1491,7 @@ private struct ZoomCanvas<Content: View>: View {
   }
   @State private var wheelFactor: CGFloat?
   @State private var wheelAnchor: WheelAnchor?
+  @State private var resizeOrigin: CGPoint?
   @State private var viewportSize = CGSize.zero
   @State private var titleViewportHeight: CGFloat?
   @State private var controlsSize = CGSize.zero
@@ -1554,7 +1555,7 @@ private struct ZoomCanvas<Content: View>: View {
               MapViewportLocation(origin: $0.frame(in: .named(scrollSpace)).origin, scale: scale, inset: layoutInset)
             } action: { location in
               position.origin = location.paperOrigin(inset: layoutInset)
-              if viewportReady, !frames.isEmpty { memory?.record(location) }
+              if viewportReady, resizeOrigin == nil, !frames.isEmpty { memory?.record(location) }
             }
             .frame(minWidth: viewportSize.width, minHeight: viewportSize.height, alignment: .topLeading)
             .padding(.horizontal, geometry.inset.width)
@@ -1606,7 +1607,13 @@ private struct ZoomCanvas<Content: View>: View {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: gesture.point, at: gesture.location))
             }
           }
-          .onChange(of: viewport.size, initial: true) { _, size in viewportSize = size }
+          .onChange(of: viewport.size, initial: true) { _, size in
+            guard size.width > 0, size.height > 0 else { return }
+            if viewportReady, resizeOrigin == nil {
+              resizeOrigin = geometry.visible(origin: position.origin).origin
+            }
+            viewportSize = size
+          }
           .onChange(of: position.fitRequested) {
             if position.fitRequested && viewportSize.width > 0 { fitMap() }
           }
@@ -1650,9 +1657,9 @@ private struct ZoomCanvas<Content: View>: View {
           }
           .onChange(of: history.revision) { revealFocus(focus, proxy, geometry) }
           .onChange(of: search.jump) { center(search.current, proxy, geometry) }
-          // The initial scroll can run before the split pane has its final
-          // width. Reapply focus after SwiftUI installs the resized canvas.
-          .task(id: viewportSize.width) {
+          // Resizing changes the half-viewport margins around the paper. Restore
+          // its upper-left canvas point after the new scroll area is installed.
+          .task(id: viewportSize) {
             guard viewportSize.width > 0, viewportSize.height > 0 else { return }
             await Task.yield()
             guard !Task.isCancelled else { return }
@@ -1661,6 +1668,12 @@ private struct ZoomCanvas<Content: View>: View {
               position.requestedCard = nil
             } else if position.fitRequested {
               fitMap()
+            } else if let resizeOrigin {
+              if titleViewportHeight != nil {
+                center(editingTitleID ?? focus, proxy, geometry)
+              } else {
+                proxy.scrollTo("Map origin", anchor: geometry.anchor(center: resizeOrigin, at: .topLeading))
+              }
             } else if !viewportReady, let saved = memory?.location, !frames.isEmpty {
               let visible = geometry.visible(origin: saved.paperOrigin(inset: layoutInset))
               if frames.values.contains(where: { $0.intersects(visible) }) {
@@ -1674,13 +1687,11 @@ private struct ZoomCanvas<Content: View>: View {
             } else {
               center(search.current ?? focus, proxy, geometry)
             }
+            if let height = titleViewportHeight, editingTitleID == nil, viewportSize.height >= height {
+              titleViewportHeight = nil
+            }
+            resizeOrigin = nil
             viewportReady = true
-          }
-          .onChange(of: viewportSize.height) {
-            // Follow the title through both keyboard presentation and dismissal.
-            guard let height = titleViewportHeight else { return }
-            center(editingTitleID ?? focus, proxy, geometry)
-            if editingTitleID == nil, viewportSize.height >= height { titleViewportHeight = nil }
           }
         }
         .overlay(alignment: .bottomLeading) {

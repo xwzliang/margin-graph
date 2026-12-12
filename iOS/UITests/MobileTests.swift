@@ -1286,6 +1286,70 @@ extension MobileTests {
     add(picture)
   }
 
+  func testResizeKeepsPannedMapInPlace() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleOverview"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    if !app.buttons["Document Options"].exists { notebookSetting("Show document", in: app) }
+    if app.buttons["Use freeform layout"].exists { tapVisibleCenter(app.buttons["Use freeform layout"], in: app) }
+    let percent = app.buttons["Map zoom percentage"]
+    tapVisibleCenter(percent, in: app)
+    tapVisibleCenter(app.buttons["Zoom in"], in: app)
+    let overview = app.descendants(matching: .any).matching(identifier: "Map overview").element
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let middle = app.buttons["Middle"]
+    overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let paper = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
+    paper.press(forDuration: 0.1, thenDragTo: paper.withOffset(CGVector(dx: -24, dy: -35)),
+                withVelocity: .slow, thenHoldForDuration: 0.3)
+    let back = app.buttons["Back"].firstMatch
+    func offset() -> CGPoint {
+      // In landscape the scroll accessibility frame extends under the sensor
+      // housing. Back stays inset from the actual leading edge of the map.
+      CGPoint(x: middle.frame.midX - back.frame.minX, y: middle.frame.midY - canvas.frame.minY)
+    }
+    XCTAssertTrue(middle.isHittable)
+    let before = offset()
+    func check(_ action: String) {
+      let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let actual = offset()
+        return abs(actual.x - before.x) <= 3 && abs(actual.y - before.y) <= 3
+      }, object: nil)
+      let outcome = XCTWaiter.wait(for: [settled], timeout: 4)
+      if outcome != .completed {
+        let snapshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        snapshot.name = action
+        snapshot.lifetime = .keepAlways
+        add(snapshot)
+      }
+      XCTAssertEqual(outcome, .completed,
+                     "\(action): expected \(before), measured \(offset()); canvas \(canvas.frame), card \(middle.frame), settings \(app.buttons["Notebook Settings"].frame)")
+      XCTAssertEqual(percent.label, "120%", action)
+    }
+    let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let formerSize = canvas.frame.size
+    start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: pad ? 65 : 0, dy: pad ? 0 : 55)))
+    XCTAssertGreaterThan(abs(canvas.frame.width - formerSize.width) + abs(canvas.frame.height - formerSize.height), 35)
+    check("Resized split")
+    device.orientation = pad ? .portrait : .landscapeLeft
+    check("Rotated")
+    device.orientation = pad ? .landscapeLeft : .portrait
+    check("Rotated back")
+    let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    picture.name = "MindMap after resizing and rotating"
+    picture.lifetime = .keepAlways
+    add(picture)
+  }
+
   func testMapOverview() {
     continueAfterFailure = false
     let app = XCUIApplication()

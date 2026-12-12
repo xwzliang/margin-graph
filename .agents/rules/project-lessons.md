@@ -2487,3 +2487,15 @@ the notebook. Flush both records together when leaving the document and
 ignore later scroll callbacks from its old canvas. Check reopening with
 an off-center card at a non-default zoom. A card link takes precedence
 over the saved position, including when the link opens another document.
+
+### Keep panned paper in place through mobile pane resizing
+
+The Mac preserves the screen position of the canvas origin across a
+divider drag. Mobile scroll content has half a viewport of margin on
+each edge. Capture the visible upper-left canvas point before updating
+these margins, then scroll back to that point once the new geometry is
+in place. An active inline title still needs to follow the keyboard.
+Measure an off-center card across divider drags and both rotations at
+non-default zoom. In landscape the iPhone scroll accessibility frame
+extends under the sensor housing. Measure horizontal offsets from the
+visible study toolbar after the rotation animation finishes.
