@@ -1809,6 +1809,10 @@ private struct ZoomCanvas<Content: View>: View {
               position.requestedCard = nil
             } else if position.fitRequested {
               fitMap()
+            } else if let match = search.current, frames[match] != nil {
+              // A change of scope can resize the search bar as it unfolds a
+              // match. Restoring the old origin would undo the search jump.
+              center(match, proxy, geometry)
             } else if let resizeOrigin {
               if titleViewportHeight != nil {
                 center(editingTitleID ?? focus, proxy, geometry)

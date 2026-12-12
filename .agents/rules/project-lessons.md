@@ -2963,3 +2963,13 @@ button's center minus its 23-point inset. Allow for subpixel rounding
 when checking button sizes. Use full-screen captures after rotation
 because application-only captures can contain part of the previous
 orientation even after the controls have moved.
+
+### Search jumps during map resizing
+
+Changing scope on a compact screen can resize the search bar while a
+folded match becomes visible. The resize handler restored the old paper
+origin after the search had already centered its result. Give the active
+match priority over the saved origin during resizing. Preserve ordinary
+panning when search is closed. Check both scopes with a distant child on
+a zoomed freeform map. A correct result count can coexist with an empty
+viewport.

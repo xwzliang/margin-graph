@@ -1589,11 +1589,18 @@ extension MobileTests {
     tap("Search Scope")
     tap("Title Only")
     count("1 of 1")
+    XCTAssertTrue(app.buttons["Recall plan"].firstMatch.isHittable)
     XCTAssertFalse(app.buttons["Practice"].exists)
     tap("Search Scope")
     tap("Content Only")
     count("1 of 1")
-    XCTAssertTrue(app.buttons["Practice"].firstMatch.isHittable)
+    let practice = app.buttons["Practice"].firstMatch
+    XCTAssertTrue(practice.isHittable, practice.debugDescription)
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    XCTAssertEqual(practice.frame.midX, canvas.frame.midX, accuracy: 3)
+    // The layout slot includes connector clearance below the painted card.
+    XCTAssertEqual(practice.frame.midY, canvas.frame.midY, accuracy: 12)
+    XCTAssertTrue(canvas.frame.contains(practice.frame))
     XCUIDevice.shared.orientation = .landscapeLeft
     defer { XCUIDevice.shared.orientation = .portrait }
     count("1 of 1")
