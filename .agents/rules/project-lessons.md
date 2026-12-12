@@ -2509,3 +2509,14 @@ the button. Refresh the pane hosts on the explicit swap action and keep
 the reader state above them. Preserve their identity during a resize
 or rotation. Exercise both side-by-side and stacked panes by tapping
 Find at its visible center, checking the search field, then dismissing it.
+
+### Restore within-page PDF positions on mobile
+
+A page-change notification misses scrolling within one page. Sample the
+top edge in crop-box points after scroll activity, let momentum settle,
+and flush before changing documents or leaving the reader. The page
+at that edge can differ from PDFKit’s current page. An offset on page
+zero is also a saved position when reimporting a document. Defer the
+initial destination until PDFKit has a viewport, and clear it on a
+card or page jump. Verify reopening with a text line’s screen position
+as well as the page number.

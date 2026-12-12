@@ -116,6 +116,9 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Search the shelf for indexed card text or tags across notebooks. Tap a
   match to open the card in its notebook. Use **Show more cards** for more
   results. Search uses the same word and prefix index as the Mac.
+- In Continuous Scroll, reopening a PDF restores the reading position
+  within the page. The Mac and mobile readers share the same page coordinates.
+  Jumping to a card or an explicit page takes priority.
 - Tap the bookmark icon to save the current PDF page. Its adjacent arrow
   opens the Mac bookmarks panel inside the document pane. Each row shows a
   page number and a text preview when available. Tap a row to jump, use its

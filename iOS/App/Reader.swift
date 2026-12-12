@@ -65,7 +65,9 @@ final class ReaderPDFHost: UIView {
       observedScroll = scroll
       scroll.panGestureRecognizer.addTarget(self, action: #selector(readerScrolled))
     }
-    guard pdf.superview === self, !bounds.isEmpty, pdf.frame != bounds else { return }
+    guard pdf.superview === self, !bounds.isEmpty else { return }
+    defer { (pdf as? NotebookPDFView)?.restoreReadingOffsetIfReady() }
+    guard pdf.frame != bounds else { return }
     let destination = readingPosition()
     pdf.frame = bounds
     guard let destination, destination.page?.document === pdf.document else { return }
@@ -197,6 +199,28 @@ private struct PageCards: Identifiable {
 @MainActor final class NotebookPDFView: PDFView {
   let pageNumbers = PDFPageNumberFilter()
   var hidesPageNumbers = false
+  var pendingReadingOffset: PDFDestination?
+
+  func restoreReadingOffsetIfReady() {
+    guard let destination = pendingReadingOffset, destination.page?.document === document,
+          superview != nil, !bounds.isEmpty else { return }
+    pendingReadingOffset = nil
+    layoutIfNeeded()
+    go(to: destination)
+  }
+
+  // Like the Mac, store a distance in crop-box points. The top of the
+  // viewport can still lie on the page above PDFKit's current page.
+  func visibleReadingPosition() -> (index: Int, offset: CGFloat)? {
+    guard let document, pendingReadingOffset == nil, !bounds.isEmpty else { return nil }
+    let top = CGPoint(x: bounds.midX, y: bounds.minY)
+    guard let page = displayMode == .singlePageContinuous ? page(for: top, nearest: true) : currentPage,
+          page.document === document else { return nil }
+    let box = page.bounds(for: .cropBox)
+    let offset = box.maxY - convert(top, to: page).y
+    guard offset.isFinite else { return nil }
+    return (document.index(for: page), min(box.height, max(0, offset)))
+  }
 
   override func copy(_ sender: Any?) {
     guard hidesPageNumbers else { super.copy(sender); return }
@@ -238,6 +262,25 @@ extension PDFView {
   }
   @Published var book: Document?
   @Published var page = 0
+  private var positionSave: Task<Void, Never>?
+
+  func schedulePositionSave(_ save: @escaping @MainActor (String, Int, Double) -> Void) {
+    guard positionSave == nil else { return }
+    positionSave = Task { [weak self] in
+      repeat {
+        do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+      } while self?.view.documentView?.enclosingScroll?.isDecelerating == true
+      self?.flushPosition(save)
+    }
+  }
+
+  func flushPosition(_ save: (String, Int, Double) -> Void) {
+    guard positionSave != nil else { return }
+    positionSave?.cancel()
+    positionSave = nil
+    guard let book, let position = view.visibleReadingPosition() else { return }
+    save(book.md5, position.index, position.offset)
+  }
   @Published private(set) var trail = PDFPageTrail()
   private var trails: [UUID: PDFPageTrail] = [:]
   @Published var query = "" { didSet { if query != oldValue { restartFind() } } }
@@ -286,6 +329,7 @@ extension PDFView {
     }
   }
   func show(_ book: Document?, library: Library, cards: [NoteCard], page target: Int? = nil) {
+    view.pendingReadingOffset = nil
     if let previous = self.book { trails[previous.id] = trail }
     self.book = book
     query = ""
@@ -318,6 +362,13 @@ extension PDFView {
     let count = view.document?.pageCount ?? 0
     trail = prior.visits.allSatisfy { (0..<count).contains($0) } ? prior : PDFPageTrail()
     displayPage(target ?? book?.lastPageIndex ?? 0)
+    if target == nil, let book, book.lastPageOffsetY.isFinite, book.lastPageOffsetY > 1,
+       let savedPage = view.document?.page(at: page), displayMode == .continuous {
+      let bounds = savedPage.bounds(for: .cropBox)
+      let point = CGPoint(x: bounds.minX, y: max(bounds.minY, bounds.maxY - book.lastPageOffsetY))
+      view.pendingReadingOffset = PDFDestination(page: savedPage, at: point)
+      view.restoreReadingOffsetIfReady()
+    }
   }
   func go(_ index: Int) {
     guard let count = view.document?.pageCount, count > 0 else { return }
@@ -330,6 +381,7 @@ extension PDFView {
     guard let pdf = view.document, let target = destination.page, target.document === pdf else { return }
     let index = pdf.index(for: target)
     guard (0..<pdf.pageCount).contains(index) else { return }
+    view.pendingReadingOffset = nil
     trail.visit(from: page, to: index)
     view.go(to: destination)
     page = index
@@ -341,6 +393,7 @@ extension PDFView {
   }
 
   private func displayPage(_ index: Int) {
+    view.pendingReadingOffset = nil
     guard let pdf = view.document, let p = pdf.page(at: max(0, min(index, pdf.pageCount - 1)))
     else { return }
     view.go(to: p)
@@ -520,6 +573,7 @@ extension PDFView {
 
   func reveal(_ card: NoteCard, at target: HighlightRect? = nil) {
     guard let pdf = view.document else { return }
+    view.pendingReadingOffset = nil
     let lines = card.lines(in: pdf)
     if let line = target.flatMap({ lines.contains($0) ? $0 : nil }) ?? lines.first,
       let page = pdf.page(at: line.page) {
@@ -666,7 +720,12 @@ struct Reader: View {
     textLines = NoteTextLinks.connections(in: cards)
     pages.mark(cards)
   }
+  private func savePosition(_ hash: String, _ index: Int, _ offset: Double) {
+    store.run { try db.updateDocumentPosition(md5: hash, pageIndex: index, pageOffsetY: offset) }
+  }
+
   func show(_ book: Document?, page: Int? = nil) {
+    pages.flushPosition(savePosition)
     if pages.book?.id != book?.id { mediaMark = nil }
     if paneMenu == .contents || paneMenu == .appearance { closeMenu() }
     savedPages = book.flatMap { try? db.getBookmarks(for: $0.md5) } ?? []
@@ -680,7 +739,7 @@ struct Reader: View {
       viewportMemory = memory
       if layer == nil { mapZoom = memory.location?.zoom ?? 1 }
     }
-    pages.show(book, library: store.library, cards: cards, page: page ?? saved?.lastPageIndex)
+    pages.show(saved ?? book, library: store.library, cards: cards, page: page)
     if let book {
       store.run {
         try db.updateTopicLastDocument(id: topic.id, md5: book.md5)
@@ -1205,12 +1264,15 @@ struct Reader: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: pages.view)) {
       _ in
-      guard let p = pages.view.currentPage, let pdf = pages.view.document, let book = pages.book
+      guard let p = pages.view.currentPage, let pdf = pages.view.document, pages.book != nil
       else { return }
       let index = pdf.index(for: p)
       guard index < pdf.pageCount else { return }
       pages.page = index
-      store.run { try db.updateDocumentPosition(md5: book.md5, pageIndex: index, pageOffsetY: 0) }
+      pages.schedulePositionSave(savePosition)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .readerPageActivity, object: pages.view)) { _ in
+      pages.schedulePositionSave(savePosition)
     }
     .sheet(item: $selection, onDismiss: {
       if let selectionDraft {
@@ -1325,8 +1387,17 @@ struct Reader: View {
           revealSource += 1
         })
     }
-    .onDisappear { pages.player?.pause(); viewportMemory?.flush() }
-    .onChange(of: scenePhase) { if scenePhase != .active { viewportMemory?.flush() } }
+    .onDisappear {
+      pages.player?.pause()
+      pages.flushPosition(savePosition)
+      viewportMemory?.flush()
+    }
+    .onChange(of: scenePhase) {
+      if scenePhase != .active {
+        pages.flushPosition(savePosition)
+        viewportMemory?.flush()
+      }
+    }
     .sheet(
       item: $pageCards,
       onDismiss: {

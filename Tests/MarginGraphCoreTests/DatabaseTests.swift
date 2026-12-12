@@ -514,6 +514,10 @@ final class DatabaseTests: XCTestCase {
         XCTAssertEqual(preserved?.lastPageIndex, 12, "Re-inserting default doc should preserve existing lastPageIndex")
         XCTAssertEqual(preserved?.lastPageOffsetY, 310.0, "Re-inserting default doc should preserve existing lastPageOffsetY")
         XCTAssertEqual(preserved?.mindPanX, 250.0, "Re-inserting default doc should preserve existing mindPanX")
+
+        try db.updateDocumentPosition(md5: docMD5, pageIndex: 0, pageOffsetY: 83.5)
+        try db.insertDocument(incomingWithDefaults)
+        XCTAssertEqual(try db.getDocumentByMD5(md5: docMD5)?.lastPageOffsetY, 83.5)
     }
 
     func testFTS5SearchAndTriggers() throws {

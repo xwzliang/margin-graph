@@ -3160,6 +3160,43 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testReopenPDFAtReadingOffset() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    let heading = app.otherElements["Field notes"].firstMatch
+    func open() {
+      let book = app.buttons["book-Field notes"]
+      XCTAssertTrue(book.waitForExistence(timeout: 10))
+      book.tap()
+      XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 6))
+      XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+    }
+    open()
+    let initial = heading.frame.midY
+    let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)),
+                withVelocity: .slow, thenHoldForDuration: 0.4)
+    let scrolled = heading.frame.midY
+    XCTAssertLessThan(scrolled, initial - 15)
+    app.buttons["Back"].firstMatch.tap()
+    open()
+    let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      abs(heading.frame.midY - scrolled) <= 4
+    }, object: nil)
+    let result = XCTWaiter.wait(for: [restored], timeout: 4)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Restored PDF reading offset"
+    shot.lifetime = .keepAlways
+    add(shot)
+    XCTAssertEqual(result, .completed, "Initial \(initial), scrolled \(scrolled), reopened \(heading.frame.midY)")
+  }
+
   func testReaderRotationKeepsSource() {
     continueAfterFailure = false
     let app = XCUIApplication()

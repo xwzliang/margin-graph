@@ -567,7 +567,7 @@ public final class Database: @unchecked Sendable {
             if doc.filePath.isEmpty && !existing.filePath.isEmpty {
                 doc.filePath = existing.filePath
             }
-            if doc.lastPageIndex == 0 && doc.lastPageOffsetY == 0 && existing.lastPageIndex != 0 {
+            if doc.lastPageIndex == 0 && doc.lastPageOffsetY == 0 {
                 doc.lastPageIndex = existing.lastPageIndex
                 doc.lastPageOffsetY = existing.lastPageOffsetY
             }

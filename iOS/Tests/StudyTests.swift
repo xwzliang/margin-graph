@@ -2304,6 +2304,31 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testReadingOffsetRestoresAfterLayoutAndYieldsToNavigation() async throws {
+    let db = try Database(inMemory: true)
+    var book = try await library.importSource(samplePDF(), db: db)
+    book.lastPageOffsetY = 122
+    let pages = Pages()
+    pages.show(book, library: library, cards: [])
+    let host = ReaderPDFHost(pages.view)
+    host.frame = CGRect(x: 0, y: 0, width: 375, height: 300)
+    host.layoutIfNeeded()
+    let restored = try XCTUnwrap(pages.view.visibleReadingPosition())
+    XCTAssertEqual(restored.index, 0)
+    XCTAssertEqual(restored.offset, 122, accuracy: 2)
+
+    let next = Pages()
+    next.show(book, library: library, cards: [])
+    next.go(1)
+    let secondHost = ReaderPDFHost(next.view)
+    secondHost.frame = host.frame
+    secondHost.layoutIfNeeded()
+    XCTAssertNil(next.view.pendingReadingOffset)
+    XCTAssertEqual(next.page, 1)
+    next.show(book, library: library, cards: [], page: 0)
+    XCTAssertEqual(try XCTUnwrap(next.view.visibleReadingPosition()).offset, 0, accuracy: 2)
+  }
+
   @MainActor func testResizeKeepsZoomedReadingPointAndSelection() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
