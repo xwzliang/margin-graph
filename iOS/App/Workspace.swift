@@ -248,6 +248,11 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   @AppStorage("notebookHeightFraction") private var heightFraction = 0.5
 
   var body: some View {
+    // Read the stored values here so a reset invalidates the layout even
+    // when the GeometryReader's size hasn't changed. The grip writes the
+    // binding only when the gesture ends.
+    let widthRatio = widthFraction
+    let heightRatio = heightFraction
     GeometryReader { geometry in
       let size = geometry.size
       let wide = PaneSplit.fits(size, across: true)
@@ -269,7 +274,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
       let reading = current == "Read" || (!canSplit && (findingText.wrappedValue || editingPage))
       let split = PaneSplit(
         size: CGSize(width: size.width - sidebarWidth - (sidebarWidth > 0 ? PaneSplit.gap : 0), height: size.height),
-        across: across, fraction: fraction.wrappedValue, reversed: reversed.wrappedValue,
+        across: across, fraction: across ? widthRatio : heightRatio, reversed: reversed.wrappedValue,
         minimumDocumentWidth: sidebarWidth > 0 ? 360 : 320
       )
       let actions = NotebookLayoutActions(

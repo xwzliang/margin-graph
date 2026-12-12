@@ -2716,3 +2716,14 @@ center of the row left the picker open. SwiftUI plain buttons can limit
 taps to the short label. Expand the label to the available row width and
 give it a rectangular content shape. Exercise a tap near the trailing
 edge and verify the title in the editor that opens after dismissal.
+
+### Resetting the split grip
+
+After a divider drag on iPhone, a double-tap wrote 0.5 to both the
+binding and UserDefaults, while the displayed document pane stayed at
+55 percent. Replacing the gesture recognizer did not fix the stale
+layout. Read both AppStorage ratios in the workspace body before entering
+GeometryReader and pass the current value into PaneSplit. Keep the binding
+for writes on release. Measure the actual divider and the PDF heading
+after a reset, then switch tabs and check the same reading position.
+Start the test scroll on blank paper to avoid selecting the heading.

@@ -3885,7 +3885,9 @@ extension MobileTests {
     let heading = app.otherElements["Field notes"].firstMatch
     XCTAssertTrue(heading.waitForExistence(timeout: 5))
     let initial = heading.frame.midY
-    let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    // Begin on blank paper, away from the selectable text.
+    let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+      .withOffset(CGVector(dx: 36, dy: 0))
     start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)),
                 withVelocity: .slow, thenHoldForDuration: 0.4)
     let scrolled = heading.frame.midY
