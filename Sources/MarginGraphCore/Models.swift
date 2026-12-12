@@ -97,6 +97,11 @@ public struct Topic: Codable, Hashable, Sendable, Identifiable {
     public var mindZoomScale: Double?
     public var lastDocumentMD5: String?
 
+    public var exportBasename: String {
+        let name = title.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Notebook" : name
+    }
+
     public init(
         id: UUID = UUID(),
         title: String,

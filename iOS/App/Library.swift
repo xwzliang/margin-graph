@@ -459,15 +459,19 @@ struct MobileApp: App {
   }
 }
 
+extension EnvironmentValues {
+  @Entry var showMarginNoteImport: Binding<Bool> = .constant(false)
+}
+
 struct Shelf: View {
   @EnvironmentObject var store: Store
   @State private var picking = false
   private enum Selection {
-    case source, shelfBook, snapshot, marginNote, importFolder, exportFolder
+    case source, shelfBook, snapshot, importFolder, exportFolder
     var types: [UTType] {
       switch self {
       case .source, .shelfBook: return MobileEBook.importTypes
-      case .snapshot, .marginNote: return [.data]
+      case .snapshot: return [.data]
       default: return [.folder]
       }
     }
@@ -596,6 +600,7 @@ struct Shelf: View {
   @State private var importedTopic: UUID?
 
   @State private var choosingDestination = false
+  @State private var pickingPackage = false
   @State private var intoCurrent = false
   @State private var pending: PendingMarginNote?
 
@@ -625,8 +630,7 @@ struct Shelf: View {
       return
     }
     #endif
-    selection = .marginNote
-    picking = true
+    pickingPackage = true
   }
 
   private func openPackage(_ url: URL, current: Bool) {
@@ -806,16 +810,6 @@ struct Shelf: View {
         }
       }
       .sheet(item: $share) { ShareSheet(file: $0) }
-      .alert("Import MarginNote 3", isPresented: $choosingDestination) {
-        Button("Current Library") { choosePackage(current: true) }
-        Button("New Library") { choosePackage(current: false) }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text("Add notebooks to “" + store.library.name + "” or open a separate library. You can review matching notebooks before importing.")
-      }
-      .sheet(item: $pending) { staged in
-        NotebookConflicts(matches: staged.matches) { choices in finishImport(staged, choices: choices) }
-      }
       .fileImporter(
         isPresented: $picking, allowedContentTypes: selection.types
       ) {
@@ -831,7 +825,6 @@ struct Shelf: View {
                 store.error = "This book is already in the library. Its folder is unchanged."
               }
             }
-          case .marginNote: openPackage(url, current: intoCurrent)
           case .source, .snapshot: store.load(url, snapshot: selection == .snapshot)
           case .importFolder, .exportFolder:
             store.transfer(url, exporting: selection == .exportFolder)
@@ -874,6 +867,20 @@ struct Shelf: View {
         }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         Button("Cancel", role: .cancel) {}
       }
+    }
+    .environment(\.showMarginNoteImport, $choosingDestination)
+    .alert("Import MarginNote 3", isPresented: $choosingDestination) {
+      Button("Current Library") { choosePackage(current: true) }
+      Button("New Library") { choosePackage(current: false) }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Add notebooks to “" + store.library.name + "” or open a separate library. You can review matching notebooks before importing.")
+    }
+    .sheet(item: $pending) { staged in
+      NotebookConflicts(matches: staged.matches) { choices in finishImport(staged, choices: choices) }
+    }
+    .fileImporter(isPresented: $pickingPackage, allowedContentTypes: [.data]) { result in
+      store.run { openPackage(try result.get(), current: intoCurrent) }
     }
     .onChange(of: store.library.id, initial: true) { old, current in
       if old != current {

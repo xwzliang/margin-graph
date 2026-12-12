@@ -157,13 +157,6 @@ private struct NotebookPanes: Layout {
   }
 }
 
-enum NotebookViewMode: String, CaseIterable {
-  case document = "Document Only (1-View)"
-  case split = "Split View (2-View)"
-  case three = "Three View (3-View)"
-  case map = "MindMap Only"
-}
-
 struct OutlineSplit {
   let maximum: CGFloat
   init(width: CGFloat) {
@@ -323,6 +316,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           }
           if !reading {
             cards(!showOutline, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
+              .transformAnchorPreference(key: OptionsAnchor.self, value: .bounds) { $0[.studyPane] = $1 }
               .environment(\.mapDividerEdge, both && split.reversed ? (across ? .trailing : .bottom) : nil)
               .clipped().contentShape(Rectangle())
           }
@@ -350,8 +344,9 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         Group {
           if let menuAnchor, let anchor = anchors[menuAnchor] ?? (menuAnchor.isDocumentPanel ? anchors[.settings] : nil) {
             GeometryReader { proxy in
-              let document = anchors[.documentPane].map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
-              panel(actions, proxy[anchor], proxy.size, document)
+              let pane: NotebookMenuAnchor = menuAnchor == .settings || menuAnchor == .share ? .studyPane : .documentPane
+              let bounds = anchors[pane].map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
+              panel(actions, proxy[anchor], proxy.size, bounds)
             }
           }
         }

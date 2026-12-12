@@ -317,6 +317,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   mind map on the left and the document on the right. Each pane has its own
   44-point toolbar. The study toolbar provides Back, Undo, Redo, Outline,
   Edit Card, Share / Export, Org export, Search MindMap and Notebook Settings.
+  The two study menus use the Mac’s 218-point width, with 32-point minimum
+  rows for touch. They scroll in short panes and at larger text sizes.
+  **Notebook Settings → More notebook actions** contains New card, Outline,
+  pane controls, notebook management, links, documents and citations.
+  Tap the arrow at the top of either secondary menu to go back.
   Undo and Redo stay visible when unavailable. The document toolbar provides
   rectangle, lasso and crop tools, ink, Text Box, Select Area, search,
   contents, bibliography, bookmarks, reading appearance
@@ -365,7 +370,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   other roots. The curved arrows undo or redo creation.
   Narrow windows open the document first, with Back, Undo, Redo and a study
   pane button on that toolbar. Use the study button to return to the map or
-  outline. **Notebook Settings → Show document** stacks the panes when height
+  outline. **Notebook Settings → More notebook actions → Show document** stacks the panes when height
   permits. In the narrowest document panes, capture and ink are available
   under **Document Options → More document actions**.
 - Switch documents with the tabs above the page. The down arrow lists open
@@ -374,7 +379,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   import a file. Detaching keeps the bookshelf copy and the notebook’s cards.
   Use **Add Document…** in the manager or **+** beside the tabs to search the
   library and attach a book. The manager also opens from **Notebook Settings
-  → Documents** when the tab bar is hidden. Tabs and close buttons have
+  → More notebook actions → Documents** when the tab bar is hidden. Tabs and close buttons have
   44-point touch targets. Two tabs share the available space. In a narrow
   pane, **Manage** becomes a sliders icon and the titles take priority over
   file icons. The down arrow opens a scrollable list inside the reader pane.
@@ -433,10 +438,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   scrolling stops when the canvas reaches its limit.
 - Drag the center grip and release to resize. Double-tap it to restore equal
   panes. VoiceOver users can adjust **Resize panes** or select **Equal panes**.
-  **Notebook Settings → Swap panes** changes the order. When both layouts fit,
+  **Notebook Settings → More notebook actions → Swap panes** changes the order. When both layouts fit,
   **Stack panes** or **Place panes side by side** changes the orientation. The app remembers
   the order, preferred layout and separate proportions for each layout.
-- Choose **Hide document** or **Show document** in Notebook Settings to
+- Choose **Hide document** or **Show document** in **More notebook actions** to
   expand the study pane or bring the document back. **Read** fills the window with the document.
   Map zoom and outline search stay in the open notebook when switching
   views. Pinch the map or use its zoom controls.
@@ -485,7 +490,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   search the outline, and assign cards to decks.
 - Tap the map name to open the layer list over the canvas. Choosing a layer
   fits it into the map pane and leaves the document visible in split view.
-  Long lists scroll inside the pane. **Notebook Settings → Mind maps** opens
+  Long lists scroll inside the pane. **Notebook Settings → More notebook actions → Mind maps** opens
   the searchable manager. Very small panes use that manager directly. The main map
   shows a title card for each child map. Tap it to enter, or use the arrow
   beside the map name to return. **Outline** spans the full notebook.
@@ -531,13 +536,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   when no text field is active. While writing, Return starts a new line
   or adds the tag you typed. Escape or Command-period cancels the active
   editor. In **Formatted notes**, cancel returns to the card draft.
-- Copy actions also appear in **Notebook Settings → Copy from Card** and
+- Copy actions also appear in **Notebook Settings → More notebook actions → Copy from Card** and
   the outline row menu. **Copy Title** copies the stored title. **Copy
   Note Content** uses the excerpt, then notes, then title. **Copy Video
   Timestamp** copies the start time when the card has one.
 - To link from another app, choose **Copy Notebook Link** from the notebook
-  menu or Notebook Settings. For a card, choose **Copy Deep Link** in
-  its map or outline menu, its editor, or Notebook Settings after selecting it.
+  menu or **More notebook actions**. For a card, choose **Copy Deep Link** in
+  its map or outline menu, its editor, or **More notebook actions** after selecting it.
   These URLs use the same `margin-graph://topic/<UUID>` and
   `margin-graph://note/<UUID>` formats as the Mac app.
 - Open the matching library before following a link. A link contains an
@@ -574,7 +579,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   across overlapping decks. See new and returning cards, expand the next
   seven scheduled days, or search notebooks and decks. Sort by name or
   last review and filter to groups with due cards. Pull down to refresh.
-  You can also review one notebook from Notebook Settings or one deck from the shelf.
+  Choose **Notebook Settings → Review Flashcards** for one notebook or select a deck from the shelf.
 - Brackets and cloze markup hide answers. Reveal the answer to see tags,
   source details and the interval for each grade. **Jump to PDF** or **Jump to Media**
   leaves review and selects the card in its editable notebook at the saved
@@ -588,11 +593,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   this session. **Review Complete** shows the number reviewed, accuracy and
   the next due date. Expand **Grade details** for the count at each grade. When caught up, **Review all cards early**
   starts a new session. Any grades you give there change the schedule.
-- Use **Share Anki TSV** in a notebook or deck for the same text export as
+- Use **Share / Export → Export to Anki (TSV)…** in a notebook or **Share Anki TSV** in a deck for the same text export as
   on Mac. Skip the header on import and map Front, Back, Tags, SourceBook
   and Page. Enable HTML for line breaks. Images and schedules stay in
   MarginGraph.
-- Share Markdown, OPML or Org from the study toolbar’s Share / Export button. Under **Choose BibTeX citation**,
+- Open **Share / Export** for Markdown and OPML. Markdown, OPML and Anki files use the notebook title.
+  Choose the Org button on the toolbar or **More export options → Share Org**.
+  Under **More notebook actions → Choose BibTeX citation**,
   create an entry from the active document or open a bibliography in Files.
   The app reads PDF metadata and checks selected front and end pages locally,
   including text recognition for scanned pages. Review any suggested match.
@@ -690,7 +697,8 @@ python3 scripts/mobile-library.py restore "/path/to/MarginGraph-export" "/path/t
 
 ### Import MarginNote 3 directly
 
-Choose **Add → Import MarginNote 3…** or the same action under **Libraries**.
+Choose **Share / Export → Import MarginNote 3…** in a notebook, or use
+the same action under **Add** or **Libraries** on the shelf.
 Choose **Current Library** or **New Library**, then select a trusted
 `.marginpkg`, a ZIP-based backup with one notes database,
 or a standalone `.marginnotes` or MarginNote `.sqlite` file in Files. The
@@ -729,7 +737,7 @@ Choose **Export to MarginNote Package (.marginpkg)…** from a book or folder
 menu, or use the current folder’s actions. A folder includes its subfolders.
 These exports include cards for the selected books and unanchored notes from
 their notebooks. To include every linked book in a notebook, use the same
-command under Share / Export. Choose **Save to Files** in the share sheet.
+command under **Share / Export → More export options**. Choose **Save to Files** in the share sheet.
 
 The new package includes current PDFs or supported videos, highlights,
 card images, map branches, tags and matching formatted comments. Relink

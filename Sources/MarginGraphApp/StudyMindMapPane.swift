@@ -27,7 +27,7 @@ struct StudyMindMapPane<Content: View>: View {
                     InWindowPopoverContainer(
                         anchorFrame: geometry[anchor],
                         containerWidth: geometry.size.width,
-                        popoverWidth: 218,
+                        popoverWidth: StudyToolbarMenu.width,
                         onDismiss: { self.menu = nil }
                     ) {
                         menuContents(menu)
@@ -141,42 +141,30 @@ struct StudyMindMapPane<Content: View>: View {
     }
 
     private func menuContents(_ menu: ToolbarMenu) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            switch menu {
-            case .share:
-                menuButton("Export to Markdown…", action: model.exportMarkdown)
-                menuButton("Export to OPML…", action: model.exportOPML)
-                menuButton("Export to Anki (TSV)…", action: model.exportAnki)
-                Divider().padding(.vertical, 3)
-                menuButton("Import MarginNote 3…", action: model.importMarginNote)
-            case .settings:
-                Text("View Mode")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 4)
-                    .accessibilityAddTraits(.isHeader)
-                modeButton("Document Only (1-View)", mode: .readerOnly)
-                modeButton("Split View (2-View)", mode: .splitView)
-                modeButton("Three View (3-View)", mode: .threeView)
-                modeButton("MindMap Only", mode: .mindMapOnly)
-                Divider().padding(.vertical, 3)
-                menuButton("Review Flashcards", action: model.startReview)
+        let mode: NotebookViewMode = switch model.workspaceMode {
+        case .readerOnly: .document
+        case .splitView: .split
+        case .threeView: .three
+        case .mindMapOnly: .map
+        }
+        let contents: StudyToolbarMenu.Contents = menu == .share
+            ? .share : .settings(current: mode, hasDocument: true)
+        return StudyToolbarMenu(contents) { action in
+            self.menu = nil
+            switch action {
+            case .mode(let selected):
+                model.workspaceMode = switch selected {
+                case .document: .readerOnly
+                case .split: .splitView
+                case .three: .threeView
+                case .map: .mindMapOnly
+                }
+            case .review: model.startReview()
+            case .markdown: model.exportMarkdown()
+            case .opml: model.exportOPML()
+            case .anki: model.exportAnki()
+            case .importMarginNote: model.importMarginNote()
             }
-        }
-        .padding(6)
-    }
-
-    private func modeButton(_ title: String, mode: WorkspaceViewMode) -> some View {
-        menuButton(title, isSelected: model.workspaceMode == mode) {
-            model.workspaceMode = mode
-        }
-    }
-
-    private func menuButton(_ title: String, isSelected: Bool? = nil, action: @escaping () -> Void) -> some View {
-        StudyToolbarMenuButton(title: title, isSelected: isSelected) {
-            menu = nil
-            action()
         }
     }
 }
@@ -186,41 +174,5 @@ private struct StudyToolbarMenuAnchor: PreferenceKey {
 
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
         value = nextValue() ?? value
-    }
-}
-
-private struct StudyToolbarMenuButton: View {
-    var title: String
-    var isSelected: Bool?
-    var action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                if let isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
-                        .opacity(isSelected ? 1 : 0)
-                        .frame(width: 14)
-                        .accessibilityHidden(true)
-                }
-                Text(title)
-                    .font(.system(size: 12))
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                isHovered ? Color(nsColor: .selectedContentBackgroundColor).opacity(0.15) : .clear,
-                in: RoundedRectangle(cornerRadius: 5)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected == true ? .isSelected : [])
-        .onHover { isHovered = $0 }
     }
 }

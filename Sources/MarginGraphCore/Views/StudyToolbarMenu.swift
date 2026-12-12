@@ -1,0 +1,126 @@
+import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
+
+public enum NotebookViewMode: String, CaseIterable {
+    case document = "Document Only (1-View)"
+    case split = "Split View (2-View)"
+    case three = "Three View (3-View)"
+    case map = "MindMap Only"
+}
+
+/// Keep the primary notebook commands in the same order on both platforms.
+/// A touch host can append a single entry for actions from other Mac menus.
+public struct StudyToolbarMenu: View {
+    public static let width: CGFloat = 218
+    public enum Contents {
+        case settings(current: NotebookViewMode?, hasDocument: Bool)
+        case share
+    }
+    public enum Action {
+        case mode(NotebookViewMode), review, markdown, opml, anki, importMarginNote
+    }
+
+    private let contents: Contents
+    private let more: (() -> Void)?
+    private let perform: (Action) -> Void
+
+    public init(_ contents: Contents, more: (() -> Void)? = nil, perform: @escaping (Action) -> Void) {
+        self.contents = contents
+        self.more = more
+        self.perform = perform
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            switch contents {
+            case .share:
+                item("Export to Markdown…", .markdown)
+                item("Export to OPML…", .opml)
+                item("Export to Anki (TSV)…", .anki)
+                Divider().padding(.vertical, 3)
+                item("Import MarginNote 3…", .importMarginNote)
+                if let more { StudyToolbarMenuButton(title: "More export options", forward: true, action: more) }
+            case .settings(let current, let hasDocument):
+                Text("View Mode")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 4)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(hasDocument ? NotebookViewMode.allCases : [.map], id: \.self) { mode in
+                    item(mode.rawValue, .mode(mode), selected: current == mode)
+                }
+                Divider().padding(.vertical, 3)
+                item("Review Flashcards", .review)
+                if let more { StudyToolbarMenuButton(title: "More notebook actions", forward: true, action: more) }
+            }
+        }
+        .padding(6)
+    }
+
+    private func item(_ title: String, _ action: Action, selected: Bool? = nil) -> some View {
+        StudyToolbarMenuButton(title: title, isSelected: selected) { perform(action) }
+    }
+}
+
+private struct StudyToolbarMenuButton: View {
+    let title: String
+    let isSelected: Bool?
+    let forward: Bool
+    let action: () -> Void
+    #if os(iOS)
+    private let hoverColor = Color.accentColor
+    @ScaledMetric(relativeTo: .caption) private var textSize: CGFloat = 12
+    #else
+    private let textSize: CGFloat = 12
+    private let hoverColor = Color(nsColor: .selectedContentBackgroundColor)
+    #endif
+
+    @State private var isHovered = false
+
+    init(title: String, isSelected: Bool? = nil, forward: Bool = false, action: @escaping () -> Void) {
+        self.title = title
+        self.isSelected = isSelected
+        self.forward = forward
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if let isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+                        .opacity(isSelected ? 1 : 0)
+                        .frame(width: 14)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .font(.system(size: textSize))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if forward {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            #if os(iOS)
+            .frame(minHeight: 32)
+            #endif
+            .background(
+                isHovered ? hoverColor.opacity(0.15) : .clear,
+                in: RoundedRectangle(cornerRadius: 5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected == true ? .isSelected : [])
+        .onHover { isHovered = $0 }
+    }
+}

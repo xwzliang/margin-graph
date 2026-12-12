@@ -274,7 +274,7 @@ extension HighlightRect {
 }
 
 enum NotebookMenuAnchor: String {
-  case settings, share, document, bookmarks, contents, appearance, documents, documentPane
+  case settings, share, document, bookmarks, contents, appearance, documents, documentPane, studyPane
   var isDocumentPanel: Bool { self == .bookmarks || self == .contents || self == .appearance || self == .documents }
 }
 
@@ -282,6 +282,23 @@ struct OptionsAnchor: PreferenceKey {
   static var defaultValue: [NotebookMenuAnchor: Anchor<CGRect>] { [:] }
   static func reduce(value: inout [NotebookMenuAnchor: Anchor<CGRect>], nextValue: () -> [NotebookMenuAnchor: Anchor<CGRect>]) {
     value.merge(nextValue(), uniquingKeysWith: { _, next in next })
+  }
+}
+
+private struct StudyMenuScroll<Content: View>: View {
+  let availableHeight: CGFloat
+  @ViewBuilder let content: () -> Content
+  @State private var height: CGFloat = 0
+
+  var body: some View {
+    ScrollView {
+      content()
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+    }
+    .scrollBounceBehavior(.basedOnSize)
+    .frame(height: min(height, availableHeight))
+    .accessibilityIdentifier("notebook.actionPanel")
+    .accessibilityAddTraits(.isModal)
   }
 }
 
@@ -812,7 +829,10 @@ struct Reader: View {
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
   @Environment(\.dismiss) private var leaveNotebook
-  private enum PaneMenu { case settings, share, documentActions, bookmarks, contents, appearance, documents }
+  @Environment(\.showMarginNoteImport) private var showMarginNoteImport
+  private enum PaneMenu {
+    case settings, notebookActions, share, exportOptions, documentActions, bookmarks, contents, appearance, documents
+  }
   @State private var paneMenu: PaneMenu?
   @State private var fromDocument = false
   @State private var savedPages: Set<Int> = []
@@ -1142,7 +1162,7 @@ struct Reader: View {
     if paneMenu == .contents { return .contents }
     if paneMenu == .appearance { return .appearance }
     if fromDocument { return .document }
-    return paneMenu == .share ? .share : .settings
+    return paneMenu == .share || paneMenu == .exportOptions ? .share : .settings
   }
 
   private var workspace: some View {
@@ -1769,28 +1789,32 @@ struct Reader: View {
     }
   }
 
+  private func performStudyAction(_ action: StudyToolbarMenu.Action, layout: NotebookLayoutActions) {
+    closeMenu()
+    switch action {
+    case .mode(let choice): layout.selectViewMode(choice)
+    case .review: review = true
+    case .importMarginNote: showMarginNoteImport.wrappedValue = true
+    case .markdown:
+      store.run {
+        share = try SharedFile(topic.exportBasename + ".md", text: MarkdownExporter.export(topic: topic, cards: cards))
+      }
+    case .opml:
+      store.run {
+        share = try SharedFile(topic.exportBasename + ".opml", text: OPMLExporter.export(topic: topic, cards: cards))
+      }
+    case .anki:
+      store.run {
+        share = try SharedFile(topic.exportBasename + "-anki.tsv", text: AnkiExporter.export(topic: topic, cards: cards))
+      }
+    }
+  }
+
   @ViewBuilder private var exportItems: some View {
     row("Export to MarginNote Package (.marginpkg)…") {
       store.exportPackage(.notebook(topic.id)) { share = $0 }
     }
     row("Share Org", action: exportOrg)
-    row("Share Markdown") {
-      store.run {
-        share = try SharedFile(
-          "Notebook.md", text: MarkdownExporter.export(topic: topic, cards: cards))
-      }
-    }
-    row("Share Anki TSV") {
-      store.run {
-        share = try SharedFile("Notebook.tsv", text: AnkiExporter.export(cards: cards))
-      }
-    }
-    row("Share OPML") {
-      store.run {
-        share = try SharedFile(
-          "Notebook.opml", text: OPMLExporter.export(topic: topic, cards: cards))
-      }
-    }
     if let book = pages.book, pages.view.document != nil {
       if pages.hidesPageNumbers {
         row("Share PDF without page numbers") { sharePDF(highlighted: nil) }
@@ -1863,13 +1887,6 @@ struct Reader: View {
 
   @ViewBuilder private func settingsItems(_ layout: NotebookLayoutActions) -> some View {
     row("New card", systemImage: "plus", action: newCard)
-    Text("View Mode").font(.caption).foregroundStyle(.secondary)
-      .padding(.horizontal, 8).accessibilityAddTraits(.isHeader)
-    ForEach(pages.book == nil ? [.map] : NotebookViewMode.allCases, id: \.self) { choice in
-      row(choice.rawValue, systemImage: choice == layout.viewMode && layout.current != "Outline" ? "checkmark" : nil) {
-        layout.selectViewMode(choice)
-      }
-    }
     row("Outline", systemImage: layout.current == "Outline" ? "checkmark" : nil) { layout.choose("Outline") }
     if layout.canSplit {
       row(layout.both ? "Hide document" : "Show document", action: layout.toggleDocument)
@@ -1877,7 +1894,6 @@ struct Reader: View {
     if layout.both { row("Swap panes", action: layout.swap) }
     if layout.canStack { row(layout.across ? "Stack panes" : "Place panes side by side", action: layout.stack) }
     Divider()
-    row("Review", systemImage: "rectangle.stack") { review = true }
     row("Mind maps", systemImage: "square.3.layers.3d") { layerSheet = .manage }
     row("Rename notebook") {
       title = topic.title
@@ -1895,7 +1911,7 @@ struct Reader: View {
 
     if pages.book != nil { row("Document actions") { paneMenu = .documentActions } }
     row(reference.map { "Citation · " + $0.key } ?? "Choose BibTeX citation", systemImage: "book.closed") { bibliography = true }
-    DisclosureGroup("Share / Export") { exportItems }
+    row("Share / Export", systemImage: "square.and.arrow.up") { paneMenu = .share }
   }
 
   private func undoRedo(_ redo: Bool, width: CGFloat) -> some View {
@@ -1923,7 +1939,7 @@ struct Reader: View {
       PaneTool(title: "Edit Card", icon: "square.and.pencil", width: width, style: .study) {
         editing = cards.first(where: { $0.id == selected }) ?? displayed.first ?? cards.first
       }.disabled(cards.isEmpty)
-      PaneTool(title: "Share / Export", icon: "square.and.arrow.up", width: width, style: .share, selected: paneMenu == .share) {
+      PaneTool(title: "Share / Export", icon: "square.and.arrow.up", width: width, style: .share, selected: paneMenu == .share || paneMenu == .exportOptions) {
         options = nil
         fromDocument = false
         paneMenu = .share
@@ -1935,7 +1951,7 @@ struct Reader: View {
         layout.choose("Map")
         if mapSearch.presented { mapSearch.close() } else { mapSearch.presented = true }
       }.keyboardShortcut("f", modifiers: .command)
-      PaneTool(title: "Notebook Settings", icon: "ellipsis", width: width, style: .study, selected: paneMenu == .settings) {
+      PaneTool(title: "Notebook Settings", icon: "ellipsis", width: width, style: .study, selected: paneMenu == .settings || paneMenu == .notebookActions) {
         options = nil
         fromDocument = false
         paneMenu = .settings
@@ -2034,13 +2050,48 @@ struct Reader: View {
       row(pageNumberTitle, systemImage: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle", action: togglePageNumbers)
       row("More document actions") { fromDocument = true; paneMenu = .documentActions }
       if !layout.both { row("Notebook Settings") { fromDocument = true; paneMenu = .settings } }
+    } else if paneMenu == .documentActions {
+      documentItems
+    }
+  }
+
+  @ViewBuilder private func studyMenuItems(_ layout: NotebookLayoutActions) -> some View {
+    if paneMenu == .notebookActions || paneMenu == .exportOptions {
+      let notebook = paneMenu == .notebookActions
+      VStack(alignment: .leading, spacing: 2) {
+        row(notebook ? "Notebook Settings" : "Share / Export", systemImage: "chevron.left") {
+          paneMenu = notebook ? .settings : .share
+        }
+        .accessibilityLabel(notebook ? "Back to Notebook Settings" : "Back to Share / Export")
+        Divider()
+        if notebook { settingsItems(layout) } else { exportItems }
+      }.padding(6).font(.subheadline)
     } else {
-      switch paneMenu {
-      case .settings: settingsItems(layout)
-      case .share: exportItems
-      case .documentActions: documentItems
-      case .bookmarks, .contents, .appearance, .documents, nil: EmptyView()
+      let settings = paneMenu == .settings
+      let contents: StudyToolbarMenu.Contents = settings
+        ? .settings(current: layout.current == "Outline" ? nil : layout.viewMode, hasDocument: pages.book != nil)
+        : .share
+      StudyToolbarMenu(contents, more: {
+        paneMenu = settings ? .notebookActions : .exportOptions
+      }) { action in performStudyAction(action, layout: layout) }
+    }
+  }
+
+  private func studyPanel(_ layout: NotebookLayoutActions, button: CGRect, pane: CGRect) -> some View {
+    let anchor = button.offsetBy(dx: -pane.minX, dy: -pane.minY)
+    let room = max(anchor.minY, pane.height - anchor.maxY)
+    return ZStack(alignment: .topLeading) {
+      Button(action: closeMenu) { Color.clear.contentShape(Rectangle()) }
+        .buttonStyle(.plain).accessibilityLabel("Close notebook menu")
+        .keyboardShortcut(.cancelAction)
+      InWindowPopoverContainer(anchorFrame: anchor, containerWidth: pane.width, containerHeight: pane.height,
+                               popoverWidth: StudyToolbarMenu.width, onDismiss: closeMenu) {
+        StudyMenuScroll(availableHeight: max(0, room - 24)) { studyMenuItems(layout) }
+          .id(paneMenu)
+          .accessibilityAction(.escape, closeMenu)
       }
+      .frame(width: pane.width, height: pane.height)
+      .offset(x: pane.minX, y: pane.minY)
     }
   }
 
@@ -2081,8 +2132,11 @@ struct Reader: View {
   }
 
   @ViewBuilder private func workspacePanel(_ layout: NotebookLayoutActions, button: CGRect, size: CGSize,
-                                            document: CGRect) -> some View {
-    if let menuAnchor, menuAnchor.isDocumentPanel, let book = pages.book {
+                                            pane: CGRect) -> some View {
+    if paneMenu == .settings || paneMenu == .share || paneMenu == .notebookActions || paneMenu == .exportOptions {
+      studyPanel(layout, button: button, pane: pane)
+    } else if let menuAnchor, menuAnchor.isDocumentPanel, let book = pages.book {
+      let document = pane
       let panelName = menuAnchor.rawValue
       let panelWidth: CGFloat = switch menuAnchor {
       case .documents: 360

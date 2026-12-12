@@ -2709,7 +2709,7 @@ final class AppModel: ObservableObject {
         guard let topic = selectedTopic else { return }
         saveExport(
             content: MarkdownExporter.export(topic: topic, cards: mindMapCards),
-            suggestedName: "\(safeFilename(topic.title)).md",
+            suggestedName: "\(topic.exportBasename).md",
             type: UTType(filenameExtension: "md") ?? .plainText
         )
     }
@@ -2718,7 +2718,7 @@ final class AppModel: ObservableObject {
         guard let topic = selectedTopic else { return }
         saveExport(
             content: OPMLExporter.export(topic: topic, cards: mindMapCards),
-            suggestedName: "\(safeFilename(topic.title)).opml",
+            suggestedName: "\(topic.exportBasename).opml",
             type: UTType(filenameExtension: "opml") ?? .xml
         )
     }
@@ -2807,7 +2807,7 @@ final class AppModel: ObservableObject {
         guard let topic = selectedTopic else { return }
         saveExport(
             content: AnkiExporter.export(topic: topic, cards: mindMapCards),
-            suggestedName: "\(safeFilename(topic.title))-anki.tsv",
+            suggestedName: "\(topic.exportBasename)-anki.tsv",
             type: .tabSeparatedText
         )
     }
@@ -2932,10 +2932,6 @@ final class AppModel: ObservableObject {
         } else {
             save(panel.runModal())
         }
-    }
-
-    private func safeFilename(_ value: String) -> String {
-        value.replacingOccurrences(of: "/", with: "-")
     }
 
     private func ensureTopic() -> Topic {

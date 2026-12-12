@@ -1336,6 +1336,12 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testNotebookExportBasename() {
+    XCTAssertEqual(Topic(title: "Field notes").exportBasename, "Field notes")
+    XCTAssertEqual(Topic(title: "  Lab/笔记 ").exportBasename, "Lab-笔记")
+    XCTAssertEqual(Topic(title: "   ").exportBasename, "Notebook")
+  }
+
   func testDeckExportAndMembership() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Biology")

@@ -21,7 +21,7 @@ final class MobileTests: XCTestCase {
     let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
     XCTAssertTrue(notebook.waitForExistence(timeout: 12))
     notebook.tap()
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("Choose BibTeX citation")
     tap("Create citation from document")
     let author = app.textFields["citation-field-author"]
@@ -60,7 +60,7 @@ final class MobileTests: XCTestCase {
     tap("citation-Field notes")
     tap("Done")
     tap("Open notebook Field notes")
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("Citation · FieldNotes")
     XCTAssertTrue(app.buttons["Share BibTeX"].waitForExistence(timeout: 5))
     tap("Update reference files")
@@ -82,10 +82,10 @@ final class MobileTests: XCTestCase {
     tap("Remove location")
     XCTAssertFalse(location.exists)
     tap("Save Entry")
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("Citation · FieldNotes")
     tap("Clear citation")
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("Choose BibTeX citation")
     XCTAssertFalse(app.buttons["Clear citation"].exists)
     tap("Add Entry…")
@@ -482,7 +482,7 @@ final class MobileTests: XCTestCase {
     notebookDocumentAction("Previous page", in: app)
     XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
     if app.buttons["Restore study pane"].exists { tap("Restore study pane") }
-    notebookSetting("Review", in: app)
+    notebookSetting("Review Flashcards", in: app)
     jump()
     tap("Back")
     tap("library-Review")
@@ -543,7 +543,7 @@ final class MobileTests: XCTestCase {
     XCTAssertTrue(notebook.waitForExistence(timeout: 12), app.debugDescription)
     notebook.tap()
     openNotebookSettings(app)
-    tap("Review")
+    tap("Review Flashcards")
     XCTAssertTrue(app.staticTexts["Card 1 of 1"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["Close"].isHittable)
     capture("question")
@@ -662,13 +662,13 @@ final class MobileTests: XCTestCase {
     openSelectedEditor(app)
     tap("Cancel")
     openNotebookSettings(app)
-    tap("Review")
+    tap("Review Flashcards")
     tap("Show Answer")
     tap("Good")
     XCTAssertTrue(app.staticTexts["Review Complete"].waitForExistence(timeout: 5))
     tap("Done")
     openNotebookSettings(app)
-    tap("Review")
+    tap("Review Flashcards")
     XCTAssertTrue(app.staticTexts["No cards due"].waitForExistence(timeout: 5))
   }
 }
@@ -687,7 +687,7 @@ extension MobileTests {
     name.typeText("Research")
     app.buttons["Create"].tap()
     XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-    openNotebookSettings(app)
+    openNotebookActions(app)
     app.buttons["New card"].tap()
     let title = app.textViews["Title"]
     XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
@@ -701,11 +701,18 @@ extension MobileTests {
     openSelectedEditor(app)
     app.buttons["Cancel"].tap()
     app.buttons["Share / Export"].tap()
-    for label in ["Share Markdown", "Share OPML", "Share Org", "Share Anki TSV"] {
+    for label in ["Export to Markdown…", "Export to OPML…", "Export to Anki (TSV)…", "Import MarginNote 3…"] {
       let item = app.buttons[label]
       XCTAssertTrue(item.exists)
       XCTAssertTrue(app.frame.contains(item.frame))
     }
+    app.buttons["More export options"].tap()
+    XCTAssertTrue(app.buttons["Share Org"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Export to MarginNote Package (.marginpkg)…"].exists)
+    app.buttons["Back to Share / Export"].tap()
+    app.buttons["Export to Markdown…"].tap()
+    let save = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Save to Files'")).firstMatch
+    XCTAssertTrue(save.waitForExistence(timeout: 12), app.debugDescription)
   }
 }
 
@@ -1137,7 +1144,7 @@ extension MobileTests {
     tap("New notebook")
     enter("Name", "Research")
     tap("Create")
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("New card")
     enter("Title", "Recall")
     tap("Save")
@@ -1346,7 +1353,7 @@ extension MobileTests {
       .firstMatch
     XCTAssertTrue(notebook.waitForExistence(timeout: 12))
     notebook.tap()
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("New card")
     let title = app.textViews["Title"]
     title.tap()
@@ -1485,7 +1492,7 @@ extension MobileTests {
     XCTAssertTrue(notebook.waitForExistence(timeout: 12))
     notebook.tap()
     func create(_ name: String) {
-      openNotebookSettings(app)
+      openNotebookActions(app)
       tap("New card")
       let title = app.textViews["Title"]
       title.tap()
@@ -1650,7 +1657,7 @@ extension MobileTests {
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 6))
     if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
-      openNotebookSettings(app)
+      openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
     grip.doubleTap()
@@ -1944,7 +1951,7 @@ extension MobileTests {
     capture("Blank paper before swap")
     for name in ["Blank paper after swap", "Blank paper after return"] {
       let wasLeft = canvas.frame.midX < divider.frame.midX
-      openNotebookSettings(app)
+      openNotebookActions(app)
       app.buttons["Swap panes"].firstMatch.tap()
       let moved = NSPredicate { _, _ in (canvas.frame.midX < divider.frame.midX) != wasLeft }
       XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moved, object: app)], timeout: 5),
@@ -2041,7 +2048,7 @@ extension MobileTests {
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 6))
     if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
-      openNotebookSettings(app)
+      openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
     grip.doubleTap()
@@ -2121,7 +2128,7 @@ extension MobileTests {
     let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(divider.waitForExistence(timeout: 4))
     if abs(app.buttons["Collapse document"].frame.midY - divider.frame.midY) < 2 {
-      openNotebookSettings(app)
+      openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
     divider.doubleTap()
@@ -2173,7 +2180,7 @@ extension MobileTests {
     checkDrags()
     if app.frame.height >= 600 {
       func layout(_ name: String) {
-        openNotebookSettings(app)
+        openNotebookActions(app)
         let choice = app.buttons[name].firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 4))
         choice.tap()
@@ -3142,7 +3149,7 @@ extension MobileTests {
     XCTAssertTrue(grip.waitForExistence(timeout: 5), app.debugDescription)
     let collapse = app.buttons["Collapse document"]
     if wide && abs(collapse.frame.midY - grip.frame.midY) < 2 {
-      openNotebookSettings(app)
+      openNotebookActions(app)
       tap("Place panes side by side")
       XCTAssertEqual(collapse.frame.midX, grip.frame.midX, accuracy: 2)
     }
@@ -3163,7 +3170,7 @@ extension MobileTests {
       add(attachment)
     }
     let toolsOnLeft = find.frame.midX < map.frame.midX
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("Swap panes")
     let mirrored = 2 * position(initial) - resized
     let swapped = NSPredicate { _, _ in abs(position(grip.frame) - mirrored) <= 3 }
@@ -3185,7 +3192,7 @@ extension MobileTests {
       XCTAssertTrue(continuous.waitForNonExistence(timeout: 3))
       captureLayout("Swapped panes")
     }
-    openNotebookSettings(app)
+    openNotebookActions(app)
     captureLayout("Settings after swap")
     tap("Swap panes")
     let restored = NSPredicate { _, _ in abs(position(grip.frame) - resized) <= 3 }
@@ -3196,7 +3203,7 @@ extension MobileTests {
       app.buttons.matching(NSPredicate(format: "label ENDSWITH '%'")).firstMatch.tap()
     }
     tap("Zoom out")
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("Hide document")
     XCTAssertFalse(grip.exists)
     XCTAssertFalse(app.buttons["Find"].exists, app.debugDescription)
@@ -3208,13 +3215,13 @@ extension MobileTests {
     if !grip.exists { notebookSetting("Show document", in: app) }
     XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
     if wide {
-      openNotebookSettings(app)
+      openNotebookActions(app)
       tap("Stack panes")
       let collapse = app.buttons["Collapse document"]
       XCTAssertTrue(collapse.waitForExistence(timeout: 4))
       XCTAssertEqual(collapse.frame.midY, grip.frame.midY, accuracy: 2)
       XCTAssertGreaterThanOrEqual(abs(collapse.frame.midX - grip.frame.midX), 43)
-      openNotebookSettings(app)
+      openNotebookActions(app)
       tap("Place panes side by side")
       XCTAssertEqual(position(grip.frame), resized, accuracy: 3)
     }
@@ -3225,7 +3232,7 @@ extension MobileTests {
     let equalPanes = NSPredicate { _, _ in abs(position(grip.frame) - position(initial)) <= 3 }
     expectation(for: equalPanes, evaluatedWith: grip)
     waitForExpectations(timeout: 4)
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("Hide document")
     let field = app.textFields["Search cards and tags"]
     XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
@@ -3344,7 +3351,7 @@ extension MobileTests {
     name.tap()
     name.typeText("Research")
     tap("Create")
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("New card")
     let title = app.textViews["Title"]
     title.tap()
@@ -3478,7 +3485,7 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Active recall"].waitForExistence(timeout: 6), app.debugDescription)
     let fittedWidth = min(330, canvas.frame.width - 96)
     XCTAssertEqual(app.buttons["Active recall"].frame.width, fittedWidth, accuracy: 3)
-    openNotebookSettings(app)
+    openNotebookActions(app)
     tap("New card")
     let form = app.collectionViews["cardEditor.form"].firstMatch
     XCTAssertTrue(form.waitForExistence(timeout: 6))
@@ -3702,7 +3709,7 @@ extension MobileTests {
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 6))
     if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
-      openNotebookSettings(app)
+      openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
     func capture(_ name: String) {
@@ -3792,7 +3799,7 @@ extension MobileTests {
     let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
     XCTAssertTrue(grip.waitForExistence(timeout: 6))
     if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
-      openNotebookSettings(app)
+      openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
     let strip = app.scrollViews["document.tabs"]
@@ -3891,7 +3898,7 @@ extension MobileTests {
       XCTAssertTrue(maps.waitForExistence(timeout: 4))
       tap("Collapse document")
       XCTAssertFalse(first.exists)
-      openNotebookSettings(app)
+      openNotebookActions(app)
       tap("Show document")
       tap("Open bookmarks")
       dismissBookmarks(app)
@@ -4227,7 +4234,7 @@ extension MobileTests {
       button.tap()
     }
     func checkPaste(_ expected: String) {
-      if !app.buttons["New card"].firstMatch.isHittable { openNotebookSettings(app) }
+      if !app.buttons["New card"].firstMatch.isHittable { openNotebookActions(app) }
       tap("New card")
       let title = app.textViews["Title"]
       XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -4244,7 +4251,7 @@ extension MobileTests {
     tap("Lecture")
     for (label, expected) in [("Copy Title", "Lecture"), ("Copy Note Content", "Quoted passage"),
                               ("Copy Video Timestamp", "1:01:02")] {
-      openNotebookSettings(app)
+      openNotebookActions(app)
       tap("Copy from Card")
       if label == "Copy Title" {
         let timestamp = app.buttons["Copy Video Timestamp"].firstMatch
@@ -4520,7 +4527,7 @@ extension MobileTests {
     XCTAssertTrue(grip.waitForExistence(timeout: 5), app.debugDescription)
     let collapse = app.buttons["Collapse document"]
     if abs(collapse.frame.midY - grip.frame.midY) < 2 {
-      openNotebookSettings(app)
+      openNotebookActions(app)
       app.buttons["Place panes side by side"].tap()
     }
     grip.doubleTap()
@@ -4831,6 +4838,32 @@ extension MobileTests {
     XCTAssertEqual(app.buttons["note.format.bold"].value as? String, "On")
   }
 
+  func testNotebookImportFromShare() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText", "-sampleMarginNote"]
+    app.launch()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), app.debugDescription)
+      button.tap()
+    }
+    tap("book-Field notes")
+    chooseStudyMode("Map", in: app)
+    tap("Share / Export")
+    tap("Import MarginNote 3…")
+    XCTAssertTrue(app.alerts.buttons["New Library"].waitForExistence(timeout: 5))
+    app.alerts.buttons["Cancel"].tap()
+    XCTAssertTrue(app.buttons["Active recall"].waitForExistence(timeout: 5))
+    tap("Share / Export")
+    tap("Import MarginNote 3…")
+    tap("Current Library")
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 12), app.debugDescription)
+    chooseStudyMode("Outline", in: app)
+    XCTAssertTrue(app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS 'Archive card'")).firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+  }
+
   func testImportMarginNote() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -4850,7 +4883,7 @@ extension MobileTests {
     chooseStudyMode("Outline", in: app)
     XCTAssertTrue(app.descendants(matching: .any).matching(
       NSPredicate(format: "label CONTAINS 'Archive card'")).firstMatch.waitForExistence(timeout: 6), app.debugDescription)
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    tap("Back")
     openShelfMenu("Libraries", in: app)
     XCTAssertTrue(app.buttons["Share original MarginNote file"].waitForExistence(timeout: 5))
   }
@@ -5270,7 +5303,7 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Linked passage"].exists)
     deliver(alias)
     XCTAssertTrue(button("Linked passage").isSelected)
-    openNotebookSettings(app)
+    openNotebookActions(app)
     let copy = button("Copy Deep Link")
     XCTAssertTrue(app.frame.contains(copy.frame))
     copy.tap()
@@ -5438,12 +5471,19 @@ private func openNotebookSettings(_ app: XCUIApplication) {
   if !settings.exists { options.tap() }
   XCTAssertTrue(settings.waitForExistence(timeout: 5))
   tapVisibleCenter(settings, in: app)
+  XCTAssertTrue(app.buttons["More notebook actions"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+}
+
+private func openNotebookActions(_ app: XCUIApplication) {
+  openNotebookSettings(app)
+  app.buttons["More notebook actions"].firstMatch.tap()
   XCTAssertTrue(app.buttons["New card"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
 }
 
 private func notebookSetting(_ label: String, in app: XCUIApplication) {
   openNotebookSettings(app)
   let item = app.buttons[label].firstMatch
+  if !item.exists { app.buttons["More notebook actions"].firstMatch.tap() }
   XCTAssertTrue(item.waitForExistence(timeout: 5))
   tapVisibleCenter(item, in: app)
 }
@@ -5634,10 +5674,36 @@ extension MobileTests {
     button("Search MindMap").tap()
     XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 5))
     button("Search MindMap").tap()
+    func checkMenu(_ labels: [String]) {
+      let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+      let bounds = panel.frame
+      XCTAssertTrue(app.frame.contains(bounds))
+      XCTAssertEqual(bounds.width, 218, accuracy: 1)
+      XCTAssertLessThan(bounds.height, 270)
+      XCTAssertGreaterThanOrEqual(bounds.minX, study.minX)
+      XCTAssertLessThanOrEqual(bounds.maxX, study.maxX)
+      var previous = bounds.minY
+      for label in labels {
+        let frame = button(label).frame
+        XCTAssertTrue(bounds.insetBy(dx: -1, dy: -1).contains(frame), label)
+        XCTAssertGreaterThanOrEqual(frame.minY, previous - 0.5, label)
+        XCTAssertGreaterThanOrEqual(frame.height, 32 - 0.01, label)
+        previous = frame.maxY
+      }
+    }
     button("Notebook Settings").tap()
-    XCTAssertTrue(app.frame.contains(button("New card").frame))
+    checkMenu(["Document Only (1-View)", "Split View (2-View)", "Three View (3-View)",
+               "MindMap Only", "Review Flashcards", "More notebook actions"])
+    XCTAssertTrue(button(tablet ? "Split View (2-View)" : "MindMap Only").isSelected)
     capture("Study settings panel")
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.75)).tap()
+    let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.75))
+    outside.tap()
+    button("Share / Export").tap()
+    checkMenu(["Export to Markdown…", "Export to OPML…", "Export to Anki (TSV)…",
+               "Import MarginNote 3…", "More export options"])
+    capture("Study share panel")
+    outside.tap()
     if !tablet {
       device.orientation = .landscapeLeft
       XCTAssertTrue(button("Document Options").isHittable)

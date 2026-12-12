@@ -2898,6 +2898,28 @@ the fixed button. Wait for the panel to disappear, check the button
 is outside the scroll strip, tap its visible center and verify that
 the requested chapter becomes available.
 
+### Study menus in split workspaces
+
+The Study toolbar and the document toolbar can be on either side of
+the divider. Capture the owning pane's bounds along with the trigger.
+Resolve the trigger in that pane's coordinates and clamp the bubble
+there, including when the panes are stacked. Keep dismissal available
+across the rest of the window.
+
+A vertical ViewThatFits inside a maximum-height frame expanded the
+popover background to the bottom of the iPhone even though the menu
+rows were compact. XCTest reported the inner rows' 206-point width
+and missed the blank space. Measure the padded menu content inside
+one scroll view, cap its height to the available space, and check the
+actual viewport and rendered bubble. Give submenu back buttons distinct
+accessibility labels so they cannot be confused with toolbar triggers.
+
+Present the MarginNote destination prompt, file picker and conflict
+review on the enclosing navigation stack. Both the shelf and an open
+notebook must be able to request the same import without dismissing
+the reader on cancellation. A newly imported notebook can open in
+Document Only on a phone. Reveal the study pane before checking cards.
+
 ### Physical iPad pane swaps
 
 On the Mini, swapping panes from the anchored notebook menu could
