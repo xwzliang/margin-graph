@@ -336,7 +336,7 @@ final class MobileTests: XCTestCase {
     app.buttons["book-Field notes"].tap()
     let strip = app.scrollViews["PDF annotation tools"].firstMatch
     XCTAssertTrue(strip.waitForExistence(timeout: 6))
-    let commands = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Crop Excerpt", "Pen and marker", "Highlighter", "Eraser", "Text Box"]
+    let commands = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Crop Excerpt", "Pen and marker", "Highlighter", "Eraser", "Text Box", "Select Area"]
     let originalFrames = commands.map { strip.buttons[$0].firstMatch.frame }
     strip.buttons["Pen and marker"].firstMatch.tap()
     let surface = app.otherElements["Drawing surface"].firstMatch
@@ -741,7 +741,7 @@ extension MobileTests {
     let find = app.buttons["Find"].firstMatch
     let initial = find.frame
     XCTAssertTrue(visible("Hand / Drag") && visible("Capture area"))
-    if !visible("Text Box") {
+    if !visible("Select Area") {
       // SwiftUI includes the status area in the horizontal scroll view's
       // accessibility frame. Swipe at the actual toolbar button height.
       let y = initial.midY - app.frame.minY
@@ -749,7 +749,7 @@ extension MobileTests {
         CGVector(dx: strip.frame.maxX - app.frame.minX - 10, dy: y))
       start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -strip.frame.width, dy: 0)))
     }
-    let end = NSPredicate { _, _ in visible("Highlighter") && visible("Eraser") && visible("Text Box") }
+    let end = NSPredicate { _, _ in visible("Highlighter") && visible("Eraser") && visible("Text Box") && visible("Select Area") }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: end, object: app)], timeout: 5),
                    .completed, app.debugDescription)
     XCTAssertEqual(find.frame, initial)
@@ -761,7 +761,7 @@ extension MobileTests {
     app.buttons["Cancel"].firstMatch.tap()
     if grip.exists { grip.doubleTap() }
     device.orientation = .landscapeLeft
-    let expanded = NSPredicate { _, _ in visible("Hand / Drag") && visible("Text Box") }
+    let expanded = NSPredicate { _, _ in visible("Hand / Drag") && visible("Select Area") }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expanded, object: app)], timeout: 6),
                    .completed, app.debugDescription)
     XCTAssertTrue(app.frame.contains(strip.frame))
@@ -2617,6 +2617,74 @@ extension MobileTests {
     app.buttons["Capture area"].tap()
     XCTAssertTrue(last.waitForNonExistence(timeout: 5))
     XCTAssertFalse(first.exists || bar.exists)
+  }
+
+  func testSelectAreaInReader() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = tablet ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let strip = app.scrollViews["PDF annotation tools"].firstMatch
+    XCTAssertTrue(strip.waitForExistence(timeout: 6))
+    let area = strip.buttons["Select Area"].firstMatch
+    let contents = app.buttons["Table of contents"].firstMatch
+    let initial = contents.frame
+    func checkSelected() {
+      let ready = NSPredicate { _, _ in
+        area.exists && area.isSelected && strip.frame.insetBy(dx: -1, dy: -1).contains(area.frame)
+      }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: app)], timeout: 6),
+                     .completed, app.debugDescription)
+      XCTAssertEqual(contents.frame, initial)
+      XCTAssertFalse(app.otherElements["Page crop"].firstMatch.exists)
+    }
+    if tablet { area.tap() } else { notebookDocumentAction("Select Area", in: app) }
+    checkSelected()
+    let heading = app.otherElements["Field notes"].firstMatch
+    XCTAssertTrue(heading.waitForExistence(timeout: 5))
+    // Begin inside the first word. The Mac selection includes its leading letters.
+    let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.5))
+    let end = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+    let bar = app.scrollViews["PDF selection actions"].firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 5) && app.frame.contains(bar.frame))
+    for label in ["Start of selection", "End of selection"] {
+      let grip = app.descendants(matching: .any)[label].firstMatch
+      XCTAssertTrue(grip.exists && app.frame.contains(grip.frame), label)
+    }
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Select Area passage"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tapSelectionAction("Excerpt", in: app)
+    let excerpt = app.textFields.matching(NSPredicate(format: "value BEGINSWITH 'Field note'")).firstMatch
+    XCTAssertTrue(excerpt.waitForExistence(timeout: 5), app.debugDescription)
+    app.buttons["Cancel"].firstMatch.tap()
+    checkSelected()
+    // Tap the displayed coordinates so XCTest cannot auto-scroll for us.
+    tapVisibleCenter(strip.buttons["Text Box"].firstMatch, in: app)
+    let box = app.otherElements["Text box surface"].firstMatch
+    XCTAssertTrue(box.waitForExistence(timeout: 5))
+    tapVisibleCenter(app.buttons["Select Area"].firstMatch, in: app)
+    XCTAssertTrue(box.waitForNonExistence(timeout: 5))
+    checkSelected()
+    notebookDocumentAction("Hand / Drag", in: app)
+    let hand = strip.buttons["Hand / Drag"].firstMatch
+    XCTAssertTrue(hand.waitForExistence(timeout: 5) && hand.isSelected && strip.frame.insetBy(dx: -1, dy: -1).contains(hand.frame))
+    XCTAssertFalse(area.isSelected)
+    if !strip.frame.insetBy(dx: -1, dy: -1).contains(area.frame) {
+      let swipe = app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: strip.frame.maxX - app.frame.minX - 10, dy: contents.frame.midY - app.frame.minY))
+      swipe.press(forDuration: 0.05, thenDragTo: swipe.withOffset(CGVector(dx: -strip.frame.width, dy: 0)))
+    }
+    XCTAssertTrue(strip.frame.insetBy(dx: -1, dy: -1).contains(area.frame))
+    tapVisibleCenter(area, in: app)
+    checkSelected()
   }
 
   func testPDFTextDragAndHand() {
@@ -5508,8 +5576,8 @@ extension MobileTests {
     var docLabels = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Crop Excerpt", "Pen and marker", "Find", "Table of contents", "Bibliography",
                      "Add bookmark", "Open bookmarks", "Document Options"]
     let strip = app.scrollViews["PDF annotation tools"].firstMatch
-    if strip.frame.insetBy(dx: -1, dy: -1).contains(button("Text Box").frame) {
-      docLabels.insert(contentsOf: ["Highlighter", "Eraser", "Text Box"], at: 6)
+    if strip.frame.insetBy(dx: -1, dy: -1).contains(button("Select Area").frame) {
+      docLabels.insert(contentsOf: ["Highlighter", "Eraser", "Text Box", "Select Area"], at: 6)
     }
     checkRow(docLabels)
     let tab = button("Document tab Field notes")

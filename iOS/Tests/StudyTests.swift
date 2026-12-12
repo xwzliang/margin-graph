@@ -22,8 +22,9 @@ final class StudyTests: XCTestCase {
             XCTAssertTrue(row.showsPageNumbers)
           }
           XCTAssertGreaterThanOrEqual(row.width, 20)
-          XCTAssertEqual(row.scrolls, row.visible < 9)
-          let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + 16
+          XCTAssertEqual(row.scrolls, row.visible < MarginNotePDFTool.allCases.count)
+          let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + 17
+          if available >= CGFloat(fullCount) * 20 { XCTAssertFalse(row.scrolls) }
           if available >= CGFloat(fullCount) * 36 + 25 {
             XCTAssertFalse(row.scrolls)
             XCTAssertEqual(row.width, 36)
@@ -405,12 +406,24 @@ final class StudyTests: XCTestCase {
     }
     let title = try point("Field")
     let footer = try point("41")
+    let existing = view.gestureRecognizers ?? []
+    host.textTool = .text
+    let exact = try XCTUnwrap(host.textAnchor(at: title))
+    XCTAssertEqual(exact.1.x, view.convert(title, to: page).x, accuracy: 0.1)
+    host.textTool = .list
+    let word = try XCTUnwrap(host.textAnchor(at: title))
+    let first = try XCTUnwrap(pdf.findString("Field", withOptions: []).first)
+    XCTAssertEqual(word.1.x, first.bounds(for: page).minX, accuracy: 0.1)
+    XCTAssertLessThan(word.1.x, exact.1.x)
+    XCTAssertEqual(view.gestureRecognizers?.count, existing.count + 1)
     XCTAssertTrue(host.textAnchor(at: title)?.0 === page)
     XCTAssertNil(host.textAnchor(at: CGPoint(x: title.x, y: title.y + 38)))
     XCTAssertNotNil(host.textAnchor(at: footer))
     view.hidesPageNumbers = true
     XCTAssertNil(host.textAnchor(at: footer))
     XCTAssertTrue(host.textAnchor(at: title)?.0 === page)
+    host.textTool = nil
+    XCTAssertEqual(view.gestureRecognizers ?? [], existing)
   }
 
   @MainActor func testPrintedPageNumbersInSelectionsAndPackages() async throws {

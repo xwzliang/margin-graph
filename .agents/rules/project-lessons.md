@@ -2862,3 +2862,18 @@ so compare its current value with its value at the start of the draft.
 Adding then deleting a box must leave Save disabled. Replay only the
 draft on a clean copy of the source and verify the saved annotations
 before replacing the book. Leave other apps' annotations alone.
+
+### Select Area in the document toolbar
+
+The Mac's Select Area icon matches Table of Contents. The annotation
+button sits immediately after Text Box and starts a text selection
+at the first word's handle. Use the shared line resolver on release.
+Keep the ordinary Text Excerpt drag precise and leave image capture
+on its own gesture.
+
+On a compact iPhone, choosing a tool from More can reveal it at the
+trailing edge of the strip. XCTest reported the selected button as
+unhittable even with its frame inside the strip. Check the selected
+state, frame and result of tapping visible screen coordinates. Verify
+the tool changes after scrolling in both directions and returning
+from an ink draft. Keep the document utilities stationary.

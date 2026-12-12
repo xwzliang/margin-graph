@@ -38,15 +38,12 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   }()
   private var textStart: (PDFPage, CGPoint)?
   private let preview = CAShapeLayer()
-  var dragToSelect = false {
+  var textTool: MarginNotePDFTool? {
     didSet {
-      guard oldValue != dragToSelect else { return }
-      if dragToSelect {
-        pdf.addGestureRecognizer(textPan)
-      } else {
-        pdf.removeGestureRecognizer(textPan)
-        clearPreview()
-      }
+      guard oldValue != textTool else { return }
+      if oldValue != nil { pdf.removeGestureRecognizer(textPan) }
+      clearPreview()
+      if textTool != nil { pdf.addGestureRecognizer(textPan) }
     }
   }
 
@@ -57,6 +54,12 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     let location = pdf.convert(point, to: page)
     guard let word = pdf.readableSelection(page.selectionForWord(at: location)),
           pdf.convert(word.bounds(for: page), from: page).contains(point) else { return nil }
+    // Select Area follows the Mac reader's word anchor. Text Excerpt
+    // retains the exact starting character for partial-word selections.
+    if textTool == .list, let document = pdf.document,
+       let first = PDFHighlightResolver.lineRects(from: word, document: document).first {
+      return (page, first.handlePoint(start: true))
+    }
     return (page, location)
   }
 
@@ -83,7 +86,17 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     guard pan.state == .began || pan.state == .changed || pan.state == .ended,
           let (page, start) = textStart, let document = pdf.document, page.document === document,
           let end = pdf.page(for: point, nearest: true) else { clearPreview(); return }
-    let selection = pdf.readableSelection(document.selection(from: page, at: start, to: end, at: pdf.convert(point, to: end)))
+    let endPoint = pdf.convert(point, to: end)
+    // Snap on release only. Looking up every line on both pages while
+    // dragging is expensive, especially in long, multi-column papers.
+    let selection: PDFSelection?
+    if textTool == .list && pan.state == .ended {
+      selection = pdf.readableSelection(PDFHighlightResolver.selection(
+        in: document, startPage: document.index(for: page), startPoint: start,
+        endPage: document.index(for: end), endPoint: endPoint))
+    } else {
+      selection = pdf.readableSelection(document.selection(from: page, at: start, to: end, at: endPoint))
+    }
     if pan.state == .ended {
       clearPreview()
       if let selection { selectionBar.setDragSelection(selection) }
@@ -180,7 +193,7 @@ struct PDFSurface: UIViewRepresentable {
   let view: PDFView
   var passage: HighlightPassage? = nil
   var save: ((HighlightResize) -> Void)? = nil
-  var dragToSelect = false
+  var textTool: MarginNotePDFTool?
   var isLasso = false
   var capture: ((PDFCaptureRegion) -> Void)?
   var hasSelectedCard = false
@@ -199,7 +212,7 @@ struct PDFSurface: UIViewRepresentable {
     uiView.captureOverlay.isLasso = isLasso
     context.coordinator.tap.isEnabled = !isLasso
     context.coordinator.action = tapped
-    uiView.dragToSelect = dragToSelect
+    uiView.textTool = textTool
     uiView.captureOverlay.save = capture
     uiView.handles.save = save
     uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction,
@@ -208,7 +221,7 @@ struct PDFSurface: UIViewRepresentable {
   static func dismantleUIView(_ host: ReaderPDFHost, coordinator: Coordinator) {
     host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: nil)
     host.handles.save = nil
-    host.dragToSelect = false
+    host.textTool = nil
     host.captureOverlay.save = nil
     host.pdf.removeGestureRecognizer(coordinator.tap)
     coordinator.action = { _ in }
@@ -730,11 +743,12 @@ struct PDFToolLayout {
   init(available: CGFloat, split: Bool, reflow: Bool) {
     let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0)
     let capacity = Int(available / 22) - fixed
-    let tools = 9
+    let tools = MarginNotePDFTool.allCases.count
     showsPageNumbers = capacity >= 5
     // Keep Crop Excerpt and the pen in reach without moving the utilities.
     let minimum = min(6, max(4, Int(available / 20) - fixed - (showsPageNumbers ? 1 : 0)))
-    visible = min(tools, max(minimum, capacity - (showsPageNumbers ? 1 : 0)))
+    let allFit = available >= CGFloat(fixed + tools + 1) * 20
+    visible = allFit ? tools : min(tools, max(minimum, capacity - (showsPageNumbers ? 1 : 0)))
     scrolls = visible < tools
     let slots = CGFloat(fixed + visible + (showsPageNumbers ? 1 : 0))
     divider = scrolls ? 0 : min(25, max(0, available - 30 * slots))
@@ -1793,6 +1807,7 @@ struct Reader: View {
       row(MarginNotePDFTool.crop.tooltipTitle, systemImage: MarginNotePDFTool.crop.icon) { openCrop() }
       row("Draw on PDF", systemImage: "pencil.tip") { openInk(.pen) }
       row(MarginNotePDFTool.textbox.tooltipTitle, systemImage: MarginNotePDFTool.textbox.icon) { openInk(.textBox) }
+      row(MarginNotePDFTool.list.tooltipTitle, systemImage: MarginNotePDFTool.list.icon) { pdfTool = .list }
       row("Import PDF highlights") {
         importing = pages.book
       }
@@ -2259,19 +2274,34 @@ struct Reader: View {
   }
 
   private func annotationTools(_ tools: PDFToolLayout) -> some View {
+    ScrollViewReader { proxy in
+      annotationStrip(tools)
+        .onChange(of: pdfTool, initial: true) {
+          if tools.scrolls { proxy.scrollTo(pdfTool) }
+        }
+        .onChange(of: tools.visible) {
+          proxy.scrollTo(tools.scrolls ? pdfTool : .hand)
+        }
+    }
+  }
+
+  private func annotationStrip(_ tools: PDFToolLayout) -> some View {
     let width = tools.width
     return ScrollView(.horizontal) {
       HStack(spacing: 0) {
         ForEach([MarginNotePDFTool.hand, .text]) { tool in
           PaneTool(title: tool.tooltipTitle, icon: tool.icon, width: width,
                    selected: pdfTool == tool) { pdfTool = tool }
+            .id(tool)
         }
         PaneTool(title: "Capture area", icon: MarginNotePDFTool.marquee.icon, width: width,
                  selected: pdfTool == .marquee) { toggleCapture(.marquee) }
           .accessibilityHint(pdfTool == .marquee ? "Finish capture" : "Drag a rectangle to save an image card")
+          .id(MarginNotePDFTool.marquee)
         PaneTool(title: MarginNotePDFTool.lasso.tooltipTitle, icon: MarginNotePDFTool.lasso.icon,
                  width: width, selected: pdfTool == .lasso) { toggleCapture(.lasso) }
           .accessibilityHint("Trace an area, or tap corners and tap the first point to finish")
+          .id(MarginNotePDFTool.lasso)
         PaneTool(title: MarginNotePDFTool.crop.tooltipTitle, icon: MarginNotePDFTool.crop.icon,
                  width: width, selected: crop != nil, action: openCrop)
           .accessibilityHint("Adjust a page crop or recognize text before saving")
@@ -2288,6 +2318,10 @@ struct Reader: View {
         PaneTool(title: MarginNotePDFTool.textbox.tooltipTitle, icon: MarginNotePDFTool.textbox.icon,
                  width: width) { openInk(.textBox) }
           .accessibilityHint("Tap the PDF to add or edit text, or drag a box to move it")
+        PaneTool(title: MarginNotePDFTool.list.tooltipTitle, icon: MarginNotePDFTool.list.icon,
+                 width: width, selected: pdfTool == .list) { pdfTool = .list }
+          .accessibilityHint("Drag from a word to select a passage, then adjust its handles.")
+          .id(MarginNotePDFTool.list)
       }
       .scrollTargetLayout()
     }
@@ -2689,7 +2723,7 @@ struct Reader: View {
     } else if let pdf = pages.view.document {
       VStack(spacing: 0) {
         PDFSurface(view: pages.view, passage: ink == nil ? activeHighlight : nil, save: saveBoundary,
-                   dragToSelect: pdfTool == .text, isLasso: pdfTool == .lasso,
+                   textTool: pdfTool == .text || pdfTool == .list ? pdfTool : nil, isLasso: pdfTool == .lasso,
                    capture: capturingImage ? saveCapture : nil, hasSelectedCard: selected != nil,
                    covers: { !pages.owners(of: $0).isEmpty }, savedHighlight: findingText ? nil : savedHighlight, savedAction: savedAction,
                    selectionAction: findingText || ink != nil ? nil : selectionAction) { point in

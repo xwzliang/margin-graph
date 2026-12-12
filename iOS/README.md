@@ -142,14 +142,17 @@ device builds. The Mac app still builds through Swift Package Manager.
   buttons revisit earlier locations in that document. VoiceOver also offers
   **Go to Page…** on the active document tab.
 - **Hand / Drag** lets you scroll with one finger or touch and hold a word
-  to select it. Choose **Text Excerpt** to drag directly across words.
+  to select it. Choose **Text Excerpt** to start a drag at an exact character.
+  **Select Area** beside Text Box starts at the beginning of the touched
+  word and snaps the end to a line on release, like the Mac reader.
   Start on blank paper to scroll in either mode. Lift your finger to show
   the passage actions. Drag either blue handle to refine the selection
   before creating a card. These adjustments leave saved highlights and
   Undo history untouched. Switching document tabs restores **Hand / Drag**.
   In narrow panes, **More document actions** includes **Capture image
-  excerpt**, **Draw on PDF** and **Text Box**. **Document Options** also includes the
-  page number visibility setting.
+  excerpt**, **Draw on PDF**, **Text Box** and **Select Area**. Choosing a
+  selection tool here brings it into view in the toolbar. **Document
+  Options** also includes the page number visibility setting.
 - Select text in a PDF to show the Mac passage actions, followed by
   **Excerpt** and **Use selection in card**. Both are also under **More
   document actions**. Search results work as selections. Share an annotated
@@ -218,8 +221,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   within the page. Tap it again to edit or delete it, even after saving.
   Only boxes created by MarginGraph can be edited here. Text and ink
   share one draft and the same Undo and Redo controls.
-- **Text Excerpt**, **Capture area**, **Lasso Excerpt** and **Crop Excerpt**
-  stay available while drawing.
+- **Text Excerpt**, **Capture area**, **Lasso Excerpt**, **Crop Excerpt**
+  and **Select Area** stay available while drawing.
   If you have unsaved marks, choose **Save version** or **Discard
   changes** to switch tools, or **Keep drawing** to stay with the draft.
 - **Eraser** removes whole MarginGraph strokes, including ones saved earlier.
@@ -315,7 +318,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   44-point toolbar. The study toolbar provides Back, Undo, Redo, Outline,
   Edit Card, Share / Export, Org export, Search MindMap and Notebook Settings.
   Undo and Redo stay visible when unavailable. The document toolbar provides
-  rectangle, lasso and crop tools, ink, Text Box, search, contents, bibliography, bookmarks, reading appearance
+  rectangle, lasso and crop tools, ink, Text Box, Select Area, search,
+  contents, bibliography, bookmarks, reading appearance
   for reflowable documents and Document Options. The annotation tools return
   to a single fully visible group as the pane widens. The PDF uses a shadow-free half-point
   page break. Swapping panes moves each toolbar with its content. Drag the
