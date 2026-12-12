@@ -4843,6 +4843,8 @@ extension MobileTests {
     XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
     open()
     XCTAssertTrue(last.isSelected)
+    // Start a fresh modifier press after the previous test's keyboard session.
+    app.typeKey(.command, modifierFlags: [])
     app.typeKey(".", modifierFlags: .command)
     XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
   }

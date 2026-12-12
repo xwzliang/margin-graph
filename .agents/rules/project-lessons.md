@@ -2577,3 +2577,13 @@ The iOS system menu clipped the volume numbers of long titles even when
 XCTest could find each button by its full name. Wrap the titles in the
 reader's bounded panel. Check screenshots with a shared title prefix and
 verify the selected row, tab and close button inside their own viewports.
+
+### Verify panel shortcuts in consecutive simulator tests
+
+On iOS 18.1 the contents test passed alone but Command-period failed
+after the bookmarks test used the same shortcut. Send a standalone
+Command key press before the chord, as the editor test does. Keep the
+assertion that the panel disappears and run the two tests together.
+Changing the app to end text editing did not resolve the sequence.
+
+[Apple's XCTest key and modifier API](https://developer.apple.com/documentation/xcuiautomation/xcuielement/typekey(_:modifierflags:)-9ubn)
