@@ -1656,6 +1656,11 @@ extension MobileTests {
     center()
     tapVisibleCenter(app.buttons["Fit map"], in: app)
     capture("Scrollbars fit")
+    for name in ["Start", "Middle", "Finish"] {
+      let card = app.buttons[name]
+      XCTAssertFalse(overview.frame.intersects(card.frame), "\(name) \(card.frame), overview \(overview.frame)")
+      XCTAssertTrue(card.isHittable)
+    }
     tapVisibleCenter(app.buttons["Hide Overview Window"], in: app)
     capture("Scrollbars fit hidden")
     XCTAssertTrue(app.buttons["Start"].isHittable)

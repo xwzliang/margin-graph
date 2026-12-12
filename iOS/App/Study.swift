@@ -1369,6 +1369,7 @@ struct MapCornerLayout {
   let lift: CGFloat
   let fits: Bool
   let expanded: Bool
+  let overviewFrame: CGRect?
 
   init(viewport: CGSize, zoomWidth: CGFloat, modeCount: Int, preference: Bool?) {
     let overview = OverviewProjection.size
@@ -1385,6 +1386,10 @@ struct MapCornerLayout {
     expanded = fits && (preference ?? (viewport.height >= 2 * (topDistance + Self.gap) + Self.target))
     lift = expanded ? raisedBy : 0
     let trailing = expanded ? overview.width : Self.target
+    let height = expanded ? overview.height : Self.target
+    overviewFrame = fits ? CGRect(x: viewport.width - inset - trailing,
+                                  y: viewport.height - inset - lift - height,
+                                  width: trailing, height: height) : nil
     stackModes = modeCount > 0 && (rowWidth > width ||
       (fits && lift == 0 && rowWidth + Self.gap + trailing > width))
   }
@@ -1493,8 +1498,8 @@ private struct MobileCardContextMenu: View {
 }
 
 struct MobileMapFit {
-  let scale: CGFloat
-  let center: CGPoint
+  private(set) var scale: CGFloat
+  private(set) var center: CGPoint
 
   // A very large map can require less than 10%. Use the visible bounds,
   // independent of how far the imported cards are from the paper origin.
@@ -1505,23 +1510,59 @@ struct MobileMapFit {
                max(1, viewport.height - inset) / bounds.height)
   }
 
-  init(nodes: [CGRect], viewport: CGSize, showAll: Bool) {
+  init(nodes: [CGRect], viewport: CGSize, showAll: Bool, overview: CGRect? = nil) {
     var map = CanvasViewport(viewportSize: viewport)
     map.zoomToFit(nodes: nodes)
-    // Layer navigation preserves the Mac reading scale. An explicit Fit
-    // must also reveal distant cards when the Mac minimum would clip them.
-    if showAll, !nodes.isEmpty {
-      let bounds = nodes.reduce(CGRect.null) { $0.union($1) }
-      let visible = CGRect(origin: map.screenToCanvas(.zero),
-                           size: CGSize(width: viewport.width / map.zoomScale, height: viewport.height / map.zoomScale))
-      if !visible.contains(bounds) {
-        scale = min(map.zoomScale, Self.overviewScale(bounds: bounds, viewport: viewport))
-        center = CGPoint(x: bounds.midX, y: bounds.midY)
-        return
-      }
-    }
     scale = map.zoomScale
     center = map.screenToCanvas(CGPoint(x: viewport.width / 2, y: viewport.height / 2))
+    // Layer navigation preserves the Mac reading scale. An explicit Fit
+    // must also reveal distant cards when the Mac minimum would clip them.
+    guard showAll, !nodes.isEmpty else { return }
+    let bounds = nodes.reduce(CGRect.null) { $0.union($1) }
+    let visible = CGRect(origin: map.screenToCanvas(.zero),
+                         size: CGSize(width: viewport.width / scale, height: viewport.height / scale))
+    if !visible.contains(bounds) {
+      scale = min(scale, Self.overviewScale(bounds: bounds, viewport: viewport))
+      center = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+
+    // Empty paper beneath the overview is harmless. Only move the map if
+    // an actual card intersects the panel or its collapsed button.
+    guard let overview, !bounds.isEmpty else { return }
+    let gap = MapCornerLayout.gap
+    let panel = overview.insetBy(dx: -gap, dy: -gap)
+    let covered = CGRect(x: center.x + (panel.minX - viewport.width / 2) / scale,
+                         y: center.y + (panel.minY - viewport.height / 2) / scale,
+                         width: panel.width / scale, height: panel.height / scale)
+    guard nodes.contains(where: { covered.intersects($0) }) else { return }
+
+    // Moving a card just left of the panel can put it under the horizontal
+    // scrollbar. Leave room for the adjacent track in either direction.
+    let inset = MapControlMetrics.leading
+    let edge = MapCornerLayout.target + gap
+    let beside = CGRect(x: inset, y: inset, width: panel.minX - inset,
+                        height: viewport.height - edge - inset)
+    let above = CGRect(x: inset, y: inset, width: viewport.width - edge - inset,
+                       height: panel.minY - inset)
+    func placed(in area: CGRect) -> (scale: CGFloat, center: CGPoint, distance: CGFloat) {
+      guard area.size.width > 0, area.size.height > 0 else { return (0, center, 0) }
+      let next = min(scale, area.width / bounds.width, area.height / bounds.height)
+      let x = (bounds.midX - center.x) * next + viewport.width / 2
+      let y = (bounds.midY - center.y) * next + viewport.height / 2
+      let halfWidth = bounds.width * next / 2
+      let halfHeight = bounds.height * next / 2
+      let dx = min(max(x, area.minX + halfWidth), area.maxX - halfWidth) - x
+      let dy = min(max(y, area.minY + halfHeight), area.maxY - halfHeight) - y
+      let point = CGPoint(x: center.x - dx / next, y: center.y - dy / next)
+      return (next, point, hypot(dx, dy))
+    }
+    // Keep the largest reading scale, then prefer the shorter pan.
+    let left = placed(in: beside)
+    let up = placed(in: above)
+    let best = left.scale > up.scale || (left.scale == up.scale && left.distance < up.distance) ? left : up
+    guard best.scale > 0 else { return }
+    scale = best.scale
+    center = best.center
   }
 }
 
@@ -1593,20 +1634,24 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   private var minimumZoom: CGFloat {
-    min(0.1, MobileMapFit.overviewScale(bounds: bounds, viewport: viewportSize))
+    // Explicit Fit may have reserved space for the overview below 10%.
+    min(zoom, 0.1, MobileMapFit.overviewScale(bounds: bounds, viewport: viewportSize))
   }
 
   private var acceptsKeyboardCommands: Bool {
     !browsing && editingTitleID == nil && !search.presented && !arranging && menu == nil
   }
 
+  private var cornerLayout: MapCornerLayout {
+    MapCornerLayout(viewport: viewportSize, zoomWidth: zoomWidth,
+                    modeCount: browsing ? 0 : (freeform ? 2 : 1), preference: overviewExpanded)
+  }
+
   var body: some View {
     let scale = min(3, max(minimumZoom, zoom * (pinch?.factor ?? wheelFactor ?? 1)))
     let geometry = MapScrollGeometry(content: CGSize(width: width, height: height),
                                      viewport: viewportSize, scale: scale)
-    let corners = MapCornerLayout(viewport: viewportSize, zoomWidth: zoomWidth,
-                                  modeCount: browsing ? 0 : (freeform ? 2 : 1),
-                                  preference: overviewExpanded)
+    let corners = cornerLayout
     ScrollViewReader { proxy in
       VStack(spacing: 0) {
         GeometryReader { viewport in
@@ -1952,7 +1997,9 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   private func fitMap() {
-    let fit = MobileMapFit(nodes: Array(frames.values), viewport: viewportSize, showAll: !position.fitRequested)
+    let corners = cornerLayout
+    let fit = MobileMapFit(nodes: Array(frames.values), viewport: viewportSize, showAll: !position.fitRequested,
+                           overview: showsCanvasControls(lift: corners.lift) ? corners.overviewFrame : nil)
     position.fitRequested = false
     zoomCenter = nil
     zoom = fit.scale

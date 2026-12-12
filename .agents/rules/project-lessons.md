@@ -2646,3 +2646,16 @@ viewport. Applying it to a live swap changed a view of blank paper from
 120% to 60%. Capture the paper origin before changing the pane identity
 and use the existing resize path once on the new canvas. Test both swap
 directions at non-default zoom with the viewport between distant cards.
+
+### Keep edge cards reachable after Fit
+
+Test individual card frames against the overview in canvas coordinates.
+A sparse map can have empty paper beneath the overview even when its
+bounding box reaches the corner. Leave that map alone. On a collision,
+compare fitting above and beside the panel, including room for the
+adjacent scrollbar's touch target. Prefer the larger scale, then the
+shorter pan. Apply the adjustment only to explicit Fit.
+
+Check hittability with the overview still open. A six-point visual gap
+between a card and the overview was insufficient when the card moved
+into the horizontal scrollbar's touch area on a landscape iPhone.

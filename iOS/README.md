@@ -349,7 +349,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   the current pane size. Like the Mac, it can enlarge a small map up to
   150% and aligns maps with more than 15 cards to the upper left. If the
   Mac zoom would leave cards outside the pane, Fit zooms out farther and
-  centers the whole map. Tap the percentage to return to 100%.
+  centers the whole map. If an edge card would sit under the overview
+  or its reopen button, Fit moves the map clear and reduces the zoom
+  only when needed. Tap the percentage to return to 100%.
   The chevrons beside the divider
   collapse either pane. Use the split button to restore it.
 - Tap the magnifying glass in **Map** or press Command-F to search the
