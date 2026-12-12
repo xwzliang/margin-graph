@@ -107,6 +107,89 @@ final class MobileTests: XCTestCase {
     tap("Done")
   }
 
+  func testPDFTextBoxInReader() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let surface = app.otherElements["Text box surface"].firstMatch
+    let field = app.descendants(matching: .any)["pdf-box-text"].firstMatch
+    let save = app.buttons["Save"].firstMatch
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), label)
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    func begin() {
+      let strip = app.scrollViews["PDF annotation tools"].firstMatch
+      XCTAssertTrue(strip.waitForExistence(timeout: 6))
+      let tool = strip.buttons["Text Box"].firstMatch
+      if !strip.frame.insetBy(dx: -1, dy: -1).contains(tool.frame) {
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+          CGVector(dx: strip.frame.maxX - app.frame.minX - 10, dy: app.buttons["Find"].frame.midY - app.frame.minY))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -strip.frame.width, dy: 0)))
+      }
+      tap("Text Box")
+      XCTAssertTrue(surface.waitForExistence(timeout: 6))
+      XCTAssertFalse(save.isEnabled)
+    }
+    begin()
+    let center = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.52))
+    center.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["Apply"].firstMatch.isEnabled)
+    field.typeText("Read again")
+    tap("Blue")
+    tap("22 pt")
+    capture("PDF text editor")
+    tap("Apply")
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(save.isEnabled)
+    capture("PDF text placed")
+    tap("Undo")
+    XCTAssertFalse(save.isEnabled)
+    tap("Redo")
+    let destination = center.withOffset(CGVector(dx: 42, dy: 65))
+    center.press(forDuration: 0.12, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 0.15)
+    capture("PDF text moved")
+    destination.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 6))
+    XCTAssertEqual(field.value as? String, "Read again")
+    XCTAssertTrue(app.buttons["Blue"].firstMatch.isSelected)
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.15)).tap()
+    field.typeText(" soon")
+    XCTAssertEqual(field.value as? String, "Read again soon")
+    tap("Apply")
+    tap("Save")
+    tap("Save version")
+    XCTAssertTrue(surface.waitForNonExistence(timeout: 12))
+    capture("PDF text saved")
+    begin()
+    destination.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 6))
+    XCTAssertEqual(field.value as? String, "Read again soon")
+    XCTAssertTrue(app.buttons["Blue"].firstMatch.isSelected)
+    XCTAssertTrue(app.buttons["22 pt"].firstMatch.isSelected)
+    capture("PDF text reopened")
+    tap("Delete text box")
+    XCTAssertTrue(save.isEnabled)
+    tap("Undo")
+    XCTAssertFalse(save.isEnabled)
+    tap("Cancel")
+    XCTAssertTrue(surface.waitForNonExistence(timeout: 5))
+  }
+
   func testDrawOnPDF() {
     continueAfterFailure = false
     let device = XCUIDevice.shared, original = device.orientation
@@ -253,7 +336,7 @@ final class MobileTests: XCTestCase {
     app.buttons["book-Field notes"].tap()
     let strip = app.scrollViews["PDF annotation tools"].firstMatch
     XCTAssertTrue(strip.waitForExistence(timeout: 6))
-    let commands = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Crop Excerpt", "Pen and marker", "Highlighter", "Eraser"]
+    let commands = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Crop Excerpt", "Pen and marker", "Highlighter", "Eraser", "Text Box"]
     let originalFrames = commands.map { strip.buttons[$0].firstMatch.frame }
     strip.buttons["Pen and marker"].firstMatch.tap()
     let surface = app.otherElements["Drawing surface"].firstMatch
@@ -658,7 +741,7 @@ extension MobileTests {
     let find = app.buttons["Find"].firstMatch
     let initial = find.frame
     XCTAssertTrue(visible("Hand / Drag") && visible("Capture area"))
-    if !visible("Eraser") {
+    if !visible("Text Box") {
       // SwiftUI includes the status area in the horizontal scroll view's
       // accessibility frame. Swipe at the actual toolbar button height.
       let y = initial.midY - app.frame.minY
@@ -666,7 +749,7 @@ extension MobileTests {
         CGVector(dx: strip.frame.maxX - app.frame.minX - 10, dy: y))
       start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -strip.frame.width, dy: 0)))
     }
-    let end = NSPredicate { _, _ in visible("Highlighter") && visible("Eraser") }
+    let end = NSPredicate { _, _ in visible("Highlighter") && visible("Eraser") && visible("Text Box") }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: end, object: app)], timeout: 5),
                    .completed, app.debugDescription)
     XCTAssertEqual(find.frame, initial)
@@ -678,7 +761,7 @@ extension MobileTests {
     app.buttons["Cancel"].firstMatch.tap()
     if grip.exists { grip.doubleTap() }
     device.orientation = .landscapeLeft
-    let expanded = NSPredicate { _, _ in visible("Hand / Drag") && visible("Eraser") }
+    let expanded = NSPredicate { _, _ in visible("Hand / Drag") && visible("Text Box") }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expanded, object: app)], timeout: 6),
                    .completed, app.debugDescription)
     XCTAssertTrue(app.frame.contains(strip.frame))
@@ -5425,8 +5508,8 @@ extension MobileTests {
     var docLabels = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Crop Excerpt", "Pen and marker", "Find", "Table of contents", "Bibliography",
                      "Add bookmark", "Open bookmarks", "Document Options"]
     let strip = app.scrollViews["PDF annotation tools"].firstMatch
-    if strip.frame.insetBy(dx: -1, dy: -1).contains(button("Eraser").frame) {
-      docLabels.insert(contentsOf: ["Highlighter", "Eraser"], at: 6)
+    if strip.frame.insetBy(dx: -1, dy: -1).contains(button("Text Box").frame) {
+      docLabels.insert(contentsOf: ["Highlighter", "Eraser", "Text Box"], at: 6)
     }
     checkRow(docLabels)
     let tab = button("Document tab Field notes")

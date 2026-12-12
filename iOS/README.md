@@ -148,7 +148,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   before creating a card. These adjustments leave saved highlights and
   Undo history untouched. Switching document tabs restores **Hand / Drag**.
   In narrow panes, **More document actions** includes **Capture image
-  excerpt** and **Draw on PDF**. **Document Options** also includes the
+  excerpt**, **Draw on PDF** and **Text Box**. **Document Options** also includes the
   page number visibility setting.
 - Select text in a PDF to show the Mac passage actions, followed by
   **Excerpt** and **Use selection in card**. Both are also under **More
@@ -213,20 +213,26 @@ device builds. The Mac app still builds through Swift Package Manager.
   selected, scroll or pinch with two fingers. In **Pencil only** mode on
   iPad, one finger can also scroll. **Hand / Drag** shows page arrows
   and a page number you can tap to jump.
+- Choose **Text Box** beside the eraser, then tap the page to type a note.
+  Pick a color and size and tap **Apply**. Drag the box to reposition it
+  within the page. Tap it again to edit or delete it, even after saving.
+  Only boxes created by MarginGraph can be edited here. Text and ink
+  share one draft and the same Undo and Redo controls.
 - **Text Excerpt**, **Capture area**, **Lasso Excerpt** and **Crop Excerpt**
   stay available while drawing.
-  If you have unsaved strokes, choose **Save version** or **Discard
+  If you have unsaved marks, choose **Save version** or **Discard
   changes** to switch tools, or **Keep drawing** to stay with the draft.
 - **Eraser** removes whole MarginGraph strokes, including ones saved earlier.
   Other PDF marks and notebook highlights stay separate. Undo and redo work
   across pages while drawing. Tap the cross to cancel or the checkmark to
   save. Discarding a draft also restores any saved strokes you erased.
-- **Save version** writes standard PDF ink to a new local version shared
+- **Save version** writes standard PDF ink and free-text annotations to a new local version shared
   by all notebooks using that book. The original stays available through
   **Replace PDF or restore version**. A new version clears the redo branch
   and needs space for another PDF. Rewriting a signed PDF can invalidate
   its signature. Encrypted PDFs and PDFs that prohibit comments are excluded.
-- Ink travels with the PDF in folder transfers and **Share highlighted PDF**.
+- Ink and text boxes travel with the PDF in folder transfers and **Share highlighted PDF**.
+  Use **Import PDF Highlights…** to turn a saved text box into a card.
   To put handwriting on a study card, save the marks and capture an image
   excerpt. Pen and marker strokes themselves do not create cards.
 - **Document Options → Import PDF Highlights…** previews highlights, underlines,
@@ -309,7 +315,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   44-point toolbar. The study toolbar provides Back, Undo, Redo, Outline,
   Edit Card, Share / Export, Org export, Search MindMap and Notebook Settings.
   Undo and Redo stay visible when unavailable. The document toolbar provides
-  rectangle, lasso and crop tools, ink, search, contents, bibliography, bookmarks, reading appearance
+  rectangle, lasso and crop tools, ink, Text Box, search, contents, bibliography, bookmarks, reading appearance
   for reflowable documents and Document Options. The annotation tools return
   to a single fully visible group as the pane widens. The PDF uses a shadow-free half-point
   page break. Swapping panes moves each toolbar with its content. Drag the

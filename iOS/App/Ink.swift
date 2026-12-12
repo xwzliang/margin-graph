@@ -2,7 +2,7 @@ import PDFKit
 import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
 
-enum InkTool { case move, pen, marker, erase }
+enum InkTool { case move, pen, marker, erase, textBox }
 
 enum InkColor: String, CaseIterable, Sendable {
   case black, blue, red, green, yellow
@@ -74,6 +74,7 @@ struct InkStroke: Sendable {
 enum InkEdit: Sendable {
   case add(Int, InkStroke)
   case remove(Int, UUID)
+  case text(Int, UUID, PDFTextBox?)
 
   static func save(_ edits: [Self], book: Document, library: Library, db: Database) throws
     -> Document
@@ -82,14 +83,20 @@ enum InkEdit: Sendable {
       pdf.allowsCommenting
     else { throw DatabaseError.open("This PDF cannot be marked up.") }
     var expected: [Int: Set<UUID>] = [:]
+    var boxes: [Int: [UUID: PDFTextBox]] = [:]
     for edit in edits {
       let index: Int
       switch edit {
-      case .add(let i, _), .remove(let i, _): index = i
+      case .add(let i, _), .remove(let i, _), .text(let i, _, _): index = i
       }
       guard let page = pdf.page(at: index) else { throw ReplacementError.documentChanged }
       if expected[index] == nil {
         expected[index] = Set(page.annotations.compactMap(InkStroke.identifier))
+        boxes[index] = [:]
+        for box in page.annotations.compactMap(PDFTextBox.read) {
+          guard boxes[index]?[box.id] == nil else { throw ReplacementError.documentChanged }
+          boxes[index]?[box.id] = box
+        }
       }
       switch edit {
       case .add(_, let stroke):
@@ -100,6 +107,18 @@ enum InkEdit: Sendable {
         else { throw ReplacementError.documentChanged }
         page.removeAnnotation(annotation)
         expected[index]?.remove(id)
+      case .text(_, let id, let box):
+        if let old = page.annotations.first(where: { PDFTextBox.identifier($0) == id }) {
+          page.removeAnnotation(old)
+        } else if box == nil {
+          throw ReplacementError.documentChanged
+        }
+        if let box {
+          guard box.id == id, page.bounds(for: .cropBox).insetBy(dx: -0.01, dy: -0.01).contains(box.bounds)
+          else { throw ReplacementError.documentChanged }
+          page.addAnnotation(box.annotation())
+        }
+        boxes[index]?[id] = box
       }
     }
     let url = try SharedFile("Drawing.pdf").url
@@ -113,6 +132,16 @@ enum InkEdit: Sendable {
       else {
         throw DatabaseError.open("Could not verify saved ink. The current PDF is unchanged.")
       }
+      let reopened = page.annotations.compactMap(PDFTextBox.read)
+      guard let saved = boxes[index], reopened.count == saved.count,
+            reopened.allSatisfy({ box in
+              guard let original = saved[box.id] else { return false }
+              return original.text == box.text && original.color == box.color && original.size == box.size
+                && abs(original.bounds.minX - box.bounds.minX) < 0.1
+                && abs(original.bounds.minY - box.bounds.minY) < 0.1
+                && abs(original.bounds.maxX - box.bounds.maxX) < 0.1
+                && abs(original.bounds.maxY - box.bounds.maxY) < 0.1
+            }) else { throw DatabaseError.open("Could not verify saved text boxes. The current PDF is unchanged.") }
     }
     return try PendingPDF(book: book, library: library, action: .replace, url: url).apply(db: db)
   }
@@ -123,6 +152,9 @@ enum InkEdit: Sendable {
   @Published private(set) var tool: InkTool
   @Published private(set) var showsPalette = true
   @Published var pencilOnly = false
+  @Published var boxDraft: PDFBoxDraft?
+  var textColor = InkColor.black
+  var textSize: CGFloat = 16
   @Published var pen = InkColor.blue
   @Published var marker = InkColor.yellow
   @Published var size = 1
@@ -145,6 +177,7 @@ enum InkEdit: Sendable {
   // Adding and erasing the same draft stroke is a no-op. Keep its undo
   // history, but do not create a PDF revision or invalidate redo for it.
   private var changed = Set<UUID>()
+  private var originalBoxes: [UUID: PDFTextBox] = [:]
   var hasChanges: Bool { !changed.isEmpty }
   var edits: [InkEdit] { history.filter { changed.contains($0.id) }.map(\.edit) }
   var color: InkColor { tool == .marker ? marker : pen }
@@ -152,16 +185,13 @@ enum InkEdit: Sendable {
   struct Change {
     let edit: InkEdit
     let page: Int
-    let annotation: PDFAnnotation
+    let before: PDFAnnotation?
+    let after: PDFAnnotation?
     var id: UUID {
       switch edit {
       case .add(_, let stroke): return stroke.id
-      case .remove(_, let id): return id
+      case .remove(_, let id), .text(_, let id, _): return id
       }
-    }
-    var adds: Bool {
-      if case .add = edit { return true }
-      return false
     }
   }
   func go(_ index: Int) {
@@ -170,13 +200,17 @@ enum InkEdit: Sendable {
   }
   private func apply(_ change: Change, reversing: Bool, reveal: Bool = false) {
     guard let target = pages.view.document?.page(at: change.page) else { return }
-    changed.formSymmetricDifference([change.id])
-    if reveal && !pages.view.visiblePages.contains(target) { go(change.page) }
-    if change.adds != reversing {
-      target.addAnnotation(change.annotation)
+    let removed = reversing ? change.after : change.before
+    let added = reversing ? change.before : change.after
+    if case .text = change.edit {
+      if added.flatMap(PDFTextBox.read) == originalBoxes[change.id] { changed.remove(change.id) }
+      else { changed.insert(change.id) }
     } else {
-      target.removeAnnotation(change.annotation)
+      changed.formSymmetricDifference([change.id])
     }
+    if reveal && !pages.view.visiblePages.contains(target) { go(change.page) }
+    if let removed { target.removeAnnotation(removed) }
+    if let added { target.addAnnotation(added) }
     pages.view.annotationsChanged(on: target)
   }
   private func record(_ change: Change) {
@@ -187,9 +221,31 @@ enum InkEdit: Sendable {
   func draw(_ points: [CGPoint], on page: Int) {
     let stroke = InkStroke(points: points, width: width, color: color, marker: tool == .marker)
     do {
-      record(Change(edit: .add(page, stroke), page: page, annotation: try stroke.annotation()))
+      record(Change(edit: .add(page, stroke), page: page, before: nil, after: try stroke.annotation()))
     } catch { problem = error.localizedDescription }
   }
+  func applyText(_ draft: PDFBoxDraft, text: String?, color: InkColor, size: CGFloat) throws {
+    guard let page = pages.view.document?.page(at: draft.page) else { throw ReplacementError.documentChanged }
+    let box = try text.map {
+      try PDFTextBox.make(id: draft.original?.id ?? draft.id, text: $0, color: color, size: size,
+                          center: draft.center, page: page.bounds(for: .cropBox))
+    }
+    try setBox(on: draft.page, from: draft.original, to: box)
+    if box != nil { textColor = color; textSize = size }
+  }
+
+  func setBox(on index: Int, from old: PDFTextBox?, to new: PDFTextBox?) throws {
+    guard let page = pages.view.document?.page(at: index), let id = old?.id ?? new?.id,
+          !saving, new == nil || new?.id == id else { throw ReplacementError.documentChanged }
+    let existing = page.annotations.first { PDFTextBox.identifier($0) == id }
+    guard existing.flatMap(PDFTextBox.read) == old else { throw ReplacementError.documentChanged }
+    guard old != new else { return }
+    // Unlike a stroke, a box can be edited repeatedly. Compare each undo
+    // and redo against its pre-draft value, including a newly deleted box.
+    if !changed.contains(id) { originalBoxes[id] = old }
+    record(Change(edit: .text(index, id, new), page: index, before: existing, after: new?.annotation()))
+  }
+
   // A second finger can turn an eraser touch into a pinch. Hide hits
   // immediately, but leave history (including Redo) alone until lift.
   private var erasing: [Change] = []
@@ -200,15 +256,15 @@ enum InkEdit: Sendable {
         $0.shouldDisplay && InkStroke.hit($0, at: point, tolerance: 10 / max(pages.view.scaleFactor, 0.01))
       }), let id = InkStroke.identifier(mark)
     else { return }
-    erasing.append(Change(edit: .remove(page, id), page: page, annotation: mark))
+    erasing.append(Change(edit: .remove(page, id), page: page, before: mark, after: nil))
     mark.shouldDisplay = false
     pages.view.annotationsChanged(on: target)
   }
   func finishErase(commit: Bool) {
     for change in erasing {
-      change.annotation.shouldDisplay = true
+      change.before?.shouldDisplay = true
       if commit { record(change) }
-      else if let page = change.annotation.page { pages.view.annotationsChanged(on: page) }
+      else if let page = change.before?.page { pages.view.annotationsChanged(on: page) }
     }
     erasing.removeAll()
   }
@@ -393,6 +449,13 @@ struct InkOverlay: View {
           .buttonStyle(.borderless)
           .background(.regularMaterial, in: Capsule()).padding(.bottom, 10)
         }
+      } else if session.tool == .textBox {
+        PDFBoxSurface(session: session)
+        Text("Tap to add or edit text. Drag a box to move it.")
+          .font(.footnote).multilineTextAlignment(.center)
+          .padding(.horizontal, 12).padding(.vertical, 8)
+          .background(.regularMaterial, in: Capsule())
+          .padding(8).allowsHitTesting(false)
       } else {
         InkSurface(session: session).id(session.tool)
         if session.showsPalette && session.tool != .erase {
@@ -401,6 +464,7 @@ struct InkOverlay: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    .sheet(item: $session.boxDraft) { draft in PDFBoxEditor(session: session, draft: draft) }
     .alert("Go to page", isPresented: $jump) {
       TextField("Page", text: $number).keyboardType(.numberPad)
       Button("Go") { if let n = Int(number) { session.go(n - 1) } }
@@ -474,7 +538,7 @@ struct InkToolbar: View {
 
   var body: some View {
     let pencil = UIDevice.current.userInterfaceIdiom == .pad
-    NotebookToolbar(slots: pencil ? 13 : 12) { compactWidth, available in
+    NotebookToolbar(slots: pencil ? 14 : 13) { compactWidth, available in
       let layout = PDFToolLayout(available: available, split: split, reflow: library.canReflow(book))
       // Keep the same annotation positions when the whole strip fits.
       // In a scrolled strip bring every tool into reach for the draft.
@@ -502,6 +566,7 @@ struct InkToolbar: View {
             .offset(y: 9).allowsHitTesting(false)
         }
       tool(.erase, .eraser, width: width)
+      tool(.textBox, .textbox, width: width)
       if pencil {
         PaneTool(title: "Pencil only", icon: "applepencil", width: width, selected: session.pencilOnly) {
           session.pencilOnly.toggle()

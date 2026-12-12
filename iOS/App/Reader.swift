@@ -729,8 +729,8 @@ struct PDFToolLayout {
 
   init(available: CGFloat, split: Bool, reflow: Bool) {
     let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0)
-    let capacity = Int(available / 23) - fixed
-    let tools = 8
+    let capacity = Int(available / 22) - fixed
+    let tools = 9
     showsPageNumbers = capacity >= 5
     // Keep Crop Excerpt and the pen in reach without moving the utilities.
     let minimum = min(6, max(4, Int(available / 20) - fixed - (showsPageNumbers ? 1 : 0)))
@@ -1792,6 +1792,7 @@ struct Reader: View {
           systemImage: MarginNotePDFTool.lasso.icon) { toggleCapture(.lasso) }
       row(MarginNotePDFTool.crop.tooltipTitle, systemImage: MarginNotePDFTool.crop.icon) { openCrop() }
       row("Draw on PDF", systemImage: "pencil.tip") { openInk(.pen) }
+      row(MarginNotePDFTool.textbox.tooltipTitle, systemImage: MarginNotePDFTool.textbox.icon) { openInk(.textBox) }
       row("Import PDF highlights") {
         importing = pages.book
       }
@@ -2284,6 +2285,9 @@ struct Reader: View {
               .offset(y: 9).allowsHitTesting(false)
           }
         PaneTool(title: "Eraser", icon: MarginNotePDFTool.eraser.icon, width: width) { openInk(.erase) }
+        PaneTool(title: MarginNotePDFTool.textbox.tooltipTitle, icon: MarginNotePDFTool.textbox.icon,
+                 width: width) { openInk(.textBox) }
+          .accessibilityHint("Tap the PDF to add or edit text, or drag a box to move it")
       }
       .scrollTargetLayout()
     }

@@ -22,8 +22,8 @@ final class StudyTests: XCTestCase {
             XCTAssertTrue(row.showsPageNumbers)
           }
           XCTAssertGreaterThanOrEqual(row.width, 20)
-          XCTAssertEqual(row.scrolls, row.visible < 8)
-          let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + 15
+          XCTAssertEqual(row.scrolls, row.visible < 9)
+          let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + 16
           if available >= CGFloat(fullCount) * 36 + 25 {
             XCTAssertFalse(row.scrolls)
             XCTAssertEqual(row.width, 36)
@@ -489,6 +489,102 @@ final class StudyTests: XCTestCase {
     XCTAssertEqual(saved.notesText, "Keep 41")
     XCTAssertEqual(try Data(contentsOf: url), original)
     XCTAssertTrue(try XCTUnwrap(db.getCard(id: card.id)).highlightText.contains("Page 41"))
+  }
+
+  @MainActor func testPDFTextBoxPaletteRoundTrip() throws {
+    let pdf = PDFDocument()
+    let page = PDFPage()
+    pdf.insert(page, at: 0)
+    for (offset, color) in InkColor.allCases.enumerated() {
+      let box = try PDFTextBox.make(id: UUID(), text: color.rawValue, color: color, size: 22,
+                                    center: CGPoint(x: 120, y: 50 + 50 * offset), page: page.bounds(for: .cropBox))
+      let mark = box.annotation()
+      XCTAssertEqual(PDFTextBox.read(mark)?.color, color, String(describing: mark.fontColor))
+      page.addAnnotation(mark)
+    }
+    let saved = try XCTUnwrap(PDFDocument(data: try XCTUnwrap(pdf.dataRepresentation())))
+    let marks = try XCTUnwrap(saved.page(at: 0)).annotations
+    XCTAssertEqual(marks.count, InkColor.allCases.count)
+    for mark in marks {
+      let box = try XCTUnwrap(PDFTextBox.read(mark))
+      XCTAssertEqual(box.color.rawValue, box.text, String(describing: mark.fontColor))
+    }
+  }
+
+  @MainActor func testPDFTextBoxVersionsAndEditing() async throws {
+    let db = try Database(inMemory: true)
+    let fixture = try XCTUnwrap(PDFDocument(url: samplePDF()))
+    let second = try XCTUnwrap(fixture.page(at: 1))
+    second.rotation = 90
+    second.setBounds(CGRect(x: 15, y: 30, width: 370, height: 520), for: .cropBox)
+    let foreign = PDFAnnotation(bounds: CGRect(x: 40, y: 60, width: 120, height: 28), forType: .freeText,
+                                withProperties: nil)
+    foreign.contents = "Other app"
+    second.addAnnotation(foreign)
+    XCTAssertNil(PDFTextBox.read(foreign))
+    let url = library.root.appending(path: "Annotations.pdf")
+    XCTAssertTrue(fixture.write(to: url))
+    let book = try await library.importSource(url, db: db)
+    let bytes = try Data(contentsOf: library.source(book))
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+    pages.show(book, library: library, cards: [])
+    let page = try XCTUnwrap(pages.view.document?.page(at: 1))
+    let session = InkSession(pages: pages, tool: .textBox)
+    let draft = PDFBoxDraft(page: 1, center: CGPoint(x: 383, y: 546), original: nil)
+    XCTAssertThrowsError(try session.applyText(draft, text: "  ", color: .blue, size: 16))
+    XCTAssertThrowsError(try session.applyText(draft, text: String(repeating: "long line\n", count: 80),
+                                              color: .blue, size: 30))
+    XCTAssertFalse(session.hasChanges)
+    try session.applyText(draft, text: "Margin note", color: .blue, size: 22)
+    let original = try XCTUnwrap(page.annotations.compactMap(PDFTextBox.read).first)
+    XCTAssertEqual(original.color, .blue)
+    XCTAssertEqual(original.size, 22)
+    let bounds = page.bounds(for: .cropBox)
+    XCTAssertTrue(bounds.contains(original.bounds))
+    let moved = original.placed(at: CGPoint(x: 0, y: 0), in: bounds)
+    XCTAssertEqual(moved.bounds.origin, bounds.origin)
+    try session.setBox(on: 1, from: original, to: moved)
+    try session.setBox(on: 1, from: moved, to: nil)
+    XCTAssertFalse(session.hasChanges)
+    XCTAssertTrue(session.edits.isEmpty)
+    session.undo()
+    XCTAssertTrue(session.hasChanges)
+    session.undo()
+    XCTAssertEqual(page.annotations.compactMap(PDFTextBox.read), [original])
+    session.redo()
+    let edit = PDFBoxDraft(page: 1, center: CGPoint(x: 150, y: 230), original: moved)
+    let wording = "Read again\n复习"
+    try session.applyText(edit, text: wording, color: .red, size: 16)
+    session.draw([CGPoint(x: 10, y: 30), CGPoint(x: 80, y: 90)], on: 0)
+    let changed = try InkEdit.save(session.edits, book: book, library: library, db: db)
+    XCTAssertEqual(try Data(contentsOf: library.source(book)), bytes)
+    XCTAssertThrowsError(try InkEdit.save(session.edits, book: book, library: library, db: db))
+    pages.show(changed, library: library, cards: [])
+    let pdf = try XCTUnwrap(pages.view.document)
+    let reopened = try XCTUnwrap(pdf.page(at: 1))
+    XCTAssertTrue(reopened.annotations.contains { $0.contents == "Other app" })
+    XCTAssertEqual(pdf.page(at: 0)?.annotations.compactMap(InkStroke.identifier).count, 1)
+    let saved = try XCTUnwrap(reopened.annotations.compactMap(PDFTextBox.read).first)
+    XCTAssertEqual(saved.id, original.id)
+    XCTAssertEqual(saved.text, wording)
+    XCTAssertEqual(saved.color, .red)
+    XCTAssertEqual(saved.size, 16)
+    XCTAssertEqual(saved.bounds.midX, 150, accuracy: 0.1)
+    let cards = try PDFImport.extract(pdf, topic: UUID(), hash: changed.md5, cards: [])
+    XCTAssertTrue(cards.contains { $0.notesText == wording && $0.startPage == 1 })
+    let next = InkSession(pages: pages, tool: .textBox)
+    try next.setBox(on: 1, from: saved, to: nil)
+    next.undo()
+    XCTAssertFalse(next.hasChanges)
+    next.redo()
+    XCTAssertTrue(next.hasChanges)
+    next.discard()
+    XCTAssertEqual(reopened.annotations.compactMap(PDFTextBox.read), [saved])
+    try next.setBox(on: 1, from: saved, to: nil)
+    let removed = try InkEdit.save(next.edits, book: changed, library: library, db: db)
+    let final = try XCTUnwrap(PDFDocument(url: library.source(removed)))
+    XCTAssertEqual(final.page(at: 1)?.annotations.compactMap(\.contents), ["Other app"])
   }
 
   @MainActor func testInkVersionsAndTransfer() async throws {

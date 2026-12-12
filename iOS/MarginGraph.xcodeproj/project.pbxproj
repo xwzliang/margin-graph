@@ -123,6 +123,7 @@
 		2CDA0A0409264901A59CC635 /* MapKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E640F01D9B31409BA24927CA /* MapKeyboard.swift */; };
 		17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5185D85647492E88AB84F0 /* Review.swift */; };
 		75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27F9504C0AD420DA38F6F7A /* Ink.swift */; };
+		64C9120BBAB04017A8EB3217 /* PDFTextBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64C9120BBAB04017A8EB3218 /* PDFTextBox.swift */; };
 		5E602FE6076244D59D4DEDF1 /* MapLayers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335FF5AA658D40BCBFCA4A47 /* MapLayers.swift */; };
 		C9994F804D3549F3B34FD987 /* Database+PDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEBC63940BB14FB28C9FD890 /* Database+PDF.swift */; };
 		FCC819947534A94B1965B056 /* Database+Decks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F2A43C7F370D77D7BF24D93 /* Database+Decks.swift */; };
@@ -192,6 +193,7 @@
 		E640F01D9B31409BA24927CA /* MapKeyboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapKeyboard.swift; path = App/MapKeyboard.swift; sourceTree = "<group>"; };
 		EB5185D85647492E88AB84F0 /* Review.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Review.swift; path = App/Review.swift; sourceTree = "<group>"; };
 		C27F9504C0AD420DA38F6F7A /* Ink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Ink.swift; path = App/Ink.swift; sourceTree = "<group>"; };
+		64C9120BBAB04017A8EB3218 /* PDFTextBox.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFTextBox.swift; path = App/PDFTextBox.swift; sourceTree = "<group>"; };
 		335FF5AA658D40BCBFCA4A47 /* MapLayers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapLayers.swift; path = App/MapLayers.swift; sourceTree = "<group>"; };
 		33EB03A78DA3D83DA85E1ECA /* DeepLinkHandler.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DeepLinkHandler.swift; path = ../Sources/MarginGraphCore/DeepLink/DeepLinkHandler.swift; sourceTree = "<group>"; };
 		43352F4B96D88450EB346A21 /* Reader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Reader.swift; path = App/Reader.swift; sourceTree = "<group>"; };
@@ -370,6 +372,7 @@
 				E640F01D9B31409BA24927CA /* MapKeyboard.swift */,
 				EB5185D85647492E88AB84F0 /* Review.swift */,
 				C27F9504C0AD420DA38F6F7A /* Ink.swift */,
+				64C9120BBAB04017A8EB3218 /* PDFTextBox.swift */,
 				335FF5AA658D40BCBFCA4A47 /* MapLayers.swift */,
 				DA32A70EDAD2826830E1EEEA /* Transfer.swift */,
 			);
@@ -683,6 +686,7 @@
 				2CDA0A0409264901A59CC635 /* MapKeyboard.swift in Sources */,
 				17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */,
 				75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */,
+				64C9120BBAB04017A8EB3217 /* PDFTextBox.swift in Sources */,
 				5E602FE6076244D59D4DEDF1 /* MapLayers.swift in Sources */,
 				C731B2610D069F55B3C2A610 /* Transfer.swift in Sources */,
 				707178261AEE8293EAC5C384 /* OrgExporter.swift in Sources */,

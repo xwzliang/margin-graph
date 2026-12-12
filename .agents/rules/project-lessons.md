@@ -2848,3 +2848,17 @@ sheets. Orientation notifications arrive during the rotation animation.
 Wait for the window orientation, page aspect ratio and button hit targets
 before comparing selection sizes or taking a screenshot. A transient
 zero-width pane also needs a finite toolbar layout.
+
+### PDF text boxes and drawing history
+
+PDFKit converts free-text font colors when it builds a default appearance.
+Even an unsaved blue annotation can return RGB (0.017, 0.198, 1). Match
+our own boxes to the closest palette swatch. Compare the color after a
+drag and again after reopening the saved PDF. A check of the initial
+appearance alone misses the change to black on the first move.
+
+Track before and after annotations for undo. A box can change repeatedly,
+so compare its current value with its value at the start of the draft.
+Adding then deleting a box must leave Save disabled. Replay only the
+draft on a clean copy of the source and verify the saved annotations
+before replacing the book. Leave other apps' annotations alone.
