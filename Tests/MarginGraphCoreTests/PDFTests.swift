@@ -1068,6 +1068,49 @@ final class PDFTests: XCTestCase {
         XCTAssertEqual(dividerXExtreme, 320, "Divider should not go past minimum MindMap width")
     }
 
+    func testMixedSizeTabsRestoreTheTopPageAndOffsetTogether() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func book(_ name: String, width: CGFloat, height: CGFloat) throws -> PDFDocumentManager {
+            let url = folder.appendingPathComponent(name + ".pdf")
+            let doc = PDFDocument()
+            for i in 0..<2 {
+                let page = PDFPage()
+                page.setBounds(CGRect(x: 0, y: 0, width: width, height: height), for: .mediaBox)
+                doc.insert(page, at: i)
+            }
+            XCTAssertTrue(doc.write(to: url))
+            return try PDFDocumentManager(url: url)
+        }
+        let short = try book("Field notes", width: 420, height: 590)
+        let tall = try book("Companion", width: 595, height: 2589)
+        func pane(_ book: PDFDocumentManager, offset: CGFloat) -> MarginNotePDFContainerView {
+            MarginNotePDFContainerView(manager: book, cards: [], initialPageIndex: book === tall ? 1 : 0,
+                                       initialPageOffsetY: offset, onExcerpt: { _ in })
+        }
+        let host = NSHostingView(rootView: pane(tall, offset: 780))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 640),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        func reader(_ view: NSView) -> InteractivePDFView? {
+            if let pdf = view as? InteractivePDFView { return pdf }
+            return view.subviews.compactMap { reader($0) }.first
+        }
+        for (book, offset) in [(short, CGFloat(505)), (tall, 780), (short, 505)] {
+            host.rootView = pane(book, offset: offset)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            let view = try XCTUnwrap(reader(host))
+            XCTAssertTrue(view.document === book.document)
+            let position = try XCTUnwrap(view.currentVisiblePosition())
+            XCTAssertEqual(position.pageIndex, book === tall ? 1 : 0)
+            XCTAssertEqual(position.pageOffsetY, offset, accuracy: 2)
+            let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+            XCTAssertTrue(view.page(for: center, nearest: false) === book.document.page(at: 1))
+        }
+    }
+
     func testRestorePositionAndCurrentVisiblePosition() throws {
         let pdfView = InteractivePDFView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
         let doc = PDFDocument()

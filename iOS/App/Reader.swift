@@ -216,17 +216,9 @@ private struct PageCards: Identifiable {
     go(to: destination)
   }
 
-  // Like the Mac, store a distance in crop-box points. The top of the
-  // viewport can still lie on the page above PDFKit's current page.
   func visibleReadingPosition() -> (index: Int, offset: CGFloat)? {
-    guard let document, pendingReadingOffset == nil, !bounds.isEmpty else { return nil }
-    let top = CGPoint(x: bounds.midX, y: bounds.minY)
-    guard let page = topVisiblePage,
-          page.document === document else { return nil }
-    let box = page.bounds(for: .cropBox)
-    let offset = box.maxY - convert(top, to: page).y
-    guard offset.isFinite else { return nil }
-    return (document.index(for: page), min(box.height, max(0, offset)))
+    guard pendingReadingOffset == nil else { return nil }
+    return readingPositionAtTop()
   }
 
   override func copy(_ sender: Any?) {
@@ -236,13 +228,6 @@ private struct PageCards: Identifiable {
 }
 
 extension PDFView {
-  // PDFKit can switch currentPage as soon as the next page occupies
-  // most of the viewport. Resize and reopening should use the same edge.
-  fileprivate var topVisiblePage: PDFPage? {
-    guard displayMode == .singlePageContinuous else { return currentPage }
-    return page(for: CGPoint(x: bounds.midX, y: bounds.minY), nearest: true) ?? currentPage
-  }
-
   func readableSelection(_ selection: PDFSelection?) -> PDFSelection? {
     guard let selection, let reader = self as? NotebookPDFView, reader.hidesPageNumbers else { return selection }
     return reader.pageNumbers.excludingPageNumbers(from: selection)

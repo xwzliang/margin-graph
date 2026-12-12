@@ -152,9 +152,24 @@ struct MobileApp: App {
               guard let topic = try fixture.allTopics().first else { return }
               let second = Document(title: "Companion", filePath: "Companion.pdf",
                                     md5: UUID().uuidString, totalPages: 2)
-              let annotated = try annotatedSample(sample, in: self.library.root)
-              try FileManager.default.copyItem(at: annotated, to: self.library.source(second))
+              let mixed = CommandLine.arguments.contains("-mixedPageSizes")
+              if mixed {
+                let paper = CGRect(x: 0, y: 0, width: 595, height: 2589)
+                try UIGraphicsPDFRenderer(bounds: paper).writePDF(to: self.library.source(second)) { context in
+                  for title in ["Companion passage", "Appendix"] {
+                    context.beginPage()
+                    title.draw(at: CGPoint(x: 40, y: 920), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 36)])
+                  }
+                }
+              } else {
+                let annotated = try annotatedSample(sample, in: self.library.root)
+                try FileManager.default.copyItem(at: annotated, to: self.library.source(second))
+              }
               try fixture.insertDocument(second)
+              if mixed {
+                try fixture.updateDocumentPosition(md5: first.md5, pageIndex: 0, pageOffsetY: 505)
+                try fixture.updateDocumentPosition(md5: second.md5, pageIndex: 0, pageOffsetY: 780)
+              }
               try fixture.addDocument(to: topic.id, md5: second.md5)
               try fixture.updateTopicLastDocument(id: topic.id, md5: first.md5)
               try self.refresh()

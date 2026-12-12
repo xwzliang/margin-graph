@@ -3639,9 +3639,8 @@ struct StudyWorkspaceView: View {
                 bookmarks: model.documentBookmarks,
                 initialPageIndex: model.documentCurrentPage[manager.md5] ?? model.activeDocument?.lastPageIndex ?? 0,
                 initialPageOffsetY: model.documentPageOffsets[manager.md5] ?? model.activeDocument?.lastPageOffsetY ?? 0.0,
-                onPageChanged: { [weak model] page in
-                    model?.documentCurrentPage[manager.md5] = page
-                },
+                // The badge page can differ from the page at the top edge.
+                // Save the page and its offset together.
                 onPositionChanged: { [weak model] page, offset in
                     model?.updatePDFPosition(md5: manager.md5, pageIndex: page, pageOffsetY: offset)
                 },

@@ -436,6 +436,7 @@ public struct PDFReaderView: NSViewRepresentable {
     public var activeToolbarOwner: ToolbarOwner
     public var jumpTarget: PDFJumpTarget?
     @Binding public var currentPageIndex: Int
+    private var initialPageIndex: Int?
     public var initialPageOffsetY: CGFloat = 0
     public var onPositionChanged: ((Int, CGFloat) -> Void)? = nil
     public var onExcerpt: ((PDFExcerpt) -> Void)?
@@ -467,6 +468,7 @@ public struct PDFReaderView: NSViewRepresentable {
         activeToolbarOwner: ToolbarOwner = .none,
         jumpTarget: PDFJumpTarget? = nil,
         currentPageIndex: Binding<Int> = .constant(0),
+        initialPageIndex: Int? = nil,
         initialPageOffsetY: CGFloat = 0,
         searchQuery: String = "",
         searchMatchIndex: Int = 0,
@@ -497,6 +499,7 @@ public struct PDFReaderView: NSViewRepresentable {
         self.activeToolbarOwner = activeToolbarOwner
         self.jumpTarget = jumpTarget
         self._currentPageIndex = currentPageIndex
+        self.initialPageIndex = initialPageIndex
         self.initialPageOffsetY = initialPageOffsetY
         self.searchQuery = searchQuery
         self.searchMatchIndex = searchMatchIndex
@@ -561,17 +564,31 @@ public struct PDFReaderView: NSViewRepresentable {
 
     public func updateNSView(_ view: InteractivePDFView, context: Context) {
         context.coordinator.parent = self
-        view.onPositionChanged = onPositionChanged
         if view.document !== manager.document {
+            // SwiftUI reuses the reader across tabs. The live page binding
+            // still describes the previous PDF, not the saved top edge.
+            let start = initialPageIndex ?? currentPageIndex
+            view.prepareForDocumentChange()
+            context.coordinator.removeObserver()
             view.clearHandles()
             view.clearPendingSelection()
             view.selectedSegmentID = nil
             view.hideToolbar()
             view.document = manager.document
+            view.restorePosition(pageIndex: start, pageOffsetY: initialPageOffsetY)
             context.coordinator.setupObserver(for: view)
-            view.restorePosition(pageIndex: currentPageIndex, pageOffsetY: initialPageOffsetY)
             context.coordinator.lastPageIndex = currentPageIndex
+            let document = manager.document
+            DispatchQueue.main.async { [weak view, weak coordinator = context.coordinator] in
+                guard let coordinator, let view, view.document === document,
+                      let page = view.currentPage else { return }
+                let index = document.index(for: page)
+                guard index != NSNotFound else { return }
+                coordinator.lastPageIndex = index
+                coordinator.parent.currentPageIndex = index
+            }
         }
+        view.onPositionChanged = onPositionChanged
 
         view.displayMode = displayMode == .continuous ? .singlePageContinuous : .singlePage
         view.pageBreakMargins = NSEdgeInsets(top: 0.25, left: 0, bottom: 0.25, right: 0)
@@ -822,10 +839,15 @@ public struct PDFReaderView: NSViewRepresentable {
             self.lastPageIndex = 0
         }
 
-        func setupObserver(for view: InteractivePDFView) {
+        func removeObserver() {
             if let observer {
                 NotificationCenter.default.removeObserver(observer)
+                self.observer = nil
             }
+        }
+
+        func setupObserver(for view: InteractivePDFView) {
+            removeObserver()
             observer = NotificationCenter.default.addObserver(
                 forName: .PDFViewPageChanged,
                 object: view,
@@ -855,10 +877,7 @@ public struct PDFReaderView: NSViewRepresentable {
 
     public static func dismantleNSView(_ nsView: InteractivePDFView, coordinator: Coordinator) {
         nsView.removeScrollObserver()
-        if let observer = coordinator.observer {
-            NotificationCenter.default.removeObserver(observer)
-            coordinator.observer = nil
-        }
+        coordinator.removeObserver()
     }
 }
 
@@ -1143,22 +1162,20 @@ public final class InteractivePDFView: PDFView {
         }
     }
 
-    public func currentVisiblePosition() -> (pageIndex: Int, pageOffsetY: CGFloat)? {
-        guard let doc = document, doc.pageCount > 0 else { return nil }
-        let topPointInView = NSPoint(x: bounds.midX, y: isFlipped ? bounds.minY + 5 : bounds.maxY - 5)
-        guard let page = self.page(for: topPointInView, nearest: true) else {
-            if let current = self.currentPage {
-                let idx = doc.index(for: current)
-                return (idx, 0)
-            }
-            return nil
+    fileprivate func prepareForDocumentChange() {
+        if scrollPositionDebounceWorkItem != nil, !isRestoringPosition, let position = currentVisiblePosition() {
+            onPositionChanged?(position.pageIndex, position.pageOffsetY)
         }
-        let idx = doc.index(for: page)
-        guard idx != NSNotFound else { return nil }
-        let pointInPage = convert(topPointInView, to: page)
-        let pageBounds = page.bounds(for: .cropBox)
-        let offsetY = max(0, pageBounds.maxY - pointInPage.y)
-        return (idx, offsetY)
+        scrollPositionDebounceWorkItem?.cancel()
+        scrollPositionDebounceWorkItem = nil
+        pendingRestorePosition = nil
+        lastClipOrigin = nil
+        onPositionChanged = nil
+    }
+
+    public func currentVisiblePosition() -> (pageIndex: Int, pageOffsetY: CGFloat)? {
+        guard let position = readingPositionAtTop() else { return nil }
+        return (position.index, position.offset)
     }
 
     public func restorePosition(pageIndex: Int, pageOffsetY: CGFloat) {

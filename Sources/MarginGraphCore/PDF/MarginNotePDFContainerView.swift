@@ -572,6 +572,7 @@ public struct MarginNotePDFContainerView: View {
                     activeToolbarOwner: activeToolbarOwner,
                     jumpTarget: jumpTarget ?? internalJumpTarget,
                     currentPageIndex: $currentPageIndex,
+                    initialPageIndex: initialPageIndex,
                     initialPageOffsetY: initialPageOffsetY,
                     searchQuery: searchQuery,
                     searchMatchIndex: currentMatchIndex,

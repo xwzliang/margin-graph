@@ -2531,3 +2531,17 @@ current page entirely below the viewport, bring that page back into view.
 Test with a partial page above the break and with a page jump before
 rotation. For fit-to-width checks, measure the distance from the tab
 strip to a heading in units of its rendered height as the scale changes.
+
+### Restore PDF tabs from one document's page and offset
+
+SwiftUI can reuse the Mac PDF reader when the tab changes. Its page
+binding still refers to the outgoing PDF. Restore the incoming document
+from its saved page and offset together. Keep the badge independent of
+that pair, detach page notifications during the swap, and finish any
+pending scroll save with the old document's callback. Measure the exact
+viewport edge on both platforms. Sampling five points inside the view
+adds drift when the destination is restored at the edge.
+
+Exercise short and tall PDFs in the same host. At a page break the
+center can lie on the next page. Check the page and offset at the top
+and compare the heading position over repeated tab switches.

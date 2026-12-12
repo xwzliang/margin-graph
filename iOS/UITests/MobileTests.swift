@@ -3264,6 +3264,47 @@ extension MobileTests {
     add(shot)
   }
 
+  func testMixedSizePDFTabsKeepSeparatePassages() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs", "-mixedPageSizes"]
+    app.launch()
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 10))
+    notebook.tap()
+    let strip = app.scrollViews["document.tabs"]
+    XCTAssertTrue(strip.waitForExistence(timeout: 5))
+    func passage(_ text: String, afterSwitchTo title: String? = nil) -> CGFloat {
+      if let title {
+        let tab = app.buttons["Document tab " + title]
+        tab.tap()
+        XCTAssertTrue(tab.isSelected)
+      }
+      let heading = app.otherElements[text].firstMatch
+      XCTAssertTrue(heading.waitForExistence(timeout: 5))
+      let y = heading.frame.midY
+      XCTAssertGreaterThan(y, strip.frame.maxY + 20)
+      XCTAssertLessThan(y, app.frame.maxY - 20)
+      return y
+    }
+    let first = passage("Active recall")
+    let second = passage("Companion passage", afterSwitchTo: "Companion")
+    for _ in 0..<2 {
+      XCTAssertEqual(passage("Active recall", afterSwitchTo: "Field notes"), first, accuracy: 3)
+      XCTAssertEqual(passage("Companion passage", afterSwitchTo: "Companion"), second, accuracy: 3)
+    }
+    XCTAssertEqual(passage("Active recall", afterSwitchTo: "Field notes"), first, accuracy: 3)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Mixed size tabs at page break"
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
   func testReaderRotationKeepsSource() {
     continueAfterFailure = false
     let app = XCUIApplication()

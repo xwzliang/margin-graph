@@ -1,4 +1,33 @@
+import PDFKit
 import SwiftUI
+
+extension PDFView {
+    // The badge can already show page two while the top edge is on page one.
+    // Measure the exact edge so each save/restore cycle uses the same point.
+    private var readingEdge: CGPoint {
+        #if os(macOS)
+        let y = isFlipped ? bounds.minY : bounds.maxY
+        #else
+        let y = bounds.minY
+        #endif
+        return CGPoint(x: bounds.midX, y: y)
+    }
+
+    var topVisiblePage: PDFPage? {
+        guard displayMode == .singlePageContinuous else { return currentPage }
+        return page(for: readingEdge, nearest: true) ?? currentPage
+    }
+
+    func readingPositionAtTop() -> (index: Int, offset: CGFloat)? {
+        guard let document, !bounds.isEmpty, let page = topVisiblePage,
+              page.document === document else { return nil }
+        let index = document.index(for: page)
+        let box = page.bounds(for: .cropBox)
+        let offset = box.maxY - convert(readingEdge, to: page).y
+        guard index != NSNotFound, offset.isFinite else { return nil }
+        return (index, min(box.height, max(0, offset)))
+    }
+}
 
 /// The reader’s temporary page indicator on Mac, iPhone and iPad.
 struct PDFPageBadge: View {
