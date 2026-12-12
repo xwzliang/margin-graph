@@ -7,6 +7,35 @@ import SwiftUI
 
 @MainActor
 final class PDFTests: XCTestCase {
+    func testLassoSurvivesReopeningAndUsesLocalAnnotationCoordinates() throws {
+        let legacy = Data(#"{"page":0,"x":40,"y":40,"width":260,"height":120}"#.utf8)
+        var rect = try JSONDecoder().decode(HighlightRect.self, from: legacy)
+        XCTAssertNil(rect.lassoPath)
+        rect.lassoPoints = [CGPoint(x: 40, y: 40), CGPoint(x: 300, y: 40),
+                            CGPoint(x: 40, y: 160)]
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Lasso")
+        try db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, highlightText: "Selected", highlightRects: [rect])
+        try db.insertCard(card)
+        let saved = try XCTUnwrap(db.getCard(id: card.id))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeSyntheticPDF(at: url)
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        let lines = PDFHighlightResolver.lineRects(for: saved, in: pdf)
+        XCTAssertEqual(PDFHighlightResolver.expandBlockRectsIfNeeded(lines, in: pdf), [rect])
+        let line = try XCTUnwrap(lines.first)
+        let path = try XCTUnwrap(line.lassoPath)
+        XCTAssertTrue(path.contains(CGPoint(x: 50, y: 60)))
+        XCTAssertFalse(path.contains(CGPoint(x: 280, y: 150)))
+        let annotation = try XCTUnwrap(line.lassoAnnotation())
+        XCTAssertEqual(annotation.bounds, CGRect(x: 38, y: 38, width: 264, height: 124))
+        XCTAssertEqual(annotation.paths?.first?.bounds, CGRect(x: 2, y: 2, width: 260, height: 120))
+        rect.lassoPoints?.append(.zero)
+        XCTAssertNil(rect.lassoAnnotation())
+    }
+
     func testPDFLoadingTextHashAndCrop() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("MarginGraph-\(UUID().uuidString).pdf")

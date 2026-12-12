@@ -1,6 +1,33 @@
 import PDFKit
 
 extension HighlightRect {
+    var lassoPath: CGPath? {
+        guard let points = lassoPoints, (3...4096).contains(points.count) else { return nil }
+        let box = CGRect(x: x, y: y, width: width, height: height).insetBy(dx: -0.01, dy: -0.01)
+        guard points.allSatisfy({ $0.x.isFinite && $0.y.isFinite && box.contains($0) }) else { return nil }
+        let path = CGMutablePath()
+        path.addLines(between: points)
+        path.closeSubpath()
+        return path
+    }
+
+    func lassoAnnotation() -> PDFAnnotation? {
+        guard let path = lassoPath else { return nil }
+        let bounds = path.boundingBoxOfPath.insetBy(dx: -2, dy: -2)
+        var translation = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
+        guard let local = path.copy(using: &translation) else { return nil }
+        let mark = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+        let border = PDFBorder()
+        border.lineWidth = 2
+        mark.border = border
+        #if os(macOS)
+        mark.add(NSBezierPath(cgPath: local))
+        #else
+        mark.add(UIBezierPath(cgPath: local))
+        #endif
+        return mark
+    }
+
     func handlePoint(start: Bool) -> CGPoint {
         // For tall legacy blocks, place the handles on the first and last lines.
         let lineY = height > 24 ? (start ? y + height - 11 : y + 11) : y + height / 2
@@ -174,7 +201,7 @@ public enum PDFHighlightResolver {
                 continue
             }
             // If the rect is tall enough to contain multiple lines (height > 20), extract individual text lines
-            if r.height > 20.0 {
+            if r.lassoPoints == nil && r.height > 20.0 {
                 let box = CGRect(x: r.x, y: r.y, width: r.width, height: r.height).insetBy(dx: -2, dy: -2)
                 if let sel = page.selection(for: box) {
                     let subLines = lineRects(from: sel, document: document)

@@ -263,8 +263,16 @@ device builds. The Mac app still builds through Swift Package Manager.
   picture. **Undo** restores the earlier text and its page region. Scans
   without selectable text and excerpts with corrected wording keep their
   image actions without text handles.
+- For an irregular shape, choose **Lasso Excerpt** beside the rectangle.
+  Trace the area and lift to close it, or tap the corners and tap the first
+  dot to finish. Switching tools cancels an unfinished outline. Only the
+  enclosed image and text go on the card. The corners outside the loop stay
+  transparent. Tap inside the outline to reopen its actions in Hand mode.
+  Lasso excerpts keep their shape and have no text resize handles. This
+  Mac build displays saved outlines. Older readers can use the bounding
+  rectangle as the source location.
 - For a whole page or a scan that needs recognition, tap **Image excerpt options**
-  beside the active rectangle or under **More document actions**.
+  beside the active capture tool or under **More document actions**.
   Select a region or the whole page and tap
   **Recognize text**. Recognition runs locally on the selected image. Tap
   the preview to zoom, correct the text and tap **Save**. This keeps the
@@ -298,7 +306,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   44-point toolbar. The study toolbar provides Back, Undo, Redo, Outline,
   Edit Card, Share / Export, Org export, Search MindMap and Notebook Settings.
   Undo and Redo stay visible when unavailable. The document toolbar provides
-  capture, ink, search, contents, bibliography, bookmarks, reading appearance
+  rectangular and lasso capture, ink, search, contents, bibliography, bookmarks, reading appearance
   for reflowable documents and Document Options. The annotation tools return
   to a single fully visible group as the pane widens. The PDF uses a shadow-free half-point
   page break. Swapping panes moves each toolbar with its content. Drag the

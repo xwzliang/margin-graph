@@ -14,10 +14,14 @@ final class StudyTests: XCTestCase {
             let row = PDFToolLayout(available: available, split: split, reflow: reflow, capturing: capturing)
             let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0) + (row.showsPageNumbers ? 1 : 0)
             XCTAssertLessThanOrEqual(row.stripWidth + CGFloat(fixed) * row.width, available + 0.001)
-            XCTAssertGreaterThanOrEqual(row.visible, capturing ? 4 : 3)
+            XCTAssertGreaterThanOrEqual(row.visible, 4)
+            if available >= CGFloat(fixed + 5) * 20 { XCTAssertGreaterThanOrEqual(row.visible, 5) }
+            if available >= CGFloat((split ? 11 : 15) + (reflow ? 1 : 0)) * 25 {
+              XCTAssertTrue(row.showsPageNumbers)
+            }
             XCTAssertGreaterThanOrEqual(row.width, 20)
-            XCTAssertEqual(row.scrolls, row.visible < (capturing ? 7 : 6))
-            let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + (capturing ? 14 : 13)
+            XCTAssertEqual(row.scrolls, row.visible < (capturing ? 8 : 7))
+            let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + (capturing ? 15 : 14)
             if available >= CGFloat(fullCount) * 36 + 25 {
               XCTAssertFalse(row.scrolls)
               XCTAssertEqual(row.width, 36)
@@ -33,7 +37,7 @@ final class StudyTests: XCTestCase {
     let pdf = NotebookPDFView()
     let host = ReaderPDFHost(pdf)
     let existing = pdf.gestureRecognizers ?? []
-    let overlay = host.rectangle
+    let overlay = host.captureOverlay
     XCTAssertTrue(overlay.isHidden)
     overlay.save = { _ in XCTFail("A tool change should not save a card") }
     let added = (pdf.gestureRecognizers ?? []).filter { !existing.contains($0) }
@@ -974,6 +978,92 @@ extension StudyTests {
     XCTAssertNil(pages.imageTextLines[card.id])
   }
 
+  private func averageColor(_ image: CGImage) -> [UInt8] {
+    var pixel = [UInt8](repeating: 0, count: 4)
+    pixel.withUnsafeMutableBytes { bytes in
+      let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+        bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      context.interpolationQuality = .high
+      context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+    return pixel
+  }
+
+  @MainActor func testLassoClipsImageTextAndHitAreaOnRotatedPages() async throws {
+    let db = try Database(inMemory: true)
+    let url = library.root.appending(path: "Lasso.pdf")
+    try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 600)).writePDF(to: url) { ctx in
+      ctx.beginPage()
+      UIColor.red.setFill()
+      ctx.fill(CGRect(x: 60, y: 80, width: 260, height: 80))
+      for (word, x) in [("Inside", 72.0), ("Outside", 220.0)] {
+        word.draw(at: CGPoint(x: x, y: 92), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+      }
+    }
+    let book = try await library.importSource(url, db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 500, height: 700)
+    pages.show(book, library: library, cards: [])
+    let page = try XCTUnwrap(pages.view.document?.page(at: 0))
+    page.setBounds(CGRect(x: 20, y: 30, width: 350, height: 540), for: .cropBox)
+    let loop = [CGPoint(x: 40, y: 540), CGPoint(x: 180, y: 540), CGPoint(x: 180, y: 390),
+                CGPoint(x: 340, y: 390), CGPoint(x: 340, y: 300), CGPoint(x: 40, y: 300)]
+    let inside = CGPoint(x: 100, y: 460), outside = CGPoint(x: 270, y: 460)
+    XCTAssertNil(PDFCaptureRegion(page: page, lasso: [inside, CGPoint(x: 190, y: 460), outside]))
+    XCTAssertNil(PDFCaptureRegion(page: page, lasso: [.zero] + loop))
+    XCTAssertNil(PDFCaptureRegion(page: page, lasso: loop + [CGPoint(x: CGFloat.nan, y: 30)]))
+    for rotation in [0, 90, 180, 270] {
+      pages.mark([])
+      page.rotation = rotation
+      pages.view.layoutDocumentView()
+      let region = try XCTUnwrap(PDFCaptureRegion(page: page, lasso: loop))
+      let card = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: library)
+      try db.insertCard(card)
+      let saved = try XCTUnwrap(db.getCard(id: card.id))
+      XCTAssertEqual(saved.highlightText, "Inside")
+      XCTAssertEqual(saved.highlightRects.first?.lassoPoints, loop)
+      let path = try XCTUnwrap(library.imageURL(XCTUnwrap(saved.highlightPicHash)))
+      let image = try XCTUnwrap(UIImage(contentsOfFile: path.path)?.cgImage)
+      func pixel(_ point: CGPoint) throws -> [UInt8] {
+        let frame = pages.view.convert(region.bounds, from: page)
+        let p = pages.view.convert(point, from: page)
+        let rect = CGRect(x: (p.x - frame.minX) / frame.width * CGFloat(image.width),
+                          y: (p.y - frame.minY) / frame.height * CGFloat(image.height), width: 3, height: 3)
+        return averageColor(try XCTUnwrap(image.cropping(to: rect)))
+      }
+      let color = try pixel(inside)
+      XCTAssertGreaterThan(color[0], 180)
+      XCTAssertLessThan(color[1], 50)
+      XCTAssertEqual(try pixel(outside)[3], 0)
+      pages.mark([saved])
+      XCTAssertNil(pages.imageTextLines[saved.id])
+      XCTAssertEqual(pages.hits(at: pages.view.convert(inside, from: page)), [saved.id])
+      XCTAssertTrue(pages.hits(at: pages.view.convert(outside, from: page)).isEmpty)
+    }
+
+    let overlay = PDFCaptureOverlay(pdf: pages.view)
+    overlay.isLasso = true
+    var captures: [PDFCaptureRegion] = []
+    overlay.save = { captures.append($0) }
+    let points = loop.map { pages.view.convert($0, from: page) }
+    let delta = CGPoint(x: points[1].x - points[0].x, y: points[1].y - points[0].y)
+    for finish in [UIGestureRecognizer.State.cancelled, .ended] {
+      overlay.drag(.began, at: points[1], translation: delta)
+      for point in points.dropFirst(2) {
+        overlay.drag(.changed, at: point, translation: .zero)
+      }
+      overlay.drag(finish, at: points[5], translation: .zero)
+      XCTAssertEqual(captures.count, finish == .ended ? 1 : 0)
+    }
+    let savedLoop = try XCTUnwrap(captures.first?.lasso)
+    XCTAssertEqual(savedLoop.count, loop.count)
+    for (actual, expected) in zip(savedLoop, loop) {
+      XCTAssertEqual(actual.x, expected.x, accuracy: 0.01)
+      XCTAssertEqual(actual.y, expected.y, accuracy: 0.01)
+    }
+  }
+
   @MainActor func testInlineRectangleUsesDisplayedPageAndKeepsSourceAnchor() async throws {
     let db = try Database(inMemory: true)
     let url = library.root.appending(path: "Coordinate sample.pdf")
@@ -992,16 +1082,6 @@ extension StudyTests {
     let page = try XCTUnwrap(pages.view.document?.page(at: 1))
     let a = CGPoint(x: 60, y: 472), b = CGPoint(x: 160, y: 520)
     page.setBounds(CGRect(x: 20, y: 30, width: 350, height: 540), for: .cropBox)
-    func averageColor(_ image: CGImage) -> [UInt8] {
-      var pixel = [UInt8](repeating: 0, count: 4)
-      pixel.withUnsafeMutableBytes { bytes in
-        let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
-          bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-      }
-      return pixel
-    }
     let blue = CGRect(x: 170, y: 470, width: 64, height: 40)
     let annotation = PDFAnnotation(bounds: blue, forType: .square, withProperties: nil)
     annotation.interiorColor = .blue

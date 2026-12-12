@@ -140,6 +140,9 @@ public struct HighlightRect: Codable, Hashable, Sendable {
     public var y: Double
     public var width: Double
     public var height: Double
+    /// Optional closed capture outline in PDF page coordinates. The box
+    /// remains a usable navigation anchor for readers predating lassos.
+    public var lassoPoints: [CGPoint]?
 
     public init(page: Int, x: Double, y: Double, width: Double, height: Double) {
         self.page = page

@@ -253,7 +253,7 @@ final class MobileTests: XCTestCase {
     app.buttons["book-Field notes"].tap()
     let strip = app.scrollViews["PDF annotation tools"].firstMatch
     XCTAssertTrue(strip.waitForExistence(timeout: 6))
-    let commands = ["Hand / Drag", "Text Excerpt", "Capture area", "Pen and marker", "Highlighter", "Eraser"]
+    let commands = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Pen and marker", "Highlighter", "Eraser"]
     let originalFrames = commands.map { strip.buttons[$0].firstMatch.frame }
     strip.buttons["Pen and marker"].firstMatch.tap()
     let surface = app.otherElements["Drawing surface"].firstMatch
@@ -735,6 +735,59 @@ extension MobileTests {
     XCTAssertTrue(paper.waitForNonExistence(timeout: 5))
     XCTAssertEqual(zoomed.width, reference.frame.width, accuracy: 1)
     XCTAssertEqual(zoomed.midY, reference.frame.midY, accuracy: 1)
+  }
+
+  func testLassoExcerptInReader() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let tool = app.buttons["Lasso Excerpt"].firstMatch
+    XCTAssertTrue(tool.waitForExistence(timeout: 6))
+    tool.tap()
+    let paper = app.otherElements["Page lasso"].firstMatch
+    XCTAssertTrue(paper.waitForExistence(timeout: 5))
+    XCTAssertTrue(tool.isSelected)
+    let width = paper.frame.width
+    let origin = paper.coordinate(withNormalizedOffset: .zero)
+    func vertex(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+      origin.withOffset(CGVector(dx: x * width, dy: y * width))
+    }
+    func snapshot(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    let first = vertex(0.04, 0.10)
+    first.tap()
+    vertex(0.70, 0.10).tap()
+    vertex(0.70, 0.28).tap()
+    vertex(0.35, 0.28).tap()
+    vertex(0.35, 0.48).tap()
+    vertex(0.04, 0.48).tap()
+    snapshot("Lasso in progress")
+    XCTAssertEqual(paper.value as? String, "6 points")
+    first.tap()
+    let actions = app.scrollViews["Saved PDF highlight actions"].firstMatch
+    XCTAssertTrue(actions.waitForExistence(timeout: 5))
+    XCTAssertTrue(paper.frame.contains(actions.frame))
+    XCTAssertFalse(app.descendants(matching: .any)["Start of highlight"].firstMatch.exists)
+    snapshot("Lasso excerpt in reader")
+    tool.tap()
+    XCTAssertTrue(paper.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Hand / Drag"].firstMatch.isSelected)
+    app.buttons["Undo"].firstMatch.tap()
+    XCTAssertTrue(actions.waitForNonExistence(timeout: 5))
+    app.buttons["Redo"].firstMatch.tap()
+    if !app.buttons["Edit Card"].firstMatch.exists { app.buttons["Restore study pane"].tap() }
+    app.buttons["Edit Card"].firstMatch.tap()
+    XCTAssertTrue(app.images["Image excerpt"].waitForExistence(timeout: 5))
+    snapshot("Lasso image in editor")
   }
 
   func testImageExcerptAndTransferMenu() {
@@ -5280,11 +5333,11 @@ extension MobileTests {
       add(shot)
     }
     button("book-Field notes").tap()
-    var docLabels = ["Hand / Drag", "Text Excerpt", "Capture area", "Pen and marker", "Find", "Table of contents", "Bibliography",
+    var docLabels = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Pen and marker", "Find", "Table of contents", "Bibliography",
                      "Add bookmark", "Open bookmarks", "Document Options"]
     let strip = app.scrollViews["PDF annotation tools"].firstMatch
     if strip.frame.insetBy(dx: -1, dy: -1).contains(button("Eraser").frame) {
-      docLabels.insert(contentsOf: ["Highlighter", "Eraser"], at: 4)
+      docLabels.insert(contentsOf: ["Highlighter", "Eraser"], at: 5)
     }
     checkRow(docLabels)
     let tab = button("Document tab Field notes")

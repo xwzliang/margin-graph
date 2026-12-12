@@ -474,7 +474,7 @@ struct InkToolbar: View {
 
   var body: some View {
     let pencil = UIDevice.current.userInterfaceIdiom == .pad
-    NotebookToolbar(slots: pencil ? 11 : 10) { compactWidth, available in
+    NotebookToolbar(slots: pencil ? 12 : 11) { compactWidth, available in
       let layout = PDFToolLayout(available: available, split: split, reflow: library.canReflow(book), capturing: false)
       // Keep the same annotation positions when the whole strip fits.
       // In a scrolled strip bring every tool into reach for the draft.
@@ -489,6 +489,8 @@ struct InkToolbar: View {
                width: width) { leave(for: .text) }
       PaneTool(title: "Capture area", icon: MarginNotePDFTool.marquee.icon,
                width: width) { leave(for: .marquee) }
+      PaneTool(title: MarginNotePDFTool.lasso.tooltipTitle, icon: MarginNotePDFTool.lasso.icon,
+               width: width) { leave(for: .lasso) }
       if layout.divider > 0 { Divider().frame(width: layout.divider, height: 16) }
       tool(.pen, .pen, width: width).accessibilityHint("Tap again to toggle the palette")
       tool(.marker, .highlighter, width: width)

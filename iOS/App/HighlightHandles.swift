@@ -15,7 +15,7 @@ struct HighlightPassage: Identifiable, Equatable {
   @MainActor static func imageTextLines(for card: NoteCard, anchors: [HighlightRect],
                                         in view: NotebookPDFView) -> [HighlightRect]? {
     guard let pdf = view.document, !card.highlightText.isEmpty, card.excerptSegments.isEmpty,
-          card.videoStartTime == nil, card.mediaType != "video",
+          card.videoStartTime == nil, card.mediaType != "video", !anchors.contains(where: { $0.lassoPoints != nil }),
           let first = anchors.first, let last = anchors.last else { return nil }
     let range: PDFSelection?
     if anchors.count == 1 {

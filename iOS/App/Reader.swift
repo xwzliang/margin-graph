@@ -26,7 +26,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   let pdf: PDFView
   let handles: HighlightHandles
   let selectionBar: PDFSelectionBar
-  let rectangle: PDFRectangleOverlay
+  let captureOverlay: PDFCaptureOverlay
   private weak var observedScroll: UIScrollView?
   private var lastScrollSignal: TimeInterval = 0
 
@@ -104,6 +104,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   }
 
   @objc private func readerScrolled(_ pan: UIPanGestureRecognizer) {
+    if pan.state == .began { captureOverlay.clear() }
     let now = ProcessInfo.processInfo.systemUptime
     guard pan.state == .began || pan.state == .ended || now - lastScrollSignal >= 0.4 else { return }
     lastScrollSignal = now
@@ -112,7 +113,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
 
   init(_ pdf: PDFView) {
     self.pdf = pdf
-    rectangle = PDFRectangleOverlay(pdf: pdf)
+    captureOverlay = PDFCaptureOverlay(pdf: pdf)
     handles = HighlightHandles(pdf: pdf)
     selectionBar = PDFSelectionBar(pdf: pdf, handles: handles)
     super.init(frame: .zero)
@@ -121,7 +122,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     addSubview(handles)
     handles.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     handles.frame = bounds
-    for overlay in [rectangle as UIView, selectionBar] {
+    for overlay in [captureOverlay as UIView, selectionBar] {
       addSubview(overlay)
       overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       overlay.frame = bounds
@@ -180,6 +181,7 @@ struct PDFSurface: UIViewRepresentable {
   var passage: HighlightPassage? = nil
   var save: ((HighlightResize) -> Void)? = nil
   var dragToSelect = false
+  var isLasso = false
   var capture: ((PDFCaptureRegion) -> Void)?
   var hasSelectedCard = false
   var covers: (([HighlightRect]) -> Bool)?
@@ -194,9 +196,11 @@ struct PDFSurface: UIViewRepresentable {
     return ReaderPDFHost(view)
   }
   func updateUIView(_ uiView: ReaderPDFHost, context: Context) {
+    uiView.captureOverlay.isLasso = isLasso
+    context.coordinator.tap.isEnabled = !isLasso
     context.coordinator.action = tapped
     uiView.dragToSelect = dragToSelect
-    uiView.rectangle.save = capture
+    uiView.captureOverlay.save = capture
     uiView.handles.save = save
     uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction,
                                  passage: passage, saved: savedHighlight, savedAction: savedAction)
@@ -205,7 +209,7 @@ struct PDFSurface: UIViewRepresentable {
     host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: nil)
     host.handles.save = nil
     host.dragToSelect = false
-    host.rectangle.save = nil
+    host.captureOverlay.save = nil
     host.pdf.removeGestureRecognizer(coordinator.tap)
     coordinator.action = { _ in }
   }
@@ -384,7 +388,7 @@ extension PDFView {
   private var findInFlight = false
   private var acceptsMatches = false
   private var findReady = false
-  private var anchors: [Int: [(id: UUID, bounds: CGRect)]] = [:]
+  private var anchors: [Int: [(id: UUID, bounds: CGRect, path: CGPath?)]] = [:]
   private(set) var imageTextLines: [UUID: [HighlightRect]] = [:]
   private(set) var emphasisAnchors: [Int: [(id: UUID, line: HighlightRect)]] = [:]
   private var marks: [PDFAnnotation] = []
@@ -584,7 +588,7 @@ extension PDFView {
     guard let pdf = view.document, let book else { return }
     for card in cards where Database.bookHashesMatch(card.bookMD5 ?? "", book.md5) {
       let lines = card.lines(in: pdf)
-      for r in lines { anchors[r.page, default: []].append((card.id, r.bounds)) }
+      for r in lines { anchors[r.page, default: []].append((card.id, r.bounds, r.lassoPath)) }
       // Resolve once per annotation refresh, never during scrolling or
       // SwiftUI layout. Keep the full crop as the tap target until edited.
       var visible = lines
@@ -594,7 +598,7 @@ extension PDFView {
         visible = text ?? PDFHighlightResolver.expandBlockRectsIfNeeded(lines, in: pdf)
       }
       for r in visible {
-        let a = PDFAnnotation(
+        let a = r.lassoAnnotation() ?? PDFAnnotation(
           bounds: r.bounds, forType: .highlight,
           withProperties: nil)
         a.contents = "MarginGraph-" + card.id.uuidString
@@ -635,18 +639,20 @@ extension PDFView {
     }
     let local = view.convert(point, to: page)
     let lines = anchors[pdf.index(for: page)] ?? []
-    let exact = lines.filter { $0.bounds.contains(local) }
+    let exact = lines.filter {
+      $0.bounds.contains(local) && ($0.path?.contains(local, using: .evenOdd) ?? true)
+    }
     if !exact.isEmpty { return Set(exact.map(\.id)) }
     let tolerance = 5 / max(view.scaleFactor, 0.01)
     return Set(
-      lines.filter { $0.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(local) }.map(\.id))
+      lines.filter { $0.path == nil && $0.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(local) }.map(\.id))
   }
 
   func owners(of lines: [HighlightRect]) -> Set<UUID> {
     var owners: Set<UUID>?
     for line in lines {
       let matches = Set((anchors[line.page] ?? []).filter {
-        $0.bounds.insetBy(dx: -2, dy: -2).contains(line.bounds)
+        $0.path == nil && $0.bounds.insetBy(dx: -2, dy: -2).contains(line.bounds)
       }.map(\.id))
       owners = owners?.intersection(matches) ?? matches
       if owners?.isEmpty == true { return [] }
@@ -724,9 +730,11 @@ struct PDFToolLayout {
   init(available: CGFloat, split: Bool, reflow: Bool, capturing: Bool) {
     let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0)
     let capacity = Int(available / 25) - fixed
-    let tools = capturing ? 7 : 6
+    let tools = capturing ? 8 : 7
+    // Keep the lasso and, where possible, the pen or image options in reach.
+    let minimum = available >= CGFloat(fixed + 5) * 20 ? 5 : 4
     showsPageNumbers = capacity >= 5
-    visible = min(tools, max(capturing ? 4 : 3, capacity - (showsPageNumbers ? 1 : 0)))
+    visible = min(tools, max(minimum, capacity - (showsPageNumbers ? 1 : 0)))
     scrolls = visible < tools
     let slots = CGFloat(fixed + visible + (showsPageNumbers ? 1 : 0))
     divider = scrolls ? 0 : min(25, max(0, available - 30 * slots))
@@ -804,7 +812,7 @@ struct Reader: View {
   @State private var search = false
   @FocusState private var findingText: Bool
   @State private var pdfTool: MarginNotePDFTool = .hand
-  private var capturingRectangle: Bool { pdfTool == .marquee }
+  private var capturingImage: Bool { pdfTool == .marquee || pdfTool == .lasso }
   @State private var crop = false
   @State private var appearanceRender: Task<Void, Never>?
   @State private var appearancePreview: PreparedBookLayout?
@@ -1778,8 +1786,10 @@ struct Reader: View {
       row("Use selection in card") { store.run { selectionUse = .passage; selection = try pages.excerpt(topic: topic.id) } }
       row(MarginNotePDFTool.hand.tooltipTitle, systemImage: MarginNotePDFTool.hand.icon) { pdfTool = .hand }
       row(MarginNotePDFTool.text.tooltipTitle, systemImage: MarginNotePDFTool.text.icon) { pdfTool = .text }
-      row(capturingRectangle ? "Finish capture" : "Capture image excerpt",
-          systemImage: MarginNotePDFTool.marquee.icon) { toggleRectangle() }
+      row(pdfTool == .marquee ? "Finish capture" : "Capture image excerpt",
+          systemImage: MarginNotePDFTool.marquee.icon) { toggleCapture(.marquee) }
+      row(pdfTool == .lasso ? "Finish lasso" : MarginNotePDFTool.lasso.tooltipTitle,
+          systemImage: MarginNotePDFTool.lasso.icon) { toggleCapture(.lasso) }
       row("Image excerpt options", systemImage: "text.viewfinder") { openImageOptions() }
       row("Draw on PDF", systemImage: "pencil.tip") { openInk(.pen) }
       row("Import PDF highlights") {
@@ -2174,9 +2184,9 @@ struct Reader: View {
     pages.mark(cards)
   }
 
-  private func toggleRectangle() {
-    pdfTool = capturingRectangle ? .hand : .marquee
-    if capturingRectangle { pdfToolbarID = nil; pages.view.clearSelection() }
+  private func toggleCapture(_ tool: MarginNotePDFTool) {
+    pdfTool = pdfTool == tool ? .hand : tool
+    if capturingImage { pdfToolbarID = nil; pages.view.clearSelection() }
   }
 
   private func openImageOptions() {
@@ -2184,7 +2194,7 @@ struct Reader: View {
     crop = true
   }
 
-  private func saveRectangle(_ region: PDFCaptureRegion) {
+  private func saveCapture(_ region: PDFCaptureRegion) {
     guard let book = pages.book else { return }
     store.run {
       let card = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: store.library)
@@ -2245,9 +2255,12 @@ struct Reader: View {
                    selected: pdfTool == tool) { pdfTool = tool }
         }
         PaneTool(title: "Capture area", icon: MarginNotePDFTool.marquee.icon, width: width,
-                 selected: capturingRectangle, action: toggleRectangle)
-          .accessibilityHint(capturingRectangle ? "Finish capture" : "Drag a rectangle to save an image card")
-        if capturingRectangle {
+                 selected: pdfTool == .marquee) { toggleCapture(.marquee) }
+          .accessibilityHint(pdfTool == .marquee ? "Finish capture" : "Drag a rectangle to save an image card")
+        PaneTool(title: MarginNotePDFTool.lasso.tooltipTitle, icon: MarginNotePDFTool.lasso.icon,
+                 width: width, selected: pdfTool == .lasso) { toggleCapture(.lasso) }
+          .accessibilityHint("Trace an area, or tap corners and tap the first point to finish")
+        if capturingImage {
           PaneTool(title: "Image excerpt options", icon: "text.viewfinder", width: width, action: openImageOptions)
         }
         if tools.divider > 0 {
@@ -2268,14 +2281,14 @@ struct Reader: View {
     .scrollIndicators(.hidden)
     .frame(width: tools.stripWidth)
     .accessibilityIdentifier("PDF annotation tools")
-    .id(capturingRectangle)
+    .id(capturingImage)
   }
 
   private func documentTools(_ layout: NotebookLayoutActions) -> some View {
     let reflow = pages.book.map(store.library.canReflow) == true
     let slots = (layout.both ? 0 : 4) + (pages.player == nil ? 11 : 6) + (reflow ? 1 : 0)
     return NotebookToolbar(slots: slots) { baseWidth, available in
-      let tools = PDFToolLayout(available: available, split: layout.both, reflow: reflow, capturing: capturingRectangle)
+      let tools = PDFToolLayout(available: available, split: layout.both, reflow: reflow, capturing: capturingImage)
       let width = pages.view.document == nil ? baseWidth : tools.width
       if !layout.both {
         back(width)
@@ -2662,7 +2675,8 @@ struct Reader: View {
     } else if let pdf = pages.view.document {
       VStack(spacing: 0) {
         PDFSurface(view: pages.view, passage: ink == nil ? activeHighlight : nil, save: saveBoundary,
-                   dragToSelect: pdfTool == .text, capture: capturingRectangle ? saveRectangle : nil, hasSelectedCard: selected != nil,
+                   dragToSelect: pdfTool == .text, isLasso: pdfTool == .lasso,
+                   capture: capturingImage ? saveCapture : nil, hasSelectedCard: selected != nil,
                    covers: { !pages.owners(of: $0).isEmpty }, savedHighlight: findingText ? nil : savedHighlight, savedAction: savedAction,
                    selectionAction: findingText || ink != nil ? nil : selectionAction) { point in
           guard ink == nil else { return }
@@ -2715,7 +2729,7 @@ struct Reader: View {
             InkOverlay(session: ink, pages: pages)
           } else {
             PageNavigator(pages: pages, count: pdf.pageCount,
-                          showingPassage: capturingRectangle || selectingPDFText || pdfToolbarID != nil, jumping: $jump)
+                          showingPassage: capturingImage || selectingPDFText || pdfToolbarID != nil, jumping: $jump)
               .id(ObjectIdentifier(pdf))
           }
         }

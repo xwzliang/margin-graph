@@ -721,6 +721,12 @@ public struct PDFReaderView: NSViewRepresentable {
             let accent = NSColor(MarginNoteTheme.cardColors(for: card.colorIndex).accent)
             for line in lineRects {
                 guard let page = document.page(at: line.page) else { continue }
+                if let outline = line.lassoAnnotation() {
+                    outline.color = accent
+                    outline.contents = "MarginGraph-card-highlight"
+                    page.addAnnotation(outline)
+                    continue
+                }
                 let rect = CGRect(x: line.x, y: line.y, width: line.width, height: line.height)
                 let annotation = PDFHighlightResolver.createHighlightAnnotation(
                     bounds: rect,
@@ -2647,6 +2653,7 @@ public final class InteractivePDFView: PDFView {
             }
         }
         targetRects = PDFHighlightResolver.expandBlockRectsIfNeeded(targetRects, in: document)
+        guard !targetRects.contains(where: { $0.lassoPoints != nil }) else { return }
         let sorted = PDFHighlightResolver.sortInReadingOrder(targetRects)
         guard let first = sorted.first, let last = sorted.last,
               let firstPage = document.page(at: first.page),
@@ -2821,6 +2828,7 @@ public final class InteractivePDFView: PDFView {
         }
         let segment = card.effectiveSegments.first(where: { $0.id == selectedSegmentID }) ?? card.effectiveSegments.first
         let rawRects = (segment?.rects.isEmpty == false) ? segment!.rects : PDFHighlightResolver.lineRects(for: card, in: document)
+        guard !rawRects.contains(where: { $0.lassoPoints != nil }) else { return false }
         let expanded = PDFHighlightResolver.expandBlockRectsIfNeeded(rawRects.filter { $0.page >= 0 && $0.page < document.pageCount && $0.width > 0 && $0.height > 0 }, in: document)
         let sortedRects = PDFHighlightResolver.sortInReadingOrder(expanded)
         guard let first = sortedRects.first, let last = sortedRects.last,
@@ -2886,6 +2894,7 @@ public final class InteractivePDFView: PDFView {
                 let rects = (segment.rects.isEmpty == false) ? segment.rects : PDFHighlightResolver.lineRects(for: card, in: document)
                 let hit = rects.contains { line in
                     guard line.page == pageIndex else { return false }
+                    if let path = line.lassoPath { return path.contains(point, using: .evenOdd) }
                     let rect = CGRect(x: line.x, y: line.y, width: line.width, height: line.height)
                         .insetBy(dx: -4, dy: -4)
                     return rect.contains(point)

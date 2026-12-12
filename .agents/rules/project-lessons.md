@@ -2815,3 +2815,21 @@ In the rotation test, wait for the landscape drawing surface to change
 height before checking toolbar bounds. Then verify the original portrait
 surface and Undo frame have returned and Undo is hittable. The device
 orientation notification alone can precede the actual button transition.
+
+### Freeform PDF image excerpts
+
+Keep a lasso in the starting page's coordinates alongside the ordinary
+navigation rectangle. Use the same even-odd path for clipping the PNG,
+checking character centers and hit testing. PDFKit's rectangular selection
+can return words in the empty corners. Skip legacy block expansion and
+text handles for this shape. PDF ink paths use coordinates relative to the
+annotation bounds, including the stroke margin.
+
+Handle taps and strokes in a single lasso recognizer. Changing the
+failure order of the normal highlight tap and PDFKit double tap still
+dropped occasional corners. Keep the lasso possible until lift-off so
+two fingers can scroll or zoom. A card can save successfully
+even when intermediate taps disappear. Count the vertices before closing,
+inspect the preview and the editor image, and test cancellation separately
+from a completed drag. Verify both transparent and opaque samples after
+each quarter turn with a nonzero crop origin.

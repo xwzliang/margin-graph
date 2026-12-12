@@ -1,11 +1,13 @@
 import PDFKit
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
-/// A rectangle is anchored to the page where the gesture began, even if a
+/// A capture is anchored to the page where the gesture began, even if a
 /// neighboring page is visible. Persist the PDF coordinates, not screen pixels.
 struct PDFCaptureRegion {
   let page: PDFPage
   let bounds: CGRect
+  let lasso: [CGPoint]?
 
   init?(page: PDFPage, from start: CGPoint, to end: CGPoint) {
     let box = page.bounds(for: .cropBox)
@@ -15,13 +17,72 @@ struct PDFCaptureRegion {
     guard rect.width > 2, rect.height > 2 else { return nil }
     self.page = page
     bounds = rect
+    lasso = nil
+  }
+
+  init?(page: PDFPage, lasso points: [CGPoint]) {
+    let box = page.bounds(for: .cropBox)
+    guard (3...4096).contains(points.count), let first = points.first, box.contains(first),
+          points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return nil }
+    let clipped = points.map { CGPoint(x: min(box.maxX, max(box.minX, $0.x)),
+                                       y: min(box.maxY, max(box.minY, $0.y))) }
+    var twiceArea: CGFloat = 0
+    var perimeter: CGFloat = 0
+    var previous = clipped[clipped.count - 1]
+    for point in clipped {
+      twiceArea += previous.x * point.y - previous.y * point.x
+      perimeter += hypot(point.x - previous.x, point.y - previous.y)
+      previous = point
+    }
+    // A straight drag can have a large bounding rectangle but no interior.
+    guard abs(twiceArea) > max(8, perimeter) else { return nil }
+    let path = CGMutablePath()
+    path.addLines(between: clipped)
+    self.page = page
+    bounds = path.boundingBoxOfPath
+    lasso = clipped
+  }
+
+  /// PDFKit selects a rectangle. Keep only runs whose glyph centers are
+  /// inside the loop, including disjoint runs on the same line.
+  private func excerptText(_ selection: PDFSelection?, path: CGPath?) -> String {
+    guard let selection else { return "" }
+    guard let path else { return PDFHighlightResolver.normalizeExcerptParagraphs(selection) }
+    var lines: [String] = []
+    for line in selection.selectionsByLine() {
+      var runs: [String] = []
+      for index in 0..<line.numberOfTextRanges(on: page) {
+        let range = line.range(at: index, on: page)
+        guard range.location != NSNotFound, NSMaxRange(range) <= page.numberOfCharacters else { continue }
+        var start: Int?
+        for i in range.location...NSMaxRange(range) {
+          if i < NSMaxRange(range) {
+            let glyph = page.characterBounds(at: i)
+            if path.contains(CGPoint(x: glyph.midX, y: glyph.midY), using: .evenOdd) {
+              if start == nil { start = i }
+              continue
+            }
+          }
+          if let from = start, let part = page.selection(for: NSRange(location: from, length: i - from))?.string {
+            runs.append(part)
+          }
+          start = nil
+        }
+      }
+      if !runs.isEmpty { lines.append(runs.joined(separator: " ")) }
+    }
+    return PDFHighlightResolver.normalizeExcerptParagraphs(lines.joined(separator: "\n"))
   }
 
   @MainActor func excerpt(in view: NotebookPDFView, book: Document, topic: UUID,
                           library: Library) throws -> NoteCard {
     guard let document = view.document, page.document === document else {
-      throw DatabaseError.open("The document changed. Draw the rectangle again.")
+      throw DatabaseError.open("The document changed. Select the area again.")
     }
+    let index = document.index(for: page)
+    var rect = HighlightRect(page: index, x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height)
+    rect.lassoPoints = lasso
+    let path = rect.lassoPath
     let displayed = view.convert(bounds, from: page)
     guard !displayed.isEmpty else { throw DatabaseError.open("Could not capture the PDF region.") }
     // Render only the selected region at two pixels per PDF point. Cap the
@@ -37,13 +98,21 @@ struct PDFCaptureRegion {
       c: y.x - origin.x, d: y.y - origin.y, tx: origin.x, ty: origin.y)
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
-    format.opaque = true
+    format.opaque = path == nil
     let data = UIGraphicsImageRenderer(size: size, format: format).pngData { renderer in
       let context = renderer.cgContext
-      UIColor.white.setFill()
-      renderer.fill(CGRect(origin: .zero, size: size))
+      if path == nil {
+        context.setFillColor(UIColor.white.cgColor)
+        context.fill(CGRect(origin: .zero, size: size))
+      }
       context.concatenate(transform)
       context.clip(to: bounds)
+      if let path {
+        context.addPath(path)
+        context.clip(using: .evenOdd)
+        context.setFillColor(UIColor.white.cgColor)
+        context.fill(bounds)
+      }
       context.saveGState()
       // PDFKit applies the crop box and rotation when drawing the page,
       // including its annotations. The viewport transform already includes both.
@@ -57,19 +126,94 @@ struct PDFCaptureRegion {
         }
       }
     }
-    let text = view.readableSelection(page.selection(for: bounds)).map(PDFHighlightResolver.normalizeExcerptParagraphs) ?? ""
-    let index = document.index(for: page)
-    let rect = HighlightRect(page: index, x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height)
+    let text = excerptText(view.readableSelection(page.selection(for: bounds)), path: path)
     return NoteCard(topicId: topic, bookMD5: book.md5, title: text.isEmpty ? "Image · Page " + String(index + 1) : "",
       highlightText: text, startPage: index, endPage: index, startPos: bounds.origin,
       endPos: CGPoint(x: bounds.maxX, y: bounds.maxY), highlightPicHash: try library.saveImage(data), highlightRects: [rect])
   }
 }
 
-@MainActor final class PDFRectangleOverlay: UIView, UIGestureRecognizerDelegate {
+// Handle corners and strokes as one input stream. Waiting on PDFKit's
+// double-tap recognizer can swallow the next corner. Stay possible until
+// lift-off so a second finger can still hand the gesture to PDFKit.
+private final class LassoInput: UIGestureRecognizer, UIGestureRecognizerDelegate {
+  weak var overlay: PDFCaptureOverlay?
+  private weak var active: UITouch?
+  private var origin = CGPoint.zero
+  private var tracing = false
+
+  init(_ overlay: PDFCaptureOverlay) {
+    self.overlay = overlay
+    super.init(target: nil, action: nil)
+    delegate = self
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+    guard let view else { return false }
+    return other.view?.isDescendant(of: view) == true
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard active == nil, touches.count == 1, let touch = touches.first else {
+      state = .failed
+      return
+    }
+    active = touch
+    origin = touch.location(in: view)
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard let active, touches.contains(active) else { return }
+    for touch in event.coalescedTouches(for: active) ?? [active] {
+      let point = touch.location(in: view)
+      let delta = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+      guard tracing || hypot(delta.x, delta.y) >= 5 else { continue }
+      overlay?.drag(tracing ? .changed : .began, at: point, translation: delta)
+      tracing = true
+    }
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard let active, touches.contains(active) else { state = .failed; return }
+    if tracing {
+      overlay?.drag(.ended, at: active.location(in: view), translation: .zero)
+    } else {
+      overlay?.tapVertex(origin)
+    }
+    state = .recognized
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+
+  override func reset() {
+    super.reset()
+    if tracing { overlay?.clear() }
+    active = nil
+    tracing = false
+  }
+}
+
+@MainActor final class PDFCaptureOverlay: UIView, UIGestureRecognizerDelegate {
   private weak var pdf: PDFView?
   private var start: (page: PDFPage, point: CGPoint)?
   private let marquee = CAShapeLayer()
+  private let originDot = CAShapeLayer()
+  private var vertices: [CGPoint] = []
+  private var trace = CGMutablePath()
+  var isLasso = false {
+    didSet {
+      guard oldValue != isLasso else { return }
+      clear()
+      updateInput()
+      accessibilityLabel = isLasso ? "Page lasso" : "Page crop"
+      accessibilityHint = isLasso
+        ? "Trace an area, or tap corners and tap the first point to finish."
+        : "Drag to excerpt. Use two fingers to scroll or zoom."
+      marquee.strokeColor = (isLasso ? UIColor.systemBlue : .systemYellow).cgColor
+    }
+  }
+  private lazy var lassoInput = LassoInput(self)
   private lazy var pan: UIPanGestureRecognizer = {
     let pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     pan.maximumNumberOfTouches = 1
@@ -79,15 +223,16 @@ struct PDFCaptureRegion {
   var save: ((PDFCaptureRegion) -> Void)? {
     didSet {
       guard (save == nil) != (oldValue == nil) else { return }
-      if save != nil {
-        pdf?.addGestureRecognizer(pan)
-        isHidden = false
-      } else {
-        pan.view?.removeGestureRecognizer(pan)
-        isHidden = true
-        clear()
-      }
+      updateInput()
+      isHidden = save == nil
+      if isHidden { clear() }
     }
+  }
+
+  private func updateInput() {
+    pan.view?.removeGestureRecognizer(pan)
+    lassoInput.view?.removeGestureRecognizer(lassoInput)
+    if save != nil { pdf?.addGestureRecognizer(isLasso ? lassoInput : pan) }
   }
 
   init(pdf: PDFView) {
@@ -105,13 +250,80 @@ struct PDFCaptureRegion {
     marquee.fillColor = UIColor.systemYellow.withAlphaComponent(0.15).cgColor
     marquee.strokeColor = UIColor.systemYellow.cgColor
     marquee.lineWidth = 2
+    marquee.fillRule = .evenOdd
     layer.addSublayer(marquee)
+    originDot.actions = ["path": NSNull()]
+    originDot.fillColor = UIColor.systemBlue.cgColor
+    originDot.strokeColor = UIColor.white.cgColor
+    originDot.lineWidth = 1.5
+    layer.addSublayer(originDot)
+    NotificationCenter.default.addObserver(self, selector: #selector(zoomed(_:)),
+      name: .PDFViewScaleChanged, object: pdf)
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  private func clear() { start = nil; marquee.path = nil }
+  @objc private func zoomed(_ notification: Notification) { clear() }
+
+  func clear() {
+    guard start != nil else { return }
+    start = nil
+    accessibilityValue = nil
+    vertices.removeAll()
+    trace = CGMutablePath()
+    marquee.path = nil
+    originDot.path = nil
+  }
+
+  private func begin(at origin: CGPoint, in pdf: PDFView) {
+    clear()
+    guard let page = pdf.page(for: origin, nearest: false) else { return }
+    let point = pdf.convert(origin, to: page)
+    start = (page, point)
+    if isLasso {
+      vertices = [point]
+      accessibilityValue = "1 point"
+      let local = convert(origin, from: pdf)
+      trace.move(to: local)
+      originDot.path = CGPath(ellipseIn: CGRect(x: local.x - 6, y: local.y - 6, width: 12, height: 12), transform: nil)
+    }
+  }
+
+  private func append(_ point: CGPoint, in pdf: PDFView) {
+    guard let start, let last = vertices.last else { return }
+    let page = start.page
+    let box = page.bounds(for: .cropBox)
+    let raw = pdf.convert(point, to: page)
+    let next = CGPoint(x: min(box.maxX, max(box.minX, raw.x)), y: min(box.maxY, max(box.minY, raw.y)))
+    guard hypot(next.x - last.x, next.y - last.y) * pdf.scaleFactor >= 1 else { return }
+    if vertices.count == 4096 {
+      vertices = stride(from: 0, to: vertices.count, by: 2).map { vertices[$0] }
+      trace = CGMutablePath()
+      trace.addLines(between: vertices.map { convert(pdf.convert($0, from: page), from: pdf) })
+    }
+    vertices.append(next)
+    trace.addLine(to: convert(pdf.convert(next, from: page), from: pdf))
+    marquee.path = trace.copy()
+  }
+
+  private func finishLasso(on page: PDFPage) {
+    let region = PDFCaptureRegion(page: page, lasso: vertices)
+    clear()
+    if let region { save?(region) }
+  }
+
+  func tapVertex(_ point: CGPoint) {
+    guard isLasso, let pdf, save != nil else { return }
+    guard let start, start.page.document === pdf.document else { begin(at: point, in: pdf); return }
+    let first = pdf.convert(start.point, from: start.page)
+    if hypot(point.x - first.x, point.y - first.y) <= 16 {
+      finishLasso(on: start.page)
+    } else {
+      append(point, in: pdf)
+      accessibilityValue = "\(vertices.count) points"
+    }
+  }
 
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                          shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
@@ -127,17 +339,24 @@ struct PDFCaptureRegion {
 
   @objc private func drag(_ pan: UIPanGestureRecognizer) {
     guard let pdf, pan.numberOfTouches <= 1 else { clear(); return }
-    let point = pan.location(in: pdf)
-    if pan.state == .began {
-      let delta = pan.translation(in: pdf)
+    drag(pan.state, at: pan.location(in: pdf), translation: pan.translation(in: pdf))
+  }
+
+  func drag(_ state: UIGestureRecognizer.State, at point: CGPoint, translation delta: CGPoint) {
+    guard let pdf, save != nil else { clear(); return }
+    if state == .began {
       let origin = CGPoint(x: point.x - delta.x, y: point.y - delta.y)
-      guard let page = pdf.page(for: origin, nearest: false) else { return }
-      start = (page, pdf.convert(origin, to: page))
+      begin(at: origin, in: pdf)
     }
     guard let start, start.page.document === pdf.document,
-          pan.state == .began || pan.state == .changed || pan.state == .ended else { clear(); return }
+          state == .began || state == .changed || state == .ended else { clear(); return }
+    if isLasso {
+      append(point, in: pdf)
+      if state == .ended { finishLasso(on: start.page) }
+      return
+    }
     let region = PDFCaptureRegion(page: start.page, from: start.point, to: pdf.convert(point, to: start.page))
-    if pan.state == .ended {
+    if state == .ended {
       clear()
       if let region { save?(region) }
     } else {
