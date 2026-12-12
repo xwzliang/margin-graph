@@ -101,6 +101,7 @@ private struct TablePreview: UIViewRepresentable {
 
 @MainActor final class NoteDraft: NSObject, ObservableObject, UITextViewDelegate {
   let view: UITextView
+  var onTextChange: ((String) -> Void)?
   private let editingTable: Bool
   private var original = NSAttributedString(string: "")
   @Published private(set) var readOnly = false
@@ -140,6 +141,7 @@ private struct TablePreview: UIViewRepresentable {
 
   func textViewDidChange(_ textView: UITextView) {
     changed = true
+    onTextChange?(textView.text)
     refreshStyle()
   }
   func textViewDidChangeSelection(_ textView: UITextView) { refreshStyle() }
@@ -238,10 +240,29 @@ private struct TablePreview: UIViewRepresentable {
   }
 }
 
-private struct NoteSurface: UIViewRepresentable {
+struct NoteSurface: UIViewRepresentable {
   let draft: NoteDraft
-  func makeUIView(context: Context) -> UITextView { draft.view }
-  func updateUIView(_ uiView: UITextView, context: Context) {}
+  var onTextChange: ((String) -> Void)?
+
+  func makeUIView(context: Context) -> UITextView {
+    if onTextChange != nil {
+      // Match the text origin of the Mac card's inline NSTextView.
+      draft.view.textContainerInset = UIEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
+      draft.view.textContainer.lineFragmentPadding = 0
+      let bar = UIToolbar()
+      let done = UIBarButtonItem(barButtonSystemItem: .done, target: draft.view,
+                                 action: #selector(UIResponder.resignFirstResponder))
+      done.accessibilityIdentifier = "cardEditor.finishTyping"
+      bar.items = [.flexibleSpace(), done]
+      bar.sizeToFit()
+      draft.view.inputAccessoryView = bar
+    }
+    return draft.view
+  }
+  func updateUIView(_ uiView: UITextView, context: Context) { draft.onTextChange = onTextChange }
+  static func dismantleUIView(_ uiView: UITextView, coordinator: ()) {
+    (uiView.delegate as? NoteDraft)?.onTextChange = nil
+  }
 }
 
 struct FormattedEditor: View {

@@ -2435,3 +2435,14 @@ visible box. A padded single-line control left most of the box outside
 the text input’s hit area. Exercise the lower organization rows after
 typing, and reopen the image card from a filtered outline to check the
 preview remains stable at the new sheet size.
+
+### Inline RTF comments on iPad
+
+Keep the attributed text view alive for the card draft, including while
+the form scrolls and the device rotates. Mirror its plain text for card
+validation and text links. Serialize the rich content when saving or
+handing the draft to the expanded formatter. Cancel in the formatter
+returns to the inline edits, while Cancel on the card discards both.
+Use the same TextKit table decoder and read-only fallback in both views.
+Exercise these boundaries by editing an actual table cell and reopening
+the card to check the surrounding cells.

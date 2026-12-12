@@ -379,9 +379,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   Tap **Apply** to update the draft and **Save** to
   store the card. Cancel inside the editor to discard that round of edits.
   The library keeps searchable text alongside Mac-compatible RTF.
-- Open **Formatted notes** to edit text inside an existing RTF table. Tap a
-  cell to type or select text for the formatting controls. **Apply** returns
-  to the card draft and **Save** commits it. Tables also appear in card
+- In a wide iPad window, edit styled text or tap a table cell directly in
+  **Comments & Notes**. **Save** commits these edits with the rest of the
+  card. On a narrow screen, open **Formatted notes** to edit the same
+  content. This expanded editor also offers formatting controls on iPad.
+  **Apply** returns to the card draft. Tables also appear in card
   previews, the outline, MindMap and review. Mobile preserves the original
   RTF when the note is opened and closed without edits.
 - Embedded objects, unreadable RTF, table structures that UIKit cannot

@@ -1290,8 +1290,9 @@ struct Reader: View {
         openLinkedCard(id, onMap: false)
       }
     ) { card in
-      let editor = Editor(
-        card: card, cards: cards, db: db, layer: layer, linksOnly: editingLinksFor == card.id, relations: LinkDraft(card: card, links: links),
+      Editor(
+        card: card, cards: cards, db: db, layer: layer, linksOnly: editingLinksFor == card.id,
+        wideComments: horizontalSizeClass == .regular, relations: LinkDraft(card: card, links: links),
         follow: { followID = $0 },
         changed: {
           try refresh()
@@ -1304,14 +1305,6 @@ struct Reader: View {
           reveal(saved, at: line)
           revealSource += 1
         })
-      if #available(iOS 18.0, *) {
-        let fit = horizontalSizeClass == .regular && editingLinksFor != card.id
-        let size = (card.richComments ?? []).isEmpty ? CardEditorLayout.plainSize : CardEditorLayout.richSize
-        editor.frame(idealWidth: size.width, idealHeight: size.height)
-          .presentationSizing(.automatic.fitted(horizontal: fit, vertical: fit))
-      } else {
-        editor
-      }
     }
     .onDisappear { pages.player?.pause() }
     .sheet(

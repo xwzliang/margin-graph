@@ -526,6 +526,7 @@ struct Editor: View {
   let db: Database
   let layer: UUID?
   var linksOnly = false
+  var wideComments = false
   @State var relations: LinkDraft
   let follow: (UUID) -> Void
   let changed: () throws -> Void
@@ -539,6 +540,7 @@ struct Editor: View {
   @FocusState private var writing: WritingField?
   @State private var deck: UUID?
   @State private var formatting = false
+  @State private var inlineDraft: NoteDraft?
   @State private var deleting = false
   @State private var addToLayer = true
   @State private var error: String?
@@ -553,11 +555,12 @@ struct Editor: View {
   }
   func commit(delete: Bool = false, opening: UUID? = nil, textLink: Bool = false) {
     do {
+      var saved = card
+      if !delete { try inlineDraft?.apply(to: &saved) }
       try db.transaction {
         if delete {
           try db.removeNotebookCard(card)
         } else {
-          var saved = card
           saved.tags = CardEditorTags.adding(tagInput, to: saved.tags, commaSeparated: true).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter
           { !$0.isEmpty }
           // A hidden synthetic root can make a stored child appear top-level.
@@ -569,7 +572,8 @@ struct Editor: View {
               stored.excerptSegments == original.excerptSegments,
               stored.highlightText == original.highlightText,
               stored.highlightRects == original.highlightRects,
-              stored.notesText == original.notesText, stored.title == original.title
+              stored.notesText == original.notesText, stored.richComments == original.richComments,
+              stored.title == original.title
             else { throw DatabaseError.open("This card changed. Reopen it before editing.") }
             if MindMapLayers.isAnchor(stored), saved.title != stored.title || !saved.highlightText.isEmpty {
               throw DatabaseError.open("Use Mind maps to rename or dissolve this map before changing its title or excerpt.")
@@ -606,6 +610,25 @@ struct Editor: View {
       dismiss()
     } catch { self.error = error.localizedDescription }
   }
+  private var wantsInlineComments: Bool {
+    wideComments && !linksOnly && !formatting && !(card.richComments ?? []).isEmpty
+  }
+
+  private func finishInlineComments() throws {
+    guard let inlineDraft else { return }
+    var updated = card
+    try inlineDraft.apply(to: &updated)
+    card = updated
+    self.inlineDraft = nil
+  }
+
+  private func openFormatting() {
+    do {
+      try finishInlineComments()
+      formatting = true
+    } catch { self.error = error.localizedDescription }
+  }
+
   private var excerptInput: some View {
     CardEditorSection("Excerpt") {
       TextField("Excerpt", text: $card.highlightText, prompt: Text(""), axis: .vertical)
@@ -675,11 +698,18 @@ struct Editor: View {
                   .scrollContentBackground(.hidden)
                   .accessibilityLabel("Comments & Notes")
                   .modifier(CardWritingBox(minHeight: 110))
+              } else if let inlineDraft, !inlineDraft.readOnly {
+                NoteSurface(draft: inlineDraft) { text in
+                  if card.notesText != text { card.notesText = text }
+                }
+                .frame(height: CardEditorLayout.richCommentHeight)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.4)).allowsHitTesting(false) }
               } else {
                 NotePreview(card: card).lineLimit(12)
                   .modifier(CardWritingBox(minHeight: 110))
               }
-              Button("Formatted notes", systemImage: "textformat") { formatting = true }
+              Button("Formatted notes", systemImage: "textformat", action: openFormatting)
                 .buttonStyle(.borderless)
             }
             CardEditorTags(tags: $card.tags, input: $tagInput, acceptsCommaSeparated: true)
@@ -761,6 +791,17 @@ struct Editor: View {
     }
   }
   var body: some View {
+    if #available(iOS 18.0, *) {
+      let fit = wideComments && !linksOnly
+      let size = (card.richComments ?? []).isEmpty ? CardEditorLayout.plainSize : CardEditorLayout.richSize
+      editor.frame(idealWidth: size.width, idealHeight: size.height)
+        .presentationSizing(.automatic.fitted(horizontal: fit, vertical: fit))
+    } else {
+      editor
+    }
+  }
+
+  private var editor: some View {
     NavigationStack {
       editorContent
       .toolbar {
@@ -779,6 +820,14 @@ struct Editor: View {
         }
       }
       .sheet(isPresented: $formatting) { FormattedEditor(card: $card) }
+      .onChange(of: wantsInlineComments, initial: true) { _, wanted in
+        if wanted {
+          if inlineDraft == nil { inlineDraft = NoteDraft(card: card) }
+        } else {
+          do { try finishInlineComments() }
+          catch { self.error = error.localizedDescription }
+        }
+      }
       .confirmationDialog("Delete this card?", isPresented: $deleting) {
         Button("Delete card", role: .destructive) { commit(delete: true) }
       }

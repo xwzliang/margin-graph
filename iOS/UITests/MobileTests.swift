@@ -698,6 +698,11 @@ extension MobileTests {
 extension MobileTests {
   func testEditNoteTable() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let wide = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = wide ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleTable"]
     app.launch()
@@ -715,16 +720,19 @@ extension MobileTests {
     func openTable() {
       tap("Survey")
       openSelectedEditor(app)
-      tapCardEditorButton("Formatted notes", in: app)
+      if !wide { tapCardEditorButton("Formatted notes", in: app) }
     }
     openTable()
     let note = app.textViews["Note text"]
     XCTAssertTrue(note.waitForExistence(timeout: 5))
-    let capture = XCTAttachment(screenshot: app.screenshot())
+    XCTAssertEqual(app.navigationBars["Formatted notes"].exists, !wide)
+    if wide { XCTAssertEqual(note.frame.height, 330, accuracy: 2) }
+    let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     capture.name = "Editable survey table"
     capture.lifetime = .keepAlways
     add(capture)
-    let cell = note.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 80, dy: 87))
+    let cell = note.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: wide ? 73 : 80, dy: wide ? 79 : 87))
     cell.tap()
     note.typeText("Breezy")
     let expected = note.value as? String
@@ -734,17 +742,35 @@ extension MobileTests {
     XCTAssertEqual(lines[4].replacingOccurrences(of: "Breezy", with: ""), "Calm")
     XCTAssertEqual(Array(lines.prefix(4)), ["Checklist", "Question", "Answer", "Weather?"])
     XCTAssertEqual(Array(lines.suffix(2)), ["End note.", ""])
-    tap("Apply")
+    if wide {
+      device.orientation = .portrait
+      XCTAssertEqual(note.value as? String, expected)
+      device.orientation = .landscapeLeft
+    } else { tap("Apply") }
     tap("Save")
     openTable()
     XCTAssertEqual(note.value as? String, expected)
     cell.tap()
     note.typeText("Cloudy")
     XCTAssertTrue((note.value as? String)?.contains("Cloudy") == true)
-    let cancel = app.navigationBars["Formatted notes"].buttons["Cancel"]
+    let cancel = app.navigationBars[wide ? "Edit Card" : "Formatted notes"].buttons["Cancel"]
     XCTAssertTrue(cancel.isHittable && app.frame.contains(cancel.frame))
     cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    tapCardEditorButton("Formatted notes", in: app)
+    if wide {
+      openTable()
+      XCTAssertEqual(note.value as? String, expected)
+      cell.tap()
+      note.typeText("Local")
+      let inlineText = note.value as? String
+      tapCardEditorButton("Formatted notes", in: app)
+      XCTAssertEqual(note.value as? String, inlineText)
+      note.tap()
+      note.typeText("Discard")
+      app.navigationBars["Formatted notes"].buttons["Cancel"].tap()
+      XCTAssertEqual(note.value as? String, inlineText)
+      app.navigationBars["Edit Card"].buttons["Cancel"].tap()
+      openTable()
+    } else { tapCardEditorButton("Formatted notes", in: app) }
     XCTAssertEqual(note.value as? String, expected)
   }
 
@@ -3193,7 +3219,7 @@ extension MobileTests {
     chooseStudyMode("Outline", in: app)
     app.buttons["Recovered card"].firstMatch.tap()
     openSelectedEditor(app)
-    app.buttons["Formatted notes"].firstMatch.tap()
+    tapCardEditorButton("Formatted notes", in: app)
     let note = app.textViews["Note text"]
     XCTAssertTrue(note.waitForExistence(timeout: 5))
     XCTAssertEqual(note.value as? String, "Original with local edits\n#archived")
@@ -3293,9 +3319,13 @@ extension MobileTests {
     app.launch()
     app.buttons["book-Field notes"].tap()
     chooseStudyMode("Map", in: app)
+    app.buttons["Observation"].firstMatch.tap()
     func open() {
-      app.buttons["Observation"].firstMatch.tap()
-      openSelectedEditor(app)
+      let edit = app.buttons["Edit Card"].firstMatch
+      XCTAssertTrue(edit.waitForExistence(timeout: 5) && edit.isEnabled)
+      edit.tap()
+      XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
+      XCTAssertEqual(app.textViews["Title"].value as? String, "Observation")
     }
     open()
     let blue = app.buttons["Blue"].firstMatch
@@ -3326,6 +3356,7 @@ extension MobileTests {
     device.orientation = pad ? .portrait : .landscapeLeft
     XCTAssertEqual(input.value as? String, "field, source")
     app.buttons["Save"].tap()
+    XCTAssertTrue(app.navigationBars["Edit Card"].waitForNonExistence(timeout: 5))
     device.orientation = pad ? .landscapeLeft : .portrait
     open()
     XCTAssertEqual(app.buttons["More colors"].value as? String, "Teal")

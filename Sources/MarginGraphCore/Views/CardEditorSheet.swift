@@ -2,6 +2,7 @@ import SwiftUI
 
 enum CardEditorLayout {
     static let plainSize = CGSize(width: 440, height: 520)
+    static let richCommentHeight: CGFloat = 330
     static let richSize = CGSize(width: 640, height: 610)
 }
 
@@ -108,7 +109,7 @@ public struct CardEditorSheet: View {
                                 notesText = text
                                 richComments = comments
                             }
-                            .frame(height: 330)
+                            .frame(height: CardEditorLayout.richCommentHeight)
                             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.82), lineWidth: 1))
                         } else {
                             plainNotes
