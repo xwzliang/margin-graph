@@ -2476,3 +2476,14 @@ In UI tests, check the field against the navigation bar and keyboard
 accessory as well as the keyboard itself.
 
 [Apple’s keyboard layout guide](https://developer.apple.com/documentation/uikit/adjusting-your-layout-with-keyboard-layout-guide)
+
+### Restore the main MindMap in shared database coordinates
+
+The Mac saves the on-screen position of canvas coordinate (0, 0) and the
+zoom. The mobile freeform layout shifts negative card coordinates onto
+scrollable paper. Add that shift times the zoom when saving the paper
+origin and subtract it when restoring. Look up the document first, then
+the notebook. Flush both records together when leaving the document and
+ignore later scroll callbacks from its old canvas. Check reopening with
+an off-center card at a non-default zoom. A card link takes precedence
+over the saved position, including when the link opens another document.

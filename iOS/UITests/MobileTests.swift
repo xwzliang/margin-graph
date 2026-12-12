@@ -1241,6 +1241,51 @@ extension MobileTests {
     capture("Map reference arrows after moving")
   }
 
+  func testSavedMapViewport() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleOverview"]
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    func openMap() {
+      XCTAssertTrue(book.waitForExistence(timeout: 6))
+      book.tap()
+      chooseStudyMode("Map", in: app)
+    }
+    openMap()
+    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    let percent = app.buttons["Map zoom percentage"]
+    percent.tap()
+    app.buttons["Zoom in"].tap()
+    let overview = app.descendants(matching: .any).matching(identifier: "Map overview").element
+    overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let middle = app.buttons["Middle"]
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let point = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
+    point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 35, dy: 49)),
+                withVelocity: .slow, thenHoldForDuration: 0.3)
+    func offset() -> CGPoint {
+      CGPoint(x: middle.frame.midX - canvas.frame.minX, y: middle.frame.midY - canvas.frame.minY)
+    }
+    XCTAssertTrue(middle.isHittable)
+    let before = offset()
+    XCTAssertEqual(percent.label, "120%")
+    app.buttons["Back"].firstMatch.tap()
+    openMap()
+    XCTAssertEqual(percent.label, "120%")
+    XCTAssertTrue(middle.isHittable)
+    XCTAssertEqual(offset().x, before.x, accuracy: 3)
+    XCTAssertEqual(offset().y, before.y, accuracy: 3)
+    let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    picture.name = "Restored MindMap viewport"
+    picture.lifetime = .keepAlways
+    add(picture)
+  }
+
   func testMapOverview() {
     continueAfterFailure = false
     let app = XCUIApplication()

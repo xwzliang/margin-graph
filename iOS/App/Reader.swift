@@ -591,6 +591,8 @@ struct Reader: View {
   @State private var revealSource = 0
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var viewportMemory: NotebookMapViewport?
   @State private var mapPosition = MapScrollPosition()
   @State private var mapZoom: CGFloat = 1
   @State private var overviewExpanded: Bool?
@@ -669,6 +671,15 @@ struct Reader: View {
     if paneMenu == .contents || paneMenu == .appearance { closeMenu() }
     savedPages = book.flatMap { try? db.getBookmarks(for: $0.md5) } ?? []
     let saved = book.flatMap { try? db.getDocument(id: $0.id) }
+    if viewportMemory == nil || viewportMemory?.documentMD5 != book?.md5 {
+      viewportMemory?.close()
+      let currentTopic = (try? db.getTopic(id: topic.id)) ?? topic
+      let memory = NotebookMapViewport(topic: currentTopic, document: saved ?? book, db: db) { [store] error in
+        store.run { throw error }
+      }
+      viewportMemory = memory
+      if layer == nil { mapZoom = memory.location?.zoom ?? 1 }
+    }
     pages.show(book, library: store.library, cards: cards, page: page ?? saved?.lastPageIndex)
     if let book {
       store.run {
@@ -686,20 +697,26 @@ struct Reader: View {
       card.startPage != nil || !card.highlightRects.isEmpty || !card.excerptSegments.isEmpty,
       let book = source
     {
-      if pages.book?.id != book.id { show(book) }
+      if pages.book?.id != book.id { mapPosition.requestedCard = card.id; show(book) }
       pages.reveal(card, at: line)
     }
     if let time = card.videoStartTime,
       let book = source
     {
-      if pages.book?.id != book.id { show(book) }
+      if pages.book?.id != book.id { mapPosition.requestedCard = card.id; show(book) }
       pages.playPassage(from: time, to: card.videoEndTime)
     }
   }
 
   private func switchMap(_ id: UUID?) {
     let next = maps.anchors.first { $0.id == id }?.id
-    if next != layer { mapZoom = 1; toolbarID = nil; mapSearch.close(); revealedParents.removeAll() }
+    if next != layer {
+      viewportMemory?.flush()
+      mapZoom = next == nil ? viewportMemory?.location?.zoom ?? 1 : 1
+      toolbarID = nil
+      mapSearch.close()
+      revealedParents.removeAll()
+    }
     layer = next
     displayed = maps.cards(in: next)
   }
@@ -719,6 +736,7 @@ struct Reader: View {
     revealedParents.formIntersection(displayed.filter(\.isFolded).map(\.id))
     selected = card.id
     linkedPassage = sourceDocument?.isMedia == true ? nil : PassageJump(card: card.id, sourceDocument: sourceDocument?.id)
+    mapPosition.requestedCard = card.id
     mapPosition.focusRequest += 1
     if let sourceDocument {
       toolbarID = nil
@@ -912,7 +930,7 @@ struct Reader: View {
     studyHeader(map: map, matches: matches)
       .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapPosition.headerHeight = $0 }
     Study(
-      position: mapPosition,
+      viewportMemory: layer == nil ? viewportMemory : nil, position: mapPosition,
       cards: map ? visibleMapCards : cards, links: ReferenceLinkGeometry.displayed(explicit: links, text: textLines, selected: selected), map: map, selected: selected,
       matchIDs: Set(matches.map(\.id)), search: mapSearch,
       select: { projected in
@@ -1168,6 +1186,7 @@ struct Reader: View {
             focusLink(card, sourceDocument: source)
           } else {
             pendingInitialPassage = card.id
+            mapPosition.requestedCard = card.id
             select(card)
           }
         }
@@ -1306,7 +1325,8 @@ struct Reader: View {
           revealSource += 1
         })
     }
-    .onDisappear { pages.player?.pause() }
+    .onDisappear { pages.player?.pause(); viewportMemory?.flush() }
+    .onChange(of: scenePhase) { if scenePhase != .active { viewportMemory?.flush() } }
     .sheet(
       item: $pageCards,
       onDismiss: {

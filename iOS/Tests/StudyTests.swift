@@ -6,6 +6,39 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  @MainActor func testNotebookViewportSharesMacCoordinatesAndHonorsDocumentPrecedence() throws {
+    let db = try Database(inMemory: true)
+    let book = Document(title: "A", filePath: "/A.pdf", md5: "first", totalPages: 1)
+    let topic = Topic(title: "Study", bookMD5List: [book.md5])
+    try db.insertDocument(book)
+    try db.insertTopic(topic)
+    let inset = CGPoint(x: 250, y: 150)
+    let origin = CGPoint(x: -300, y: -90)
+    let saved = MapViewportLocation(origin: origin, scale: 1.2, inset: inset)
+    XCTAssertEqual(saved.pan, CGPoint(x: 0, y: 90))
+    XCTAssertEqual(saved.paperOrigin(inset: inset), origin)
+    func open(_ document: Document?) throws -> NotebookMapViewport {
+      NotebookMapViewport(topic: try XCTUnwrap(db.getTopic(id: topic.id)), document: document, db: db) {
+        XCTFail(String(describing: $0))
+      }
+    }
+    let session = try open(book)
+    XCTAssertNil(session.location)
+    session.record(saved)
+    session.close()
+    let newPosition = MapViewportLocation(origin: .zero, scale: 2, inset: .zero)
+    session.record(newPosition)
+    XCTAssertEqual(session.location, saved)
+    XCTAssertEqual(try open(nil).location, saved)
+    let topicOnly = try open(nil)
+    topicOnly.record(newPosition)
+    topicOnly.close()
+    XCTAssertEqual(try open(nil).location, newPosition)
+    XCTAssertEqual(try open(db.getDocument(id: book.id)).location, saved)
+    XCTAssertNil(MapViewportLocation(x: .infinity, y: 0, zoom: 1))
+    XCTAssertNil(MapViewportLocation(x: 0, y: 0, zoom: 0))
+  }
+
   @MainActor func testModifiedWheelStaysAtPointerInHostedMap() async throws {
     struct Notebook: View {
       let position: MapScrollPosition

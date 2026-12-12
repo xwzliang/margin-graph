@@ -278,6 +278,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   document returns keyboard control to the reader. With the notebook map
   visible, ⌘+ and ⌘− zoom around the center of the map in 20% steps.
   ⌘0 restores 100%. The separate **Fit map** button fits the cards.
+  Reopening a document restores the main MindMap’s last position and zoom.
+  A document without a saved position uses the notebook’s position. Opening a
+  link to a specific card takes you to that card.
   On iPad, hold Command while scrolling with a mouse or trackpad to zoom
   around the pointer. Scroll without a modifier to pan the map.
   Child-map titles are managed in **Mind maps**.

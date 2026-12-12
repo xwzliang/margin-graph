@@ -194,6 +194,7 @@ struct MapEdits {
 }
 
 struct Study: View {
+  var viewportMemory: NotebookMapViewport? = nil
   let position: MapScrollPosition
   let cards: [NoteCard]
   let links: [CardLink]
@@ -247,7 +248,7 @@ struct Study: View {
         edits?.beginTitle(card)
       }
       ZoomCanvas(
-        drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil, fitsDock: fitsDock,
+        memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil, fitsDock: fitsDock,
         keyboard: keys, keyAction: { key in
           guard let edits else { return }
           guard let selected else {
@@ -343,7 +344,7 @@ struct Study: View {
             }
           }
         }
-      }
+      }.id(viewportMemory.map(ObjectIdentifier.init))
     } else {
       VStack {
         TextField("Search cards and tags", text: $query).textFieldStyle(.roundedBorder).padding(
@@ -1081,6 +1082,78 @@ private struct MovableCard: ViewModifier {
   }
 }
 
+// Mac stores the view-space location of the unshifted canvas origin.
+struct MapViewportLocation: Equatable {
+  let pan: CGPoint
+  let zoom: CGFloat
+
+  init?(x: Double?, y: Double?, zoom: Double?) {
+    guard let x, let y, let zoom, x.isFinite, y.isFinite, zoom.isFinite, zoom > 0 else { return nil }
+    pan = CGPoint(x: x, y: y)
+    self.zoom = min(3, zoom)
+  }
+
+  init(origin: CGPoint, scale: CGFloat, inset: CGPoint) {
+    pan = CGPoint(x: origin.x + inset.x * scale, y: origin.y + inset.y * scale)
+    zoom = scale
+  }
+
+  func paperOrigin(inset: CGPoint) -> CGPoint {
+    CGPoint(x: pan.x - inset.x * zoom, y: pan.y - inset.y * zoom)
+  }
+}
+
+@MainActor final class NotebookMapViewport {
+  let documentMD5: String?
+  private let topicID: UUID
+  private let db: Database
+  private let report: (Error) -> Void
+  private(set) var location: MapViewportLocation?
+  private var persisted: MapViewportLocation?
+  private var pending: Task<Void, Never>?
+  private var closed = false
+
+  init(topic: Topic, document: Document?, db: Database, report: @escaping (Error) -> Void) {
+    self.db = db
+    self.report = report
+    topicID = topic.id
+    documentMD5 = document?.md5
+    location = MapViewportLocation(x: document?.mindPanX, y: document?.mindPanY, zoom: document?.mindZoomScale)
+      ?? MapViewportLocation(x: topic.mindPanX, y: topic.mindPanY, zoom: topic.mindZoomScale)
+    persisted = location
+  }
+
+  func record(_ next: MapViewportLocation) {
+    guard !closed, next != location else { return }
+    location = next
+    guard pending == nil else { return }
+    pending = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+      self?.flush()
+    }
+  }
+
+  func flush() {
+    pending?.cancel()
+    pending = nil
+    guard let location, location != persisted else { return }
+    do {
+      try db.transaction {
+        if let documentMD5 {
+          try db.updateDocumentMindMapPosition(md5: documentMD5, panX: location.pan.x, panY: location.pan.y, zoomScale: location.zoom)
+        }
+        try db.updateTopicMindMapPosition(id: topicID, panX: location.pan.x, panY: location.pan.y, zoomScale: location.zoom)
+      }
+      persisted = location
+    } catch { report(error) }
+  }
+
+  func close() {
+    flush()
+    closed = true
+  }
+}
+
 // ScrollViewReader aligns the same fractional point in the content and
 // viewport. Divide the desired offset by the scrollable distance on each axis.
 struct MapScrollGeometry {
@@ -1279,6 +1352,7 @@ struct MapPaperPlacement: Equatable {
   var placement: MapPaperPlacement?
   var fitRequested = false
   var focusRequest = 0
+  @ObservationIgnored var requestedCard: UUID?
   var headerHeight: CGFloat = 0
   var scale: CGFloat = 1
   var origin = CGPoint.zero
@@ -1374,6 +1448,9 @@ private struct MobileCardContextMenu: View {
 
 // Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
 private struct ZoomCanvas<Content: View>: View {
+  let memory: NotebookMapViewport?
+  let layoutInset: CGPoint
+  @State private var viewportReady = false
   let drag: MapDrag
   let commit: (UUID, MapDrop) -> Void
   let history: MapHistory
@@ -1473,8 +1550,11 @@ private struct ZoomCanvas<Content: View>: View {
                 scrollZoom(delta, from: point, at: pointer, state: state)
               }.allowsHitTesting(false).accessibilityHidden(true)
             }
-            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(scrollSpace)).origin } action: {
-              position.origin = $0
+            .onGeometryChange(for: MapViewportLocation.self) {
+              MapViewportLocation(origin: $0.frame(in: .named(scrollSpace)).origin, scale: scale, inset: layoutInset)
+            } action: { location in
+              position.origin = location.paperOrigin(inset: layoutInset)
+              if viewportReady, !frames.isEmpty { memory?.record(location) }
             }
             .frame(minWidth: viewportSize.width, minHeight: viewportSize.height, alignment: .topLeading)
             .padding(.horizontal, geometry.inset.width)
@@ -1546,7 +1626,7 @@ private struct ZoomCanvas<Content: View>: View {
           }
           // ScrollViewReader ignores the canvas scale transform. Use the same
           // scaled anchor when a hidden result folds away and focus returns.
-          .onChange(of: freeform, initial: true) { center(search.current ?? focus, proxy, geometry) }
+          .onChange(of: freeform) { center(search.current ?? focus, proxy, geometry) }
           .onChange(of: focus) { _, id in
             if id != search.current { revealFocus(id, proxy, geometry) }
           }
@@ -1559,7 +1639,10 @@ private struct ZoomCanvas<Content: View>: View {
             }
             position.placement = nil
           }
-          .onChange(of: position.focusRequest) { center(focus, proxy, geometry) }
+          .onChange(of: position.focusRequest) {
+            center(focus, proxy, geometry)
+            if viewportReady { position.requestedCard = nil }
+          }
           .onChange(of: editingTitleID) { _, id in
             if id != nil { titleViewportHeight = viewportSize.height }
             center(id ?? focus, proxy, geometry)
@@ -1570,16 +1653,28 @@ private struct ZoomCanvas<Content: View>: View {
           // The initial scroll can run before the split pane has its final
           // width. Reapply focus after SwiftUI installs the resized canvas.
           .task(id: viewportSize.width) {
-            guard viewportSize.width > 0 else { return }
+            guard viewportSize.width > 0, viewportSize.height > 0 else { return }
             await Task.yield()
             guard !Task.isCancelled else { return }
-            if position.fitRequested {
+            if let target = position.requestedCard, frames[target] != nil {
+              center(target, proxy, geometry)
+              position.requestedCard = nil
+            } else if position.fitRequested {
               fitMap()
+            } else if !viewportReady, let saved = memory?.location, !frames.isEmpty {
+              let visible = geometry.visible(origin: saved.paperOrigin(inset: layoutInset))
+              if frames.values.contains(where: { $0.intersects(visible) }) {
+                proxy.scrollTo("Map origin", anchor: geometry.anchor(center: visible.origin, at: .topLeading))
+              } else {
+                position.fitRequested = true
+                fitMap()
+              }
             } else if frames.isEmpty {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: .zero, at: .topLeading))
             } else {
               center(search.current ?? focus, proxy, geometry)
             }
+            viewportReady = true
           }
           .onChange(of: viewportSize.height) {
             // Follow the title through both keyboard presentation and dismissal.
@@ -1678,6 +1773,7 @@ private struct ZoomCanvas<Content: View>: View {
         }
       }
     }
+    .onDisappear { memory?.flush() }
     .onChange(of: viewportSize) { menu = nil }
     .onChange(of: menu?.cardID.map { frames[$0] != nil }) { _, visible in
       if visible == false { menu = nil }
