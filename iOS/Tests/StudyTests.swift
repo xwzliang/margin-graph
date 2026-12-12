@@ -3626,6 +3626,20 @@ extension StudyTests {
     XCTAssertThrowsError(try source.exportPackage(.document(book.id), db: db))
   }
 
+  func testSearchSelectionLeavesRoomForLayerToolbarAndDock() {
+    XCTAssertGreaterThan(MapCornerLayout.searchHeight, 86)
+    XCTAssertLessThan(MapCornerLayout.searchHeight, 240)
+    XCTAssertEqual(MapCornerLayout.searchAlignment(height: 660, cardHeight: 142), .center)
+    XCTAssertEqual(MapCornerLayout.searchAlignment(height: 240, cardHeight: 440), .center)
+    let pane = CGSize(width: 320, height: 240)
+    let anchor = MapCornerLayout.searchAlignment(height: pane.height, cardHeight: 80)
+    let card = CGRect(x: 80, y: pane.height * anchor.y - 40, width: 160, height: 80)
+    let bar = MapCardToolbar.origin(card: card, pane: pane, top: MapCornerLayout.toolbarTop)
+    XCTAssertGreaterThanOrEqual(bar.y, MapCornerLayout.layerInset + MapCornerLayout.target)
+    XCTAssertLessThanOrEqual(bar.y + MapCardToolbar.height, card.minY)
+    XCTAssertLessThanOrEqual(card.maxY, pane.height - MapCornerLayout.zoomInset - MapCornerLayout.target)
+  }
+
   func testSearchLayoutWrapsOnlyWhenControlsNeedTheSpace() {
     XCTAssertEqual(MindMapSearchLayout.target, 44)
     XCTAssertFalse(MindMapSearchLayout.wraps(width: 280, scope: 72, navigation: 0))

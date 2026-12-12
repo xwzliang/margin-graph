@@ -233,7 +233,7 @@ struct Study: View {
       let visibleCards = rows.map(\.card)
       let cardWidth = TreeLayoutConfiguration().nodeSize.width
       let fitsDock = cardWidth >= MapCardDock.requiredWidth(buttons: 3, scale: zoom)
-      let dockID = arranging || position.selecting || !fitsDock ? nil : toolbarID
+      let dockID = arranging || position.selecting || !fitsDock || search.previewOnly ? nil : toolbarID
       let extra = dockID.map { [$0: MapCardDock.height(scale: zoom)] } ?? [:]
       let placement = MobileMapLayout(visibleCards, freeform: freeform, extraHeights: extra, foldable: parents)
       let layout = placement.tree
@@ -1373,6 +1373,17 @@ struct MapCornerLayout {
   static let gap: CGFloat = 6
   static let layerInset: CGFloat = 2
   static let target = MapControlMetrics.touchHeight
+  static let toolbarTop = layerInset + target + 2
+  // Layer, toolbar, one line of card content, dock and their clearances.
+  static let searchHeight = toolbarTop + MapCardToolbar.height + 8 + 28 + target + 12
+
+  // Keep the bar above the match when centering would send it down onto
+  // the zoom controls. Allow one point for scroll offset rounding.
+  static func searchAlignment(height: CGFloat, cardHeight: CGFloat) -> UnitPoint {
+    let start = toolbarTop + MapCardToolbar.height + 8 + 1
+    guard start + cardHeight + 12 <= height else { return .center }
+    return UnitPoint(x: 0.5, y: max(0.5, (start + cardHeight / 2) / height))
+  }
   static let modePadding = (target - MapControlMetrics.modeDiameter) / 2
   static let groupGap = MapControlMetrics.groupSpacing - modePadding
   static let modeLift = (MapControlMetrics.modeDiameter - MapControlMetrics.zoomHeight) / 2
@@ -1471,9 +1482,10 @@ private struct FloatingCardActions: View {
     let screen = CGRect(x: position.origin.x + card.minX * scale,
                         y: position.origin.y + card.minY * scale,
                         width: card.width * scale, height: card.height * scale)
-    if pane.width >= 68, pane.height >= MapCardToolbar.height + 24,
+    let top = MapCornerLayout.toolbarTop
+    if pane.width >= 68, pane.height >= top + MapCardToolbar.height + 12,
        screen.intersects(CGRect(origin: .zero, size: pane)) {
-      let origin = MapCardToolbar.origin(card: screen, pane: pane, top: 12)
+      let origin = MapCardToolbar.origin(card: screen, pane: pane, top: top)
       MapCardToolbar(color: color, availableWidth: MapCardToolbar.size(in: pane).width, perform: perform)
         .offset(x: origin.x, y: origin.y)
     }
@@ -1677,7 +1689,7 @@ private struct ZoomCanvas<Content: View>: View {
   // The keyboard can reduce a split map to a short strip. Allow room on
   // either side of the title for the two corner controls and their insets.
   private func showsCanvasControls(lift: CGFloat = 0) -> Bool {
-    editingTitleID == nil || viewportSize.height >= 2 * (lift + OverviewProjection.size.height + 32) + 44
+    !search.previewOnly && (editingTitleID == nil || viewportSize.height >= 2 * (lift + OverviewProjection.size.height + 32) + 44)
   }
 
   private var minimumZoom: CGFloat {
@@ -1752,6 +1764,7 @@ private struct ZoomCanvas<Content: View>: View {
             .id("Map origin")
           }
           .scrollIndicators(.hidden)
+          .scrollDismissesKeyboard(search.presented ? .immediately : .automatic)
           // A hover recognizer on the overlay also intercepts finger input
           // on the empty space between the two tracks.
           .onHover { hoveringPaper = $0 }
@@ -1835,6 +1848,10 @@ private struct ZoomCanvas<Content: View>: View {
           }
           .onChange(of: history.revision) { revealFocus(focus, proxy, geometry) }
           .onChange(of: search.jump) { center(search.current, proxy, geometry) }
+          // Adding the dock changes the matched card's height after the jump.
+          .onChange(of: toolbarID) { _, id in
+            if let id, id == search.current { center(id, proxy, geometry) }
+          }
           // Resizing changes the half-viewport margins around the paper. Restore
           // its upper-left canvas point after the new scroll area is installed.
           .task(id: viewportSize) {
@@ -1955,7 +1972,7 @@ private struct ZoomCanvas<Content: View>: View {
             }
           }.allowsHitTesting(menu != nil)
         }
-        if !arranging, !position.selecting, !fitsDock, let id = toolbarID, let card = cards.first(where: { $0.id == id }) {
+        if !search.previewOnly, !arranging, !position.selecting, !fitsDock, let id = toolbarID, let card = cards.first(where: { $0.id == id }) {
           ScrollView(.horizontal, showsIndicators: false) {
             MapCardDock(color: card.colorIndex, width: viewportSize.width) { action(id, $0) }
               .frame(minWidth: viewportSize.width)
@@ -1975,7 +1992,7 @@ private struct ZoomCanvas<Content: View>: View {
       // indicator. Keep its native bounds aligned with the measured viewport.
       .padding(.bottom, 1 / displayScale)
       .overlay(alignment: .topLeading) {
-        if menu == nil, !arranging, !position.selecting, let id = toolbarID, let frame = frames[id],
+        if menu == nil, !search.previewOnly, !arranging, !position.selecting, let id = toolbarID, let frame = frames[id],
           let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card)
         {
           FloatingCardActions(card: frame, color: card.colorIndex, geometry: geometry,
@@ -2032,7 +2049,10 @@ private struct ZoomCanvas<Content: View>: View {
     guard let id, let rect = frames[id] else { return }
     let headerFocus = editingTitleID == id && rect.height * geometry.scale > geometry.viewport.height
     let center = CGPoint(x: rect.midX, y: headerFocus ? rect.minY + 14 : rect.midY)
-    proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center))
+    let alignment = id == search.current && id == toolbarID && !search.previewOnly
+      ? MapCornerLayout.searchAlignment(height: geometry.viewport.height, cardHeight: rect.height * geometry.scale)
+      : UnitPoint.center
+    proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center, at: alignment))
   }
 
   private func endArrangement() {

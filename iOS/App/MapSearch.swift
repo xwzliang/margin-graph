@@ -11,6 +11,8 @@ import SwiftUI
   var panel: MindMapSearchPanel?
   var current: UUID?
   var jump = 0
+  var shortCanvas = false
+  var previewOnly: Bool { presented && shortCanvas }
 
   func close() {
     presented = false
@@ -55,7 +57,10 @@ struct MapSearchBar: View {
                           panel: search.panel, toggle: { panel in
                             focused = false
                             search.panel = search.panel == panel ? nil : panel
-                          }, step: { search.step($0, in: matches) }, close: search.close) {
+                          }, step: {
+                            if search.previewOnly { focused = false }
+                            search.step($0, in: matches)
+                          }, close: search.close) {
       TextField("Search notes by title or content…", text: $search.input)
         .accessibilityIdentifier("map.find.query")
         .autocorrectionDisabled().textInputAutocapitalization(.never)

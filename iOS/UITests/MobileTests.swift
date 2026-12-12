@@ -1599,12 +1599,36 @@ extension MobileTests {
       XCTAssertGreaterThanOrEqual(frame.minY, button.frame.maxY)
       XCTAssertTrue((frame.minX...frame.maxX).contains(button.frame.midX))
     }
+    func checkActions(_ name: String) {
+      let layer = app.buttons["Mind maps"].firstMatch
+      let edit = app.buttons["Edit selected card"].firstMatch
+      let comment = app.buttons["Card row Add Comment"].firstMatch
+      let canvas = app.scrollViews["Mind map canvas"].firstMatch
+      XCTAssertTrue(edit.waitForExistence(timeout: 4))
+      capture(name)
+      for item in [layer, edit, comment] {
+        XCTAssertTrue(item.isHittable, item.label)
+        XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(item.frame), item.label)
+      }
+      XCTAssertLessThanOrEqual(layer.frame.maxY, edit.frame.minY)
+      XCTAssertFalse(edit.frame.intersects(comment.frame))
+      XCTAssertLessThanOrEqual(edit.frame.maxY, app.buttons["Review branch"].firstMatch.frame.minY)
+      XCTAssertLessThanOrEqual(comment.frame.maxY, app.buttons["Zoom in"].firstMatch.frame.minY + 1)
+    }
     app.buttons["Search MindMap"].tap()
     XCTAssertTrue(query.waitForExistence(timeout: 5))
     query.tap()
     query.typeText("review")
     XCTAssertTrue(list.waitForExistence(timeout: 5))
     checkBar(rows: 1)
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    if canvas.frame.height < 150 {
+      XCTAssertFalse(app.buttons["Mind maps"].exists)
+      XCTAssertFalse(app.buttons["Card row Add Comment"].exists)
+      XCTAssertFalse(app.buttons["Zoom in"].exists)
+      XCTAssertTrue(app.buttons["Review branch"].firstMatch.isHittable)
+      capture("Search keyboard preview")
+    }
     tapVisibleCenter(list, in: app)
     checkPanel(results, button: list, width: 320)
     capture("Search matching cards")
@@ -1616,10 +1640,12 @@ extension MobileTests {
     XCTAssertGreaterThanOrEqual(first.frame.height, 43.9)
     tapVisibleCenter(first, in: app)
     XCTAssertTrue(results.waitForNonExistence(timeout: 4))
+    checkActions("Search selected card")
     let center = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     center.press(forDuration: 0.18, thenDragTo: center.withOffset(CGVector(dx: -240, dy: 0)))
     XCTAssertLessThan(grip.frame.midX, originalWidth - 20)
     checkBar(rows: 2)
+    checkActions("Narrow selected card")
     tapVisibleCenter(list, in: app)
     checkPanel(results, button: list, width: 320)
     capture("Narrow matching cards")
@@ -1634,8 +1660,22 @@ extension MobileTests {
     XCTAssertTrue(choices.waitForNonExistence(timeout: 4))
     XCTAssertEqual(scope.value as? String, "Title")
     XCTAssertEqual(count.label, "1 of 2")
+    tapVisibleCenter(app.buttons["Mind maps"].firstMatch, in: app)
+    let layers = app.descendants(matching: .any)["Map layer choices"].firstMatch
+    XCTAssertTrue(layers.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.scrollViews["Mind map canvas"].firstMatch.frame.contains(layers.frame))
+    capture("Layer choices during search")
+    tapVisibleCenter(app.buttons["Mind maps"].firstMatch, in: app)
+    XCTAssertTrue(layers.waitForNonExistence(timeout: 4))
+    XCTAssertEqual(query.value as? String, "review")
+    tapVisibleCenter(app.buttons["Edit selected card"].firstMatch, in: app)
+    XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.textViews["Title"].value as? String, "Review branch")
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertEqual(count.label, "1 of 2")
     tapVisibleCenter(close, in: app)
     XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Edit selected card"].firstMatch.isHittable)
   }
 
   func testFindInMindMap() {
@@ -1696,9 +1736,12 @@ extension MobileTests {
     XCTAssertTrue(practice.isHittable, practice.debugDescription)
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
     XCTAssertEqual(practice.frame.midX, canvas.frame.midX, accuracy: 3)
-    // The layout slot includes connector clearance below the painted card.
-    XCTAssertEqual(practice.frame.midY, canvas.frame.midY, accuracy: 12)
-    XCTAssertTrue(canvas.frame.contains(practice.frame))
+    // The layout slot includes the attached action row and connector clearance.
+    let dock = app.buttons["Card row Add Comment"].firstMatch
+    XCTAssertTrue(dock.isHittable)
+    let selected = practice.frame.union(dock.frame)
+    XCTAssertEqual(selected.midY, canvas.frame.midY, accuracy: 12)
+    XCTAssertTrue(canvas.frame.contains(selected))
     XCUIDevice.shared.orientation = .landscapeLeft
     defer { XCUIDevice.shared.orientation = .portrait }
     count("1 of 1")
@@ -1706,6 +1749,7 @@ extension MobileTests {
     field.tap()
     field.typeText("missing")
     XCTAssertTrue(app.staticTexts["No matches"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Edit selected card"].exists)
     tap("Close Search")
     XCTAssertFalse(field.exists)
     XCTAssertFalse(app.buttons["Practice"].exists)
@@ -4814,6 +4858,9 @@ extension MobileTests {
     if app.buttons["Change color"].exists {
       XCTAssertEqual(button("Change color").value as? String, "Green")
     } else { XCTAssertTrue(button("Color Green").isSelected) }
+    // Opening Fit can start above 100%. Exercise the same dock thresholds
+    // on every screen by starting the zoom steps at Actual Size.
+    tap("Map zoom percentage")
     for _ in 0..<3 { tap("Zoom out") }
     let detached = button("Card row Link")
     XCTAssertGreaterThanOrEqual(detached.frame.minY, canvas.frame.maxY - 1)

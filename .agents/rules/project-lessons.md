@@ -3100,3 +3100,17 @@ position and constrain the panel in pane coordinates. Test the actual
 divider drag and return to equal panes with a double tap. Setting the
 split fraction in launch arguments overrides subsequent saved changes.
 Check that results show note link labels without internal URLs.
+
+### Keep a search match and its actions visible together
+
+A search jump can unfold a branch and then attach the card action row.
+Use the updated layout slot when the toolbar owner changes. The title
+and text accessibility frame excludes the row, so test their union when
+checking centering. In a short split, reserve space above the card for
+the layer picker and floating toolbar when it fits. Check the zoom row
+too. A toolbar can be inside the canvas and still cover other actions.
+
+A landscape phone with the software keyboard can leave just 86 points
+below search. Preview the card without floating controls until there is
+room. Measure the whole space below the search bar, including a detached
+action row, so showing the row cannot trigger its own removal.

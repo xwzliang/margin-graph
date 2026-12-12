@@ -1288,16 +1288,25 @@ struct Reader: View {
         store.run { preview = try LinkedDestination(id, db: db) }
         return .handled
       })
+      // Measure the entire pane below search, including any detached dock.
+      // Measuring just the scroll view could make the dock toggle itself.
+      .onGeometryChange(for: Bool.self) { $0.size.height < MapCornerLayout.searchHeight } action: {
+        if map { mapSearch.shortCanvas = $0 }
+      }
       .overlay(alignment: .top) {
-        if map && !mapSearch.presented && !mapPosition.selecting {
+        if map && !mapSearch.previewOnly && !mapPosition.selecting {
           mapHeader.padding(.top, MapCornerLayout.layerInset)
         }
       }
       .onChange(of: mapSearch.jump) {
         guard map, let card = matches.first(where: { $0.id == mapSearch.current }) else { return }
-        toolbarID = nil
+        mapPosition.arranging = false
+        toolbarID = MindMapLayers.isAnchor(card) ? nil : card.id
         selected = card.id
         reveal(card)
+      }
+      .onChange(of: mapSearch.current) { old, current in
+        if map, mapSearch.presented, current == nil, toolbarID == old { toolbarID = nil }
       }
   }
 
@@ -1958,7 +1967,6 @@ struct Reader: View {
       PaneTool(title: "Export to Emacs Org", icon: "arrow.down.document", width: width, style: .study, action: exportOrg)
       Spacer(minLength: 0)
       PaneTool(title: "Search MindMap", icon: "magnifyingglass", width: width, style: .study, selected: mapSearch.presented) {
-        toolbarID = nil
         layout.choose("Map")
         if mapSearch.presented { mapSearch.close() } else { mapSearch.presented = true }
       }.keyboardShortcut("f", modifiers: .command)
