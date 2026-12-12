@@ -1816,6 +1816,41 @@ extension StudyTests {
     XCTAssertEqual(layer.center.y, regular.center.y, accuracy: 0.001)
   }
 
+  func testFoldedSelectionKeepsItsNearestVisibleParentInView() {
+    let topic = UUID()
+    let other = NoteCard(topicId: topic, title: "Review")
+    let root = NoteCard(topicId: topic, title: "Observe")
+    let parent = NoteCard(topicId: topic, title: "Practice", groupNoteId: root.id, isFolded: true)
+    let child = NoteCard(topicId: topic, title: "Example", groupNoteId: parent.id)
+    let cards = [other, root, parent, child]
+    XCTAssertEqual(Branch.visibleFocus(child.id, in: cards, visible: [other.id, root.id, parent.id]), parent.id)
+    XCTAssertEqual(Branch.visibleFocus(child.id, in: cards, visible: [other.id, root.id]), root.id)
+    XCTAssertEqual(Branch.visibleFocus(child.id, in: cards, visible: Set(cards.map(\.id))), child.id)
+    XCTAssertNil(Branch.visibleFocus(UUID(), in: cards, visible: [other.id]))
+  }
+
+  func testLandscapeFitKeepsBranchDropEdgesClearOfTheLayerButton() throws {
+    let pane = CGSize(width: 566, height: 626)
+    let corners = MapCornerLayout(viewport: pane, zoomWidth: 120.5, modeCount: 2, preference: nil)
+    let panel = try XCTUnwrap(corners.overviewFrame)
+    let topic = UUID()
+    let cards = ["Observe", "Practice", "Review"].enumerated().map { index, name in
+      NoteCard(topicId: topic, title: name, notesText: "Stage \(index + 1)")
+    }
+    let nodes = Array(MobileMapLayout(cards, freeform: false).tree.frames.values)
+    let bounds = nodes.reduce(CGRect.null) { $0.union($1) }
+    let regular = MobileMapFit(nodes: nodes, viewport: pane, showAll: true)
+    let fit = MobileMapFit(nodes: nodes, viewport: pane, showAll: true, overview: panel, modeWidth: corners.modeWidth)
+    XCTAssertEqual(fit.scale, regular.scale, "There is room beside the overview at the Mac scale")
+    let projected = CGRect(x: pane.width / 2 + (bounds.minX - fit.center.x) * fit.scale,
+                           y: pane.height / 2 + (bounds.minY - fit.center.y) * fit.scale,
+                           width: bounds.width * fit.scale, height: bounds.height * fit.scale)
+    XCTAssertGreaterThanOrEqual(projected.minY, 2 + 44 + MapCornerLayout.gap)
+    XCTAssertLessThanOrEqual(projected.maxX, panel.minX - MapCornerLayout.gap + 0.001)
+    XCTAssertGreaterThanOrEqual(projected.minX, MapControlMetrics.leading)
+    XCTAssertLessThanOrEqual(projected.maxY, pane.height - MapCornerLayout.target)
+  }
+
   func testFitMovesEdgeCardsClearOfTheOverviewAndItsButton() throws {
     let roomy = CGSize(width: 734, height: 562)
     let overview = try XCTUnwrap(MapCornerLayout(viewport: roomy, zoomWidth: 177, modeCount: 2,
@@ -1840,8 +1875,10 @@ extension StudyTests {
       let fit = MobileMapFit(nodes: nodes, viewport: pane, showAll: true, overview: panel)
       XCTAssertLessThanOrEqual(fit.scale, regular.scale)
       if width == 734 {
-        XCTAssertGreaterThan(fit.center.x, regular.center.x)
-        XCTAssertGreaterThan(fit.center.y, regular.center.y)
+        // Height limits the scale here. Both columns fit without a horizontal pan.
+        XCTAssertEqual(fit.center.x, regular.center.x, accuracy: 0.001)
+        let projectedHeight = nodes[0].union(nodes[1]).height * fit.scale
+        XCTAssertEqual(projectedHeight, pane.height - 52 - 50, accuracy: 0.001)
       }
       if width == 1133 { XCTAssertLessThan(fit.scale, regular.scale) }
       if span > 10000 { XCTAssertLessThan(fit.scale, 0.1) }
@@ -1851,7 +1888,10 @@ extension StudyTests {
                                width: node.width * fit.scale, height: node.height * fit.scale)
         XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(projected))
         XCTAssertFalse(panel.insetBy(dx: -5, dy: -5).intersects(projected))
-        if width == 734 { XCTAssertLessThan(projected.maxY, pane.height - 44) }
+        if width == 734 {
+          XCTAssertGreaterThanOrEqual(projected.minY, 52 - 0.001)
+          XCTAssertLessThan(projected.maxY, pane.height - 44)
+        }
       }
     }
   }

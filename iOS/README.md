@@ -417,8 +417,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   150% and aligns maps with more than 15 cards to the upper left. If the
   Mac zoom would leave cards outside the pane, Fit zooms out farther and
   centers the whole map. If an edge card would sit under the overview
-  or its reopen button, Fit moves the map clear and reduces the zoom
-  only when needed. Tap the percentage to return to 100%.
+  or its reopen button, Fit leaves room for dragging below the layer
+  button and around the lower controls. It keeps the largest zoom that
+  fits. Tap the percentage to return to 100%.
   The chevrons beside the divider
   collapse either pane. Use the split button to restore it.
 - Tap the magnifying glass in **Map** or press Command-F to search the
@@ -468,7 +469,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   Manual order takes precedence over source pages in the affected group.
   Mac and mobile read the same order from the library. Older versions
   ignore the extra order field. Use the + or − beside a branch to fold it
-  or show its children.
+  or show its children. If you fold a branch containing the selected
+  card, the map keeps its nearest visible parent in view.
 - Open the layer menu at the top of the map (**Main MindMap** or the
   current layer name) and choose **Use freeform layout** to show saved
   positions. Open it again and choose **Move cards**. Drag a card, then

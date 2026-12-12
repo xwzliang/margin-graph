@@ -32,6 +32,16 @@ struct Branch: Identifiable {
   let depth: Int
   let requiredForSearch: Bool
   var id: UUID { card.id }
+
+  // Folding a selected descendant should keep its branch in view. Reuse the
+  // projected ancestor path so inferred parents and repaired cycles agree.
+  static func visibleFocus(_ selected: UUID?, in cards: [NoteCard], visible: Set<UUID>) -> UUID? {
+    guard let selected else { return nil }
+    if visible.contains(selected) { return selected }
+    return rows(cards, expanded: false, revealing: [selected])
+      .last { $0.requiredForSearch && visible.contains($0.id) }?.id
+  }
+
   static func rows(_ cards: [NoteCard], expanded: Bool, revealing matches: Set<UUID> = []) -> [Branch] {
     let groups = OutlineHierarchy.group(cards)
     // Use the same normalized edges as layout, including its cycle repairs.
@@ -229,7 +239,7 @@ struct Study: View {
       let layout = placement.tree
       let width = (layout.frames.values.map(\.maxX).max() ?? 0) + 40
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
-      let focus = selected.flatMap { layout.frames[$0] == nil ? nil : $0 } ?? rows.first?.id
+      let focus = Branch.visibleFocus(selected, in: cards, visible: layout.visibleCardIDs) ?? rows.first?.id
       let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
       let perform: (UUID, MapCardAction) -> Void = { id, action in
         switch action {
@@ -1361,12 +1371,14 @@ struct MapPaperPlacement: Equatable {
 // Size from the viewport and controls only, so panning never moves the HUD.
 struct MapCornerLayout {
   static let gap: CGFloat = 6
+  static let layerInset: CGFloat = 2
   static let target = MapControlMetrics.touchHeight
   static let modePadding = (target - MapControlMetrics.modeDiameter) / 2
   static let groupGap = MapControlMetrics.groupSpacing - modePadding
   static let modeLift = (MapControlMetrics.modeDiameter - MapControlMetrics.zoomHeight) / 2
   static let zoomInset = MapControlMetrics.bottom - (target - MapControlMetrics.zoomHeight) / 2
   let stackModes: Bool
+  let modeWidth: CGFloat
   let lift: CGFloat
   let fits: Bool
   let expanded: Bool
@@ -1393,6 +1405,7 @@ struct MapCornerLayout {
                                   width: trailing, height: height) : nil
     stackModes = modeCount > 0 && (rowWidth > width ||
       (fits && lift == 0 && rowWidth + Self.gap + trailing > width))
+    modeWidth = Self.target * CGFloat(stackModes ? modeCount : min(1, modeCount))
   }
 }
 
@@ -1511,7 +1524,7 @@ struct MobileMapFit {
                max(1, viewport.height - inset) / bounds.height)
   }
 
-  init(nodes: [CGRect], viewport: CGSize, showAll: Bool, overview: CGRect? = nil) {
+  init(nodes: [CGRect], viewport: CGSize, showAll: Bool, overview: CGRect? = nil, modeWidth: CGFloat = 0) {
     var map = CanvasViewport(viewportSize: viewport)
     map.zoomToFit(nodes: nodes)
     scale = map.zoomScale
@@ -1537,14 +1550,20 @@ struct MobileMapFit {
                          width: panel.width / scale, height: panel.height / scale)
     guard nodes.contains(where: { covered.intersects($0) }) else { return }
 
-    // Moving a card just left of the panel can put it under the horizontal
-    // scrollbar. Leave room for the adjacent track in either direction.
+    // Moving the bottom card above the overview can push the first drop
+    // target under the layer button or into drag autoscroll. Leave the
+    // button's touch height clear, as well as the adjacent scrollbar.
     let inset = MapControlMetrics.leading
     let edge = MapCornerLayout.target + gap
-    let beside = CGRect(x: inset, y: inset, width: panel.minX - inset,
-                        height: viewport.height - edge - inset)
-    let above = CGRect(x: inset, y: inset, width: viewport.width - edge - inset,
-                       height: panel.minY - inset)
+    let top = MapCornerLayout.layerInset + edge
+    // In a narrow split the bottom card also has to fit between Drag and
+    // the overview, above the zoom row.
+    let leading = modeWidth > 0 ? inset - MapCornerLayout.modePadding + modeWidth + gap : inset
+    let bottom = edge + (modeWidth > 0 ? MapCornerLayout.zoomInset : 0)
+    let beside = CGRect(x: leading, y: top, width: panel.minX - leading,
+                        height: viewport.height - bottom - top)
+    let above = CGRect(x: inset, y: top, width: viewport.width - edge - inset,
+                       height: panel.minY - top)
     func placed(in area: CGRect) -> (scale: CGFloat, center: CGPoint, distance: CGFloat) {
       guard area.size.width > 0, area.size.height > 0 else { return (0, center, 0) }
       let next = min(scale, area.width / bounds.width, area.height / bounds.height)
@@ -2019,7 +2038,8 @@ private struct ZoomCanvas<Content: View>: View {
   private func fitMap() {
     let corners = cornerLayout
     let fit = MobileMapFit(nodes: Array(frames.values), viewport: viewportSize, showAll: !position.fitRequested,
-                           overview: showsCanvasControls(lift: corners.lift) ? corners.overviewFrame : nil)
+                           overview: showsCanvasControls(lift: corners.lift) ? corners.overviewFrame : nil,
+                           modeWidth: corners.modeWidth)
     position.fitRequested = false
     zoomCenter = nil
     zoom = fit.scale

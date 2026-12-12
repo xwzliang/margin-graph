@@ -5355,12 +5355,18 @@ extension MobileTests {
   }
 
   func testDragMapBranches() {
+    checkBranchMoves(in: .portrait)
+  }
+
+  func testDragMapBranchesInLandscape() {
+    checkBranchMoves(in: .landscapeLeft)
+  }
+
+  private func checkBranchMoves(in orientation: UIDeviceOrientation) {
     continueAfterFailure = false
-    // In landscape on the Mini, the first card's top edge is in the
-    // system drag-autoscroll zone directly below the layer button.
     let device = XCUIDevice.shared
     let original = device.orientation
-    device.orientation = .portrait
+    device.orientation = orientation
     defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleMapDrag"]
@@ -5378,7 +5384,33 @@ extension MobileTests {
     button("book-Field notes").tap()
     chooseStudyMode("Map", in: app)
     setMapLayout(freeform: false, in: app)
+    if orientation.isLandscape {
+      let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+      XCTAssertTrue(grip.waitForExistence(timeout: 6))
+      if abs(button("Collapse document").frame.midY - grip.frame.midY) < 2 {
+        openNotebookActions(app)
+        button("Place panes side by side").tap()
+      }
+      grip.doubleTap()
+      XCTAssertEqual(grip.frame.midX, app.frame.midX, accuracy: 2)
+      if app.buttons["Show Overview Window"].exists { button("Show Overview Window").tap() }
+    }
     button("Fit map").tap()
+    if orientation.isLandscape {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = "Landscape branch fit"
+      shot.lifetime = .keepAlways
+      add(shot)
+      let first = button("Observe").frame
+      let last = button("Review").frame
+      let layers = button("Mind maps").frame
+      let overview = app.descendants(matching: .any)["Map overview"].firstMatch
+      XCTAssertTrue(overview.exists)
+      XCTAssertGreaterThanOrEqual(first.minY, layers.maxY, "Keep the top insertion edge accessible")
+      XCTAssertFalse(last.intersects(button("map.mode.drag").frame))
+      XCTAssertFalse(last.intersects(button("map.mode.select").frame))
+      XCTAssertFalse(last.intersects(overview.frame))
+    }
     drag("Review", onto: "Observe", edge: 0.03)
     XCTAssertTrue(button("Undo").isEnabled)
     XCTAssertLessThan(button("Review").frame.midY, button("Observe").frame.midY)

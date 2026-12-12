@@ -3002,7 +3002,18 @@ inside the scrollbar. Leave room for the 44-point hit area and split
 grip while keeping the press within half a menu width of the edge.
 Verify the menu still shifts inward and remains inside the pane.
 
-On a landscape iPad Mini, Fit at 150% put the first reorder destination
-in the system autoscroll area below the layer button. The device recording
-showed the target sliding down during the hold. Use portrait for the
-stationary drag test and exercise the landscape controls separately.
+### Keep fitted branch targets accessible
+
+On a landscape iPad Mini, moving the map up to clear the overview put
+the first insertion target in the system autoscroll area. The device
+recording showed the target sliding down during the hold. Compare the
+space beside and above the overview after allowing for the layer button,
+the mode controls and the zoom row. In an equal split, all three sample
+cards fit beside the overview at the Mac's 150% scale on the Mini.
+
+Test a real drag and hold on the first card in both orientations. Reset
+the split to equal widths and open the overview first. A previously
+widened map can conceal the problem. Also fold the new parent and expand
+it again. When a fold hides the selected child, use its nearest visible
+ancestor for map focus. Jumping to the first unrelated root put Expand
+under the overview on a landscape iPhone.

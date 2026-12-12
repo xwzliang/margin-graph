@@ -1284,7 +1284,9 @@ struct Reader: View {
         return .handled
       })
       .overlay(alignment: .top) {
-        if map && !mapSearch.presented && !mapPosition.selecting { mapHeader.padding(.top, 2) }
+        if map && !mapSearch.presented && !mapPosition.selecting {
+          mapHeader.padding(.top, MapCornerLayout.layerInset)
+        }
       }
       .overlay {
         if map && mapSearch.panel != nil {
