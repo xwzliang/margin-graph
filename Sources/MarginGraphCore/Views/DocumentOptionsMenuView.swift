@@ -11,6 +11,13 @@ public enum PDFReaderDisplayMode: String, CaseIterable, Identifiable, Sendable {
 }
 
 public struct DocumentOptionsMenuView: View {
+    public static let width: CGFloat = 205
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .caption) private var textSize: CGFloat = 12
+    #else
+    private let textSize: CGFloat = 12
+    #endif
+
     public var isReflowable: Bool
     public var displayMode: PDFReaderDisplayMode
     public var onSelectDisplayMode: (PDFReaderDisplayMode) -> Void
@@ -19,6 +26,8 @@ public struct DocumentOptionsMenuView: View {
     public var onReplacePDF: (() -> Void)?
     public var onRestorePreviousPDF: (() -> Void)?
     public var onRedoPDFReplacement: (() -> Void)?
+    private let onMoreActions: (() -> Void)?
+    private let onNotebookSettings: (() -> Void)?
 
     private var hoverColor: Color {
         #if os(macOS)
@@ -38,7 +47,9 @@ public struct DocumentOptionsMenuView: View {
         onImportHighlights: (() -> Void)? = nil,
         onReplacePDF: (() -> Void)? = nil,
         onRestorePreviousPDF: (() -> Void)? = nil,
-        onRedoPDFReplacement: (() -> Void)? = nil
+        onRedoPDFReplacement: (() -> Void)? = nil,
+        onMoreActions: (() -> Void)? = nil,
+        onNotebookSettings: (() -> Void)? = nil
     ) {
         self.isReflowable = isReflowable
         self.displayMode = displayMode
@@ -48,6 +59,8 @@ public struct DocumentOptionsMenuView: View {
         self.onReplacePDF = onReplacePDF
         self.onRestorePreviousPDF = onRestorePreviousPDF
         self.onRedoPDFReplacement = onRedoPDFReplacement
+        self.onMoreActions = onMoreActions
+        self.onNotebookSettings = onNotebookSettings
     }
 
     public var body: some View {
@@ -131,9 +144,21 @@ public struct DocumentOptionsMenuView: View {
                     action: onRedoPDFReplacement
                 )
             }
+
+            if onMoreActions != nil || onNotebookSettings != nil {
+                Divider().padding(.vertical, 3).padding(.horizontal, 4)
+            }
+            if let onMoreActions {
+                menuRow(id: "more", title: "More document actions", icon: "ellipsis",
+                        isSelected: false, submenu: true, action: onMoreActions)
+            }
+            if let onNotebookSettings {
+                menuRow(id: "notebook", title: "Notebook Settings", icon: "slider.horizontal.3",
+                        isSelected: false, submenu: true, action: onNotebookSettings)
+            }
         }
         .padding(6)
-        .frame(width: 205)
+        .frame(maxWidth: Self.width)
     }
 
     @ViewBuilder
@@ -142,6 +167,7 @@ public struct DocumentOptionsMenuView: View {
         title: String,
         icon: String,
         isSelected: Bool,
+        submenu: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         let isHovered = hoveredItem == id
@@ -150,7 +176,7 @@ public struct DocumentOptionsMenuView: View {
                 if isSelected {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Color(red: 0.15, green: 0.45, blue: 0.85))
+                        .foregroundStyle(MarginNoteTheme.Toolbar.selection)
                         .frame(width: 14)
                 } else {
                     Image(systemName: icon)
@@ -160,15 +186,20 @@ public struct DocumentOptionsMenuView: View {
                 }
 
                 Text(title)
-                    .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                    .font(.system(size: textSize, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.9))
-
-                Spacer()
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if submenu {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             #if os(iOS)
-            .frame(minHeight: 44)
+            .frame(minHeight: 32)
             #endif
             .background(
                 RoundedRectangle(cornerRadius: 5)

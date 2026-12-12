@@ -716,7 +716,7 @@ public struct MarginNotePDFContainerView: View {
                     InWindowPopoverContainer(
                         anchorFrame: moreOptionsButtonFrame ?? CGRect(x: containerGeometry.size.width - 36, y: 7, width: 24, height: 24),
                         containerWidth: containerGeometry.size.width,
-                        popoverWidth: 205,
+                        popoverWidth: DocumentOptionsMenuView.width,
                         onDismiss: {
                             withAnimation(.easeInOut(duration: 0.15)) {
                                 showMoreOptionsPopover = false

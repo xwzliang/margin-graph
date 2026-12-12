@@ -2931,3 +2931,19 @@ Check both swap directions, the mirrored divider position after the
 transition, Find at its visible location and the same map center at
 120% zoom. Watch Xcode's staging log during a stall because a repeating
 cycle can fill gigabytes before XCTest times out.
+
+### Document Options inside a split reader
+
+Measure the ellipsis in the owning pane's coordinates before clamping
+the 205-point menu. A panel can be entirely inside the window and still
+cover the map after a pane swap. Check the panel edges against the
+document toolbar after swapping unequal panes. Give each submenu its own
+scroll position and a distinct back label. Let the title take the
+remaining row width. A separate spacer before the chevron charged an
+extra gap and wrapped More document actions at the default font size.
+
+After hiding printed page numbers through the submenu, XCTest returned
+a hit point of (-1, -1) for the visible Undo button. Scope the toggle to
+the document toolbar, wait for the named Undo and Redo history actions,
+then tap the visible centers and verify the resulting state. Check the
+actual printed footer in the before, hidden and restored screenshots.

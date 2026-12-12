@@ -3188,6 +3188,11 @@ extension MobileTests {
       let continuous = app.buttons["Continuous Scroll"]
       XCTAssertTrue(continuous.waitForExistence(timeout: 4))
       XCTAssertTrue(app.frame.contains(continuous.frame))
+      let pane = app.descendants(matching: .any)["document.toolbar"].firstMatch.frame
+      let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch.frame
+      XCTAssertGreaterThanOrEqual(panel.minX, pane.minX)
+      XCTAssertLessThanOrEqual(panel.maxX, pane.maxX)
+      captureLayout("Swapped document options")
       continuous.tap()
       XCTAssertTrue(continuous.waitForNonExistence(timeout: 3))
       captureLayout("Swapped panes")
@@ -5392,6 +5397,12 @@ extension MobileTests {
     let appearance = app.buttons["Reading Appearance…"]
     XCTAssertTrue(appearance.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(appearance.frame))
+    if fixture == "-sampleEPUB" {
+      let shot = XCTAttachment(screenshot: app.screenshot())
+      shot.name = "Book document options"
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
     appearance.tap()
     tap("Reset")
     tap("Increase font size")
@@ -5578,17 +5589,19 @@ extension MobileTests {
     button("Document Options").tap()
     button("Single Page").tap()
     capture("Printed footer visible")
-    button("Hide Page Numbers").tap()
-    XCTAssertTrue(button("Show Page Numbers").isHittable)
-    let undo = button("Undo")
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: undo)
-    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed)
+    notebookDocumentAction("Hide Page Numbers", in: app)
+    let toolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch
+    let show = toolbar.buttons["Show Page Numbers"].firstMatch
+    XCTAssertTrue(show.waitForExistence(timeout: 5))
+    XCTAssertTrue(show.isSelected)
     capture("Printed footer hidden")
-    undo.tap()
-    XCTAssertTrue(button("Redo").isEnabled)
-    button("Redo").tap()
-    button("Show Page Numbers").tap()
-    XCTAssertTrue(button("Hide Page Numbers").isHittable)
+    notebookDocumentAction("Undo Remove Page Numbers from Notes", in: app)
+    notebookDocumentAction("Redo Remove Page Numbers from Notes", in: app)
+    tapVisibleCenter(show, in: app)
+    let hide = toolbar.buttons["Hide Page Numbers"].firstMatch
+    XCTAssertTrue(hide.waitForExistence(timeout: 5))
+    XCTAssertFalse(hide.isSelected)
+    capture("Printed footer restored")
   }
 
   func testNotebookPaneToolbars() {
@@ -5652,12 +5665,42 @@ extension MobileTests {
     let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: docX, dy: app.frame.height * 0.32))
     start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.39)), withVelocity: .slow, thenHoldForDuration: 0.3)
     capture("PDF page break")
+    func checkMenu(_ labels: [String], in pane: CGRect, width: CGFloat) {
+      let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+      let bounds = panel.frame
+      XCTAssertTrue(app.frame.contains(bounds))
+      XCTAssertEqual(bounds.width, width, accuracy: 1)
+      XCTAssertLessThan(bounds.height, 270)
+      XCTAssertGreaterThanOrEqual(bounds.minX, pane.minX)
+      XCTAssertLessThanOrEqual(bounds.maxX, pane.maxX)
+      var previous = bounds.minY
+      for label in labels {
+        let frame = button(label).frame
+        XCTAssertTrue(bounds.insetBy(dx: -1, dy: -1).contains(frame), label)
+        XCTAssertGreaterThanOrEqual(frame.minY, previous - 0.5, label)
+        XCTAssertGreaterThanOrEqual(frame.height, 32 - 0.01, label)
+        previous = frame.maxY
+      }
+    }
     button("Document Options").tap()
-    let single = button("Single Page")
-    XCTAssertTrue(app.frame.contains(single.frame))
+    let primary = ["Continuous Scroll", "Single Page", "Import PDF Highlights…", "Replace PDF…", "More document actions"]
+    checkMenu(primary + (tablet ? [] : ["Notebook Settings"]), in: document, width: 205)
     capture("Document menu")
-    single.tap()
+    button("More document actions").tap()
+    let back = button("Back to Document Options")
+    let submenu = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+    XCTAssertEqual(submenu.frame.width, 234, accuracy: 1)
+    XCTAssertTrue(app.frame.contains(submenu.frame))
+    XCTAssertGreaterThanOrEqual(submenu.frame.minX, document.minX)
+    XCTAssertLessThanOrEqual(submenu.frame.maxX, document.maxX)
+    XCTAssertTrue(submenu.buttons["Hide Page Numbers"].exists)
+    capture("Additional document actions")
+    back.tap()
+    button("Single Page").tap()
     button("Document Options").tap()
+    XCTAssertTrue(button("Single Page").isSelected)
+    XCTAssertFalse(button("Continuous Scroll").isSelected)
     button("Continuous Scroll").tap()
     if !tablet { button("Restore study pane").tap() }
     checkRow(mapLabels)
@@ -5674,34 +5717,16 @@ extension MobileTests {
     button("Search MindMap").tap()
     XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 5))
     button("Search MindMap").tap()
-    func checkMenu(_ labels: [String]) {
-      let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
-      XCTAssertTrue(panel.waitForExistence(timeout: 5))
-      let bounds = panel.frame
-      XCTAssertTrue(app.frame.contains(bounds))
-      XCTAssertEqual(bounds.width, 218, accuracy: 1)
-      XCTAssertLessThan(bounds.height, 270)
-      XCTAssertGreaterThanOrEqual(bounds.minX, study.minX)
-      XCTAssertLessThanOrEqual(bounds.maxX, study.maxX)
-      var previous = bounds.minY
-      for label in labels {
-        let frame = button(label).frame
-        XCTAssertTrue(bounds.insetBy(dx: -1, dy: -1).contains(frame), label)
-        XCTAssertGreaterThanOrEqual(frame.minY, previous - 0.5, label)
-        XCTAssertGreaterThanOrEqual(frame.height, 32 - 0.01, label)
-        previous = frame.maxY
-      }
-    }
     button("Notebook Settings").tap()
     checkMenu(["Document Only (1-View)", "Split View (2-View)", "Three View (3-View)",
-               "MindMap Only", "Review Flashcards", "More notebook actions"])
+               "MindMap Only", "Review Flashcards", "More notebook actions"], in: study, width: 218)
     XCTAssertTrue(button(tablet ? "Split View (2-View)" : "MindMap Only").isSelected)
     capture("Study settings panel")
     let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.75))
     outside.tap()
     button("Share / Export").tap()
     checkMenu(["Export to Markdown…", "Export to OPML…", "Export to Anki (TSV)…",
-               "Import MarginNote 3…", "More export options"])
+               "Import MarginNote 3…", "More export options"], in: study, width: 218)
     capture("Study share panel")
     outside.tap()
     if !tablet {

@@ -165,8 +165,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   Color and icon buttons are 28 and 31 points wide. Accessibility text
   sizes, VoiceOver, Switch Control and AssistiveTouch expand the buttons
   to at least 44 points wide.
-- **Document Options** uses the Mac reader's ellipsis panel at the trailing
-  end of the toolbar above the tabs. The checkmark shows **Continuous Scroll**
+- **Document Options** opens the Mac reader's 205-point menu from the
+  ellipsis above the tabs. It stays inside the document pane after a swap
+  or resize. Rows are at least 32 points high on iOS and grow with text
+  size. **More document actions** opens a scrollable list with a back
+  button. When the study pane is hidden, **Notebook Settings** is also
+  available in the main menu. The checkmark shows **Continuous Scroll**
   or **Single Page**. The choice applies across tabs in the open reader. Switching
   modes keeps the page and text selection. In Continuous Scroll, rotating
   the device or resizing the reader keeps your place in the PDF, even if
@@ -767,8 +771,9 @@ separately. The database can contain private notes, paths and retained
 import archives. Mobile paths may need relinking elsewhere. Never overwrite
 a live Mac library with a snapshot. There is no automatic merge or sync.
 
-**Hide Page Numbers** in the document toolbar or Document Options hides
-recognized printed footers for the current PDF. It also filters text selections,
+Choose **Hide Page Numbers** on the document toolbar or under **Document
+Options → More document actions** to hide recognized printed footers for
+the current PDF. This also filters text selections,
 new excerpts and annotated PDF shares. Existing anchored excerpts are cleaned
 as one undoable change. Use **Share PDF without page numbers** for a reading
 copy or **Share original PDF** for the source. MarginNote package exports honor

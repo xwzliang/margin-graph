@@ -285,7 +285,7 @@ struct OptionsAnchor: PreferenceKey {
   }
 }
 
-private struct StudyMenuScroll<Content: View>: View {
+private struct ToolbarMenuScroll<Content: View>: View {
   let availableHeight: CGFloat
   @ViewBuilder let content: () -> Content
   @State private var height: CGFloat = 0
@@ -1858,6 +1858,7 @@ struct Reader: View {
         pageStep(forward: true, count: pdf.pageCount)
       }
       row("Bookmarks", systemImage: "bookmark", action: openBookmarks)
+      row(pageNumberTitle, systemImage: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle", action: togglePageNumbers)
       row("Cards on this page", systemImage: "rectangle.stack") { showPageCards() }
       row("Adjust Highlight", systemImage: "text.cursor") { choosingHighlight = true }
       row("Emphasize", systemImage: "underline", action: emphasize)
@@ -2036,8 +2037,20 @@ struct Reader: View {
     .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.document: $0] }
   }
 
-  @ViewBuilder private func panelItems(_ layout: NotebookLayoutActions) -> some View {
-    if let menu = options {
+  @ViewBuilder private func toolbarMenuItems(_ layout: NotebookLayoutActions) -> some View {
+    if paneMenu == .documentActions {
+      VStack(alignment: .leading, spacing: 2) {
+        if let menu = options {
+          row("Document Options", systemImage: "chevron.left") { options = menu }
+            .accessibilityLabel("Back to Document Options")
+        } else {
+          row("More notebook actions", systemImage: "chevron.left") { paneMenu = .notebookActions }
+            .accessibilityLabel("Back to more notebook actions")
+        }
+        Divider()
+        documentItems
+      }.padding(6).font(.subheadline)
+    } else if let menu = options {
       DocumentOptionsMenuView(
         isReflowable: store.library.canReflow(menu.book), displayMode: pages.displayMode,
         onSelectDisplayMode: { options = nil; pages.setDisplayMode($0) },
@@ -2045,13 +2058,11 @@ struct Reader: View {
         onImportHighlights: { options = nil; importing = menu.book },
         onReplacePDF: { openVersion(menu.book, .replace) },
         onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,
-        onRedoPDFReplacement: menu.redo ? { openVersion(menu.book, .redo) } : nil)
-      Divider()
-      row(pageNumberTitle, systemImage: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle", action: togglePageNumbers)
-      row("More document actions") { fromDocument = true; paneMenu = .documentActions }
-      if !layout.both { row("Notebook Settings") { fromDocument = true; paneMenu = .settings } }
-    } else if paneMenu == .documentActions {
-      documentItems
+        onRedoPDFReplacement: menu.redo ? { openVersion(menu.book, .redo) } : nil,
+        onMoreActions: { paneMenu = .documentActions },
+        onNotebookSettings: layout.both ? nil : { options = nil; paneMenu = .settings })
+    } else {
+      studyMenuItems(layout)
     }
   }
 
@@ -2077,16 +2088,18 @@ struct Reader: View {
     }
   }
 
-  private func studyPanel(_ layout: NotebookLayoutActions, button: CGRect, pane: CGRect) -> some View {
+  private func toolbarPanel(_ layout: NotebookLayoutActions, button: CGRect, pane: CGRect) -> some View {
+    let width: CGFloat = paneMenu == .documentActions ? 234
+      : (options == nil ? StudyToolbarMenu.width : DocumentOptionsMenuView.width)
     let anchor = button.offsetBy(dx: -pane.minX, dy: -pane.minY)
     let room = max(anchor.minY, pane.height - anchor.maxY)
     return ZStack(alignment: .topLeading) {
       Button(action: closeMenu) { Color.clear.contentShape(Rectangle()) }
-        .buttonStyle(.plain).accessibilityLabel("Close notebook menu")
+        .buttonStyle(.plain).accessibilityLabel(options != nil || paneMenu == .documentActions ? "Close document menu" : "Close notebook menu")
         .keyboardShortcut(.cancelAction)
       InWindowPopoverContainer(anchorFrame: anchor, containerWidth: pane.width, containerHeight: pane.height,
-                               popoverWidth: StudyToolbarMenu.width, onDismiss: closeMenu) {
-        StudyMenuScroll(availableHeight: max(0, room - 24)) { studyMenuItems(layout) }
+                               popoverWidth: width, onDismiss: closeMenu) {
+        ToolbarMenuScroll(availableHeight: max(0, room - 24)) { toolbarMenuItems(layout) }
           .id(paneMenu)
           .accessibilityAction(.escape, closeMenu)
       }
@@ -2131,11 +2144,8 @@ struct Reader: View {
     }
   }
 
-  @ViewBuilder private func workspacePanel(_ layout: NotebookLayoutActions, button: CGRect, size: CGSize,
-                                            pane: CGRect) -> some View {
-    if paneMenu == .settings || paneMenu == .share || paneMenu == .notebookActions || paneMenu == .exportOptions {
-      studyPanel(layout, button: button, pane: pane)
-    } else if let menuAnchor, menuAnchor.isDocumentPanel, let book = pages.book {
+  @ViewBuilder private func workspacePanel(_ layout: NotebookLayoutActions, button: CGRect, pane: CGRect) -> some View {
+    if let menuAnchor, menuAnchor.isDocumentPanel, let book = pages.book {
       let document = pane
       let panelName = menuAnchor.rawValue
       let panelWidth: CGFloat = switch menuAnchor {
@@ -2201,32 +2211,8 @@ struct Reader: View {
         .offset(x: document.minX, y: document.minY)
       }
     } else {
-      actionPanel(layout, button: button, size: size)
+      toolbarPanel(layout, button: button, pane: pane)
     }
-  }
-
-  private func actionPanel(_ layout: NotebookLayoutActions, button: CGRect, size: CGSize) -> some View {
-    let below = button.midY <= size.height / 2
-    let width = min(234, max(0, size.width - 12))
-    let x = max(6, min(button.maxX - width, size.width - width - 6))
-    let items = VStack(alignment: .leading, spacing: 2) { panelItems(layout) }
-      .padding(6).font(.subheadline)
-    return ZStack(alignment: below ? .topLeading : .bottomLeading) {
-      Color.clear.contentShape(Rectangle()).onTapGesture { closeMenu() }.accessibilityHidden(true)
-      ViewThatFits(in: .vertical) {
-        items.fixedSize(horizontal: false, vertical: true)
-        ScrollView { items }
-      }
-      .frame(width: width)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-      .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
-      .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
-      .accessibilityIdentifier("notebook.actionPanel")
-      .accessibilityAction(.escape) { closeMenu() }
-      .padding(.top, below ? button.maxY + 2 : 6)
-      .padding(.bottom, below ? 6 : size.height - button.minY + 2)
-      .padding(.leading, x)
-    }.clipped()
   }
 
   private func openVersion(_ book: Document, _ action: PDFRevision.Action) {

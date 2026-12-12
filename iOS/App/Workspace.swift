@@ -227,7 +227,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   @State var showWide = true
   @State var showNarrow = false
   let menuAnchor: NotebookMenuAnchor?
-  @ViewBuilder let panel: (NotebookLayoutActions, CGRect, CGSize, CGRect) -> Panel
+  @ViewBuilder let panel: (NotebookLayoutActions, CGRect, CGRect) -> Panel
   @ViewBuilder let source: (Bool, NotebookLayoutActions) -> Source
   @ViewBuilder let cards: (Bool, NotebookLayoutActions) -> Cards
   @ViewBuilder let sidebar: () -> Sidebar
@@ -346,7 +346,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
             GeometryReader { proxy in
               let pane: NotebookMenuAnchor = menuAnchor == .settings || menuAnchor == .share ? .studyPane : .documentPane
               let bounds = anchors[pane].map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
-              panel(actions, proxy[anchor], proxy.size, bounds)
+              panel(actions, proxy[anchor], bounds)
             }
           }
         }
