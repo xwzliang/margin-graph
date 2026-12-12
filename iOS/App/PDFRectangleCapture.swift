@@ -74,20 +74,40 @@ struct PDFCaptureRegion {
     return PDFHighlightResolver.normalizeExcerptParagraphs(lines.joined(separator: "\n"))
   }
 
-  @MainActor func excerpt(in view: NotebookPDFView, book: Document, topic: UUID,
-                          library: Library) throws -> NoteCard {
+  /// The editor keeps a unit rectangle in the upright preview. Use the
+  /// reader's transform for rotation, crop offsets and PDF's bottom origin.
+  @MainActor init?(page: PDFPage, selection: CGRect, in view: PDFView) {
+    guard page.document != nil, page.document === view.document,
+          selection.width > 0, selection.height > 0,
+          CGRect(x: 0, y: 0, width: 1, height: 1).contains(selection) else { return nil }
+    let box = page.bounds(for: .cropBox)
+    let frame = view.convert(box, from: page)
+    let rect = CGRect(x: frame.minX + selection.minX * frame.width,
+                      y: frame.minY + selection.minY * frame.height,
+                      width: selection.width * frame.width, height: selection.height * frame.height)
+    let local = view.convert(rect, to: page).intersection(box)
+    guard local.width > 2, local.height > 2 else { return nil }
+    self.page = page
+    bounds = local
+    lasso = nil
+  }
+
+  private func anchor(_ index: Int) -> HighlightRect {
+    var rect = HighlightRect(page: index, x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height)
+    rect.lassoPoints = lasso
+    return rect
+  }
+
+  @MainActor func rendered(in view: NotebookPDFView, density: CGFloat = 2) throws -> Data {
     guard let document = view.document, page.document === document else {
       throw DatabaseError.open("The document changed. Select the area again.")
     }
-    let index = document.index(for: page)
-    var rect = HighlightRect(page: index, x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height)
-    rect.lassoPoints = lasso
-    let path = rect.lassoPath
+    let path = anchor(document.index(for: page)).lassoPath
     let displayed = view.convert(bounds, from: page)
     guard !displayed.isEmpty else { throw DatabaseError.open("Could not capture the PDF region.") }
-    // Render only the selected region at two pixels per PDF point. Cap the
+    // Render only the selected region at the requested pixel density. Cap the
     // output bitmap for poster-size pages, independently of device density.
-    let scale = min(2 / max(view.scaleFactor, 0.001), 3072 / max(displayed.width, displayed.height))
+    let scale = min(density / max(view.scaleFactor, 0.001), 3072 / max(displayed.width, displayed.height))
     let size = CGSize(width: max(1, ceil(displayed.width * scale)), height: max(1, ceil(displayed.height * scale)))
     func pixel(_ point: CGPoint) -> CGPoint {
       let p = view.convert(point, from: page)
@@ -99,7 +119,7 @@ struct PDFCaptureRegion {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = path == nil
-    let data = UIGraphicsImageRenderer(size: size, format: format).pngData { renderer in
+    return UIGraphicsImageRenderer(size: size, format: format).pngData { renderer in
       let context = renderer.cgContext
       if path == nil {
         context.setFillColor(UIColor.white.cgColor)
@@ -126,10 +146,24 @@ struct PDFCaptureRegion {
         }
       }
     }
-    let text = excerptText(view.readableSelection(page.selection(for: bounds)), path: path)
-    return NoteCard(topicId: topic, bookMD5: book.md5, title: text.isEmpty ? "Image · Page " + String(index + 1) : "",
-      highlightText: text, startPage: index, endPage: index, startPos: bounds.origin,
-      endPos: CGPoint(x: bounds.maxX, y: bounds.maxY), highlightPicHash: try library.saveImage(data), highlightRects: [rect])
+  }
+
+  @MainActor func excerpt(in view: NotebookPDFView, book: Document, topic: UUID, library: Library,
+                          reviewed: (image: Data, text: String)? = nil) throws -> NoteCard {
+    guard let document = view.document, page.document === document else {
+      throw DatabaseError.open("The document changed. Select the area again.")
+    }
+    let index = document.index(for: page)
+    let rect = anchor(index)
+    let data = try reviewed?.image ?? rendered(in: view)
+    let text = reviewed?.text ?? excerptText(view.readableSelection(page.selection(for: bounds)), path: rect.lassoPath)
+    let title = reviewed != nil || text.isEmpty ? "Image · Page " + String(index + 1) : ""
+    // A whole-page scan links to its page without making every tap a card hit.
+    let whole = reviewed != nil && bounds.insetBy(dx: -0.01, dy: -0.01).contains(page.bounds(for: .cropBox))
+    return NoteCard(topicId: topic, bookMD5: book.md5, title: title,
+      highlightText: text, startPage: index, endPage: index, startPos: whole ? nil : bounds.origin,
+      endPos: whole ? nil : CGPoint(x: bounds.maxX, y: bounds.maxY),
+      highlightPicHash: try library.saveImage(data), highlightRects: whole ? [] : [rect])
   }
 }
 

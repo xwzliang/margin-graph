@@ -213,7 +213,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   selected, scroll or pinch with two fingers. In **Pencil only** mode on
   iPad, one finger can also scroll. **Hand / Drag** shows page arrows
   and a page number you can tap to jump.
-- **Text Excerpt** and **Capture area** stay available while drawing.
+- **Text Excerpt**, **Capture area**, **Lasso Excerpt** and **Crop Excerpt**
+  stay available while drawing.
   If you have unsaved strokes, choose **Save version** or **Discard
   changes** to switch tools, or **Keep drawing** to stay with the draft.
 - **Eraser** removes whole MarginGraph strokes, including ones saved earlier.
@@ -271,12 +272,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   Lasso excerpts keep their shape and have no text resize handles. This
   Mac build displays saved outlines. Older readers can use the bounding
   rectangle as the source location.
-- For a whole page or a scan that needs recognition, tap **Image excerpt options**
-  beside the active capture tool or under **More document actions**.
-  Select a region or the whole page and tap
-  **Recognize text**. Recognition runs locally on the selected image. Tap
-  the preview to zoom, correct the text and tap **Save**. This keeps the
-  image and its page link. Search finds the new card. The PDF stays unchanged.
+- Choose the lightning bolt **Crop Excerpt** beside the lasso or under
+  **More document actions** to review an area before saving. Drag on the
+  page, move the selection from inside it and drag a corner to resize.
+  **Clear** starts over. **Select whole page** includes the entire page.
+  Save the image directly or tap **Recognize text** to read it on this
+  device. Enlarge the preview, correct the text and tap **Save**.
+  The card links to the selected area, or to the page for a whole-page
+  scan. Undo and Redo work for both. The PDF stays unchanged.
 - On an existing image card, **Recognize text** lets you append to the excerpt
   or replace it. Tap **Apply**, then save the card. If automatic recognition
   misses words, choose a supported language and tap **Recognize again**.
@@ -306,7 +309,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   44-point toolbar. The study toolbar provides Back, Undo, Redo, Outline,
   Edit Card, Share / Export, Org export, Search MindMap and Notebook Settings.
   Undo and Redo stay visible when unavailable. The document toolbar provides
-  rectangular and lasso capture, ink, search, contents, bibliography, bookmarks, reading appearance
+  rectangle, lasso and crop tools, ink, search, contents, bibliography, bookmarks, reading appearance
   for reflowable documents and Document Options. The annotation tools return
   to a single fully visible group as the pane widens. The PDF uses a shadow-free half-point
   page break. Swapping panes moves each toolbar with its content. Drag the

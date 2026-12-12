@@ -727,13 +727,13 @@ struct PDFToolLayout {
   let scrolls: Bool
   var stripWidth: CGFloat { CGFloat(visible) * width + divider }
 
-  init(available: CGFloat, split: Bool, reflow: Bool, capturing: Bool) {
+  init(available: CGFloat, split: Bool, reflow: Bool) {
     let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0)
-    let capacity = Int(available / 25) - fixed
-    let tools = capturing ? 8 : 7
-    // Keep the lasso and, where possible, the pen or image options in reach.
-    let minimum = available >= CGFloat(fixed + 5) * 20 ? 5 : 4
+    let capacity = Int(available / 23) - fixed
+    let tools = 8
     showsPageNumbers = capacity >= 5
+    // Keep Crop Excerpt and the pen in reach without moving the utilities.
+    let minimum = min(6, max(4, Int(available / 20) - fixed - (showsPageNumbers ? 1 : 0)))
     visible = min(tools, max(minimum, capacity - (showsPageNumbers ? 1 : 0)))
     scrolls = visible < tools
     let slots = CGFloat(fixed + visible + (showsPageNumbers ? 1 : 0))
@@ -813,7 +813,7 @@ struct Reader: View {
   @FocusState private var findingText: Bool
   @State private var pdfTool: MarginNotePDFTool = .hand
   private var capturingImage: Bool { pdfTool == .marquee || pdfTool == .lasso }
-  @State private var crop = false
+  @State private var crop: CropSource?
   @State private var appearanceRender: Task<Void, Never>?
   @State private var appearancePreview: PreparedBookLayout?
   @State private var appearancePosition = BookReadingPosition()
@@ -1581,20 +1581,20 @@ struct Reader: View {
         .toolbar { Button("Done") { pageCards = nil } }
       }
     }
-    .sheet(isPresented: $crop) {
-      if let page = pages.view.document?.page(at: pages.page), let book = pages.book {
-        ImageExcerpt(page: page, index: pages.page) { data, index, text in
-          let key = try store.library.saveImage(data)
-          let card = NoteCard(
-            topicId: topic.id, bookMD5: book.md5, title: "Image · Page " + String(index + 1),
-            highlightText: text, startPage: index, endPage: index, highlightPicHash: key)
-          try db.transaction {
-            try db.insertCard(card)
-            try LayerDraft.include(card, in: layer, db: db)
-          }
-          try refresh()
+    .sheet(item: $crop) { source in
+      ImageExcerpt(source: source, view: pages.view) { data, selection, text in
+        guard let book = pages.book, book.id == source.book.id,
+              try db.getDocument(id: book.id)?.filePath == source.book.filePath,
+              let region = PDFCaptureRegion(page: source.page, selection: selection, in: pages.view)
+        else { throw DatabaseError.open("The page changed or the crop is too small. Select the area again.") }
+        let card = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: store.library,
+                                      reviewed: (data, text))
+        try insertCapture(card)
+        if card.highlightRects.isEmpty {
           selected = card.id
           mode = "Outline"
+        } else {
+          showSaved(card)
         }
       }
     }
@@ -1790,7 +1790,7 @@ struct Reader: View {
           systemImage: MarginNotePDFTool.marquee.icon) { toggleCapture(.marquee) }
       row(pdfTool == .lasso ? "Finish lasso" : MarginNotePDFTool.lasso.tooltipTitle,
           systemImage: MarginNotePDFTool.lasso.icon) { toggleCapture(.lasso) }
-      row("Image excerpt options", systemImage: "text.viewfinder") { openImageOptions() }
+      row(MarginNotePDFTool.crop.tooltipTitle, systemImage: MarginNotePDFTool.crop.icon) { openCrop() }
       row("Draw on PDF", systemImage: "pencil.tip") { openInk(.pen) }
       row("Import PDF highlights") {
         importing = pages.book
@@ -2136,7 +2136,9 @@ struct Reader: View {
 
   private func finishInk(_ updated: Document?, then tool: MarginNotePDFTool) {
     guard let ink, let book = pages.book else { return }
-    defer { pdfTool = tool }
+    defer {
+      if tool == .crop { openCrop() } else { pdfTool = tool }
+    }
     if updated == nil { ink.discard() }
     self.ink = nil
     pages.view.clearSelection()
@@ -2189,18 +2191,27 @@ struct Reader: View {
     if capturingImage { pdfToolbarID = nil; pages.view.clearSelection() }
   }
 
-  private func openImageOptions() {
+  private func openCrop() {
+    guard let book = pages.book, let page = pages.view.document?.page(at: pages.page) else { return }
+    closeFind()
+    jump = false
     pdfTool = .hand
-    crop = true
+    pdfToolbarID = nil
+    pages.view.clearSelection()
+    crop = CropSource(book: book, page: page)
+  }
+
+  private func insertCapture(_ card: NoteCard) throws {
+    let edit = try MapNoteCreation(card: card, layer: layer).insert(in: db)
+    mapHistory.record(edit)
+    try refresh()
   }
 
   private func saveCapture(_ region: PDFCaptureRegion) {
     guard let book = pages.book else { return }
     store.run {
       let card = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: store.library)
-      let edit = try MapNoteCreation(card: card, layer: layer).insert(in: db)
-      mapHistory.record(edit)
-      try refresh()
+      try insertCapture(card)
       showSaved(card)
       UIAccessibility.post(notification: .announcement, argument: "Excerpt saved")
     }
@@ -2260,9 +2271,9 @@ struct Reader: View {
         PaneTool(title: MarginNotePDFTool.lasso.tooltipTitle, icon: MarginNotePDFTool.lasso.icon,
                  width: width, selected: pdfTool == .lasso) { toggleCapture(.lasso) }
           .accessibilityHint("Trace an area, or tap corners and tap the first point to finish")
-        if capturingImage {
-          PaneTool(title: "Image excerpt options", icon: "text.viewfinder", width: width, action: openImageOptions)
-        }
+        PaneTool(title: MarginNotePDFTool.crop.tooltipTitle, icon: MarginNotePDFTool.crop.icon,
+                 width: width, selected: crop != nil, action: openCrop)
+          .accessibilityHint("Adjust a page crop or recognize text before saving")
         if tools.divider > 0 {
           Divider().frame(width: tools.divider, height: 16)
         }
@@ -2281,14 +2292,13 @@ struct Reader: View {
     .scrollIndicators(.hidden)
     .frame(width: tools.stripWidth)
     .accessibilityIdentifier("PDF annotation tools")
-    .id(capturingImage)
   }
 
   private func documentTools(_ layout: NotebookLayoutActions) -> some View {
     let reflow = pages.book.map(store.library.canReflow) == true
     let slots = (layout.both ? 0 : 4) + (pages.player == nil ? 11 : 6) + (reflow ? 1 : 0)
     return NotebookToolbar(slots: slots) { baseWidth, available in
-      let tools = PDFToolLayout(available: available, split: layout.both, reflow: reflow, capturing: capturingImage)
+      let tools = PDFToolLayout(available: available, split: layout.both, reflow: reflow)
       let width = pages.view.document == nil ? baseWidth : tools.width
       if !layout.both {
         back(width)
@@ -2760,10 +2770,93 @@ extension Double {
   fileprivate var finiteTime: Double? { isFinite && self >= 0 ? self : nil }
 }
 // Select in the rendered page's coordinate system so rotated PDFs crop the visible pixels.
-struct ImageExcerpt: View {
+struct CropSource: Identifiable {
+  let id = UUID()
+  let book: Document
   let page: PDFPage
-  let index: Int
-  let save: (Data, Int, String) throws -> Void
+}
+
+enum CropDrag {
+  static let page = CGRect(x: 0, y: 0, width: 1, height: 1)
+
+  static func corners(_ rect: CGRect) -> [CGPoint] {
+    [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+     CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)]
+  }
+
+  // Resolve the handle against the original selection on every update.
+  // Dragging through the opposite corner flips the rectangle naturally.
+  static func selection(from initial: CGRect, start: CGPoint, end: CGPoint, size: CGSize) -> CGRect {
+    guard size.width > 0, size.height > 0 else { return initial }
+    let delta = CGPoint(x: (end.x - start.x) / size.width, y: (end.y - start.y) / size.height)
+    let origin = CGPoint(x: start.x / size.width, y: start.y / size.height)
+    var anchor = origin
+    var moving = origin
+    if !initial.isEmpty {
+      let points = corners(initial)
+      func distance(_ p: CGPoint) -> CGFloat {
+        max(abs(p.x * size.width - start.x), abs(p.y * size.height - start.y))
+      }
+      if let i = points.indices.min(by: { distance(points[$0]) < distance(points[$1]) }),
+         distance(points[i]) <= 22 {
+        anchor = points[3 - i]
+        moving = points[i]
+      } else if initial.contains(origin) {
+        return CGRect(x: min(1 - initial.width, max(0, initial.minX + delta.x)),
+                      y: min(1 - initial.height, max(0, initial.minY + delta.y)),
+                      width: initial.width, height: initial.height)
+      }
+    }
+    let x = min(1, max(0, moving.x + delta.x))
+    let y = min(1, max(0, moving.y + delta.y))
+    return CGRect(x: min(anchor.x, x), y: min(anchor.y, y),
+                  width: abs(x - anchor.x), height: abs(y - anchor.y)).intersection(page)
+  }
+}
+
+private struct CropOverlay: View {
+  @Binding var selection: CGRect
+  @GestureState private var live: CGRect?
+
+  var body: some View {
+    GeometryReader { geo in
+      let size = geo.size
+      let rect = (live ?? selection).applying(CGAffineTransform(scaleX: size.width, y: size.height))
+      ZStack(alignment: .topLeading) {
+        Color.clear
+        if !rect.isEmpty {
+          Path { path in
+            path.addRect(CGRect(origin: .zero, size: size))
+            path.addRect(rect)
+          }.fill(.black.opacity(0.36), style: FillStyle(eoFill: true))
+          Rectangle().strokeBorder(.blue, lineWidth: 2)
+            .frame(width: rect.width, height: rect.height)
+            .offset(x: rect.minX, y: rect.minY)
+          ForEach(Array(CropDrag.corners(rect).enumerated()), id: \.offset) { _, corner in
+            Circle().fill(.blue).overlay(Circle().strokeBorder(.white, lineWidth: 2))
+              .frame(width: 14, height: 14)
+              .offset(x: corner.x - 7, y: corner.y - 7)
+          }
+        }
+      }
+      .contentShape(Rectangle())
+      .accessibilityElement().accessibilityLabel("Page crop")
+      .accessibilityValue(rect.isEmpty ? "No selection" : "\(Int(rect.width)) by \(Int(rect.height)) points")
+      .gesture(DragGesture(minimumDistance: 2)
+        .updating($live) { event, current, _ in
+          current = CropDrag.selection(from: selection, start: event.startLocation, end: event.location, size: size)
+        }
+        .onEnded { event in
+          selection = CropDrag.selection(from: selection, start: event.startLocation, end: event.location, size: size)
+        })
+    }
+  }
+}
+
+struct ImageExcerpt: View {
+  let source: CropSource
+  let view: NotebookPDFView
+  let save: (Data, CGRect, String) throws -> Void
   @State private var recognitionCrop: Data?
   @Environment(\.dismiss) private var dismiss
   @State private var preview: UIImage?
@@ -2782,54 +2875,57 @@ struct ImageExcerpt: View {
     return data
   }
 
+  private var controls: some View {
+    VStack(spacing: 8) {
+      Text(selection.isEmpty ? "Drag to select an area." : "Drag inside to move or adjust a corner.")
+        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+      HStack {
+        Button { selection = CropDrag.page } label: {
+          Text("Select whole page").frame(minHeight: 44).contentShape(Rectangle())
+        }
+        Spacer()
+        Button { selection = .zero } label: {
+          Text("Clear").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.disabled(selection.isEmpty)
+      }
+      Button("Recognize text", systemImage: "text.viewfinder") {
+        guard let image = preview?.cgImage else { return }
+        do {
+          error = nil
+          recognitionCrop = try Self.cropped(image, unitRect: selection)
+        } catch { self.error = error.localizedDescription }
+      }
+      .buttonStyle(.borderedProminent).controlSize(.large)
+      .disabled(selection.isEmpty || preview?.cgImage == nil)
+      if let error { Text(error).foregroundStyle(.red) }
+    }
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
   var body: some View {
     NavigationStack {
-      VStack {
-        Text("Drag over the part of the page to save as a card.").font(.subheadline)
-        if let preview {
-          Image(uiImage: preview).resizable().scaledToFit().overlay {
-            GeometryReader { geo in
-              let w = max(1, geo.size.width)
-              let h = max(1, geo.size.height)
-              ZStack(alignment: .topLeading) {
-                Color.clear
-                Rectangle().fill(.teal.opacity(0.17)).overlay(
-                  Rectangle().strokeBorder(.teal, lineWidth: 2)
-                )
-                .frame(width: selection.width * w, height: selection.height * h)
-                .offset(x: selection.minX * w, y: selection.minY * h)
-              }.contentShape(Rectangle()).accessibilityElement().accessibilityLabel("Page crop")
-                .gesture(
-                  DragGesture(minimumDistance: 1).onChanged { event in
-                    let x = min(1, max(0, event.location.x / w))
-                    let y = min(1, max(0, event.location.y / h))
-                    let a = min(1, max(0, event.startLocation.x / w))
-                    let b = min(1, max(0, event.startLocation.y / h))
-                    selection = CGRect(
-                      x: min(x, a), y: min(y, b), width: abs(x - a), height: abs(y - b))
-                  })
-            }
+      GeometryReader { proxy in
+        let beside = proxy.size.height < 400 && proxy.size.width >= 480
+        let layout = beside ? AnyLayout(HStackLayout(spacing: 32)) : AnyLayout(VStackLayout(spacing: 12))
+        layout {
+          if let preview {
+            Image(uiImage: preview).resizable().scaledToFit()
+              .overlay { CropOverlay(selection: $selection) }
+              .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+          } else if error == nil {
+            ProgressView()
           }
-        } else {
-          ProgressView()
+          controls.frame(maxWidth: beside ? min(300, proxy.size.width * 0.46) : 360)
         }
-        Button("Select whole page") { selection = CGRect(x: 0, y: 0, width: 1, height: 1) }
-        Button("Recognize text", systemImage: "text.viewfinder") {
-          guard let image = preview?.cgImage else { return }
-          do {
-            error = nil
-            recognitionCrop = try Self.cropped(image, unitRect: selection)
-          } catch { self.error = error.localizedDescription }
-        }.disabled(selection.isEmpty || preview?.cgImage == nil)
-        if let error { Text(error).foregroundStyle(.red) }
-      }.padding().navigationTitle("Image excerpt").navigationBarTitleDisplayMode(.inline)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }.padding().navigationTitle(MarginNotePDFTool.crop.tooltipTitle).navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
             Button("Save") {
               guard let image = preview?.cgImage else { return }
               do {
-                try save(Self.cropped(image, unitRect: selection), index, "")
+                try save(Self.cropped(image, unitRect: selection), selection, "")
                 dismiss()
               } catch { self.error = error.localizedDescription }
             }.disabled(selection.isEmpty || preview?.cgImage == nil)
@@ -2840,12 +2936,20 @@ struct ImageExcerpt: View {
         )) {
           if let data = recognitionCrop {
             ImageTextReview(source: .crop(data), existing: "", savingImage: true) { text in
-              try save(data, index, text)
+              try save(data, selection, text)
               dismiss()
             }
           }
         }
-        .task { preview = page.thumbnail(of: CGSize(width: 1800, height: 1800), for: .cropBox) }
+        .task {
+          guard preview == nil else { return }
+          do {
+            guard let page = PDFCaptureRegion(page: source.page, selection: CropDrag.page, in: view),
+                  let image = try UIImage(data: page.rendered(in: view, density: 3))
+            else { throw DatabaseError.open("Could not preview the page.") }
+            preview = image
+          } catch { self.error = error.localizedDescription }
+        }
     }
   }
 }

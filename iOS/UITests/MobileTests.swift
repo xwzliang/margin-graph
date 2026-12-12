@@ -253,7 +253,7 @@ final class MobileTests: XCTestCase {
     app.buttons["book-Field notes"].tap()
     let strip = app.scrollViews["PDF annotation tools"].firstMatch
     XCTAssertTrue(strip.waitForExistence(timeout: 6))
-    let commands = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Pen and marker", "Highlighter", "Eraser"]
+    let commands = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Crop Excerpt", "Pen and marker", "Highlighter", "Eraser"]
     let originalFrames = commands.map { strip.buttons[$0].firstMatch.frame }
     strip.buttons["Pen and marker"].firstMatch.tap()
     let surface = app.otherElements["Drawing surface"].firstMatch
@@ -286,6 +286,15 @@ final class MobileTests: XCTestCase {
     XCTAssertTrue(app.otherElements["Page crop"].firstMatch.waitForExistence(timeout: 10))
     XCTAssertTrue(capture.isSelected)
     XCTAssertFalse(surface.exists)
+    strip.buttons["Pen and marker"].firstMatch.tap()
+    XCTAssertTrue(surface.waitForExistence(timeout: 5))
+    app.buttons["Crop Excerpt"].firstMatch.tap()
+    let whole = app.buttons["Select whole page"].firstMatch
+    XCTAssertTrue(whole.waitForExistence(timeout: 5))
+    XCTAssertTrue(whole.isHittable && app.frame.contains(whole.frame))
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(whole.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(strip.buttons["Hand / Drag"].firstMatch.isSelected)
   }
 
   func testInkAcrossVisiblePagesAndRotation() {
@@ -698,7 +707,7 @@ extension MobileTests {
     let paper = app.otherElements["Page crop"].firstMatch
     XCTAssertTrue(paper.waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertTrue(capture.isSelected)
-    let scan = app.buttons["Image excerpt options"].firstMatch
+    let scan = app.buttons["Crop Excerpt"].firstMatch
     XCTAssertTrue(scan.isHittable && app.frame.contains(scan.frame))
     XCTAssertEqual(capture.frame.midY, scan.frame.midY, accuracy: 1)
     XCTAssertEqual(before.midY, heading.frame.midY, accuracy: 1)
@@ -735,6 +744,86 @@ extension MobileTests {
     XCTAssertTrue(paper.waitForNonExistence(timeout: 5))
     XCTAssertEqual(zoomed.width, reference.frame.width, accuracy: 1)
     XCTAssertEqual(zoomed.midY, reference.frame.midY, accuracy: 1)
+  }
+
+  func testAdjustCropExcerptAndUndo() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let crop = app.buttons["Crop Excerpt"].firstMatch
+    XCTAssertTrue(crop.waitForExistence(timeout: 6))
+    XCTAssertTrue(crop.isHittable && app.frame.contains(crop.frame))
+    crop.tap()
+    let page = app.otherElements["Page crop"].firstMatch
+    XCTAssertTrue(page.waitForExistence(timeout: 6))
+    let save = app.buttons["Save"].firstMatch
+    XCTAssertFalse(save.isEnabled)
+    for name in ["Select whole page", "Clear", "Recognize text", "Cancel", "Save"] {
+      XCTAssertTrue(app.frame.contains(app.buttons[name].firstMatch.frame), name)
+    }
+    func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+      page.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+    }
+    func snapshot(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    point(0.05, 0.06).press(forDuration: 0.12, thenDragTo: point(0.86, 0.44))
+    XCTAssertTrue(save.isEnabled)
+    let before = page.value as? String
+    point(0.86, 0.44).press(forDuration: 0.12, thenDragTo: point(0.68, 0.20))
+    XCTAssertNotEqual(page.value as? String, before)
+    snapshot("Adjusted crop")
+    let prior = page.value as? String
+    let orientation = device.orientation
+    func rotate(_ target: UIDeviceOrientation) {
+      device.orientation = target
+      let settled = NSPredicate { _, _ in
+        let bounds = app.frame
+        guard (bounds.width > bounds.height) == target.isLandscape,
+              page.exists && bounds.contains(page.frame), save.isHittable && save.isEnabled else { return false }
+        let image = page.frame
+        return image.height > 100 && abs(image.width / image.height - 420.0 / 590.0) < 0.02
+      }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)], timeout: 6),
+                     .completed)
+      for name in ["Select whole page", "Clear", "Recognize text", "Cancel", "Save"] {
+        let button = app.buttons[name].firstMatch
+        XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name)
+      }
+    }
+    rotate(orientation.isLandscape ? .portrait : .landscapeLeft)
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      XCTAssertGreaterThan(page.frame.height, app.frame.height * 0.62)
+      XCTAssertLessThan(page.frame.maxX, app.buttons["Recognize text"].firstMatch.frame.minX)
+    }
+    snapshot("Rotated crop")
+    rotate(orientation)
+    let restored = NSPredicate { _, _ in (page.value as? String) == prior && save.isHittable }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: page)], timeout: 6),
+                   .completed)
+    save.tap()
+    XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+    let actions = app.scrollViews["Saved PDF highlight actions"].firstMatch
+    XCTAssertTrue(actions.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(actions.frame))
+    snapshot("Crop source")
+    app.buttons["Undo"].firstMatch.tap()
+    XCTAssertTrue(actions.waitForNonExistence(timeout: 5))
+    app.buttons["Redo"].firstMatch.tap()
+    if !app.buttons["Edit Card"].firstMatch.exists { app.buttons["Restore study pane"].tap() }
+    app.buttons["Edit Card"].firstMatch.tap()
+    let image = app.images["Image excerpt"].firstMatch
+    XCTAssertTrue(image.waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(image.frame.width, 2 * image.frame.height)
+    snapshot("Crop image")
   }
 
   func testLassoExcerptInReader() {
@@ -2467,10 +2556,11 @@ extension MobileTests {
     let text = app.buttons["Text Excerpt"].firstMatch
     XCTAssertTrue(hand.waitForExistence(timeout: 6) && hand.isSelected)
     app.buttons["Capture area"].tap()
-    XCTAssertTrue(app.buttons["Image excerpt options"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.otherElements["Page crop"].firstMatch.waitForExistence(timeout: 5))
     text.tap()
     XCTAssertTrue(text.isSelected && !hand.isSelected)
-    XCTAssertFalse(app.buttons["Image excerpt options"].exists)
+    XCTAssertFalse(app.otherElements["Page crop"].firstMatch.exists)
+    XCTAssertTrue(app.buttons["Crop Excerpt"].firstMatch.isHittable)
     let heading = app.otherElements["Field notes"].firstMatch
     XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
     let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
@@ -3016,8 +3106,7 @@ extension MobileTests {
       .firstMatch
     XCTAssertTrue(book.waitForExistence(timeout: 12))
     book.tap()
-    tap("Capture area")
-    tap("Image excerpt options")
+    tap("Crop Excerpt")
     tap("Select whole page")
     tap("Recognize text")
     let again = app.buttons["Recognize again"]
@@ -5333,11 +5422,11 @@ extension MobileTests {
       add(shot)
     }
     button("book-Field notes").tap()
-    var docLabels = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Pen and marker", "Find", "Table of contents", "Bibliography",
+    var docLabels = ["Hand / Drag", "Text Excerpt", "Capture area", "Lasso Excerpt", "Crop Excerpt", "Pen and marker", "Find", "Table of contents", "Bibliography",
                      "Add bookmark", "Open bookmarks", "Document Options"]
     let strip = app.scrollViews["PDF annotation tools"].firstMatch
     if strip.frame.insetBy(dx: -1, dy: -1).contains(button("Eraser").frame) {
-      docLabels.insert(contentsOf: ["Highlighter", "Eraser"], at: 5)
+      docLabels.insert(contentsOf: ["Highlighter", "Eraser"], at: 6)
     }
     checkRow(docLabels)
     let tab = button("Document tab Field notes")

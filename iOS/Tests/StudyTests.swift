@@ -7,30 +7,45 @@ import XCTest
 
 final class StudyTests: XCTestCase {
   func testAnnotationToolsKeepUtilitiesFixedAndFitTheReader() {
+    let collapsed = PDFToolLayout(available: 0, split: true, reflow: false)
+    XCTAssertEqual(collapsed.stripWidth, 0)
     for available in stride(from: CGFloat(308), through: 1250, by: 1) {
       for split in [true, false] {
         for reflow in [true, false] {
-          for capturing in [true, false] {
-            let row = PDFToolLayout(available: available, split: split, reflow: reflow, capturing: capturing)
-            let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0) + (row.showsPageNumbers ? 1 : 0)
-            XCTAssertLessThanOrEqual(row.stripWidth + CGFloat(fixed) * row.width, available + 0.001)
-            XCTAssertGreaterThanOrEqual(row.visible, 4)
-            if available >= CGFloat(fixed + 5) * 20 { XCTAssertGreaterThanOrEqual(row.visible, 5) }
-            if available >= CGFloat((split ? 11 : 15) + (reflow ? 1 : 0)) * 25 {
-              XCTAssertTrue(row.showsPageNumbers)
-            }
-            XCTAssertGreaterThanOrEqual(row.width, 20)
-            XCTAssertEqual(row.scrolls, row.visible < (capturing ? 8 : 7))
-            let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + (capturing ? 15 : 14)
-            if available >= CGFloat(fullCount) * 36 + 25 {
-              XCTAssertFalse(row.scrolls)
-              XCTAssertEqual(row.width, 36)
-              XCTAssertEqual(row.divider, 25)
-            }
+          let row = PDFToolLayout(available: available, split: split, reflow: reflow)
+          let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0) + (row.showsPageNumbers ? 1 : 0)
+          XCTAssertLessThanOrEqual(row.stripWidth + CGFloat(fixed) * row.width, available + 0.001)
+          XCTAssertGreaterThanOrEqual(row.visible, 4)
+          if available >= CGFloat(fixed + 5) * 20 { XCTAssertGreaterThanOrEqual(row.visible, 5) }
+          if available >= CGFloat(fixed + 6) * 20 { XCTAssertGreaterThanOrEqual(row.visible, 6) }
+          if available >= CGFloat((split ? 11 : 15) + (reflow ? 1 : 0)) * 25 {
+            XCTAssertTrue(row.showsPageNumbers)
+          }
+          XCTAssertGreaterThanOrEqual(row.width, 20)
+          XCTAssertEqual(row.scrolls, row.visible < 8)
+          let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + 15
+          if available >= CGFloat(fullCount) * 36 + 25 {
+            XCTAssertFalse(row.scrolls)
+            XCTAssertEqual(row.width, 36)
+            XCTAssertEqual(row.divider, 25)
           }
         }
       }
     }
+  }
+
+  func testCropDragMovesResizesAndClipsAtPageEdges() {
+    let size = CGSize(width: 300, height: 500)
+    func drag(_ rect: CGRect, _ x: CGFloat, _ y: CGFloat, _ u: CGFloat, _ v: CGFloat) -> CGRect {
+      CropDrag.selection(from: rect, start: CGPoint(x: x, y: y), end: CGPoint(x: u, y: v), size: size)
+    }
+    let initial = drag(.zero, 225, 375, 75, 125)
+    XCTAssertEqual(initial, CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
+    XCTAssertEqual(drag(initial, 150, 250, 300, 600), CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5))
+    XCTAssertEqual(drag(initial, 90, 130, 15, 5), CGRect(x: 0, y: 0, width: 0.75, height: 0.75))
+    XCTAssertEqual(drag(initial, 225, 375, 0, 0), CGRect(x: 0, y: 0, width: 0.25, height: 0.25))
+    XCTAssertEqual(drag(initial, 0, 0, 400, 800), CropDrag.page)
+    XCTAssertEqual(drag(CropDrag.page, 0, 500, 75, 375), CGRect(x: 0.25, y: 0, width: 0.75, height: 0.75))
   }
 
   @MainActor func testCaptureDragFollowsActiveReaderAndLeavesNavigationIntact() throws {
@@ -1090,6 +1105,28 @@ extension StudyTests {
     for rotation in [0, 90, 180, 270] {
       page.rotation = rotation
       pages.view.layoutDocumentView()
+      let whole = pages.view.convert(page.bounds(for: .cropBox), from: page)
+      let patch = pages.view.convert(CGRect(x: 60, y: 472, width: 100, height: 48), from: page)
+      let selection = CGRect(x: (patch.minX - whole.minX) / whole.width, y: (patch.minY - whole.minY) / whole.height,
+                             width: patch.width / whole.width, height: patch.height / whole.height)
+      let preview = try XCTUnwrap(PDFCaptureRegion(page: page, selection: CropDrag.page, in: pages.view))
+      let previewData = try preview.rendered(in: pages.view, density: 3)
+      let scan = try preview.excerpt(in: pages.view, book: book, topic: topic.id, library: library,
+                                     reviewed: (previewData, "Reviewed page"))
+      XCTAssertTrue(scan.highlightRects.isEmpty)
+      XCTAssertNil(scan.startPos)
+      let crop = try XCTUnwrap(PDFCaptureRegion(page: page, selection: selection, in: pages.view))
+      let pixels = try ImageExcerpt.cropped(XCTUnwrap(UIImage(data: previewData)?.cgImage), unitRect: selection)
+      let reviewed = try crop.excerpt(in: pages.view, book: book, topic: topic.id, library: library,
+                                      reviewed: (pixels, "Corrected wording"))
+      let anchor = try XCTUnwrap(reviewed.highlightRects.first)
+      XCTAssertEqual(anchor.page, 1)
+      XCTAssertEqual(anchor.x, 60, accuracy: 0.01)
+      XCTAssertEqual(anchor.y, 472, accuracy: 0.01)
+      XCTAssertEqual(anchor.width, 100, accuracy: 0.01)
+      XCTAssertEqual(anchor.height, 48, accuracy: 0.01)
+      XCTAssertEqual(reviewed.highlightText, "Corrected wording")
+      XCTAssertLessThan(averageColor(try XCTUnwrap(UIImage(data: pixels)?.cgImage))[1], 80)
       let region = try XCTUnwrap(PDFCaptureRegion(page: page, from: b, to: a))
       let card = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: library)
       XCTAssertEqual(card.startPage, 1)

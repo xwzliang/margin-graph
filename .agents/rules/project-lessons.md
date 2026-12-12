@@ -2833,3 +2833,18 @@ even when intermediate taps disappear. Count the vertices before closing,
 inspect the preview and the editor image, and test cancellation separately
 from a completed drag. Verify both transparent and opaque samples after
 each quarter turn with a nonzero crop origin.
+
+### Editable page crops
+
+Keep the crop selection in upright preview fractions across rotations.
+Use the original selection to decide which corner or interior is being
+dragged. Commit only at the end. Convert through PDFView's displayed
+crop box for the saved anchor, including the page's rotation and nonzero
+origin. Save the same pixels shown to text recognition. A whole-page
+scan should link by page only so it cannot intercept every tap.
+
+Reserve height for the page by placing controls beside it in short, wide
+sheets. Orientation notifications arrive during the rotation animation.
+Wait for the window orientation, page aspect ratio and button hit targets
+before comparing selection sizes or taking a screenshot. A transient
+zero-width pane also needs a finite toolbar layout.
