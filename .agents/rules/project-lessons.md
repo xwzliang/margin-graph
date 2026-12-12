@@ -2463,3 +2463,16 @@ return did not submit the sheet. A literal line feed sent through
 in Simulator. Reopen the card and check its persisted color as well.
 
 [Apple’s default keyboard action](https://developer.apple.com/documentation/swiftui/keyboardshortcut/defaultaction)
+
+### Keep the active mobile card field above the keyboard
+
+In a fitted landscape iPad sheet, the form can extend behind the docked
+keyboard even after UIKit lifts the sheet. Measure the field, form
+viewport, and keyboard in the same window coordinate space after the
+keyboard moves. Scroll by the missing distance. A short field can fit
+in full. For an inline table taller than the available space, follow
+the UITextInput caret so the active cell stays readable across rotation.
+In UI tests, check the field against the navigation bar and keyboard
+accessory as well as the keyboard itself.
+
+[Apple’s keyboard layout guide](https://developer.apple.com/documentation/uikit/adjusting-your-layout-with-keyboard-layout-guide)

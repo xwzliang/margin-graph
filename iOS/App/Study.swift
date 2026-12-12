@@ -507,6 +507,74 @@ struct MapCardLabel: View {
   }
 }
 
+// A fitted iPad sheet can extend behind the software keyboard. Use the form's
+// scroll position to reveal a short field, or the insertion point in a tall one.
+private struct CardWritingViewport: UIViewRepresentable {
+  final class Probe: UIView {
+    private weak var input: UIView?
+    private var keyboardFrame: CGRect?
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      let events = NotificationCenter.default
+      events.removeObserver(self)
+      input = nil
+      keyboardFrame = nil
+      guard window != nil else { return }
+      for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification,
+                   UITextField.textDidChangeNotification, UITextView.textDidChangeNotification] {
+        events.addObserver(self, selector: #selector(editing), name: name, object: nil)
+      }
+      events.addObserver(self, selector: #selector(keyboardChanged),
+                         name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+    }
+
+    @objc private func editing(_ event: Notification) {
+      guard let field = event.object as? UIView, let scroll = enclosingScroll,
+            field.isFirstResponder, field.isDescendant(of: scroll),
+            bounds.intersects(field.convert(field.bounds, to: self)) else { return }
+      input = field
+      reveal()
+    }
+
+    @objc private func keyboardChanged(_ event: Notification) {
+      guard let window, (event.object as? UIScreen).map({ $0 === window.screen }) != false,
+            let frame = event.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+      keyboardFrame = frame
+      reveal()
+    }
+
+    private func reveal() {
+      guard let window, let field = input, field.isFirstResponder,
+            let scroll = enclosingScroll, field.isDescendant(of: scroll),
+            let text = field as? UITextInput, let selection = text.selectedTextRange else { return }
+      let keyboard = keyboardFrame.map { window.convert($0, from: window.screen.coordinateSpace) }
+        ?? window.keyboardLayoutGuide.layoutFrame
+      let viewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
+      let box = field.convert(field.bounds, to: window)
+      guard !keyboard.isEmpty, keyboard.minY < window.bounds.maxY - window.safeAreaInsets.bottom,
+            keyboard.maxX > box.minX, keyboard.minX < box.maxX, keyboard.maxY > box.minY else { return }
+      let bottom = min(viewport.maxY, keyboard.minY) - 8
+      let top = viewport.minY + 8
+      guard bottom > top else { return }
+      let target = box.height <= bottom - top ? box : field.convert(text.caretRect(for: selection.end), to: window)
+      let delta = target.maxY > bottom ? target.maxY - bottom : min(0, target.minY - top)
+      guard abs(delta) > 1 else { return }
+      let minY = -scroll.adjustedContentInset.top
+      let maxY = max(minY, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+      let y = min(max(scroll.contentOffset.y + delta, minY), maxY)
+      scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+    }
+  }
+
+  func makeUIView(context: Context) -> Probe {
+    let probe = Probe()
+    probe.isUserInteractionEnabled = false
+    return probe
+  }
+  func updateUIView(_ view: Probe, context: Context) {}
+}
+
 private struct CardWritingBox: ViewModifier {
   @Environment(\.colorScheme) private var scheme
   let minHeight: CGFloat
@@ -516,6 +584,7 @@ private struct CardWritingBox: ViewModifier {
       .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
       .background(Color(uiColor: scheme == .dark ? .secondarySystemBackground : .white),
                   in: RoundedRectangle(cornerRadius: 6))
+      .background { CardWritingViewport() }
       .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.18), lineWidth: 1).allowsHitTesting(false) }
   }
 }
@@ -703,6 +772,7 @@ struct Editor: View {
                   if card.notesText != text { card.notesText = text }
                 }
                 .frame(height: CardEditorLayout.richCommentHeight)
+                .background { CardWritingViewport() }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.4)).allowsHitTesting(false) }
               } else {
@@ -713,6 +783,7 @@ struct Editor: View {
                 .buttonStyle(.borderless)
             }
             CardEditorTags(tags: $card.tags, input: $tagInput, acceptsCommaSeparated: true)
+              .background { CardWritingViewport() }
             if original != nil {
               VStack(alignment: .leading, spacing: 4) {
                 Divider()

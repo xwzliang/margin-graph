@@ -743,9 +743,11 @@ extension MobileTests {
     XCTAssertEqual(Array(lines.prefix(4)), ["Checklist", "Question", "Answer", "Weather?"])
     XCTAssertEqual(Array(lines.suffix(2)), ["End note.", ""])
     if wide {
+      assertWritingFieldVisible(note, in: app, lineOffset: 79)
       device.orientation = .portrait
       XCTAssertEqual(note.value as? String, expected)
       device.orientation = .landscapeLeft
+      assertWritingFieldVisible(note, in: app, lineOffset: 79)
     } else { tap("Apply") }
     tap("Save")
     openTable()
@@ -2524,6 +2526,27 @@ extension MobileTests {
 
 
 // The card editor can be shorter than the keyboard and its organize rows.
+private func assertWritingFieldVisible(_ field: XCUIElement, in app: XCUIApplication, lineOffset: CGFloat? = nil,
+                                       file: StaticString = #filePath, line: UInt = #line) {
+  let header = app.navigationBars["Edit Card"]
+  let keyboard = app.keyboards.firstMatch
+  let done = app.buttons["cardEditor.finishTyping"].firstMatch
+  let fits = NSPredicate { _, _ in
+    let top = header.frame.maxY
+    var bottom = app.frame.maxY
+    if keyboard.exists { bottom = min(bottom, keyboard.frame.minY) }
+    if done.exists && app.frame.intersects(done.frame) { bottom = min(bottom, done.frame.minY) }
+    if let lineOffset {
+      let line = field.frame.minY + lineOffset
+      return (line - 5) >= top && (line + 5) <= bottom
+    }
+    let visibleHeight = min(field.frame.maxY, bottom) - max(field.frame.minY, top)
+    return visibleHeight > 0 && visibleHeight >= min(80, field.frame.height, bottom - top - 8)
+  }
+  XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: fits, object: app)], timeout: 4),
+                 .completed, "Input \(field.frame), header \(header.frame), keyboard \(keyboard.frame)", file: file, line: line)
+}
+
 private func tapCardEditorButton(_ label: String, in app: XCUIApplication,
                                  file: StaticString = #filePath, line: UInt = #line) {
   let form = app.collectionViews["cardEditor.form"].firstMatch
@@ -3332,9 +3355,11 @@ extension MobileTests {
     app.typeKey(.command, modifierFlags: [])
     app.buttons["Purple"].tap()
     let notes = app.textViews["Comments & Notes"]
-    notes.tap()
+    // Tap beyond the one-line note to put the caret at its end.
+    notes.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: notes.frame.width - 12, dy: 12)).tap()
     notes.typeText("\nSecond paragraph")
-    XCTAssertTrue((notes.value as? String)?.contains("\n") == true)
+    XCTAssertEqual(notes.value as? String, "What did we see?\nSecond paragraph")
+    assertWritingFieldVisible(notes, in: app)
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Card editor keyboard draft"
     shot.lifetime = .keepAlways
@@ -3348,6 +3373,7 @@ extension MobileTests {
     tag.tap()
     tag.typeText("field")
     XCTAssertEqual(tag.value as? String, "field")
+    assertWritingFieldVisible(tag, in: app)
     tag.typeText("\n")
     XCTAssertTrue(editor.exists)
     XCTAssertTrue(app.buttons["Remove tag field"].waitForExistence(timeout: 5), app.debugDescription)
