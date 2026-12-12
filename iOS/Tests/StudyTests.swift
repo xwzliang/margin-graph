@@ -1856,7 +1856,7 @@ extension StudyTests {
         let pane = CGSize(width: width, height: 650)
         var mac = CanvasViewport(viewportSize: pane)
         mac.zoomToFit(nodes: nodes)
-        let fit = MobileMapFit(nodes: nodes, viewport: pane, showAll: true)
+        let fit = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit)
         XCTAssertEqual(fit.scale, mac.zoomScale)
         XCTAssertEqual(fit.center, mac.screenToCanvas(CGPoint(x: width / 2, y: 325)))
       }
@@ -1867,9 +1867,9 @@ extension StudyTests {
     let pane = CGSize(width: 320, height: 300)
     let nodes = [CGRect(x: 20, y: 40, width: 220, height: 40),
                  CGRect(x: 8000, y: 4600, width: 220, height: 40)]
-    let layer = MobileMapFit(nodes: nodes, viewport: pane, showAll: false)
+    let layer = MobileMapFit(nodes: nodes, viewport: pane, purpose: .navigation)
     XCTAssertEqual(layer.scale, 0.6)
-    let fit = MobileMapFit(nodes: nodes, viewport: pane, showAll: true)
+    let fit = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit)
     XCTAssertLessThan(fit.scale, 0.1)
     XCTAssertEqual(fit.center.x, layer.center.x, accuracy: 0.001)
     XCTAssertEqual(fit.center.y, layer.center.y, accuracy: 0.001)
@@ -1881,18 +1881,57 @@ extension StudyTests {
     }
   }
 
-  func testFitLeavesClearCornersAloneAndKeepsLayerNavigationAtReadingScale() throws {
+  func testOpeningMapUsesMacScaleUntilCardsReachTheControls() {
+    let nodes = [CGRect(x: 40, y: 40, width: 220, height: 32),
+                 CGRect(x: 40, y: 128, width: 220, height: 114)]
+    for pane in [CGSize(width: 566, height: 660), CGSize(width: 367, height: 328),
+                 CGSize(width: 330, height: 290), CGSize(width: 393, height: 720)] {
+      for large in [true, false] {
+        let metrics = MapControlMetrics(largeTargets: large)
+        let corners = MapCornerLayout(viewport: pane, zoomWidth: metrics.zoomWidth, modeCount: 2, preference: nil)
+        let fit = MobileMapFit(nodes: nodes, viewport: pane, purpose: .opening, corners: corners)
+        if pane.height >= 600 {
+          var mac = CanvasViewport(viewportSize: pane)
+          mac.zoomToFit(nodes: nodes)
+          XCTAssertEqual(fit.scale, mac.zoomScale)
+          XCTAssertEqual(fit.center, mac.screenToCanvas(CGPoint(x: pane.width / 2, y: pane.height / 2)))
+        }
+        for card in nodes {
+          let rect = CGRect(x: pane.width / 2 + (card.minX - fit.center.x) * fit.scale,
+                            y: pane.height / 2 + (card.minY - fit.center.y) * fit.scale,
+                            width: card.width * fit.scale, height: card.height * fit.scale)
+          XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(rect))
+          for control in [corners.modeFrame, corners.zoomFrame, corners.overviewFrame].compactMap({ $0 }) {
+            XCTAssertFalse(rect.intersects(control), "Opening \(rect) behind \(control) in \(pane)")
+          }
+        }
+      }
+    }
+  }
+
+  func testOpeningSparseMapKeepsReadableZoomAndLandsOnACard() {
+    let pane = CGSize(width: 390, height: 328)
+    let cards = [CGRect(x: 40, y: 40, width: 220, height: 32),
+                 CGRect(x: 2440, y: 1240, width: 220, height: 32)]
+    let opening = MobileMapFit(nodes: cards, viewport: pane, purpose: .opening)
+    XCTAssertEqual(opening.scale, 0.6)
+    XCTAssertEqual(opening.center, CGPoint(x: cards[0].midX, y: cards[0].midY))
+    let fit = MobileMapFit(nodes: cards, viewport: pane, purpose: .fit)
+    XCTAssertLessThan(fit.scale, opening.scale)
+  }
+
+  func testFitLeavesClearCornersAloneAndKeepsLayerNavigationAtReadingScale() {
     let pane = CGSize(width: 734, height: 328)
-    let panel = try XCTUnwrap(MapCornerLayout(viewport: pane, zoomWidth: 177, modeCount: 2,
-                                             preference: nil).overviewFrame)
-    let nodes = [CGRect(x: 40, y: 1640, width: 220, height: 32),
+    let corners = MapCornerLayout(viewport: pane, zoomWidth: 177, modeCount: 2, preference: nil)
+    let nodes = [CGRect(x: 40, y: 40, width: 220, height: 32),
+                 CGRect(x: 1240, y: 1640, width: 220, height: 32),
                  CGRect(x: 2440, y: 40, width: 220, height: 32)]
     // The bounding box reaches the panel, but the card in that column is at the top.
-    let regular = MobileMapFit(nodes: nodes, viewport: pane, showAll: true)
-    let clear = MobileMapFit(nodes: nodes, viewport: pane, showAll: true, overview: panel)
+    let regular = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit)
+    let clear = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit, corners: corners)
     XCTAssertEqual(clear.scale, regular.scale)
     XCTAssertEqual(clear.center, regular.center)
-    let layer = MobileMapFit(nodes: nodes, viewport: pane, showAll: false, overview: panel)
+    let layer = MobileMapFit(nodes: nodes, viewport: pane, purpose: .navigation, corners: corners)
     XCTAssertEqual(layer.scale, 0.6)
     XCTAssertEqual(layer.center.x, regular.center.x, accuracy: 0.001)
     XCTAssertEqual(layer.center.y, regular.center.y, accuracy: 0.001)
@@ -1921,8 +1960,8 @@ extension StudyTests {
     }
     let nodes = Array(MobileMapLayout(cards, freeform: false).tree.frames.values)
     let bounds = nodes.reduce(CGRect.null) { $0.union($1) }
-    let regular = MobileMapFit(nodes: nodes, viewport: pane, showAll: true)
-    let fit = MobileMapFit(nodes: nodes, viewport: pane, showAll: true, overview: panel, modeWidth: corners.modeWidth)
+    let regular = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit)
+    let fit = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit, corners: corners)
     XCTAssertEqual(fit.scale, regular.scale, "There is room beside the overview at the Mac scale")
     let projected = CGRect(x: pane.width / 2 + (bounds.minX - fit.center.x) * fit.scale,
                            y: pane.height / 2 + (bounds.minY - fit.center.y) * fit.scale,
@@ -1935,12 +1974,12 @@ extension StudyTests {
 
   func testFitMovesEdgeCardsClearOfTheOverviewAndItsButton() throws {
     let roomy = CGSize(width: 734, height: 562)
-    let overview = try XCTUnwrap(MapCornerLayout(viewport: roomy, zoomWidth: 177, modeCount: 2,
-                                                preference: nil).overviewFrame)
+    let corners = MapCornerLayout(viewport: roomy, zoomWidth: 177, modeCount: 2, preference: nil)
+    let overview = try XCTUnwrap(corners.overviewFrame)
     let pair = [CGRect(x: 40, y: 40, width: 220, height: 32),
                 CGRect(x: 500, y: 408, width: 220, height: 32)]
-    let centered = MobileMapFit(nodes: pair, viewport: roomy, showAll: true)
-    let moved = MobileMapFit(nodes: pair, viewport: roomy, showAll: true, overview: overview)
+    let centered = MobileMapFit(nodes: pair, viewport: roomy, purpose: .fit)
+    let moved = MobileMapFit(nodes: pair, viewport: roomy, purpose: .fit, corners: corners)
     XCTAssertEqual(moved.scale, centered.scale)
     XCTAssertGreaterThan(moved.center.y, centered.center.y)
     let lowerEdge = roomy.height / 2 + (pair[1].maxY - moved.center.y) * moved.scale
@@ -1953,14 +1992,14 @@ extension StudyTests {
       let panel = try XCTUnwrap(layout.overviewFrame)
       let nodes = [CGRect(x: 40, y: 40, width: 220, height: 32),
                    CGRect(x: span + 40, y: span * 2 / 3 + 40, width: 220, height: 32)]
-      let regular = MobileMapFit(nodes: nodes, viewport: pane, showAll: true)
-      let fit = MobileMapFit(nodes: nodes, viewport: pane, showAll: true, overview: panel)
+      let regular = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit)
+      let fit = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit, corners: layout)
       XCTAssertLessThanOrEqual(fit.scale, regular.scale)
       if width == 734 {
         // Height limits the scale here. Both columns fit without a horizontal pan.
         XCTAssertEqual(fit.center.x, regular.center.x, accuracy: 0.001)
         let projectedHeight = nodes[0].union(nodes[1]).height * fit.scale
-        XCTAssertEqual(projectedHeight, pane.height - 52 - 50, accuracy: 0.001)
+        XCTAssertEqual(projectedHeight, layout.zoomFrame.minY - MapCornerLayout.gap - 52, accuracy: 0.001)
       }
       if width == 1133 { XCTAssertLessThan(fit.scale, regular.scale) }
       if span > 10000 { XCTAssertLessThan(fit.scale, 0.1) }

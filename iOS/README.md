@@ -354,6 +354,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   document returns keyboard control to the reader. With the notebook map
   visible, ⌘+ or ⌘= zooms in and ⌘− zooms out in 20% steps around the
   center of the map. ⌘0 restores 100%, like **Actual Size** on Mac.
+  A new MindMap opens at the Mac reading scale, up to 150%. Small maps
+  move or shrink when a card would land behind the overview or zoom and
+  selection controls. For a large map, use **Fit map** to see every branch.
   Reopening a document restores the main MindMap’s last position and zoom.
   The visible map stays in place when you resize the split, swap panes or
   rotate the device, even when you have panned between distant cards.

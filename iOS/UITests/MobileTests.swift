@@ -1583,7 +1583,11 @@ extension MobileTests {
     let result = app.buttons.matching(NSPredicate(
       format: "identifier BEGINSWITH 'map.result.' AND label CONTAINS 'Practice'")).firstMatch
     XCTAssertTrue(result.isHittable && app.frame.contains(result.frame), app.debugDescription)
-    result.tap()
+    let results = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    results.name = "MindMap search results"
+    results.lifetime = .keepAlways
+    add(results)
+    tapVisibleCenter(result, in: app)
     count("2 of 2")
     XCTAssertFalse(list.exists)
     tap("Search Scope")
@@ -1652,6 +1656,52 @@ extension MobileTests {
     XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 4), .completed,
                    "Before: \(before), after: \(card.frame)")
     XCTAssertEqual(percentage.label, "100%")
+  }
+
+  func testOpeningMindMapClearsLandscapeControls() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText", "-stackNotebookPanes", "NO",
+                           "-notebookWidthFraction", "0.5", "-documentRight", "YES", "-freeformMap", "NO"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let first = app.buttons["Review branch"].firstMatch
+    let last = app.buttons["Active recall"].firstMatch
+    XCTAssertTrue(last.waitForExistence(timeout: 6))
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Opening MindMap"
+    shot.lifetime = .keepAlways
+    add(shot)
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let overview = app.descendants(matching: .any)["Map overview"].firstMatch
+    let zoom = app.buttons["Map zoom percentage"]
+    let title = app.buttons["Mind maps"].firstMatch
+    let controls = [app.buttons["map.mode.drag"], app.buttons["map.mode.select"], zoom,
+                    app.buttons["Fit map"], app.buttons["Zoom in"], app.buttons["Zoom out"]]
+    let corner = overview.exists ? overview : app.buttons["Show Overview Window"]
+    for item in controls + [title, corner] { XCTAssertTrue(item.exists) }
+    for card in [first, last] {
+      XCTAssertTrue(card.isHittable && canvas.frame.insetBy(dx: -1, dy: -1).contains(card.frame))
+      for item in controls + [title, corner] {
+        XCTAssertFalse(card.frame.intersects(item.frame), "\(card.frame) behind \(item.label) \(item.frame)")
+      }
+    }
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertEqual(zoom.label, "150%")
+      XCTAssertEqual(first.frame.width, 330, accuracy: 2)
+    }
+    let initial = last.frame
+    let scale = zoom.label
+    app.buttons["Back"].firstMatch.tap()
+    app.buttons["book-Field notes"].tap()
+    XCTAssertTrue(last.waitForExistence(timeout: 6))
+    XCTAssertEqual(zoom.label, scale)
+    XCTAssertEqual(last.frame.midX, initial.midX, accuracy: 2)
+    XCTAssertEqual(last.frame.midY, initial.midY, accuracy: 2)
   }
 
   func testFitMapUsesVisibleCardsAndCurrentPane() {
@@ -1943,6 +1993,7 @@ extension MobileTests {
     let overview = app.descendants(matching: .any)["Map overview"].firstMatch
     XCTAssertTrue(overview.waitForExistence(timeout: 5))
     let zoom = app.buttons["Map zoom percentage"]
+    tapVisibleCenter(zoom, in: app)
     tapVisibleCenter(app.buttons["Zoom in"], in: app)
     XCTAssertEqual(zoom.label, "120%")
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
@@ -2664,6 +2715,7 @@ extension MobileTests {
     tap("book-Field notes")
     chooseStudyMode("Map", in: app)
     setMapLayout(freeform: true, in: app)
+    tapVisibleCenter(app.buttons["Map zoom percentage"], in: app)
     tap("Zoom out")
     func capture(_ name: String) {
       let attachment = XCTAttachment(screenshot: app.screenshot())
@@ -3290,6 +3342,7 @@ extension MobileTests {
     chooseStudyMode("Map", in: app)
     let card = app.buttons["Evidence"].firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 6))
+    tapVisibleCenter(app.buttons["Map zoom percentage"], in: app)
     XCTAssertEqual(card.frame.width, 220, accuracy: 2)
     let map = XCTAttachment(screenshot: app.screenshot())
     map.name = "Emphasized MindMap card"
@@ -4511,7 +4564,8 @@ extension MobileTests {
       XCTAssertTrue(element.waitForExistence(timeout: 8), name + app.debugDescription)
       return element
     }
-    func tapFirstBodyLine(_ card: XCUIElement, scale: CGFloat = 1) {
+    func tapFirstBodyLine(_ card: XCUIElement, scale: CGFloat? = nil) {
+      let scale = scale ?? card.frame.width / 220
       // Tap the displayed label inside the body, just below its title strip.
       let point = card.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 32 * scale, dy: 47 * scale))
       XCTAssertTrue(app.frame.contains(point.screenPoint))
@@ -4748,6 +4802,7 @@ extension MobileTests {
     chooseStudyMode("Map", in: app)
     let card = app.buttons["Active recall"].firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 6))
+    tapVisibleCenter(app.buttons["Map zoom percentage"], in: app)
     XCTAssertEqual(card.frame.width, 220, accuracy: 2, "A single card must keep its own hit target")
     tap("Active recall")
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
@@ -4775,14 +4830,13 @@ extension MobileTests {
     tap("Delete note")
     app.alerts.buttons["Cancel"].tap()
     tap("New child")
-    let title = app.textViews["Title"]
+    let title = app.descendants(matching: .any).matching(identifier: "Card title").firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 5))
-    title.tap()
-    app.typeText("Practice")
-    tap("Save")
+    title.typeText("Practice")
+    tap("Save card title")
     XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
     tap("Fit map")
-    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.83)).tap()
+    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
     XCTAssertFalse(pencil.exists)
     tap("Active recall")
     if compact {

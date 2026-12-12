@@ -239,7 +239,7 @@ struct Study: View {
       let layout = placement.tree
       let width = (layout.frames.values.map(\.maxX).max() ?? 0) + 40
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
-      let focus = Branch.visibleFocus(selected, in: cards, visible: layout.visibleCardIDs) ?? rows.first?.id
+      let selection = Branch.visibleFocus(selected, in: cards, visible: layout.visibleCardIDs)
       let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
       let perform: (UUID, MapCardAction) -> Void = { id, action in
         switch action {
@@ -272,7 +272,7 @@ struct Study: View {
         editingTitleID: position.titleCard?.id, editTitle: editTitle,
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
-        width: width, height: height, focus: focus, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
+        width: width, height: height, selection: selection, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: freeform, toolbarID: $toolbarID, action: perform, position: position,
         resetPosition: { edits?.move($0, nil) }, clearTitle: { position.titleCard = nil; if edits != nil { keys.select() } },
         newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
@@ -1378,11 +1378,12 @@ struct MapCornerLayout {
   static let modeLift = (MapControlMetrics.modeDiameter - MapControlMetrics.zoomHeight) / 2
   static let zoomInset = MapControlMetrics.bottom - (target - MapControlMetrics.zoomHeight) / 2
   let stackModes: Bool
-  let modeWidth: CGFloat
   let lift: CGFloat
   let fits: Bool
   let expanded: Bool
   let overviewFrame: CGRect?
+  let modeFrame: CGRect
+  let zoomFrame: CGRect
 
   init(viewport: CGSize, zoomWidth: CGFloat, modeCount: Int, preference: Bool?) {
     let overview = OverviewProjection.size
@@ -1405,7 +1406,14 @@ struct MapCornerLayout {
                                   width: trailing, height: height) : nil
     stackModes = modeCount > 0 && (rowWidth > width ||
       (fits && lift == 0 && rowWidth + Self.gap + trailing > width))
-    modeWidth = Self.target * CGFloat(stackModes ? modeCount : min(1, modeCount))
+    let modeWidth = Self.target * CGFloat(stackModes ? modeCount : min(1, modeCount))
+    let baseline = viewport.height - Self.zoomInset
+    let modeHeight = Self.target * CGFloat(stackModes ? min(1, modeCount) : modeCount)
+    modeFrame = CGRect(x: inset - Self.modePadding,
+                       y: baseline - (stackModes ? Self.target : Self.modeLift) - modeHeight,
+                       width: modeWidth, height: modeHeight)
+    zoomFrame = CGRect(x: stackModes || modeCount == 0 ? inset : modeFrame.maxX + Self.groupGap,
+                       y: baseline - Self.target, width: zoomWidth, height: Self.target)
   }
 }
 
@@ -1512,6 +1520,7 @@ private struct MobileCardContextMenu: View {
 }
 
 struct MobileMapFit {
+  enum Purpose { case opening, navigation, fit }
   private(set) var scale: CGFloat
   private(set) var center: CGPoint
 
@@ -1524,31 +1533,40 @@ struct MobileMapFit {
                max(1, viewport.height - inset) / bounds.height)
   }
 
-  init(nodes: [CGRect], viewport: CGSize, showAll: Bool, overview: CGRect? = nil, modeWidth: CGFloat = 0) {
+  init(nodes: [CGRect], viewport: CGSize, purpose: Purpose, corners: MapCornerLayout? = nil) {
     var map = CanvasViewport(viewportSize: viewport)
     map.zoomToFit(nodes: nodes)
     scale = map.zoomScale
     center = map.screenToCanvas(CGPoint(x: viewport.width / 2, y: viewport.height / 2))
-    // Layer navigation preserves the Mac reading scale. An explicit Fit
-    // must also reveal distant cards when the Mac minimum would clip them.
-    guard showAll, !nodes.isEmpty else { return }
+    guard purpose != .navigation, !nodes.isEmpty else { return }
     let bounds = nodes.reduce(CGRect.null) { $0.union($1) }
     let visible = CGRect(origin: map.screenToCanvas(.zero),
                          size: CGSize(width: viewport.width / scale, height: viewport.height / scale))
     if !visible.contains(bounds) {
+      // Keep large notebooks readable on first open. If the Mac center
+      // lands on blank paper between branches, start at the first card.
+      if purpose == .opening {
+        if !nodes.contains(where: { $0.intersects(visible) }), let first = nodes.first {
+          center = CGPoint(x: first.midX, y: first.midY)
+        }
+        return
+      }
       scale = min(scale, Self.overviewScale(bounds: bounds, viewport: viewport))
       center = CGPoint(x: bounds.midX, y: bounds.midY)
     }
 
-    // Empty paper beneath the overview is harmless. Only move the map if
-    // an actual card intersects the panel or its collapsed button.
-    guard let overview, !bounds.isEmpty else { return }
+    // Empty paper beneath a control is harmless. Test the individual
+    // cards so a gap between branches doesn't cause an unnecessary pan.
+    guard let corners, !bounds.isEmpty else { return }
     let gap = MapCornerLayout.gap
-    let panel = overview.insetBy(dx: -gap, dy: -gap)
-    let covered = CGRect(x: center.x + (panel.minX - viewport.width / 2) / scale,
-                         y: center.y + (panel.minY - viewport.height / 2) / scale,
-                         width: panel.width / scale, height: panel.height / scale)
-    guard nodes.contains(where: { covered.intersects($0) }) else { return }
+    let controls = [corners.overviewFrame, corners.modeFrame, corners.zoomFrame]
+      .compactMap { $0 }.filter { !$0.isEmpty }.map { $0.insetBy(dx: -gap, dy: -gap) }
+    guard nodes.contains(where: { card in
+      let rect = CGRect(x: viewport.width / 2 + (card.minX - center.x) * scale,
+                        y: viewport.height / 2 + (card.minY - center.y) * scale,
+                        width: card.width * scale, height: card.height * scale)
+      return controls.contains(where: { $0.intersects(rect) })
+    }) else { return }
 
     // Moving the bottom card above the overview can push the first drop
     // target under the layer button or into drag autoscroll. Leave the
@@ -1558,12 +1576,12 @@ struct MobileMapFit {
     let top = MapCornerLayout.layerInset + edge
     // In a narrow split the bottom card also has to fit between Drag and
     // the overview, above the zoom row.
-    let leading = modeWidth > 0 ? inset - MapCornerLayout.modePadding + modeWidth + gap : inset
-    let bottom = edge + (modeWidth > 0 ? MapCornerLayout.zoomInset : 0)
-    let beside = CGRect(x: leading, y: top, width: panel.minX - leading,
-                        height: viewport.height - bottom - top)
+    let leading = corners.modeFrame.isEmpty ? inset : corners.modeFrame.maxX + gap
+    let trailing = corners.overviewFrame.map { $0.minX - gap } ?? (viewport.width - edge)
+    let beside = CGRect(x: leading, y: top, width: trailing - leading,
+                        height: corners.zoomFrame.minY - gap - top)
     let above = CGRect(x: inset, y: top, width: viewport.width - edge - inset,
-                       height: panel.minY - top)
+                       height: (controls.map(\.minY).min() ?? viewport.height) - top)
     func placed(in area: CGRect) -> (scale: CGFloat, center: CGPoint, distance: CGFloat) {
       guard area.size.width > 0, area.size.height > 0 else { return (0, center, 0) }
       let next = min(scale, area.width / bounds.width, area.height / bounds.height)
@@ -1605,7 +1623,8 @@ private struct ZoomCanvas<Content: View>: View {
   let bounds: CGRect
   let width: CGFloat
   let height: CGFloat
-  let focus: UUID?
+  let selection: UUID?
+  private var focus: UUID? { selection ?? cards.first?.id }
   let search: MapSearch
   @Binding var zoom: CGFloat
   @Binding var overviewExpanded: Bool?
@@ -1774,7 +1793,7 @@ private struct ZoomCanvas<Content: View>: View {
             viewportSize = size
           }
           .onChange(of: position.fitRequested) {
-            if position.fitRequested && viewportSize.width > 0 { fitMap() }
+            if position.fitRequested && viewportSize.width > 0 { fitMap(.navigation) }
           }
           .onChange(of: fitRequest) {
             guard !bounds.isNull else { return }
@@ -1826,7 +1845,7 @@ private struct ZoomCanvas<Content: View>: View {
               center(target, proxy, geometry)
               position.requestedCard = nil
             } else if position.fitRequested {
-              fitMap()
+              fitMap(.navigation)
             } else if let match = search.current, frames[match] != nil {
               // A change of scope can resize the search bar as it unfolds a
               // match. Restoring the old origin would undo the search jump.
@@ -1842,11 +1861,12 @@ private struct ZoomCanvas<Content: View>: View {
               if frames.values.contains(where: { $0.intersects(visible) }) {
                 proxy.scrollTo("Map origin", anchor: geometry.anchor(center: visible.origin, at: .topLeading))
               } else {
-                position.fitRequested = true
-                fitMap()
+                fitMap(.navigation)
               }
             } else if frames.isEmpty {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: .zero, at: .topLeading))
+            } else if !viewportReady, selection == nil {
+              fitMap(.opening)
             } else {
               center(search.current ?? focus, proxy, geometry)
             }
@@ -2035,11 +2055,10 @@ private struct ZoomCanvas<Content: View>: View {
     }
   }
 
-  private func fitMap() {
+  private func fitMap(_ purpose: MobileMapFit.Purpose) {
     let corners = cornerLayout
-    let fit = MobileMapFit(nodes: Array(frames.values), viewport: viewportSize, showAll: !position.fitRequested,
-                           overview: showsCanvasControls(lift: corners.lift) ? corners.overviewFrame : nil,
-                           modeWidth: corners.modeWidth)
+    let fit = MobileMapFit(nodes: cards.compactMap { frames[$0.id] }, viewport: viewportSize, purpose: purpose,
+                           corners: showsCanvasControls(lift: corners.lift) ? corners : nil)
     position.fitRequested = false
     zoomCenter = nil
     zoom = fit.scale
@@ -2059,7 +2078,7 @@ private struct ZoomCanvas<Content: View>: View {
     }
     return MapZoomControls(scale: geometry.scale, metrics: controlMetrics, shortcuts: acceptsKeyboardCommands,
                            zoomOut: { change(zoom / 1.2) }, reset: { change(1) },
-                           zoomIn: { change(zoom * 1.2) }, fit: fitMap)
+                           zoomIn: { change(zoom * 1.2) }, fit: { fitMap(.fit) })
   }
 }
 

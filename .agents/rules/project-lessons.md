@@ -2648,12 +2648,13 @@ Test both swap directions at non-default zoom between distant cards.
 
 ### Keep edge cards reachable after Fit
 
-Test individual card frames against the overview in canvas coordinates.
-A sparse map can have empty paper beneath the overview even when its
-bounding box reaches the corner. Leave that map alone. On a collision,
-compare fitting above and beside the panel, including room for the
-adjacent scrollbar's touch target. Prefer the larger scale, then the
-shorter pan. Apply the adjustment only to explicit Fit.
+Test individual cards against the overview, mode buttons and zoom row
+in viewport coordinates. A sparse map can have empty paper beneath a
+control even when the bounding box reaches the corner. Leave that map
+alone. On a collision, compare fitting above and beside the panel,
+including room for the adjacent scrollbar's touch target. Prefer the
+larger scale, then the shorter pan. Apply this adjustment to explicit
+Fit and to a first opening when the cards fit at the Mac reading scale.
 
 Check hittability with the overview still open. A six-point visual gap
 between a card and the overview was insufficient when the card moved
@@ -3070,3 +3071,18 @@ during animated size changes to prevent accumulated pixel rounding.
 Exercise repeated split changes at the start, across a page break and
 partway down a later page. Compare the page and offset in PDF coordinates.
 The scroll bar fraction changes as the number of visible lines changes.
+
+### Open the MindMap from the visible layout
+
+Keep the actual selection separate from the first card used as a
+fallback for keyboard navigation. Centering that fallback at 100% on
+first open pushed the next card under the controls on a landscape
+iPhone. Use the Mac viewport calculation when opening without a target
+or saved position. Keep its minimum reading scale for large maps. If the
+center falls between distant branches with no card visible, use the
+first card in outline order. Dictionary iteration order can vary.
+
+Check first open before touching Fit or resetting the divider. Reopen
+the same notebook and compare card positions and zoom. Tests of a
+specific zoom step should first select Actual Size. Measure inline link
+taps relative to the rendered card width.
