@@ -1274,6 +1274,42 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testMapFitMatchesMacAtDifferentPaneSizesAndCardCounts() {
+    for count in [1, 2, 15, 16, 20] {
+      let nodes = (0..<count).map { index -> CGRect in
+        let x = 1200 + CGFloat(index % 4) * 300
+        let y = 600 + CGFloat(index / 4) * 120
+        return CGRect(x: x, y: y, width: 220, height: 64)
+      }
+      for width: CGFloat in [720, 1133, 1440] {
+        let pane = CGSize(width: width, height: 650)
+        var mac = CanvasViewport(viewportSize: pane)
+        mac.zoomToFit(nodes: nodes)
+        let fit = MobileMapFit(nodes: nodes, viewport: pane, showAll: true)
+        XCTAssertEqual(fit.scale, mac.zoomScale)
+        XCTAssertEqual(fit.center, mac.screenToCanvas(CGPoint(x: width / 2, y: 325)))
+      }
+    }
+  }
+
+  func testFitMapCanRevealDistantCardsWithoutChangingLayerNavigation() {
+    let pane = CGSize(width: 320, height: 300)
+    let nodes = [CGRect(x: 20, y: 40, width: 220, height: 40),
+                 CGRect(x: 8000, y: 4600, width: 220, height: 40)]
+    let layer = MobileMapFit(nodes: nodes, viewport: pane, showAll: false)
+    XCTAssertEqual(layer.scale, 0.6)
+    let fit = MobileMapFit(nodes: nodes, viewport: pane, showAll: true)
+    XCTAssertLessThan(fit.scale, 0.1)
+    XCTAssertEqual(fit.center.x, layer.center.x, accuracy: 0.001)
+    XCTAssertEqual(fit.center.y, layer.center.y, accuracy: 0.001)
+    for node in nodes {
+      let rect = CGRect(x: pane.width / 2 + (node.minX - fit.center.x) * fit.scale,
+                        y: pane.height / 2 + (node.minY - fit.center.y) * fit.scale,
+                        width: node.width * fit.scale, height: node.height * fit.scale)
+      XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(rect))
+    }
+  }
+
   func testMapCornersPreserveTheCenterAndRestoreTheWideLayout() {
     func corners(_ width: CGFloat, _ height: CGFloat, modes: Int = 2, expanded: Bool? = nil) -> MapCornerLayout {
       MapCornerLayout(viewport: CGSize(width: width, height: height), zoomWidth: 176.5,

@@ -1473,6 +1473,39 @@ private struct MobileCardContextMenu: View {
   }
 }
 
+struct MobileMapFit {
+  let scale: CGFloat
+  let center: CGPoint
+
+  // A very large map can require less than 10%. Use the visible bounds,
+  // independent of how far the imported cards are from the paper origin.
+  static func overviewScale(bounds: CGRect, viewport: CGSize) -> CGFloat {
+    guard !bounds.isEmpty, viewport.width > 0, viewport.height > 0 else { return 1 }
+    let inset = 2 * MapControlMetrics.leading
+    return min(max(1, viewport.width - inset) / bounds.width,
+               max(1, viewport.height - inset) / bounds.height)
+  }
+
+  init(nodes: [CGRect], viewport: CGSize, showAll: Bool) {
+    var map = CanvasViewport(viewportSize: viewport)
+    map.zoomToFit(nodes: nodes)
+    // Layer navigation preserves the Mac reading scale. An explicit Fit
+    // must also reveal distant cards when the Mac minimum would clip them.
+    if showAll, !nodes.isEmpty {
+      let bounds = nodes.reduce(CGRect.null) { $0.union($1) }
+      let visible = CGRect(origin: map.screenToCanvas(.zero),
+                           size: CGSize(width: viewport.width / map.zoomScale, height: viewport.height / map.zoomScale))
+      if !visible.contains(bounds) {
+        scale = min(map.zoomScale, Self.overviewScale(bounds: bounds, viewport: viewport))
+        center = CGPoint(x: bounds.midX, y: bounds.midY)
+        return
+      }
+    }
+    scale = map.zoomScale
+    center = map.screenToCanvas(CGPoint(x: viewport.width / 2, y: viewport.height / 2))
+  }
+}
+
 // Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
 private struct ZoomCanvas<Content: View>: View {
   let memory: NotebookMapViewport?
@@ -1540,13 +1573,9 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   private var minimumZoom: CGFloat {
-    min(0.1, fitScale)
+    min(0.1, MobileMapFit.overviewScale(bounds: bounds, viewport: viewportSize))
   }
 
-  private var fitScale: CGFloat {
-    guard viewportSize.width > 0, viewportSize.height > 0 else { return 1 }
-    return min(1, viewportSize.width / max(1, width), viewportSize.height / max(1, height))
-  }
   private var acceptsKeyboardCommands: Bool {
     !browsing && editingTitleID == nil && !search.presented && !arranging && menu == nil
   }
@@ -1888,17 +1917,11 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   private func fitMap() {
+    let fit = MobileMapFit(nodes: Array(frames.values), viewport: viewportSize, showAll: !position.fitRequested)
+    position.fitRequested = false
     zoomCenter = nil
-    if position.fitRequested {
-      position.fitRequested = false
-      var viewport = CanvasViewport(viewportSize: viewportSize)
-      viewport.zoomToFit(nodes: Array(frames.values))
-      zoom = viewport.zoomScale
-      fitCenter = viewport.screenToCanvas(CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2))
-    } else {
-      zoom = fitScale
-      fitCenter = bounds.isNull ? .zero : CGPoint(x: bounds.midX, y: bounds.midY)
-    }
+    zoom = fit.scale
+    fitCenter = fit.center
     fitRequest += 1
   }
 

@@ -2600,3 +2600,22 @@ decision on viewport size, independent of card positions, pan and zoom.
 Check a centered freeform card and all control hit areas at equal split,
 minimum width and full width. An overview can be inside the pane and
 clear of every control while still hiding the card it navigated to.
+
+### Match the visible MindMap when fitting a pane
+
+Use CanvasViewport.zoomToFit for both layer navigation and the Fit map
+button. Sizing from the full scrollable paper counts empty space before
+the first card and caps small maps at 100%. If the Mac reading scale
+would clip a card, only the explicit Fit action should center and shrink
+the full set of visible cards. Keep the minimum pinch scale low enough
+to reach that overview even on a very large map.
+
+Check the Mac View menu and live key behavior when shortcut hints differ.
+Command-0 invokes Actual Size, and Command-equals also zooms in. In a
+landscape phone test, measure the pane using the two toolbar buttons
+and their insets. The toolbar accessibility frame can extend under the
+sensor housing.
+
+When testing Fit after entering a child map, scroll cardEditor.form
+if the new card's inclusion switch is absent. A short iPad landscape
+sheet can defer creating the Organize section until it scrolls into view.

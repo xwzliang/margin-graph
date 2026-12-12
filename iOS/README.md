@@ -282,8 +282,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   Type the title and press Return to save or Escape to cancel. Space opens
   the selected card, and Delete opens its confirmation dialog. Tapping the
   document returns keyboard control to the reader. With the notebook map
-  visible, ⌘+ and ⌘− zoom around the center of the map in 20% steps.
-  ⌘0 restores 100%. The separate **Fit map** button fits the cards.
+  visible, ⌘+ or ⌘= zooms in and ⌘− zooms out in 20% steps around the
+  center of the map. ⌘0 restores 100%, like **Actual Size** on Mac.
   Reopening a document restores the main MindMap’s last position and zoom.
   The visible map stays in place when you resize the split or rotate the device.
   A document without a saved position uses the notebook’s position. Opening a
@@ -338,8 +338,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   current cards. Existing review progress is preserved. The trash button
   asks before deleting a note and keeps its children.
 - The map uses the Mac grid and 16 card colors. Jumping to a card can center
-  it even at the edge of the map. **Fit map** centers the full map in the pane.
-  Tap the percentage to return to 100%. The chevrons beside the divider
+  it even at the edge of the map. **Fit map** uses the visible cards and
+  the current pane size. Like the Mac, it can enlarge a small map up to
+  150% and aligns maps with more than 15 cards to the upper left. If the
+  Mac zoom would leave cards outside the pane, Fit zooms out farther and
+  centers the whole map. Tap the percentage to return to 100%.
+  The chevrons beside the divider
   collapse either pane. Use the split button to restore it.
 - Tap the magnifying glass in **Map** or press Command-F to search the
   current map. Choose **Title Only**, **Content Only** or **Title & Content**.

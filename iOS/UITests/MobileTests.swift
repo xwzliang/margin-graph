@@ -1080,6 +1080,64 @@ extension MobileTests {
     XCTAssertGreaterThan(abs(card.frame.midY - before.midY), 4, "Before: \(before), after: \(card.frame)")
   }
 
+  func testFitMapUsesVisibleCardsAndCurrentPane() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch"]
+    app.launch()
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 12))
+    notebook.tap()
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 6))
+    if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
+      openNotebookSettings(app)
+      app.buttons["Place panes side by side"].tap()
+    }
+    grip.doubleTap()
+    if app.buttons["Use tree layout"].exists { app.buttons["Use tree layout"].tap() }
+    // The toolbar accessibility frame can extend under the sensor housing.
+    // Its actual edge buttons have six points of padding on either side.
+    var pane: CGRect {
+      app.buttons["Back"].firstMatch.frame.union(app.buttons["Notebook Settings"].firstMatch.frame)
+        .insetBy(dx: -6, dy: 0)
+    }
+    let percentage = app.buttons["Map zoom percentage"]
+    let parent = app.buttons["Observation"]
+    let child = app.buttons["Evidence"]
+    func fit(_ name: String, folded: Bool = false) {
+      tapVisibleCenter(app.buttons["Fit map"], in: app)
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+      // The Mac map has two 220-point cards separated by 80 points.
+      let span: CGFloat = folded ? 220 : 520
+      let expected = min(1.5, max(0.6, (pane.width - 96) / span))
+      XCTAssertEqual(parent.frame.width, 220 * expected, accuracy: 2, name)
+      let fitted = folded ? parent.frame : parent.frame.union(child.frame)
+      XCTAssertEqual(fitted.midX, pane.midX, accuracy: 2, name)
+      XCTAssertEqual(fitted.width, span * expected, accuracy: 3, name)
+      XCTAssertTrue(parent.isHittable)
+      if !folded { XCTAssertTrue(child.isHittable) }
+    }
+    fit("Fit in split view")
+    tapVisibleCenter(app.buttons["Collapse document"], in: app)
+    XCTAssertTrue(grip.waitForNonExistence(timeout: 4))
+    fit("Fit in full map")
+    tapVisibleCenter(app.buttons["Collapse"], in: app)
+    XCTAssertFalse(child.exists)
+    fit("Fit folded branch", folded: true)
+    tapVisibleCenter(percentage, in: app)
+    XCTAssertEqual(percentage.label, "100%")
+    XCTAssertEqual(parent.frame.midX, pane.midX, accuracy: 2)
+  }
+
   func testNotebookZoomShortcuts() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -1107,6 +1165,8 @@ extension MobileTests {
     }
     press("-", expect: "83%")
     press("-", expect: "69%")
+    press("0", expect: "100%")
+    press("=", expect: "120%")
     press("0", expect: "100%")
     app.buttons["Observation"].tap()
     press("+", expect: "120%")
@@ -2420,7 +2480,12 @@ extension MobileTests {
     XCTAssertEqual(app.buttons["Active recall"].frame.width, fittedWidth, accuracy: 3)
     openNotebookSettings(app)
     tap("New card")
-    XCTAssertTrue(app.switches["Include in Child Map Learning"].firstMatch.waitForExistence(timeout: 6))
+    let form = app.collectionViews["cardEditor.form"].firstMatch
+    XCTAssertTrue(form.waitForExistence(timeout: 6))
+    let inclusion = form.switches["Include in Child Map Learning"].firstMatch
+    // A short landscape sheet creates the Organize rows only after scrolling.
+    if !inclusion.exists { form.swipeUp() }
+    XCTAssertTrue(inclusion.waitForExistence(timeout: 6))
     tap("Cancel")
     canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.30)).doubleTap()
     let title = app.textViews["Title"]
