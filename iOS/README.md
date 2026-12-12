@@ -351,8 +351,11 @@ device builds. The Mac app still builds through Swift Package Manager.
 - The overview in the lower right shows the current map and outlines the
   visible area in blue. Tap or drag inside it to navigate. Use the × to
   hide it and the map icon to reopen it. VoiceOver offers four pan actions.
-  Narrow panes place the overview above the zoom controls. Short panes
-  start with the map icon and very small panes hide it until space returns.
+  In a landscape split, the layout and move buttons can sit above the zoom
+  row to keep the overview in the lower right. A narrower pane lifts the
+  overview above the controls if there is room below the center of the map.
+  Otherwise, tap the map icon to open it. Very small panes hide the icon
+  until the overview fits again. Closing it with × keeps it closed on resize.
 - The zoom controls float over the lower-left corner of the map. The slim
   capsule has 44-point touch targets. Minus and plus zoom around the
   center in the same steps as on Mac. Pinch to zoom around your fingers. At the edge of the map,

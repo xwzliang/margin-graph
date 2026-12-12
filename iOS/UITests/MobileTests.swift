@@ -1352,6 +1352,85 @@ extension MobileTests {
     add(picture)
   }
 
+  func testLandscapeOverviewKeepsMapCenterClear() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleOverview"]
+    app.launch()
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 12))
+    notebook.tap()
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 6))
+    if abs(app.buttons["Collapse document"].frame.midY - grip.frame.midY) < 2 {
+      openNotebookSettings(app)
+      app.buttons["Place panes side by side"].tap()
+    }
+    grip.doubleTap()
+    if app.buttons["Use freeform layout"].exists { app.buttons["Use freeform layout"].tap() }
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let overview = app.descendants(matching: .any)["Map overview"].firstMatch
+    let show = app.buttons["Show Overview Window"]
+    let zoom = app.buttons["Zoom out"]
+    let mode = app.buttons["Move cards"]
+    let middle = app.buttons["Middle"]
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func checkControls(_ control: XCUIElement) {
+      let frame = control.frame
+      XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(frame))
+      for button in [mode, app.buttons["Use tree layout"], zoom, app.buttons["Zoom in"], app.buttons["Fit map"]] {
+        XCTAssertTrue(button.isHittable && app.frame.contains(button.frame))
+        XCTAssertFalse(button.frame.intersects(frame), button.label)
+        XCTAssertGreaterThanOrEqual(button.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(button.frame.height, 43.5)
+      }
+    }
+    func centerCard(_ name: String) {
+      XCTAssertTrue(overview.waitForExistence(timeout: 5))
+      XCTAssertEqual(overview.frame.width, 150, accuracy: 1)
+      XCTAssertEqual(overview.frame.height, 100, accuracy: 1)
+      overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+      capture(name)
+      XCTAssertTrue(middle.isHittable)
+      XCTAssertFalse(overview.frame.intersects(middle.frame), "Overview \(overview.frame), card \(middle.frame)")
+      checkControls(overview)
+    }
+    centerCard("Landscape split overview")
+    let handle = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let direction: CGFloat = canvas.frame.midX < grip.frame.midX ? -1 : 1
+    handle.press(forDuration: 0.2, thenDragTo: handle.withOffset(
+      CGVector(dx: direction * (app.frame.width / 2 - 280), dy: 0)))
+    capture("Minimum width overview")
+    if show.exists {
+      checkControls(show)
+      tapVisibleCenter(show, in: app)
+      XCTAssertTrue(overview.waitForExistence(timeout: 5))
+      checkControls(overview)
+    } else {
+      centerCard("Narrow split overview")
+    }
+    grip.doubleTap()
+    tapVisibleCenter(app.buttons["Collapse document"], in: app)
+    XCTAssertTrue(grip.waitForNonExistence(timeout: 5))
+    centerCard("Full width overview")
+    XCTAssertEqual(mode.frame.midY, zoom.frame.midY, accuracy: 1)
+    tapVisibleCenter(app.buttons["Hide Overview Window"], in: app)
+    XCTAssertTrue(show.waitForExistence(timeout: 4))
+    checkControls(show)
+    tapVisibleCenter(show, in: app)
+    XCTAssertTrue(overview.waitForExistence(timeout: 4))
+  }
+
   func testMapOverview() {
     continueAfterFailure = false
     let app = XCUIApplication()

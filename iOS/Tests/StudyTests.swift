@@ -1274,6 +1274,44 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testMapCornersPreserveTheCenterAndRestoreTheWideLayout() {
+    func corners(_ width: CGFloat, _ height: CGFloat, modes: Int = 2, expanded: Bool? = nil) -> MapCornerLayout {
+      MapCornerLayout(viewport: CGSize(width: width, height: height), zoomWidth: 176.5,
+                      modeCount: modes, preference: expanded)
+    }
+    // Landscape phone, equal split. Both control groups share the bottom edge.
+    let split = corners(366.5, 328)
+    XCTAssertTrue(split.expanded)
+    XCTAssertTrue(split.stackModes)
+    XCTAssertEqual(split.lift, 0)
+    XCTAssertFalse(corners(366.5, 328, modes: 0).stackModes)
+    XCTAssertFalse(corners(566, 642).stackModes)
+    XCTAssertFalse(corners(566, 642, expanded: false).expanded)
+
+    let narrow = corners(320, 328)
+    XCTAssertTrue(narrow.fits)
+    XCTAssertFalse(narrow.expanded)
+    XCTAssertEqual(narrow.lift, 0)
+    XCTAssertTrue(corners(320, 328, expanded: true).expanded)
+    XCTAssertGreaterThan(corners(320, 328, expanded: true).lift, 88)
+    XCTAssertTrue(corners(320, 600).expanded)
+    XCTAssertFalse(corners(320, 180, expanded: true).fits)
+    for width in stride(from: CGFloat(320), through: 600, by: 0.5) {
+      for height: CGFloat in [250, 300, 328, 440, 500, 700] {
+        for count in 0...2 {
+          let layout = corners(width, height, modes: count)
+          guard layout.expanded else { continue }
+          let top = height - layout.lift - 16 - 100
+          XCTAssertGreaterThanOrEqual(top, height / 2 + 22)
+          if layout.lift == 0 {
+            let rowWidth = 176.5 + (layout.stackModes || count == 0 ? 0 : 50)
+            XCTAssertLessThanOrEqual(16 + rowWidth + 6, width - 16 - 150)
+          }
+        }
+      }
+    }
+  }
+
   func testOverviewScrollAnchorAndVisibleArea() {
     let viewport = CGSize(width: 390, height: 430)
     for scale: CGFloat in [0.25, 1, 2.4] {

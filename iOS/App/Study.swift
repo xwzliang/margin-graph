@@ -1358,27 +1358,54 @@ struct MapPaperPlacement: Equatable {
   var origin = CGPoint.zero
 }
 
+// Keep the overview in the Mac corner whenever the zoom row can share it.
+// Size from the viewport and controls only, so panning never moves the HUD.
+struct MapCornerLayout {
+  static let gap: CGFloat = 6
+  static let target: CGFloat = 44
+  static let zoomInset = MapControlMetrics.bottom - (target - MapControlMetrics.zoomHeight) / 2
+  let stackModes: Bool
+  let lift: CGFloat
+  let fits: Bool
+  let expanded: Bool
+
+  init(viewport: CGSize, zoomWidth: CGFloat, modeCount: Int, preference: Bool?) {
+    let overview = OverviewProjection.size
+    let inset = MapControlMetrics.leading
+    let width = viewport.width - 2 * inset
+    let rowWidth = zoomWidth + (modeCount > 0 ? Self.target + Self.gap : 0)
+    let besideZoom = width >= zoomWidth + Self.gap + overview.width
+    let rowHeight = max(1, CGFloat(modeCount)) * Self.target
+    let raisedBy = besideZoom ? 0 : rowHeight + Self.zoomInset
+    let topDistance = raisedBy + inset + overview.height
+    fits = width >= overview.width && viewport.height >= topDistance + inset
+    // Leave a centered touch target and a gap above the panel. In a short
+    // pane the reader can still open it explicitly for navigation.
+    expanded = fits && (preference ?? (viewport.height >= 2 * (topDistance + Self.gap) + Self.target))
+    lift = expanded ? raisedBy : 0
+    let trailing = expanded ? overview.width : Self.target
+    stackModes = modeCount > 0 && (rowWidth > width ||
+      (fits && lift == 0 && rowWidth + Self.gap + trailing > width))
+  }
+}
+
 private struct MobileOverview: View {
   let cards: [NoteCard]
   let frames: [UUID: CGRect]
   let bounds: CGRect
   let geometry: MapScrollGeometry
   let position: MapScrollPosition
-  let availableHeight: CGFloat
-  let expanded: Bool?
+  let expanded: Bool
   let setExpanded: (Bool) -> Void
   let center: (CGPoint) -> Void
 
   var body: some View {
-    let size = geometry.viewport
-    let fits = size.width >= OverviewProjection.size.width + 32
-      && availableHeight >= OverviewProjection.size.height + 32
-    if fits && (expanded ?? (size.height >= 260)) {
+    if expanded {
       MapOverview(cards: cards, frames: frames, bounds: bounds,
                   visible: geometry.visible(origin: position.origin), center: center) {
         setExpanded(false)
       }
-    } else if fits {
+    } else {
       ShowOverviewButton { setExpanded(true) }
     }
   }
@@ -1494,7 +1521,7 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var resizeOrigin: CGPoint?
   @State private var viewportSize = CGSize.zero
   @State private var titleViewportHeight: CGFloat?
-  @State private var controlsSize = CGSize.zero
+  @State private var zoomWidth = 4 * MapCornerLayout.target + 1
   @State private var fitRequest = 0
   @State private var fitCenter = CGPoint.zero
   @State private var zoomCenter: CGPoint?
@@ -1528,6 +1555,9 @@ private struct ZoomCanvas<Content: View>: View {
     let scale = min(3, max(minimumZoom, zoom * (pinch?.factor ?? wheelFactor ?? 1)))
     let geometry = MapScrollGeometry(content: CGSize(width: width, height: height),
                                      viewport: viewportSize, scale: scale)
+    let corners = MapCornerLayout(viewport: viewportSize, zoomWidth: zoomWidth,
+                                  modeCount: browsing ? 0 : (freeform ? 2 : 1),
+                                  preference: overviewExpanded)
     ScrollViewReader { proxy in
       VStack(spacing: 0) {
         GeometryReader { viewport in
@@ -1612,6 +1642,9 @@ private struct ZoomCanvas<Content: View>: View {
             if viewportReady, resizeOrigin == nil {
               resizeOrigin = geometry.visible(origin: position.origin).origin
             }
+            // An explicit close survives resizing. A temporary expansion in
+            // a crowded pane returns to automatic placement on the next resize.
+            if overviewExpanded == true { overviewExpanded = nil }
             viewportSize = size
           }
           .onChange(of: position.fitRequested) {
@@ -1696,31 +1729,27 @@ private struct ZoomCanvas<Content: View>: View {
         }
         .overlay(alignment: .bottomLeading) {
           if showsCanvasControls() {
-            ViewThatFits(in: .horizontal) {
-              HStack(alignment: .bottom, spacing: 6) {
-                if !browsing { layoutControls }
-                zoomControls(geometry)
-              }
-              VStack(alignment: .leading, spacing: 0) {
-                if !browsing { layoutControls }
-                zoomControls(geometry)
-              }
+            let stacked = corners.stackModes && !cards.isEmpty
+            let controls = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+              : AnyLayout(HStackLayout(alignment: .bottom, spacing: MapCornerLayout.gap))
+            controls {
+              if !browsing { layoutControls(horizontal: stacked) }
+              zoomControls(geometry)
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { zoomWidth = $0 }
             }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { controlsSize = $0 }
             .padding(.horizontal, MapControlMetrics.leading)
-            .padding(.bottom, zoomBottomInset)
+            .padding(.bottom, MapCornerLayout.zoomInset)
           }
         }
         .overlay(alignment: .bottomTrailing) {
-          let beside = viewportSize.width >= controlsSize.width + OverviewProjection.size.width + 40
-          let lift = beside ? 0 : controlsSize.height + zoomBottomInset
-          if !cards.isEmpty && showsCanvasControls(lift: lift) {
+          if !cards.isEmpty && corners.fits && showsCanvasControls(lift: corners.lift) {
             MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
-                           position: position, availableHeight: viewportSize.height - lift,
-                           expanded: overviewExpanded, setExpanded: { overviewExpanded = $0 }) { point in
+                           position: position, expanded: corners.expanded, setExpanded: { overviewExpanded = $0 }) { point in
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
             }
-            .padding(.trailing, 16).padding(.bottom, 16 + lift)
+            .padding(.trailing, MapControlMetrics.leading)
+            .padding(.bottom, MapControlMetrics.leading + corners.lift)
           }
         }
         .overlay(alignment: .topLeading) {
@@ -1830,11 +1859,9 @@ private struct ZoomCanvas<Content: View>: View {
     proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center))
   }
 
-  // The 44-point button extends equally above and below its visible capsule.
-  private var zoomBottomInset: CGFloat { MapControlMetrics.bottom - (44 - MapControlMetrics.zoomHeight) / 2 }
-
-  private var layoutControls: some View {
-    VStack(spacing: 0) {
+  private func layoutControls(horizontal: Bool) -> some View {
+    let layout = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+    return layout {
       layoutButton(freeform ? "Use tree layout" : "Use freeform layout",
                    freeform ? "list.bullet.indent" : "point.3.connected.trianglepath.dotted") {
         arranging = false
@@ -1856,7 +1883,7 @@ private struct ZoomCanvas<Content: View>: View {
         .background(.regularMaterial, in: Circle())
         .overlay { Circle().stroke(.primary.opacity(0.1), lineWidth: 1) }
         .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-        .frame(width: 44, height: 44).contentShape(Rectangle())
+        .frame(width: MapCornerLayout.target, height: MapCornerLayout.target).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityLabel(title)
   }
 
@@ -1892,7 +1919,7 @@ private struct ZoomCanvas<Content: View>: View {
     func icon(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
       Button(action: action) {
         Image(systemName: symbol).font(.system(size: 11, weight: .bold))
-          .frame(width: 44, height: 44).contentShape(Rectangle())
+          .frame(width: MapCornerLayout.target, height: MapCornerLayout.target).contentShape(Rectangle())
       }.accessibilityLabel(label)
     }
     return HStack(spacing: 0) {
@@ -1901,7 +1928,7 @@ private struct ZoomCanvas<Content: View>: View {
       Button { change(1) } label: {
         Text(scale < 0.01 ? "<1%" : "\(Int(scale * 100))%").monospacedDigit().lineLimit(1).fixedSize()
           .font(.system(size: 12, weight: .medium))
-          .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          .frame(minWidth: MapCornerLayout.target, minHeight: MapCornerLayout.target).contentShape(Rectangle())
       }
       .accessibilityIdentifier("Map zoom percentage")
       .keyboardShortcut(shortcut("0"))

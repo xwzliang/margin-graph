@@ -2587,3 +2587,16 @@ assertion that the panel disappears and run the two tests together.
 Changing the app to end text editing did not resolve the sequence.
 
 [Apple's XCTest key and modifier API](https://developer.apple.com/documentation/xcuiautomation/xcuielement/typekey(_:modifierflags:)-9ubn)
+
+### Leave the map center usable in compact split panes
+
+Raising the overview by the full height of the mode controls put it over
+93 points of a centered card on a landscape iPhone. Measure the zoom row
+independently. Try the Mac arrangement first, then put the mode buttons
+above the zoom row to keep the overview at the bottom. If lifting the
+overview would cover the center, start with its reopen button. Base this
+decision on viewport size, independent of card positions, pan and zoom.
+
+Check a centered freeform card and all control hit areas at equal split,
+minimum width and full width. An overview can be inside the pane and
+clear of every control while still hiding the card it navigated to.
