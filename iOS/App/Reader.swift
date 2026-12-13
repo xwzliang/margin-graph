@@ -1251,7 +1251,7 @@ struct Reader: View {
     studyHeader(map: map, matches: matches)
       .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapPosition.headerHeight = $0 }
     Study(
-      viewportMemory: layer == nil ? viewportMemory : nil, position: mapPosition,
+      viewportMemory: layer == nil ? viewportMemory : nil, panelPresented: menuAnchor != nil, position: mapPosition,
       cards: map ? visibleMapCards : cards, links: ReferenceLinkGeometry.displayed(explicit: links, text: textLines, selected: selected), map: map, selected: selected,
       matchIDs: Set(matches.map(\.id)), search: mapSearch,
       select: { projected in
@@ -1281,7 +1281,7 @@ struct Reader: View {
           mapHistory.record(edit)
           try refresh()
         }
-      }, newNote: { point, location in
+      }, newCard: newCard, newNote: { point, location in
         guard abs(point.x) <= 100_000, abs(point.y) <= 100_000 else {
           store.error = "Create the note closer to the map origin."
           return
@@ -1810,6 +1810,7 @@ struct Reader: View {
   }
 
   private func newCard() {
+    pages.pauseMedia()
     editing = NoteCard(
       topicId: topic.id, bookMD5: pages.book?.md5,
       startPage: pages.view.document == nil ? nil : pages.page,
@@ -1887,7 +1888,7 @@ struct Reader: View {
 
   @ViewBuilder private var documentItems: some View {
     if pages.player != nil {
-      row("Add timestamp card", systemImage: "bookmark") { pages.pauseMedia(); newCard() }
+      row("Add timestamp card", systemImage: "bookmark", action: newCard)
     }
     if let book = pages.book, store.library.hasEBook(book) {
       if store.library.canReflow(book) {

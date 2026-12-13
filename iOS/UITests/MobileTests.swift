@@ -688,6 +688,7 @@ extension MobileTests {
     app.buttons["Create"].tap()
     XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     openNotebookActions(app)
+    XCTAssertEqual(app.buttons.matching(identifier: "New card").count, 1)
     app.buttons["New card"].tap()
     let title = app.textViews["Title"]
     XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
@@ -2744,12 +2745,14 @@ extension MobileTests {
     chooseStudyMode("Map", in: app)
     let canvas = app.scrollViews["Mind map canvas"]
     XCTAssertTrue(canvas.waitForExistence(timeout: 6))
-    let spot = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.30))
+    let spot = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     spot.doubleTap()
     XCTAssertTrue(app.staticTexts["New Note"].waitForExistence(timeout: 6))
     XCTAssertFalse(app.buttons["Save"].isEnabled)
     tap("Cancel")
-    XCTAssertTrue(app.staticTexts["No cards yet"].exists)
+    XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["No cards yet"].exists)
+    XCTAssertEqual(canvas.value as? String, "No cards yet")
     setMapLayout(freeform: true, in: app)
     tap("Zoom in")
     let target = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.30))
@@ -4112,6 +4115,54 @@ extension MobileTests {
     tapVisibleCenter(cancel, in: app)
     XCTAssertTrue(manage.waitForExistence(timeout: 6))
     XCTAssertFalse(app.staticTexts["Manage Study Documents"].exists)
+  }
+
+  func testEmptyMediaNotebookCreatesFirstCardFromOutline() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMedia"]
+    app.launch()
+    let book = app.buttons["book-Field recording"]
+    XCTAssertTrue(book.waitForExistence(timeout: 15))
+    book.tap()
+    XCTAssertTrue(app.staticTexts["00:00 / 00:36"].waitForExistence(timeout: 8))
+    app.buttons["Forward 5 seconds"].tap()
+    XCTAssertTrue(app.staticTexts["00:05 / 00:36"].waitForExistence(timeout: 5))
+    chooseStudyMode("Map", in: app)
+    let paper = app.scrollViews["Mind map canvas"].firstMatch
+    XCTAssertTrue(paper.waitForExistence(timeout: 6))
+    XCTAssertFalse(app.staticTexts["No cards yet"].exists)
+    let pdfHint = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'PDF text'")).firstMatch
+    XCTAssertFalse(pdfHint.exists)
+    let blank = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    blank.name = "Empty recording map"
+    blank.lifetime = .keepAlways
+    add(blank)
+    notebookSetting("Outline", in: app)
+    let create = app.buttons["New card"].firstMatch
+    XCTAssertTrue(create.waitForExistence(timeout: 6))
+    XCTAssertTrue(create.isHittable && app.frame.contains(create.frame))
+    XCTAssertGreaterThanOrEqual(create.frame.height, 44)
+    XCTAssertFalse(pdfHint.exists)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Empty recording outline"
+    shot.lifetime = .keepAlways
+    add(shot)
+    create.tap()
+    let editor = app.navigationBars["New card"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 6))
+    XCTAssertTrue(editor.buttons["Save"].isEnabled, "A timestamp is enough to save a media card")
+    editor.buttons["Save"].tap()
+    XCTAssertTrue(app.textFields["Search cards and tags"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.staticTexts["No cards yet"].exists)
+    XCTAssertFalse(create.exists)
+    app.buttons["Edit Card"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 6))
+    let replay = app.buttons["Save and open at 5 seconds"].firstMatch
+    let form = app.collectionViews["cardEditor.form"].firstMatch
+    for _ in 0..<4 where !replay.isHittable { form.swipeUp() }
+    XCTAssertTrue(replay.isHittable)
+    app.navigationBars["Edit Card"].buttons["Cancel"].tap()
   }
 
   func testMediaExcerptToolbar() {

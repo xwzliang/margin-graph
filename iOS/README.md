@@ -403,6 +403,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   Long titles wrap so you can tell similarly named volumes apart. If you
   scroll away from the active tab, select its checked title to bring it back
   into view. Removing an earlier tab also keeps the active tab visible.
+- An empty MindMap starts with blank paper, as on Mac. Double-tap the
+  paper to write a note. VoiceOver offers **New Note** on the empty canvas.
+  In an empty Outline, **New card** opens the same editor as the notebook
+  menu. With audio or video open, it pauses playback and captures the time.
 - Tap a map card to show the floating toolbar and the blue action buttons along
   its bottom edge. **Add Comment** opens the editor, **Link** edits text links,
   and **Branch Style** cycles the card color. Zoom in for sibling, child and

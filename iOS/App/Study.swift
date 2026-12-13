@@ -194,6 +194,7 @@ struct MapEdits {
   let action: (UUID, MapCardAction) -> Void
   let beginTitle: (NoteCard) -> Void
   let rename: (NoteCard, String) -> Void
+  let newCard: () -> Void
   let newNote: (CGPoint, CGPoint) -> Void
   let move: (NoteCard, CGPoint?) -> Void
   let dropBranch: (UUID, MapDrop, [UUID: CGRect]) -> Void
@@ -202,6 +203,7 @@ struct MapEdits {
 
 struct Study: View {
   var viewportMemory: NotebookMapViewport? = nil
+  var panelPresented = false
   let position: MapScrollPosition
   let cards: [NoteCard]
   let links: [CardLink]
@@ -226,9 +228,21 @@ struct Study: View {
     let rows = Branch.rows(cards, expanded: !map && !query.isEmpty, revealing: matchIDs)
     let parents = Set(cards.compactMap(\.groupNoteId))
     if !map && cards.isEmpty {
-      ContentUnavailableView(
-        "No cards yet", systemImage: "rectangle.stack",
-        description: Text("Tap + to write a card, or select PDF text and tap Excerpt."))
+      ContentUnavailableView {
+        Label("No cards yet", systemImage: "rectangle.stack")
+      } actions: {
+        if let edits {
+          // Reserve the same space while a menu covers the outline. iOS
+          // can expose a second New card even with accessibilityHidden.
+          if panelPresented {
+            Color.clear.frame(width: 1, height: 60)
+          } else {
+            Button(action: edits.newCard) {
+              Label("New card", systemImage: "plus").frame(minHeight: 44)
+            }.buttonStyle(.bordered)
+          }
+        }
+      }
     } else if map {
       let visibleCards = rows.map(\.card)
       let cardWidth = TreeLayoutConfiguration().nodeSize.width
@@ -1782,11 +1796,16 @@ private struct ZoomCanvas<Content: View>: View {
           // on the empty space between the two tracks.
           .onHover { hoveringPaper = $0 }
           .accessibilityIdentifier("Mind map canvas")
-          .overlay {
-            if cards.isEmpty {
-              ContentUnavailableView("No cards yet", systemImage: "rectangle.stack",
-                description: browsing ? nil : Text("Double-tap the map to write a note, or select PDF text and tap Excerpt."))
-                .allowsHitTesting(false)
+          // Like the Mac, leave empty paper clear for writing. VoiceOver
+          // can create a note at the viewport center without a spatial tap.
+          .accessibilityValue(cards.isEmpty ? Text("No cards yet") : Text(""))
+          .accessibilityActions {
+            if cards.isEmpty && !browsing {
+              Button("New Note") {
+                let visible = geometry.visible(origin: position.origin)
+                let point = CGPoint(x: visible.midX, y: visible.midY)
+                newNote(point, viewportPoint(point, scale: scale))
+              }
             }
           }
           .coordinateSpace(name: scrollSpace)

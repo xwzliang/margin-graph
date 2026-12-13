@@ -2421,6 +2421,18 @@ the iPad simulator and verify the combined gesture with accessories.
 
 ### Blank MindMap paper menus on iOS
 
+Keep empty paper clear like the Mac canvas. The same notebook can open a
+PDF, a recording, or no source at all, so PDF-only instructions do not
+belong over the paper. Expose the empty state and New Note through the
+canvas accessibility interface. The standalone Outline has no paper
+gesture, so its New card action should reuse the reader's draft creation
+and capture the current time for media.
+
+On iOS 18.1 an action inside ContentUnavailableView stayed in the
+accessibility tree even with accessibilityHidden applied to the button
+and its parent. Remove the covered action while the menu is open. Check
+that exactly one New card button is exposed in an empty notebook.
+
 Keep the New Note menu in the map viewport with the floating controls.
 A dismissible overlay outside the ScrollViewReader left the outer
 hosting view intercepting the next press even after its button vanished
