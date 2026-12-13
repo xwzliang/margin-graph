@@ -282,6 +282,7 @@ struct Bookshelf: View {
   }
   @State private var libraryMove: LibrarySelection?
   @State private var studySelection: LibrarySelection?
+  @State private var importingHighlights: Document?
   @State private var pendingStudy: UUID?
   @State private var openingStudy = false
   @State private var selected = Set<UUID>()
@@ -363,6 +364,48 @@ struct Bookshelf: View {
     Button("Add to Study…", systemImage: "book.fill") {
       studySelection = LibrarySelection(books: books())
     }.disabled(!enabled)
+  }
+
+  private func open(_ book: Document) {
+    store.run {
+      openingStudy = false
+      opened = try store.openBook(book)
+    }
+  }
+
+  @ViewBuilder private func bookActions(_ book: Document, context: Bool) -> some View {
+    let study = studyAction { [book] }
+    let move = Button("Move", systemImage: "folder") { moving = .books([book.id]) }
+    let library = Button("Move to Library…", systemImage: "externaldrive") {
+      libraryMove = LibrarySelection(books: [book])
+    }
+    let rename = Button("Rename", systemImage: "pencil") { edit(.book(book.id), book.title) }
+    if context {
+      Button("Open", systemImage: "book") { open(book) }
+      Divider()
+    } else {
+      study
+      move
+      library
+      rename
+    }
+    if !book.isMedia {
+      Button("Import PDF Highlights…", systemImage: "highlighter") { importingHighlights = book }
+    }
+    Button("Export to MarginNote Package (.marginpkg)…", systemImage: "square.and.arrow.up") {
+      store.exportPackage(.document(book.id)) { share = $0 }
+    }
+    if context {
+      Divider()
+      rename
+      study
+      move
+      library
+    }
+    Divider()
+    Button("Delete", systemImage: "trash", role: .destructive) {
+      removing = ShelfDeletion(books: [book])
+    }
   }
 
   private func finishStudySelection() {
@@ -668,12 +711,7 @@ struct Bookshelf: View {
             Button {
               if selecting {
                 if !selected.insert(book.id).inserted { selected.remove(book.id) }
-              } else {
-                store.run {
-                  openingStudy = false
-                  opened = try store.openBook(book)
-                }
-              }
+              } else { open(book) }
             } label: {
               VStack(spacing: 6) {
                 ShelfCover(book: book)
@@ -682,6 +720,10 @@ struct Bookshelf: View {
               }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("book-" + book.title)
               .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
+              .contextMenu {
+                if !selecting { bookActions(book, context: true) }
+              }
+              .menuOrder(.fixed)
             HStack {
               if !book.isMedia && book.totalPages > 0 {
                 let page = min(book.totalPages, max(1, book.lastPageIndex + 1))
@@ -693,21 +735,10 @@ struct Bookshelf: View {
               Spacer(minLength: 0)
               if !selecting {
                 Menu {
-                  studyAction { [book] }
-                  Button("Move") { moving = .books([book.id]) }
-                  Button("Move to Library…", systemImage: "externaldrive") {
-                    libraryMove = LibrarySelection(books: [book])
-                  }
-                  Button("Rename") { edit(.book(book.id), book.title) }
-                  Button("Export to MarginNote Package (.marginpkg)…") {
-                    store.exportPackage(.document(book.id)) { share = $0 }
-                  }
-                  Button("Delete", systemImage: "trash", role: .destructive) {
-                    removing = ShelfDeletion(books: [book])
-                  }
+                  bookActions(book, context: false)
                 } label: {
                   Image(systemName: "ellipsis").font(.body).frame(width: 44, height: 44)
-                }.accessibilityLabel("Actions for " + book.title)
+                }.accessibilityLabel("Actions for " + book.title).menuOrder(.fixed)
               }
             }.font(.caption).foregroundStyle(.secondary)
           }
@@ -761,6 +792,17 @@ struct Bookshelf: View {
       }
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
+    .sheet(item: $importingHighlights, onDismiss: finishStudySelection) { book in
+      if let db = store.db {
+        PDFImportSheet(url: store.library.source(book), book: book, db: db) { id in
+          guard store.db === db else { return }
+          store.run {
+            try store.refresh()
+            pendingStudy = id
+          }
+        }
+      }
+    }
     .sheet(item: $studySelection, onDismiss: finishStudySelection) { selection in
       AddToStudyNotebookSheet(topics: store.topics, selectedDocuments: selection.books) { target, title in
         studySelection = nil

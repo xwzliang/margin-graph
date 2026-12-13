@@ -1936,6 +1936,69 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testShelfHighlightPreviewDefersNotebookAndRollsBackFailedImport() async throws {
+    let db = try Database(inMemory: true)
+    let url = try annotatedSample(samplePDF(), in: library.root)
+    let original = try Data(contentsOf: url)
+    let book = Document(title: "Annotated", filePath: url.lastPathComponent, md5: "source", totalPages: 2)
+    try db.insertDocument(book)
+    let importer = PDFImport()
+    let draft = try await importer.preview(url: url, book: book, db: db)
+    XCTAssertTrue(draft.create)
+    XCTAssertEqual(draft.candidates.map(\.notesText), ["First comment", "Second comment"])
+    try draft.save([], to: db)
+    XCTAssertTrue(try db.allTopics().isEmpty)
+    try db.execute("""
+      CREATE TRIGGER reject_second BEFORE INSERT ON cards
+      WHEN new.notes_text = 'Second comment' BEGIN SELECT RAISE(ABORT, 'reject'); END;
+      """)
+    XCTAssertThrowsError(try draft.save(Set(draft.candidates.map(\.id)), to: db))
+    XCTAssertTrue(try db.allTopics().isEmpty)
+    XCTAssertTrue(try db.cardsForDocument(md5: book.md5).isEmpty)
+    try db.execute("DROP TRIGGER reject_second")
+    try draft.save([draft.candidates[0].id], to: db)
+    XCTAssertEqual(try db.getTopic(id: draft.topic.id)?.lastDocumentMD5, book.md5)
+    XCTAssertThrowsError(try draft.save([draft.candidates[1].id], to: db))
+    let remaining = try await importer.preview(url: url, book: book, db: db)
+    XCTAssertEqual(remaining.topic.id, draft.topic.id)
+    XCTAssertEqual(remaining.candidates.map(\.notesText), ["Second comment"])
+    let selection = Set(remaining.candidates.map(\.id))
+    try remaining.save(selection, to: db)
+    XCTAssertThrowsError(try remaining.save(selection, to: db))
+    let final = try await importer.preview(url: url, book: book, db: db)
+    XCTAssertTrue(final.candidates.isEmpty)
+    XCTAssertEqual(try db.allTopics().count, 1)
+    XCTAssertEqual(try db.cardsForTopic(id: draft.topic.id).count, 2)
+    XCTAssertEqual(try Data(contentsOf: url), original)
+  }
+
+  @MainActor func testShelfHighlightDestinationRespectsClosedBooksAndExplicitReader() async throws {
+    let db = try Database(inMemory: true)
+    let url = try annotatedSample(samplePDF(), in: library.root)
+    let book = Document(title: "Reading", filePath: url.lastPathComponent, md5: "source", totalPages: 2)
+    try db.insertDocument(book)
+    let excluded = Topic(title: "Closed", bookMD5List: [book.md5])
+    let named = Topic(title: "Reading")
+    for topic in [excluded, named] { try db.insertTopic(topic) }
+    try db.insertCard(NoteCard(topicId: excluded.id, bookMD5: book.md5, title: "Detached"))
+    try db.removeDocument(from: excluded.id, md5: book.md5)
+    let importer = PDFImport()
+    let shelf = try await importer.preview(url: url, book: book, db: db)
+    XCTAssertEqual(shelf.topic.id, named.id)
+    XCTAssertEqual(try db.getTopic(id: named.id)?.bookMD5List, [])
+    try shelf.save(Set(shelf.candidates.map(\.id)), to: db)
+    XCTAssertEqual(try db.getTopic(id: named.id)?.bookMD5List, [book.md5])
+    XCTAssertEqual(try db.getTopic(id: excluded.id)?.bookMD5List, [])
+    let reader = Topic(title: "Separate project", bookMD5List: [book.md5])
+    try db.insertTopic(reader)
+    let explicit = try await importer.preview(url: url, book: book, db: db, topicID: reader.id)
+    XCTAssertEqual(explicit.topic.id, reader.id)
+    XCTAssertEqual(explicit.candidates.count, 2)
+    try db.deleteTopic(id: reader.id)
+    XCTAssertThrowsError(try explicit.save(Set(explicit.candidates.map(\.id)), to: db))
+    XCTAssertEqual(try db.cardsForTopic(id: named.id).count, 2)
+  }
+
   @MainActor func testImportDisjointPDFLinesAndNotes() async throws {
     let url = library.root.appending(path: "lines.pdf")
     let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590))

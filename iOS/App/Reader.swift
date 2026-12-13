@@ -1923,8 +1923,7 @@ struct Reader: View {
       else { manager }
     }
     .sheet(item: $importing) { book in
-      PDFImportSheet(url: store.library.source(book), topic: topic.id, hash: book.md5, cards: cards) { items in
-        try db.transaction { for card in items { try db.insertCard(card) } }
+      PDFImportSheet(url: store.library.source(book), book: book, db: db, topicID: topic.id) { _ in
         store.run { try refresh() }
       }
     }

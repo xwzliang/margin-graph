@@ -4,6 +4,62 @@ import SwiftUI
 // Keep the scan's PDFKit objects confined to this actor. The reader has its
 // own live document with temporary highlights that must never be imported.
 actor PDFImport {
+  // A shelf scan may need a new notebook. Keep that notebook provisional until
+  // Import so Cancel, unreadable files and empty scans leave no catalog changes.
+  struct Preview: Sendable {
+    let book: Document
+    let topic: Topic
+    let create: Bool
+    let fromShelf: Bool
+    let candidates: [NoteCard]
+    fileprivate let existing: Set<NoteCard>
+
+    func save(_ selected: Set<UUID>, to db: Database) throws {
+      let items = candidates.filter { selected.contains($0.id) }
+      guard !items.isEmpty else { return }
+      try db.transaction(immediate: true) {
+        let current = try PDFImport.destination(for: book, in: db, topicID: fromShelf ? nil : topic.id)
+        guard current?.id == (create ? nil : topic.id),
+              try PDFImport.existingCards(in: db, topic: topic.id, hash: book.md5) == existing
+        else { throw DatabaseError.open("The notebook changed. Reopen the import preview and try again.") }
+        if create {
+          try db.insertTopic(topic)
+        } else if fromShelf {
+          try db.addDocument(to: topic.id, md5: book.md5)
+        }
+        for card in items { try db.insertCard(card) }
+        if fromShelf { try db.updateTopicLastDocument(id: topic.id, md5: book.md5) }
+      }
+    }
+  }
+
+  private static func destination(for book: Document, in db: Database, topicID: UUID?) throws -> Topic? {
+    guard !book.isMedia, let current = try db.getDocument(id: book.id),
+          current.md5 == book.md5, current.filePath == book.filePath else {
+      throw DatabaseError.open("The document changed or was removed. Reopen it and try again.")
+    }
+    if let topicID {
+      guard let topic = try db.getTopic(id: topicID) else {
+        throw DatabaseError.open("The study notebook was removed.")
+      }
+      return topic
+    }
+    return try db.preferredTopic(for: current, topics: db.allTopics())
+  }
+
+  private static func existingCards(in db: Database, topic: UUID, hash: String) throws -> Set<NoteCard> {
+    Set(try db.cardsForTopic(id: topic).filter { Database.bookHashesMatch($0.bookMD5 ?? "", hash) })
+  }
+
+  func preview(url: URL, book: Document, db: Database, topicID: UUID? = nil) throws -> Preview {
+    let target = try Self.destination(for: book, in: db, topicID: topicID)
+    let topic = target ?? Topic(title: book.title, bookMD5List: [book.md5])
+    let existing = try Self.existingCards(in: db, topic: topic.id, hash: book.md5)
+    let found = try scan(url: url, topic: topic.id, hash: book.md5, cards: Array(existing))
+    return Preview(book: book, topic: topic, create: target == nil, fromShelf: topicID == nil,
+                   candidates: found, existing: existing)
+  }
+
   func scan(url: URL, topic: UUID, hash: String, cards: [NoteCard]) throws -> [NoteCard] {
     guard let pdf = PDFDocument(url: url), !pdf.isLocked else {
       throw DatabaseError.open("Could not read this PDF.")
@@ -135,19 +191,21 @@ actor PDFImport {
 
 struct PDFImportSheet: View {
   let url: URL
-  let topic: UUID
-  let hash: String
-  let cards: [NoteCard]
-  let save: ([NoteCard]) throws -> Void
+  let book: Document
+  let db: Database
+  var topicID: UUID? = nil
+  let onImport: (UUID) -> Void
   @Environment(\.dismiss) private var dismiss
-  @State private var candidates: [NoteCard]?
+  @State private var preview: PDFImport.Preview?
   @State private var selected = Set<UUID>()
   @State private var error: String?
+  @State private var saving = false
 
   var body: some View {
     NavigationStack {
       Group {
-        if let candidates {
+        if let preview {
+          let candidates = preview.candidates
           if candidates.isEmpty {
             ContentUnavailableView(
               "No new annotations", systemImage: "checkmark.circle",
@@ -160,6 +218,10 @@ struct PDFImportSheet: View {
                 }
               } header: {
                 Text("\(selected.count) of \(candidates.count) selected")
+              } footer: {
+                if preview.fromShelf {
+                  Text(preview.create ? "Create notebook “\(preview.topic.title)”" : "Import into “\(preview.topic.title)”")
+                }
               }
               ForEach(candidates) { card in
                 Button {
@@ -204,26 +266,39 @@ struct PDFImportSheet: View {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
           Button("Import") {
-            do {
-              try save((candidates ?? []).filter { selected.contains($0.id) })
-              dismiss()
-            } catch { self.error = error.localizedDescription }
+            guard let preview, !saving else { return }
+            let selection = selected
+            saving = true
+            Task {
+              defer { saving = false }
+              do {
+                let database = db
+                try await Task.detached(priority: .userInitiated) {
+                  try preview.save(selection, to: database)
+                }.value
+                onImport(preview.topic.id)
+                dismiss()
+              } catch { self.error = error.localizedDescription }
+            }
           }.disabled(selected.isEmpty)
         }
       }
+      .disabled(saving)
+      .interactiveDismissDisabled(saving)
+      .overlay { if saving { ProgressView("Importing…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
       .task {
-        guard candidates == nil else { return }
+        guard preview == nil else { return }
         do {
-          let found = try await PDFImport().scan(url: url, topic: topic, hash: hash, cards: cards)
+          let found = try await PDFImport().preview(url: url, book: book, db: db, topicID: topicID)
           try Task.checkCancellation()
-          selected = Set(found.map(\.id))
-          candidates = found
+          selected = Set(found.candidates.map(\.id))
+          preview = found
         } catch is CancellationError {} catch { self.error = error.localizedDescription }
       }
       .alert(
         "Could not import",
         isPresented: Binding(
-          get: { candidates != nil && error != nil },
+          get: { preview != nil && error != nil },
           set: { if !$0 { error = nil } })
       ) {
         Button("OK") {}

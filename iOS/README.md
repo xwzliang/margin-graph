@@ -302,10 +302,18 @@ device builds. The Mac app still builds through Swift Package Manager.
   Use **Import PDF Highlights…** to turn a saved text box into a card.
   To put handwriting on a study card, save the marks and capture an image
   excerpt. Pen and marker strokes themselves do not create cards.
-- **Document Options → Import PDF Highlights…** previews highlights, underlines,
-  strikeouts, squiggly marks and text notes. All new items start selected.
+- Choose **Import PDF Highlights…** below a book on the Document shelf,
+  press and hold its cover, or use **Document Options** in the reader.
+  The shelf preview names the notebook you would reach by opening the book.
+  If none matches, the app creates one only when you import. The reader
+  always imports into the current notebook. The shelf opens the selected
+  book in Study after a successful import.
+- The preview lists highlights, underlines, strikeouts, squiggly marks
+  and text notes. All new items start selected.
   Turn individual items off, or use **Deselect all** and pick just a few.
   Cancel leaves the notebook unchanged. Import keeps the source PDF intact.
+  If the notebook changes during the preview, reopen it to review the
+  latest annotations before importing.
 - Markup uses individual marked regions when available, falling back to the
   enclosing rectangle. Colors map to the closest mobile hue. Sticky notes
   and free text become page notes. Check the preview on rotated pages,

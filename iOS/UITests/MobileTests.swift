@@ -1435,6 +1435,81 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testShelfHighlightImportFromMenuAndCover() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleAnnotations"]
+    app.launch()
+    let cover = app.buttons["book-Annotated sample"]
+    let preview = app.navigationBars["PDF annotations"]
+    let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'First comment'")).firstMatch
+    let second = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second comment'")).firstMatch
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func scan(context: Bool, shot: String? = nil) {
+      XCTAssertTrue(cover.waitForExistence(timeout: 12))
+      if context { cover.press(forDuration: 1.0) }
+      else { openShelfMenu("Actions for Annotated sample", in: app) }
+      let action = app.buttons["Import PDF Highlights…"].firstMatch
+      XCTAssertTrue(action.waitForExistence(timeout: 6), app.debugDescription)
+      XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(action.frame))
+      if let shot {
+        let earlier = app.buttons[context ? "Open" : "Rename"].firstMatch
+        XCTAssertLessThan(earlier.frame.midY, action.frame.minY)
+        capture(shot)
+      }
+      action.tap()
+      XCTAssertTrue(preview.waitForExistence(timeout: 6))
+    }
+    func finish() {
+      preview.buttons["Import"].tap()
+      let tab = app.buttons["Document tab Annotated sample"]
+      XCTAssertTrue(tab.waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertTrue(tab.isSelected)
+      XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 6))
+      app.buttons["Back"].tap()
+    }
+    scan(context: false, shot: "Shelf highlight menu")
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    XCTAssertTrue(first.exists)
+    capture("Shelf highlight preview")
+    preview.buttons["Cancel"].tap()
+    scan(context: true, shot: "Cover highlight menu")
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    XCTAssertTrue(first.exists)
+    second.tap()
+    XCTAssertEqual(second.value as? String, "Not selected")
+    finish()
+    scan(context: false)
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    XCTAssertFalse(first.exists)
+    finish()
+    scan(context: false)
+    XCTAssertTrue(app.staticTexts["No new annotations"].waitForExistence(timeout: 5))
+    XCTAssertFalse(preview.buttons["Import"].isEnabled)
+    preview.buttons["Cancel"].tap()
+    XCTAssertTrue(cover.waitForExistence(timeout: 5))
+  }
+
+  func testShelfOmitsHighlightImportForMedia() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMedia"]
+    app.launch()
+    XCTAssertTrue(app.buttons["book-Field recording"].waitForExistence(timeout: 12))
+    openShelfMenu("Actions for Field recording", in: app)
+    XCTAssertTrue(app.buttons["Rename"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Import PDF Highlights…"].exists)
+  }
+
   func testSelectivePDFImport() {
     continueAfterFailure = false
     let app = XCUIApplication()

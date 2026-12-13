@@ -1708,6 +1708,23 @@ tab frames to line up after rotation before measuring their positions.
 The window and the controls can report different intermediate frames
 even after XCTest reports the new interface orientation.
 
+### Importing PDF highlights from the shelf
+
+Resolve the destination with the same preferred-topic lookup as opening
+the book. A reader import stays in the current notebook. Avoid calling
+openBook while previewing, because it writes the last document and may
+create a notebook even on cancellation. Keep new notebooks provisional
+until confirmation. Show the destination before importing, verify the
+document and relevant cards again inside the write transaction, then save
+the selected annotations and notebook changes together. Route to Study
+only once the sheet has dismissed.
+
+Read the saved PDF on the scan actor. The live reader includes transient
+annotations which must never become new cards. Test a partial import
+through the cover menu followed by a repeat scan, a simultaneous change
+and a failure during the second card write. Keep the audio and video
+menus free of PDF actions.
+
 ### Deleting shelf selections
 
 Use the explicit book and folder IDs for deletion. The list of books
