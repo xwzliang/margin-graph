@@ -124,8 +124,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   the pane gets shorter. This works when you cancel a crop, too.
   Scrolling, zooming or jumping to a card or page takes priority.
 - Tap the bookmark icon to save the current PDF page. Its adjacent arrow
-  opens the Mac bookmarks panel inside the document pane. Each row shows a
-  page number and a text preview when available. Tap a row to jump, use its
+  opens the Mac bookmarks panel inside the document pane. The list opens
+  at the current page’s bookmark or the closest saved page, favoring the
+  earlier one in a tie. Only the current page is highlighted. Each row shows
+  a page number and a text preview when available. Tap a row to jump, use its
   trash button or swipe to remove it, or choose **Delete All Bookmarks** to
   clear the current document. Bookmarks travel with the database.
 - Open **Table of contents** in the document toolbar to search chapter titles,

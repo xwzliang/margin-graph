@@ -2251,6 +2251,16 @@ page 1 on first layout. Queue the crop-box top through the same deferred
 destination used for a partial page. Clear it on explicit navigation.
 Check the visible PDF content as well as the page counter after layout.
 
+### Opening a long list of PDF bookmarks
+
+Scroll to a valid page identifier after SwiftUI lays out the list. When
+the current page has no bookmark, reveal the closest saved page and
+keep the selection empty. Break ties toward the earlier page. Key the
+scroll task to the current page and its bookmark state so deleting an
+unrelated entry leaves the reader's manual scroll alone. Test a list
+longer than the panel on both platforms, including adding the current
+page after scrolling away and removing the bookmark after a jump.
+
 ### PDF outline navigation on continuous ebook pages
 
 Two outline headings can share a printed page and have different destination

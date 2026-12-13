@@ -7668,6 +7668,53 @@ private func dismissBookmarks(_ app: XCUIApplication) {
 }
 
 extension MobileTests {
+  func testLongBookmarkListFollowsReadingPosition() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleManyBookmarks"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    XCTAssertTrue(pdfTab(at: "20 / 32", in: app).waitForExistence(timeout: 6))
+    let anchor = app.buttons["Open bookmarks"].firstMatch
+    let panel = app.descendants(matching: .any)["pdf.bookmarks"].firstMatch
+    func open() {
+      tapVisibleCenter(anchor, in: app)
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    }
+    func check(_ number: Int, current: Bool, name: String) {
+      let row = panel.buttons["Page \(number)"]
+      let visible = NSPredicate { _, _ in
+        row.exists && row.isHittable && row.isSelected == current &&
+          panel.frame.contains(row.frame) && row.frame.maxY <= panel.buttons["Delete All Bookmarks"].frame.minY
+      }
+      let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visible, object: app)], timeout: 5)
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+      XCTAssertEqual(result, .completed)
+      XCTAssertTrue(app.frame.contains(panel.frame))
+    }
+    open()
+    check(19, current: false, name: "Nearby bookmarks")
+    let list = panel.collectionViews.firstMatch
+    list.swipeDown(velocity: .fast)
+    XCTAssertFalse(panel.buttons["Page 19"].isHittable)
+    panel.buttons["Bookmark page 20"].tap()
+    check(20, current: true, name: "New bookmark")
+    panel.buttons["Page 21"].tap()
+    XCTAssertTrue(pdfTab(at: "21 / 32", in: app).waitForExistence(timeout: 5))
+    open()
+    check(21, current: true, name: "Current bookmark")
+    panel.buttons["Delete bookmark for page 21"].tap()
+    XCTAssertTrue(panel.buttons["Bookmark page 21"].waitForExistence(timeout: 4))
+    check(20, current: false, name: "After removal")
+  }
+
   func testDocumentBookmarksPanel() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

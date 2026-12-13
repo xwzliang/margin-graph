@@ -119,6 +119,23 @@ struct MobileApp: App {
             return
           }
           let sample = try samplePDF(numbered: CommandLine.arguments.contains("-samplePageNumbers"))
+          if CommandLine.arguments.contains("-sampleManyBookmarks") {
+            try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590)).writePDF(to: sample) { context in
+              for number in 1...32 {
+                context.beginPage()
+                "Observation \(number)".draw(at: CGPoint(x: 32, y: 65),
+                  withAttributes: [.font: UIFont.boldSystemFont(ofSize: 32), .foregroundColor: UIColor.systemTeal])
+              }
+            }
+            load(sample) { book in
+              try fixture.updateDocumentPosition(md5: book.md5, pageIndex: 19, pageOffsetY: 0)
+              for index in 0..<32 where index != 19 {
+                try fixture.setBookmark(md5: book.md5, pageIndex: index, isBookmarked: true)
+              }
+              try self.refresh()
+            }
+            return
+          }
           if CommandLine.arguments.contains("-sampleNestedContents"),
              let pdf = PDFDocument(data: try Data(contentsOf: sample)) {
             let root = PDFOutline()

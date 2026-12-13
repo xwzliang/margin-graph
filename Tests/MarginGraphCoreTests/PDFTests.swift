@@ -900,6 +900,21 @@ final class PDFTests: XCTestCase {
         XCTAssertEqual(PDFOutlineItem.current(in: [section], page: 1, topY: nil), section.children[1].id)
     }
 
+    func testBookmarkListRevealsClosestValidPage() {
+        let saved: Set<Int> = [-1, 2, 16, 22, 30, Int.max]
+        func target(_ current: Int) -> Int? {
+            PDFBookmarksPanel.nearestBookmark(in: saved, current: current, pageCount: 30)
+        }
+        XCTAssertEqual(target(0), 2)
+        XCTAssertEqual(target(16), 16)
+        XCTAssertEqual(target(19), 16)
+        XCTAssertEqual(target(20), 22)
+        XCTAssertEqual(target(29), 22)
+        XCTAssertNil(target(30))
+        XCTAssertNil(PDFBookmarksPanel.nearestBookmark(in: [], current: 0, pageCount: 1))
+        XCTAssertNil(PDFBookmarksPanel.nearestBookmark(in: [-1, 2], current: 0, pageCount: 2))
+    }
+
     func testContentsExpandsOnlyTheCurrentBranchBelowTheTopLevel() {
         let target = PDFOutlineItem(title: "Review", pageIndex: 27)
         let group = PDFOutlineItem(title: "Exercises", pageIndex: nil, children: [target])

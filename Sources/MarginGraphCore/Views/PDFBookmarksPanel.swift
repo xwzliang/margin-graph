@@ -12,6 +12,21 @@ struct PDFBookmarksPanel: View {
     let removeAll: () -> Void
 
     @State private var hovered: Int?
+    private struct ReadingPage: Equatable {
+        let index: Int
+        let saved: Bool
+    }
+
+    static func nearestBookmark(in pages: Set<Int>, current: Int, pageCount: Int) -> Int? {
+        guard current >= 0, current < pageCount else { return nil }
+        if pages.contains(current) { return current }
+        // Outdated entries remain deletable after a shorter PDF replacement.
+        // Never scroll to them or include them in distance calculations.
+        return pages.lazy.filter { $0 >= 0 && $0 < pageCount }.min {
+            (abs($0 - current), $0) < (abs($1 - current), $1)
+        }
+    }
+
     private let blue = Color(red: 0.15, green: 0.45, blue: 0.85)
     #if os(iOS)
     private let target: CGFloat = 44
@@ -48,7 +63,17 @@ struct PDFBookmarksPanel: View {
                     Text("No Bookmarks in this document").font(.system(size: 11)).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity).padding(.vertical, 24)
             } else {
-                bookmarkList.frame(maxHeight: listHeight)
+                ScrollViewReader { proxy in
+                    bookmarkList
+                        // Keep a manual scroll in place when deleting unrelated rows.
+                        .task(id: ReadingPage(index: current, saved: pages.contains(current))) {
+                            guard let page = Self.nearestBookmark(in: pages, current: current,
+                                                                  pageCount: document.pageCount) else { return }
+                            await Task.yield()
+                            if !Task.isCancelled { proxy.scrollTo(page, anchor: .center) }
+                        }
+                }
+                .frame(maxHeight: listHeight)
                 if pages.count > 1 {
                     Divider()
                     Button(action: removeAll) {
