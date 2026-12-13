@@ -119,6 +119,28 @@ struct MobileApp: App {
             return
           }
           let sample = try samplePDF(numbered: CommandLine.arguments.contains("-samplePageNumbers"))
+          if CommandLine.arguments.contains("-sampleNestedContents"),
+             let pdf = PDFDocument(data: try Data(contentsOf: sample)) {
+            let root = PDFOutline()
+            @discardableResult
+            func add(_ title: String, to parent: PDFOutline, page: Int? = nil) -> PDFOutline {
+              let node = PDFOutline()
+              node.label = title
+              if let page, let sheet = pdf.page(at: page) {
+                node.destination = PDFDestination(page: sheet, at: CGPoint(x: 0, y: sheet.bounds(for: .cropBox).maxY))
+              }
+              parent.insertChild(node, at: parent.numberOfChildren)
+              return node
+            }
+            let field = add("Field notes", to: root)
+            for index in 1...24 { add("Example \(index)", to: field, page: 0) }
+            let study = add("Study methods", to: root)
+            let memory = add("Memory", to: study)
+            let practice = add("Practice", to: memory)
+            add("Active recall", to: practice, page: 1)
+            pdf.outlineRoot = root
+            try pdf.dataRepresentation()?.write(to: sample, options: .atomic)
+          }
           if CommandLine.arguments.contains("-samplePageNumbers") {
             load(sample) { book in
               UserDefaults.standard.removeObject(forKey: PDFPageNumberPreferences.key(for: book.md5))

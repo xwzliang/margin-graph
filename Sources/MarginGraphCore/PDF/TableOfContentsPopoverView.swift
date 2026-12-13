@@ -11,7 +11,7 @@ public struct TableOfContentsPopoverView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var query: String = ""
-    @State private var expandedItemIDs: Set<UUID> = []
+    @State private var manualExpansion: Set<UUID>?
     @State private var hoveredItemID: UUID? = nil
 
     public init(
@@ -27,9 +27,6 @@ public struct TableOfContentsPopoverView: View {
         self.totalPageCount = totalPageCount
         self.onSelect = { item in item.pageIndex.map(onJumpToPage) }
         self.listHeight = 380
-        // By default expand top-level items that have children
-        let initialExpanded = Set(items.filter { !$0.children.isEmpty }.map { $0.id })
-        self._expandedItemIDs = State(initialValue: initialExpanded)
     }
 
     init(items: [PDFOutlineItem], currentPageIndex: Int, cards: [NoteCard],
@@ -88,6 +85,30 @@ public struct TableOfContentsPopoverView: View {
         var id: UUID { item.id }
     }
 
+    // Keep the familiar top-level expansion, opening only the extra groups
+    // on the current heading's path. Groups need not have PDF destinations.
+    static func disclosure(in items: [PDFOutlineItem], current: UUID?, manual: Set<UUID>? = nil)
+        -> (expanded: Set<UUID>, target: UUID?) {
+        var expanded = manual ?? Set(items.filter { !$0.children.isEmpty }.map(\.id))
+        guard let current else { return (expanded, nil) }
+        var target = current
+        func openPath(in nodes: [PDFOutlineItem]) -> Bool {
+            for node in nodes {
+                if node.id == current { return true }
+                if !node.children.isEmpty && openPath(in: node.children) {
+                    // When search clears, respect folded groups and reveal
+                    // the outermost closed parent that's still on screen.
+                    if manual == nil { expanded.insert(node.id) }
+                    else if !expanded.contains(node.id) { target = node.id }
+                    return true
+                }
+            }
+            return false
+        }
+        let found = openPath(in: items)
+        return (expanded, found ? target : nil)
+    }
+
     private static func matchesQuery(_ item: PDFOutlineItem, query: String) -> Bool {
         if query.isEmpty { return true }
         if item.title.localizedCaseInsensitiveContains(query) { return true }
@@ -97,16 +118,14 @@ public struct TableOfContentsPopoverView: View {
         return false
     }
 
-    private var flattenedRows: [FlattenedOutlineRow] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
+    private func flattenedRows(query: String, expanded: Set<UUID>) -> [FlattenedOutlineRow] {
         var result: [FlattenedOutlineRow] = []
 
         func traverse(_ list: [PDFOutlineItem], depth: Int) {
             for item in list {
-                guard Self.matchesQuery(item, query: trimmed) else { continue }
+                guard Self.matchesQuery(item, query: query) else { continue }
                 let hasChildren = !item.children.isEmpty
-                let isExpanded = !trimmed.isEmpty || expandedItemIDs.contains(item.id)
+                let isExpanded = !query.isEmpty || expanded.contains(item.id)
 
                 result.append(
                     FlattenedOutlineRow(
@@ -131,7 +150,9 @@ public struct TableOfContentsPopoverView: View {
         let ranges = Self.pageRanges(items, total: totalPageCount)
         let counts = Self.counts(in: ranges, cards: cards)
         let current = PDFOutlineItem.current(in: items, page: currentPageIndex, topY: pageTopY)
-        let rows = flattenedRows
+        let (expanded, target) = Self.disclosure(in: items, current: current, manual: manualExpansion)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = flattenedRows(query: trimmed, expanded: expanded)
         return VStack(spacing: 0) {
             // Header
             HStack(spacing: 8) {
@@ -207,13 +228,23 @@ public struct TableOfContentsPopoverView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 32)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 1) {
-                        ForEach(rows) { row in
-                            sectionRow(row, current: row.id == current, range: ranges[row.id], count: counts[row.id] ?? 0)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 1) {
+                            ForEach(rows) { row in
+                                sectionRow(row, current: row.id == current, range: ranges[row.id],
+                                           count: counts[row.id] ?? 0, expanded: expanded)
+                            }
                         }
+                        .padding(6)
                     }
-                    .padding(6)
+                    .task(id: trimmed.isEmpty ? current : nil) {
+                        // Wait for the unfiltered lazy stack to install its row IDs.
+                        // Manual disclosure changes must not pull the list back.
+                        guard trimmed.isEmpty, let target else { return }
+                        await Task.yield()
+                        if !Task.isCancelled { proxy.scrollTo(target, anchor: .center) }
+                    }
                 }
                 .frame(maxHeight: listHeight)
             }
@@ -221,7 +252,8 @@ public struct TableOfContentsPopoverView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func sectionRow(_ row: FlattenedOutlineRow, current: Bool, range: Range<Int>?, count: Int) -> some View {
+    private func sectionRow(_ row: FlattenedOutlineRow, current: Bool, range: Range<Int>?,
+                            count: Int, expanded: Set<UUID>) -> some View {
         let blue = Color(red: 0.15, green: 0.45, blue: 0.85)
         #if os(iOS)
         let disclosureWidth: CGFloat = 44
@@ -234,7 +266,7 @@ public struct TableOfContentsPopoverView: View {
         return HStack(spacing: 6) {
             if row.hasChildren {
                 Button {
-                    if row.isExpanded { expandedItemIDs.remove(row.id) } else { expandedItemIDs.insert(row.id) }
+                    manualExpansion = expanded.symmetricDifference([row.id])
                 } label: {
                     Image(systemName: row.isExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)

@@ -7776,6 +7776,58 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testContentsRevealsNestedChapter() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleNestedContents"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 6))
+    notebookDocumentAction("Next page", in: app)
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
+    let anchor = app.buttons["Table of contents"].firstMatch
+    let panel = app.descendants(matching: .any)["pdf.contents"].firstMatch
+    let section = panel.buttons["Active recall"]
+    let search = panel.textFields["Search contents…"]
+    func check(_ name: String) {
+      let visible = NSPredicate { _, _ in
+        section.exists && section.isSelected && section.isHittable &&
+          panel.frame.contains(section.frame) && section.frame.minY >= search.frame.maxY
+      }
+      let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visible, object: app)], timeout: 5)
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+      XCTAssertEqual(result, .completed)
+      XCTAssertTrue(app.frame.contains(panel.frame))
+    }
+    tapVisibleCenter(anchor, in: app)
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    check("Nested contents")
+    search.tap()
+    search.typeText("Example 4")
+    XCTAssertTrue(panel.buttons["Example 4"].waitForExistence(timeout: 5))
+    panel.buttons["Clear contents search"].tap()
+    check("Nested after clear")
+    panel.buttons["Collapse Practice"].tap()
+    let expand = panel.buttons["Expand Practice"]
+    XCTAssertTrue(expand.waitForExistence(timeout: 4))
+    XCTAssertFalse(section.exists)
+    search.tap()
+    search.typeText("recall")
+    XCTAssertTrue(section.waitForExistence(timeout: 4))
+    panel.buttons["Clear contents search"].tap()
+    XCTAssertTrue(expand.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertFalse(section.exists)
+    expand.tap()
+    XCTAssertTrue(section.waitForExistence(timeout: 4))
+  }
+
   func testDocumentContentsPanel() throws {
     continueAfterFailure = false
     let device = XCUIDevice.shared

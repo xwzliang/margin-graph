@@ -900,6 +900,33 @@ final class PDFTests: XCTestCase {
         XCTAssertEqual(PDFOutlineItem.current(in: [section], page: 1, topY: nil), section.children[1].id)
     }
 
+    func testContentsExpandsOnlyTheCurrentBranchBelowTheTopLevel() {
+        let target = PDFOutlineItem(title: "Review", pageIndex: 27)
+        let group = PDFOutlineItem(title: "Exercises", pageIndex: nil, children: [target])
+        let chapter = PDFOutlineItem(title: "Methods", pageIndex: 24, children: [group])
+        let sibling = PDFOutlineItem(title: "Exercises", pageIndex: nil, children: [
+            PDFOutlineItem(title: "Review", pageIndex: 32)
+        ])
+        let part = PDFOutlineItem(title: "Part II", pageIndex: nil, children: [chapter, sibling])
+        let earlier = PDFOutlineItem(title: "Part I", pageIndex: nil, children: [
+            PDFOutlineItem(title: "Introduction", pageIndex: 0)
+        ])
+        let items = [earlier, part]
+        let current = PDFOutlineItem.current(in: items, page: 28, topY: nil)
+        XCTAssertEqual(current, target.id)
+        let initial = TableOfContentsPopoverView.disclosure(in: items, current: current)
+        XCTAssertEqual(initial.expanded, [earlier.id, part.id, chapter.id, group.id])
+        XCTAssertEqual(initial.target, target.id)
+        XCTAssertEqual(TableOfContentsPopoverView.disclosure(in: items, current: chapter.id).expanded,
+                       [earlier.id, part.id])
+        XCTAssertEqual(TableOfContentsPopoverView.disclosure(in: items, current: nil).expanded,
+                       [earlier.id, part.id])
+        let manual: Set<UUID> = [earlier.id, part.id, sibling.id]
+        let folded = TableOfContentsPopoverView.disclosure(in: items, current: current, manual: manual)
+        XCTAssertEqual(folded.expanded, manual)
+        XCTAssertEqual(folded.target, chapter.id)
+    }
+
     func testCalculateSectionNoteCounts() {
         let sec1_1 = PDFOutlineItem(title: "Section 1.1", pageIndex: 13)
         let sec1_2 = PDFOutlineItem(title: "Section 1.2", pageIndex: 16)

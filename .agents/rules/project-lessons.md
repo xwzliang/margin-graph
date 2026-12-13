@@ -2257,6 +2257,15 @@ headings on the same page and check the selected row after Back and Forward.
 Compute section note counts once per outline update
 and scope the cards to the open document and notebook.
 
+The selected heading can be below the visible rows or inside a closed
+group. Expand the path by ID, including parents without destinations, and
+scroll after the lazy stack has the new row IDs. A search temporarily
+reveals matching descendants. On clearing it, restore the user's disclosure
+choices and scroll to the selected row or its outermost closed parent.
+Trigger this on opening and clearing search so a manual collapse does not
+move the list. Check visibility inside the panel, since a clipped row can
+still be present in the accessibility tree.
+
 ### Live typography previews in the document pane
 
 A reflow preview owns a temporary PDF. Display it over the reader so
