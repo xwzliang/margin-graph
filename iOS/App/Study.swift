@@ -158,13 +158,15 @@ struct MobileMapLayout {
 
 extension Database {
   // The caller owns the transaction so the editor and toolbar remove the same graph edges.
-  func removeNotebookCard(_ card: NoteCard) throws {
-    try LayerDraft.detach(card.id, topic: card.topicId, db: self)
-    for link in try linksForTopic(id: card.topicId)
-    where link.sourceCardId == card.id || link.targetCardId == card.id {
-      try deleteLink(id: link.id)
+  func removeNotebookCard(_ card: NoteCard) throws -> MapNoteDeletion {
+    let (stored, neighbors) = try LayerDraft.detach(card.id, topic: card.topicId, db: self)
+    let links = try linksForTopic(id: card.topicId).filter {
+      $0.sourceCardId == card.id || $0.targetCardId == card.id
     }
+    let decks = try MapNoteDeletion.memberships(of: card.id, in: self)
+    for link in links { try deleteLink(id: link.id) }
     try deleteCard(id: card.id)
+    return MapNoteDeletion(card: stored, neighbors: neighbors, links: Set(links), decks: decks)
   }
 
   func setMapPosition(_ point: CGPoint?, for card: NoteCard) throws {
@@ -652,7 +654,7 @@ struct Editor: View {
   var wideComments = false
   @State var relations: LinkDraft
   let follow: (UUID) -> Void
-  let changed: () throws -> Void
+  let changed: (MapNoteDeletion?) throws -> Void
   let read: (NoteCard, HighlightRect?) -> Void
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) private var dismiss
@@ -679,10 +681,11 @@ struct Editor: View {
   func commit(delete: Bool = false, opening: UUID? = nil, textLink: Bool = false) {
     do {
       var saved = card
+      var deletion: MapNoteDeletion?
       if !delete { try inlineDraft?.apply(to: &saved) }
-      try db.transaction {
+      try db.transaction(immediate: true) {
         if delete {
-          try db.removeNotebookCard(card)
+          deletion = try db.removeNotebookCard(card)
         } else {
           saved.tags = CardEditorTags.adding(tagInput, to: saved.tags, commaSeparated: true).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter
           { !$0.isEmpty }
@@ -728,7 +731,7 @@ struct Editor: View {
           if let deck { try db.addCardsToDeck(cardIds: [card.id], deckId: deck) }
         }
       }
-      try changed()
+      try changed(deletion)
       if let opening { follow(opening) }
       dismiss()
     } catch { self.error = error.localizedDescription }

@@ -56,14 +56,16 @@ struct LayerDraft {
 
   // Deleting a starting card promotes its branches at the same position.
   // Ordinary references to the deleted card must not inherit those branches.
-  static func detach(_ id: UUID, topic: UUID, db: Database) throws {
+  static func detach(_ id: UUID, topic: UUID, db: Database) throws -> (NoteCard, [UUID: MapNoteDeletion.Neighbor]) {
     let cards = try db.cardsForTopic(id: topic)
     guard let removed = cards.first(where: { $0.id == id }) else {
       throw DatabaseError.open("This card is no longer in the notebook.")
     }
     let eligible = Set(cards.filter { $0.id != id && !MindMapLayers.isAnchor($0) }.map(\.id))
     let branches = removed.mindLinks + cards.filter { $0.groupNoteId == id }.map(\.id)
-    for var neighbor in cards where neighbor.groupNoteId == id || neighbor.mindLinks.contains(id) {
+    var changes: [UUID: MapNoteDeletion.Neighbor] = [:]
+    for var neighbor in cards where neighbor.id != id && (neighbor.groupNoteId == id || neighbor.mindLinks.contains(id)) {
+      let before = MapNoteDeletion.Edges(neighbor)
       if neighbor.groupNoteId == id { neighbor.groupNoteId = removed.groupNoteId }
       if MindMapLayers.isAnchor(neighbor), let index = neighbor.mindLinks.firstIndex(of: id) {
         var seen = Set(neighbor.mindLinks)
@@ -71,9 +73,11 @@ struct LayerDraft {
         neighbor.mindLinks.insert(contentsOf: promoted, at: index)
       }
       neighbor.mindLinks.removeAll { $0 == id }
+      changes[neighbor.id] = .init(before: before, after: .init(neighbor))
       neighbor.updatedAt = Date()
       try db.updateCard(neighbor)
     }
+    return (removed, changes)
   }
 
   // Called inside the same transaction as a newly created card.

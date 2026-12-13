@@ -3253,13 +3253,17 @@ extension StudyTests {
     let anchor = NoteCard(topicId: topic.id, title: "Child Map 1", mindLinks: [root.id])
     let ordinary = NoteCard(topicId: topic.id, title: "Ordinary", mindLinks: [root.id])
     for card in [linked, root, child, anchor, ordinary] { try db.insertCard(card) }
-    try db.transaction {
-      try LayerDraft.detach(root.id, topic: topic.id, db: db)
-      try db.deleteCard(id: root.id)
-    }
+    var history = MapHistory()
+    history.record(try db.transaction { try db.removeNotebookCard(root) })
     XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [linked.id, child.id])
     XCTAssertEqual(try db.getCard(id: ordinary.id)?.mindLinks, [])
     XCTAssertNil(try db.getCard(id: child.id)?.groupNoteId)
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), root.id)
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [root.id])
+    XCTAssertEqual(try db.getCard(id: ordinary.id)?.mindLinks, [root.id])
+    XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, root.id)
+    XCTAssertEqual(try history.reverse(redoing: true, db: db), root.id)
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [linked.id, child.id])
   }
 }
 
@@ -3356,11 +3360,63 @@ extension StudyTests {
     try db.addBranch([child.id], topic: topic.id, deck: deck.id, title: nil)
     XCTAssertEqual(try db.cardsForDeck(deckId: deck.id).count, 2)
     XCTAssertEqual(try db.reviewItem(cardId: child.id), prior)
-    try db.transaction { try db.removeNotebookCard(card) }
+    try db.insertReviewItem(ReviewItem(cardId: card.id, intervalDays: 17, repetitions: 4, dueDate: Date()))
+    let review = try XCTUnwrap(db.reviewItem(cardId: card.id))
+    let memberships = try MapNoteDeletion.memberships(of: card.id, in: db)
+    let before = try Set(db.linksForTopic(id: topic.id))
+    var history = MapHistory()
+    var draft = card
+    draft.title = "Not saved"
+    history.record(try db.transaction { try db.removeNotebookCard(draft) })
     XCTAssertNil(try db.getCard(id: card.id))
     XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, parent.id)
     XCTAssertEqual(try db.linksForTopic(id: topic.id).map(\.targetCardId), [child.id])
     XCTAssertEqual(try db.cardsForDeck(deckId: deck.id).map(\.id), [child.id])
+    var edited = try XCTUnwrap(db.getCard(id: child.id))
+    edited.notesText = "Later comment"
+    try db.updateCard(edited)
+    for _ in 0..<2 {
+      XCTAssertEqual(try history.reverse(redoing: false, db: db), card.id)
+      XCTAssertEqual(try db.getCard(id: card.id)?.title, "Branch")
+      XCTAssertEqual(try db.getCard(id: child.id)?.notesText, edited.notesText)
+      XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, card.id)
+      XCTAssertEqual(try Set(db.linksForTopic(id: topic.id)), before)
+      XCTAssertEqual(try MapNoteDeletion.memberships(of: card.id, in: db), memberships)
+      XCTAssertEqual(try db.reviewItem(cardId: card.id), review)
+      XCTAssertEqual(try db.reviewItem(cardId: child.id), prior)
+      XCTAssertEqual(try history.reverse(redoing: true, db: db), card.id)
+      XCTAssertNil(try db.getCard(id: card.id))
+      XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, parent.id)
+    }
+  }
+
+  func testDeleteHistoryRollsBackConflictingBranchChanges() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Shared")
+    try db.insertTopic(topic)
+    let parent = NoteCard(topicId: topic.id, title: "Parent")
+    let child = NoteCard(topicId: topic.id, title: "Child", groupNoteId: parent.id)
+    let other = NoteCard(topicId: topic.id, title: "Other")
+    for card in [parent, child, other] { try db.insertCard(card) }
+    var history = MapHistory()
+    history.record(try db.transaction { try db.removeNotebookCard(parent) })
+    var moved = try XCTUnwrap(db.getCard(id: child.id))
+    moved.groupNoteId = other.id
+    try db.updateCard(moved)
+    XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
+    XCTAssertNil(try db.getCard(id: parent.id))
+    XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, other.id)
+    XCTAssertEqual(history.label(redoing: false), "Undo Delete Note")
+    moved.groupNoteId = nil
+    try db.updateCard(moved)
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), parent.id)
+    let newLink = CardLink(topicId: topic.id, sourceCardId: parent.id, targetCardId: child.id)
+    try db.insertLink(newLink)
+    XCTAssertThrowsError(try history.reverse(redoing: true, db: db))
+    XCTAssertEqual(try db.linksForTopic(id: topic.id), [newLink])
+    XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, parent.id)
+    XCTAssertNotNil(try db.getCard(id: parent.id))
+    XCTAssertEqual(history.label(redoing: true), "Redo Delete Note")
   }
 }
 

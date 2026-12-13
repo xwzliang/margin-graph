@@ -446,8 +446,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   In a narrow pane, tap the colored circle for the swatches. The editor has all 16 colors.
 - **Add to Review Deck** adds the note alone or its whole branch. Choose
   a deck, create one, or select a notebook to make a deck containing its
-  current cards. Existing review progress is preserved. The trash button
-  asks before deleting a note and keeps its children.
+  current cards. Existing review progress is preserved.
+- Deleting a note from the map or editor keeps its children. **Undo**
+  selects the saved note again and restores its branch, links and deck
+  memberships. Unsaved drafts are discarded. **Redo** removes the note
+  again. If another edit conflicts with the operation, the notebook keeps
+  the newer changes.
 - The map uses the Mac grid and 16 card colors. Jumping to a card can center
   it even at the edge of the map. **Fit map** uses the visible cards and
   the current pane size. Like the Mac, it can enlarge a small map up to

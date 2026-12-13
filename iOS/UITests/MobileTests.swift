@@ -1965,6 +1965,41 @@ extension MobileTests {
     add(picture)
   }
 
+  func testDeleteFromCardEditor() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    let card = app.buttons["Active recall"].firstMatch
+    card.tap()
+    openSelectedEditor(app)
+    let title = app.textViews["Title"]
+    // This excerpt's visible heading comes from the highlight, not the title.
+    XCTAssertEqual(title.value as? String, "")
+    title.tap()
+    title.typeText(" unsaved")
+    XCTAssertTrue((title.value as? String)?.contains("unsaved") == true)
+    tapCardEditorButton("Delete card", in: app)
+    app.buttons.matching(NSPredicate(format: "label == 'Delete card'")).firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["Edit Card"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
+    openSelectedEditor(app)
+    XCTAssertEqual(title.value as? String, "")
+    XCTAssertEqual(app.textViews["Comments & Notes"].value as? String, "Recall the idea before checking your notes.")
+    let restored = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    restored.name = "Restored editor card"
+    restored.lifetime = .keepAlways
+    add(restored)
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["Edit Card"].waitForNonExistence(timeout: 5))
+    app.typeKey("z", modifierFlags: [.command, .shift])
+    XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+  }
+
   func testMapHardwareKeyboard() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -5601,6 +5636,21 @@ extension MobileTests {
     tap("Cancel")
     tap("Delete note")
     app.alerts.buttons["Delete card"].tap()
+    XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(app.buttons["Undo"].firstMatch.value as? String, "Undo Delete Note")
+    tap("Undo")
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
+    XCTAssertTrue(pencil.waitForExistence(timeout: 5))
+    let restored = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    restored.name = "Restored parent"
+    restored.lifetime = .keepAlways
+    add(restored)
+    tap("Add to Review Deck")
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Map practice' AND label CONTAINS '2 cards'")).firstMatch.waitForExistence(timeout: 5))
+    tap("Cancel")
+    XCTAssertEqual(app.buttons["Redo"].firstMatch.value as? String, "Redo Delete Note")
+    tap("Redo")
+    XCTAssertTrue(card.waitForNonExistence(timeout: 5))
     chooseStudyMode("Outline", in: app)
     XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["Active recall"].exists)

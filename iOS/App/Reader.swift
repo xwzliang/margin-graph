@@ -1460,7 +1460,8 @@ struct Reader: View {
     ), presenting: deletingCard) { card in
       Button("Delete card", role: .destructive) {
         store.run {
-          try db.transaction { try db.removeNotebookCard(card) }
+          let deletion = try db.transaction(immediate: true) { try db.removeNotebookCard(card) }
+          mapHistory.record(deletion)
           mapActions.toolbarID = nil
           selected = nil
           try refresh()
@@ -1676,7 +1677,8 @@ struct Reader: View {
         card: card, cards: cards, db: db, layer: layer, linksOnly: editingLinksFor == card.id,
         wideComments: horizontalSizeClass == .regular, relations: LinkDraft(card: card, links: links),
         follow: { followID = $0 },
-        changed: {
+        changed: { deletion in
+          if let deletion { mapHistory.record(deletion) }
           try refresh()
           pages.view.clearSelection()
           selected = cards.contains(where: { $0.id == card.id }) ? card.id : nil
@@ -2005,7 +2007,14 @@ struct Reader: View {
     return PaneTool(title: redo ? "Redo" : "Undo", icon: redo ? "arrow.uturn.forward" : "arrow.uturn.backward",
                     width: width, style: .history) {
       store.run {
-        if let id = try mapHistory.reverse(redoing: redo, db: db) { try finishMove(id) }
+        let restoring = !redo && mapHistory.restoresDeletedNote
+        if let id = try mapHistory.reverse(redoing: redo, db: db) {
+          try finishMove(id)
+          if restoring, selected == id {
+            focusMapCard(id)
+            mapActions.toolbarID = id
+          }
+        }
       }
     }.disabled(label == nil).accessibilityValue(label ?? "Unavailable")
       .keyboardShortcut("z", modifiers: redo ? [.command, .shift] : .command)

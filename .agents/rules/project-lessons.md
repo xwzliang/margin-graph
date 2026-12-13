@@ -3276,3 +3276,14 @@ After Undo Delete Emphasis, XCTest on iPhone can request an accessibility
 scroll to the stationary Find field and report a hit point of (-1, -1).
 Tap the visible field center, verify the resulting query and exercise
 the restored emphasis. This checks what a finger can actually reach.
+
+### Undoing notebook deletions on iOS
+
+Record a deletion in the same history as title edits and branch moves.
+Otherwise Undo after a deletion edits the previous card. Capture the stored
+row before deleting it, since editor drafts and projected parents can differ
+from SQLite. Save only the changed parent and mind-link fields of neighboring
+cards so a later comment survives restoration. Deck memberships cascade on
+delete, but review schedules remain. Restore membership timestamps directly
+to preserve ordering. Validate graph changes inside the write transaction
+and move the history entry only after commit succeeds.
