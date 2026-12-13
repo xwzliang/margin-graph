@@ -3309,3 +3309,18 @@ formatted comments with their plain text and passages with their marks.
 Check for changed fields and reused link IDs inside the same transaction.
 Remove an automatically created review schedule only if it is still
 untouched and the card has no remaining deck memberships.
+
+### Check the full action bounds in the fitted card editor
+
+In the 440 × 520 iPad editor, the standalone formatting row and form
+insets put the bottom of Delete 45.5 points below the sheet even for a
+short plain card. Put the formatting action in the comments heading
+and keep room for a 44-point tap without covering the text editor.
+Preserve scrolling for excerpts, images, rich text and additional tags.
+
+Measure the entire action against the form before scrolling. After a
+rotation, wait for the sheet to recenter before tapping a swatch. The
+orientation notification can arrive while the controls are still moving.
+Scroll through the form’s side margin in UI tests. A drag starting
+25 points from its left edge landed inside Add tag on the fitted iPad
+sheet and left the lower card links row offscreen.

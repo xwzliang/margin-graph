@@ -5089,8 +5089,11 @@ private func tapCardEditorButton(_ label: String, in app: XCUIApplication,
       let down = button.exists && button.frame.midY < visible.midY
       let shift = min(150, visible.height / 3)
       let origin = app.coordinate(withNormalizedOffset: .zero)
-      let start = origin.withOffset(CGVector(dx: bounds.minX + 25, dy: visible.midY + (down ? -shift : shift)))
-      let end = origin.withOffset(CGVector(dx: bounds.minX + 25, dy: visible.midY + (down ? shift : -shift)))
+      // Stay in the form margin. Drags inside Add tag or a text editor can
+      // be consumed by the field before the form scrolls.
+      let gutter = bounds.minX + 8
+      let start = origin.withOffset(CGVector(dx: gutter, dy: visible.midY + (down ? -shift : shift)))
+      let end = origin.withOffset(CGVector(dx: gutter, dy: visible.midY + (down ? shift : -shift)))
       start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
     }
   }
@@ -6343,9 +6346,35 @@ extension MobileTests {
     shot.name = "Card editor layout"
     shot.lifetime = .keepAlways
     add(shot)
+    let form = app.collectionViews["cardEditor.form"].firstMatch
+    func checkPlainCardActions(landscape: Bool) {
+      let positioned = NSPredicate { _, _ in
+        let window = app.frame
+        return (window.width > window.height) == landscape && form.exists
+          && abs(form.frame.midX - window.midX) < 1
+      }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: positioned, object: app)],
+                                  timeout: 4), .completed)
+      for name in ["Delete card", "Formatted notes"] {
+        let button = app.buttons[name].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 4), name)
+        XCTAssertTrue(form.frame.contains(button.frame), "\(name) \(button.frame) outside \(form.frame)")
+        XCTAssertTrue(button.isHittable, name)
+        XCTAssertGreaterThanOrEqual(button.frame.height, 44, name)
+        XCTAssertGreaterThanOrEqual(button.frame.width, 44, name)
+        XCTAssertFalse(button.frame.intersects(notes.frame), name)
+      }
+    }
+    checkPlainCardActions(landscape: pad)
+    if pad {
+      device.orientation = .portrait
+      checkPlainCardActions(landscape: false)
+      device.orientation = .landscapeLeft
+      checkPlainCardActions(landscape: true)
+    }
     app.buttons["More colors"].tap()
     let teal = app.buttons["Teal"].firstMatch
-    XCTAssertTrue(app.frame.contains(teal.frame))
+    XCTAssertTrue(teal.waitForExistence(timeout: 4) && form.frame.contains(teal.frame))
     teal.tap()
     app.buttons["Cancel"].tap()
     open()

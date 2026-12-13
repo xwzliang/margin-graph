@@ -182,18 +182,24 @@ public struct CardEditorSheet: View {
     }
 }
 
-struct CardEditorSection<Content: View>: View {
+struct CardEditorSection<Accessory: View, Content: View>: View {
     let title: String
+    let accessory: () -> Accessory
     @ViewBuilder let content: () -> Content
 
-    init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
+    init(_ title: String, @ViewBuilder accessory: @escaping () -> Accessory = { EmptyView() },
+         @ViewBuilder content: @escaping () -> Content) {
         self.title = title
+        self.accessory = accessory
         self.content = content
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            HStack {
+                Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                accessory()
+            }
             content()
         }
     }

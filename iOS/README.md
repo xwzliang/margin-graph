@@ -600,11 +600,15 @@ device builds. The Mac app still builds through Swift Package Manager.
   your finger during the hold drags the branch in tree layout.
   The menu scrolls inside the map pane in short windows.
 - **Edit Details…** opens the card editor. Its first six color swatches,
-  title, comments, and tags follow the Mac layout. **More colors** opens
-  the extended mobile palette. You can add tags individually or enter
+  title, comments, and tags follow the Mac layout. **Formatted notes**
+  sits beside **Comments & Notes** and uses just the Aa icon when space
+  is tight. **More colors** opens the extended mobile palette.
+  You can add tags individually or enter
   several separated by commas and save. Scroll down for card links,
   review decks, and document actions. On iPadOS 18 and later, a regular
-  window uses the Mac sheet dimensions when they fit. Compact windows
+  window uses the Mac sheet dimensions when they fit. **Delete Note Card**
+  fits below the tags on a plain card. Scroll for it on longer cards,
+  such as those with images or excerpts. Compact windows
   use the available screen width. With a hardware keyboard, Return saves
   when no text field is active. While writing, Return starts a new line
   or adds the tag you typed. Escape or Command-period cancels the active

@@ -782,7 +782,20 @@ struct Editor: View {
                 excerptInput
               }
             }
-            CardEditorSection("Comments & Notes") {
+            CardEditorSection("Comments & Notes", accessory: {
+              Spacer(minLength: 4)
+              Button(action: openFormatting) {
+                ViewThatFits(in: .horizontal) {
+                  Label("Formatted notes", systemImage: "textformat").fixedSize()
+                  Image(systemName: "textformat")
+                }
+                .font(.subheadline)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.borderless)
+              .accessibilityLabel("Formatted notes")
+            }) {
               if (card.richComments ?? []).isEmpty {
                 TextEditor(text: $card.notesText).font(.system(size: 12))
                   .focused($writing, equals: .notes)
@@ -801,11 +814,11 @@ struct Editor: View {
                 NotePreview(card: card).lineLimit(12)
                   .modifier(CardWritingBox(minHeight: 110))
               }
-              Button("Formatted notes", systemImage: "textformat", action: openFormatting)
-                .buttonStyle(.borderless)
             }
+            .listRowInsets(EdgeInsets())
             CardEditorTags(tags: $card.tags, input: $tagInput, acceptsCommaSeparated: true)
               .background { CardWritingViewport() }
+              .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
             if original != nil {
               VStack(alignment: .leading, spacing: 4) {
                 Divider()
@@ -816,11 +829,12 @@ struct Editor: View {
                 .buttonStyle(.plain).foregroundStyle(.red)
                 .accessibilityIdentifier("Delete card")
               }
+              .listRowInsets(EdgeInsets())
             }
           }
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
-          .listRowInsets(EdgeInsets(top: 9, leading: 0, bottom: 9, trailing: 0))
+          .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         }
         Section("Organize") {
           if original == nil, let layer, let anchor = cards.first(where: { $0.id == layer }) {
@@ -873,7 +887,7 @@ struct Editor: View {
       }
       .scrollContentBackground(.hidden)
       .background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
-      .contentMargins(.top, 10, for: .scrollContent)
+      .contentMargins(.top, 8, for: .scrollContent)
       .scrollDismissesKeyboard(.immediately)
       .accessibilityIdentifier("cardEditor.form")
       .toolbarBackground(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.96), for: .navigationBar)
