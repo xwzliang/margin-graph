@@ -7525,6 +7525,39 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testCloseFindBesideDividerWithKeyboard() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-documentRight", "NO", "-stackNotebookPanes", "NO"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(divider.waitForExistence(timeout: 6))
+    let x = divider.frame.midX
+    app.buttons["Find"].tap()
+    let field = app.textFields["Find in PDF"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("notes")
+    XCTAssertTrue(app.staticTexts["pdf.find.count"].waitForExistence(timeout: 5))
+    let tab = app.buttons["Document tab Field notes"]
+    if divider.exists { XCTAssertGreaterThanOrEqual(divider.frame.minY, tab.frame.maxY - 1) }
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Find beside divider"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tapVisibleCenter(app.buttons["Close PDF Find"], in: app)
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(tab.isHittable)
+    XCTAssertTrue(divider.waitForExistence(timeout: 5))
+    XCTAssertEqual(divider.frame.midX, x, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(divider.frame.minY, tab.frame.maxY - 1)
+  }
+
   func testPDFFindInResizedSplit() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -7555,7 +7588,7 @@ extension MobileTests {
       let frame = bar.frame
       XCTAssertTrue(app.frame.contains(frame))
       XCTAssertEqual(frame.height, 44, accuracy: 1)
-      XCTAssertGreaterThanOrEqual(frame.minX, divider.frame.midX - 1)
+      XCTAssertGreaterThanOrEqual(frame.minX, (divider.exists ? divider.frame.midX : equal) - 1)
       XCTAssertGreaterThanOrEqual(frame.minY, app.buttons["Find"].frame.maxY - 1)
       XCTAssertLessThanOrEqual(frame.maxY, app.buttons["Document tab Field notes"].frame.minY + 1)
       XCTAssertEqual(field.value as? String, "notes")

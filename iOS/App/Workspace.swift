@@ -48,11 +48,24 @@ struct PaneSplit {
   }
 }
 
+// Resolve the real tab edge after Find wraps or the keyboard resizes the panes.
+struct DocumentTabBottom: PreferenceKey {
+  static var defaultValue: Anchor<CGPoint>? { nil }
+  static func reduce(value: inout Anchor<CGPoint>?, nextValue: () -> Anchor<CGPoint>?) {
+    value = nextValue() ?? value
+  }
+}
+
 extension NotebookDivider {
   // Leave the lower corner of a short landscape canvas free for its overview.
   static func centerY(height: CGFloat) -> CGFloat {
     let clearance = MapControlMetrics.leading + OverviewProjection.size.height + touchSize / 2 + MapCornerLayout.gap
     return min(height * heightFraction, max(height / 2, height - clearance))
+  }
+
+  static func gripCenter(height: CGFloat, below header: CGFloat) -> CGFloat? {
+    guard height - header >= touchSize else { return nil }
+    return min(height - touchSize / 2, max(centerY(height: height), header + touchSize / 2))
   }
 
   static func scrollClearance(height: CGFloat, across: Bool) -> MapScrollbars.Clearance {
@@ -70,6 +83,7 @@ extension NotebookDivider {
 // Only the grip reads the live drag. PDFKit and the map resize once on release.
 private struct PaneHandle: View {
   let split: PaneSplit
+  let tabs: Anchor<CGPoint>?
   @Binding var fraction: Double
   let hideDocument: () -> Void
   let hideCards: () -> Void
@@ -142,7 +156,7 @@ private struct PaneHandle: View {
       split.moved(split.documentDelta(translation ?? 0)) - split.document)
     GeometryReader { proxy in
       let x = across ? center : proxy.size.width / 2
-      let y = across ? NotebookDivider.centerY(height: proxy.size.height) : center
+      let y = across ? NotebookDivider.gripCenter(height: proxy.size.height, below: tabs.map { proxy[$0].y } ?? 0) : center
       ZStack(alignment: .topLeading) {
         Rectangle().fill(scheme == .dark ? Color(uiColor: .separator) : MarginNoteTheme.separatorColor)
           .frame(width: across ? PaneSplit.gap : proxy.size.width, height: across ? proxy.size.height : PaneSplit.gap)
@@ -155,8 +169,10 @@ private struct PaneHandle: View {
             .offset(x: across ? center + preview - 1 : 0, y: across ? 0 : center + preview - 1)
             .allowsHitTesting(false)
         }
-        grip.offset(x: x - NotebookDivider.reach + (across ? preview : 0),
-                    y: y - NotebookDivider.touchSize / 2 + (across ? 0 : preview))
+        if let y {
+          grip.offset(x: x - NotebookDivider.reach + (across ? preview : 0),
+                      y: y - NotebookDivider.touchSize / 2 + (across ? 0 : preview))
+        }
       }
     }
   }
@@ -164,23 +180,25 @@ private struct PaneHandle: View {
 
 private struct PaneRestore: View {
   let leading: Bool
+  let tabs: Anchor<CGPoint>?
   let restore: () -> Void
 
   var body: some View {
     GeometryReader { proxy in
       let size = NotebookDivider.touchSize
-      Button(action: restore) {
-        NotebookDivider.restore(leading: leading)
-          .frame(width: size, height: size, alignment: leading ? .leading : .trailing)
-          .contentShape(Rectangle())
+      if let y = NotebookDivider.gripCenter(height: proxy.size.height, below: tabs.map { proxy[$0].y } ?? 0) {
+        Button(action: restore) {
+          NotebookDivider.restore(leading: leading)
+            .frame(width: size, height: size, alignment: leading ? .leading : .trailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Restore Split View")
+        .simultaneousGesture(DragGesture(minimumDistance: 8).onEnded { value in
+          if (leading ? value.translation.width : -value.translation.width) >= 8 { restore() }
+        })
+        .offset(x: leading ? 0 : proxy.size.width - size, y: y - size / 2)
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Restore Split View")
-      .simultaneousGesture(DragGesture(minimumDistance: 8).onEnded { value in
-        if (leading ? value.translation.width : -value.translation.width) >= 8 { restore() }
-      })
-      .offset(x: leading ? 0 : proxy.size.width - size,
-              y: NotebookDivider.centerY(height: proxy.size.height) - size / 2)
     }
   }
 }
@@ -378,10 +396,10 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
               .clipped().contentShape(Rectangle())
           }
         }
-        .overlay(alignment: .topLeading) {
+        .overlayPreferenceValue(DocumentTabBottom.self) { tabs in
           if both {
             PaneHandle(
-              split: split, fraction: fraction,
+              split: split, tabs: tabs, fraction: fraction,
               hideDocument: {
                 findingText.wrappedValue = false
                 if three { mode = showOutline ? "Outline" : "Map" }
@@ -394,7 +412,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
             ).id(across).id(swapRevision)
               .allowsHitTesting(!drawing).accessibilityHidden(drawing)
           } else if showRestore {
-            PaneRestore(leading: reading == split.reversed) {
+            PaneRestore(leading: reading == split.reversed, tabs: tabs) {
               visible.wrappedValue = true
               if reading { mode = lastStudy }
             }

@@ -2717,6 +2717,7 @@ struct Reader: View {
     .frame(height: 44)
     .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.93))
     .overlay(alignment: .bottom) { Divider() }
+    .anchorPreference(key: DocumentTabBottom.self, value: .bottom) { $0 }
   }
 
   // An earlier tab can disappear or the user can reselect the current

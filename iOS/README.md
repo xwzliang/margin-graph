@@ -378,8 +378,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   page break. Swapping panes moves each toolbar with its content.
   Drag anywhere on the divider capsule to resize, double-tap it for equal
   panes, or tap an arrow to collapse that side. The capsule sits 74% down
-  the window as on Mac. Short landscape windows move it up to clear the
-  map controls. Stacked panes use up and down arrows.
+  the window as on Mac. In short landscape windows it stays below the
+  document tabs and moves up to clear the map controls when possible.
+  If the keyboard leaves less than 44 points below the tabs, the grip
+  hides until space returns. Stacked panes use up and down arrows.
   In side-by-side layouts, tap the tab on the collapsed edge or drag it
   inward to restore the previous split. The MindMap grid
   follows the cards as you pan and zoom, using the same spacing as on Mac.

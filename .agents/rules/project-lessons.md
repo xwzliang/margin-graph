@@ -2261,6 +2261,17 @@ unrelated entry leaves the reader's manual scroll alone. Test a list
 longer than the panel on both platforms, including adding the current
 page after scrolling away and removing the bookmark after a jump.
 
+### Keep the split grip clear of PDF Find
+
+On a landscape iPhone the keyboard can leave just 173 points for both
+panes. The divider's invisible collapse target covered the center of
+Close PDF Find when the document was on the left. Resolve the bottom
+of the actual document tabs in the overlay, including any extra Find
+row. Move both the grip and edge restore control below that boundary.
+Keep the separator and pane widths when the full 44-point grip cannot
+fit. Tap the X by screen coordinate while typing and verify both panes
+are still visible when the keyboard leaves.
+
 ### PDF outline navigation on continuous ebook pages
 
 Two outline headings can share a printed page and have different destination
