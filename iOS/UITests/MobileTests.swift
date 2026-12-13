@@ -5853,6 +5853,14 @@ extension MobileTests {
   }
 
   func testReopenPDFAtReadingOffset() {
+    checkReadingOffsetAfterReopening(switchModes: false)
+  }
+
+  func testPDFDisplayModeRoundTripKeepsReadingOffset() {
+    checkReadingOffsetAfterReopening(switchModes: true)
+  }
+
+  private func checkReadingOffsetAfterReopening(switchModes: Bool) {
     continueAfterFailure = false
     let device = XCUIDevice.shared
     let original = device.orientation
@@ -5876,14 +5884,35 @@ extension MobileTests {
                 withVelocity: .slow, thenHoldForDuration: 0.4)
     let scrolled = heading.frame.midY
     XCTAssertLessThan(scrolled, initial - 15)
-    app.buttons["Back"].firstMatch.tap()
-    open()
+    if switchModes {
+      func capture(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+      }
+      capture("Continuous before switch")
+      for mode in ["Single Page", "Continuous Scroll"] {
+        app.buttons["Document Options"].firstMatch.tap()
+        let button = app.buttons[mode].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertFalse(button.isSelected)
+        XCTAssertTrue(button.isHittable && app.frame.contains(button.frame))
+        button.tap()
+        XCTAssertTrue(button.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(pdfTab(at: "1 / 2", in: app).exists)
+        if mode == "Single Page" { capture("Single Page") }
+      }
+    } else {
+      app.buttons["Back"].firstMatch.tap()
+      open()
+    }
     let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       abs(heading.frame.midY - scrolled) <= 4
     }, object: nil)
     let result = XCTWaiter.wait(for: [restored], timeout: 4)
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-    shot.name = "Restored PDF reading offset"
+    shot.name = switchModes ? "Continuous after switch" : "Restored PDF reading offset"
     shot.lifetime = .keepAlways
     add(shot)
     XCTAssertEqual(result, .completed, "Initial \(initial), scrolled \(scrolled), reopened \(heading.frame.midY)")

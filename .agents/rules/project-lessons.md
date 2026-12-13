@@ -3364,3 +3364,14 @@ and for saving. Ignore intermediate page notifications during layout.
 Clear the remembered position on navigation, even if both pages fit and
 the jump cannot move the scroll view. Test the actual PDF coordinates
 after shrinking, not just the value returned for persistence.
+
+### Preserve the continuous reading edge when changing PDF modes
+
+Switching to Single Page fits the active page and loses the original
+scroll offset on both Mac and mobile. The page badge and selection can
+stay correct even when the passage moves. Save the active page and the
+continuous top edge separately before PDFKit lays out Single Page.
+Use page identity to validate a return and discard the saved edge when
+the user navigates, including an explicit jump to the same page.
+Check a real heading before and after the switch and a page break where
+the previous page is still visible above the active page.

@@ -1,6 +1,28 @@
 import PDFKit
 import SwiftUI
 
+// Single Page fits the active page to the pane. Returning to Continuous
+// Scroll needs the old top edge, which can be on the preceding page.
+@MainActor
+struct PDFModeReturnPoint {
+    private let activePage: PDFPage
+    private let destination: PDFDestination
+
+    init?(activePage: PDFPage?, edge: (index: Int, offset: CGFloat)?) {
+        guard let activePage, let edge,
+              let page = activePage.document?.page(at: edge.index) else { return nil }
+        let box = page.bounds(for: .cropBox)
+        self.activePage = activePage
+        destination = PDFDestination(page: page, at: CGPoint(x: box.minX, y: box.maxY - edge.offset))
+    }
+
+    func destination(for page: PDFPage?) -> PDFDestination? {
+        guard page === activePage, let document = activePage.document,
+              destination.page?.document === document else { return nil }
+        return destination
+    }
+}
+
 extension PDFView {
     // The badge can already show page two while the top edge is on page one.
     // Measure the exact edge so each save/restore cycle uses the same point.

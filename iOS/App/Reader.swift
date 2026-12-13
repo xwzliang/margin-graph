@@ -345,6 +345,7 @@ private struct PageCards: Identifiable {
     let scale: CGFloat
   }
   private var anchor: ReadingAnchor?
+  fileprivate var modeReturnPoint: PDFModeReturnPoint?
   fileprivate var isRestoringPosition = false
 
   fileprivate var preservedAnchor: ReadingAnchor? {
@@ -367,6 +368,7 @@ private struct PageCards: Identifiable {
   fileprivate func beginNavigation() {
     pendingReadingOffset = nil
     anchor = nil
+    modeReturnPoint = nil
   }
 
   var readingPage: PDFPage? {
@@ -519,12 +521,25 @@ extension PDFView {
     guard mode != displayMode else { return }
     // PDFKit may publish a different current page while rebuilding its layout.
     let target = page
+    let active = view.document?.page(at: target)
+    let saved = mode == .singlePage
+      ? PDFModeReturnPoint(activePage: active, edge: view.positionForSaving()) : nil
+    let destination = view.modeReturnPoint?.destination(for: active)
     let selection = view.currentSelection
+    view.isRestoringPosition = true
+    defer { view.isRestoringPosition = false }
     view.displayMode = mode == .continuous ? .singlePageContinuous : .singlePage
     applyPageAppearance()
     view.autoScales = true
     view.layoutDocumentView()
     displayPage(target)
+    view.modeReturnPoint = saved
+    if mode == .continuous, let destination {
+      view.go(to: destination)
+      view.layoutIfNeeded()
+      view.rememberAnchor(destination, page: active)
+      NotificationCenter.default.post(name: .readerPageActivity, object: view)
+    }
     if let selection { view.setCurrentSelection(selection, animate: false) }
   }
 

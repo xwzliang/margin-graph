@@ -424,6 +424,40 @@ final class StudyTests: XCTestCase {
     XCTAssertEqual(pages.page, 1)
   }
 
+  @MainActor func testDisplayModeReturnsToPassageUntilNavigation() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let pages = Pages()
+    let view = pages.view
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 480, height: 340)
+    host.layoutIfNeeded()
+    pages.show(book, library: library, cards: [])
+    let first = try XCTUnwrap(view.document?.page(at: 0))
+    let point = CGPoint(x: 0, y: first.bounds(for: .cropBox).maxY - 125)
+    view.go(to: PDFDestination(page: first, at: point))
+    view.layoutIfNeeded()
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 125, accuracy: 2)
+    for _ in 0..<2 {
+      pages.setDisplayMode(.singlePage)
+      pages.setDisplayMode(.continuous)
+      let restored = try XCTUnwrap(view.readingPositionAtTop())
+      XCTAssertEqual(restored.index, 0)
+      XCTAssertEqual(restored.offset, 125, accuracy: 2)
+    }
+    pages.setDisplayMode(.singlePage)
+    pages.go(1)
+    pages.setDisplayMode(.continuous)
+    XCTAssertEqual(pages.page, 1)
+    XCTAssertTrue(view.currentPage === view.document?.page(at: 1))
+    pages.go(0)
+    view.go(to: PDFDestination(page: first, at: point))
+    pages.setDisplayMode(.singlePage)
+    pages.go(0)
+    pages.setDisplayMode(.continuous)
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 0, accuracy: 2)
+  }
+
   @MainActor func testDisplayModeKeepsPageAndSelection() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
@@ -3695,6 +3729,17 @@ extension StudyTests {
     let after = try XCTUnwrap(view.visibleReadingPosition())
     XCTAssertEqual(after.index, before.index)
     XCTAssertEqual(after.offset, before.offset, accuracy: 2)
+
+    // The host normally publishes this page through PDFViewPageChanged.
+    pages.page = pdf.index(for: try XCTUnwrap(view.readingPage))
+    XCTAssertEqual(pages.page, 1)
+    pages.setDisplayMode(.singlePage)
+    XCTAssertTrue(view.currentPage === second)
+    pages.setDisplayMode(.continuous)
+    XCTAssertTrue(view.readingPage === second)
+    let returned = try XCTUnwrap(view.readingPositionAtTop())
+    XCTAssertEqual(returned.index, before.index)
+    XCTAssertEqual(returned.offset, before.offset, accuracy: 2)
   }
 
   @MainActor func testResizePreservesOnlyAnOnscreenPassage() throws {

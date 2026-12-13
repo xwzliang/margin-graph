@@ -1159,6 +1159,62 @@ final class PDFTests: XCTestCase {
         }
     }
 
+    func testDisplayModeReturnsToContinuousReadingEdge() async throws {
+        let document = PDFDocument()
+        for index in 0..<3 {
+            let page = PDFPage()
+            page.setBounds(CGRect(x: 0, y: 0, width: 420, height: 590), for: .mediaBox)
+            document.insert(page, at: index)
+        }
+        let frame = CGRect(x: 0, y: 0, width: 720, height: 740)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let reader = InteractivePDFView(frame: frame)
+        window.contentView?.addSubview(reader)
+        reader.autoScales = true
+        reader.displayMode = .singlePageContinuous
+        reader.document = document
+        reader.layoutSubtreeIfNeeded()
+
+        for offset: CGFloat in [125, 505] {
+            if offset == 505 {
+                // Start on the second page and scroll back a little. A
+                // destination on page one explicitly activates that page.
+                let second = try XCTUnwrap(document.page(at: 1))
+                reader.go(to: second)
+                reader.layoutSubtreeIfNeeded()
+                let scroll = try XCTUnwrap(reader.activeScrollView)
+                let clip = scroll.contentView
+                var origin = clip.bounds.origin
+                let point = reader.convert(CGPoint(x: 0, y: 590 - offset), from: try XCTUnwrap(document.page(at: 0)))
+                origin.y += clip.convert(point, from: reader).y - clip.convert(reader.readingEdge, from: reader).y
+                clip.scroll(to: origin)
+                scroll.reflectScrolledClipView(clip)
+            } else {
+                reader.restorePosition(pageIndex: 0, pageOffsetY: offset)
+            }
+            try await Task.sleep(for: .milliseconds(250))
+            let before = try XCTUnwrap(reader.currentVisiblePosition())
+            XCTAssertEqual(before.pageIndex, 0)
+            XCTAssertEqual(before.pageOffsetY, offset, accuracy: 2)
+            let active = try XCTUnwrap(reader.currentPage)
+            if offset == 505 { XCTAssertTrue(active === document.page(at: 1)) }
+            reader.setReaderDisplayMode(.singlePage)
+            XCTAssertTrue(reader.currentPage === active)
+            reader.setReaderDisplayMode(.continuous)
+            reader.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(250))
+            let restored = try XCTUnwrap(reader.currentVisiblePosition())
+            XCTAssertEqual(restored.pageIndex, 0)
+            XCTAssertEqual(restored.pageOffsetY, offset, accuracy: 2)
+            XCTAssertTrue(reader.currentPage === active)
+        }
+        reader.setReaderDisplayMode(.singlePage)
+        let last = try XCTUnwrap(document.page(at: 2))
+        reader.go(to: last)
+        reader.setReaderDisplayMode(.continuous)
+        XCTAssertTrue(reader.currentPage === last)
+    }
+
     func testSplitResizePreservesPDFReadingEdge() async throws {
         let document = PDFDocument()
         for index in 0..<3 {

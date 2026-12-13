@@ -590,7 +590,7 @@ public struct PDFReaderView: NSViewRepresentable {
         }
         view.onPositionChanged = onPositionChanged
 
-        view.displayMode = displayMode == .continuous ? .singlePageContinuous : .singlePage
+        view.setReaderDisplayMode(displayMode)
         view.pageBreakMargins = NSEdgeInsets(top: 0.25, left: 0, bottom: 0.25, right: 0)
         view.backgroundColor = NSColor(white: 0.92, alpha: 1.0)
         view.applySubtlePageSeparators()
@@ -627,6 +627,7 @@ public struct PDFReaderView: NSViewRepresentable {
         } else if context.coordinator.lastPageIndex != currentPageIndex {
             context.coordinator.lastPageIndex = currentPageIndex
             if let page = view.document?.page(at: currentPageIndex) {
+                view.modeReturnPoint = nil
                 view.go(to: page)
             }
         }
@@ -663,6 +664,7 @@ public struct PDFReaderView: NSViewRepresentable {
                           let page = match.pages.first else { return }
                     let pageIndex = document.index(for: page)
                     guard pageIndex != NSNotFound else { return }
+                    view.modeReturnPoint = nil
                     view.setCurrentSelection(match, animate: true)
                     view.go(to: match)
                     coordinator.lastPageIndex = pageIndex
@@ -874,10 +876,12 @@ public struct PDFReaderView: NSViewRepresentable {
                 queue: .main
             ) { [weak self, weak view] _ in
                 MainActor.assumeIsolated {
-                    guard let self, let view, let doc = view.document, let current = view.currentPage else { return }
+                    guard let self, let view, !view.isChangingDisplayMode,
+                          let doc = view.document, let current = view.currentPage else { return }
                     let idx = doc.index(for: current)
                     if idx != NSNotFound {
                         if self.parent.currentPageIndex != idx {
+                            view.modeReturnPoint = nil
                             self.lastPageIndex = idx
                             self.parent.currentPageIndex = idx
                             self.parent.onScroll?()
@@ -902,6 +906,34 @@ public struct PDFReaderView: NSViewRepresentable {
 }
 
 public final class InteractivePDFView: PDFView {
+    fileprivate var modeReturnPoint: PDFModeReturnPoint?
+    fileprivate var isChangingDisplayMode = false
+
+    func setReaderDisplayMode(_ mode: PDFReaderDisplayMode) {
+        let next: PDFDisplayMode = mode == .continuous ? .singlePageContinuous : .singlePage
+        guard next != displayMode else { return }
+        let active = currentPage
+        let destination = modeReturnPoint?.destination(for: active)
+        modeReturnPoint = mode == .singlePage
+            ? PDFModeReturnPoint(activePage: active, edge: readingPositionAtTop()) : nil
+        let restoring = isRestoringPosition
+        isChangingDisplayMode = true
+        isRestoringPosition = true
+        defer {
+            isRestoringPosition = restoring
+            isChangingDisplayMode = false
+        }
+        displayMode = next
+        autoScales = true
+        layoutDocumentView()
+        if let active { go(to: active) }
+        if mode == .continuous, let destination, let page = destination.page,
+           let scroll = activeScrollView {
+            // Going directly to the edge page would also activate it.
+            alignReadingEdge(destination.point, on: page, in: scroll)
+        }
+    }
+
     public var onPositionChanged: ((Int, CGFloat) -> Void)?
     internal var isRestoringPosition: Bool = false
     private var pendingRestorePosition: (pageIndex: Int, pageOffsetY: CGFloat)? = nil
@@ -1097,6 +1129,13 @@ public final class InteractivePDFView: PDFView {
         isRestoringPosition = true
         defer { isRestoringPosition = restoring }
         super.setFrameSize(newSize)
+        alignReadingEdge(point, on: page, in: scroll, atStart: atStart)
+    }
+
+    private func alignReadingEdge(_ point: CGPoint, on page: PDFPage,
+                                  in scroll: NSScrollView, atStart: Bool = false) {
+        let clip = scroll.contentView
+        let top = clip.isFlipped ? \CGRect.minY : \CGRect.maxY
         let projectedY = atStart ? clip.documentRect[keyPath: top]
             : clip.convert(convert(point, from: page), from: self).y
         var target = clip.bounds
@@ -1112,6 +1151,7 @@ public final class InteractivePDFView: PDFView {
               let page = doc.page(at: target.pageIndex) else { return }
 
         // Always navigate to page first so that PDFKit loads/renders that page
+        modeReturnPoint = nil
         go(to: page)
 
         // If target bounds are empty or near-zero, treat as page jump (show top of page)
@@ -1211,6 +1251,7 @@ public final class InteractivePDFView: PDFView {
     }
 
     fileprivate func prepareForDocumentChange() {
+        modeReturnPoint = nil
         if scrollPositionDebounceWorkItem != nil, !isRestoringPosition, let position = currentVisiblePosition() {
             onPositionChanged?(position.pageIndex, position.pageOffsetY)
         }

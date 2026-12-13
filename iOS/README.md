@@ -179,8 +179,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   size. **More document actions** opens a scrollable list with a back
   button. When the study pane is hidden, **Notebook Settings** is also
   available in the main menu. The checkmark shows **Continuous Scroll**
-  or **Single Page**. The choice applies across tabs in the open reader. Switching
-  modes keeps the page and text selection. In Continuous Scroll, rotating
+  or **Single Page**. The choice applies across tabs in the open reader.
+  Switching modes keeps the page and text selection. Returning to
+  Continuous Scroll restores the same passage unless you navigated
+  elsewhere in Single Page. In Continuous Scroll, rotating
   the device or resizing the reader keeps your place in the PDF, even if
   you have moved away from the selected card. The same panel imports PDF
   highlights and opens replacement, restore and redo previews. Restore
