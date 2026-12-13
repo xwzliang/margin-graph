@@ -224,6 +224,11 @@ struct Study: View {
   @State private var freeformDrag = FreeformDrag()
   private var arranging: Bool { position.arranging }
   @State private var keys = MapKeyboardFocus()
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+  @State private var assistiveTouch = UIAccessibility.isAssistiveTouchRunning
+
   var body: some View {
     let searching = map && search.presented && !search.query.isEmpty
     let rows = Branch.rows(cards, expanded: !map && !query.isEmpty, revealing: matchIDs)
@@ -247,7 +252,8 @@ struct Study: View {
     } else if map {
       let visibleCards = rows.map(\.card)
       let cardWidth = TreeLayoutConfiguration().nodeSize.width
-      let fitsDock = cardWidth >= MapCardDock.requiredWidth(buttons: 3, scale: zoom)
+      let metrics = MapControlMetrics(largeTargets: typeSize.isAccessibilitySize || voiceOver || switchControl || assistiveTouch)
+      let fitsDock = cardWidth >= MapCardDock.minimumWidth(scale: zoom, metrics: metrics)
       let actions = arranging || position.selecting || search.previewOnly ? nil : rowID
       let dockID = fitsDock ? actions : nil
       let extra = dockID.map { [$0: MapCardDock.height(scale: zoom)] } ?? [:]
@@ -276,7 +282,7 @@ struct Study: View {
       }
       ZoomCanvas(
         memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil,
-        detachedRowID: fitsDock ? nil : actions,
+        controlMetrics: metrics, detachedRowID: fitsDock ? nil : actions,
         keyboard: keys, keyAction: { key in
           guard let edits else { return }
           guard let selected else {
@@ -375,6 +381,9 @@ struct Study: View {
           }
         }
       }.id(viewportMemory.map(ObjectIdentifier.init))
+        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.assistiveTouchStatusDidChangeNotification)) { _ in
+          assistiveTouch = UIAccessibility.isAssistiveTouchRunning
+        }
     } else {
       VStack {
         TextField("Search cards and tags", text: $query).textFieldStyle(.roundedBorder).padding(
@@ -1654,6 +1663,7 @@ private struct ZoomCanvas<Content: View>: View {
   let commit: (UUID, MapDrop) -> Void
   let history: MapHistory
   let browsing: Bool
+  let controlMetrics: MapControlMetrics
   let detachedRowID: UUID?
   let keyboard: MapKeyboardFocus
   let keyAction: (MapKey) -> Void
@@ -1695,15 +1705,6 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var resizeOrigin: CGPoint?
   @State private var viewportSize = CGSize.zero
   @State private var titleViewportHeight: CGFloat?
-  @Environment(\.dynamicTypeSize) private var typeSize
-  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-  @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
-  @State private var assistiveTouch = UIAccessibility.isAssistiveTouchRunning
-
-  private var controlMetrics: MapControlMetrics {
-    MapControlMetrics(largeTargets: typeSize.isAccessibilitySize || voiceOver || switchControl || assistiveTouch)
-  }
-
   @State private var fitRequest = 0
   @State private var fitCenter = CGPoint.zero
   @State private var zoomCenter: CGPoint?
@@ -1964,9 +1965,6 @@ private struct ZoomCanvas<Content: View>: View {
             .padding(.bottom, MapCornerLayout.zoomInset)
           }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.assistiveTouchStatusDidChangeNotification)) { _ in
-          assistiveTouch = UIAccessibility.isAssistiveTouchRunning
-        }
         .overlay(alignment: .bottomTrailing) {
           if !cards.isEmpty && corners.fits && showsCanvasControls(lift: corners.lift) {
             MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
@@ -2011,9 +2009,10 @@ private struct ZoomCanvas<Content: View>: View {
           }.allowsHitTesting(menu != nil)
         }
         if let id = detachedRowID, let card = cards.first(where: { $0.id == id }) {
+          let rowWidth = max(viewportSize.width, MapCardDock.minimumWidth(scale: 1, metrics: MapControlMetrics(largeTargets: true)))
           ScrollView(.horizontal, showsIndicators: false) {
-            MapCardDock(color: card.colorIndex, width: viewportSize.width) { action(id, $0) }
-              .frame(minWidth: viewportSize.width)
+            MapCardDock(color: card.colorIndex, width: rowWidth) { action(id, $0) }
+              .frame(width: rowWidth)
           }.fixedSize(horizontal: false, vertical: true)
         }
         if freeform && arranging {

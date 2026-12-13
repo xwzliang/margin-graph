@@ -424,14 +424,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   paper to write a note. VoiceOver offers **New Note** on the empty canvas.
   In an empty Outline, **New card** opens the same editor as the notebook
   menu. With audio or video open, it pauses playback and captures the time.
-- Tap a map card to show the floating toolbar and the blue action buttons along
-  its bottom edge. **Add Comment** opens the editor, **Link** edits text links,
-  and **Branch Style** cycles the card color. Zoom in for sibling, child and
-  deck shortcuts on the card itself. Those actions are also in the floating
-  toolbar. When a card is too small for three touch targets, its action row
-  moves below the map until there is room on the card again.
-  Tap the
-  pencil or tap the selected card again to edit. Tap empty space to hide
+- Tap a map card to show the floating toolbar. At 100% zoom, the blue buttons
+  along the card’s bottom edge let you add a sibling, add a child, add the
+  card to a review deck, add a comment, edit links and cycle the branch color.
+  All six are available immediately after saving a media excerpt, even with
+  the toolbar closed. If you zoom out or use larger accessibility controls,
+  the row moves below the map whenever the buttons need more room. It returns
+  to the card when they fit again.
+  Tap the pencil or tap the selected card again to edit. Tap empty space to hide
   the toolbar. With both panes visible, selection also jumps to the source.
   In Outline, the pencil edits a selection in split view and a tap opens
   the editor directly in a single pane.

@@ -1606,14 +1606,28 @@ extension MobileTests {
       let canvas = app.scrollViews["Mind map canvas"].firstMatch
       XCTAssertTrue(edit.waitForExistence(timeout: 4))
       capture(name)
-      for item in [layer, edit, comment] {
+      for item in [layer, edit] {
         XCTAssertTrue(item.isHittable, item.label)
         XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(item.frame), item.label)
       }
+      XCTAssertTrue(comment.isHittable)
       XCTAssertLessThanOrEqual(layer.frame.maxY, edit.frame.minY)
       XCTAssertFalse(edit.frame.intersects(comment.frame))
       XCTAssertLessThanOrEqual(edit.frame.maxY, app.buttons["Review branch"].firstMatch.frame.minY)
-      XCTAssertLessThanOrEqual(comment.frame.maxY, app.buttons["Zoom in"].firstMatch.frame.minY + 1)
+      let zoom = app.buttons["Zoom in"].firstMatch.frame
+      // Six 28 pt targets fit in the 192 pt strip from 87.5% up.
+      let percentage = app.buttons["Map zoom percentage"].firstMatch.label
+      guard let scale = Int(percentage.filter(\.isNumber)) else { return XCTFail(percentage) }
+      if scale < 88 {
+        XCTAssertEqual(comment.frame.minY, canvas.frame.maxY, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(comment.frame.minY, zoom.maxY)
+        XCTAssertEqual(comment.frame.width, 44, accuracy: 1)
+        XCTAssertTrue(app.frame.contains(comment.frame))
+        XCTAssertLessThanOrEqual(comment.frame.maxX, grip.frame.midX)
+      } else {
+        XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(comment.frame))
+        XCTAssertLessThanOrEqual(comment.frame.maxY, zoom.minY + 1)
+      }
     }
     app.buttons["Search MindMap"].tap()
     XCTAssertTrue(query.waitForExistence(timeout: 5))
@@ -1738,11 +1752,15 @@ extension MobileTests {
       XCTAssertTrue(practice.isHittable, practice.debugDescription)
       let canvas = app.scrollViews["Mind map canvas"].firstMatch
       XCTAssertEqual(practice.frame.midX, canvas.frame.midX, accuracy: 3)
-      // The layout slot includes the attached action row and connector clearance.
       let dock = app.buttons["Card row Add Comment"].firstMatch
       XCTAssertTrue(dock.isHittable)
       let selected = practice.frame.union(dock.frame)
-      XCTAssertEqual(selected.midY, canvas.frame.midY, accuracy: 12)
+      // The tree centers the layout slot. This fixture has 8 pt of connector
+      // clearance and a 20 pt tag allocation for a 14 pt badge. At high
+      // zoom the 27 pt row can also be taller than its button hit targets.
+      let scale = practice.frame.width / 220
+      let slotHeight = practice.frame.height + (8 + 20 - 14) * scale + max(27 * scale, 44)
+      XCTAssertEqual(practice.frame.minY + slotHeight / 2, canvas.frame.midY, accuracy: 3)
       XCTAssertTrue(canvas.frame.contains(selected))
     }
     let centered = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -4398,9 +4416,23 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
     app.buttons["Pause"].tap()
     capture("Created media card")
-    check(comment)
+    XCTAssertEqual(app.buttons["Map zoom percentage"].firstMatch.label, "100%")
+    var trailing = canvas.frame.minX
+    for name in ["Add Sibling Note (Return)", "Add Child Note (Tab)", "Add to Review Deck",
+                 "Add Comment", "Link", "Branch Style"] {
+      let button = app.buttons["Card row " + name].firstMatch
+      check(button)
+      XCTAssertEqual(button.frame.width, 32, accuracy: 1, name)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 43.5, name)
+      XCTAssertGreaterThanOrEqual(button.frame.minX, trailing - 1, name)
+      XCTAssertEqual(button.frame.midY, comment.frame.midY, accuracy: 1, name)
+      trailing = button.frame.maxX
+    }
     XCTAssertLessThan(canvas.frame.midX, timeline.frame.midX)
     XCTAssertFalse(edit.exists)
+    app.buttons["Card row Add to Review Deck"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Add to Review Deck"].waitForExistence(timeout: 5))
+    app.buttons["Cancel"].firstMatch.tap()
     comment.tap()
     let editor = app.navigationBars["Edit Card"]
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
@@ -4430,6 +4462,12 @@ extension MobileTests {
     paper.press(forDuration: 0.1, thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)))
     replay()
     XCTAssertEqual(comment.frame.midX, centered, accuracy: 2)
+    app.buttons["Card row Add Child Note (Tab)"].firstMatch.tap()
+    let title = app.descendants(matching: .any)["Card title"].firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    title.typeText("Listen again")
+    app.buttons["Save card title"].tap()
+    XCTAssertTrue(app.buttons["Listen again"].waitForExistence(timeout: 5))
   }
 
   func testScrubbingPausesInsideSavedExcerpt() {
@@ -5245,6 +5283,42 @@ extension MobileTests {
     checkPaste("Page note")
   }
 
+  func testCardRowWithAccessibilityText() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapDrag",
+                           "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    let zoom = app.buttons["Map zoom percentage"].firstMatch
+    XCTAssertTrue(zoom.waitForExistence(timeout: 5))
+    zoom.tap()
+    app.buttons["Observe"].firstMatch.tap()
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let sibling = app.buttons["Card row Add Sibling Note (Return)"].firstMatch
+    XCTAssertTrue(sibling.waitForExistence(timeout: 5))
+    XCTAssertEqual(zoom.label, "100%")
+    for name in ["Add Sibling Note (Return)", "Add Child Note (Tab)", "Add to Review Deck",
+                 "Add Comment", "Link", "Branch Style"] {
+      let button = app.buttons["Card row " + name].firstMatch
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name)
+      XCTAssertGreaterThanOrEqual(button.frame.minY, canvas.frame.maxY - 1)
+      XCTAssertGreaterThanOrEqual(button.frame.width, 43.5)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 43.5)
+    }
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Accessible card action row"
+    shot.lifetime = .keepAlways
+    add(shot)
+    sibling.tap()
+    let title = app.descendants(matching: .any)["Card title"].firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    title.typeText("Compare")
+    app.buttons["Save card title"].tap()
+    XCTAssertTrue(app.buttons["Compare"].waitForExistence(timeout: 5))
+  }
+
   func testSelectedCardActionRow() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -5266,6 +5340,8 @@ extension MobileTests {
     }
     tap("book-Field notes")
     chooseStudyMode("Map", in: app)
+    // Fit can open below the attachment threshold on compact screens.
+    tap("Map zoom percentage")
     tap("Observe")
     let canvas = app.scrollViews["Mind map canvas"]
     let comment = button("Card row Add Comment")
@@ -5371,8 +5447,10 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
+    // The card row also offers Add to Review Deck at 100% zoom.
+    let controls = app.buttons.matching(NSPredicate(format: "NOT (identifier BEGINSWITH %@)", "Card row "))
     func tap(_ label: String) {
-      let button = app.buttons[label].firstMatch
+      let button = controls[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 6), label + app.debugDescription)
       XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), label + app.debugDescription)
       button.tap()
@@ -5392,7 +5470,7 @@ extension MobileTests {
     shot.lifetime = .keepAlways
     add(shot)
     for name in ["New sibling", "New child", "Edit selected card", "Add to Review Deck", "Delete note"] {
-      XCTAssertTrue(canvas.frame.contains(app.buttons[name].frame), name)
+      XCTAssertTrue(canvas.frame.contains(controls[name].frame), name)
     }
     let compact = app.buttons["Change color"].exists
     if compact { tap("Change color") }

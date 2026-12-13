@@ -2090,6 +2090,14 @@ Opening a sheet alone does not establish that Files is available.
 
 - For inline title editing on iOS, give the colored header an exclusive double-tap and single-tap gesture. Keep the card’s normal activation and VoiceOver actions on the reading surface, and remove drag and selection gestures from the focused field. Treat an empty stored title as editable even when accessibility uses the excerpt as the card’s name. Undo a rename against the stored title so subsequent comment or position changes survive.
 
+- Check the selected card with the floating toolbar closed, especially
+  after saving a media excerpt. Sibling, child and deck must remain
+  available alongside comment, link and style. At 100% zoom the 220 pt
+  card fits six 32 × 44 pt targets after two 8 pt insets and a 12 pt
+  corner. Use the same minimum widths as the zoom controls (28 pt or
+  44 pt for accessibility). When they no longer fit, move the whole row
+  below the map with 44 pt targets and allow horizontal scrolling.
+
 - Size the MindMap action row in canvas coordinates. On mobile, divide the minimum touch target by the committed zoom and include the resulting row height in tree and freeform packing. Switch to pane controls when a scaled card cannot fit the buttons. Keep the inline title editor outside the selected card’s button group so showing or hiding that group preserves keyboard focus.
 
 - On a landscape iPad mini, the software keyboard can reduce a split reader's map to a few dozen points. While editing a title, measure the entire map pane before deciding whether to hide its zoom controls, then center the header if the full card exceeds the visible height. Measuring the scroll viewport for the hide decision can make the controls repeatedly disappear and reappear.
@@ -3051,6 +3059,14 @@ match priority over the saved origin during resizing. Preserve ordinary
 panning when search is closed. Check both scopes with a distant child on
 a zoomed freeform map. A correct result count can coexist with an empty
 viewport.
+
+Measure search centering against the zoomed layout slot. A tagged
+match reserves 20 pt for a roughly 14 pt badge plus 8 pt of connector
+clearance. The action row reserves at least 27 canvas points even when
+its buttons are shorter. On a landscape Mini at 179% the visible union
+of the card and a button ended up centered 13.5 screen points above the
+slot. Use the measured card width to convert those insets to screen
+points before checking the center.
 
 ### Selecting multiple MindMap cards
 

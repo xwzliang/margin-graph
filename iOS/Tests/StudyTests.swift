@@ -2291,6 +2291,27 @@ extension StudyTests {
     XCTAssertNil(try db.getCard(id: invalid.id))
   }
 
+  func testMapActionRowFitsAllSixButtonsAcrossZoomLevels() {
+    let card = TreeLayoutConfiguration().nodeSize.width
+    let standard = MapControlMetrics(largeTargets: false)
+    let accessible = MapControlMetrics(largeTargets: true)
+    XCTAssertEqual(MapCardDock.buttonWidth(in: card, scale: 1), 32)
+    XCTAssertLessThanOrEqual(MapCardDock.minimumWidth(scale: 1, metrics: standard), card)
+    XCTAssertGreaterThan(MapCardDock.minimumWidth(scale: 1, metrics: accessible), card)
+    XCTAssertLessThanOrEqual(MapCardDock.minimumWidth(scale: 1.44, metrics: accessible), card)
+    for metrics in [standard, accessible] {
+      for zoom in stride(from: CGFloat(0.1), through: 4, by: 0.01) {
+        let inline = MapCardDock.minimumWidth(scale: zoom, metrics: metrics) <= card
+        let width = inline ? card : MapCardDock.minimumWidth(scale: 1, metrics: accessible)
+        let scale = inline ? zoom : 1
+        let button = MapCardDock.buttonWidth(in: width, scale: scale)
+        XCTAssertGreaterThanOrEqual(button * scale, (inline ? metrics.iconWidth : 44) - 0.01)
+        XCTAssertGreaterThanOrEqual(MapCardDock.height(scale: scale) * scale, 43.99)
+        XCTAssertLessThanOrEqual(6 * button + 7 * max(0, 26 - button) + 28, width + 0.01)
+      }
+    }
+  }
+
   func testMapActionRowReservesSpaceAroundSelectedCard() throws {
     let topic = UUID()
     let first = NoteCard(topicId: topic, title: "First", mindPos: .zero)
