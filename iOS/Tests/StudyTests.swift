@@ -1936,6 +1936,80 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testMergePDFHighlightsPreservesCommentsAndSkipsOriginalMarks() async throws {
+    let url = try annotatedSample(samplePDF(), in: library.root, consecutive: true)
+    let original = try Data(contentsOf: url)
+    for mode in [PDFImport.Merge.separate, .native, .areas] {
+      let db = try Database(inMemory: true)
+      let book = Document(title: "Annotated", filePath: url.lastPathComponent, md5: "source", totalPages: 2)
+      try db.insertDocument(book)
+      let importer = PDFImport()
+      let draft = try await importer.preview(url: url, book: book, db: db)
+      let ids = Set(draft.candidates.map(\.id))
+      XCTAssertEqual(draft.candidates.map(\.highlightText), ["Field", "notes"])
+      XCTAssertTrue(draft.canMerge(ids))
+      let first = try XCTUnwrap(draft.candidates.first)
+      XCTAssertFalse(draft.canMerge([first.id]))
+      XCTAssertEqual(try draft.cards([first.id], merge: mode), [first])
+      try draft.save(ids, to: db, merge: mode)
+      let saved = try db.cardsForTopic(id: draft.topic.id)
+      XCTAssertEqual(saved.count, mode == .separate ? 2 : 1)
+      if mode != .separate {
+        var card = try XCTUnwrap(saved.first)
+        XCTAssertEqual(card.highlightText, "Field notes")
+        XCTAssertEqual(card.notesText, "First comment\n\nSecond comment")
+        XCTAssertEqual(card.highlightRects.count, mode == .native ? 1 : 2)
+        XCTAssertEqual(card.excerptSegments.map(\.text), mode == .native ? [] : ["Field", "notes"])
+        XCTAssertEqual(card.importedPDFMarks?.count, 2)
+        card.notesText = "My revision"
+        try db.updateCard(card)
+        let edited = try XCTUnwrap(PDFDocument(url: url))
+        let page = try XCTUnwrap(edited.page(at: 0))
+        let mark = try XCTUnwrap(page.annotations.first { $0.contents == "Second comment" })
+        mark.contents = "New annotation"
+        let found = try PDFImport.extract(edited, topic: draft.topic.id, hash: book.md5, cards: [card])
+        XCTAssertEqual(found.map(\.notesText), ["New annotation"])
+      }
+      let repeatScan = try await importer.preview(url: url, book: book, db: db, topicID: draft.topic.id)
+      XCTAssertTrue(repeatScan.candidates.isEmpty)
+      for card in saved { try db.deleteCard(id: card.id) }
+      let afterDelete = try await importer.preview(url: url, book: book, db: db)
+      XCTAssertEqual(afterDelete.candidates.count, 2)
+      XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+  }
+
+  @MainActor func testMergePDFHighlightsStopsAtGapsAndDifferentPens() async throws {
+    let db = try Database(inMemory: true)
+    let url = library.root.appending(path: "Consecutive.pdf")
+    let book = Document(title: "Consecutive", filePath: url.lastPathComponent, md5: "source", totalPages: 2)
+    try db.insertDocument(book)
+    let pdf = try XCTUnwrap(PDFDocument(url: samplePDF()))
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    for word in ["sentence,", "Select", "a", "then", "Excerpt"] {
+      let text = try XCTUnwrap(pdf.findString(word, withOptions: []).first)
+      let r = text.bounds(for: page)
+      let mark = PDFAnnotation(bounds: r, forType: .underline, withProperties: nil)
+      mark.color = word == "then" || word == "Excerpt" ? .blue : .green
+      mark.contents = word
+      page.addAnnotation(mark)
+    }
+    XCTAssertTrue(pdf.write(to: url))
+    let draft = try await PDFImport().preview(url: url, book: book, db: db)
+    XCTAssertEqual(draft.candidates.map(\.notesText), ["Select", "a", "sentence,", "then", "Excerpt"])
+    let all = Set(draft.candidates.map(\.id))
+    XCTAssertTrue(draft.canMerge(all))
+    let groups = try draft.cards(all, merge: .areas)
+    XCTAssertEqual(groups.map(\.notesText), ["Select\n\na\n\nsentence,", "then", "Excerpt"])
+    let subset = Set(draft.candidates.filter { $0.notesText != "a" }.map(\.id))
+    XCTAssertFalse(draft.canMerge(subset))
+    XCTAssertEqual(try draft.cards(subset, merge: .native).count, 4)
+    let middle = try XCTUnwrap(draft.candidates.first { $0.notesText == "a" })
+    try draft.save([middle.id], to: db)
+    let rescan = try await PDFImport().preview(url: url, book: book, db: db)
+    XCTAssertFalse(rescan.canMerge(Set(rescan.candidates.map(\.id))))
+  }
+
   @MainActor func testShelfHighlightPreviewDefersNotebookAndRollsBackFailedImport() async throws {
     let db = try Database(inMemory: true)
     let url = try annotatedSample(samplePDF(), in: library.root)

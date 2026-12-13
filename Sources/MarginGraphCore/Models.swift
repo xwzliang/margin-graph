@@ -286,6 +286,8 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
     public var groupNoteId: UUID?
     /// Explicit sibling order overrides source-page order only after a manual move.
     public var mapOrder: Int?
+    /// Digests of original PDF regions and comments coalesced into this card.
+    public var importedPDFMarks: [String]?
     public var mindPos: CGPoint?
     public var mindLinks: [UUID]
     public var isFolded: Bool

@@ -259,7 +259,8 @@ struct MobileApp: App {
               try self.refresh()
             }
           } else if CommandLine.arguments.contains("-sampleAnnotations") {
-            load(try annotatedSample(sample, in: library.root))
+            load(try annotatedSample(sample, in: library.root,
+              consecutive: CommandLine.arguments.contains("-consecutiveHighlights")))
           } else if CommandLine.arguments.contains("-sampleMapText") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }

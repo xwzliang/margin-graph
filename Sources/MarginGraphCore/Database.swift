@@ -163,7 +163,7 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 16
+    private static let currentSchemaVersion: Int32 = 17
 
     func initializeSchema() throws {
         var version: Int32 = 0
@@ -214,6 +214,9 @@ public final class Database: @unchecked Sendable {
         try transaction {
             if try !hasColumn("map_order", in: "cards") {
                 try execute("ALTER TABLE cards ADD COLUMN map_order INTEGER;")
+            }
+            if try !hasColumn("pdf_import_marks", in: "cards") {
+                try execute("ALTER TABLE cards ADD COLUMN pdf_import_marks TEXT;")
             }
             if version < 13 { try createPDFReplacementHistory() }
             if version < 14 { try createPDFReplacementRedoHistory(recoverLegacy: version == 13) }
@@ -992,7 +995,7 @@ public final class Database: @unchecked Sendable {
             "start_page", "end_page", "start_x", "start_y", "end_x", "end_y",
             "color_index", "tags", "highlight_pic_hash", "created_at", "updated_at",
             "highlight_rects", "emphasis_list", "excerpt_segments", "emphasis_rects",
-            "media_type", "video_start_time", "video_end_time", "rich_comments", "map_order"
+            "media_type", "video_start_time", "video_end_time", "rich_comments", "map_order", "pdf_import_marks"
         ]
         let values = Array(repeating: "?", count: columns.count).joined(separator: ",")
         let updates = columns.dropFirst().map { "\($0) = excluded.\($0)" }.joined(separator: ",")
@@ -1040,6 +1043,7 @@ public final class Database: @unchecked Sendable {
             bind(card.videoEndTime, to: 29, in: statement)
             bind(richComments, to: 30, in: statement)
             bind(card.mapOrder, to: 31, in: statement)
+            bind(try card.importedPDFMarks.map { try jsonString($0) }, to: 32, in: statement)
             try requireDone(statement)
         }
     }
@@ -1352,6 +1356,9 @@ public final class Database: @unchecked Sendable {
             richComments: try? decodeJSON([RichNoteComment].self, text(statement, 29))
         )
         card.mapOrder = int(statement, 30)
+        if let marks = text(statement, 31) {
+            card.importedPDFMarks = try? decodeJSON([String].self, marks)
+        }
         return card
     }
 

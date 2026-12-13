@@ -1435,6 +1435,64 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testMergeConsecutiveHighlightsFromShelfAndReader() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleAnnotations", "-consecutiveHighlights"]
+    let bar = app.navigationBars["PDF annotations"]
+    let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'First comment'")).firstMatch
+    let second = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second comment'")).firstMatch
+    func choose(_ name: String, shot: String? = nil) {
+      let alert = app.alerts.firstMatch
+      let button = alert.buttons[name]
+      XCTAssertTrue(button.waitForExistence(timeout: 6), app.debugDescription)
+      XCTAssertTrue(app.frame.contains(alert.frame))
+      XCTAssertTrue(app.frame.contains(button.frame))
+      if let shot {
+        let frame = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        frame.name = shot
+        frame.lifetime = .keepAlways
+        add(frame)
+      }
+      button.tap()
+    }
+    for mode in ["One Native Note", "Several Highlighted Areas", "Keep Separate Cards"] {
+      app.launch()
+      let cover = app.buttons["book-Annotated sample"]
+      XCTAssertTrue(cover.waitForExistence(timeout: 12))
+      if mode == "Several Highlighted Areas" {
+        cover.tap()
+        notebookDocumentAction("Import PDF highlights", in: app)
+      } else {
+        openShelfMenu("Actions for Annotated sample", in: app)
+        app.buttons["Import PDF Highlights…"].firstMatch.tap()
+      }
+      XCTAssertTrue(second.waitForExistence(timeout: 6))
+      if mode == "One Native Note" {
+        bar.buttons["Import"].tap()
+        choose("Cancel", shot: "Merge consecutive")
+        XCTAssertEqual(second.value as? String, "Selected")
+        bar.buttons["Import"].tap()
+        choose("Merge Consecutive Notes")
+        choose("Cancel", shot: "One native note")
+        XCTAssertEqual(first.value as? String, "Selected")
+      }
+      bar.buttons["Import"].tap()
+      if mode != "Keep Separate Cards" { choose("Merge Consecutive Notes") }
+      choose(mode)
+      XCTAssertTrue(bar.waitForNonExistence(timeout: 8))
+      XCTAssertTrue(app.buttons["Document tab Annotated sample"].waitForExistence(timeout: 10))
+      notebookDocumentAction("Import PDF highlights", in: app)
+      XCTAssertTrue(app.staticTexts["No new annotations"].waitForExistence(timeout: 6))
+      bar.buttons["Cancel"].tap()
+      app.terminate()
+    }
+  }
+
   func testShelfHighlightImportFromMenuAndCover() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

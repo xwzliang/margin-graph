@@ -4,6 +4,26 @@ import SQLite3
 @testable import MarginGraphCore
 
 final class DatabaseTests: XCTestCase {
+    func testMergedPDFMarksUpgradePreservesMapOrderAndEdits() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Existing")
+        try db.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id, title: "Prior highlight")
+        card.mapOrder = 9
+        try db.insertCard(card)
+        try db.execute("ALTER TABLE cards DROP COLUMN pdf_import_marks; PRAGMA user_version = 16;")
+        try db.initializeSchema()
+        var loaded = try XCTUnwrap(db.getCard(id: card.id))
+        XCTAssertEqual(loaded.mapOrder, 9)
+        XCTAssertNil(loaded.importedPDFMarks)
+        loaded.importedPDFMarks = ["first", "second"]
+        try db.updateCard(loaded)
+        var edited = try XCTUnwrap(db.cardsForTopic(id: topic.id).first)
+        edited.notesText = "Edited"
+        try db.updateCard(edited)
+        XCTAssertEqual(try db.getCard(id: card.id)?.importedPDFMarks, ["first", "second"])
+    }
+
     func testCitationUpgradePreservesExistingNotebook() throws {
         let db = try Database(inMemory: true)
         let topic = Topic(title: "Existing")

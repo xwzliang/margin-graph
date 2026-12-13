@@ -1,10 +1,19 @@
 import Foundation
-import AppKit
 import PDFKit
-import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Utility for detecting, extracting, and importing PDF annotations/highlights as study notebook cards.
 public final class PDFHighlightImporter: @unchecked Sendable {
+
+    #if os(macOS)
+    public typealias PenColor = NSColor
+    #else
+    public typealias PenColor = UIColor
+    #endif
 
     /// Represents a raw extracted highlight from a PDF document.
     public struct ExtractedHighlight: @unchecked Sendable {
@@ -13,10 +22,15 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         public let bounds: CGRect
         public let text: String
         public let note: String
-        public let color: NSColor
+        public let color: PenColor
         public let colorIndex: Int
         public let lineRects: [HighlightRect]
         public let annotation: PDFAnnotation
+
+        var passage: Passage {
+            Passage(pageIndex: pageIndex, bounds: bounds, text: text, note: note,
+                    colorIndex: colorIndex, lineRects: lineRects)
+        }
 
         public init(
             id: UUID = UUID(),
@@ -24,7 +38,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
             bounds: CGRect,
             text: String,
             note: String = "",
-            color: NSColor,
+            color: PenColor,
             colorIndex: Int,
             lineRects: [HighlightRect],
             annotation: PDFAnnotation
@@ -89,11 +103,17 @@ public final class PDFHighlightImporter: @unchecked Sendable {
             self.b = b
         }
 
-        public init?(color: NSColor) {
+        public init?(color: PenColor) {
+            #if os(macOS)
             guard let rgb = color.usingColorSpace(.deviceRGB) ?? color.usingColorSpace(.sRGB) else { return nil }
             self.r = Double(rgb.redComponent)
             self.g = Double(rgb.greenComponent)
             self.b = Double(rgb.blueComponent)
+            #else
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+            guard color.getRed(&r, green: &g, blue: &b, alpha: nil) else { return nil }
+            self.init(r: r, g: g, b: b)
+            #endif
         }
     }
 
@@ -145,8 +165,8 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         return (hDiff * hDiff * 5.0) + (sDiff * sDiff * 0.5) + (vDiff * vDiff * 0.5)
     }
 
-    /// Checks if two NSColors represent the same highlight color pen in the PDF.
-    public static func isSamePDFColor(_ c1: NSColor, _ c2: NSColor) -> Bool {
+    /// Checks if two colors represent the same highlighter pen in the PDF.
+    public static func isSamePDFColor(_ c1: PenColor, _ c2: PenColor) -> Bool {
         guard let rgb1 = ColorRGB(color: c1), let rgb2 = ColorRGB(color: c2) else {
             return false
         }
@@ -219,7 +239,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
 
     /// Resolve source hues to the six colors exposed by the note toolbars.
     /// Extended teal/aqua shades use blue, pink uses coral, and indigo uses purple.
-    public static func colorIndex(for color: NSColor) -> Int {
+    public static func colorIndex(for color: PenColor) -> Int {
         guard let rgb = ColorRGB(color: color) else { return 0 }
         let palValues = MarginNoteTheme.paletteRGBValues
 
@@ -251,18 +271,27 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         public var count: Int
     }
 
+    private static func penColor(_ cluster: PDFColorCluster) -> PenColor {
+        #if os(macOS)
+        return PenColor(srgbRed: cluster.r, green: cluster.g, blue: cluster.b, alpha: 1)
+        #else
+        return PenColor(red: cluster.r, green: cluster.g, blue: cluster.b, alpha: 1)
+        #endif
+    }
+
     /// Analyzes all highlight annotations across the PDF document and produces an optimal,
     /// collision-free mapping from PDF colors to MarginGraph's 16 pastel palette colors.
     /// Different highlight colors in the PDF are mapped to distinct colors in our program whenever possible.
-    public static func buildDocumentColorMapping(for document: PDFDocument) -> @Sendable (NSColor) -> Int {
+    public static func buildDocumentColorMapping(for document: PDFDocument) -> @Sendable (PenColor) -> Int {
         var clusters: [PDFColorCluster] = []
 
         for pageIdx in 0..<document.pageCount {
+            if Task.isCancelled { break }
             guard let page = document.page(at: pageIdx) else { continue }
             for annot in page.annotations {
                 guard annot.contents?.hasPrefix("MarginGraph-") != true else { continue }
                 let type = annot.type ?? ""
-                guard type == "Highlight" || type == "Underline" || type == "StrikeOut" ||
+                guard type == "Highlight" || type == "Underline" || type == "StrikeOut" || type == "Squiggly" ||
                       (annot.contents?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) else {
                     continue
                 }
@@ -307,7 +336,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         var costMatrix: [[Double]] = []
         for cluster in topClusters {
             var row: [Double] = []
-            let sourceColor = NSColor(srgbRed: cluster.r, green: cluster.g, blue: cluster.b, alpha: 1)
+            let sourceColor = penColor(cluster)
             let preferred = palValues[colorIndex(for: sourceColor)]
             for pal in palValues {
                 let hueCost = perceptualDistance(c1: preferred, c2: pal)
@@ -328,7 +357,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         if clusters.count > totalPaletteCount {
             for clusterIdx in totalPaletteCount..<clusters.count {
                 let cluster = clusters[clusterIdx]
-                clusterToPalette[clusterIdx] = colorIndex(for: NSColor(srgbRed: cluster.r, green: cluster.g, blue: cluster.b, alpha: 1))
+                clusterToPalette[clusterIdx] = colorIndex(for: penColor(cluster))
             }
         }
 
@@ -356,6 +385,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         }
     }
 
+    #if os(macOS)
     /// Cleans and joins text runs within a single physical line, removing spurious newlines emitted by PDFKit
     /// between adjacent text runs, and properly attaching punctuation (quotes, periods, commas, etc.).
     public static func cleanPhysicalLineText(from selection: PDFSelection?) -> String {
@@ -549,6 +579,8 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         return results
     }
 
+    #endif
+
     /// Determines whether the text in a region between highlights represents an ignorable link, footnote citation, or whitespace.
     public static func isIgnorableBetweenText(
         _ text: String,
@@ -712,11 +744,26 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         return false
     }
 
+    // Only value data is needed after the scan. Never hand a PDFAnnotation
+    // from the scanner to the background database writer.
+    struct Passage: Sendable {
+        let pageIndex: Int
+        let bounds: CGRect
+        let text: String
+        let note: String
+        let colorIndex: Int
+        let lineRects: [HighlightRect]
+    }
+
     /// Determines whether there is a paragraph boundary between two consecutive highlights.
     public static func isParagraphBreakBetween(
         prev: ExtractedHighlight,
         next: ExtractedHighlight
     ) -> Bool {
+        isParagraphBreakBetween(prev: prev.passage, next: next.passage)
+    }
+
+    private static func isParagraphBreakBetween(prev: Passage, next: Passage) -> Bool {
         if prev.text.hasSuffix("\n") || next.text.hasPrefix("\n") {
             return true
         }
@@ -793,6 +840,13 @@ public final class PDFHighlightImporter: @unchecked Sendable {
         bookMD5: String,
         singleNativeHighlight: Bool = true
     ) -> [NoteCard] {
+        buildCards(passages: clusters.map { $0.map(\.passage) }, topicId: topicId,
+                   bookMD5: bookMD5, singleNativeHighlight: singleNativeHighlight)
+    }
+
+    static func buildCards(
+        passages clusters: [[Passage]], topicId: UUID, bookMD5: String, singleNativeHighlight: Bool
+    ) -> [NoteCard] {
         var cards: [NoteCard] = []
 
         for cluster in clusters {
@@ -837,7 +891,8 @@ public final class PDFHighlightImporter: @unchecked Sendable {
             let notes = cluster
                 .map { $0.note.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            let combinedNotes = Array(Set(notes)).joined(separator: "\n\n")
+            var seen = Set<String>()
+            let combinedNotes = notes.filter { seen.insert($0).inserted }.joined(separator: "\n\n")
 
             // Collect all line rects and merge contiguous line spans if single native highlight
             let rawRects = PDFHighlightResolver.sortInReadingOrder(cluster.flatMap(\.lineRects))
@@ -875,6 +930,7 @@ public final class PDFHighlightImporter: @unchecked Sendable {
     }
 
 
+    #if os(macOS)
     /// High-level function to import highlights from a PDF document into the database.
     @discardableResult
     public static func importHighlights(
@@ -964,4 +1020,5 @@ public final class PDFHighlightImporter: @unchecked Sendable {
             }
         }
     }
+    #endif
 }

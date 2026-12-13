@@ -3615,3 +3615,20 @@ Scope the controls to the expected alert, wait for consecutive matching
 field frames inside it, then tap and type. Check the trace for an
 automatic Cancel before diagnosing a missing Go button as an app bug.
 [Handling UI interruptions](https://developer.apple.com/documentation/xctest/handling-ui-interruptions)
+
+
+### Preserve individual PDF annotations when merging on mobile
+
+An imported card can combine several comments and replace neighboring PDF
+rectangles with a single line. Comparing the result to the original marks
+will then offer the same annotations on every scan. Store a digest of each
+input's rectangles and original comment on the merged card. Scope those
+digests to the current document and notebook. Removing the card releases
+its inputs and changing a source comment makes that annotation new.
+
+Keep PDFKit objects on the scan actor. Compute adjacency there using the
+Mac's document palette, original pen colors and text between marks. Pass
+only values to the preview and writer. A skipped, already imported or
+deselected annotation breaks a run. Preserve comment order when removing
+duplicates. Test both merge representations, selection gaps, Cancel from
+both questions, edits, rescans and the migration from schema 16.

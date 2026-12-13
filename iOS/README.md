@@ -314,13 +314,20 @@ device builds. The Mac app still builds through Swift Package Manager.
   Cancel leaves the notebook unchanged. Import keeps the source PDF intact.
   If the notebook changes during the preview, reopen it to review the
   latest annotations before importing.
+- If two selected highlights are consecutive and use the same pen, **Import**
+  offers **Merge Consecutive Notes** or **Keep Separate Cards**. Choose
+  **One Native Note** for a continuous passage or **Several Highlighted Areas**
+  for individually selectable regions on a single card. Deselecting a mark
+  breaks the group. Canceling either question keeps the preview and selection.
 - Markup uses individual marked regions when available, falling back to the
-  enclosing rectangle. Colors map to the closest mobile hue. Sticky notes
+  enclosing rectangle. Colors use the Mac’s document-wide palette matching. Sticky notes
   and free text become page notes. Check the preview on rotated pages,
   scans and multi-column layouts. Annotation import only reads existing marks.
 - Repeat scans skip matching regions and comments, including older single
   bounding boxes. Identical page notes on the same page are combined.
-  Editing imported comments can make the originals appear again.
+  A merged card remembers its source marks even after you edit its comments.
+  Deleting the card makes those marks available again. Editing comments on a
+  separate card can make its original annotation appear again.
 - Tap a saved highlight to select its card without leaving the current page.
   When highlights overlap, choose a card from the list. **Document Options → More document actions → Cards on
   this page** also includes page notes and image excerpts. Opening a card

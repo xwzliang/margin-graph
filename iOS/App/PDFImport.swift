@@ -1,9 +1,18 @@
+import CryptoKit
 import PDFKit
 import SwiftUI
 
 // Keep the scan's PDFKit objects confined to this actor. The reader has its
 // own live document with temporary highlights that must never be imported.
 actor PDFImport {
+  enum Merge: Sendable { case separate, native, areas }
+
+  fileprivate struct Scan: Sendable {
+    var cards: [NoteCard] = []
+    var passages: [UUID: PDFHighlightImporter.Passage] = [:]
+    var joinsPrevious = Set<UUID>()
+  }
+
   // A shelf scan may need a new notebook. Keep that notebook provisional until
   // Import so Cancel, unreadable files and empty scans leave no catalog changes.
   struct Preview: Sendable {
@@ -11,11 +20,46 @@ actor PDFImport {
     let topic: Topic
     let create: Bool
     let fromShelf: Bool
-    let candidates: [NoteCard]
+    fileprivate let scan: Scan
+    var candidates: [NoteCard] { scan.cards }
     fileprivate let existing: Set<NoteCard>
 
-    func save(_ selected: Set<UUID>, to db: Database) throws {
-      let items = candidates.filter { selected.contains($0.id) }
+    func canMerge(_ selected: Set<UUID>) -> Bool {
+      zip(candidates, candidates.dropFirst()).contains { left, right in
+        scan.joinsPrevious.contains(right.id) && selected.contains(left.id) && selected.contains(right.id)
+      }
+    }
+
+    func cards(_ selected: Set<UUID>, merge: Merge) throws -> [NoteCard] {
+      var result = [NoteCard]()
+      var run = [NoteCard]()
+      func flush() throws {
+        guard let first = run.first else { return }
+        defer { run.removeAll(keepingCapacity: true) }
+        let parts = run.compactMap { scan.passages[$0.id] }
+        guard run.count > 1, parts.count == run.count,
+              var card = PDFHighlightImporter.buildCards(passages: [parts], topicId: topic.id,
+                bookMD5: book.md5, singleNativeHighlight: merge == .native).first else {
+          result.append(contentsOf: run)
+          return
+        }
+        card.createdAt = first.createdAt
+        card.importedPDFMarks = try run.map { try PDFImport.signature($0) }
+        result.append(card)
+      }
+      for candidate in candidates {
+        let included = selected.contains(candidate.id)
+        if !included || merge == .separate || !scan.joinsPrevious.contains(candidate.id) {
+          try flush()
+        }
+        if included { run.append(candidate) }
+      }
+      try flush()
+      return result
+    }
+
+    func save(_ selected: Set<UUID>, to db: Database, merge: Merge = .separate) throws {
+      let items = try cards(selected, merge: merge)
       guard !items.isEmpty else { return }
       try db.transaction(immediate: true) {
         let current = try PDFImport.destination(for: book, in: db, topicID: fromShelf ? nil : topic.id)
@@ -55,16 +99,20 @@ actor PDFImport {
     let target = try Self.destination(for: book, in: db, topicID: topicID)
     let topic = target ?? Topic(title: book.title, bookMD5List: [book.md5])
     let existing = try Self.existingCards(in: db, topic: topic.id, hash: book.md5)
-    let found = try scan(url: url, topic: topic.id, hash: book.md5, cards: Array(existing))
+    let found = try Self.read(url: url, topic: topic.id, hash: book.md5, cards: Array(existing))
     return Preview(book: book, topic: topic, create: target == nil, fromShelf: topicID == nil,
-                   candidates: found, existing: existing)
+                   scan: found, existing: existing)
   }
 
   func scan(url: URL, topic: UUID, hash: String, cards: [NoteCard]) throws -> [NoteCard] {
+    try Self.read(url: url, topic: topic, hash: hash, cards: cards).cards
+  }
+
+  private static func read(url: URL, topic: UUID, hash: String, cards: [NoteCard]) throws -> Scan {
     guard let pdf = PDFDocument(url: url), !pdf.isLocked else {
       throw DatabaseError.open("Could not read this PDF.")
     }
-    return try Self.extract(pdf, topic: topic, hash: hash, cards: cards)
+    return try collect(pdf, topic: topic, hash: hash, cards: cards)
   }
 
   private struct Mark: Hashable {
@@ -72,14 +120,30 @@ actor PDFImport {
     let note: String
   }
 
+  // Native merging can coalesce several original rectangles into one. Store
+  // the input identities independently of the editable, joined text and notes.
+  private static func signature(_ card: NoteCard) throws -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    var data = try encoder.encode(card.highlightRects)
+    data.append(contentsOf: card.notesText.utf8)
+    return Data(SHA256.hash(data: data)).base64EncodedString()
+  }
+
   static func extract(_ pdf: PDFDocument, topic: UUID, hash: String, cards: [NoteCard]) throws
     -> [NoteCard]
   {
+    try collect(pdf, topic: topic, hash: hash, cards: cards).cards
+  }
+
+  private static func collect(_ pdf: PDFDocument, topic: UUID, hash: String, cards: [NoteCard]) throws -> Scan {
     let cleaner = PDFPageNumberPreferences.isHidden(for: hash) ? PDFNotePageNumberCleaner(document: pdf) : nil
     var known = Set<Mark>()
+    var merged = Set<String>()
     var notes = [Int: Set<String>]()
     for card in cards
     where card.topicId == topic && Database.bookHashesMatch(card.bookMD5 ?? "", hash) {
+      merged.formUnion(card.importedPDFMarks ?? [])
       let lines = Set(card.lines(in: pdf))
       if lines.isEmpty, let page = card.startPage {
         notes[page, default: []].insert(
@@ -92,12 +156,18 @@ actor PDFImport {
         }
       }
     }
-    var result: [NoteCard] = []
+    let colorIndex = PDFHighlightImporter.buildDocumentColorMapping(for: pdf)
+    var result = Scan()
+    var previous: PDFHighlightImporter.ExtractedHighlight?
     for index in 0..<pdf.pageCount {
       try Task.checkCancellation()
       try autoreleasepool {
         guard let page = pdf.page(at: index) else { return }
-        for annotation in page.annotations.sorted(by: { $0.bounds.maxY > $1.bounds.maxY }) {
+        let ordered = page.annotations.sorted {
+          if abs($0.bounds.maxY - $1.bounds.maxY) > 5 { return $0.bounds.maxY > $1.bounds.maxY }
+          return $0.bounds.minX < $1.bounds.minX
+        }
+        for annotation in ordered {
           try Task.checkCancellation()
           let note = (annotation.contents ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
           if note.hasPrefix("MarginGraph-"),
@@ -108,14 +178,18 @@ actor PDFImport {
           let type = annotation.type ?? ""
           let color = colorIndex(annotation.color)
           if ["Text", "FreeText"].contains(type) {
+            previous = nil
             guard !note.isEmpty, notes[index, default: []].insert(note).inserted else { continue }
-            result.append(
+            result.cards.append(
               NoteCard(
                 topicId: topic, bookMD5: hash, title: "Note · Page " + String(index + 1),
                 notesText: note, startPage: index, endPage: index, colorIndex: color))
             continue
           }
           guard ["Highlight", "Underline", "StrikeOut", "Squiggly"].contains(type) else { continue }
+          // An excluded or previously imported mark interrupts the run.
+          let prior = previous
+          previous = nil
           let boxes = regions(annotation, page: page)
           guard !boxes.isEmpty else { continue }
           func rect(_ r: CGRect) -> HighlightRect {
@@ -137,9 +211,20 @@ actor PDFImport {
           if card.highlightRects.isEmpty {
             guard !note.isEmpty, notes[index, default: []].insert(note).inserted else { continue }
           } else {
+            if !merged.isEmpty, merged.contains(try signature(card)) { continue }
             guard known.insert(Mark(lines: Set(card.highlightRects), note: note)).inserted else { continue }
+            if !card.highlightText.isEmpty {
+              let mark = PDFHighlightImporter.ExtractedHighlight(pageIndex: index, bounds: annotation.bounds,
+                text: card.highlightText, note: note, color: annotation.color, colorIndex: color,
+                lineRects: card.highlightRects, annotation: annotation)
+              if let prior, PDFHighlightImporter.areConsecutive(h1: prior, h2: mark, in: pdf) {
+                result.joinsPrevious.insert(card.id)
+              }
+              result.passages[card.id] = mark.passage
+              previous = mark
+            }
           }
-          result.append(card)
+          result.cards.append(card)
         }
       }
     }
@@ -172,21 +257,6 @@ actor PDFImport {
       $0.maxY == $1.maxY ? $0.minX < $1.minX : $0.maxY > $1.maxY
     }
   }
-
-  private static func colorIndex(_ color: UIColor) -> Int {
-    var hue: CGFloat = 0
-    var saturation: CGFloat = 0
-    guard color.getHue(&hue, saturation: &saturation, brightness: nil, alpha: nil),
-      saturation > 0.08
-    else { return 0 }
-    // Match hue even for pale, translucent highlighter colors.
-    let hues: [CGFloat] = [52, 130, 210, 350, 278, 28]
-    func distance(_ degrees: CGFloat) -> CGFloat {
-      let delta = abs(hue * 360 - degrees)
-      return min(delta, 360 - delta)
-    }
-    return hues.indices.min { distance(hues[$0]) < distance(hues[$1]) } ?? 0
-  }
 }
 
 struct PDFImportSheet: View {
@@ -200,6 +270,25 @@ struct PDFImportSheet: View {
   @State private var selected = Set<UUID>()
   @State private var error: String?
   @State private var saving = false
+  @State private var askMerge = false
+  @State private var askNative = false
+
+  private func save(_ merge: PDFImport.Merge) {
+    guard let preview, !saving else { return }
+    let selection = selected
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        let database = db
+        try await Task.detached(priority: .userInitiated) {
+          try preview.save(selection, to: database, merge: merge)
+        }.value
+        onImport(preview.topic.id)
+        dismiss()
+      } catch { self.error = error.localizedDescription }
+    }
+  }
 
   var body: some View {
     NavigationStack {
@@ -266,20 +355,8 @@ struct PDFImportSheet: View {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
           Button("Import") {
-            guard let preview, !saving else { return }
-            let selection = selected
-            saving = true
-            Task {
-              defer { saving = false }
-              do {
-                let database = db
-                try await Task.detached(priority: .userInitiated) {
-                  try preview.save(selection, to: database)
-                }.value
-                onImport(preview.topic.id)
-                dismiss()
-              } catch { self.error = error.localizedDescription }
-            }
+            if preview?.canMerge(selected) == true { askMerge = true }
+            else { save(.separate) }
           }.disabled(selected.isEmpty)
         }
       }
@@ -294,6 +371,20 @@ struct PDFImportSheet: View {
           selected = Set(found.candidates.map(\.id))
           preview = found
         } catch is CancellationError {} catch { self.error = error.localizedDescription }
+      }
+      .alert("Merge Consecutive Notes?", isPresented: $askMerge) {
+        Button("Merge Consecutive Notes") { askNative = true }
+        Button("Keep Separate Cards") { save(.separate) }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("Merge adjacent highlights of the same color with no text between them into one card?")
+      }
+      .alert("Merge into One Native Note?", isPresented: $askNative) {
+        Button("One Native Note") { save(.native) }
+        Button("Several Highlighted Areas") { save(.areas) }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("Combine the highlights into one continuous passage or keep each highlighted area on the same card.")
       }
       .alert(
         "Could not import",
@@ -310,11 +401,12 @@ struct PDFImportSheet: View {
 }
 
 #if DEBUG
-  func annotatedSample(_ source: URL, in folder: URL) throws -> URL {
+  func annotatedSample(_ source: URL, in folder: URL, consecutive: Bool = false) throws -> URL {
     let url = folder.appending(path: "Annotated sample.pdf")
     guard let pdf = PDFDocument(url: source) else { throw DatabaseError.open("Missing sample") }
-    for (index, text) in ["Field notes", "Active recall"].enumerated() {
-      guard let page = pdf.page(at: index),
+    let words = consecutive ? ["Field", "notes"] : ["Field notes", "Active recall"]
+    for (index, text) in words.enumerated() {
+      guard let page = pdf.page(at: consecutive ? 0 : index),
         let selection = pdf.findString(text, withOptions: []).first
       else {
         throw DatabaseError.open("Missing sample text")
@@ -322,7 +414,7 @@ struct PDFImportSheet: View {
       let mark = PDFAnnotation(
         bounds: selection.bounds(for: page), forType: .underline, withProperties: nil)
       mark.contents = index == 0 ? "First comment" : "Second comment"
-      mark.color = index == 0 ? .green : .blue
+      mark.color = consecutive || index == 0 ? .green : .blue
       page.addAnnotation(mark)
     }
     guard pdf.write(to: url) else { throw DatabaseError.open("Cannot write sample") }
