@@ -1455,9 +1455,16 @@ struct MapPaperPlacement: Equatable {
     didSet { if titleCard?.id != oldValue?.id { editorHeight = 0 } }
   }
   var editorHeight: CGFloat = 0
+  var findingPDFText = false
+
+  // The keyboard can leave less than a card's height between the layer
+  // picker and zoom row. Use the whole strip for either search preview.
+  func previewsSearch(_ search: MapSearch) -> Bool {
+    search.previewOnly || (findingPDFText && search.shortCanvas)
+  }
 
   func hidesCardControls(in search: MapSearch) -> Bool {
-    selecting || search.previewOnly || (titleCard != nil && search.shortCanvas)
+    selecting || previewsSearch(search) || (titleCard != nil && search.shortCanvas)
   }
   var placement: MapPaperPlacement?
   var fitRequested = false
@@ -1808,7 +1815,7 @@ private struct ZoomCanvas<Content: View>: View {
   // The keyboard can reduce a split map to a short strip. Allow room on
   // either side of the title for the two corner controls and their insets.
   private func showsCanvasControls(lift: CGFloat = 0) -> Bool {
-    !search.previewOnly && (editingTitleID == nil || viewportSize.height >= 2 * (lift + OverviewProjection.size.height + 32) + 44)
+    !position.previewsSearch(search) && (editingTitleID == nil || viewportSize.height >= 2 * (lift + OverviewProjection.size.height + 32) + 44)
   }
 
   private var minimumZoom: CGFloat {
@@ -2045,7 +2052,7 @@ private struct ZoomCanvas<Content: View>: View {
           }
         }
         .overlay(alignment: .topLeading) {
-          if !arranging && editingTitleID == nil {
+          if !arranging && editingTitleID == nil && !position.previewsSearch(search) {
             MobileMapScrollbars(geometry: geometry, bounds: bounds, position: position,
                                 lift: corners.lift, proxy: proxy, hovering: hoveringPaper)
           }

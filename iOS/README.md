@@ -406,8 +406,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   move or shrink when a card would land behind the overview or zoom and
   selection controls. For a large map, use **Fit map** to see every branch.
   When you type in PDF Find, a newly opened map fits the space above the
-  keyboard. In landscape on iPhone this can be a small preview. Dismiss
-  the keyboard to restore the original position and scale.
+  keyboard. In a very short pane, the map temporarily hides its floating
+  controls to keep the cards readable. Submit the search or close Find to
+  bring back the controls and restore the original position and scale.
   Reopening a document restores the main MindMap’s last position and zoom.
   The visible map stays in place when you resize the split, swap panes or
   rotate the device, even when you have panned between distant cards.

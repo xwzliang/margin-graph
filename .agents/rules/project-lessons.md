@@ -3125,6 +3125,20 @@ when checking button sizes. Use full-screen captures after rotation
 because application-only captures can contain part of the previous
 orientation even after the controls have moved.
 
+### Keep the map readable above the PDF Find keyboard
+
+An equal split on a landscape iPhone left only enough room between the
+layer picker and the zoom row for a 7% map. When the PDF field has focus
+and the whole map pane is short, use the same preview as MindMap search.
+Hide the floating controls and omit their frames from the fit calculation
+together. This lets the two sample cards use the Mac opening scale of 60%.
+Leave the map query, selection and manual zoom alone.
+
+Use the height below the pane header, including any detached action row.
+Check the card widths while typing, then verify the controls, zoom and
+card centers after submitting. A check only after Return misses the bug.
+Keep testing a taller split where the controls should remain usable.
+
 ### Opening MindMap position during PDF Find
 
 On iPad, the keyboard changed the SwiftUI map height from 650.5 to

@@ -7618,8 +7618,17 @@ extension MobileTests {
     }
     check("1 of 2", "PDF Find typing")
     let layer = app.buttons["Mind maps"].firstMatch
-    if UIDevice.current.userInterfaceIdiom == .pad {
-      let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let drag = app.buttons["map.mode.drag"]
+    if canvas.frame.height < 184 {
+      // The Mac opening scale for these 220-point cards bottoms out at 60%.
+      XCTAssertFalse(zoom.exists || layer.exists || drag.exists)
+      for card in [branch, recall] {
+        XCTAssertGreaterThanOrEqual(card.frame.width, 131)
+        XCTAssertTrue(card.frame.intersects(canvas.frame))
+      }
+    } else {
+      XCTAssertTrue(zoom.isHittable && layer.isHittable && drag.isHittable)
       for card in [branch, recall] {
         XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(card.frame))
         XCTAssertFalse(card.frame.intersects(layer.frame) || card.frame.intersects(zoom.frame))
@@ -7627,6 +7636,7 @@ extension MobileTests {
     }
     field.typeText("\n")
     check("2 of 2", "PDF Find split")
+    XCTAssertTrue(zoom.isHittable && layer.isHittable && drag.isHittable)
     XCTAssertEqual(zoom.label, initialZoom, "Map before \(original), after \([branch.frame, recall.frame])")
     for (card, before) in zip([branch, recall], original) {
       XCTAssertTrue(card.isHittable)

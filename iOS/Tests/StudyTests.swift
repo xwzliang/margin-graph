@@ -2497,6 +2497,23 @@ extension StudyTests {
     XCTAssertNil(try db.getCard(id: invalid.id))
   }
 
+  func testPDFSearchPreviewUsesTheShortCanvasOnlyWhileFocused() {
+    let position = MapScrollPosition()
+    let search = MapSearch()
+    position.findingPDFText = true
+    XCTAssertFalse(position.previewsSearch(search))
+    search.shortCanvas = true
+    XCTAssertTrue(position.previewsSearch(search))
+    XCTAssertTrue(position.hidesCardControls(in: search))
+    XCTAssertFalse(search.presented)
+    search.shortCanvas = false
+    XCTAssertFalse(position.hidesCardControls(in: search))
+    search.shortCanvas = true
+    position.findingPDFText = false
+    XCTAssertFalse(position.previewsSearch(search))
+    XCTAssertFalse(position.hidesCardControls(in: search))
+  }
+
   func testInlineTitleControlsFollowTheAvailablePane() {
     let position = MapScrollPosition()
     let search = MapSearch()

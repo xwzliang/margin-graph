@@ -1381,6 +1381,7 @@ struct Reader: View {
         .disabled(ink != nil).allowsHitTesting(ink == nil).accessibilityHidden(ink != nil)
         .mindMapSearchPane()
     } sidebar: { outlineSidebar.disabled(ink != nil).allowsHitTesting(ink == nil) }
+    .onChange(of: findingText, initial: true) { mapPosition.findingPDFText = findingText }
     .mindMapSearchPanel(filter.panel, scope: $filter.scope, matches: matches,
                         query: filter.query, current: filter.current,
                         dismiss: { filter.panel = nil }, select: { filter.choose($0.id) })
