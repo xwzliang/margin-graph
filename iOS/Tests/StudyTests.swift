@@ -1100,13 +1100,74 @@ final class StudyTests: XCTestCase {
     let pages = Pages()
     pages.show(book, library: library, cards: [card])
     let player = try XCTUnwrap(pages.player)
-    let ended = XCTNSNotificationExpectation(name: .AVPlayerItemDidPlayToEndTime, object: player.currentItem)
+    let item = try XCTUnwrap(player.currentItem)
+    let ended = XCTNSNotificationExpectation(name: .AVPlayerItemDidPlayToEndTime, object: item)
     pages.playPassage(from: 0.5, to: 1.5)
-    await fulfillment(of: [ended], timeout: 10)
+    // A requested rate of 1 before the item is ready is not evidence that
+    // playback actually started. Require the playhead to leave the seek point.
+    let advanced = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      player.currentTime().seconds > 0.5
+    }, object: player)
+    let result = await XCTWaiter.fulfillment(of: [advanced, ended], timeout: 10)
+    XCTAssertEqual(result, .completed, """
+      item=\(item.status.rawValue) control=\(player.timeControlStatus.rawValue) rate=\(player.rate)
+      waiting=\(player.reasonForWaitingToPlay?.rawValue ?? "-") error=\(String(describing: item.error))
+      position=\(player.currentTime().seconds) stop=\(item.forwardPlaybackEndTime.seconds)
+      """)
     XCTAssertEqual(player.currentTime().seconds, 1.5, accuracy: 0.1)
     XCTAssertEqual(player.rate, 0)
     pages.show(nil, library: library, cards: [])
     XCTAssertNil(pages.player)
+  }
+
+  @MainActor func testVideoPassageStartsOnlyAfterPositioningAndUsesLatestCard() async throws {
+    let db = try Database(inMemory: true)
+    let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Color bars", withExtension: "mp4"))
+    let book = try await library.importSource(file, db: db)
+    let pages = Pages()
+    pages.show(book, library: library, cards: [])
+    let player = try XCTUnwrap(pages.player)
+    let item = try XCTUnwrap(player.currentItem)
+    let ended = XCTNSNotificationExpectation(name: .AVPlayerItemDidPlayToEndTime, object: item)
+    pages.playPassage(from: 0.1, to: 0.4)
+    XCTAssertEqual(player.rate, 0, "Do not start before the first seek finishes")
+    pages.playPassage(from: 0.75, to: 1.75)
+    XCTAssertEqual(player.rate, 0, "The second request must replace the first before starting")
+    let result = await XCTWaiter.fulfillment(of: [ended], timeout: 10)
+    XCTAssertEqual(result, .completed, """
+      item=\(item.status.rawValue) rate=\(player.rate) status=\(player.timeControlStatus.rawValue)
+      position=\(player.currentTime().seconds) pending=\(pages.passageStart != nil)
+      stop=\(item.forwardPlaybackEndTime.seconds) error=\(String(describing: item.error))
+      """)
+    XCTAssertEqual(player.currentTime().seconds, 1.75, accuracy: 0.1)
+    XCTAssertEqual(player.rate, 0)
+  }
+
+  @MainActor func testPendingPassageCannotResumeAfterPauseOrDocumentChange() async throws {
+    let db = try Database(inMemory: true)
+    let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Color bars", withExtension: "mp4"))
+    let book = try await library.importSource(file, db: db)
+    let pages = Pages()
+    pages.show(book, library: library, cards: [])
+    let player = try XCTUnwrap(pages.player)
+    let item = try XCTUnwrap(player.currentItem)
+    pages.playPassage(from: 0.5, to: 1.5)
+    let paused = try XCTUnwrap(pages.passageStart)
+    pages.pauseMedia()
+    await paused.value
+    XCTAssertEqual(player.rate, 0)
+    XCTAssertFalse(item.forwardPlaybackEndTime.isValid)
+    XCTAssertNil(pages.passageStart)
+
+    pages.playPassage(from: 0.25, to: 1.25)
+    let replaced = try XCTUnwrap(pages.passageStart)
+    pages.show(book, library: library, cards: [])
+    await replaced.value
+    XCTAssertFalse(pages.player === player)
+    XCTAssertEqual(player.rate, 0)
+    XCTAssertEqual(pages.player?.rate, 0)
+    XCTAssertFalse(item.forwardPlaybackEndTime.isValid)
+    XCTAssertNil(pages.passageStart)
   }
 
   func testAudioAndTimestamp() async throws {

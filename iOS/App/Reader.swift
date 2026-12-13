@@ -369,15 +369,46 @@ extension PDFView {
   @Published private(set) var player: AVPlayer?
   @Published private(set) var mediaDuration: Double = 0
   private var mediaEvents = Set<AnyCancellable>()
+  private(set) var passageStart: Task<Void, Never>?
+
+  deinit { passageStart?.cancel() }
+
+  func cancelPassageStart() {
+    guard let passageStart else { return }
+    passageStart.cancel()
+    self.passageStart = nil
+    player?.currentItem?.cancelPendingSeeks()
+  }
+
+  func pauseMedia() {
+    cancelPassageStart()
+    player?.pause()
+  }
 
   func playPassage(from start: Double, to end: Double?) {
     guard let player, let item = player.currentItem, start.isFinite, start >= 0 else { return }
     let stop = end ?? (start + 5)
     guard stop.isFinite, stop > start else { return }
-    item.forwardPlaybackEndTime = CMTime(seconds: stop, preferredTimescale: 600)
-    player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero,
-                toleranceAfter: .zero)
-    player.play()
+    pauseMedia()
+    item.forwardPlaybackEndTime = .invalid
+    // A cold item can accept a requested rate before its initial seek completes.
+    // Only the latest successful seek may arm the excerpt and start playback.
+    passageStart = Task { @MainActor [weak self] in
+      defer { if !Task.isCancelled { self?.passageStart = nil } }
+      guard !Task.isCancelled else { return }
+      // Filter before bridging to async. Consuming the initial .unknown
+      // asynchronously can miss a fast transition to .readyToPlay.
+      var readiness = item.publisher(for: \.status, options: [.initial, .new])
+        .first { $0 != .unknown }.values.makeAsyncIterator()
+      guard await readiness.next() == .readyToPlay, !Task.isCancelled,
+            self?.player === player, player.currentItem === item else { return }
+      let positioned = await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
+                                         toleranceBefore: .zero, toleranceAfter: .zero)
+      guard positioned, !Task.isCancelled, self?.player === player,
+            player.currentItem === item, item.status == .readyToPlay else { return }
+      item.forwardPlaybackEndTime = CMTime(seconds: stop, preferredTimescale: 600)
+      player.play()
+    }
   }
   @Published var book: Document?
   @Published var page = 0
@@ -463,7 +494,7 @@ extension PDFView {
     findInFlight = false
     mediaEvents.removeAll()
     mediaDuration = 0
-    player?.pause()
+    pauseMedia()
     player = nil
     if let book, book.isMedia, FileManager.default.fileExists(atPath: library.source(book).path) {
       let item = AVPlayerItem(url: library.source(book))
@@ -1626,7 +1657,7 @@ struct Reader: View {
         })
     }
     .onDisappear {
-      pages.player?.pause()
+      pages.pauseMedia()
       pages.flushPosition(savePosition)
       viewportMemory?.flush()
     }
@@ -1855,8 +1886,8 @@ struct Reader: View {
   }
 
   @ViewBuilder private var documentItems: some View {
-    if let player = pages.player {
-      row("Add timestamp card", systemImage: "bookmark") { player.pause(); newCard() }
+    if pages.player != nil {
+      row("Add timestamp card", systemImage: "bookmark") { pages.pauseMedia(); newCard() }
     }
     if let book = pages.book, store.library.hasEBook(book) {
       if store.library.canReflow(book) {
@@ -2799,7 +2830,7 @@ struct Reader: View {
       let sourceCards = displayed.filter { $0.videoStartTime != nil && $0.reviewSource(in: books)?.id == book.id }
       MediaReaderPlayback(player: player, book: book, url: store.library.source(book),
                          duration: pages.mediaDuration, cards: sourceCards, selected: selected,
-                         mark: $mediaMark, save: saveMediaExcerpt) { id in
+                         mark: $mediaMark, save: saveMediaExcerpt, cancelPassageStart: pages.cancelPassageStart) { id in
         guard let card = sourceCards.first(where: { $0.id == id }) else { return }
         selected = id
         locate(id)
@@ -3096,6 +3127,7 @@ private struct MediaReaderPlayback: View {
   let selected: UUID?
   @Binding var mark: Double?
   let save: (MediaExcerpt) -> Void
+  let cancelPassageStart: () -> Void
   let select: (UUID) -> Void
 
   @State private var time: Double = 0
@@ -3135,12 +3167,14 @@ private struct MediaReaderPlayback: View {
   }
 
   private func seek(_ seconds: Double) {
+    cancelPassageStart()
     player.currentItem?.forwardPlaybackEndTime = .invalid
     time = seconds
     player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
   }
 
   private func toggle() {
+    cancelPassageStart()
     player.currentItem?.forwardPlaybackEndTime = .invalid
     if player.rate != 0 {
       player.pause()

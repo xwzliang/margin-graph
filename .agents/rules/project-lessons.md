@@ -2282,6 +2282,16 @@ Generate filmstrip frames in a cancellable task keyed by source and
 loaded duration. Scrubs and five-second skips clear the saved passage’s
 end boundary so playback can move beyond the excerpt.
 
+On a cold iOS media open, AVPlayer can report a requested rate of 1
+while the item is still preparing and the playhead is at the seek target.
+Wait for readyToPlay and a successful precise seek before setting the
+excerpt boundary and playing. Cancel pending starts when the reader pauses,
+the user scrubs, or a different card or player takes over. Test actual
+playhead progress and the stop time, including rapid card changes.
+Filter the initial unknown status in Combine before bridging to async.
+Otherwise a fast ready notification can arrive between iterator requests,
+leaving the task waiting even though the item is already ready.
+
 ### Review shelf and notebook-backed decks
 
 A custom deck can share its UUID with the notebook from which it was

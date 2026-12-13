@@ -4213,6 +4213,8 @@ extension MobileTests {
     add(frame)
     tapVisibleCenter(excerpt, in: app)
     playSavedExcerpt("00:00 - 00:02", in: app)
+    XCTAssertTrue(app.staticTexts["00:02 / 00:02"].waitForExistence(timeout: 10),
+                  "Save and play should advance to the end of the video")
   }
 
   private func playSavedExcerpt(_ range: String, in app: XCUIApplication) {
