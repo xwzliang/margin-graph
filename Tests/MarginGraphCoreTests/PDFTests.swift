@@ -1117,6 +1117,37 @@ final class PDFTests: XCTestCase {
         XCTAssertEqual(dividerXExtreme, 320, "Divider should not go past minimum MindMap width")
     }
 
+    func testPDFFindKeepsTheMatchedPageWhenBothPagesAreVisible() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeMultiPageSyntheticPDF(at: url)
+        let manager = try PDFDocumentManager(url: url)
+        var page = 0
+        var count = 0
+        func reader(_ match: Int) -> PDFReaderView {
+            PDFReaderView(manager: manager, currentPageIndex: Binding(get: { page }, set: { page = $0 }),
+                          searchQuery: "Page", searchMatchIndex: match, onSearchResultCount: { count = $0 })
+        }
+        let host = NSHostingView(rootView: reader(0))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 420, height: 820),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        func pdfView(_ view: NSView) -> InteractivePDFView? {
+            if let pdf = view as? InteractivePDFView { return pdf }
+            return view.subviews.compactMap { pdfView($0) }.first
+        }
+        for index in [0, 1, 0] {
+            host.rootView = reader(index)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            let view = try XCTUnwrap(pdfView(host))
+            XCTAssertEqual(count, 2)
+            XCTAssertEqual(view.currentSelection?.pages.first, manager.document.page(at: index))
+            XCTAssertEqual(page, index)
+            XCTAssertTrue(view.visiblePages.contains { $0 === manager.document.page(at: index) })
+        }
+    }
+
     func testSplitResizePreservesPDFReadingEdge() async throws {
         let document = PDFDocument()
         for index in 0..<3 {

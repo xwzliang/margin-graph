@@ -3114,3 +3114,17 @@ A landscape phone with the software keyboard can leave just 86 points
 below search. Preview the card without floating controls until there is
 room. Measure the whole space below the search bar, including a detached
 action row, so showing the row cannot trigger its own removal.
+
+### Keep the PDF Find page and selection in sync
+
+On Mac a PDFKit page notification can arrive during updateNSView or
+never arrive when both pages are visible. A search could highlight the
+second match while the badge still said page one, then scroll back to
+page one on the next refresh. Deliver the selection and its page together
+after the update. Check the document, result identity and requested index
+before applying queued work. Set the coordinator's page alongside the
+binding so it will not treat the change as another navigation command.
+
+Test a two-page PDF with text near the page boundary. Check the selection,
+visible page and binding after stepping in both directions. Keep the
+saved top edge separate from the page of the selected match.

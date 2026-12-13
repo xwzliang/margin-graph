@@ -649,11 +649,25 @@ public struct PDFReaderView: NSViewRepresentable {
                 }
             }
             coordinator.lastSearchMatchIndex = searchMatchIndex
-            if !coordinator.searchMatches.isEmpty {
+            if let document, !coordinator.searchMatches.isEmpty {
                 let index = min(max(0, searchMatchIndex), coordinator.searchMatches.count - 1)
                 let match = coordinator.searchMatches[index]
-                view.setCurrentSelection(match, animate: true)
-                view.go(to: match)
+                // PDFKit can notify synchronously inside updateNSView, or skip
+                // the page notification if both pages are already visible.
+                // Publish the matched page with the scroll, after this update.
+                DispatchQueue.main.async { [weak coordinator, weak view] in
+                    guard let coordinator, let view, view.document === document,
+                          coordinator.lastSearchMatchIndex == searchMatchIndex,
+                          coordinator.searchMatches.indices.contains(index),
+                          coordinator.searchMatches[index] === match,
+                          let page = match.pages.first else { return }
+                    let pageIndex = document.index(for: page)
+                    guard pageIndex != NSNotFound else { return }
+                    view.setCurrentSelection(match, animate: true)
+                    view.go(to: match)
+                    coordinator.lastPageIndex = pageIndex
+                    coordinator.parent.currentPageIndex = pageIndex
+                }
             } else if !searchQuery.isEmpty || coordinator.hadSearchSelection {
                 view.clearSelection()
             }
