@@ -17,6 +17,7 @@ struct MindMapSearchBarView: View {
             FocusableSearchField(text: $model.mindMapSearchQuery,
                                  placeholder: "Search notes by title or content…",
                                  onSubmit: model.nextMindMapSearchResult,
+                                 onPrevious: model.previousMindMapSearchResult,
                                  onCancel: model.closeMindMapSearch)
                 .frame(height: 20)
         }

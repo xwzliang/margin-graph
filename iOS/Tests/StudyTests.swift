@@ -3641,13 +3641,13 @@ extension StudyTests {
   }
 
   func testSearchLayoutWrapsOnlyWhenControlsNeedTheSpace() {
-    XCTAssertEqual(MindMapSearchLayout.target, 44)
-    XCTAssertFalse(MindMapSearchLayout.wraps(width: 280, scope: 72, navigation: 0))
-    XCTAssertFalse(MindMapSearchLayout.wraps(width: 320, scope: 72, navigation: 65))
-    XCTAssertTrue(MindMapSearchLayout.wraps(width: 320, scope: 44, navigation: 163))
-    XCTAssertFalse(MindMapSearchLayout.wraps(width: 372, scope: 44, navigation: 163))
-    XCTAssertTrue(MindMapSearchLayout.wraps(width: 372, scope: 72, navigation: 179))
-    XCTAssertFalse(MindMapSearchLayout.wraps(width: 420, scope: 72, navigation: 179))
+    XCTAssertEqual(SearchBarLayout.target, 44)
+    XCTAssertFalse(SearchBarLayout.wraps(width: 280, scope: 72, navigation: 0))
+    XCTAssertFalse(SearchBarLayout.wraps(width: 320, scope: 72, navigation: 65))
+    XCTAssertTrue(SearchBarLayout.wraps(width: 320, scope: 44, navigation: 163))
+    XCTAssertFalse(SearchBarLayout.wraps(width: 372, scope: 44, navigation: 163))
+    XCTAssertTrue(SearchBarLayout.wraps(width: 372, scope: 72, navigation: 179))
+    XCTAssertFalse(SearchBarLayout.wraps(width: 420, scope: 72, navigation: 179))
   }
 
   @MainActor func testHostedMindMapSearchKeepsItsFieldWhenResized() {
@@ -4577,6 +4577,23 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testPDFFindLayoutUsesActualMatchCountWidth() {
+    func bar(count: Int) -> UIHostingController<some View> {
+      UIHostingController(rootView: NotebookSearchBar(pdfQuery: "notes", index: max(0, count - 1),
+                                                     count: count, step: { _ in }, close: {}) {
+        TextField("Search in document…", text: .constant("notes"))
+      })
+    }
+    let regular = bar(count: 2)
+    let large = bar(count: 1_000_000)
+    for (width, regularHeight, largeHeight): (CGFloat, CGFloat, CGFloat) in
+      [(566, 44, 44), (320, 44, 88), (245, 88, 88), (720, 44, 44)] {
+      let size = CGSize(width: width, height: 200)
+      XCTAssertEqual(regular.sizeThatFits(in: size).height, regularHeight, accuracy: 1)
+      XCTAssertEqual(large.sizeThatFits(in: size).height, largeHeight, accuracy: 1)
+    }
+  }
+
   @MainActor func testLivePDFFindNavigationAndReset() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

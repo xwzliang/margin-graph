@@ -957,12 +957,12 @@ final class MindMapTests: XCTestCase {
     }
 
     func testMindMapSearchLayoutFitsTheMinimumMacSplit() {
-        XCTAssertEqual(MindMapSearchLayout.rowHeight, 32)
-        XCTAssertEqual(MindMapSearchLayout.target, 18)
-        XCTAssertEqual(MindMapSearchLayout.trailing, 14)
-        XCTAssertFalse(MindMapSearchLayout.wraps(width: 320, scope: 44, navigation: 110))
-        XCTAssertTrue(MindMapSearchLayout.wraps(width: 320, scope: 76, navigation: 141))
-        XCTAssertFalse(MindMapSearchLayout.wraps(width: 400, scope: 76, navigation: 141))
+        XCTAssertEqual(SearchBarLayout.rowHeight, 32)
+        XCTAssertEqual(SearchBarLayout.target, 18)
+        XCTAssertEqual(SearchBarLayout.trailing, 14)
+        XCTAssertFalse(SearchBarLayout.wraps(width: 320, scope: 44, navigation: 110))
+        XCTAssertTrue(SearchBarLayout.wraps(width: 320, scope: 76, navigation: 141))
+        XCTAssertFalse(SearchBarLayout.wraps(width: 400, scope: 76, navigation: 141))
     }
 
     func testMindMapSearchMatchesTitleAndContent() {

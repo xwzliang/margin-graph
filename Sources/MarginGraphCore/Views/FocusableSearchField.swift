@@ -5,17 +5,20 @@ public struct FocusableSearchField: NSViewRepresentable {
     @Binding public var text: String
     public var placeholder: String
     public var onSubmit: () -> Void
+    public var onPrevious: (() -> Void)?
     public var onCancel: () -> Void
 
     public init(
         text: Binding<String>,
         placeholder: String = "Search in document…",
         onSubmit: @escaping () -> Void = {},
+        onPrevious: (() -> Void)? = nil,
         onCancel: @escaping () -> Void = {}
     ) {
         self._text = text
         self.placeholder = placeholder
         self.onSubmit = onSubmit
+        self.onPrevious = onPrevious
         self.onCancel = onCancel
     }
 
@@ -46,6 +49,7 @@ public struct FocusableSearchField: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: CustomTextField, context: Context) {
+        context.coordinator.parent = self
         if nsView.stringValue != text {
             nsView.stringValue = text
         }
@@ -87,6 +91,12 @@ public struct FocusableSearchField: NSViewRepresentable {
         public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
                 parent.onCancel()
+                return true
+            }
+            if let previous = parent.onPrevious, NSApp.currentEvent?.modifierFlags.contains(.shift) == true,
+               commandSelector == #selector(NSResponder.insertNewline(_:)) ||
+               commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
+                previous()
                 return true
             }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {

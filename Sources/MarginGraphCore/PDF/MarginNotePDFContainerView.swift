@@ -164,6 +164,31 @@ public struct MarginNotePDFContainerView: View {
         self._bookmarkedPages = State(initialValue: bookmarks)
     }
 
+    private func closeSearch() {
+        isSearching = false
+        searchQuery = ""
+        currentMatchIndex = 0
+        totalMatches = 0
+    }
+
+    private func stepMatch(_ direction: Int) {
+        guard totalMatches > 0 else { return }
+        currentMatchIndex = (currentMatchIndex + direction + totalMatches) % totalMatches
+    }
+
+    private var documentSearch: some View {
+        NotebookSearchBar(pdfQuery: searchQuery, index: currentMatchIndex, count: totalMatches,
+                          step: stepMatch, close: closeSearch) {
+            FocusableSearchField(text: Binding(get: { searchQuery }, set: { value in
+                guard value != searchQuery else { return }
+                currentMatchIndex = 0
+                totalMatches = 0
+                searchQuery = value
+            }), onSubmit: { stepMatch(1) }, onPrevious: { stepMatch(-1) }, onCancel: closeSearch)
+                .frame(height: 20)
+        }
+    }
+
     public var body: some View {
         GeometryReader { containerGeometry in
             ZStack(alignment: .topLeading) {
@@ -221,13 +246,10 @@ public struct MarginNotePDFContainerView: View {
 
                     // Search button
                     Button {
-                        isSearching.toggle()
-                        if isSearching {
+                        if isSearching { closeSearch() }
+                        else {
+                            isSearching = true
                             NSApp.activate(ignoringOtherApps: true)
-                        } else {
-                            searchQuery = ""
-                            totalMatches = 0
-                            currentMatchIndex = 0
                         }
                     } label: {
                         Image(systemName: "magnifyingglass")
@@ -407,90 +429,8 @@ public struct MarginNotePDFContainerView: View {
             .tooltipContainer()
             .zIndex(100)
 
-            // Search Bar Overlay (when search is active)
             if isSearching {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-
-                    FocusableSearchField(
-                        text: Binding(get: { searchQuery }, set: { value in
-                            if searchQuery != value { currentMatchIndex = 0 }
-                            searchQuery = value
-                        }),
-                        placeholder: "Search in document…",
-                        onSubmit: {
-                            if totalMatches > 0 {
-                                currentMatchIndex = (currentMatchIndex + 1) % totalMatches
-                            }
-                        },
-                        onCancel: {
-                            searchQuery = ""
-                            isSearching = false
-                            totalMatches = 0
-                            currentMatchIndex = 0
-                        }
-                    )
-                    .frame(height: 20)
-
-                    if totalMatches > 0 {
-                        Text("\(currentMatchIndex + 1) of \(totalMatches)")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-
-                        Button {
-                            if currentMatchIndex > 0 {
-                                currentMatchIndex -= 1
-                            } else {
-                                currentMatchIndex = totalMatches - 1
-                            }
-                        } label: {
-                            Image(systemName: "chevron.up")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Color(white: 0.3))
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            if currentMatchIndex < totalMatches - 1 {
-                                currentMatchIndex += 1
-                            } else {
-                                currentMatchIndex = 0
-                            }
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Color(white: 0.3))
-                        }
-                        .buttonStyle(.plain)
-                    } else if !searchQuery.isEmpty {
-                        Text("No matches")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Button {
-                        searchQuery = ""
-                        isSearching = false
-                        totalMatches = 0
-                        currentMatchIndex = 0
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(Color(white: 0.93))
-                .overlay(
-                    Rectangle()
-                        .frame(height: 0.5)
-                        .foregroundStyle(Color(white: 0.85)),
-                    alignment: .bottom
-                )
+                documentSearch
             }
 
             // Row 2: Document Tab Bar (MarginNote 3 signature)
@@ -533,6 +473,7 @@ public struct MarginNotePDFContainerView: View {
                     searchMatchIndex: currentMatchIndex,
                     onSearchResultCount: { count in
                         totalMatches = count
+                        currentMatchIndex = min(currentMatchIndex, max(0, count - 1))
                     },
                     onPositionChanged: { page, offset in
                         onPageChanged?(page)

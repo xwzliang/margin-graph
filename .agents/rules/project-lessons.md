@@ -3128,3 +3128,15 @@ binding so it will not treat the change as another navigation command.
 Test a two-page PDF with text near the page boundary. Check the selection,
 visible page and binding after stepping in both directions. Keep the
 saved top edge separate from the page of the selected match.
+
+### Share notebook Find geometry without losing the active field
+
+Keep one search field mounted as the count changes. Measure the navigation
+controls using the rendered counter. Reserve a gap for a scope picker
+only on the map. The PDF version has no picker or results menu. Test long
+counts at the minimum split and return to one row at wider sizes.
+
+Refresh the AppKit field coordinator's callbacks when the SwiftUI view
+updates. Verify Shift-Return and Return with at least three matches.
+Two matches alone cannot distinguish stepping forward from stepping back.
+Keep touch submission on iOS available for excerpting the matched text.

@@ -2340,15 +2340,9 @@ struct Reader: View {
     pages.query = ""
   }
 
-  private func findButton(_ label: String, _ icon: String, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityLabel(label)
-  }
-
   private var findBar: some View {
-    HStack(spacing: 0) {
-      Image(systemName: "magnifyingglass").padding(.trailing, 6).accessibilityHidden(true)
+    NotebookSearchBar(pdfQuery: pages.query, index: pages.matchIndex, count: pages.matchCount,
+                      finding: pages.finding, step: { pages.stepMatch(forward: $0 > 0) }, close: closeFind) {
       TextField("Search in document…", text: $pages.query)
         .accessibilityLabel("Find in PDF").autocorrectionDisabled().textInputAutocapitalization(.never)
         .focused($findingText).submitLabel(.next).onSubmit {
@@ -2356,22 +2350,7 @@ struct Reader: View {
           findingText = false
         }
         .onAppear { findingText = true }
-      if pages.matchCount > 0 {
-        Text("\(pages.matchIndex + 1) of \(pages.matchCount)").monospacedDigit()
-          .accessibilityIdentifier("pdf.find.count")
-        findButton("Previous Match", "chevron.up") { pages.stepMatch(forward: false) }
-          .keyboardShortcut(.return, modifiers: .shift)
-        findButton("Next Match", "chevron.down") { pages.stepMatch(forward: true) }
-      } else if !pages.query.isEmpty {
-        Text(pages.finding ? "Searching…" : "No matches")
-      }
-      findButton("Close PDF Find", "xmark.circle.fill", action: closeFind)
-        .keyboardShortcut(.cancelAction)
     }
-    .font(.system(size: 13)).foregroundStyle(.secondary)
-    .padding(.leading, 12).padding(.trailing, 2)
-    .background(Color(uiColor: .secondarySystemBackground))
-    .overlay(alignment: .bottom) { Rectangle().fill(MarginNoteTheme.separatorColor).frame(height: 0.5) }
   }
 
   private func annotationTools(_ tools: PDFToolLayout) -> some View {

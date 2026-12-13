@@ -133,8 +133,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   that section of the open document in the current notebook.
 - Tap the document toolbar’s magnifying glass to search the current PDF.
   Matches appear as you type. The counter shows your position, and the up
-  and down arrows wrap between the first and last result. The selected
-  match can be excerpted. Close the Find bar to clear the search.
+  and down arrows wrap between the first and last result. Find sits above
+  the document tabs and shares the Mac search layout. On iOS each button
+  has a 44-point touch target. If a long counter would crowd the field,
+  navigation moves to a second row until more space is available.
+  Return advances and dismisses the keyboard so you can excerpt the
+  selected match. Close the Find bar to clear the search.
 - Scroll or tap blank paper to show the page number at the bottom of the
   document. Tap the number, press **⌘G**, or choose **Document Options →
   More document actions → Go to Page…** to jump. The arrows beside the menu

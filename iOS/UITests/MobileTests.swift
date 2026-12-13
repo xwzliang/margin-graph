@@ -6495,6 +6495,70 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testPDFFindInResizedSplit() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText", "-stackNotebookPanes", "NO", "-documentRight", "YES"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(divider.waitForExistence(timeout: 6))
+    divider.doubleTap()
+    let equal = divider.frame.midX
+    app.buttons["Find"].tap()
+    let field = app.textFields["Find in PDF"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("notes")
+    let bar = app.descendants(matching: .any)["pdf.find.bar"].firstMatch
+    let count = bar.staticTexts["pdf.find.count"].firstMatch
+    let previous = bar.buttons["Previous Match"].firstMatch
+    let next = bar.buttons["Next Match"].firstMatch
+    let close = bar.buttons["Close PDF Find"].firstMatch
+    func check(_ value: String, _ name: String) {
+      let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", value), object: count)
+      XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed)
+      let frame = bar.frame
+      XCTAssertTrue(app.frame.contains(frame))
+      XCTAssertEqual(frame.height, 44, accuracy: 1)
+      XCTAssertGreaterThanOrEqual(frame.minX, divider.frame.midX - 1)
+      XCTAssertGreaterThanOrEqual(frame.minY, app.buttons["Find"].frame.maxY - 1)
+      XCTAssertLessThanOrEqual(frame.maxY, app.buttons["Document tab Field notes"].frame.minY + 1)
+      XCTAssertEqual(field.value as? String, "notes")
+      XCTAssertLessThanOrEqual(field.frame.maxX, count.frame.minX + 1)
+      var edge = count.frame.maxX
+      for item in [previous, next, close] {
+        XCTAssertTrue(item.isHittable)
+        XCTAssertTrue(frame.insetBy(dx: -1, dy: -1).contains(item.frame))
+        XCTAssertGreaterThanOrEqual(item.frame.minX, edge - 1)
+        XCTAssertEqual(item.frame.width, 44, accuracy: 1)
+        XCTAssertEqual(item.frame.height, 44, accuracy: 1)
+        edge = item.frame.maxX
+      }
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    check("1 of 2", "PDF Find typing")
+    field.typeText("\n")
+    check("2 of 2", "PDF Find split")
+    let grip = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    grip.press(forDuration: 0.2, thenDragTo: grip.withOffset(CGVector(dx: 240, dy: 0)))
+    XCTAssertGreaterThan(divider.frame.midX, equal + 20)
+    check("2 of 2", "PDF Find narrow")
+    tapVisibleCenter(next, in: app)
+    divider.doubleTap()
+    XCTAssertEqual(divider.frame.midX, equal, accuracy: 2)
+    check("1 of 2", "PDF Find restored")
+    tapVisibleCenter(close, in: app)
+    XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+  }
+
   func testLivePDFFindBar() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

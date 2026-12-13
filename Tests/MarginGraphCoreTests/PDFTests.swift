@@ -7,6 +7,17 @@ import SwiftUI
 
 @MainActor
 final class PDFTests: XCTestCase {
+    func testPDFFindReservesSpaceForTheFieldWithoutAMapScope() {
+        XCTAssertEqual(SearchBarLayout.rowHeight, 32)
+        XCTAssertEqual(SearchBarLayout.inset, 14)
+        let navigation: CGFloat = 110
+        // Two gaps separate the field, match controls and close button.
+        let width = 14 + 90 + navigation + 18 + 14 + 2 * 8
+        XCTAssertFalse(SearchBarLayout.wraps(width: width, scope: 0, navigation: navigation))
+        XCTAssertTrue(SearchBarLayout.wraps(width: width - 1, scope: 0, navigation: navigation))
+        XCTAssertFalse(SearchBarLayout.wraps(width: 180, scope: 0, navigation: 0))
+    }
+
     func testLassoSurvivesReopeningAndUsesLocalAnnotationCoordinates() throws {
         let legacy = Data(#"{"page":0,"x":40,"y":40,"width":260,"height":120}"#.utf8)
         var rect = try JSONDecoder().decode(HighlightRect.self, from: legacy)
