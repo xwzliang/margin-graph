@@ -7478,12 +7478,22 @@ extension MobileTests {
     // Command press can still leave Command-G undelivered on iPad.
     app.typeKey(.escape, modifierFlags: [])
     app.typeKey("g", modifierFlags: .command)
-    let field = app.textFields["Page"].firstMatch
-    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    // The number pad can move this modal after Page is already hittable.
+    // Interacting mid-transition can make XCTest cancel the alert.
+    let jumpPanel = app.alerts.containing(.button, identifier: "pdf.cancelPageJump").firstMatch
+    let field = jumpPanel.textFields["Page"].firstMatch
+    var previousFrame: CGRect?
+    let settled = NSPredicate { _, _ in
+      guard field.exists, field.isHittable else { previousFrame = nil; return false }
+      let frame = field.frame
+      defer { previousFrame = frame }
+      return frame == previousFrame && jumpPanel.frame.contains(frame)
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                  timeout: 6), .completed)
     XCTAssertEqual(field.value as? String, "1")
-    let go = app.buttons["Go"].firstMatch
-    // The panel focuses Page on appearance. A second tap can hit the
-    // dismiss backdrop as the number pad moves the panel up on iPhone.
+    let go = jumpPanel.buttons["Go"].firstMatch
+    field.tap()
     field.typeText(XCUIKeyboardKey.delete.rawValue + "99")
     XCTAssertFalse(go.isEnabled)
     field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "2")
@@ -7506,7 +7516,7 @@ extension MobileTests {
     XCTAssertTrue(badge.waitForExistence(timeout: 3))
     badge.tap()
     XCTAssertTrue(field.waitForExistence(timeout: 5))
-    let cancel = app.buttons["pdf.cancelPageJump"].firstMatch
+    let cancel = jumpPanel.buttons["pdf.cancelPageJump"].firstMatch
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
     tapVisibleCenter(cancel, in: app)
     XCTAssertTrue(field.waitForNonExistence(timeout: 5))

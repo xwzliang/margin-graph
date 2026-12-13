@@ -3400,6 +3400,11 @@ used Command-period missed the shortcut twice. The same test passed
 alone. A bare Command press worked on iPhone but still failed on iPad.
 Send an unmodified Escape with no panel open before the shortcut, then
 verify the actual page field and the Back and Forward actions.
-On iPhone the number pad can move the panel while a redundant tap is
-in flight. Type into the automatically focused field directly to avoid
-hitting the dismiss backdrop.
+
+The number pad moves Go to Page while its field is already hittable.
+On iPhone an early tap hit the dismiss backdrop. On the Mini, typing
+directly caused XCTest's default interruption handler to tap Cancel.
+Scope the controls to the expected alert, wait for consecutive matching
+field frames inside it, then tap and type. Check the trace for an
+automatic Cancel before diagnosing a missing Go button as an app bug.
+[Handling UI interruptions](https://developer.apple.com/documentation/xctest/handling-ui-interruptions)
