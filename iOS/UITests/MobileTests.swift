@@ -711,8 +711,7 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Export to MarginNote Package (.marginpkg)…"].exists)
     app.buttons["Back to Share / Export"].tap()
     app.buttons["Export to Markdown…"].tap()
-    let save = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Save to Files'")).firstMatch
-    XCTAssertTrue(save.waitForExistence(timeout: 12), app.debugDescription)
+    assertSaveToFilesAvailable(in: app)
   }
 }
 
@@ -5449,10 +5448,15 @@ extension MobileTests {
     XCTAssertTrue(export.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(export.frame))
     export.tap()
-    let save = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == 'Save to Files'")).firstMatch
-    XCTAssertTrue(save.waitForExistence(timeout: 12), app.debugDescription)
+    assertSaveToFilesAvailable(in: app)
   }
+}
+
+// The share sheet uses the device's language even when the app runs in English.
+private func assertSaveToFilesAvailable(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+  let labels = ["Save to Files", "保存到“文件”"]
+  let save = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+  XCTAssertTrue(save.waitForExistence(timeout: 12), "Missing Save to Files action", file: file, line: line)
 }
 
 extension MobileTests {

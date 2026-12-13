@@ -1667,6 +1667,13 @@ the same whitespace normalization used on save.
 - Share MarginNoteTheme directly. Its AppKit cursor is platform-specific. Palette indices are persistent data, including purple at four and orange at five. Preserve all sixteen imported colors.
 - Bound a horizontal document strip to one row. Closing a tab uses the notebook exclusion table, leaves files and cards intact, and allows reattachment from the shelf.
 
+### iOS export tests and the system share sheet
+
+The share sheet can use a different language from the app. The same
+Files action appeared as Save to Files on the simulators and 保存到“文件”
+on the physical iPhone. Check the specific action in both export tests.
+Opening a sheet alone does not establish that Files is available.
+
 ### Shared library shelves
 
 - Keep the sidebar labels, cover artwork, column bounds, gaps and margins in SharedShelf.swift, compiled by SwiftPM and the mobile Xcode target. Compare the rendered shelves at similar window sizes. Preserve two columns on narrower phones by reducing the outer margin first.
