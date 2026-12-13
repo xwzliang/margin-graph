@@ -4021,8 +4021,11 @@ extension MobileTests {
     let length = (excerpt.value as? String ?? "").count
     excerpt.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.94)).tap()
     excerpt.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: length))
-    XCTAssertTrue(excerpt.exists)
-    XCTAssertEqual(excerpt.value as? String ?? "", "")
+    // The accessibility value can trail the last batch of deletions as
+    // the multiline field shrinks around the caret on iPad.
+    let cleared = NSPredicate { _, _ in excerpt.exists && (excerpt.value as? String ?? "").isEmpty }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: cleared, object: app)],
+                                  timeout: 4), .completed)
     XCTAssertTrue(expand.exists)
     excerpt.typeText("Temporary correction")
     XCTAssertEqual(excerpt.value as? String, "Temporary correction")
