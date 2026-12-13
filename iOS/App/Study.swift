@@ -1316,6 +1316,17 @@ struct MapPaperOrigin: UIViewRepresentable {
   final class Probe {
     weak var view: UIView?
 
+    // The keyboard can finish changing the SwiftUI viewport before UIKit
+    // updates the scroll view. ScrollViewReader resolves anchors against
+    // that old height, which turns an automatic fit into an apparent pan.
+    @MainActor func waitForHeight(_ height: CGFloat) async {
+      let deadline = ContinuousClock.now + .milliseconds(500)
+      while let scroll = view?.enclosingScroll, scroll.window != nil,
+            abs(scroll.bounds.height - height) > 1, ContinuousClock.now < deadline {
+        do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+      }
+    }
+
     @MainActor func place(_ point: CGPoint, at touch: CGPoint) {
       guard let view, let scroll = view.enclosingScroll else { return }
       scroll.window?.layoutIfNeeded()
@@ -1977,6 +1988,9 @@ private struct ZoomCanvas<Content: View>: View {
           // its upper-left canvas point after the new scroll area is installed.
           .task(id: viewportSize) {
             guard viewportSize.width > 0, viewportSize.height > 0 else { return }
+            if case .opening = resizeTarget {
+              await paperProbe.waitForHeight(viewportSize.height)
+            }
             await Task.yield()
             guard !Task.isCancelled else { return }
             if let target = position.requestedCard, frames[target] != nil {

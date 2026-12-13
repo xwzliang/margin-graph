@@ -7572,6 +7572,15 @@ extension MobileTests {
     XCTAssertTrue(divider.waitForExistence(timeout: 6))
     divider.doubleTap()
     let equal = divider.frame.midX
+    let branch = app.buttons["Review branch"].firstMatch
+    let recall = app.buttons["Active recall"].firstMatch
+    let zoom = app.buttons["Map zoom percentage"]
+    let original = [branch.frame, recall.frame]
+    let initialZoom = zoom.label
+    let opening = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    opening.name = "Map before PDF Find"
+    opening.lifetime = .keepAlways
+    add(opening)
     app.buttons["Find"].tap()
     let field = app.textFields["Find in PDF"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -7608,8 +7617,23 @@ extension MobileTests {
       add(shot)
     }
     check("1 of 2", "PDF Find typing")
+    let layer = app.buttons["Mind maps"].firstMatch
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      let canvas = app.scrollViews["Mind map canvas"].firstMatch
+      for card in [branch, recall] {
+        XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(card.frame))
+        XCTAssertFalse(card.frame.intersects(layer.frame) || card.frame.intersects(zoom.frame))
+      }
+    }
     field.typeText("\n")
     check("2 of 2", "PDF Find split")
+    XCTAssertEqual(zoom.label, initialZoom, "Map before \(original), after \([branch.frame, recall.frame])")
+    for (card, before) in zip([branch, recall], original) {
+      XCTAssertTrue(card.isHittable)
+      XCTAssertFalse(card.frame.intersects(layer.frame))
+      XCTAssertEqual(card.frame.midX, before.midX, accuracy: 2)
+      XCTAssertEqual(card.frame.midY, before.midY, accuracy: 2)
+    }
     let actions = app.scrollViews["PDF selection actions"].firstMatch
     func checkActions(rows: CGFloat) {
       XCTAssertTrue(actions.waitForExistence(timeout: 5))

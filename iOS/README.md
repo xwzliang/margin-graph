@@ -405,6 +405,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   A new MindMap opens at the Mac reading scale, up to 150%. Small maps
   move or shrink when a card would land behind the overview or zoom and
   selection controls. For a large map, use **Fit map** to see every branch.
+  When you type in PDF Find, a newly opened map fits the space above the
+  keyboard. In landscape on iPhone this can be a small preview. Dismiss
+  the keyboard to restore the original position and scale.
   Reopening a document restores the main MindMap’s last position and zoom.
   The visible map stays in place when you resize the split, swap panes or
   rotate the device, even when you have panned between distant cards.

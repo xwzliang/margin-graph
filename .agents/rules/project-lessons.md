@@ -3125,6 +3125,23 @@ when checking button sizes. Use full-screen captures after rotation
 because application-only captures can contain part of the previous
 orientation even after the controls have moved.
 
+### Opening MindMap position during PDF Find
+
+On iPad, the keyboard changed the SwiftUI map height from 650.5 to
+606.5 to 247.5 points. Even the keyboard completion notification arrived
+while the underlying scroll view still had its previous height. An anchor
+resolved in that frame shifted the first card by 115.5 points after
+submission. The intermediate offset also looked like a deliberate pan.
+
+For an untouched opening fit, wait for the scroll view height to match
+the viewport before resolving the anchor. Bound the wait, cancel it on
+the next resize, and keep manual pans and focused search results on their
+own paths. Compare both card centers and the zoom before and after PDF
+Find. Check the visible area above the iPad keyboard as well.
+
+[SwiftUI scroll positioning](https://developer.apple.com/documentation/swiftui/scrollposition)
+describes how content size changes affect point-based scrolling.
+
 ### Search jumps during map resizing
 
 Changing scope on a compact screen can resize the search bar while a
