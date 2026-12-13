@@ -1906,6 +1906,20 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testOpeningFitYieldsToPanAndZoom() {
+    let pane = CGSize(width: 393, height: 726)
+    let fit = MobileMapFit(nodes: [CGRect(x: 40, y: 40, width: 220, height: 108)],
+                           viewport: pane, purpose: .opening)
+    let geometry = MapScrollGeometry(content: pane, viewport: pane, scale: fit.scale)
+    let origin = CGPoint(x: (pane.width / 2 - fit.center.x * fit.scale).rounded(),
+                         y: (pane.height / 2 - fit.center.y * fit.scale).rounded())
+    let visible = geometry.visible(origin: origin)
+    XCTAssertTrue(fit.stillCentered(in: visible, zoom: fit.scale))
+    XCTAssertFalse(fit.stillCentered(in: visible.offsetBy(dx: -20, dy: 0), zoom: fit.scale))
+    XCTAssertFalse(fit.stillCentered(in: visible.offsetBy(dx: 0, dy: 20), zoom: fit.scale))
+    XCTAssertFalse(fit.stillCentered(in: visible, zoom: fit.scale * 1.2))
+  }
+
   func testMapFitMatchesMacAtDifferentPaneSizesAndCardCounts() {
     for count in [1, 2, 15, 16, 20] {
       let nodes = (0..<count).map { index -> CGRect in

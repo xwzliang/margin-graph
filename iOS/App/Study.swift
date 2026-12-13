@@ -282,7 +282,7 @@ struct Study: View {
       }
       ZoomCanvas(
         memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil,
-        controlMetrics: metrics, detachedRowID: fitsDock ? nil : actions,
+        controlMetrics: metrics, actionRowID: actions, detachedRowID: fitsDock ? nil : actions,
         keyboard: keys, keyAction: { key in
           guard let edits else { return }
           guard let selected else {
@@ -1568,6 +1568,13 @@ struct MobileMapFit {
   private(set) var scale: CGFloat
   private(set) var center: CGPoint
 
+  func stillCentered(in visible: CGRect, zoom: CGFloat) -> Bool {
+    // Scroll offsets are rounded to device pixels. A deliberate pan or
+    // zoom takes precedence over fitting again when the pane resizes.
+    abs(scale - zoom) < 0.0001 &&
+      abs(visible.midX - center.x) * zoom <= 1 && abs(visible.midY - center.y) * zoom <= 1
+  }
+
   // A very large map can require less than 10%. Use the visible bounds,
   // independent of how far the imported cards are from the paper origin.
   static func overviewScale(bounds: CGRect, viewport: CGSize) -> CGFloat {
@@ -1664,6 +1671,7 @@ private struct ZoomCanvas<Content: View>: View {
   let history: MapHistory
   let browsing: Bool
   let controlMetrics: MapControlMetrics
+  let actionRowID: UUID?
   let detachedRowID: UUID?
   let keyboard: MapKeyboardFocus
   let keyAction: (MapKey) -> Void
@@ -1702,7 +1710,13 @@ private struct ZoomCanvas<Content: View>: View {
   }
   @State private var wheelFactor: CGFloat?
   @State private var wheelAnchor: WheelAnchor?
-  @State private var resizeOrigin: CGPoint?
+  private enum ResizeTarget {
+    case origin(CGPoint)
+    case opening
+    case fit(CGPoint)
+  }
+  @State private var resizeTarget: ResizeTarget?
+  @State private var openingFit: MobileMapFit?
   @State private var viewportSize = CGSize.zero
   @State private var titleViewportHeight: CGFloat?
   @State private var fitRequest = 0
@@ -1769,7 +1783,7 @@ private struct ZoomCanvas<Content: View>: View {
               MapViewportLocation(origin: $0.frame(in: .named(scrollSpace)).origin, scale: scale, inset: layoutInset)
             } action: { location in
               position.origin = location.paperOrigin(inset: layoutInset)
-              if viewportReady, resizeOrigin == nil, !frames.isEmpty { memory?.record(location) }
+              if viewportReady, resizeTarget == nil, !frames.isEmpty { memory?.record(location) }
             }
             .frame(minWidth: viewportSize.width, minHeight: viewportSize.height, alignment: .topLeading)
             .padding(.horizontal, geometry.inset.width)
@@ -1833,8 +1847,13 @@ private struct ZoomCanvas<Content: View>: View {
           }
           .onChange(of: viewport.size, initial: true) { _, size in
             guard size.width > 0, size.height > 0 else { return }
-            if viewportReady, resizeOrigin == nil {
-              resizeOrigin = geometry.visible(origin: position.origin).origin
+            if viewportReady, resizeTarget == nil {
+              let visible = geometry.visible(origin: position.origin)
+              if selection == nil, !search.presented, openingFit?.stillCentered(in: visible, zoom: scale) == true {
+                resizeTarget = .opening
+              } else {
+                resizeTarget = .origin(visible.origin)
+              }
             }
             // An explicit close survives resizing. A temporary expansion in
             // a crowded pane returns to automatic placement on the next resize.
@@ -1906,11 +1925,18 @@ private struct ZoomCanvas<Content: View>: View {
               // A change of scope can resize the search bar as it unfolds a
               // match. Restoring the old origin would undo the search jump.
               if searchJump?.revision == search.jump { center(match, proxy, geometry) }
-            } else if let resizeOrigin {
+            } else if let resizeTarget {
               if titleViewportHeight != nil {
                 center(editingTitleID ?? focus, proxy, geometry)
               } else {
-                proxy.scrollTo("Map origin", anchor: geometry.anchor(center: resizeOrigin, at: .topLeading))
+                switch resizeTarget {
+                case .origin(let point):
+                  proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point, at: .topLeading))
+                case .opening:
+                  fitMap(.opening)
+                case .fit(let point):
+                  proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
+                }
               }
             } else if !viewportReady, let saved = memory?.location, !frames.isEmpty {
               let visible = geometry.visible(origin: saved.paperOrigin(inset: layoutInset))
@@ -1929,7 +1955,7 @@ private struct ZoomCanvas<Content: View>: View {
             if let height = titleViewportHeight, editingTitleID == nil, viewportSize.height >= height {
               titleViewportHeight = nil
             }
-            resizeOrigin = nil
+            resizeTarget = nil
             viewportReady = true
           }
         }
@@ -2118,6 +2144,13 @@ private struct ZoomCanvas<Content: View>: View {
                            corners: showsCanvasControls(lift: corners.lift) ? corners : nil)
     position.fitRequested = false
     zoomCenter = nil
+    openingFit = purpose == .opening ? fit : nil
+    if actionRowID != nil {
+      let detached = TreeLayoutConfiguration().nodeSize.width < MapCardDock.minimumWidth(scale: fit.scale, metrics: controlMetrics)
+      // Moving the row changes the viewport in the same update as zoom.
+      // Apply the requested center again after the new insets are installed.
+      if detached != (detachedRowID != nil) { resizeTarget = .fit(fit.center) }
+    }
     zoom = fit.scale
     fitCenter = fit.center
     fitRequest += 1

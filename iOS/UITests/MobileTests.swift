@@ -5054,6 +5054,12 @@ extension MobileTests {
     notebook.tap()
     chooseStudyMode("Map", in: app)
     if !app.buttons["Document Options"].exists { notebookSetting("Show document", in: app) }
+    let map = app.scrollViews["Mind map canvas"].firstMatch
+    XCTAssertTrue(map.frame.contains(app.buttons["Active recall"].firstMatch.frame))
+    let split = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    split.name = "Opening card in split"
+    split.lifetime = .keepAlways
+    add(split)
     tap("Active recall")
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 6))
     XCTAssertFalse(app.navigationBars["Edit Card"].exists)
@@ -5493,6 +5499,12 @@ extension MobileTests {
     tap("Save card title")
     XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
     tap("Fit map")
+    XCTAssertTrue(canvas.frame.contains(card.frame))
+    XCTAssertTrue(canvas.frame.contains(app.buttons["Practice"].firstMatch.frame))
+    let fitted = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    fitted.name = "Fitted new branch"
+    fitted.lifetime = .keepAlways
+    add(fitted)
     canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
     XCTAssertFalse(pencil.exists)
     tap("Active recall")

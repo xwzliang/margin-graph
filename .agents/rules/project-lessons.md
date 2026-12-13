@@ -2585,6 +2585,15 @@ non-default zoom. In landscape the iPhone scroll accessibility frame
 extends under the sensor housing. Measure horizontal offsets from the
 visible study toolbar after the rotation animation finishes.
 
+Two cases need different resize targets. Refitting an untouched opening
+view keeps the first card visible when the document pane opens. Check
+both the previous zoom and the center in screen points before doing so.
+When Fit moves the selected row below the map, the viewport gets shorter
+in the same update as zoom. Carry the requested fit center through that
+resize. Restoring the previous origin with the new scale can move an
+entire parent branch offscreen. Check both parent and child immediately
+after Fit and after dismissing the controls.
+
 ### Verify touch targets after swapping unequal notebook panes
 
 On iOS 18.1, swapping unequal notebook panes could move the PDF toolbar

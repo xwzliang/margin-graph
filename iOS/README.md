@@ -453,7 +453,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   centers the whole map. If an edge card would sit under the overview
   or its reopen button, Fit leaves room for dragging below the layer
   button and around the lower controls. It keeps the largest zoom that
-  fits. Tap the percentage to return to 100%.
+  fits. Tap the percentage to return to 100%. An untouched opening view
+  adapts when you show the document. Once you pan or zoom, resizing
+  preserves your place on the map.
 - Tap the magnifying glass in **Map** or press Command-F to search the
   current map. Choose **Title Only**, **Content Only** or **Title & Content**.
   Content includes notes, highlights, excerpt segments and tags. Use the
