@@ -3140,3 +3140,10 @@ Refresh the AppKit field coordinator's callbacks when the SwiftUI view
 updates. Verify Shift-Return and Return with at least three matches.
 Two matches alone cannot distinguish stepping forward from stepping back.
 Keep touch submission on iOS available for excerpting the matched text.
+
+When a Find jump unfolds a MindMap card, the selected card's action row
+changes both the card frame and the size of the scrollable paper. Capture
+the selected match, jump revision and dock state with the layout. Scroll
+after SwiftUI installs that layout. Reading a live toolbar binding from
+an earlier frame can leave an iPad match about 27 points off center.
+Test by switching twice between Title Only and Content Only at non-unit zoom.

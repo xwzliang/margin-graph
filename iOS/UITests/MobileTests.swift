@@ -1724,24 +1724,31 @@ extension MobileTests {
     tapVisibleCenter(result, in: app)
     count("2 of 2")
     XCTAssertFalse(list.exists)
-    tap("Search Scope")
-    tap("Title Only")
-    count("1 of 1")
-    XCTAssertTrue(app.buttons["Recall plan"].firstMatch.isHittable)
-    XCTAssertFalse(app.buttons["Practice"].exists)
-    tap("Search Scope")
-    tap("Content Only")
-    count("1 of 1")
-    let practice = app.buttons["Practice"].firstMatch
-    XCTAssertTrue(practice.isHittable, practice.debugDescription)
-    let canvas = app.scrollViews["Mind map canvas"].firstMatch
-    XCTAssertEqual(practice.frame.midX, canvas.frame.midX, accuracy: 3)
-    // The layout slot includes the attached action row and connector clearance.
-    let dock = app.buttons["Card row Add Comment"].firstMatch
-    XCTAssertTrue(dock.isHittable)
-    let selected = practice.frame.union(dock.frame)
-    XCTAssertEqual(selected.midY, canvas.frame.midY, accuracy: 12)
-    XCTAssertTrue(canvas.frame.contains(selected))
+    // Repeat the fold/unfold transition with the dock moving between matches.
+    for _ in 0..<2 {
+      tap("Search Scope")
+      tap("Title Only")
+      count("1 of 1")
+      XCTAssertTrue(app.buttons["Recall plan"].firstMatch.isHittable)
+      XCTAssertFalse(app.buttons["Practice"].exists)
+      tap("Search Scope")
+      tap("Content Only")
+      count("1 of 1")
+      let practice = app.buttons["Practice"].firstMatch
+      XCTAssertTrue(practice.isHittable, practice.debugDescription)
+      let canvas = app.scrollViews["Mind map canvas"].firstMatch
+      XCTAssertEqual(practice.frame.midX, canvas.frame.midX, accuracy: 3)
+      // The layout slot includes the attached action row and connector clearance.
+      let dock = app.buttons["Card row Add Comment"].firstMatch
+      XCTAssertTrue(dock.isHittable)
+      let selected = practice.frame.union(dock.frame)
+      XCTAssertEqual(selected.midY, canvas.frame.midY, accuracy: 12)
+      XCTAssertTrue(canvas.frame.contains(selected))
+    }
+    let centered = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    centered.name = "MindMap content match"
+    centered.lifetime = .keepAlways
+    add(centered)
     XCUIDevice.shared.orientation = .landscapeLeft
     defer { XCUIDevice.shared.orientation = .portrait }
     count("1 of 1")

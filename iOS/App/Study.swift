@@ -240,6 +240,11 @@ struct Study: View {
       let width = (layout.frames.values.map(\.maxX).max() ?? 0) + 40
       let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
       let selection = Branch.visibleFocus(selected, in: cards, visible: layout.visibleCardIDs)
+      // Reader selects the match and attaches its actions after search.choose.
+      // Take the jump from the same render that calculated the dock and frames.
+      let searchJump = search.current.flatMap { id in
+        id == selection ? MapSearchJump(id: id, revision: search.jump, docked: dockID == id) : nil
+      }
       let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
       let perform: (UUID, MapCardAction) -> Void = { id, action in
         switch action {
@@ -272,7 +277,8 @@ struct Study: View {
         editingTitleID: position.titleCard?.id, editTitle: editTitle,
         cards: visibleCards, frames: layout.frames,
         bounds: layout.frames.values.reduce(.null) { $0.union($1) },
-        width: width, height: height, selection: selection, search: search, zoom: $zoom, overviewExpanded: $overviewExpanded,
+        width: width, height: height, selection: selection, search: search, searchJump: searchJump,
+        zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: freeform, toolbarID: $toolbarID, action: perform, position: position,
         resetPosition: { edits?.move($0, nil) }, clearTitle: { position.titleCard = nil; if edits != nil { keys.select() } },
         newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
@@ -1616,6 +1622,12 @@ struct MobileMapFit {
   }
 }
 
+private struct MapSearchJump: Equatable {
+  let id: UUID
+  let revision: Int
+  let docked: Bool
+}
+
 // Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
 private struct ZoomCanvas<Content: View>: View {
   let memory: NotebookMapViewport?
@@ -1638,6 +1650,7 @@ private struct ZoomCanvas<Content: View>: View {
   let selection: UUID?
   private var focus: UUID? { selection ?? cards.first?.id }
   let search: MapSearch
+  let searchJump: MapSearchJump?
   @Binding var zoom: CGFloat
   @Binding var overviewExpanded: Bool?
   let freeform: Bool
@@ -1847,10 +1860,13 @@ private struct ZoomCanvas<Content: View>: View {
             if id == nil, titleViewportHeight == viewportSize.height { titleViewportHeight = nil }
           }
           .onChange(of: history.revision) { revealFocus(focus, proxy, geometry) }
-          .onChange(of: search.jump) { center(search.current, proxy, geometry) }
-          // Adding the dock changes the matched card's height after the jump.
-          .onChange(of: toolbarID) { _, id in
-            if let id, id == search.current { center(id, proxy, geometry) }
+          .task(id: searchJump) {
+            guard let searchJump else { return }
+            // ScrollViewReader resolves the anchor against the installed paper
+            // size. A newly unfolded card and its dock can change that size.
+            await Task.yield()
+            guard !Task.isCancelled, searchJump.revision == search.jump else { return }
+            center(searchJump.id, proxy, geometry)
           }
           // Resizing changes the half-viewport margins around the paper. Restore
           // its upper-left canvas point after the new scroll area is installed.
@@ -1866,7 +1882,7 @@ private struct ZoomCanvas<Content: View>: View {
             } else if let match = search.current, frames[match] != nil {
               // A change of scope can resize the search bar as it unfolds a
               // match. Restoring the old origin would undo the search jump.
-              center(match, proxy, geometry)
+              if searchJump?.revision == search.jump { center(match, proxy, geometry) }
             } else if let resizeOrigin {
               if titleViewportHeight != nil {
                 center(editingTitleID ?? focus, proxy, geometry)
