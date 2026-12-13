@@ -1167,13 +1167,9 @@ struct Reader: View {
     case .color(let index):
       guard index != card.colorIndex else { return }
       store.run {
-        let saved = try db.transaction {
-          try db.setCardColor(id: id, colorIndex: index)
-          guard let saved = try db.getCard(id: id), saved.topicId == topic.id else {
-            throw DatabaseError.open("This card is no longer in the notebook.")
-          }
-          return saved
-        }
+        let edit = MapColorEdit(id: id, topic: topic.id, before: card.colorIndex, after: index)
+        let saved = try edit.apply(in: db, forward: true)
+        mapHistory.record(.color(edit))
         // Keep the projected hierarchy and update only this card's PDF highlights.
         if let i = cards.firstIndex(where: { $0.id == id }) {
           cards[i].colorIndex = saved.colorIndex
@@ -1677,8 +1673,8 @@ struct Reader: View {
         card: card, cards: cards, db: db, layer: layer, linksOnly: editingLinksFor == card.id,
         wideComments: horizontalSizeClass == .regular, relations: LinkDraft(card: card, links: links),
         follow: { followID = $0 },
-        changed: { deletion in
-          if let deletion { mapHistory.record(deletion) }
+        changed: { change in
+          if let change { mapHistory.record(change) }
           try refresh()
           pages.view.clearSelection()
           selected = cards.contains(where: { $0.id == card.id }) ? card.id : nil
@@ -2007,7 +2003,7 @@ struct Reader: View {
     return PaneTool(title: redo ? "Redo" : "Undo", icon: redo ? "arrow.uturn.forward" : "arrow.uturn.backward",
                     width: width, style: .history) {
       store.run {
-        let restoring = !redo && mapHistory.restoresDeletedNote
+        let restoring = mapHistory.selectsCard(redoing: redo)
         if let id = try mapHistory.reverse(redoing: redo, db: db) {
           try finishMove(id)
           if restoring, selected == id {

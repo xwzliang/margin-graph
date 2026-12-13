@@ -444,6 +444,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   when the map has space again.
 - The six swatches update the card and its PDF highlights immediately.
   In a narrow pane, tap the colored circle for the swatches. The editor has all 16 colors.
+- **Undo Change Color** reverses a swatch tap on the map or a saved PDF
+  highlight. **Undo Edit Card** reverses one save, including changes to
+  comments, formatting, tags, passages, parent, links and deck membership.
+  **Redo** reapplies that save. Saving an unchanged card keeps the current
+  history. Review progress and unrelated edits are preserved.
 - **Add to Review Deck** adds the note alone or its whole branch. Choose
   a deck, create one, or select a notebook to make a deck containing its
   current cards. Existing review progress is preserved.

@@ -1976,6 +1976,8 @@ extension MobileTests {
     app.buttons["New child"].firstMatch.tap()
     let field = app.descendants(matching: .any)["Card title"].firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5))
+    // Attach the simulated hardware keyboard before the first shortcut.
+    app.typeKey(.command, modifierFlags: [])
     app.typeKey("z", modifierFlags: .command)
     XCTAssertTrue(field.exists)
     // One hardware key gives the text field one unambiguous undo step.
@@ -2019,6 +2021,8 @@ extension MobileTests {
     app.buttons.matching(NSPredicate(format: "label == 'Delete card'")).firstMatch.tap()
     XCTAssertTrue(app.navigationBars["Edit Card"].waitForNonExistence(timeout: 5))
     XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(app.buttons["Undo"].firstMatch.value as? String, "Undo Delete Note")
+    app.typeKey(.command, modifierFlags: [])
     app.typeKey("z", modifierFlags: .command)
     XCTAssertTrue(card.waitForExistence(timeout: 5))
     openSelectedEditor(app)
@@ -6238,6 +6242,72 @@ extension MobileTests {
     XCTAssertTrue(editor.waitForNonExistence(timeout: 5), app.debugDescription)
     open()
     XCTAssertTrue(app.buttons["Orange"].isSelected)
+  }
+
+  func testCardAndColorHistory() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    app.buttons["Observation"].firstMatch.tap()
+    let pencil = app.buttons["Edit selected card"].firstMatch
+    let colors = app.buttons["Change color"].firstMatch
+    let undo = app.buttons["Undo"].firstMatch
+    let redo = app.buttons["Redo"].firstMatch
+    let editor = app.navigationBars["Edit Card"]
+    func checkColor(_ name: String) {
+      XCTAssertTrue(pencil.waitForExistence(timeout: 5))
+      if colors.exists { XCTAssertEqual(colors.value as? String, name) }
+      else { XCTAssertTrue(app.buttons["Color " + name].firstMatch.isSelected) }
+    }
+    checkColor("Blue")
+    if colors.exists { colors.tap() }
+    app.buttons["Color Purple"].firstMatch.tap()
+    checkColor("Purple")
+    XCTAssertEqual(undo.value as? String, "Undo Change Color")
+    openSelectedEditor(app)
+    app.buttons["Orange"].firstMatch.tap()
+    let title = app.textViews["Title"]
+    title.tap()
+    app.typeKey(.command, modifierFlags: [])
+    app.typeKey("a", modifierFlags: .command)
+    let revised = "Observation revised"
+    title.typeText(revised)
+    XCTAssertEqual(title.value as? String, revised)
+    app.buttons["Save"].firstMatch.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(undo.value as? String, "Undo Edit Card")
+    undo.tap()
+    checkColor("Purple")
+    XCTAssertTrue(app.buttons["Observation"].firstMatch.exists)
+    XCTAssertEqual(undo.value as? String, "Undo Change Color")
+    let restored = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    restored.name = "Undo Edit Card"
+    restored.lifetime = .keepAlways
+    add(restored)
+    undo.tap()
+    checkColor("Blue")
+    XCTAssertFalse(undo.isEnabled)
+    XCTAssertEqual(redo.value as? String, "Redo Change Color")
+    redo.tap()
+    checkColor("Purple")
+    XCTAssertEqual(redo.value as? String, "Redo Edit Card")
+    redo.tap()
+    checkColor("Orange")
+    openSelectedEditor(app)
+    XCTAssertEqual(title.value as? String, revised)
+    XCTAssertTrue(app.buttons["Orange"].firstMatch.isSelected)
+    let saved = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    saved.name = "Redo Edit Card"
+    saved.lifetime = .keepAlways
+    add(saved)
+    app.buttons["Save"].firstMatch.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    undo.tap()
+    checkColor("Purple")
+    XCTAssertTrue(app.buttons["Observation"].firstMatch.exists)
   }
 
   func testCardEditorLayoutAndDraft() {

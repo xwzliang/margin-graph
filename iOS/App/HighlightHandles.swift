@@ -104,9 +104,18 @@ struct HighlightResize {
   }
 
   func applyInTransaction(in db: Database, forward: Bool) throws {
+    guard var current = try db.getCard(id: before.id) else {
+      throw DatabaseError.open("This highlight is no longer in the notebook.")
+    }
+    try replacePassage(in: &current, forward: forward)
+    current.updatedAt = Date()
+    try db.updateCard(current)
+  }
+
+  func replacePassage(in current: inout NoteCard, forward: Bool) throws {
     let expected = forward ? before : after
     let replacement = forward ? after : before
-    guard var current = try db.getCard(id: expected.id), current.topicId == expected.topicId,
+    guard current.id == expected.id, current.topicId == expected.topicId,
           current.bookMD5 == expected.bookMD5, current.highlightPicHash == expected.highlightPicHash,
           current.mediaType == expected.mediaType, current.videoStartTime == expected.videoStartTime,
           current.highlightText == expected.highlightText, current.highlightRects == expected.highlightRects,
@@ -126,8 +135,6 @@ struct HighlightResize {
     current.excerptSegments = replacement.excerptSegments
     current.emphasisList = replacement.emphasisList
     current.emphasisRects = replacement.emphasisRects
-    current.updatedAt = Date()
-    try db.updateCard(current)
   }
 }
 

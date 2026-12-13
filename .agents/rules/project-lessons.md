@@ -3296,3 +3296,16 @@ Some keystrokes reach the text view through pressesBegan without invoking
 a custom UIKeyCommand. Route those presses to the field’s existing undo
 manager and forward unrelated keys and marked text to UIKit. Test with
 a single physical keystroke, then verify notebook undo resumes on save.
+
+### Keep one history entry per card save
+
+Capture the stored parent before applying a projected editor draft. An
+imported document root can be hidden on the map. Capture the persisted
+result after SQLite normalizes dates and the link editor trims labels.
+Record the operation only after the transaction commits. A direct swatch
+tap changes just the color. An editor save groups the changed fields,
+references and new deck membership. Replay only those changes, keeping
+formatted comments with their plain text and passages with their marks.
+Check for changed fields and reused link IDs inside the same transaction.
+Remove an automatically created review schedule only if it is still
+untouched and the card has no remaining deck memberships.

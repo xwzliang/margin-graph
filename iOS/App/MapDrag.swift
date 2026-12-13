@@ -8,9 +8,6 @@ struct MapNoteCreation {
 
   func insert(in db: Database, attachedTo book: Document? = nil) throws -> MapNoteCreation {
     try db.transaction(immediate: true) {
-      guard try db.getTopic(id: card.topicId) != nil, try db.getCard(id: card.id) == nil else {
-        throw DatabaseError.open("The notebook or note changed. Reopen the notebook.")
-      }
       if let book, try !db.documentsForTopic(id: card.topicId).contains(where: { $0.id == book.id }) {
         throw DatabaseError.open("The media is no longer attached to this notebook.")
       }
@@ -29,7 +26,11 @@ struct MapNoteCreation {
     }
   }
 
-  private func save(in db: Database) throws -> Self {
+  // The caller owns the transaction, including any editor links or deck.
+  func save(in db: Database) throws -> Self {
+    guard try db.getTopic(id: card.topicId) != nil, try db.getCard(id: card.id) == nil else {
+      throw DatabaseError.open("The notebook or note changed. Reopen the notebook.")
+    }
     if let id = card.groupNoteId {
       guard var parent = try db.getCard(id: id), parent.topicId == card.topicId else {
         throw DatabaseError.open("The parent is unavailable. Reopen the notebook.")
@@ -49,35 +50,39 @@ struct MapNoteCreation {
 
   func remove(from db: Database) throws {
     try db.transaction(immediate: true) {
-      let changed = DatabaseError.open("This note has changed since creation. Open it to review its current content.")
-      guard var current = try db.getCard(id: card.id) else { throw changed }
-      // Undoing an intervening branch move also updates the modification date.
-      current.updatedAt = card.updatedAt
-      guard current == card else { throw changed }
-      let cards = try db.cardsForTopic(id: card.topicId)
-      guard !cards.contains(where: { $0.groupNoteId == card.id || ($0.id != layer && $0.mindLinks.contains(card.id)) }),
-            !NoteTextLinks.connections(in: cards).contains(where: { $0.targetCardId == card.id }) else { throw changed }
-      let inUse = try db.withStatement("""
-        SELECT EXISTS(SELECT 1 FROM deck_cards WHERE card_id=?1)
-            OR EXISTS(SELECT 1 FROM review_items WHERE card_id=?1)
-            OR EXISTS(SELECT 1 FROM card_links WHERE source_card_id=?1 OR target_card_id=?1)
-        """) { statement in
-          db.bind(card.id.uuidString, to: 1, in: statement)
-          guard sqlite3_step(statement) == SQLITE_ROW else { throw DatabaseError.sqlite("Could not check note references.") }
-          return sqlite3_column_int(statement, 0) != 0
-        }
-      guard !inUse else { throw changed }
-      if let layer {
-        guard var anchor = cards.first(where: { $0.id == layer }), MindMapLayers.isAnchor(anchor),
-              MindMapLayers.members(of: anchor, cards: cards).contains(card.id) else { throw changed }
-        if anchor.mindLinks.contains(card.id) {
-          anchor.mindLinks.removeAll { $0 == card.id }
-          anchor.updatedAt = Date()
-          try db.updateCard(anchor)
-        }
-      }
-      try db.deleteCard(id: card.id)
+      try removeInTransaction(from: db)
     }
+  }
+
+  func removeInTransaction(from db: Database) throws {
+    let changed = DatabaseError.open("This note has changed since creation. Open it to review its current content.")
+    guard var current = try db.getCard(id: card.id) else { throw changed }
+    // Undoing an intervening branch move also updates the modification date.
+    current.updatedAt = card.updatedAt
+    guard current == card else { throw changed }
+    let cards = try db.cardsForTopic(id: card.topicId)
+    guard !cards.contains(where: { $0.groupNoteId == card.id || ($0.id != layer && $0.mindLinks.contains(card.id)) }),
+          !NoteTextLinks.connections(in: cards).contains(where: { $0.targetCardId == card.id }) else { throw changed }
+    let inUse = try db.withStatement("""
+      SELECT EXISTS(SELECT 1 FROM deck_cards WHERE card_id=?1)
+          OR EXISTS(SELECT 1 FROM review_items WHERE card_id=?1)
+          OR EXISTS(SELECT 1 FROM card_links WHERE source_card_id=?1 OR target_card_id=?1)
+      """) { statement in
+        db.bind(card.id.uuidString, to: 1, in: statement)
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw DatabaseError.sqlite("Could not check note references.") }
+        return sqlite3_column_int(statement, 0) != 0
+      }
+    guard !inUse else { throw changed }
+    if let layer {
+      guard var anchor = cards.first(where: { $0.id == layer }), MindMapLayers.isAnchor(anchor),
+            MindMapLayers.members(of: anchor, cards: cards).contains(card.id) else { throw changed }
+      if anchor.mindLinks.contains(card.id) {
+        anchor.mindLinks.removeAll { $0 == card.id }
+        anchor.updatedAt = Date()
+        try db.updateCard(anchor)
+      }
+    }
+    try db.deleteCard(id: card.id)
   }
 }
 
@@ -103,22 +108,6 @@ struct MapNoteDeletion {
   let neighbors: [UUID: Neighbor]
   let links: Set<CardLink>
   let decks: [UUID: Double]
-
-  // Memberships cascade on delete. Review schedules survive independently.
-  static func memberships(of id: UUID, in db: Database) throws -> [UUID: Double] {
-    try db.withStatement("SELECT deck_id, created_at FROM deck_cards WHERE card_id=?") { statement in
-      db.bind(id.uuidString, to: 1, in: statement)
-      var result: [UUID: Double] = [:]
-      while true {
-        let status = sqlite3_step(statement)
-        if status == SQLITE_DONE { return result }
-        guard status == SQLITE_ROW, let deck = db.text(statement, 0).flatMap(UUID.init(uuidString:)) else {
-          throw DatabaseError.sqlite("Could not read the note’s decks.")
-        }
-        result[deck] = sqlite3_column_double(statement, 1)
-      }
-    }
-  }
 
   func apply(in db: Database, redoing: Bool) throws {
     try db.transaction(immediate: true) {
@@ -154,20 +143,10 @@ struct MapNoteDeletion {
       for link in links {
         let other = link.sourceCardId == card.id ? link.targetCardId : link.sourceCardId
         guard try db.getCard(id: other) != nil else { throw changed }
-        try db.withStatement("SELECT 1 FROM card_links WHERE id=?") { statement in
-          db.bind(link.id.uuidString, to: 1, in: statement)
-          guard sqlite3_step(statement) == SQLITE_DONE else { throw changed }
-        }
-        try db.insertLink(link)
+        try db.restoreLink(link)
       }
       for (deck, date) in decks {
-        guard try db.getDeck(id: deck) != nil else { throw changed }
-        try db.withStatement("INSERT INTO deck_cards(deck_id, card_id, created_at) VALUES(?,?,?)") { statement in
-          db.bind(deck.uuidString, to: 1, in: statement)
-          db.bind(card.id.uuidString, to: 2, in: statement)
-          db.bind(date, to: 3, in: statement)
-          try db.requireDone(statement)
-        }
+        try db.restoreMembership(card: card.id, deck: deck, date: date)
       }
     }
   }
@@ -196,7 +175,7 @@ struct MapTitleEdit {
 }
 
 struct MapHistory {
-  private enum Change {
+  enum Change {
     case selection(PDFSelectionEdit)
     case resize(HighlightResize)
     case pageNumbers([HighlightResize])
@@ -205,14 +184,19 @@ struct MapHistory {
     case move(MapMove)
     case creation(MapNoteCreation)
     case deletion(MapNoteDeletion)
+    case editor(MapCardEdit)
+    case color(MapColorEdit)
   }
   private var undo: [Change] = []
   private var redo: [Change] = []
   private(set) var revision = 0
 
-  var restoresDeletedNote: Bool {
-    if case .deletion = undo.last { return true }
-    return false
+  func selectsCard(redoing: Bool) -> Bool {
+    switch redoing ? redo.last : undo.last {
+    case .deletion: return !redoing
+    case .editor, .color: return true
+    default: return false
+    }
   }
 
   func label(redoing: Bool) -> String? {
@@ -221,6 +205,8 @@ struct MapHistory {
     case .selection, .resize, .emphasis: return passageLabel(redoing: redoing)
     case .title: return redoing ? "Redo Edit Title" : "Undo Edit Title"
     case .deletion: return redoing ? "Redo Delete Note" : "Undo Delete Note"
+    case .editor(let edit): return (redoing ? "Redo " : "Undo ") + edit.name
+    case .color: return redoing ? "Redo Change Color" : "Undo Change Color"
     case .creation: return passageLabel(redoing: redoing) ?? (redoing ? "Redo Create Note" : "Undo Create Note")
     case .move: return redoing ? "Redo map move" : "Undo map move"
     default: return nil
@@ -253,7 +239,7 @@ struct MapHistory {
   mutating func record(_ move: MapMove) { record(.move(move)) }
   mutating func record(_ note: MapNoteCreation) { record(.creation(note)) }
   mutating func record(_ deletion: MapNoteDeletion) { record(.deletion(deletion)) }
-  private mutating func record(_ change: Change) {
+  mutating func record(_ change: Change) {
     undo.append(change)
     redo.removeAll()
     revision += 1
@@ -287,6 +273,12 @@ struct MapHistory {
     case .deletion(let deletion):
       try deletion.apply(in: db, redoing: redoing)
       id = deletion.card.id
+    case .editor(let edit):
+      try edit.apply(in: db, forward: redoing)
+      id = edit.after.id
+    case .color(let edit):
+      try edit.apply(in: db, forward: redoing)
+      id = edit.id
     case .creation(let note):
       if redoing { _ = try note.insert(in: db) }
       else { try note.remove(from: db) }

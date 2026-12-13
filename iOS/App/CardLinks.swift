@@ -1,4 +1,18 @@
 import SwiftUI
+import SQLite3
+
+extension Database {
+  func restoreLink(_ link: CardLink) throws {
+    // insertLink uses INSERT OR REPLACE. Never overwrite a reused ID.
+    try withStatement("SELECT 1 FROM card_links WHERE id=?") { statement in
+      bind(link.id.uuidString, to: 1, in: statement)
+      guard sqlite3_step(statement) == SQLITE_DONE else {
+        throw DatabaseError.open("The card’s links changed. Reopen it to review them.")
+      }
+    }
+    try insertLink(link)
+  }
+}
 
 extension CardLink {
   func neighbor(of id: UUID) -> UUID? {
@@ -31,28 +45,51 @@ struct LinkDraft {
       CardLink(topicId: topic, sourceCardId: owner, targetCardId: target.id, label: "Related"))
   }
 
+  struct Change {
+    let owner: UUID
+    let topic: UUID
+    let removed: Set<CardLink>
+    let added: Set<CardLink>
+
+    // Only compare and replace the edited references. Other links may
+    // have been added outside this editor since the save.
+    func apply(in db: Database, forward: Bool) throws {
+      let expected = forward ? removed : added
+      let replacement = forward ? added : removed
+      let conflict = DatabaseError.open("The card’s links changed. Reopen it to review them.")
+      if !expected.isEmpty, try !expected.isSubset(of: Set(db.linksForTopic(id: topic))) { throw conflict }
+      for link in expected { try db.deleteLink(id: link.id) }
+      for link in replacement {
+        guard link.topicId == topic, let other = link.neighbor(of: owner), other != owner,
+              try db.getCard(id: other)?.topicId == topic else { throw conflict }
+        try db.restoreLink(link)
+      }
+    }
+  }
+
   // Called inside the editor transaction, after the owner has been saved.
-  func apply(to db: Database) throws {
-    guard links != original else { return }
+  @discardableResult func apply(to db: Database) throws -> Change? {
+    guard links != original else { return nil }
     let current = try db.linksForTopic(id: topic).filter { $0.neighbor(of: owner) != nil }
     guard Set(current) == Set(original), try db.getCard(id: owner)?.topicId == topic else {
       throw DatabaseError.open(
         "Links changed while this card was open. Reopen the card to edit them.")
     }
-    let kept = Set(links.map(\.id))
     let unchanged = Set(original)
-    for link in original where !kept.contains(link.id) { try db.deleteLink(id: link.id) }
-    for var link in links where !unchanged.contains(link) {
-      guard link.topicId == topic, let other = link.neighbor(of: owner), other != owner,
-        try db.getCard(id: other)?.topicId == topic
-      else {
-        throw DatabaseError.open("The linked card is no longer in this notebook.")
-      }
+    var saved = Set<CardLink>()
+    for var link in links {
       // Empty strings are ordinary desktop references. A nil one-way
       // label can identify a legacy hierarchy edge during notebook recovery.
-      link.label = (link.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      try db.insertLink(link)
+      if !unchanged.contains(link) {
+        link.label = (link.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      }
+      saved.insert(link)
     }
+    guard saved != unchanged else { return nil }
+    let change = Change(owner: owner, topic: topic, removed: unchanged.subtracting(saved),
+                        added: saved.subtracting(unchanged))
+    try change.apply(in: db, forward: true)
+    return change
   }
 }
 

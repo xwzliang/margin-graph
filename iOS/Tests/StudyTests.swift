@@ -1862,7 +1862,7 @@ extension StudyTests {
     draft.links[0].isBidirectional = true
     draft.links[0].label = "  Supports  "
     draft.links[1].label = ""
-    try db.transaction { try draft.apply(to: db) }
+    XCTAssertNotNil(try db.transaction { try draft.apply(to: db) })
     let graph = try db.notebookGraph(id: topic.id)
     let edited = try XCTUnwrap(graph.links.first { $0.id == incoming.id })
     XCTAssertEqual(edited.label, "Supports")
@@ -1872,7 +1872,7 @@ extension StudyTests {
     XCTAssertTrue(graph.links.contains(untouched))
     var removal = LinkDraft(card: child, links: graph.links)
     removal.links.removeAll()
-    try db.transaction { try removal.apply(to: db) }
+    XCTAssertNotNil(try db.transaction { try removal.apply(to: db) })
     XCTAssertEqual(try db.linksForTopic(id: topic.id), [untouched])
     XCTAssertNotNil(try db.getCard(id: third.id))
     XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, parent.id)
@@ -2216,6 +2216,164 @@ extension StudyTests {
     card.highlightText = ""
     XCTAssertEqual(TreeLayout.estimatedCardHeight(for: card), scanHeight,
                    "Hidden OCR must not reserve extra rows below the image")
+  }
+
+  func testColorUndoKeepsOtherChangesAndRejectsStaleSwatches() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Notebook")
+    try db.insertTopic(topic)
+    let card = NoteCard(topicId: topic.id, title: "Field", colorIndex: 2)
+    try db.insertCard(card)
+    let edit = MapColorEdit(id: card.id, topic: topic.id, before: 2, after: 4)
+    var saved = try edit.apply(in: db, forward: true)
+    var history = MapHistory()
+    history.record(.color(edit))
+    XCTAssertEqual(saved.colorIndex, 4)
+    saved.notesText = "Another window"
+    try db.updateCard(saved)
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), card.id)
+    XCTAssertEqual(try db.getCard(id: card.id)?.colorIndex, 2)
+    XCTAssertEqual(try db.getCard(id: card.id)?.notesText, saved.notesText)
+    try db.setCardColor(id: card.id, colorIndex: 5)
+    XCTAssertThrowsError(try history.reverse(redoing: true, db: db))
+    XCTAssertEqual(history.label(redoing: true), "Redo Change Color")
+    XCTAssertEqual(try db.getCard(id: card.id)?.colorIndex, 5)
+    try db.deleteCard(id: card.id)
+    XCTAssertThrowsError(try edit.apply(in: db, forward: true))
+  }
+
+  func testCardEditorHistoryRestoresOneSaveWithoutRevertingReviewProgress() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Notes")
+    try db.insertTopic(topic)
+    let deck = try db.createDeck(title: "Reading")
+    let parent = NoteCard(topicId: topic.id, title: "Source")
+    let other = NoteCard(topicId: topic.id, title: "Other")
+    let first = ExcerptSegment(text: "A", rects: [HighlightRect(page: 0, x: 2, y: 4, width: 30, height: 8)])
+    let second = ExcerptSegment(text: "B", rects: [HighlightRect(page: 2, x: 2, y: 4, width: 30, height: 8)])
+    var card = NoteCard(topicId: topic.id, title: "Question", notesText: "Old",
+                        groupNoteId: parent.id, tags: ["a"], emphasisList: ["A"])
+    card.setPassages([first, second])
+    card.mapOrder = 8
+    for value in [parent, other, card] { try db.insertCard(value) }
+    let before = try XCTUnwrap(db.getCard(id: card.id))
+    let original = CardLink(topicId: topic.id, sourceCardId: other.id, targetCardId: card.id, label: "Old")
+    try db.insertLink(original)
+    var links = LinkDraft(card: before, links: [original])
+    links.links[0].label = "  Compare  "
+    links.links[0].isBidirectional = true
+    var draft = before
+    draft.title = "Answer"
+    draft.colorIndex = 5
+    draft.tags = ["b"]
+    draft.notesText = "Formatted"
+    draft.richComments = [RichNoteComment(text: draft.notesText, rtf: Data([1, 2]))]
+    draft.groupNoteId = nil
+    draft.mapOrder = nil
+    draft.setPassages([second])
+    let edit = try XCTUnwrap(db.transaction {
+      try MapCardEdit.save(draft, replacing: before, layer: nil, links: links, deck: deck.id, in: db)
+    })
+    var history = MapHistory()
+    history.record(.editor(edit))
+    let memberships = try db.memberships(of: card.id)
+    XCTAssertNotNil(memberships[deck.id])
+    let schedule = try db.recordCardReview(id: card.id, quality: 5)
+    let independent = CardLink(topicId: topic.id, sourceCardId: card.id, targetCardId: parent.id, label: "See")
+    try db.insertLink(independent)
+    try db.setCardFolded(id: card.id, folded: true)
+    for _ in 0..<2 {
+      XCTAssertEqual(try history.reverse(redoing: false, db: db), card.id)
+      var restored = try XCTUnwrap(db.getCard(id: card.id))
+      XCTAssertTrue(restored.isFolded)
+      restored.isFolded = false
+      restored.updatedAt = before.updatedAt
+      XCTAssertEqual(restored, before)
+      XCTAssertEqual(try Set(db.linksForTopic(id: topic.id)), [original, independent])
+      XCTAssertTrue(try db.cardsForDeck(deckId: deck.id).isEmpty)
+      XCTAssertEqual(try db.reviewItem(cardId: card.id)?.repetitions, schedule.repetitions)
+      XCTAssertEqual(try history.reverse(redoing: true, db: db), card.id)
+      let result = try XCTUnwrap(db.getCard(id: card.id))
+      XCTAssertEqual(result.richComments, draft.richComments)
+      XCTAssertEqual(result.excerptSegments, [second])
+      XCTAssertEqual(result.highlightRects, second.rects)
+      XCTAssertNil(result.groupNoteId)
+      XCTAssertNil(result.mapOrder)
+      XCTAssertTrue(result.isFolded)
+      XCTAssertEqual(try db.memberships(of: card.id), memberships)
+      XCTAssertEqual(try db.reviewItem(cardId: card.id)?.repetitions, schedule.repetitions)
+      XCTAssertEqual(try db.linksForTopic(id: topic.id).first { $0.id == original.id }?.label, "Compare")
+    }
+    // A changed reference must roll back the card, membership and history together.
+    try db.deleteLink(id: original.id)
+    XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
+    XCTAssertEqual(history.label(redoing: false), "Undo Edit Card")
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, "Answer")
+    XCTAssertEqual(try db.memberships(of: card.id), memberships)
+  }
+
+  func testEditorHistoryKeepsHiddenParentAndRejectsStaleEdits() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Imported")
+    try db.insertTopic(topic)
+    let root = NoteCard(topicId: topic.id, title: "Book")
+    let card = NoteCard(topicId: topic.id, title: "Child", groupNoteId: root.id)
+    try db.insertCard(root)
+    try db.insertCard(card)
+    var shown = try XCTUnwrap(db.getCard(id: card.id))
+    shown.groupNoteId = nil
+    var draft = shown
+    draft.title = "Revised"
+    let links = LinkDraft(card: draft, links: [])
+    let edit = try XCTUnwrap(db.transaction {
+      try MapCardEdit.save(draft, replacing: shown, layer: nil, links: links, deck: nil, in: db)
+    })
+    XCTAssertEqual(edit.after.groupNoteId, root.id)
+    XCTAssertThrowsError(try db.transaction {
+      try MapCardEdit.save(shown, replacing: shown, layer: nil, links: links, deck: nil, in: db)
+    })
+    var later = edit.after
+    later.notesText = "Other window"
+    try db.updateCard(later)
+    try edit.apply(in: db, forward: false)
+    XCTAssertEqual(try db.getCard(id: card.id)?.groupNoteId, root.id)
+    XCTAssertEqual(try db.getCard(id: card.id)?.notesText, later.notesText)
+    later.title = "Independent"
+    try db.updateCard(later)
+    XCTAssertThrowsError(try edit.apply(in: db, forward: true))
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, later.title)
+  }
+
+  func testCardEditorCreationAndNoOpSaveKeepDeckAndLayerHistory() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Notebook")
+    try db.insertTopic(topic)
+    let deck = try db.createDeck(title: "Deck")
+    let target = NoteCard(topicId: topic.id, title: "Reference")
+    let anchor = NoteCard(topicId: topic.id, title: "Child Map 1", mindLinks: [target.id])
+    try db.insertCard(anchor)
+    try db.insertCard(target)
+    let card = NoteCard(topicId: topic.id, title: "Created")
+    var links = LinkDraft(card: card, links: [])
+    links.add(target)
+    let saved = try XCTUnwrap(db.transaction {
+      try MapCardEdit.save(card, replacing: nil, layer: anchor.id, links: links, deck: deck.id, in: db)
+    })
+    let review = try XCTUnwrap(db.reviewItem(cardId: card.id))
+    XCTAssertNil(try db.transaction {
+      try MapCardEdit.save(saved.after, replacing: saved.after, layer: nil,
+        links: LinkDraft(card: card, links: links.links), deck: deck.id, in: db)
+    })
+    try saved.apply(in: db, forward: false)
+    XCTAssertNil(try db.getCard(id: card.id))
+    XCTAssertNil(try db.reviewItem(cardId: card.id))
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [target.id])
+    XCTAssertTrue(try db.linksForTopic(id: topic.id).isEmpty)
+    try saved.apply(in: db, forward: true)
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [target.id, card.id])
+    XCTAssertEqual(try db.reviewItem(cardId: card.id), review)
+    XCTAssertEqual(try db.linksForTopic(id: topic.id), links.links)
+    XCTAssertEqual(try db.cardsForDeck(deckId: deck.id).map(\.id), [card.id])
   }
 
   func testInlineTitleUndoPreservesCommentAndDetectsConflicts() throws {
@@ -3362,7 +3520,7 @@ extension StudyTests {
     XCTAssertEqual(try db.reviewItem(cardId: child.id), prior)
     try db.insertReviewItem(ReviewItem(cardId: card.id, intervalDays: 17, repetitions: 4, dueDate: Date()))
     let review = try XCTUnwrap(db.reviewItem(cardId: card.id))
-    let memberships = try MapNoteDeletion.memberships(of: card.id, in: db)
+    let memberships = try db.memberships(of: card.id)
     let before = try Set(db.linksForTopic(id: topic.id))
     var history = MapHistory()
     var draft = card
@@ -3381,7 +3539,7 @@ extension StudyTests {
       XCTAssertEqual(try db.getCard(id: child.id)?.notesText, edited.notesText)
       XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, card.id)
       XCTAssertEqual(try Set(db.linksForTopic(id: topic.id)), before)
-      XCTAssertEqual(try MapNoteDeletion.memberships(of: card.id, in: db), memberships)
+      XCTAssertEqual(try db.memberships(of: card.id), memberships)
       XCTAssertEqual(try db.reviewItem(cardId: card.id), review)
       XCTAssertEqual(try db.reviewItem(cardId: child.id), prior)
       XCTAssertEqual(try history.reverse(redoing: true, db: db), card.id)

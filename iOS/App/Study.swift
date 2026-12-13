@@ -163,7 +163,7 @@ extension Database {
     let links = try linksForTopic(id: card.topicId).filter {
       $0.sourceCardId == card.id || $0.targetCardId == card.id
     }
-    let decks = try MapNoteDeletion.memberships(of: card.id, in: self)
+    let decks = try memberships(of: card.id)
     for link in links { try deleteLink(id: link.id) }
     try deleteCard(id: card.id)
     return MapNoteDeletion(card: stored, neighbors: neighbors, links: Set(links), decks: decks)
@@ -654,7 +654,7 @@ struct Editor: View {
   var wideComments = false
   @State var relations: LinkDraft
   let follow: (UUID) -> Void
-  let changed: (MapNoteDeletion?) throws -> Void
+  let changed: (MapHistory.Change?) throws -> Void
   let read: (NoteCard, HighlightRect?) -> Void
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) private var dismiss
@@ -681,57 +681,22 @@ struct Editor: View {
   func commit(delete: Bool = false, opening: UUID? = nil, textLink: Bool = false) {
     do {
       var saved = card
-      var deletion: MapNoteDeletion?
       if !delete { try inlineDraft?.apply(to: &saved) }
-      try db.transaction(immediate: true) {
+      let change = try db.transaction(immediate: true) { () -> MapHistory.Change? in
         if delete {
-          deletion = try db.removeNotebookCard(card)
-        } else {
-          saved.tags = CardEditorTags.adding(tagInput, to: saved.tags, commaSeparated: true).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter
-          { !$0.isEmpty }
-          // A hidden synthetic root can make a stored child appear top-level.
-          if let original {
-            guard let stored = try db.getCard(id: card.id), stored.topicId == card.topicId else {
-              throw DatabaseError.open("This card is no longer in the notebook.")
-            }
-            guard stored.updatedAt == original.updatedAt,
-              stored.excerptSegments == original.excerptSegments,
-              stored.highlightText == original.highlightText,
-              stored.highlightRects == original.highlightRects,
-              stored.notesText == original.notesText, stored.richComments == original.richComments,
-              stored.title == original.title
-            else { throw DatabaseError.open("This card changed. Reopen it before editing.") }
-            if MindMapLayers.isAnchor(stored), saved.title != stored.title || !saved.highlightText.isEmpty {
-              throw DatabaseError.open("Use Mind maps to rename or dissolve this map before changing its title or excerpt.")
-            }
-            if original.groupNoteId == card.groupNoteId { saved.groupNoteId = stored.groupNoteId }
-            saved.mindLinks = stored.mindLinks
-            saved.mapOrder = saved.groupNoteId == stored.groupNoteId ? stored.mapOrder : nil
-            saved.mindPos = stored.mindPos
-            saved.isFolded = stored.isFolded
-          }
-          if let opening, !textLink, try db.getCard(id: opening)?.topicId != card.topicId {
-            throw DatabaseError.open("The linked card is no longer in this notebook.")
-          }
-          if original == nil, let parentID = saved.groupNoteId {
-            guard var parent = try db.getCard(id: parentID), parent.topicId == saved.topicId else {
-              throw DatabaseError.open("The parent is unavailable. Choose another parent.")
-            }
-            if parent.isFolded {
-              parent.isFolded = false
-              parent.updatedAt = Date()
-              try db.updateCard(parent)
-            }
-          }
-          saved.updatedAt = Date()
-          try db.updateCard(saved)
-          if original == nil && addToLayer { try LayerDraft.include(saved, in: layer, db: db) }
-          try relations.apply(to: db)
-          if textLink, let opening { _ = try LinkedDestination(opening, db: db) }
-          if let deck { try db.addCardsToDeck(cardIds: [card.id], deckId: deck) }
+          return .deletion(try db.removeNotebookCard(card))
         }
+        saved.tags = CardEditorTags.adding(tagInput, to: saved.tags, commaSeparated: true)
+          .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if let opening, !textLink, try db.getCard(id: opening)?.topicId != card.topicId {
+          throw DatabaseError.open("The linked card is no longer in this notebook.")
+        }
+        let edit = try MapCardEdit.save(saved, replacing: original, layer: addToLayer ? layer : nil,
+                                        links: relations, deck: deck, in: db)
+        if textLink, let opening { _ = try LinkedDestination(opening, db: db) }
+        return edit.map(MapHistory.Change.editor)
       }
-      try changed(deletion)
+      try changed(change)
       if let opening { follow(opening) }
       dismiss()
     } catch { self.error = error.localizedDescription }
