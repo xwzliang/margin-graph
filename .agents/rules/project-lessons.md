@@ -3338,3 +3338,13 @@ thumbnail request. Changing the decode limit when expanding would start
 a new load. Keep the compact layout and the excerpt input in place when
 the user clears all text to type a correction. Scope image checks to the
 editor form because the outline can show the same scan underneath.
+
+### Restore the crop source after rotating an iPad
+
+The reader can move to the next PDF page while a crop sheet keeps its
+original page. A correctly saved card alone cannot bring the highlight
+toolbar back. The toolbar only lays out against visible page rectangles.
+After inserting the reviewed crop, reveal the card when its source page
+has changed or its region is offscreen. Leave a visible crop in place.
+Check both the PDF page number and the saved toolbar after rotating twice,
+then undo and redo the capture and inspect the saved image.

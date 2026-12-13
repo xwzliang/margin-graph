@@ -901,6 +901,7 @@ extension MobileTests {
                    .completed)
     save.tap()
     XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
     let actions = app.scrollViews["Saved PDF highlight actions"].firstMatch
     XCTAssertTrue(actions.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(actions.frame))

@@ -1747,6 +1747,12 @@ struct Reader: View {
         let card = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: store.library,
                                       reviewed: (data, text))
         try insertCapture(card)
+        // Rotation can move the reader behind the sheet to a different
+        // page. The saved actions need the original crop in the viewport.
+        if pages.view.currentPage !== region.page ||
+          !pages.view.bounds.intersects(pages.view.convert(region.bounds, from: region.page)) {
+          pages.reveal(card)
+        }
         if card.highlightRects.isEmpty {
           selected = card.id
           mode = "Outline"
