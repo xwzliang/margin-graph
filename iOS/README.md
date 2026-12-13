@@ -46,8 +46,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   Use **Share original FictionBook**, **Share original EPUB**, **Share original Markdown**, **Share original HTML**, **Share original RTF** or **Share original text**
   in **Document Options → More document actions** to retrieve the source file.
 - The library uses the Mac destinations **Document**, **Study**, **Review**
-  and **Reference**. Wide windows put them on the left. Smaller windows
-  keep them along the bottom. The magnifying glass searches across sections.
+  and **Reference**. Windows with at least 652 points of usable width put
+  them on the left, including landscape phones with enough room. The sidebar
+  scrolls if the keyboard leaves too little height. Narrower windows keep
+  navigation along the bottom. Rotating preserves selected books.
+  The magnifying glass searches across sections.
 - **Study** shows notebook covers and card counts. Sort by title or update
   date. **Reference** lists saved citations and notebooks without a citation.
   Tap a row to manage its BibTeX entry or the book icon to open the notebook.

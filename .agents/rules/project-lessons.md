@@ -1674,6 +1674,20 @@ Files action appeared as Save to Files on the simulators and 保存到“文件�
 on the physical iPhone. Check the specific action in both export tests.
 Opening a sheet alone does not establish that Files is available.
 
+### Library navigation in short windows
+
+A landscape phone can have 734 points of usable width even with a
+compact vertical size class. Forcing bottom navigation there covered
+the last 16 points of the first book’s action row. Choose the sidebar
+by usable width. Reduce vertical spacing and let the sidebar scroll
+independently when the keyboard limits height. Confine the selected
+tab’s background to its bounds so it cannot bleed into the sensor inset.
+
+Exercise both landscape directions with a selected book. Wait for the
+tab frames to line up after rotation before measuring their positions.
+The window and the controls can report different intermediate frames
+even after XCTest reports the new interface orientation.
+
 ### Shared library shelves
 
 - Keep the sidebar labels, cover artwork, column bounds, gaps and margins in SharedShelf.swift, compiled by SwiftPM and the mobile Xcode target. Compare the rendered shelves at similar window sizes. Preserve two columns on narrower phones by reducing the outer margin first.

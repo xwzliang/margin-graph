@@ -564,8 +564,6 @@ struct Shelf: View {
   @State private var importedBook: UUID?
   @Environment(\.colorScheme) private var scheme
 
-  @Environment(\.verticalSizeClass) private var verticalSize
-
   private func libraries(sidebar: Bool) -> some View {
     Menu {
       Section("Libraries") {
@@ -627,18 +625,20 @@ struct Shelf: View {
     }
   }
 
-  private func navigation(wide: Bool) -> some View {
+  private func navigation(wide: Bool, short: Bool = false) -> some View {
     let layout = wide ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
     return layout {
       NavigationLink { LibrarySearch() } label: {
         Image(systemName: "magnifyingglass").font(.system(size: 17))
           .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-      }.accessibilityLabel("Search library").padding(.top, wide ? 28 : 0)
+      }.accessibilityLabel("Search library").padding(.top, wide && !short ? 28 : 0)
       if wide { Spacer(minLength: 0) }
       ForEach(MainNavigationTab.allCases) { item in
         Button { tab = item } label: {
           if wide {
-            ShelfTabLabel(tab: item, isSelected: tab == item)
+            ShelfTabLabel(tab: item, isSelected: tab == item, verticalPadding: short ? 3 : 10)
+              .frame(minHeight: 44)
+              .fixedSize(horizontal: false, vertical: short)
           } else {
             VStack(spacing: 4) {
               Image(systemName: item.icon).font(.system(size: 19, weight: .medium))
@@ -651,7 +651,7 @@ struct Shelf: View {
               }.contentShape(Rectangle())
           }
         }.accessibilityLabel(item.rawValue).accessibilityIdentifier("library-" + item.rawValue)
-          .accessibilityAddTraits(tab == item ? .isSelected : []).padding(.vertical, wide ? 3 : 0)
+          .accessibilityAddTraits(tab == item ? .isSelected : []).padding(.vertical, wide && !short ? 3 : 0)
       }
       if wide {
         Spacer(minLength: 0)
@@ -666,7 +666,8 @@ struct Shelf: View {
           Image(systemName: "questionmark").font(.system(size: 16, weight: .bold))
             .frame(width: 44, height: 44)
         }.accessibilityLabel("Library help")
-        libraries(sidebar: true).accessibilityLabel(tab == .document ? "Library options" : "Libraries").labelStyle(.iconOnly).frame(width: 44, height: 44).padding(.bottom, 10)
+        libraries(sidebar: true).accessibilityLabel(tab == .document ? "Library options" : "Libraries")
+          .labelStyle(.iconOnly).frame(width: 44, height: 44).padding(.bottom, short ? 0 : 10)
       }
     }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.sidebarTextInactive)
       .frame(width: wide ? MarginNoteTheme.sidebarWidth : nil)
@@ -832,9 +833,20 @@ struct Shelf: View {
   var body: some View {
     NavigationStack(path: $path) {
       GeometryReader { geometry in
-        let wide = geometry.size.width >= 652 && verticalSize != .compact
+        let wide = geometry.size.width >= 652
         HStack(spacing: 0) {
-          if wide { navigation(wide: true) }
+          if wide && geometry.size.height >= 430 {
+            navigation(wide: true)
+          } else if wide {
+            // Preserve the shelf and search field when the keyboard leaves less
+            // height than the tabs, search, help and library controls require.
+            ScrollView(.vertical, showsIndicators: false) {
+              navigation(wide: true, short: true)
+                .frame(minHeight: geometry.size.height)
+            }.scrollBounceBehavior(.basedOnSize)
+              .frame(width: MarginNoteTheme.sidebarWidth)
+              .background(MarginNoteTheme.sidebarBackground.ignoresSafeArea(edges: .bottom))
+          }
           VStack(spacing: 0) {
             if tab == .study {
               if wide { wideHeader }

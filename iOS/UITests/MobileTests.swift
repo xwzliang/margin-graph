@@ -5283,6 +5283,129 @@ private func openStudy(_ app: XCUIApplication) {
 }
 
 extension MobileTests {
+  func testShelfSearchKeepsSidebarReachable() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launch()
+    openStudy(app)
+    let query = app.textFields["Search Study"]
+    XCTAssertTrue(query.waitForExistence(timeout: 6))
+    query.tap()
+    query.typeText("Field")
+    XCTAssertEqual(query.value as? String, "Field")
+    let reference = app.buttons["library-Reference"]
+    let keyboard = app.keyboards.firstMatch
+    if keyboard.exists && reference.frame.maxY > keyboard.frame.minY {
+      app.buttons["library-Study"].swipeUp()
+    }
+    XCTAssertTrue(reference.isHittable)
+    if keyboard.exists { XCTAssertLessThanOrEqual(reference.frame.maxY, keyboard.frame.minY + 1) }
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Study sidebar search"
+    shot.lifetime = .keepAlways
+    add(shot)
+    reference.tap()
+    XCTAssertTrue(app.buttons["Open Bibliography…"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["library-Reference"].isSelected)
+  }
+
+  func testBookshelfRotationKeepsActionsAndSelection() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    let actions = app.buttons["Actions for Field notes"].firstMatch
+    let document = app.buttons["library-Document"]
+    let study = app.buttons["library-Study"]
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func checkLandscape() {
+      XCTAssertTrue(actions.waitForExistence(timeout: 8))
+      let controls = [app.buttons["Search library"].firstMatch, document, study,
+                      app.buttons["library-Review"], app.buttons["library-Reference"],
+                      app.buttons["Library help"], app.buttons["Library options"].firstMatch]
+      // SwiftUI menu wrappers can report no hit point on iPad. Exercise both
+      // menus at their measured centers and check the resulting actions below.
+      for control in controls.dropLast() + [book, app.buttons["Select"].firstMatch] {
+        XCTAssertTrue(control.isHittable, control.debugDescription)
+        // The rotated window's origin can differ from zero by a fraction of a pixel.
+        XCTAssertTrue(app.frame.insetBy(dx: -0.5, dy: -0.5).contains(control.frame), control.debugDescription)
+      }
+      for (upper, lower) in zip(controls, controls.dropFirst()) {
+        XCTAssertLessThanOrEqual(upper.frame.maxY, lower.frame.minY + 1)
+        XCTAssertEqual(upper.frame.midX, lower.frame.midX, accuracy: 2)
+      }
+      XCTAssertEqual(document.frame.width, 72, accuracy: 1)
+      if app.frame.height >= 600 {
+        // Like the Mac sidebar, the four destinations share the space between utilities.
+        let tabs = app.buttons["library-Reference"].frame.maxY - document.frame.minY
+        XCTAssertGreaterThan(tabs, app.frame.height / 2)
+      }
+      XCTAssertLessThan(document.frame.maxX, book.frame.minX)
+      XCTAssertGreaterThanOrEqual(actions.frame.minY, book.frame.maxY)
+    }
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    capture("Landscape bookshelf")
+    checkLandscape()
+    openShelfMenu("Library options", in: app)
+    let create = app.buttons["New library"].firstMatch
+    XCTAssertTrue(create.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(create.frame))
+    capture("Landscape library options")
+    create.tap()
+    app.alerts.buttons["Cancel"].firstMatch.tap()
+    book.tap()
+    let back = app.buttons["Back"].firstMatch
+    XCTAssertTrue(back.waitForExistence(timeout: 8))
+    back.tap()
+    XCTAssertTrue(book.waitForExistence(timeout: 6))
+    app.buttons["Select"].firstMatch.tap()
+    book.tap()
+    XCTAssertTrue(book.isSelected)
+    func rotate(_ orientation: UIDeviceOrientation) {
+      device.orientation = orientation
+      let settled = NSPredicate { _, _ in
+        guard document.exists, study.exists, (app.frame.width > app.frame.height) == orientation.isLandscape
+        else { return false }
+        return app.frame.width < 652
+          ? abs(document.frame.midY - study.frame.midY) <= 1
+          : abs(document.frame.midX - study.frame.midX) <= 1 && abs(document.frame.width - 72) <= 1
+      }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                    timeout: 5), .completed)
+      XCTAssertTrue(book.isSelected)
+    }
+    rotate(.portrait)
+    capture("Portrait bookshelf selection")
+    rotate(.landscapeRight)
+    app.buttons["Done"].firstMatch.tap()
+    checkLandscape()
+    capture("Restored bookshelf")
+    openShelfMenu("Actions for Field notes", in: app)
+    let rename = app.buttons["Rename"].firstMatch
+    XCTAssertTrue(rename.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(rename.frame))
+    capture("Landscape book actions")
+    rename.tap()
+    app.buttons["Cancel"].firstMatch.tap()
+    book.tap()
+    XCTAssertTrue(back.waitForExistence(timeout: 8))
+  }
+
   func testLibraryLayoutAndBookActions() {
     continueAfterFailure = false
     let app = XCUIApplication()

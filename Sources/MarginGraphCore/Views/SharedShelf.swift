@@ -66,6 +66,7 @@ struct ShelfFolderCover: View {
 struct ShelfTabLabel: View {
     let tab: MainNavigationTab
     let isSelected: Bool
+    var verticalPadding: CGFloat = 10
 
     var body: some View {
         HStack(spacing: 0) {
@@ -82,9 +83,9 @@ struct ShelfTabLabel: View {
             }
             .foregroundStyle(isSelected ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .padding(.vertical, verticalPadding)
         }
-        .background(isSelected ? MarginNoteTheme.sidebarActiveBackground : Color.clear)
+        .background(isSelected ? MarginNoteTheme.sidebarActiveBackground : Color.clear, ignoresSafeAreaEdges: [])
         .contentShape(Rectangle())
     }
 }
