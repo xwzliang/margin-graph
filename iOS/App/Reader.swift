@@ -2017,7 +2017,9 @@ struct Reader: View {
         }
       }
     }.disabled(label == nil).accessibilityValue(label ?? "Unavailable")
-      .keyboardShortcut("z", modifiers: redo ? [.command, .shift] : .command)
+      // Let the active text view own both shortcuts, including on an empty draft.
+      .keyboardShortcut(mapPosition.titleCard == nil
+        ? KeyboardShortcut("z", modifiers: redo ? [.command, .shift] : .command) : nil)
   }
 
   private func back(_ width: CGFloat) -> some View {

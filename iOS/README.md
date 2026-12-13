@@ -451,7 +451,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   selects the saved note again and restores its branch, links and deck
   memberships. Unsaved drafts are discarded. **Redo** removes the note
   again. If another edit conflicts with the operation, the notebook keeps
-  the newer changes.
+  the newer changes. While typing a title, Command-Z edits the text.
 - The map uses the Mac grid and 16 card colors. Jumping to a card can center
   it even at the edge of the map. **Fit map** uses the visible cards and
   the current pane size. Like the Mac, it can enlarge a small map up to

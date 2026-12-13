@@ -1965,6 +1965,40 @@ extension MobileTests {
     add(picture)
   }
 
+  func testTitleUndoStaysInEditor() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    app.buttons["Active recall"].firstMatch.tap()
+    app.buttons["New child"].firstMatch.tap()
+    let field = app.descendants(matching: .any)["Card title"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertTrue(field.exists)
+    // One hardware key gives the text field one unambiguous undo step.
+    app.typeKey("7", modifierFlags: [])
+    XCTAssertEqual(field.value as? String, "7")
+    // iPad also exposes the keyboard's Undo button when the field has focus.
+    let undo = app.buttons.matching(NSPredicate(format: "label == 'Undo' AND value == 'Undo Create Note'")).firstMatch
+    XCTAssertTrue(undo.waitForExistence(timeout: 4))
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertTrue(field.exists, "Command-Z removed the card while typing")
+    let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == ''"), object: field)
+    XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 3), .completed)
+    XCTAssertTrue(undo.exists)
+    app.typeKey("z", modifierFlags: [.command, .shift])
+    XCTAssertEqual(field.value as? String, "7")
+    app.buttons["Save card title"].tap()
+    XCTAssertTrue(app.buttons["7"].waitForExistence(timeout: 5))
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertTrue(app.buttons["7"].waitForNonExistence(timeout: 5))
+    app.typeKey("z", modifierFlags: [.command, .shift])
+    XCTAssertTrue(app.buttons["7"].waitForExistence(timeout: 5))
+  }
+
   func testDeleteFromCardEditor() {
     continueAfterFailure = false
     let app = XCUIApplication()

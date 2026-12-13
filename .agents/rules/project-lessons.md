@@ -3287,3 +3287,12 @@ cards so a later comment survives restoration. Deck memberships cascade on
 delete, but review schedules remain. Restore membership timestamps directly
 to preserve ordering. Validate graph changes inside the write transaction
 and move the history entry only after commit succeeds.
+
+### Keep title shortcuts local to the editor
+
+Let UIKit handle Command-Z and Shift-Command-Z while the inline title
+editor is active. Disable the notebook shortcuts until save or cancel.
+Some keystrokes reach the text view through pressesBegan without invoking
+a custom UIKeyCommand. Route those presses to the field’s existing undo
+manager and forward unrelated keys and marked text to UIKit. Test with
+a single physical keystroke, then verify notebook undo resumes on save.

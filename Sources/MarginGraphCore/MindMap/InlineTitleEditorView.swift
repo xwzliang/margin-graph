@@ -211,6 +211,27 @@ private struct InlineTitleField: UIViewRepresentable {
             }
         }
 
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            // Some hardware shortcuts arrive as presses rather than key
+            // commands. Consume only title history here. Leave marked text
+            // and unrelated keys to the standard text input system.
+            var remaining = presses
+            for press in presses {
+                guard let key = press.key, key.charactersIgnoringModifiers.lowercased() == "z",
+                      key.modifierFlags.intersection([.command, .control, .alternate]) == .command,
+                      markedTextRange == nil else { continue }
+                remaining.remove(press)
+                if let manager = undoManager {
+                    if key.modifierFlags.contains(.shift) {
+                        if manager.canRedo { manager.redo() }
+                    } else if manager.canUndo {
+                        manager.undo()
+                    }
+                }
+            }
+            if !remaining.isEmpty { super.pressesBegan(remaining, with: event) }
+        }
+
         override var keyCommands: [UIKeyCommand]? {
             guard markedTextRange == nil else { return super.keyCommands }
             let newline = [UIKeyModifierFlags.shift, .alternate].map {
