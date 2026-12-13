@@ -543,8 +543,10 @@ public struct MarginNotePDFContainerView: View {
                             currentPageIndex: currentPageIndex,
                             cards: cards,
                             totalPageCount: max(manager.pageCount, totalPageCount),
-                            onJumpToPage: { page in
-                                history.go(to: page)
+                            listHeight: 380,
+                            pageTopY: history.contentsTopY(on: currentPageIndex),
+                            onSelect: { section in
+                                history.go(to: section)
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     showTableOfContentsPopover = false
                                 }

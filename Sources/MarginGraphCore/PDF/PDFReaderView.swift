@@ -441,11 +441,20 @@ final class PDFReaderHistory: ObservableObject {
         trails[manager.md5] = trail
     }
 
-    func go(to page: Int) {
+    func contentsTopY(on page: Int) -> CGFloat? {
+        coordinator?.reader?.contentsTopY(on: page)
+    }
+
+    func go(to section: PDFOutlineItem) {
+        guard let document = coordinator?.reader?.document, let page = section.pageIndex else { return }
+        go(to: page, destination: section.destination(in: document))
+    }
+
+    func go(to page: Int, destination: PDFDestination? = nil) {
         guard let coordinator, let view = coordinator.reader,
-              view.document?.page(at: page) != nil else { return }
+              let document = view.document, (0..<document.pageCount).contains(page) else { return }
         let origin = view.historyPosition(page: coordinator.lastPageIndex)
-        coordinator.navigate(to: PDFPageVisit(page))
+        coordinator.navigate(to: PDFPageVisit(page), destination: destination)
         record(origin, view.historyPosition(page: page), in: coordinator.parent.manager)
     }
 
@@ -906,9 +915,9 @@ public struct PDFReaderView: NSViewRepresentable {
         var parent: PDFReaderView
         weak var reader: InteractivePDFView?
 
-        func navigate(to visit: PDFPageVisit) {
+        func navigate(to visit: PDFPageVisit, destination: PDFDestination? = nil) {
             guard let reader else { return }
-            reader.navigate(to: visit)
+            reader.navigate(to: visit, destination: destination)
             lastPageIndex = visit.page
             parent.currentPageIndex = visit.page
             parent.onScroll?()
@@ -986,12 +995,18 @@ public final class InteractivePDFView: PDFView {
         PDFPageVisit(page, edge: displayMode == .singlePageContinuous ? readingPositionAtTop() : nil)
     }
 
-    func navigate(to visit: PDFPageVisit) {
+    func navigate(to visit: PDFPageVisit, destination: PDFDestination? = nil) {
         guard let document, let active = document.page(at: visit.page) else { return }
         modeReturnPoint = nil
         let restoring = isRestoringPosition
         isRestoringPosition = true
         defer { isRestoringPosition = restoring }
+        // Follow the outline's original PDF destination, including GoTo
+        // actions. A missing or stale destination falls back to the page.
+        if let destination, destination.page === active {
+            go(to: destination)
+            return
+        }
         guard displayMode == .singlePageContinuous,
               let destination = visit.destination(in: document), let edge = destination.page else {
             go(to: active)

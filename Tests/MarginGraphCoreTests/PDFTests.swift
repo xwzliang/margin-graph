@@ -1159,6 +1159,47 @@ final class PDFTests: XCTestCase {
         }
     }
 
+    func testPDFHistoryFollowsSamePageContentsAndSelectsTheVisibleHeading() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeMultiPageSyntheticPDF(at: url)
+        let manager = try PDFDocumentManager(url: url)
+        let page = try XCTUnwrap(manager.page(at: 0))
+        let root = PDFOutline()
+        for (index, y) in [720.0, 460.0].enumerated() {
+            let node = PDFOutline()
+            let target = PDFDestination(page: page, at: CGPoint(x: 0, y: y))
+            if index == 0 { node.destination = target } else { node.action = PDFActionGoTo(destination: target) }
+            root.insertChild(node, at: index)
+        }
+        manager.document.outlineRoot = root
+        let sections = PDFOutlineItem.sections(in: manager.document)
+        let first = try XCTUnwrap(sections.first)
+        let second = try XCTUnwrap(sections.last)
+        let history = PDFReaderHistory()
+        let host = NSHostingView(rootView: PDFReaderView(manager: manager).trackingHistory(history))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 612, height: 350),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func check(_ item: PDFOutlineItem) throws {
+            host.layoutSubtreeIfNeeded()
+            let top = try XCTUnwrap(history.contentsTopY(on: 0))
+            XCTAssertEqual(top, try XCTUnwrap(item.destinationY), accuracy: 2)
+            XCTAssertEqual(PDFOutlineItem.current(in: sections, page: 0, topY: top), item.id)
+        }
+        history.go(to: first)
+        try check(first)
+        history.go(to: second)
+        try check(second)
+        history.step(forward: false)
+        try check(first)
+        history.step(forward: true)
+        try check(second)
+        history.go(to: PDFOutlineItem(title: "Page only", pageIndex: 0))
+        XCTAssertEqual(try XCTUnwrap(history.contentsTopY(on: 0)), 792, accuracy: 2)
+    }
+
     func testPDFHistoryRestoresBothPassagesAndBranchesWithinOnePage() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: url) }

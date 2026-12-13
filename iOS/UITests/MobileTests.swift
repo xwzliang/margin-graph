@@ -7809,12 +7809,24 @@ extension MobileTests {
     XCTAssertTrue(last.waitForExistence(timeout: 5))
     last.tap()
     XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
-    open()
-    XCTAssertTrue(last.isSelected)
-    // Start a fresh modifier press after the previous test's keyboard session.
-    app.typeKey(.command, modifierFlags: [])
-    app.typeKey(".", modifierFlags: .command)
-    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    func checkSection(_ section: XCUIElement, name: String) {
+      open()
+      XCTAssertTrue(section.isSelected)
+      XCTAssertTrue(app.frame.contains(panel.frame))
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+      // Start a fresh modifier press after the previous keyboard session.
+      app.typeKey(.command, modifierFlags: [])
+      app.typeKey(".", modifierFlags: .command)
+      XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    }
+    checkSection(last, name: "Contents Soundings")
+    app.buttons["Back in page history"].tap()
+    checkSection(first, name: "Contents Back")
+    app.buttons["Forward in page history"].tap()
+    checkSection(last, name: "Contents Forward")
   }
 }
 

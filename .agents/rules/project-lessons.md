@@ -2248,9 +2248,13 @@ Delete button as well as the row’s independent trash button.
 Two outline headings can share a printed page and have different destination
 points. Keep each node's outline path, including groups without a destination.
 Resolve the selected node's PDF destination or GoTo action against the open
-document. On iOS, compare the visible top in PDF page coordinates to the
-heading positions when reopening contents. A page index alone cannot tell
-which heading is in view. Compute section note counts once per outline update
+document. The page-only callback on Mac discarded that destination before
+the reader received it. Pass the entire section to the reader and record the
+departure in history. On both platforms convert the reading edge to the
+active page's coordinates when reopening contents. The AppKit view can be
+unflipped, so its origin alone does not identify the top. Exercise two
+headings on the same page and check the selected row after Back and Forward.
+Compute section note counts once per outline update
 and scope the cards to the open document and notebook.
 
 ### Live typography previews in the document pane

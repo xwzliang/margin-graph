@@ -2321,7 +2321,7 @@ struct Reader: View {
   private func openContents() {
     guard let pdf = pages.view.document else { return }
     outline = PDFOutlineItem.sections(in: pdf)
-    contentsTopY = pdf.page(at: pages.page).map { pages.view.convert(pages.view.bounds.origin, to: $0).y }
+    contentsTopY = pages.view.contentsTopY(on: pages.page)
     findingText = false
     options = nil
     paneMenu = .contents

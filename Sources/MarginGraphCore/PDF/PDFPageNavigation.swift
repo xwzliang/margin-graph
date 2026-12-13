@@ -96,6 +96,14 @@ extension PDFView {
         return page(for: readingEdge, nearest: true) ?? currentPage
     }
 
+    // Measure in the active page's coordinates even when the preceding
+    // page is still visible above it. AppKit and UIKit have different origins.
+    func contentsTopY(on index: Int) -> CGFloat? {
+        guard let document, (0..<document.pageCount).contains(index),
+              let page = document.page(at: index), !bounds.isEmpty else { return nil }
+        return convert(readingEdge, to: page).y
+    }
+
     func readingPositionAtTop() -> (index: Int, offset: CGFloat)? {
         guard let document, !bounds.isEmpty, let page = topVisiblePage,
               page.document === document else { return nil }

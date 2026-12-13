@@ -130,7 +130,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   clear the current document. Bookmarks travel with the database.
 - Open **Table of contents** in the document toolbar to search chapter titles,
   expand nested headings, and jump to their original positions in the PDF.
-  The highlighted section covers the current page. Note counts apply to
+  Reopen the list to see the current heading, even when multiple sections
+  share a page. Back and Forward revisit their positions. Note counts apply to
   that section of the open document in the current notebook.
 - Tap the document toolbar’s magnifying glass to search the current PDF.
   Matches appear as you type. The counter shows your position, and the up
