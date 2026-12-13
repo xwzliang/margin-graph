@@ -70,9 +70,7 @@ public struct MarginNotePDFContainerView: View {
     @State private var typographyButtonFrame: CGRect? = nil
     @State private var moreOptionsButtonFrame: CGRect? = nil
     @State private var displayMode: PDFReaderDisplayMode = .continuous
-    @State private var pageHistory: [Int] = []
-    @State private var historyIndex: Int = 0
-    @State private var internalJumpTarget: PDFJumpTarget? = nil
+    @StateObject private var history = PDFReaderHistory()
     @State private var showPageBanner: Bool = false
     @State private var hideBannerTask: Task<Void, Never>? = nil
     @State private var showGoToPageDialog: Bool = false
@@ -465,7 +463,7 @@ public struct MarginNotePDFContainerView: View {
                     cards: cards,
                     selectedCardID: selectedCardID,
                     activeToolbarOwner: activeToolbarOwner,
-                    jumpTarget: jumpTarget ?? internalJumpTarget,
+                    jumpTarget: jumpTarget,
                     currentPageIndex: $currentPageIndex,
                     initialPageIndex: initialPageIndex,
                     initialPageOffsetY: initialPageOffsetY,
@@ -496,57 +494,16 @@ public struct MarginNotePDFContainerView: View {
                         triggerPageBanner()
                     }
                 )
+                .trackingHistory(history)
                 .background(Color(white: 0.94))
 
                 // Floating < > Navigation Pill (MarginNote 3 signature)
-                if pageHistory.count > 1 {
-                    HStack(spacing: 0) {
-                        Button {
-                            if historyIndex > 0 {
-                                historyIndex -= 1
-                                let page = pageHistory[historyIndex]
-                                navigateToHistoryPage(page)
-                            }
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(historyIndex > 0 ? Color(white: 0.3) : Color(white: 0.65))
-                                .frame(width: 16, height: 26)
-                                .enlargedHitTarget(width: 22, height: 28)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(historyIndex <= 0)
-
-                        Divider()
-                            .frame(height: 14)
-
-                        Button {
-                            if historyIndex < pageHistory.count - 1 {
-                                historyIndex += 1
-                                let page = pageHistory[historyIndex]
-                                navigateToHistoryPage(page)
-                            }
-                        } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(historyIndex < pageHistory.count - 1 ? Color(white: 0.3) : Color(white: 0.65))
-                                .frame(width: 16, height: 26)
-                                .enlargedHitTarget(width: 22, height: 28)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(historyIndex >= pageHistory.count - 1)
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill(Color(white: 0.98))
-                            .shadow(color: .black.opacity(0.18), radius: 4, y: 1.5)
-                            .overlay(Capsule().stroke(Color(white: 0.85), lineWidth: 0.75))
-                    )
-                    .padding(.leading, 14)
-                    .padding(.bottom, 22)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                let trail = history.trail(for: manager)
+                if trail.canGoBack || trail.canGoForward {
+                    PDFHistoryControls(trail: trail, step: history.step)
+                        .padding(.leading, 18)
+                        .padding(.bottom, 24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 }
 
                 // Temporary Page Number Banner on Scroll (MarginNote 3 style)
@@ -587,7 +544,7 @@ public struct MarginNotePDFContainerView: View {
                             cards: cards,
                             totalPageCount: max(manager.pageCount, totalPageCount),
                             onJumpToPage: { page in
-                                navigateToHistoryPage(page)
+                                history.go(to: page)
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     showTableOfContentsPopover = false
                                 }
@@ -614,7 +571,7 @@ public struct MarginNotePDFContainerView: View {
                             currentPageIndex: currentPageIndex,
                             manager: manager,
                             onJumpToPage: { page in
-                                navigateToHistoryPage(page)
+                                history.go(to: page)
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     showBookmarksPopover = false
                                 }
@@ -732,7 +689,7 @@ public struct MarginNotePDFContainerView: View {
                             placeholder: "1 - \(totalCount)",
                             onSubmit: {
                                 if let index = PDFPageBadge.destination(goToPageText, count: totalCount) {
-                                    navigateToHistoryPage(index)
+                                    history.go(to: index)
                                     triggerPageBanner()
                                     withAnimation(.easeInOut(duration: 0.15)) {
                                         showGoToPageDialog = false
@@ -757,7 +714,7 @@ public struct MarginNotePDFContainerView: View {
 
                         Button("Go") {
                             if let index = PDFPageBadge.destination(goToPageText, count: totalCount) {
-                                navigateToHistoryPage(index)
+                                history.go(to: index)
                                 triggerPageBanner()
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     showGoToPageDialog = false
@@ -835,20 +792,6 @@ public struct MarginNotePDFContainerView: View {
         .onChange(of: currentPageIndex) { _, newPage in
             onPageChanged?(newPage)
         }
-        .onChange(of: jumpTarget) { _, target in
-            if let target {
-                internalJumpTarget = nil
-                let page = target.pageIndex
-                if pageHistory.isEmpty || (historyIndex < pageHistory.count && pageHistory[historyIndex] != page) {
-                    if historyIndex < pageHistory.count - 1 {
-                        pageHistory.removeSubrange((historyIndex + 1)...)
-                    }
-                    pageHistory.append(page)
-                    historyIndex = pageHistory.count - 1
-                }
-                currentPageIndex = page
-            }
-        }
         .onDisappear {
             hideBannerTask?.cancel()
         }
@@ -886,11 +829,6 @@ public struct MarginNotePDFContainerView: View {
                 }
             }
         }
-    }
-
-    private func navigateToHistoryPage(_ page: Int) {
-        currentPageIndex = page
-        internalJumpTarget = PDFJumpTarget(pageIndex: page, bounds: CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 
     private func toolButton(_ tool: MarginNotePDFTool) -> some View {

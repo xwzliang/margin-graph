@@ -3740,6 +3740,13 @@ extension StudyTests {
     let returned = try XCTUnwrap(view.readingPositionAtTop())
     XCTAssertEqual(returned.index, before.index)
     XCTAssertEqual(returned.offset, before.offset, accuracy: 2)
+    pages.go(0)
+    pages.stepHistory(forward: false)
+    XCTAssertEqual(pages.page, 1)
+    XCTAssertTrue(view.readingPage === second)
+    let history = try XCTUnwrap(view.readingPositionAtTop())
+    XCTAssertEqual(history.index, before.index)
+    XCTAssertEqual(history.offset, before.offset, accuracy: 2)
   }
 
   @MainActor func testResizePreservesOnlyAnOnscreenPassage() throws {
@@ -5013,6 +5020,38 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testPDFHistoryRestoresSamePageAfterReopeningATab() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let other = Document(title: "Other", filePath: book.filePath, md5: "other", totalPages: 2)
+    let pages = Pages()
+    let view = pages.view
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 480, height: 300)
+    host.layoutIfNeeded()
+    pages.show(book, library: library, cards: [])
+    let first = try XCTUnwrap(view.document?.page(at: 0))
+    func destination(_ offset: CGFloat) -> PDFDestination {
+      PDFDestination(page: first, at: CGPoint(x: 0, y: first.bounds(for: .cropBox).maxY - offset))
+    }
+    view.go(to: destination(75))
+    view.layoutIfNeeded()
+    pages.go(to: destination(185))
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 185, accuracy: 2)
+    XCTAssertTrue(pages.trail.canGoBack)
+    pages.show(other, library: library, cards: [])
+    XCTAssertFalse(pages.trail.canGoBack)
+    var saved = book
+    saved.lastPageOffsetY = 185
+    host.frame.size.width = 420
+    host.layoutIfNeeded()
+    pages.show(saved, library: library, cards: [])
+    pages.stepHistory(forward: false)
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 75, accuracy: 2)
+    pages.stepHistory(forward: true)
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 185, accuracy: 2)
+  }
+
   @MainActor func testPDFHistoryIsScopedToDocument() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
@@ -5021,7 +5060,7 @@ extension StudyTests {
     pages.show(book, library: library, cards: [], page: 0)
     pages.go(1)
     pages.setDisplayMode(.singlePage)
-    XCTAssertEqual(pages.trail.visits, [0, 1])
+    XCTAssertEqual(pages.trail.visits.map(\.page), [0, 1])
     pages.show(other, library: library, cards: [], page: 0)
     XCTAssertFalse(pages.trail.canGoBack)
     pages.show(book, library: library, cards: [], page: 1)
@@ -5036,18 +5075,18 @@ extension StudyTests {
       XCTAssertNil(PDFPageBadge.destination(invalid, count: 2))
     }
     var trail = PDFPageTrail()
-    trail.visit(from: 0, to: 0)
+    trail.visit(from: .init(0), to: .init(0))
     XCTAssertFalse(trail.canGoBack)
-    trail.visit(from: 0, to: 5)
-    trail.visit(from: 5, to: 2)
-    XCTAssertEqual(trail.step(forward: false), 5)
-    XCTAssertEqual(trail.step(forward: true), 2)
-    XCTAssertEqual(trail.step(forward: false), 5)
+    trail.visit(from: .init(0), to: .init(5))
+    trail.visit(from: .init(5), to: .init(2))
+    XCTAssertEqual(trail.step(forward: false, leaving: .init(2))?.page, 5)
+    XCTAssertEqual(trail.step(forward: true, leaving: .init(5))?.page, 2)
+    XCTAssertEqual(trail.step(forward: false, leaving: .init(2))?.page, 5)
     // The reader scrolled to 6, then jumped. Return to 6 before the older jump.
-    trail.visit(from: 6, to: 9)
+    trail.visit(from: .init(6), to: .init(9))
     XCTAssertFalse(trail.canGoForward)
-    XCTAssertEqual(trail.visits, [0, 5, 6, 9])
-    XCTAssertEqual(trail.step(forward: false), 6)
+    XCTAssertEqual(trail.visits.map(\.page), [0, 5, 6, 9])
+    XCTAssertEqual(trail.step(forward: false, leaving: .init(9))?.page, 6)
   }
 }
 

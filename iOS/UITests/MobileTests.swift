@@ -7400,6 +7400,55 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testPDFHistoryRestoresBothScrolledPassages() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    device.orientation = .landscapeLeft
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-documentRight", "YES", "-notebookWidthFraction", "0.5"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func scroll(_ heading: XCUIElement, by delta: CGFloat) -> CGFloat {
+      XCTAssertTrue(heading.waitForExistence(timeout: 5))
+      let y = heading.frame.midY
+      let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: delta)),
+                  withVelocity: .slow, thenHoldForDuration: 0.4)
+      let moved = heading.frame.midY
+      XCTAssertGreaterThan(abs(moved - y), 15)
+      return moved
+    }
+    let first = app.otherElements["Field notes"].firstMatch
+    let second = app.otherElements["Active recall"].firstMatch
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 6))
+    let origin = scroll(first, by: -40)
+    capture("History origin")
+    notebookDocumentAction("Next page", in: app)
+    XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 6))
+    let destination = scroll(second, by: 40)
+    capture("History destination")
+    for (action, number, heading, y) in [("Back", "1 / 2", first, origin), ("Forward", "2 / 2", second, destination)] {
+      let button = app.buttons[action + " in page history"]
+      XCTAssertTrue(button.isEnabled && button.isHittable && app.frame.contains(button.frame))
+      XCTAssertGreaterThanOrEqual(button.frame.width.rounded(), 44)
+      XCTAssertGreaterThanOrEqual(button.frame.height.rounded(), 44)
+      button.tap()
+      XCTAssertTrue(pdfTab(at: number, in: app).waitForExistence(timeout: 5))
+      let position = NSPredicate { _, _ in heading.exists && abs(heading.frame.midY - y) <= 4 }
+      let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: position, object: app)], timeout: 4)
+      capture("History " + action)
+      XCTAssertEqual(result, .completed, "\(action) moved the heading from \(y) to \(heading.frame.midY)")
+    }
+  }
+
   func testFloatingPDFPageNavigation() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -7425,12 +7474,16 @@ extension MobileTests {
     add(shot)
     XCTAssertEqual(badge.label, "1 / 2")
     XCTAssertTrue(badge.waitForNonExistence(timeout: 6), app.debugDescription)
+    // End the preceding keyboard session with an unmodified key. A bare
+    // Command press can still leave Command-G undelivered on iPad.
+    app.typeKey(.escape, modifierFlags: [])
     app.typeKey("g", modifierFlags: .command)
     let field = app.textFields["Page"].firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     XCTAssertEqual(field.value as? String, "1")
     let go = app.buttons["Go"].firstMatch
-    field.tap()
+    // The panel focuses Page on appearance. A second tap can hit the
+    // dismiss backdrop as the number pad moves the panel up on iPhone.
     field.typeText(XCUIKeyboardKey.delete.rawValue + "99")
     XCTAssertFalse(go.isEnabled)
     field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "2")

@@ -1159,6 +1159,70 @@ final class PDFTests: XCTestCase {
         }
     }
 
+    func testPDFHistoryRestoresBothPassagesAndBranchesWithinOnePage() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeMultiPageSyntheticPDF(at: url)
+        let manager = try PDFDocumentManager(url: url)
+        let other = try PDFDocumentManager(url: url, md5: "another-document")
+        let history = PDFReaderHistory()
+        var page = 0
+        func reader(_ book: PDFDocumentManager, jump: PDFJumpTarget? = nil, stale: Int? = nil) -> PDFReaderView {
+            PDFReaderView(manager: book, jumpTarget: jump,
+                          currentPageIndex: Binding(get: { stale ?? page }, set: { page = $0 }))
+                .trackingHistory(history)
+        }
+        let host = NSHostingView(rootView: reader(manager))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 612, height: 360),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        func pdfView(_ view: NSView) -> InteractivePDFView? {
+            if let pdf = view as? InteractivePDFView { return pdf }
+            return view.subviews.compactMap { pdfView($0) }.first
+        }
+        host.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(pdfView(host))
+        func check(_ index: Int, _ offset: CGFloat) throws {
+            view.layoutSubtreeIfNeeded()
+            let position = try XCTUnwrap(view.currentVisiblePosition())
+            XCTAssertEqual(page, index)
+            XCTAssertEqual(position.pageIndex, index)
+            XCTAssertEqual(position.pageOffsetY, offset, accuracy: 2)
+        }
+        view.restorePosition(pageIndex: 0, pageOffsetY: 88)
+        try check(0, 88)
+        history.go(to: 1)
+        view.restorePosition(pageIndex: 1, pageOffsetY: 143)
+        try check(1, 143)
+        history.step(forward: false)
+        try check(0, 88)
+        // A history button redraw can deliver the previous badge before
+        // SwiftUI incorporates the new page notification.
+        for badge in [1, 0] {
+            host.rootView = reader(manager, stale: badge)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try check(0, 88)
+        host.rootView = reader(manager)
+        host.layoutSubtreeIfNeeded()
+        history.step(forward: true)
+        try check(1, 143)
+        history.step(forward: false)
+        let jump = PDFJumpTarget(pageIndex: 0, bounds: CGRect(x: 20, y: 175, width: 130, height: 20))
+        host.rootView = reader(manager, jump: jump)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(350))
+        let moved = try XCTUnwrap(view.currentVisiblePosition()).pageOffsetY
+        XCTAssertGreaterThan(moved, 300)
+        XCTAssertFalse(history.trail(for: manager).canGoForward)
+        XCTAssertFalse(history.trail(for: other).canGoBack)
+        history.step(forward: false)
+        try check(0, 88)
+        history.step(forward: true)
+        try check(0, moved)
+    }
+
     func testDisplayModeReturnsToContinuousReadingEdge() async throws {
         let document = PDFDocument()
         for index in 0..<3 {

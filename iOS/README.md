@@ -144,7 +144,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   document. Tap the number, press **⌘G**, or choose **Document Options →
   More document actions → Go to Page…** to jump. The arrows beside the menu
   entry move one page at a time. After a jump, the floating back and forward
-  buttons revisit earlier locations in that document. VoiceOver also offers
+  buttons revisit passages in that document. Continuous Scroll remembers
+  the top of the passage when you leave it, including any scrolling after
+  the jump. Single Page returns to the page. Each tab has its own history
+  while the reader is open. The arrows use the Mac spacing and extend
+  their touch areas outwards to 44 points on iOS. VoiceOver also offers
   **Go to Page…** on the active document tab.
 - **Hand / Drag** lets you scroll with one finger or touch and hold a word
   to select it. Choose **Text Excerpt** to start a drag at an exact character.

@@ -1,27 +1,6 @@
 import PDFKit
 import SwiftUI
 
-struct PDFPageTrail {
-  private(set) var visits: [Int] = []
-  private(set) var index = 0
-  var canGoBack: Bool { index > 0 }
-  var canGoForward: Bool { index + 1 < visits.count }
-
-  mutating func visit(from origin: Int, to destination: Int) {
-    guard destination != origin else { return }
-    visits = Array(visits.prefix(index + 1))
-    if visits.last != origin { visits.append(origin) }
-    visits.append(destination)
-    index = visits.count - 1
-  }
-
-  mutating func step(forward: Bool) -> Int? {
-    guard forward ? canGoForward : canGoBack else { return nil }
-    index += forward ? 1 : -1
-    return visits[index]
-  }
-}
-
 extension Notification.Name {
   static let readerPageActivity = Notification.Name("MarginGraph.readerPageActivity")
 }
@@ -59,17 +38,9 @@ struct PageNavigator: View {
         }
 
         if !jumping && !showingPassage && (pages.trail.canGoBack || pages.trail.canGoForward) {
-          HStack(spacing: 0) {
-            historyButton(forward: false)
-            Divider().frame(height: 14)
-            historyButton(forward: true)
-          }
-          .background(.regularMaterial, in: Capsule())
-          .overlay(Capsule().strokeBorder(.secondary.opacity(0.35), lineWidth: 0.75))
-          .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
-          .padding(.leading, 10)
-          .padding(.bottom, geometry.size.width < 285 && visible ? 61 : 15)
-          .frame(maxWidth: .infinity, alignment: .leading)
+          PDFHistoryControls(trail: pages.trail, step: pages.stepHistory)
+            .padding(.bottom, geometry.size.width < 285 && visible ? 61 : 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
 
         if jumping {
@@ -97,16 +68,6 @@ struct PageNavigator: View {
     .onChange(of: pages.page) { revealBadge() }
     .onChange(of: jumping) { if !jumping { revealBadge() } }
     .onReceive(NotificationCenter.default.publisher(for: .readerPageActivity, object: pages.view)) { _ in revealBadge() }
-  }
-
-  private func historyButton(forward: Bool) -> some View {
-    Button { pages.stepHistory(forward: forward) } label: {
-      Image(systemName: forward ? "chevron.right" : "chevron.left")
-        .font(.system(size: 10, weight: .bold))
-        .frame(width: 44, height: 44).contentShape(Rectangle())
-    }.buttonStyle(.plain)
-      .accessibilityLabel(forward ? "Forward in page history" : "Back in page history")
-      .disabled(forward ? !pages.trail.canGoForward : !pages.trail.canGoBack)
   }
 }
 

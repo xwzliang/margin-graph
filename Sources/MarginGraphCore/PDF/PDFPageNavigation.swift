@@ -1,6 +1,62 @@
 import PDFKit
 import SwiftUI
 
+// Store page coordinates, never PDFKit objects or scaled scroll offsets.
+// A tab may recreate its PDFDocument or reopen at a different pane width.
+struct PDFPageVisit: Equatable {
+    let page: Int
+    let edgePage: Int
+    let offset: CGFloat
+
+    init(_ page: Int, edge: (index: Int, offset: CGFloat)? = nil) {
+        self.page = page
+        edgePage = edge?.index ?? page
+        offset = edge?.offset ?? 0
+    }
+
+    func matches(_ other: Self) -> Bool {
+        page == other.page && edgePage == other.edgePage && abs(offset - other.offset) < 1
+    }
+
+    @MainActor func destination(in document: PDFDocument) -> PDFDestination? {
+        guard let edge = document.page(at: edgePage) else { return nil }
+        let box = edge.bounds(for: .cropBox)
+        return PDFDestination(page: edge, at: CGPoint(x: box.minX, y: max(box.minY, box.maxY - offset)))
+    }
+}
+
+struct PDFPageTrail {
+    private(set) var visits: [PDFPageVisit] = []
+    private var index = 0
+    var canGoBack: Bool { index > 0 }
+    var canGoForward: Bool { index + 1 < visits.count }
+
+    func fits(_ count: Int) -> Bool {
+        visits.allSatisfy { (0..<count).contains($0.page) && (0..<count).contains($0.edgePage) }
+    }
+
+    mutating func visit(from origin: PDFPageVisit, to destination: PDFPageVisit) {
+        guard !origin.matches(destination) else { return }
+        if canGoForward { visits.removeSubrange((index + 1)...) }
+        if visits.last?.page == origin.page {
+            visits[index] = origin
+        } else {
+            visits.append(origin)
+        }
+        visits.append(destination)
+        index = visits.count - 1
+    }
+
+    mutating func step(forward: Bool, leaving current: PDFPageVisit) -> PDFPageVisit? {
+        guard forward ? canGoForward : canGoBack else { return nil }
+        // Include scrolling since the jump without adding a history entry
+        // for each scroll event or losing the rest of the forward path.
+        visits[index] = current
+        index += forward ? 1 : -1
+        return visits[index]
+    }
+}
+
 // Single Page fits the active page to the pane. Returning to Continuous
 // Scroll needs the old top edge, which can be on the preceding page.
 @MainActor
@@ -48,6 +104,45 @@ extension PDFView {
         let offset = box.maxY - convert(readingEdge, to: page).y
         guard index != NSNotFound, offset.isFinite else { return nil }
         return (index, min(box.height, max(0, offset)))
+    }
+}
+
+struct PDFHistoryControls: View {
+    let trail: PDFPageTrail
+    let step: (Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            arrow(forward: false, enabled: trail.canGoBack)
+            Divider().frame(height: 14)
+            arrow(forward: true, enabled: trail.canGoForward)
+        }
+        .background {
+            Capsule()
+                .fill(Color(white: 0.98))
+                .shadow(color: .black.opacity(0.18), radius: 4, y: 1.5)
+                .overlay(Capsule().stroke(Color(white: 0.85), lineWidth: 0.75))
+                .frame(width: 53, height: 32)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func arrow(forward: Bool, enabled: Bool) -> some View {
+        Button { step(forward) } label: {
+            Image(systemName: forward ? "chevron.right" : "chevron.left")
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(enabled ? Color(white: 0.3) : Color(white: 0.65))
+                .frame(width: 22, height: 28)
+                #if os(iOS)
+                // Extend the hit area outward, keeping both glyphs beside
+                // the divider at the same spacing as on the Mac.
+                .frame(width: 44, height: 44, alignment: forward ? .leading : .trailing)
+                #endif
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(forward ? "Forward in page history" : "Back in page history")
+        .disabled(!enabled)
     }
 }
 

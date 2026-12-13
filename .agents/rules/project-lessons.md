@@ -3375,3 +3375,27 @@ Use page identity to validate a return and discard the saved edge when
 the user navigates, including an explicit jump to the same page.
 Check a real heading before and after the switch and a page break where
 the previous page is still visible above the active page.
+
+### Record the passage when leaving a history entry
+
+Page numbers alone lose a scrolled passage and cannot distinguish two
+jumps within a page. Store the active page and the top page with its
+crop-box offset. Update the departing entry on Back or Forward, keeping
+the rest of the path. Keep PDFKit objects out of the per-document trail
+because switching tabs can replace the PDFDocument.
+
+On Mac a SwiftUI redraw of the history arrows can still carry the
+previous badge. A live trace showed the correct 32-point restoration,
+then a jump to page two followed by a jump to the top of page one.
+For readers driven by history commands, treat the badge as an output.
+Exercise stale badge updates in a mounted reader and inspect the settled
+position after jumping from the live Go to Page panel.
+
+In iOS UI tests, sending Command-G immediately after the contents test
+used Command-period missed the shortcut twice. The same test passed
+alone. A bare Command press worked on iPhone but still failed on iPad.
+Send an unmodified Escape with no panel open before the shortcut, then
+verify the actual page field and the Back and Forward actions.
+On iPhone the number pad can move the panel while a redundant tap is
+in flight. Type into the automatically focused field directly to avoid
+hitting the dismiss backdrop.

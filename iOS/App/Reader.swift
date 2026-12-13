@@ -591,7 +591,7 @@ extension PDFView {
     mark(cards)
     let prior = book.flatMap { trails[$0.id] } ?? PDFPageTrail()
     let count = view.document?.pageCount ?? 0
-    trail = prior.visits.allSatisfy { (0..<count).contains($0) } ? prior : PDFPageTrail()
+    trail = prior.fits(count) ? prior : PDFPageTrail()
     displayPage(target ?? book?.lastPageIndex ?? 0)
     if target == nil, let book, book.lastPageOffsetY.isFinite, book.lastPageOffsetY > 1,
        let savedPage = view.document?.page(at: page), displayMode == .continuous {
@@ -601,26 +601,44 @@ extension PDFView {
       view.restoreReadingOffsetIfReady()
     }
   }
+  private var historyPosition: PDFPageVisit {
+    PDFPageVisit(page, edge: displayMode == .continuous ? view.positionForSaving() : nil)
+  }
+
   func go(_ index: Int) {
     guard let count = view.document?.pageCount, count > 0 else { return }
-    let destination = max(0, min(index, count - 1))
-    trail.visit(from: page, to: destination)
-    displayPage(destination)
+    let origin = historyPosition
+    displayPage(max(0, min(index, count - 1)))
+    trail.visit(from: origin, to: historyPosition)
   }
 
   func go(to destination: PDFDestination) {
     guard let pdf = view.document, let target = destination.page, target.document === pdf else { return }
     let index = pdf.index(for: target)
     guard (0..<pdf.pageCount).contains(index) else { return }
+    let origin = historyPosition
     view.beginNavigation()
-    trail.visit(from: page, to: index)
     view.go(to: destination)
     page = index
+    trail.visit(from: origin, to: historyPosition)
   }
 
   func stepHistory(forward: Bool) {
-    guard let destination = trail.step(forward: forward) else { return }
-    displayPage(destination)
+    let current = historyPosition
+    guard let pdf = view.document, let visit = trail.step(forward: forward, leaving: current),
+          let active = pdf.page(at: visit.page) else { return }
+    view.isRestoringPosition = true
+    defer { view.isRestoringPosition = false }
+    if displayMode == .continuous, let destination = visit.destination(in: pdf) {
+      view.beginNavigation()
+      view.go(to: destination)
+      view.layoutIfNeeded()
+      view.rememberAnchor(destination, page: active)
+      page = visit.page
+    } else {
+      displayPage(visit.page)
+    }
+    NotificationCenter.default.post(name: .readerPageActivity, object: view)
   }
 
   private func displayPage(_ index: Int) {
@@ -703,7 +721,7 @@ extension PDFView {
       marker.color = UIColor.systemBlue.withAlphaComponent(0.30)
       view.highlightedSelections = [marker]
     }
-    let origin = page
+    let origin = historyPosition
     view.beginNavigation()
     view.setCurrentSelection(match, animate: true)
     view.go(to: match)
@@ -711,7 +729,10 @@ extension PDFView {
     // scroll to the match without changing its currentPage or notifying us.
     if let first = match.pages.first {
       let index = pdf.index(for: first)
-      if index != NSNotFound { trail.visit(from: origin, to: index); page = index }
+      if index != NSNotFound {
+        page = index
+        trail.visit(from: origin, to: historyPosition)
+      }
     }
   }
   func mark(_ cards: [NoteCard]) {
@@ -818,14 +839,15 @@ extension PDFView {
 
   func reveal(_ card: NoteCard, at target: HighlightRect? = nil) {
     guard let pdf = view.document else { return }
-    view.beginNavigation()
     let lines = imageTextLines[card.id] ?? card.lines(in: pdf)
     if let line = target.flatMap({ lines.contains($0) ? $0 : nil }) ?? lines.first,
       let page = pdf.page(at: line.page) {
-      trail.visit(from: self.page, to: line.page)
+      let origin = historyPosition
+      view.beginNavigation()
       if view.currentPage !== page { view.go(to: page) }
       view.go(to: line.bounds.insetBy(dx: -12, dy: -16), on: page)
       self.page = line.page
+      trail.visit(from: origin, to: historyPosition)
     } else if let index = card.startPage {
       go(index)
     }

@@ -425,7 +425,50 @@ extension PDFHighlightResolver {
     }
 }
 
+@MainActor
+final class PDFReaderHistory: ObservableObject {
+    fileprivate weak var coordinator: PDFReaderView.Coordinator?
+    @Published private var trails: [String: PDFPageTrail] = [:]
+
+    func trail(for manager: PDFDocumentManager) -> PDFPageTrail {
+        guard let trail = trails[manager.md5], trail.fits(manager.pageCount) else { return PDFPageTrail() }
+        return trail
+    }
+
+    fileprivate func record(_ origin: PDFPageVisit, _ destination: PDFPageVisit, in manager: PDFDocumentManager) {
+        var trail = trail(for: manager)
+        trail.visit(from: origin, to: destination)
+        trails[manager.md5] = trail
+    }
+
+    func go(to page: Int) {
+        guard let coordinator, let view = coordinator.reader,
+              view.document?.page(at: page) != nil else { return }
+        let origin = view.historyPosition(page: coordinator.lastPageIndex)
+        coordinator.navigate(to: PDFPageVisit(page))
+        record(origin, view.historyPosition(page: page), in: coordinator.parent.manager)
+    }
+
+    func step(forward: Bool) {
+        guard let coordinator, let view = coordinator.reader else { return }
+        let manager = coordinator.parent.manager
+        var trail = trail(for: manager)
+        let current = view.historyPosition(page: coordinator.lastPageIndex)
+        guard let visit = trail.step(forward: forward, leaving: current) else { return }
+        trails[manager.md5] = trail
+        coordinator.navigate(to: visit)
+    }
+}
+
 public struct PDFReaderView: NSViewRepresentable {
+    private var history: PDFReaderHistory?
+
+    func trackingHistory(_ history: PDFReaderHistory) -> Self {
+        var reader = self
+        reader.history = history
+        return reader
+    }
+
     public var manager: PDFDocumentManager
     public var displayMode: PDFReaderDisplayMode
     public var tool: PDFSelectionTool
@@ -577,7 +620,7 @@ public struct PDFReaderView: NSViewRepresentable {
             view.document = manager.document
             view.restorePosition(pageIndex: start, pageOffsetY: initialPageOffsetY)
             context.coordinator.setupObserver(for: view)
-            context.coordinator.lastPageIndex = currentPageIndex
+            context.coordinator.lastPageIndex = history == nil ? currentPageIndex : start
             let document = manager.document
             DispatchQueue.main.async { [weak view, weak coordinator = context.coordinator] in
                 guard let coordinator, let view, view.document === document,
@@ -616,6 +659,7 @@ public struct PDFReaderView: NSViewRepresentable {
 
         let isNewJump = (context.coordinator.lastJump != jumpTarget && jumpTarget != nil)
         if isNewJump, let jumpTarget {
+            let origin = view.historyPosition(page: context.coordinator.lastPageIndex)
             context.coordinator.lastJump = jumpTarget
             context.coordinator.lastPageIndex = jumpTarget.pageIndex
             if currentPageIndex != jumpTarget.pageIndex {
@@ -624,7 +668,21 @@ public struct PDFReaderView: NSViewRepresentable {
                 }
             }
             jump(view, to: jumpTarget)
-        } else if context.coordinator.lastPageIndex != currentPageIndex {
+            // A card jump can animate within the current page. Keep the
+            // origin before PDFKit moves, then sample the destination when
+            // leaving it. Publish outside updateNSView.
+            if let history, let page = manager.document.page(at: jumpTarget.pageIndex) {
+                let offset = page.bounds(for: .cropBox).maxY - jumpTarget.bounds.maxY
+                let edge = jumpTarget.bounds.height > 2 ? (jumpTarget.pageIndex, max(0, offset)) : nil
+                let destination = PDFPageVisit(jumpTarget.pageIndex, edge: edge)
+                DispatchQueue.main.async {
+                    history.record(origin, destination, in: manager)
+                }
+            }
+        } else if history == nil, context.coordinator.lastPageIndex != currentPageIndex {
+            // The notebook sends explicit navigation commands. Its page
+            // binding is a badge and may still show the previous page
+            // during the redraw that enables the opposite history arrow.
             context.coordinator.lastPageIndex = currentPageIndex
             if let page = view.document?.page(at: currentPageIndex) {
                 view.modeReturnPoint = nil
@@ -664,9 +722,12 @@ public struct PDFReaderView: NSViewRepresentable {
                           let page = match.pages.first else { return }
                     let pageIndex = document.index(for: page)
                     guard pageIndex != NSNotFound else { return }
+                    let origin = view.historyPosition(page: coordinator.lastPageIndex)
                     view.modeReturnPoint = nil
                     view.setCurrentSelection(match, animate: true)
                     view.go(to: match)
+                    coordinator.parent.history?.record(origin, view.historyPosition(page: pageIndex),
+                                                       in: coordinator.parent.manager)
                     coordinator.lastPageIndex = pageIndex
                     coordinator.parent.currentPageIndex = pageIndex
                 }
@@ -843,6 +904,19 @@ public struct PDFReaderView: NSViewRepresentable {
     @MainActor
     public final class Coordinator: NSObject {
         var parent: PDFReaderView
+        weak var reader: InteractivePDFView?
+
+        func navigate(to visit: PDFPageVisit) {
+            guard let reader else { return }
+            reader.navigate(to: visit)
+            lastPageIndex = visit.page
+            parent.currentPageIndex = visit.page
+            parent.onScroll?()
+            if let position = reader.currentVisiblePosition() {
+                parent.onPositionChanged?(position.pageIndex, position.pageOffsetY)
+            }
+        }
+
         var lastJump: PDFJumpTarget?
         var lastPageIndex: Int = 0
         var lastCards: [NoteCard] = []
@@ -870,6 +944,8 @@ public struct PDFReaderView: NSViewRepresentable {
 
         func setupObserver(for view: InteractivePDFView) {
             removeObserver()
+            reader = view
+            parent.history?.coordinator = self
             observer = NotificationCenter.default.addObserver(
                 forName: .PDFViewPageChanged,
                 object: view,
@@ -880,9 +956,9 @@ public struct PDFReaderView: NSViewRepresentable {
                           let doc = view.document, let current = view.currentPage else { return }
                     let idx = doc.index(for: current)
                     if idx != NSNotFound {
+                        self.lastPageIndex = idx
                         if self.parent.currentPageIndex != idx {
                             view.modeReturnPoint = nil
-                            self.lastPageIndex = idx
                             self.parent.currentPageIndex = idx
                             self.parent.onScroll?()
                         }
@@ -906,6 +982,33 @@ public struct PDFReaderView: NSViewRepresentable {
 }
 
 public final class InteractivePDFView: PDFView {
+    func historyPosition(page: Int) -> PDFPageVisit {
+        PDFPageVisit(page, edge: displayMode == .singlePageContinuous ? readingPositionAtTop() : nil)
+    }
+
+    func navigate(to visit: PDFPageVisit) {
+        guard let document, let active = document.page(at: visit.page) else { return }
+        modeReturnPoint = nil
+        let restoring = isRestoringPosition
+        isRestoringPosition = true
+        defer { isRestoringPosition = restoring }
+        guard displayMode == .singlePageContinuous,
+              let destination = visit.destination(in: document), let edge = destination.page else {
+            go(to: active)
+            return
+        }
+        // Use a single PDFKit jump for a passage on the active page.
+        // Only a visible tail above the active page needs a separate scroll.
+        if active === edge {
+            go(to: destination)
+            return
+        }
+        go(to: active)
+        layoutDocumentView()
+        guard let scroll = activeScrollView else { return }
+        alignReadingEdge(destination.point, on: edge, in: scroll)
+    }
+
     fileprivate var modeReturnPoint: PDFModeReturnPoint?
     fileprivate var isChangingDisplayMode = false
 
