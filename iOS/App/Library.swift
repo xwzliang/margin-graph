@@ -36,6 +36,7 @@ struct MobileApp: App {
   @Published var counts: [UUID: Int] = [:]
   @Published var error: String?
   @Published var busy = false
+  @Published var deletingShelfItems = false
   @Published var exportingPackage = false
   private let defaults: UserDefaults
   @Published private(set) var defaultLibraryID: UUID?
@@ -943,7 +944,7 @@ struct Shelf: View {
       }
       .disabled(store.busy).overlay {
         if store.busy {
-          ProgressView(store.exportingPackage ? "Creating package…" : "Copying…").padding().background(
+          ProgressView(store.deletingShelfItems ? "Deleting…" : store.exportingPackage ? "Creating package…" : "Copying…").padding().background(
             .regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         }
       }

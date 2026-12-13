@@ -1708,6 +1708,26 @@ tab frames to line up after rotation before measuring their positions.
 The window and the controls can report different intermediate frames
 even after XCTest reports the new interface orientation.
 
+### Deleting shelf selections
+
+Use the explicit book and folder IDs for deletion. The list of books
+for Add to Study includes descendants, so using it here can erase notes
+from unselected books. Freeze the confirmation, count hidden selections
+and revalidate the selected rows inside the write transaction. Resolve
+exact hashes before unique legacy prefixes. Preserve standalone cards
+even in a notebook with only one attached book. A transfer can carry
+those cards with the book, whereas deletion must leave them intact.
+
+Promote remaining folder contents in the same transaction as the note
+and catalog changes. Test a late folder failure to verify rollback,
+including notes and reviews. Keep source files intact and use isolated
+fixtures for destructive UI checks.
+
+After adding a toolbar action, inspect the rendered menu label as well
+as its tap target. The SwiftUI Move to… menu can wrap inside an otherwise
+single-row ViewThatFits candidate. Give the label and menu their ideal
+width so compact controls take over before the text wraps.
+
 ### Adding shelf selections to study
 
 Use the same notebook picker and database transaction on Mac and mobile.

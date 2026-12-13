@@ -1589,6 +1589,56 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testShelfDeletionRepairsSurvivingFolderInLegacyCycle() throws {
+    let db = try Database(inMemory: true)
+    var first = DocumentFolder(name: "First")
+    let last = DocumentFolder(parentId: first.id, name: "Last")
+    first.parentId = last.id
+    try db.insertFolder(first)
+    try db.insertFolder(last)
+    let destination = try ShelfDeletion(folders: [first]).apply(to: db, current: first.id)
+    XCTAssertEqual(destination, last.id)
+    let survivor = try XCTUnwrap(db.allFolders().first)
+    XCTAssertEqual(survivor.id, last.id)
+    XCTAssertNil(survivor.parentId)
+  }
+
+  func testMixedShelfDeletionRollsBackAndPromotesOnlyRemainingItems() throws {
+    let db = try Database(inMemory: true)
+    let root = DocumentFolder(name: "Root")
+    let parent = DocumentFolder(parentId: root.id, name: "Parent")
+    let child = DocumentFolder(parentId: parent.id, name: "Child")
+    let leaf = DocumentFolder(parentId: child.id, name: "Leaf")
+    for folder in [root, parent, child, leaf] { try db.insertFolder(folder) }
+    let book = Document(title: "Selected", filePath: "chosen.pdf", md5: "chosen", totalPages: 1, folderId: child.id)
+    let kept = Document(title: "Keep", filePath: "kept.pdf", md5: "kept", totalPages: 1, folderId: child.id)
+    for document in [book, kept] { try db.insertDocument(document) }
+    let topic = Topic(title: "Selected", bookMD5List: [book.md5])
+    try db.insertTopic(topic)
+    let note = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Note")
+    try db.insertCard(note)
+    let request = ShelfDeletion(books: [book], folders: [parent, child], hidden: 1, batch: true)
+    XCTAssertEqual(request.action, "Delete 3 Items")
+    XCTAssertTrue(request.message.contains("1 selected item is hidden"))
+    try db.execute("""
+      CREATE TRIGGER prevent_folder_delete BEFORE DELETE ON document_folders
+      WHEN old.id = '\(child.id.uuidString)' BEGIN SELECT RAISE(ABORT, 'reject'); END;
+      """)
+    XCTAssertThrowsError(try request.apply(to: db, current: child.id))
+    XCTAssertEqual(try db.allFolders().count, 4)
+    XCTAssertNotNil(try db.getCard(id: note.id))
+    XCTAssertEqual(try db.getDocument(id: book.id)?.folderId, child.id)
+    try db.execute("DROP TRIGGER prevent_folder_delete")
+    try db.renameDocument(id: book.id, newTitle: "Changed")
+    XCTAssertThrowsError(try request.apply(to: db, current: child.id))
+    try db.renameDocument(id: book.id, newTitle: book.title)
+    XCTAssertEqual(try request.apply(to: db, current: child.id), root.id)
+    XCTAssertNil(try db.getTopic(id: topic.id))
+    XCTAssertEqual(try db.allDocuments().map(\.id), [kept.id])
+    XCTAssertEqual(try db.getDocument(id: kept.id)?.folderId, root.id)
+    XCTAssertEqual(try FolderTree(db.allFolders()).parent(leaf.id), root.id)
+  }
+
   func testAddShelfBooksIncludesNestedSelectionsOnceAndRestoresClosedTabs() throws {
     let db = try Database(inMemory: true)
     let parent = DocumentFolder(name: "Parent")

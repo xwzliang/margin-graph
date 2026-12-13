@@ -121,6 +121,68 @@ struct FolderTree {
   }
 }
 
+// Freeze the explicit selection shown at confirmation. Study includes descendants,
+// but deleting a folder only promotes its remaining contents.
+struct ShelfDeletion: Sendable {
+  let books: [Document]
+  let folders: [DocumentFolder]
+  let hidden: Int
+  let batch: Bool
+
+  init(books: [Document] = [], folders: [DocumentFolder] = [], hidden: Int = 0, batch: Bool = false) {
+    self.books = books
+    self.folders = folders
+    self.hidden = hidden
+    self.batch = batch
+  }
+
+  var action: String {
+    let count = books.count + folders.count
+    return batch ? "Delete \(count) Item\(count == 1 ? "" : "s")" : "Delete"
+  }
+  var title: String {
+    if batch { return action + "?" }
+    return books.isEmpty ? "Delete folder?" : "Delete Document?"
+  }
+  var message: String {
+    var lines = [String]()
+    if hidden > 0 {
+      lines.append(hidden == 1 ? "1 selected item is hidden by search." : "\(hidden) selected items are hidden by search.")
+    }
+    if let book = books.first {
+      let name = books.count == 1 ? "“\(book.title)”" : "\(books.count) documents"
+      lines.append("This removes \(name) from this library, including associated notes and bookmarks. Empty notebooks may also be removed. Source files are kept.")
+    }
+    if let folder = folders.first {
+      let name = folders.count == 1 ? "“\(folder.name)”" : "\(folders.count) folders"
+      lines.append("Deleting \(name) moves remaining books and subfolders to the nearest surviving parent.")
+    }
+    lines.append("This cannot be undone.")
+    return lines.joined(separator: "\n\n")
+  }
+
+  func apply(to db: Database, current: UUID?) throws -> UUID? {
+    try db.transaction(immediate: true) {
+      let tree = FolderTree(try db.allFolders())
+      guard folders.allSatisfy({ tree.folders[$0.id]?.name == $0.name && tree.folders[$0.id]?.parentId == $0.parentId }) else {
+        throw DatabaseError.open("A selected folder changed or was removed. Check your selection and try again.")
+      }
+      let removed = Set(folders.map(\.id))
+      var destination = current
+      while let id = destination, removed.contains(id) { destination = tree.parent(id) }
+      try DocumentLibraryMove.deleteShelfBooks(books, from: db)
+      // Repair a broken edge before promoting children. Do this before any
+      // deletion, as deleteFolder itself can change another selected parent.
+      for folder in tree.folders.values where tree.parent(folder.id) != folder.parentId {
+        guard removed.contains(folder.id) || folder.parentId.map(removed.contains) == true else { continue }
+        try db.updateFolderParent(folderID: folder.id, parentID: tree.parent(folder.id))
+      }
+      for folder in folders { try db.deleteFolder(id: folder.id) }
+      return destination
+    }
+  }
+}
+
 private actor Covers {
   static let shared = Covers()
   private let cache = NSCache<NSURL, UIImage>()
@@ -228,7 +290,7 @@ struct Bookshelf: View {
   @State private var query = ""
   @State private var naming: Naming?
   @State private var name = ""
-  @State private var removing: DocumentFolder?
+  @State private var removing: ShelfDeletion?
   let importBook: () -> Void
   @Binding var importedBook: UUID?
   let wide: Bool
@@ -272,6 +334,31 @@ struct Bookshelf: View {
     selectedFolders.removeAll()
   }
 
+  private func confirmRemoval(_ request: ShelfDeletion) {
+    guard let db = store.db, !store.busy else { return }
+    let folder = current
+    store.busy = true
+    store.deletingShelfItems = true
+    Task {
+      defer {
+        store.deletingShelfItems = false
+        store.busy = false
+      }
+      do {
+        let destination = try await Task.detached(priority: .userInitiated) {
+          try request.apply(to: db, current: folder)
+        }.value
+        guard store.db === db else { return }
+        try store.refresh()
+        if request.batch || destination != folder {
+          navigate(destination)
+        }
+      } catch {
+        store.error = error.localizedDescription
+      }
+    }
+  }
+
   private func studyAction(enabled: Bool = true, books: @escaping () -> [Document]) -> some View {
     Button("Add to Study…", systemImage: "book.fill") {
       studySelection = LibrarySelection(books: books())
@@ -286,7 +373,7 @@ struct Bookshelf: View {
     opened = pendingStudy
   }
 
-  private func selectionBar(_ items: FolderTree.Items, books: [Document], allSelected: Bool,
+  private func selectionBar(_ items: FolderTree.Items, books: [Document], hidden: Int, allSelected: Bool,
                             canSelect: Bool, toggleAll: @escaping () -> Void, compact: Bool) -> some View {
     let count = items.bookIDs.count + items.folderIDs.count
     let shape = RoundedRectangle(cornerRadius: 10)
@@ -295,6 +382,7 @@ struct Bookshelf: View {
         Text("\(count) Selected").fontWeight(.semibold)
       } else {
         Button(allSelected ? "Deselect All" : "Select All", action: toggleAll)
+          .lineLimit(1).minimumScaleFactor(0.85)
           .frame(minWidth: 44, minHeight: 44).disabled(!canSelect)
       }
       Divider().frame(height: 18)
@@ -318,13 +406,30 @@ struct Bookshelf: View {
       } label: {
         HStack(spacing: 5) {
           Image(systemName: "folder")
-          if !compact { Text("Move to…") }
+          if !compact { Text("Move to…").fixedSize() }
           Image(systemName: "chevron.up").font(.system(size: 8, weight: .semibold))
         }
+        .fixedSize()
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-      }.menuOrder(.fixed).menuIndicator(.hidden).accessibilityLabel("Move to…").disabled(count == 0)
+      }.fixedSize().menuOrder(.fixed).menuIndicator(.hidden).accessibilityLabel("Move to…").disabled(count == 0)
+      Divider().frame(height: 18)
+      Button(role: .destructive) {
+        let documents = store.books.filter { items.bookIDs.contains($0.id) }
+        let folders = store.folders.filter { items.folderIDs.contains($0.id) }
+        guard documents.count + folders.count == count else {
+          store.error = "The selection changed. Select the items again."
+          return
+        }
+        removing = ShelfDeletion(books: documents, folders: folders, hidden: hidden, batch: true)
+      } label: {
+        HStack(spacing: 5) {
+          Image(systemName: "trash")
+          if !compact { Text("Delete") }
+        }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      }.foregroundStyle(count == 0 ? Color.secondary : Color.red)
+        .accessibilityLabel("Delete").disabled(count == 0)
       Divider().frame(height: 18)
       Button(action: toggleSelection) {
         HStack(spacing: 4) {
@@ -357,7 +462,7 @@ struct Bookshelf: View {
       Button("Export Folder to MarginNote Package (.marginpkg)…") {
         store.exportPackage(.folder(folder.id)) { share = $0 }
       }
-      Button("Delete folder", role: .destructive) { removing = folder }
+      Button("Delete folder", role: .destructive) { removing = ShelfDeletion(folders: [folder]) }
     }
   }
 
@@ -550,7 +655,7 @@ struct Bookshelf: View {
                 Button("Export to MarginNote Package (.marginpkg)…") {
                   store.exportPackage(.folder(child.id)) { share = $0 }
                 }
-                Button("Delete folder", role: .destructive) { removing = child }
+                Button("Delete folder", role: .destructive) { removing = ShelfDeletion(folders: [child]) }
               } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44)
               }.accessibilityLabel("Actions for folder " + child.name)
@@ -597,6 +702,9 @@ struct Bookshelf: View {
                   Button("Export to MarginNote Package (.marginpkg)…") {
                     store.exportPackage(.document(book.id)) { share = $0 }
                   }
+                  Button("Delete", systemImage: "trash", role: .destructive) {
+                    removing = ShelfDeletion(books: [book])
+                  }
                 } label: {
                   Image(systemName: "ellipsis").font(.body).frame(width: 44, height: 44)
                 }.accessibilityLabel("Actions for " + book.title)
@@ -635,10 +743,11 @@ struct Bookshelf: View {
       if selecting && (total > 0 || !wide) {
         let items = FolderTree.Items(bookIDs: selected, folderIDs: selectedFolders)
         let studyBooks = items.studyBooks(from: store.books, in: tree)
+        let hidden = selected.subtracting(books.map(\.id)).count + selectedFolders.subtracting(folders.map(\.id)).count
         ViewThatFits(in: .horizontal) {
-          selectionBar(items, books: studyBooks, allSelected: allSelected, canSelect: canSelect,
+          selectionBar(items, books: studyBooks, hidden: hidden, allSelected: allSelected, canSelect: canSelect,
                        toggleAll: toggleAll, compact: false).fixedSize()
-          selectionBar(items, books: studyBooks, allSelected: allSelected, canSelect: canSelect,
+          selectionBar(items, books: studyBooks, hidden: hidden, allSelected: allSelected, canSelect: canSelect,
                        toggleAll: toggleAll, compact: true)
         }
         .padding(.horizontal, 8).padding(.bottom, short ? 0 : (wide ? 20 : 6))
@@ -697,25 +806,14 @@ struct Bookshelf: View {
       Button("Cancel", role: .cancel) {}
     }
     .alert(
-      "Delete folder?",
+      removing?.title ?? "",
       isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
       presenting: removing
-    ) { item in
-      Button("Delete", role: .destructive) {
-        let parent = tree.parent(item.id)
-        change { db in
-          try db.transaction {
-            if parent != item.parentId {
-              try db.updateFolderParent(folderID: item.id, parentID: parent)
-            }
-            try db.deleteFolder(id: item.id)
-          }
-          navigate(parent)
-        }
-      }
+    ) { request in
+      Button(request.action, role: .destructive) { confirmRemoval(request) }
       Button("Cancel", role: .cancel) {}
-    } message: { _ in
-      Text("Books and subfolders will move up one level. Your files and notes will be kept.")
+    } message: { request in
+      Text(request.message)
     }
     .onChange(of: importedBook) { _, id in
       guard let id, let book = store.books.first(where: { $0.id == id }) else { return }

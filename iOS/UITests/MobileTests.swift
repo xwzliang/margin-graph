@@ -5297,6 +5297,70 @@ private func openStudy(_ app: XCUIApplication) {
 }
 
 extension MobileTests {
+  func testShelfDeletionConfirmsExplicitSelection() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launch()
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 10), name)
+      XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(item.frame), item.debugDescription)
+      return item
+    }
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func confirm(_ title: String, _ action: String, _ name: String) {
+      let alert = app.alerts[title]
+      XCTAssertTrue(alert.waitForExistence(timeout: 6), title)
+      XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(alert.frame))
+      XCTAssertTrue(alert.buttons[action].isHittable)
+      capture(name)
+      alert.buttons[action].tap()
+      XCTAssertTrue(alert.waitForNonExistence(timeout: 6))
+    }
+    let first = button("book-Field notes")
+    let second = button("book-Companion")
+    openShelfMenu("Actions for Companion", in: app)
+    button("Delete").tap()
+    confirm("Delete Document?", "Cancel", "Single document deletion")
+    XCTAssertTrue(second.exists)
+    button("Select").tap()
+    button("Select All").tap()
+    capture("Shelf deletion actions")
+    openShelfMenu("current-Bookshelf", in: app)
+    button("Search documents").tap()
+    let query = app.textFields["Search all folders and books"]
+    query.tap()
+    query.typeText("Field")
+    XCTAssertTrue(second.waitForNonExistence(timeout: 5))
+    button("Delete").tap()
+    XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS 'hidden by search'"))
+      .firstMatch.waitForExistence(timeout: 5))
+    confirm("Delete 2 Items?", "Cancel", "Hidden selection warning")
+    button("Cancel").tap()
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    XCTAssertTrue(first.isSelected && second.isSelected)
+    device.orientation = .portrait
+    let trash = button("Delete")
+    XCTAssertGreaterThanOrEqual(trash.frame.width, 43.5)
+    XCTAssertGreaterThanOrEqual(trash.frame.height, 43.5)
+    capture("Portrait shelf deletion")
+    trash.tap()
+    confirm("Delete 2 Items?", "Delete 2 Items", "Batch deletion confirmation")
+    XCTAssertTrue(button("Try a sample PDF").isHittable)
+    XCTAssertFalse(first.exists || second.exists)
+    XCTAssertTrue(button("Select").isEnabled)
+  }
+
   func testAddShelfSelectionToStudy() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -5322,7 +5386,7 @@ extension MobileTests {
     let second = button("book-Companion")
     button("Select").tap()
     button("Select All").tap()
-    let actions = ["Add to Study…", "Move to…", "Cancel selection"].map(button)
+    let actions = ["Add to Study…", "Move to…", "Delete", "Cancel selection"].map(button)
     for item in actions {
       XCTAssertGreaterThanOrEqual(item.frame.height, 43.5)
       XCTAssertGreaterThanOrEqual(item.frame.width, 43.5)

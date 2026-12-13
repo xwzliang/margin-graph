@@ -3,6 +3,50 @@ import XCTest
 @testable import MarginGraphCore
 
 final class DocumentLibraryMoveTests: XCTestCase {
+    func testShelfDeletionPreservesUnselectedCardsAndFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Database(inMemory: true)
+        let first = try insertPDF(title: "One", hash: "scan-one-long", into: root, database: db)
+        let second = try insertPDF(title: "Two", hash: "scan-two", into: root, database: db)
+        let other = try insertPDF(title: "Other", hash: "scan-two-extra", into: root, database: db)
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: first.filePath))
+        let shared = Topic(title: "Shared", bookMD5List: ["scan-one", other.md5], lastDocumentMD5: first.md5)
+        let empty = Topic(title: "Single", bookMD5List: [second.md5])
+        let independent = Topic(title: "Personal", bookMD5List: [second.md5])
+        for topic in [shared, empty, independent] { try db.insertTopic(topic) }
+        let parent = NoteCard(topicId: shared.id, bookMD5: "scan-one", title: "Selected")
+        var retained = NoteCard(topicId: shared.id, bookMD5: other.md5, title: "Kept", groupNoteId: parent.id)
+        retained.mindLinks = [parent.id]
+        let ambiguous = NoteCard(topicId: shared.id, bookMD5: "scan", title: "Ambiguous legacy hash")
+        let personal = NoteCard(topicId: independent.id, title: "Standalone")
+        let owned = NoteCard(topicId: empty.id, bookMD5: second.md5, title: "Owned")
+        for card in [parent, retained, ambiguous, personal, owned] { try db.insertCard(card) }
+        try db.insertLink(CardLink(topicId: shared.id, sourceCardId: parent.id, targetCardId: retained.id))
+        try db.insertReviewItem(ReviewItem(cardId: parent.id))
+        try db.setBookmark(md5: first.md5, pageIndex: 0, isBookmarked: true)
+        let deck = try db.createDeck(title: "Review")
+        try db.addCardsToDeck(cardIds: [parent.id, retained.id], deckId: deck.id)
+
+        try db.transaction { try DocumentLibraryMove.deleteShelfBooks([first, second], from: db) }
+        XCTAssertEqual(try db.allDocuments().map(\.id), [other.id])
+        XCTAssertEqual(try db.getTopic(id: shared.id)?.bookMD5List, [other.md5])
+        XCTAssertNil(try db.getTopic(id: shared.id)?.lastDocumentMD5)
+        XCTAssertNil(try db.getTopic(id: empty.id))
+        XCTAssertEqual(try db.getTopic(id: independent.id)?.bookMD5List, [])
+        XCTAssertNotNil(try db.getCard(id: personal.id))
+        XCTAssertNotNil(try db.getCard(id: ambiguous.id))
+        XCTAssertNil(try db.getCard(id: parent.id))
+        let child = try XCTUnwrap(db.getCard(id: retained.id))
+        XCTAssertNil(child.groupNoteId)
+        XCTAssertTrue(child.mindLinks.isEmpty)
+        XCTAssertTrue(try db.linksForTopic(id: shared.id).isEmpty)
+        XCTAssertNil(try db.reviewItem(cardId: parent.id))
+        XCTAssertEqual(try db.cardsForDeck(deckId: deck.id).map(\.id), [retained.id])
+        XCTAssertTrue(try db.getBookmarks(for: first.md5).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: first.filePath)), bytes)
+    }
+
     func testBatchMovesOnlyOwnedNotesAndKeepsSourceFilesRetired() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

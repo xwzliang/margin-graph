@@ -195,14 +195,8 @@ public enum DocumentLibraryMove {
                 guard originals.allSatisfy({ byID[$0.id]?.filePath == $0.filePath && byID[$0.id]?.md5 == $0.md5 })
                 else { throw MoveError.documentChanged }
 
-                let hashes = Set(catalog.map(\.md5))
                 let selectedHashes = Set(current.map(\.md5))
-                func movedHash(_ hash: String) -> String? {
-                    if hashes.contains(hash) { return selectedHashes.contains(hash) ? hash : nil }
-                    let matches = hashes.filter { Database.bookHashesMatch($0, hash) }
-                    guard matches.count == 1, let match = matches.first, selectedHashes.contains(match) else { return nil }
-                    return match
-                }
+                let movedHash = resolveSelection(in: catalog, selected: selectedHashes)
 
                 let notebooks = try notebookMoves(in: source, hashes: selectedHashes, movedHash: movedHash)
                 let movingCards = notebooks.flatMap(\.movingCards)
@@ -242,8 +236,56 @@ public enum DocumentLibraryMove {
         }
     }
 
+    // A legacy short hash must identify exactly one document. An exact match
+    // takes precedence over another document sharing the same prefix.
+    private static func resolveSelection(in catalog: [Document], selected: Set<String>) -> (String) -> String? {
+        let hashes = Set(catalog.map(\.md5))
+        return { hash in
+            guard !hash.isEmpty else { return nil }
+            if hashes.contains(hash) { return selected.contains(hash) ? hash : nil }
+            let matches = hashes.filter { Database.bookHashesMatch($0, hash) }
+            guard matches.count == 1, let match = matches.first, selected.contains(match) else { return nil }
+            return match
+        }
+    }
+
+    /// The caller owns the transaction that also promotes unselected folder contents.
+    /// Unlike a transfer, deleting a book must leave independent notebook cards in place.
+    static func deleteShelfBooks(_ books: [Document], from db: Database) throws {
+        guard !books.isEmpty else { return }
+        let catalog = try db.allDocuments()
+        let current = Dictionary(uniqueKeysWithValues: catalog.map { ($0.id, $0) })
+        guard books.allSatisfy({ book in
+            guard let saved = current[book.id] else { return false }
+            return saved.md5 == book.md5 && saved.filePath == book.filePath
+                && saved.title == book.title && saved.folderId == book.folderId
+        }) else { throw MoveError.documentChanged }
+
+        let hashes = Set(books.map(\.md5)).subtracting([""])
+        let resolve = resolveSelection(in: catalog, selected: hashes)
+        let notebooks = try notebookMoves(in: db, hashes: hashes, movedHash: resolve, deleting: true)
+        let removed = Set(notebooks.flatMap { $0.movingCards.map(\.id) })
+        for notebook in notebooks {
+            try removeMovedNotes(notebook, movingIDs: removed, from: db, movedHash: resolve)
+        }
+        let ids = Set(books.map(\.id))
+        let retainedPaths = Set(catalog.filter { !ids.contains($0.id) }.map(\.filePath))
+        for book in books {
+            // Only absolute paths participate in desktop filesystem discovery.
+            if book.filePath.hasPrefix("/") && !retainedPaths.contains(book.filePath) {
+                try db.recordRetiredDocumentPath(book.filePath, md5: book.md5)
+            }
+            if !book.md5.isEmpty {
+                try db.deleteAllBookmarks(for: book.md5)
+                try db.changeMoveRows("DELETE FROM topic_document_exclusions WHERE book_md5 = ?", book.md5)
+                try db.changeMoveRows("DELETE FROM reference_study_links WHERE book_md5 = ?", book.md5)
+            }
+            try db.changeMoveRows("DELETE FROM documents WHERE id = ?", book.id.uuidString)
+        }
+    }
+
     private static func notebookMoves(
-        in database: Database, hashes: Set<String>, movedHash: (String) -> String?
+        in database: Database, hashes: Set<String>, movedHash: (String) -> String?, deleting: Bool = false
     ) throws -> [NotebookMove] {
         var candidates = Set<UUID>()
         for hash in hashes { try candidates.formUnion(database.topicIDsForCardBookMD5(hash)) }
@@ -259,12 +301,13 @@ public enum DocumentLibraryMove {
             let movedBooks = Set(books.compactMap(movedHash))
             let singleDocument = movedBooks.count == 1 && books.allSatisfy { movedHash($0) != nil }
             let movingCards = cards.filter { card in
-                guard let hash = card.bookMD5, !hash.isEmpty else { return singleDocument }
+                guard let hash = card.bookMD5, !hash.isEmpty else { return !deleting && singleDocument }
                 return movedHash(hash) != nil
             }
             let movingIDs = Set(movingCards.map(\.id))
             let remainingCards = cards.filter { !movingIDs.contains($0.id) }
-            let moveWhole = !movedBooks.isEmpty && remainingCards.isEmpty && books.allSatisfy { movedHash($0) != nil }
+            let moveWhole = (!deleting || !attached.isEmpty) && !movedBooks.isEmpty
+                && remainingCards.isEmpty && books.allSatisfy { movedHash($0) != nil }
 
             var destination = topic
             if !moveWhole { destination.id = UUID() }

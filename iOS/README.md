@@ -128,6 +128,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   first. Choose an existing notebook or name a new one, then tap
   **Open in Study**. Cancel to keep your selection. On narrow screens
   the toolbar uses symbols and the notebook picker scrolls.
+- Choose **Delete** below a book, or use **Select** and the red trash
+  button for books and folders together. Review the confirmation,
+  especially when search hides selected items. Only explicitly selected
+  books lose their notes, bookmarks and review records. A notebook that
+  loses its last book and has no remaining cards is removed. Unattached
+  cards and notes on other books stay in their notebooks. Deleting a
+  folder moves its remaining contents to the closest surviving parent.
+  Source files are kept. This action cannot be undone.
 - Choose **Move to Library…** below a cover, or use **Select** and
   **Move to…** for several books. Create a destination with **Libraries →
   New library** first. Books arrive at the top level. The source shelf stays
