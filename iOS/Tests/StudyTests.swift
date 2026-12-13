@@ -2305,6 +2305,28 @@ extension StudyTests {
     XCTAssertNil(try db.getCard(id: invalid.id))
   }
 
+  func testInlineTitleControlsFollowTheAvailablePane() {
+    let position = MapScrollPosition()
+    let search = MapSearch()
+    let draft = NoteCard(topicId: UUID(), title: "Child")
+    position.titleCard = draft
+    position.editorHeight = 150
+    XCTAssertFalse(position.hidesCardControls(in: search))
+    search.shortCanvas = true
+    XCTAssertTrue(position.hidesCardControls(in: search))
+    XCTAssertEqual(position.titleCard?.id, draft.id)
+    search.shortCanvas = false
+    XCTAssertFalse(position.hidesCardControls(in: search))
+    XCTAssertEqual(position.editorHeight, 150)
+    position.titleCard = NoteCard(topicId: draft.topicId, title: "Sibling")
+    XCTAssertEqual(position.editorHeight, 0)
+    position.titleCard = nil
+    search.shortCanvas = true
+    XCTAssertFalse(position.hidesCardControls(in: search))
+    search.presented = true
+    XCTAssertTrue(position.hidesCardControls(in: search))
+  }
+
   func testMapActionRowFitsAllSixButtonsAcrossZoomLevels() {
     let card = TreeLayoutConfiguration().nodeSize.width
     let standard = MapControlMetrics(largeTargets: false)

@@ -1198,7 +1198,7 @@ struct Reader: View {
       mapHistory.record(creation)
       try refresh()
       selected = creation.card.id
-      mapActions.toolbarID = nil
+      mapActions.toolbarID = creation.card.id
       mapPosition.titleCard = creation.card
     }
   }
@@ -1295,7 +1295,7 @@ struct Reader: View {
         reveal(card)
       }, action: mapAction,
       beginTitle: { card in
-        mapActions.toolbarID = nil
+        mapActions.toolbarID = card.id
         selected = card.id
       }, rename: { card, title in
         store.run {
@@ -1348,7 +1348,7 @@ struct Reader: View {
         if map { mapSearch.shortCanvas = $0 }
       }
       .overlay(alignment: .top) {
-        if map && !mapSearch.previewOnly && !mapPosition.selecting {
+        if map && !mapPosition.hidesCardControls(in: mapSearch) {
           mapHeader.padding(.top, MapCornerLayout.layerInset)
         }
       }

@@ -55,6 +55,7 @@ enum MapKey: CaseIterable {
   fileprivate weak var view: MapKeyView?
   func select() { view?.selectMap() }
   func abandon() { view?.leaveMap() }
+  func finishTitle() { view?.window?.endEditing(true) }
 }
 
 struct MapKeyRoute: UIViewRepresentable {

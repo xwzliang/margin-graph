@@ -5071,7 +5071,8 @@ extension MobileTests {
       XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
       XCTAssertFalse(app.navigationBars["Edit Card"].exists)
       title.typeText(name)
-      for label in ["Zoom in", "Zoom out", "Fit map", "Map overview"] {
+      for label in ["Zoom in", "Zoom out", "Fit map", "Map overview", "Mind maps",
+                    "New sibling", "New child", "Edit selected card", "Card row Link"] {
         let control = app.descendants(matching: .any).matching(identifier: label).firstMatch
         if control.exists && control.isHittable {
           XCTAssertFalse(title.frame.intersects(control.frame), label + " overlaps the inline title")
@@ -5086,7 +5087,9 @@ extension MobileTests {
       tap("Save card title")
       let created = app.buttons[name]
       XCTAssertTrue(created.waitForExistence(timeout: 5))
-      if action == "New child" { created.tap() }
+      let sibling = app.buttons["New sibling"].firstMatch
+      XCTAssertTrue(sibling.waitForExistence(timeout: 5))
+      XCTAssertTrue(sibling.isHittable && app.scrollViews["Mind map canvas"].firstMatch.frame.contains(sibling.frame))
     }
     chooseStudyMode("Outline", in: app)
     tap("Collapse")
@@ -5394,6 +5397,70 @@ extension MobileTests {
     XCTAssertTrue(button("Card row Add to Review Deck").isHittable)
   }
 
+  func testContinuousMapBranchEditing() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    app.buttons["Map zoom percentage"].firstMatch.tap()
+    app.buttons["Active recall"].firstMatch.tap()
+    app.buttons["New child"].firstMatch.tap()
+    let field = app.descendants(matching: .any)["Card title"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("Example")
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let sibling = app.buttons["Card row Add Sibling Note (Return)"].firstMatch
+    let edit = app.buttons["Edit selected card"].firstMatch
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    capture("Typing child title")
+    for button in [sibling, edit] {
+      XCTAssertTrue(button.waitForExistence(timeout: 4))
+      XCTAssertTrue(button.isHittable && canvas.frame.contains(button.frame))
+      XCTAssertFalse(button.frame.intersects(field.frame))
+    }
+    sibling.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("Another example")
+    XCTAssertEqual(field.value as? String, "Another example")
+    app.buttons["Save card title"].tap()
+    XCTAssertTrue(app.buttons["Another example"].waitForExistence(timeout: 5))
+    XCTAssertTrue(edit.isHittable && canvas.frame.contains(edit.frame))
+    XCTAssertTrue(sibling.isHittable && canvas.frame.contains(sibling.frame))
+    capture("Saved sibling title")
+    edit.tap()
+    XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.textViews["Title"].value as? String, "Another example")
+    app.buttons["Cancel"].firstMatch.tap()
+    // Closing the child editor after inserting its sibling would put
+    // the first rename ahead of the second creation in the undo stack.
+    let undo = app.buttons["Undo"].firstMatch
+    XCTAssertEqual(undo.value as? String, "Undo Edit Title")
+    undo.tap()
+    XCTAssertEqual(undo.value as? String, "Undo Create Note")
+    undo.tap()
+    XCTAssertTrue(app.buttons["Example"].waitForExistence(timeout: 5))
+    XCTAssertEqual(undo.value as? String, "Undo Edit Title")
+    app.buttons["Redo"].firstMatch.tap()
+    app.buttons["Redo"].firstMatch.tap()
+    chooseStudyMode("Outline", in: app)
+    XCTAssertTrue(app.buttons["Example"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Another example"].exists)
+    app.buttons["Collapse"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Example"].waitForNonExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Another example"].exists)
+  }
+
   func testInlineMapTitle() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -5446,6 +5513,8 @@ extension MobileTests {
     XCTAssertTrue(app.frame.contains(cancel.frame) && cancel.isHittable)
     cancel.tap()
     XCTAssertTrue(button(saved).isHittable)
+    XCTAssertTrue(button("Card row Link").isHittable)
+    XCTAssertTrue(button("Edit selected card").isHittable)
   }
 
   func testMapCardActions() {

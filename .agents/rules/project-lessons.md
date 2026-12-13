@@ -2439,6 +2439,16 @@ Compare floating controls with the actual title field in screen coordinates.
 A split map can meet the usual minimum height while a software keyboard
 still places a short card underneath the zoom bar.
 
+Keep the newly created note selected through inline editing. Group its
+title and optional action row in a stable stack so a keyboard resize
+cannot replace the first responder. Use the whole pane height to hide
+controls in a short split, and keep the floating toolbar clear of the
+measured editor as its title wraps. When a row or toolbar action starts
+another note, finish the active field in the same window first. Deferring
+that save until disappearance can put the previous rename after the new
+creation in undo history. Exercise typing a child title, tapping the
+sibling shortcut without Done, and undoing both sibling changes.
+
 ### Hardware keyboard focus in the mobile MindMap
 
 Register map shortcuts in the selected pane’s window and release them on

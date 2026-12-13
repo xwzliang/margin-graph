@@ -437,8 +437,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   the editor directly in a single pane.
 - On the map, **New child** and **New sibling** open the new card’s title on
   the canvas. They inherit the source card’s document, page and color.
-  Finish the title with **Done**. Undo can reverse the title and creation
-  separately.
+  Tap another card action to save the title and continue, or tap **Done**.
+  The new card stays selected, so you can add the next sibling directly.
+  **Cancel** discards the title edit. Undo can reverse the title and creation
+  separately. If the keyboard leaves too little room, the controls return
+  when the map has space again.
 - The six swatches update the card and its PDF highlights immediately.
   In a narrow pane, tap the colored circle for the swatches. The editor has all 16 colors.
 - **Add to Review Deck** adds the note alone or its whole branch. Choose

@@ -254,7 +254,7 @@ struct Study: View {
       let cardWidth = TreeLayoutConfiguration().nodeSize.width
       let metrics = MapControlMetrics(largeTargets: typeSize.isAccessibilitySize || voiceOver || switchControl || assistiveTouch)
       let fitsDock = cardWidth >= MapCardDock.minimumWidth(scale: zoom, metrics: metrics)
-      let actions = arranging || position.selecting || search.previewOnly ? nil : rowID
+      let actions = arranging || position.hidesCardControls(in: search) ? nil : rowID
       let dockID = fitsDock ? actions : nil
       let extra = dockID.map { [$0: MapCardDock.height(scale: zoom)] } ?? [:]
       let placement = MobileMapLayout(visibleCards, freeform: freeform, extraHeights: extra, foldable: parents)
@@ -269,6 +269,9 @@ struct Study: View {
       }
       let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
       let perform: (UUID, MapCardAction) -> Void = { id, action in
+        // Persist the field before the action reads the card or inserts
+        // another note. Waiting for onDisappear would reverse undo order.
+        if position.titleCard != nil { keys.finishTitle() }
         switch action {
         case .edit, .delete, .link, .deck: keys.abandon()
         default: break
@@ -335,8 +338,19 @@ struct Study: View {
               let selection = MapCardSelection(card: row.card, selected: highlighted,
                 select: selectCard, editTitle: canRename ? startTitle : nil)
               Group {
-                if editing { surface }
-                else if freeform && arranging {
+                if editing {
+                  // Keep the field mounted as the keyboard and zoom change.
+                  VStack(spacing: 0) {
+                    label
+                    if dockID == row.id {
+                      MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
+                    }
+                  }
+                  .mapCardSurface(border: tint.border, selected: highlighted)
+                  .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if position.titleCard?.id == row.id { position.editorHeight = height }
+                  }
+                } else if freeform && arranging {
                   surface.modifier(MovableCard(card: row.card, scale: scale, drag: freeformDrag,
                     select: { toolbarID = row.id }, move: { delta in
                       edits?.move(row.card, placement.destination(from: r.origin, drag: delta, scale: scale))
@@ -1389,7 +1403,14 @@ struct MapPaperPlacement: Equatable {
 @Observable final class MapScrollPosition {
   var selecting = false
   var arranging = false
-  var titleCard: NoteCard?
+  var titleCard: NoteCard? {
+    didSet { if titleCard?.id != oldValue?.id { editorHeight = 0 } }
+  }
+  var editorHeight: CGFloat = 0
+
+  func hidesCardControls(in search: MapSearch) -> Bool {
+    selecting || search.previewOnly || (titleCard != nil && search.shortCanvas)
+  }
   var placement: MapPaperPlacement?
   var fitRequested = false
   var focusRequest = 0
@@ -1503,6 +1524,7 @@ private struct MobileOverview: View {
 // Only the floating controls follow scroll updates. Card layout stays in canvas points.
 private struct FloatingCardActions: View {
   let card: CGRect
+  let editing: Bool
   let color: Int
   let geometry: MapScrollGeometry
   let position: MapScrollPosition
@@ -1511,15 +1533,19 @@ private struct FloatingCardActions: View {
   var body: some View {
     let pane = geometry.viewport
     let scale = geometry.scale
+    let height = editing ? max(card.height, position.editorHeight) : card.height
     let screen = CGRect(x: position.origin.x + card.minX * scale,
                         y: position.origin.y + card.minY * scale,
-                        width: card.width * scale, height: card.height * scale)
+                        width: card.width * scale, height: height * scale)
     let top = MapCornerLayout.toolbarTop
     if pane.width >= 68, pane.height >= top + MapCardToolbar.height + 12,
        screen.intersects(CGRect(origin: .zero, size: pane)) {
       let origin = MapCardToolbar.origin(card: screen, pane: pane, top: top)
-      MapCardToolbar(color: color, availableWidth: MapCardToolbar.size(in: pane).width, perform: perform)
-        .offset(x: origin.x, y: origin.y)
+      let size = MapCardToolbar.size(in: pane)
+      if !editing || !screen.intersects(CGRect(origin: origin, size: size)) {
+        MapCardToolbar(color: color, availableWidth: size.width, perform: perform)
+          .offset(x: origin.x, y: origin.y)
+      }
     }
   }
 }
@@ -2055,10 +2081,11 @@ private struct ZoomCanvas<Content: View>: View {
       // indicator. Keep its native bounds aligned with the measured viewport.
       .padding(.bottom, 1 / displayScale)
       .overlay(alignment: .topLeading) {
-        if menu == nil, !search.previewOnly, !arranging, !position.selecting, let id = toolbarID, let frame = frames[id],
+        if menu == nil, !position.hidesCardControls(in: search), !arranging,
+          let id = toolbarID, let frame = frames[id],
           let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card)
         {
-          FloatingCardActions(card: frame, color: card.colorIndex, geometry: geometry,
+          FloatingCardActions(card: frame, editing: editingTitleID == id, color: card.colorIndex, geometry: geometry,
                               position: position) { action(id, $0) }
             .id(id)
         }
