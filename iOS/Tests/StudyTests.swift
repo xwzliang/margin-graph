@@ -1589,6 +1589,18 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testShelfPickerGroupsChildrenWithParentsAndRetainsMalformedFolders() {
+    let first = DocumentFolder(name: "A")
+    let child = DocumentFolder(parentId: first.id, name: "Z")
+    let last = DocumentFolder(parentId: UUID(), name: "B")
+    let second = DocumentFolder(parentId: first.id, name: "Z2")
+    let tenth = DocumentFolder(parentId: first.id, name: "Z10")
+    let tree = FolderTree([tenth, child, last, first, second])
+    XCTAssertEqual(tree.orderedFolders.map(\.name), ["A", "Z", "Z2", "Z10", "B"])
+    XCTAssertEqual(tree.title(child.id), "A / Z")
+    XCTAssertEqual(tree.title(last.id), "B")
+  }
+
   @MainActor func testFoldersPreserveSourcesAndPreventCycles() async throws {
     let db = try Database(inMemory: true)
     let parent = DocumentFolder(name: "Parent")
@@ -1629,6 +1641,7 @@ extension StudyTests {
     XCTAssertEqual(try db.allTopics().count, 1)
     try db.updateFolderParent(folderID: parent.id, parentID: child.id)
     let malformed = FolderTree(try db.allFolders())
+    XCTAssertEqual(Set(malformed.orderedFolders.map(\.id)), [child.id, parent.id])
     XCTAssertTrue([parent.id, child.id].contains { malformed.parent($0) == nil })
     XCTAssertFalse(FolderTree.Items.folder(child.id).allows(parent.id, in: malformed))
     try FolderTree.Items.folder(parent.id).move(to: nil, db: db)

@@ -258,6 +258,93 @@ struct ShelfDeckCover: View {
     }
 }
 
+extension View {
+    func shelfSelection(enabled: Bool, selected: Bool, cornerRadius: CGFloat) -> some View {
+        overlay(alignment: .bottomTrailing) {
+            if enabled {
+                ZStack {
+                    Circle()
+                        .fill(selected ? Color.accentColor : Color.white.opacity(0.85))
+                        .frame(width: 22, height: 22)
+                        .shadow(color: .black.opacity(0.25), radius: 2)
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                    } else {
+                        Circle()
+                            .stroke(Color.gray.opacity(0.6), lineWidth: 1.5)
+                            .frame(width: 20, height: 20)
+                    }
+                }
+                .padding(6)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 2.5)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Shared shelf artwork. Mobile adds hit area outside the visible background.
+struct ShelfHeaderLabel: View {
+    enum Action: Equatable {
+        case importDocument, newFolder(nested: Bool), manageLibraries
+        case selection(active: Bool), selectAll(selected: Bool)
+
+        var title: String {
+            switch self {
+            case .importDocument: return "Import"
+            case .newFolder(let nested): return nested ? "New Subfolder" : "New Folder"
+            case .manageLibraries: return "Manage Libraries…"
+            case .selection(let active): return active ? "Done" : "Select"
+            case .selectAll(let selected): return selected ? "Deselect All" : "Select All"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .importDocument: return "square.and.arrow.down"
+            case .newFolder: return "folder.badge.plus"
+            case .manageLibraries: return "books.vertical"
+            case .selection(let active): return active ? "checkmark.circle.fill" : "checkmark.circle"
+            case .selectAll(let selected): return selected ? "checkmark.square.fill" : "square"
+            }
+        }
+    }
+
+    let action: Action
+    var iconOnly = false
+
+    var body: some View {
+        let selected = action == .selection(active: true)
+        let accent = selected || action == .importDocument
+        let fill = accent ? Color.accentColor.opacity(selected ? 0.15 : 0.12) : Color.secondary.opacity(0.1)
+        let iconSize: CGFloat
+        switch action {
+        case .selection, .selectAll: iconSize = 12
+        default: iconSize = 13
+        }
+        return HStack(spacing: 5) {
+            Image(systemName: action.icon).font(.system(size: iconSize))
+            if !iconOnly {
+                Text(action.title).font(.system(size: 13, weight: selected ? .semibold : .medium))
+            }
+        }
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(fill, in: RoundedRectangle(cornerRadius: 6))
+        .foregroundStyle(accent ? Color.accentColor : Color.primary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(action.title)
+    }
+}
+
 enum ShelfLayout {
     static let padding: CGFloat = 28
     static let rowSpacing: CGFloat = 28

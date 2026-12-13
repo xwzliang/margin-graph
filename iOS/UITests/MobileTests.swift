@@ -1216,8 +1216,12 @@ extension MobileTests {
       XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
     }
     func create(_ name: String) {
-      tap("Folder actions")
-      tap("New folder")
+      if app.buttons["shelf.manageLibraries"].exists {
+        tap(app.buttons["current-Bookshelf"].exists ? "New Folder" : "New Subfolder")
+      } else {
+        tap("Folder actions")
+        tap("New folder")
+      }
       let field = app.textFields["Name"]
       field.tap()
       field.typeText(name)
@@ -5283,6 +5287,123 @@ private func openStudy(_ app: XCUIApplication) {
 }
 
 extension MobileTests {
+  func testShelfHeaderActionsAndFolderPath() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launch()
+    func button(_ label: String) -> XCUIElement {
+      let item = app.buttons[label].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), label)
+      XCTAssertTrue(app.frame.contains(item.frame), item.debugDescription)
+      return item
+    }
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    let book = button("book-Field notes")
+    let other = button("book-Companion")
+    let row = ["Import", "New Folder", "shelf.manageLibraries", "current-Bookshelf", "Select"].map(button)
+    capture("Shelf header")
+    for item in row {
+      XCTAssertGreaterThanOrEqual(item.frame.height, 43.5, item.debugDescription)
+      XCTAssertGreaterThanOrEqual(item.frame.width, 43.5, item.debugDescription)
+      XCTAssertEqual(item.frame.midY, row[0].frame.midY, accuracy: 1)
+    }
+    for (first, second) in zip(row, row.dropFirst()) {
+      XCTAssertLessThanOrEqual(first.frame.maxX, second.frame.minX)
+    }
+    row[2].tap()
+    XCTAssertTrue(app.staticTexts["Manage Libraries"].waitForExistence(timeout: 5))
+    button("Done").tap()
+    button("Select").tap()
+    button("Select All").tap()
+    XCTAssertTrue(book.isSelected && other.isSelected)
+    capture("Selected shelf header")
+    openShelfMenu("current-Bookshelf", in: app)
+    button("Search documents").tap()
+    let query = app.textFields["Search all folders and books"]
+    query.tap()
+    query.typeText("Field")
+    button("Deselect All").tap()
+    button("Cancel").tap()
+    XCTAssertFalse(book.isSelected)
+    XCTAssertTrue(other.isSelected)
+    button("Done").tap()
+    func create(_ action: String, _ name: String) {
+      button(action).tap()
+      let field = app.textFields["Name"]
+      field.tap()
+      field.typeText(name)
+      button("Save").tap()
+      button("folder-" + name).tap()
+      _ = button("current-" + name)
+    }
+    create("New Folder", "Study")
+    create("New Subfolder", "Read")
+    capture("Nested shelf header")
+    if app.frame.width > 1050 {
+      let crumb = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'ancestor-'")).firstMatch
+      XCTAssertTrue(crumb.isHittable)
+      crumb.tap()
+    } else {
+      button("Up one level").tap()
+    }
+    _ = button("current-Study")
+    button("Up one level").tap()
+    openShelfMenu("current-Bookshelf", in: app)
+    capture("Shelf folder picker")
+    let nested = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Study / Read'")).firstMatch
+    XCTAssertTrue(nested.isHittable && app.frame.contains(nested.frame))
+    nested.tap()
+    _ = button("current-Read")
+    let longName = "Research and reading notes from the winter study group"
+    create("New Subfolder", longName)
+    button("Select").tap()
+    let longRow = ["shelf.manageLibraries", "Up one level", "current-" + longName, "Folder actions",
+                   "Done", "Select All"].map(button)
+    XCTAssertFalse(button("Select All").isEnabled)
+    for (first, second) in zip(longRow, longRow.dropFirst()) {
+      XCTAssertLessThanOrEqual(first.frame.maxX, second.frame.minX + 0.5)
+    }
+    capture("Long shelf path")
+    button("Done").tap()
+    button("Up one level").tap()
+    _ = button("current-Read")
+  }
+
+  func testShelfSidebarImportAndHelp() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    openShelfMenu("Library options", in: app)
+    app.buttons["Help & Feedback"].firstMatch.tap()
+    let help = app.navigationBars["Library help"]
+    XCTAssertTrue(help.waitForExistence(timeout: 5), app.debugDescription)
+    help.buttons.firstMatch.tap()
+    XCTAssertTrue(book.waitForExistence(timeout: 5))
+    openShelfMenu("Library options", in: app)
+    app.buttons["Import Document…"].firstMatch.tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+    cancel.tap()
+    XCTAssertTrue(book.isHittable)
+  }
+
   func testShelfSearchKeepsSidebarReachable() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -5366,7 +5487,7 @@ extension MobileTests {
     XCTAssertTrue(create.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(create.frame))
     capture("Landscape library options")
-    let rows = ["Import MarginNote 3…", "Manage Libraries…", "New library",
+    let rows = ["Import MarginNote 3…", "Manage Libraries…", "Import Document…", "Help & Feedback", "New library",
                 "Import library folder", "Export library with files",
                 "Import SQLite snapshot", "Share database snapshot"]
     let positions = rows.map { app.buttons[$0].firstMatch.frame.midY }
@@ -6954,13 +7075,19 @@ extension MobileTests {
     _ = button("Archive projects")
     button("Switch to Default Library").tap()
     _ = button("Try a sample PDF")
-    openShelfMenu("Libraries", in: app)
-    button("Manage Libraries…").tap()
+    func openManager() {
+      if phone {
+        openShelfMenu("Libraries", in: app)
+        button("Manage Libraries…").tap()
+      } else {
+        button("shelf.manageLibraries").tap()
+      }
+    }
+    openManager()
     button("Use Last Opened").tap()
     XCTAssertFalse(app.staticTexts["DEFAULT"].exists)
     button("Done").tap()
-    openShelfMenu("Libraries", in: app)
-    button("Manage Libraries…").tap()
+    openManager()
     XCTAssertFalse(app.staticTexts["DEFAULT"].exists)
     button("Open Library").tap()
     _ = button("book-Field notes")

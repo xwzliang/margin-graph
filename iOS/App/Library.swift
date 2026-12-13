@@ -589,6 +589,7 @@ struct Shelf: View {
   @State private var folder: UUID?
   @State private var importedBook: UUID?
   @State private var managingLibraries = false
+  @State private var showingHelp = false
   @Environment(\.colorScheme) private var scheme
 
   private func importLibrary(_ type: Selection) {
@@ -602,6 +603,11 @@ struct Shelf: View {
       managingLibraries = false
       creating = "library"
     }
+  }
+
+  private func importDocument() {
+    selection = tab == .document ? .shelfBook : .source
+    picking = true
   }
 
   private func libraries(sidebar: Bool) -> some View {
@@ -622,6 +628,12 @@ struct Shelf: View {
         if let target = store.defaultLibrary, target.id != store.library.id {
           Button("Switch to Default Library", systemImage: "house.fill") { store.open(target) }
         }
+        if sidebar {
+          Button("Import Document…", systemImage: "square.and.arrow.down", action: importDocument)
+          Button("Help & Feedback", systemImage: "questionmark.circle") { showingHelp = true }
+        }
+      }
+      Section {
         newLibrary
         let originals = store.library.originalPackages
         if originals.count == 1, let original = originals.first {
@@ -694,14 +706,7 @@ struct Shelf: View {
       }
       if wide {
         Spacer(minLength: 0)
-        NavigationLink {
-          List {
-            Text("Document opens books and folders. Use the menu under a cover to move or rename it.")
-            Text("Study opens notebooks. On a wide screen, select a card to see its source and use the pencil to edit it.")
-            Text("Review shows decks and the study schedule. Reference manages bibliographies and notebook citations.")
-            Text("Use the magnifying glass to search across the library.")
-          }.navigationTitle("Library help")
-        } label: {
+        Button { showingHelp = true } label: {
           Image(systemName: "questionmark").font(.system(size: 16, weight: .bold))
             .frame(width: 44, height: 44)
         }.accessibilityLabel("Library help")
@@ -801,10 +806,7 @@ struct Shelf: View {
   }
 
   @ViewBuilder private var addItems: some View {
-    Button("Import PDF, ebook or media") {
-      selection = tab == .document ? .shelfBook : .source
-      picking = true
-    }
+    Button("Import PDF, ebook or media", action: importDocument)
     marginNoteImport
     Button("New notebook") { creating = "notebook" }
     Button("New deck") { creating = "deck" }
@@ -849,10 +851,8 @@ struct Shelf: View {
   @ViewBuilder private func section(wide: Bool, short: Bool) -> some View {
     switch tab {
     case .document:
-      Bookshelf(current: $folder, importBook: {
-        selection = .shelfBook
-        picking = true
-      }, importedBook: $importedBook, wide: wide) { libraries(sidebar: false) }
+      Bookshelf(current: $folder, importBook: importDocument, importedBook: $importedBook,
+                wide: wide, manageLibraries: { managingLibraries = true })
     case .study:
       NotebookShelf(query: $filter).navigationTitle("Study")
     case .review:
@@ -915,6 +915,14 @@ struct Shelf: View {
       .toolbarBackground(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.headerBarBackground, for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)
       .navigationBarTitleDisplayMode(.inline)
+      .navigationDestination(isPresented: $showingHelp) {
+        List {
+          Text("Document opens books and folders. Use the menu under a cover to move or rename it.")
+          Text("Study opens notebooks. On a wide screen, select a card to see its source and use the pencil to edit it.")
+          Text("Review shows decks and the study schedule. Reference manages bibliographies and notebook citations.")
+          Text("Use the magnifying glass to search across the library.")
+        }.navigationTitle("Library help")
+      }
       .navigationDestination(for: ReviewShelfDestination.self) { destination in
         switch destination {
         case .manage(let id): DeckDetail(id: id)

@@ -666,16 +666,7 @@ public struct DocumentShelfView: View {
         HStack(spacing: 12) {
             // Import Button
             Button(action: onImportDocument) {
-                HStack(spacing: 5) {
-                    Image(systemName: "square.and.arrow.down")
-                        .font(.system(size: 13))
-                    Text("Import")
-                        .font(.system(size: 13, weight: .medium))
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-                .foregroundStyle(Color.accentColor)
+                ShelfHeaderLabel(action: .importDocument)
             }
             .buttonStyle(.plain)
 
@@ -684,32 +675,14 @@ public struct DocumentShelfView: View {
                 newFolderName = "Folder \(folders.count + 1)"
                 isShowingCreateFolderSheet = true
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 13))
-                    Text(currentFolderID == nil ? "New Folder" : "New Subfolder")
-                        .font(.system(size: 13, weight: .medium))
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-                .foregroundStyle(.primary)
+                ShelfHeaderLabel(action: .newFolder(nested: currentFolderID != nil))
             }
             .buttonStyle(.plain)
 
             // Manage Libraries Button (Always available in document view)
             if let onManageLibraries {
                 Button(action: onManageLibraries) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "books.vertical")
-                            .font(.system(size: 13))
-                        Text("Manage Libraries…")
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-                    .foregroundStyle(.primary)
+                    ShelfHeaderLabel(action: .manageLibraries)
                 }
                 .buttonStyle(.plain)
                 .help("Manage libraries, set startup default library, and aliases")
@@ -874,16 +847,7 @@ public struct DocumentShelfView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: isSelectionMode ? "checkmark.circle.fill" : "checkmark.circle")
-                        .font(.system(size: 12))
-                    Text(isSelectionMode ? "Done" : "Select")
-                        .font(.system(size: 13, weight: isSelectionMode ? .semibold : .medium))
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(isSelectionMode ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-                .foregroundStyle(isSelectionMode ? Color.accentColor : Color.primary)
+                ShelfHeaderLabel(action: .selection(active: isSelectionMode))
             }
             .buttonStyle(.plain)
 
@@ -902,16 +866,7 @@ public struct DocumentShelfView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: isAllSelected ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 12))
-                        Text(isAllSelected ? "Deselect All" : "Select All")
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-                    .foregroundStyle(Color.primary)
+                    ShelfHeaderLabel(action: .selectAll(selected: isAllSelected))
                 }
                 .buttonStyle(.plain)
             }
@@ -2228,40 +2183,8 @@ public struct FolderCardView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     // Folder Cover Container
-                    ZStack {
-                        ShelfFolderCover(itemCount: itemCount)
-
-                        // Selection Mode Checkbox (bottom-right circle indicator)
-                        if isSelectionMode {
-                            HStack {
-                                Spacer()
-                                VStack {
-                                    Spacer()
-                                    ZStack {
-                                        Circle()
-                                            .fill(isSelected ? Color.accentColor : Color.white.opacity(0.85))
-                                            .frame(width: 22, height: 22)
-                                            .shadow(color: .black.opacity(0.25), radius: 2)
-
-                                        if isSelected {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 11, weight: .bold))
-                                                .foregroundStyle(.white)
-                                        } else {
-                                            Circle()
-                                                .stroke(Color.gray.opacity(0.6), lineWidth: 1.5)
-                                                .frame(width: 20, height: 20)
-                                        }
-                                    }
-                                    .padding(6)
-                                }
-                            }
-                        }
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 2.5)
-                    )
+                    ShelfFolderCover(itemCount: itemCount)
+                        .shelfSelection(enabled: isSelectionMode, selected: isSelected, cornerRadius: 6)
 
                     // Folder Name Below Card
                     Text(folder.name)
@@ -2531,38 +2454,8 @@ public struct DocumentCardView: View {
                                     .padding(5)
                             }
                         }
-
-                        // Selection Mode Checkbox (bottom-right circle indicator)
-                        if isSelectionMode {
-                            HStack {
-                                Spacer()
-                                VStack {
-                                    Spacer()
-                                    ZStack {
-                                        Circle()
-                                            .fill(isSelected ? Color.accentColor : Color.white.opacity(0.85))
-                                            .frame(width: 22, height: 22)
-                                            .shadow(color: .black.opacity(0.25), radius: 2)
-
-                                        if isSelected {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 11, weight: .bold))
-                                                .foregroundStyle(.white)
-                                        } else {
-                                            Circle()
-                                                .stroke(Color.gray.opacity(0.6), lineWidth: 1.5)
-                                                .frame(width: 20, height: 20)
-                                        }
-                                    }
-                                    .padding(6)
-                                }
-                            }
-                        }
                     }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4)
-                            .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 2.5)
-                    )
+                    .shelfSelection(enabled: isSelectionMode, selected: isSelected, cornerRadius: 4)
 
                     // Title Below Card
                     Text(document.title)

@@ -51,9 +51,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   scrolls if the keyboard leaves too little height. Narrower windows keep
   navigation along the bottom. Rotating preserves selected books.
   The magnifying glass searches across sections.
-- Open **Libraries → Manage Libraries…** to see the active library, set a
-  startup default, or open another library. In a wide window the ellipsis
-  at the bottom of the sidebar also opens the library menu. **Rename Library**
+- Open **Manage Libraries…** on the wide Document shelf or choose
+  **Libraries → Manage Libraries…** in a narrow window to see the active
+  library, set a startup default, or open another library. The ellipsis at
+  the bottom of the sidebar opens the library menu, including transfers,
+  document import and help. **Rename Library**
   sets a local alias. Clear it and save to restore the original name. No
   files are renamed. **Set as Default** takes effect on the next launch.
   Choose **Switch to Default Library** to open it now, or **Use Last Opened**
@@ -107,13 +109,17 @@ device builds. The Mac app still builds through Swift Package Manager.
   Use **Locate PDF…** if access expires. Deleting the entry clears its local
   PDF bookmark and current library link, leaving the PDF and notebook intact.
 - Open **Document** to see the Mac folder hierarchy, PDF covers and
-  reading positions. Sort by title or recent opens. Use the folder menu
-  to create a subfolder, import a book here, or rename, move or delete
-  the current folder. Deleting a folder
+  reading positions. Sort by title or recent opens. In wide windows use
+  **Folder: All Documents** or the current folder name to jump to a folder.
+  When the path fits, tap any parent in it to go back. The header uses
+  icons when space is tight. Use the folder menu to create a subfolder,
+  import a book here, or rename, move or delete the current folder. Deleting a folder
   moves its contents up one level. Importing a duplicate keeps its location.
 - Use the menu below a cover to rename or move a book. Use **Select** to
   move books and folders together. Selecting a folder and its contents
-  preserves the nested structure. Use **Folder actions → Search documents**
+  preserves the nested structure. **Select All** and **Deselect All** affect
+  the current results and preserve selections hidden by a search. Choose
+  **Search documents** in the root folder menu or **Folder actions**
   to search all folders. These changes organize the library catalog and
   leave source filenames and notebook titles intact.
 - Choose **Move to Library…** below a cover, or use **Select** and the

@@ -1708,6 +1708,27 @@ tab frames to line up after rotation before measuring their positions.
 The window and the controls can report different intermediate frames
 even after XCTest reports the new interface orientation.
 
+### Document shelf header and folder navigation
+
+Share the visible header labels and selection artwork between platforms.
+On mobile add the 44-point touch target outside each button’s background.
+Keep navigation state outside ViewThatFits. Try the full path, then shorten
+the back button before hiding ancestor links. SwiftUI can truncate even a
+four-letter menu title beside flexible spacers. Measure the labelled rows
+at their ideal width and give the current folder priority in the icon row.
+
+Exercise the root picker, an ancestor link and the up button. Sort children
+within the repaired folder tree so a missing parent or imported cycle cannot
+make a destination unreachable. When toggling all search results, only
+add or remove the matching IDs. Verify the hidden selection after clearing
+the search.
+
+Simulator startup can grow swap by several GiB before a test runs. Keep
+the free-space guard active through boot and execution. If swap repeatedly
+trips it, measure memory pressure and avoid running another build at the
+same time. Preserve test evidence before cleaning generated data.
+See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/activity-monitor/actmntr34865/10.14/mac/15.0).
+
 ### Shared library shelves
 
 - Keep the sidebar labels, cover artwork, column bounds, gaps and margins in SharedShelf.swift, compiled by SwiftPM and the mobile Xcode target. Compare the rendered shelves at similar window sizes. Preserve two columns on narrower phones by reducing the outer margin first.
