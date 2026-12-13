@@ -1708,6 +1708,24 @@ tab frames to line up after rotation before measuring their positions.
 The window and the controls can report different intermediate frames
 even after XCTest reports the new interface orientation.
 
+### Adding shelf selections to study
+
+Use the same notebook picker and database transaction on Mac and mobile.
+Closing a tab records an exclusion, so appending a hash to the notebook
+alone can leave a reattached book invisible. Read the current topic when
+confirming, clear the corresponding exclusions, and save the ordered,
+deduplicated tab list with the first selected book active. Test rollback
+with a missing book after one of those exclusions has already been cleared.
+
+Resolve folder contents through the repaired tree and include descendants
+once, even if search also selected their ancestors. On mobile, defer
+navigation until the sheet dismisses. Cancel must keep both the document
+and folder selections intact. Exercise rotation between selection and
+confirmation, including the compact picker and the folder move menu.
+Check the progress line under a cover against the top of the floating
+toolbar. On landscape phones the buttons can all fit and still obscure
+that line. Reduce the grid and toolbar margins in short windows only.
+
 ### Document shelf header and folder navigation
 
 Share the visible header labels and selection artwork between platforms.

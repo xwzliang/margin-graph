@@ -4,15 +4,51 @@ import SQLite3
 public extension Database {
     func addDocument(to topicId: UUID, md5: String) throws {
         guard var topic = try getTopic(id: topicId) else { return }
+        try clearDocumentExclusion(topicId: topicId, md5: md5)
+        guard !topic.bookMD5List.contains(md5) else { return }
+        topic.bookMD5List.append(md5)
+        topic.updatedAt = Date()
+        try updateTopic(topic)
+    }
+
+    private func clearDocumentExclusion(topicId: UUID, md5: String) throws {
         try withStatement("DELETE FROM topic_document_exclusions WHERE topic_id = ? AND book_md5 = ?") { stmt in
             bind(topicId.uuidString, to: 1, in: stmt)
             bind(md5, to: 2, in: stmt)
             try requireDone(stmt)
         }
-        guard !topic.bookMD5List.contains(md5) else { return }
-        topic.bookMD5List.append(md5)
-        topic.updatedAt = Date()
-        try updateTopic(topic)
+    }
+
+    /// Resolve the destination at confirmation time and write its tab list once.
+    /// Explicitly adding a closed book must also reverse its exclusion.
+    func addShelfBooks(_ books: [Document], to existing: UUID?, newTitle: String?) throws -> Topic {
+        try transaction {
+            guard let first = books.first else { throw DatabaseError.open("Choose at least one book.") }
+            var topic: Topic
+            if let existing {
+                guard let current = try getTopic(id: existing) else {
+                    throw DatabaseError.open("This notebook was removed.")
+                }
+                topic = current
+            } else {
+                let title = newTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !title.isEmpty else { throw DatabaseError.open("Enter a notebook name.") }
+                topic = Topic(title: title)
+            }
+
+            var included = Set(topic.bookMD5List)
+            for book in books {
+                guard try getDocument(id: book.id)?.md5 == book.md5 else {
+                    throw DatabaseError.open("A selected book is no longer available.")
+                }
+                if existing != nil { try clearDocumentExclusion(topicId: topic.id, md5: book.md5) }
+                if included.insert(book.md5).inserted { topic.bookMD5List.append(book.md5) }
+            }
+            topic.lastDocumentMD5 = first.md5
+            topic.updatedAt = Date()
+            if existing == nil { try insertTopic(topic) } else { try updateTopic(topic) }
+            return topic
+        }
     }
 
     func removeDocument(from topicId: UUID, md5: String) throws {

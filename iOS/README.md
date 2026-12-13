@@ -122,8 +122,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   **Search documents** in the root folder menu or **Folder actions**
   to search all folders. These changes organize the library catalog and
   leave source filenames and notebook titles intact.
-- Choose **Move to Library…** below a cover, or use **Select** and the
-  selection menu for several books. Create a destination with **Libraries →
+- Choose **Add to Study…** below a cover or select books and folders
+  together and tap the book in the floating toolbar. Folders include
+  their subfolders. Each book opens once, with directly selected books
+  first. Choose an existing notebook or name a new one, then tap
+  **Open in Study**. Cancel to keep your selection. On narrow screens
+  the toolbar uses symbols and the notebook picker scrolls.
+- Choose **Move to Library…** below a cover, or use **Select** and
+  **Move to…** for several books. Create a destination with **Libraries →
   New library** first. Books arrive at the top level. The source shelf stays
   open. Switch libraries to see the moved books.
   PDFs, media, reachable mobile PDF versions, bookmarks, card images, deck

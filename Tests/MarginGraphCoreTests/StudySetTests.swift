@@ -27,6 +27,23 @@ final class StudySetTests: XCTestCase {
         XCTAssertEqual(try database.documentsForTopic(id: topic.id).map(\.md5), [second.md5])
     }
 
+    func testShelfBatchRestoresExcludedTabsOnlyAfterSuccessfulConfirmation() throws {
+        let db = try Database(inMemory: true)
+        let first = Document(title: "One", filePath: "/tmp/one.pdf", md5: "one", totalPages: 1)
+        let second = Document(title: "Two", filePath: "/tmp/two.pdf", md5: "two", totalPages: 2)
+        try db.insertDocument(first)
+        let topic = try db.addShelfBooks([first], to: nil, newTitle: " Reading ")
+        XCTAssertEqual(topic.title, "Reading")
+        try db.removeDocument(from: topic.id, md5: first.md5)
+        XCTAssertThrowsError(try db.addShelfBooks([first, second], to: topic.id, newTitle: nil))
+        XCTAssertEqual(try db.excludedDocumentHashes(topicID: topic.id), [first.md5])
+        try db.insertDocument(second)
+        let updated = try db.addShelfBooks([second, first, second], to: topic.id, newTitle: nil)
+        XCTAssertEqual(updated.bookMD5List, [second.md5, first.md5])
+        XCTAssertEqual(try db.getTopic(id: topic.id)?.lastDocumentMD5, second.md5)
+        XCTAssertEqual(try db.documentsForTopic(id: topic.id).map(\.id), [second.id, first.id])
+    }
+
     func testDocumentRoutingUsesOwnCardsAndRespectsDetach() throws {
         let database = try Database(inMemory: true)
         let rock = Document(title: "Rock", filePath: "/tmp/rock.pdf", md5: "rock-hash", totalPages: 10)

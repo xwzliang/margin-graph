@@ -1235,8 +1235,14 @@ extension MobileTests {
     create("Reading")
     tap("Up one level")
     tap("Select")
+    tap("folder-Study")
+    XCTAssertTrue(app.buttons["Add to Study…"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Add to Study…"].isEnabled)
+    tap("Cancel selection")
+    tap("Select")
     tap("book-Field notes")
-    tap("Move (1)")
+    openShelfMenu("Move to…", in: app)
+    tap("Move to Folder…")
     tap("Study / Reading")
     verifyFolder("Reading")
     tap("Folder actions")
@@ -1250,6 +1256,10 @@ extension MobileTests {
     tap("Move folder")
     XCTAssertFalse(app.buttons["Study / Reading list"].exists)
     tap("Bookshelf root")
+    openShelfMenu("Actions for folder Reading list", in: app)
+    tap("Add to Study…")
+    XCTAssertTrue(app.staticTexts["1 document selected"].waitForExistence(timeout: 6))
+    tap("Cancel")
     tap("folder-Reading list")
     verifyFolder("Reading list")
     tap("Folder actions")
@@ -5287,6 +5297,71 @@ private func openStudy(_ app: XCUIApplication) {
 }
 
 extension MobileTests {
+  func testAddShelfSelectionToStudy() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launch()
+    func button(_ title: String) -> XCUIElement {
+      let item = app.buttons[title].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 10), title)
+      XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(item.frame), item.debugDescription)
+      return item
+    }
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    let first = button("book-Field notes")
+    let second = button("book-Companion")
+    button("Select").tap()
+    button("Select All").tap()
+    let actions = ["Add to Study…", "Move to…", "Cancel selection"].map(button)
+    for item in actions {
+      XCTAssertGreaterThanOrEqual(item.frame.height, 43.5)
+      XCTAssertGreaterThanOrEqual(item.frame.width, 43.5)
+    }
+    for (a, b) in zip(actions, actions.dropFirst()) { XCTAssertLessThanOrEqual(a.frame.maxX, b.frame.minX) }
+    capture("Study shelf actions")
+    let progress = app.staticTexts["Page 1 of 2"].firstMatch
+    XCTAssertTrue(progress.exists)
+    XCTAssertLessThanOrEqual(progress.frame.maxY + 5, actions[0].frame.minY)
+    actions[0].tap()
+    XCTAssertTrue(app.staticTexts["2 documents selected"].waitForExistence(timeout: 6))
+    capture("Study shelf picker")
+    button("Cancel").tap()
+    XCTAssertTrue(first.isSelected && second.isSelected)
+    device.orientation = .portrait
+    button("Add to Study…").tap()
+    button("New Notebook").tap()
+    let field = app.textFields["Enter notebook name"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "Study Notebook")
+    capture("Study shelf creation")
+    button("Open in Study").tap()
+    XCTAssertTrue(app.buttons["Document tab Field notes"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Document tab Companion"].exists)
+    button("Back").tap()
+    XCTAssertTrue(first.waitForExistence(timeout: 8))
+    openShelfMenu("Actions for Field notes", in: app)
+    button("Add to Study…").tap()
+    XCTAssertTrue(app.staticTexts["1 document selected"].waitForExistence(timeout: 5))
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Study Notebook'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    row.tap()
+    button("Open in Study").tap()
+    let tab = app.buttons["Document tab Field notes"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 10))
+    XCTAssertTrue(tab.isSelected)
+    XCTAssertTrue(app.buttons["Document tab Companion"].exists)
+  }
+
   func testShelfHeaderActionsAndFolderPath() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -7114,7 +7189,7 @@ extension MobileTests {
     button("Cancel").tap()
     button("Select").tap()
     button("book-Field notes").tap()
-    openShelfMenu("Selection actions", in: app)
+    openShelfMenu("Move to…", in: app)
     button("Move to Library…").tap()
     button("Archive").tap()
     button("Move").tap()

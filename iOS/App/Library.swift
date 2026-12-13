@@ -852,7 +852,7 @@ struct Shelf: View {
     switch tab {
     case .document:
       Bookshelf(current: $folder, importBook: importDocument, importedBook: $importedBook,
-                wide: wide, manageLibraries: { managingLibraries = true })
+                wide: wide, short: short, manageLibraries: { managingLibraries = true })
     case .study:
       NotebookShelf(query: $filter).navigationTitle("Study")
     case .review:

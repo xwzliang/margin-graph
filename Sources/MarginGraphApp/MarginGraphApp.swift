@@ -656,32 +656,13 @@ final class AppModel: ObservableObject {
     }
 
     func addDocumentsToStudy(documents selectedDocs: [Document], targetTopicID: UUID?, newTopicTitle: String?) {
-        guard !selectedDocs.isEmpty else { return }
-
-        let targetTopic: Topic
-        if let targetTopicID, let existing = topics.first(where: { $0.id == targetTopicID }) {
-            var updated = existing
-            for doc in selectedDocs {
-                if !updated.bookMD5List.contains(doc.md5) {
-                    updated.bookMD5List.append(doc.md5)
-                }
-            }
-            try? database.updateTopic(updated)
-            targetTopic = updated
-        } else {
-            let title = (newTopicTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                ? newTopicTitle!.trimmingCharacters(in: .whitespacesAndNewlines)
-                : (selectedDocs.count == 1 ? selectedDocs[0].title : "Study Notebook \(topics.count + 1)")
-            let newTopic = Topic(title: title, bookMD5List: selectedDocs.map(\.md5))
-            try? database.insertTopic(newTopic)
-            targetTopic = newTopic
-        }
-
-        reloadLibrary()
-        enterStudyWorkspace(topic: targetTopic)
-
-        if let firstDoc = selectedDocs.first {
-            switchToDocument(firstDoc)
+        guard let first = selectedDocs.first else { return }
+        do {
+            let topic = try database.addShelfBooks(selectedDocs, to: targetTopicID, newTitle: newTopicTitle)
+            enterStudyWorkspace(topic: topic)
+            switchToDocument(first)
+        } catch {
+            databaseErrorMessage = error.localizedDescription
         }
     }
 

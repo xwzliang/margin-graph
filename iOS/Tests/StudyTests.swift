@@ -1589,6 +1589,42 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testAddShelfBooksIncludesNestedSelectionsOnceAndRestoresClosedTabs() throws {
+    let db = try Database(inMemory: true)
+    let parent = DocumentFolder(name: "Parent")
+    let child = DocumentFolder(parentId: parent.id, name: "Child")
+    for folder in [parent, child] { try db.insertFolder(folder) }
+    let tree = FolderTree([parent, child])
+    var nested = Document(title: "Nested", filePath: "nested.pdf", md5: "nested", totalPages: 1)
+    nested.folderId = child.id
+    var direct = Document(title: "Direct", filePath: "direct.pdf", md5: "direct", totalPages: 1)
+    direct.folderId = parent.id
+    let outside = Document(title: "Outside", filePath: "outside.pdf", md5: "outside", totalPages: 1)
+    let books = [nested, direct, outside]
+    for book in books { try db.insertDocument(book) }
+    let items = FolderTree.Items(bookIDs: [direct.id], folderIDs: [parent.id, child.id])
+    let selected = items.studyBooks(from: books, in: tree)
+    XCTAssertEqual(selected.map(\.id), [direct.id, nested.id])
+    XCTAssertEqual(FolderTree.Items.folder(parent.id).studyBooks(from: books, in: tree).count, 2)
+    let id = try db.addShelfBooks(selected, to: nil, newTitle: "  Reading  ").id
+    XCTAssertEqual(try db.getTopic(id: id)?.title, "Reading")
+    XCTAssertEqual(try db.getTopic(id: id)?.lastDocumentMD5, direct.md5)
+    try db.removeDocument(from: id, md5: nested.md5)
+    XCTAssertEqual(try db.documentsForTopic(id: id).map(\.id), [direct.id])
+    XCTAssertEqual(try db.addShelfBooks([nested, direct], to: id, newTitle: nil).id, id)
+    XCTAssertEqual(try db.getTopic(id: id)?.lastDocumentMD5, nested.md5)
+    XCTAssertEqual(try db.getTopic(id: id)?.bookMD5List, [direct.md5, nested.md5])
+    XCTAssertEqual(Set(try db.documentsForTopic(id: id).map(\.id)), [direct.id, nested.id])
+    let missing = Document(title: "Missing", filePath: "missing.pdf", md5: "missing", totalPages: 1)
+    XCTAssertThrowsError(try db.addShelfBooks([outside, missing], to: id, newTitle: nil))
+    XCTAssertThrowsError(try db.addShelfBooks([outside, missing], to: nil, newTitle: "Failed"))
+    XCTAssertThrowsError(try db.addShelfBooks([], to: id, newTitle: nil))
+    XCTAssertThrowsError(try db.addShelfBooks(selected, to: UUID(), newTitle: nil))
+    XCTAssertThrowsError(try db.addShelfBooks(selected, to: nil, newTitle: "  "))
+    XCTAssertEqual(try db.getTopic(id: id)?.bookMD5List, [direct.md5, nested.md5])
+    XCTAssertEqual(try db.allTopics().count, 1)
+  }
+
   func testShelfPickerGroupsChildrenWithParentsAndRetainsMalformedFolders() {
     let first = DocumentFolder(name: "A")
     let child = DocumentFolder(parentId: first.id, name: "Z")
