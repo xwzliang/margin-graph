@@ -4198,6 +4198,79 @@ extension MobileTests {
     playSavedExcerpt("00:00 - 00:30", in: app)
   }
 
+  func testMediaControlsFollowPaneWidth() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMedia"]
+    app.launch()
+    let book = app.buttons["book-Field recording"]
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    book.tap()
+    let clock = app.staticTexts["media.clock"]
+    XCTAssertTrue(clock.waitForExistence(timeout: 8))
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 5))
+    let timeline = app.descendants(matching: .any)["Media timeline"].firstMatch
+    let transport = ["Rewind 5 seconds", "Play", "Forward 5 seconds"].map { app.buttons[$0] }
+    let speeds = ["0.5", "0.75", "1x", "1.25", "1.5x", "2x"].map { app.buttons["Playback speed " + $0] }
+    let mark = app.buttons["Mark Excerpt"]
+    let finish = app.buttons["Finish Excerpt (00:05)"]
+    let cancel = app.buttons["Cancel marking"]
+    func check(_ name: String, single: Bool, marking: Bool) {
+      let pane = timeline.frame
+      let actions = marking ? [finish, cancel] : [mark]
+      let top = transport[0].frame.midY
+      let bottom = single ? top : top + 44
+      let rows = single ? [transport + [clock] + speeds + actions] : [transport + actions, [clock] + speeds]
+      for (index, row) in rows.enumerated() {
+        var trailing = pane.minX
+        for element in row {
+          let frame = element.frame
+          XCTAssertGreaterThanOrEqual(frame.minX, trailing - 1, element.label)
+          XCTAssertLessThanOrEqual(frame.maxX, pane.maxX + 1, element.label)
+          XCTAssertEqual(frame.midY, index == 0 ? top : bottom, accuracy: 1, element.label)
+          XCTAssertTrue(app.frame.contains(frame), element.label)
+          if element.elementType == .button {
+            XCTAssertGreaterThanOrEqual(frame.height, 43.5, element.label)
+            XCTAssertTrue(element.isHittable, element.label)
+          }
+          trailing = frame.maxX
+        }
+      }
+      XCTAssertTrue(speeds[4].isSelected)
+      XCTAssertEqual(clock.label, "00:05 / 00:36")
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    grip.doubleTap()
+    speeds[4].tap()
+    transport[2].tap()
+    let wide = timeline.frame.width >= 560
+    check("Equal playback", single: wide, marking: false)
+    mark.tap()
+    check("Equal marking", single: wide, marking: true)
+    let center = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let direction: CGFloat = timeline.frame.midX > grip.frame.midX ? 1 : -1
+    center.press(forDuration: 0.2, thenDragTo: center.withOffset(CGVector(dx: direction * (timeline.frame.width - 285), dy: 0)))
+    XCTAssertEqual(timeline.frame.width, 320, accuracy: 2)
+    check("Narrow marking", single: false, marking: true)
+    grip.doubleTap()
+    app.buttons["Collapse study pane"].tap()
+    XCTAssertTrue(app.buttons["Restore study pane"].waitForExistence(timeout: 5))
+    check("Expanded marking", single: true, marking: true)
+    cancel.tap()
+    check("Expanded playback", single: true, marking: false)
+    transport[1].tap()
+    XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
+    app.buttons["Pause"].tap()
+    XCTAssertTrue(transport[1].waitForExistence(timeout: 5))
+  }
+
   func testCustomMediaTimelineExcerpt() {
     continueAfterFailure = false
     let device = XCUIDevice.shared, prior = device.orientation

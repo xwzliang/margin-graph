@@ -69,34 +69,48 @@ struct MediaAudioArtwork: View {
     let duration: Double
 
     var body: some View {
-        VStack(spacing: 20) {
-            ZStack {
-                Circle()
-                    .fill(LinearGradient(
-                        colors: [Color(red: 0.12, green: 0.60, blue: 0.42), Color(red: 0.08, green: 0.40, blue: 0.28)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ))
-                    .frame(width: 140, height: 140)
-                    .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
-
-                Image(systemName: "waveform")
-                    .font(.system(size: 54, weight: .light))
-                    .foregroundStyle(.white)
+        // Artwork can shrink in a short pane without pushing the timeline
+        // offscreen. The document tab and timeline also show title and time.
+        GeometryReader { space in
+            let diameter = min(140, space.size.height - 72)
+            VStack(spacing: diameter < 140 ? 8 : 20) {
+                if diameter >= 32 { disc(diameter) }
+                if space.size.height >= 44 { caption }
             }
-
-            VStack(spacing: 4) {
-                Text(title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-
-                Text(MediaDocumentHelper.formatDuration(time) + " / " + MediaDocumentHelper.formatDuration(duration))
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.7))
-            }
+            .frame(width: space.size.width, height: space.size.height)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+    }
+
+    private func disc(_ diameter: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .fill(LinearGradient(
+                    colors: [Color(red: 0.12, green: 0.60, blue: 0.42), Color(red: 0.08, green: 0.40, blue: 0.28)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ))
+                .frame(width: diameter, height: diameter)
+                .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
+
+            Image(systemName: "waveform")
+                .font(.system(size: diameter * 54 / 140, weight: .light))
+                .foregroundStyle(.white)
+        }
+    }
+
+    private var caption: some View {
+        VStack(spacing: 4) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+
+            Text(MediaDocumentHelper.formatDuration(time) + " / " + MediaDocumentHelper.formatDuration(duration))
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.7))
+                .fixedSize()
+        }
     }
 }

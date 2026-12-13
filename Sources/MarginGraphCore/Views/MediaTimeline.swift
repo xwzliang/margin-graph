@@ -19,6 +19,72 @@ public struct FilmstripThumbnail: Identifiable, @unchecked Sendable {
     }
 }
 
+// Keep one set of buttons (including the Space shortcut) mounted as a
+// document pane resizes. Measure the clock, rate choices and marking state
+// instead of deciding by device model or size class.
+struct MediaControlsLayout: Layout {
+    #if os(iOS)
+    static let rowHeight: CGFloat = 44
+    static let transportSpacing: CGFloat = 0
+    #else
+    static let rowHeight: CGFloat = 42
+    static let transportSpacing: CGFloat = 10
+    #endif
+
+    struct Rows {
+        let width: CGFloat
+        let transport: CGFloat
+        let clock: CGFloat
+        let rates: CGFloat
+        let action: CGFloat
+        let minimumAction: CGFloat
+
+        private var remaining: CGFloat { width - transport - clock - rates }
+        var count: Int {
+            if remaining >= minimumAction + 12 { return 1 }
+            if width >= clock + rates + 4 { return 2 }
+            return 3
+        }
+
+        // Keep the full label and Mac gaps when possible. The trailing
+        // action may abbreviate only after the gaps have reached 4 pt.
+        var gap: CGFloat { min(10, max(4, (remaining - action) / 3)) }
+        var actionSpace: CGFloat { count == 1 ? remaining - 3 * gap : width - transport - 4 }
+    }
+
+    private func rows(_ width: CGFloat?, _ views: Subviews) -> Rows {
+        let transport = views[0].sizeThatFits(.unspecified).width
+        let clock = views[1].sizeThatFits(.unspecified).width
+        let rates = views[2].sizeThatFits(.unspecified).width
+        let action = views[3].sizeThatFits(.unspecified).width
+        let minimum = views[3].sizeThatFits(.init(width: 0, height: Self.rowHeight)).width
+        let ideal = transport + clock + rates + action + 42
+        let available = width ?? ideal
+        return Rows(width: available.isFinite ? available : ideal, transport: transport,
+                    clock: clock, rates: rates, action: action, minimumAction: minimum)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let row = rows(proposal.width, subviews)
+        return CGSize(width: row.width, height: Self.rowHeight * CGFloat(row.count))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let row = rows(bounds.width, subviews)
+        let top = bounds.minY + Self.rowHeight / 2
+        let single = row.count == 1
+        let clockX = single ? bounds.minX + row.transport + row.gap : bounds.minX
+        let ratesX = single ? clockX + row.clock + row.gap : bounds.maxX - row.rates
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: top), anchor: .leading, proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: clockX, y: single ? top : top + Self.rowHeight),
+                          anchor: .leading, proposal: .unspecified)
+        subviews[2].place(at: CGPoint(x: ratesX, y: bounds.maxY - Self.rowHeight / 2),
+                          anchor: .leading, proposal: .unspecified)
+        subviews[3].place(at: CGPoint(x: bounds.maxX, y: top), anchor: .trailing,
+                          proposal: .init(width: max(0, row.actionSpace), height: Self.rowHeight))
+    }
+}
+
 struct MediaTimeline: View {
     let url: URL
     let isVideo: Bool
@@ -55,32 +121,18 @@ struct MediaTimeline: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            filmstripTrack.frame(height: 68)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    playbackButtons
-                    timeLabel
-                    speedSegmentedPills
-                    Spacer(minLength: 2)
-                    markExcerptButton
-                }
-                VStack(spacing: 0) {
-                    HStack(spacing: 4) {
-                        playbackButtons
-                        Spacer(minLength: 2)
-                        markExcerptButton
-                    }
-                    HStack {
-                        timeLabel
-                        Spacer(minLength: 2)
-                        speedSegmentedPills
-                    }
-                }
+            filmstripTrack.frame(minHeight: 44, idealHeight: 68, maxHeight: 68)
+            MediaControlsLayout {
+                HStack(spacing: MediaControlsLayout.transportSpacing) { playbackButtons }
+                timeLabel
+                speedSegmentedPills
+                markExcerptButton
             }
             .padding(.horizontal, 8)
             .disabled(duration <= 0)
             .background(scheme == .dark ? Color(white: 0.14) : MarginNoteTheme.shelfBackground)
         }
+        .layoutPriority(1)
         .overlay(alignment: .top) { Rectangle().fill(MarginNoteTheme.separatorColor).frame(height: 0.5) }
         .onDisappear { scrubbingChanged(false) }
         .task(id: Source(url: url, duration: duration)) {
@@ -95,6 +147,7 @@ struct MediaTimeline: View {
         Text(MediaDocumentHelper.formatDuration(currentTime) + " / " + MediaDocumentHelper.formatDuration(duration))
             .font(.system(size: 11, weight: .medium, design: .monospaced))
             .foregroundStyle(.secondary).fixedSize()
+            .accessibilityIdentifier("media.clock")
     }
 
     @ViewBuilder private var playbackButtons: some View {
@@ -118,11 +171,10 @@ struct MediaTimeline: View {
 
     #if os(iOS)
     private let controlWidth: CGFloat = 44
-    private let rowHeight: CGFloat = 44
     #else
     private let controlWidth: CGFloat = 18
-    private let rowHeight: CGFloat = 42
     #endif
+    private let rowHeight = MediaControlsLayout.rowHeight
 
     // MARK: - Speed Segmented Controls (MarginNote Style)
 
@@ -141,7 +193,11 @@ struct MediaTimeline: View {
                         .frame(height: 20)
                         .fixedSize(horizontal: true, vertical: false)
                         .background(isSelected ? Color.accentColor : Color.clear)
-                        .padding(.vertical, 8).contentShape(Rectangle())
+                        .padding(.vertical, 8)
+                        #if os(iOS)
+                        .frame(minHeight: rowHeight)
+                        #endif
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Playback speed " + opt.label)
@@ -167,6 +223,8 @@ struct MediaTimeline: View {
     private var markExcerptButton: some View {
         HStack(spacing: 6) {
             if let inTime = markInTime {
+                let time = MediaDocumentHelper.formatDuration(inTime)
+                let finish = "Finish Excerpt (\(time))"
                 // In-Progress State: Second click performs Mark Out and immediately creates card
                 Button {
                     handleMarkButton()
@@ -174,8 +232,12 @@ struct MediaTimeline: View {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 11, weight: .bold))
-                        Text("Finish Excerpt (\(MediaDocumentHelper.formatDuration(inTime)))")
-                            .font(.system(size: 11.5, weight: .bold))
+                        ViewThatFits(in: .horizontal) {
+                            Text(finish).fixedSize()
+                            Text("Finish (\(time))").fixedSize()
+                            Text(time).fixedSize()
+                        }
+                        .font(.system(size: 11.5, weight: .bold))
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4.5)
@@ -184,6 +246,7 @@ struct MediaTimeline: View {
                     .frame(minHeight: rowHeight).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(finish)
                 .help("Complete excerpt and create note card (no title)")
 
                 // Small cancel button to reset marking
@@ -207,6 +270,7 @@ struct MediaTimeline: View {
                             .font(.system(size: 10, weight: .semibold))
                         Text("Mark Excerpt")
                             .font(.system(size: 11.5, weight: .medium))
+                            .fixedSize()
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4.5)
@@ -236,9 +300,9 @@ struct MediaTimeline: View {
     private var filmstripTrack: some View {
         GeometryReader { geo in
             let totalW = max(1, geo.size.width)
-            let totalH: CGFloat = 68
+            let totalH = geo.size.height
             let rulerH: CGFloat = 16
-            let bodyH: CGFloat = totalH - rulerH // 52 pt
+            let bodyH = max(0, totalH - rulerH)
 
             ZStack(alignment: .topLeading) {
                 // 1. Dark Filmstrip Base

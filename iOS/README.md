@@ -312,8 +312,12 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Drag the media timeline to scrub. Tap a saved range to select its map
   card and replay the passage. For a custom range, tap **Mark Excerpt**,
   move the playhead to the other end, then tap **Finish Excerpt**. The
-  five-second transport buttons and six playback speeds sit below the
-  filmstrip. They wrap to two rows in narrow panes.
+  five-second transport buttons, clock, six playback speeds and excerpt
+  action share one row below the filmstrip when they fit. In a tighter
+  split, the checkmark and start time still finish the excerpt. The clock
+  and speeds move below the buttons when needed. Resizing preserves the
+  playback speed and any unfinished mark. In a short landscape window
+  the recording artwork shrinks to keep the controls visible.
 - **Notebook Settings → Three View (3-View)** places the Mac outline to the
   left of the map and document. Use its search box, color filter or fold
   controls to find a card. Selecting a row also selects its map card and

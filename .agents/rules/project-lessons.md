@@ -2271,6 +2271,17 @@ and use a full-screen capture to check the result.
 
 ### Audio and video excerpt cards
 
+Measure the transport, clock, speed choices and excerpt action inside
+the document pane. Keep one set of buttons mounted during split changes.
+The iOS transport targets already include space around the icons. Adding
+the Mac gaps between them can force an extra row on an iPad mini.
+Exercise the longer Finish Excerpt state as well as the idle row.
+
+In landscape on iPhone the fixed 140 pt audio disc and caption pushed
+the speed controls below the window. Reserve the timeline's height
+before sizing the artwork. Verify the last speed is hittable with the
+pane narrow and confirm the mark and speed survive expansion.
+
 Capture the playhead at the tap and clamp the end to the actual media
 duration. The Mac and mobile card should carry the same source hash,
 time range and map placement. On iOS, observe AVPlayerItem.duration for

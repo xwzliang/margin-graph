@@ -4,6 +4,31 @@ import AVFoundation
 @testable import MarginGraphCore
 
 final class MediaDocumentTests: XCTestCase {
+    func testMediaControlsFitByMeasuredWidthAndRestoreSpacing() {
+        // Widths exclude the timeline's 8 pt outside insets.
+        func rows(_ pane: CGFloat, clock: CGFloat = 86) -> MediaControlsLayout.Rows {
+            .init(width: pane - 16, transport: 132, clock: clock, rates: 190,
+                  action: 205, minimumAction: 116)
+        }
+        XCTAssertEqual(rows(566).count, 1)
+        XCTAssertEqual(rows(566).gap, 4)
+        XCTAssertEqual(rows(566, clock: 112).count, 2)
+        XCTAssertEqual(rows(320).count, 2)
+        XCTAssertEqual(rows(320, clock: 126).count, 3)
+        XCTAssertEqual(rows(800).count, 1)
+        XCTAssertEqual(rows(800).gap, 10)
+        for width in stride(from: CGFloat(320), through: 900, by: 0.5) {
+            let layout = rows(width)
+            XCTAssertGreaterThanOrEqual(layout.actionSpace, layout.minimumAction)
+            if layout.count == 1 {
+                let used = layout.transport + layout.clock + layout.rates + 3 * layout.gap
+                XCTAssertEqual(used + layout.actionSpace, layout.width, accuracy: 0.001)
+            } else {
+                XCTAssertGreaterThanOrEqual(layout.width, layout.clock + layout.rates + 4)
+            }
+        }
+    }
+
     func testDocumentTypeDetection() {
         let videoURLs = [
             URL(fileURLWithPath: "/path/to/movie.mp4"),
