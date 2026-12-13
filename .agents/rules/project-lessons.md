@@ -2243,6 +2243,14 @@ plain style hid the swipe action. Exercise a partial swipe and the visible
 Delete button as well as the row’s independent trash button.
 [SwiftUI swipe-action button styles](https://www.neilmacy.co.uk/blog/swiftui-swipeactions-buttonstyle/)
 
+### Restoring a PDF at the top of a later page on iOS
+
+A zero offset on a later page is a real reading position. On iPhone,
+PDFKit accepted a page jump before the host had bounds, then displayed
+page 1 on first layout. Queue the crop-box top through the same deferred
+destination used for a partial page. Clear it on explicit navigation.
+Check the visible PDF content as well as the page counter after layout.
+
 ### PDF outline navigation on continuous ebook pages
 
 Two outline headings can share a printed page and have different destination

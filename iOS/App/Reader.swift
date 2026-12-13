@@ -593,10 +593,12 @@ extension PDFView {
     let count = view.document?.pageCount ?? 0
     trail = prior.fits(count) ? prior : PDFPageTrail()
     displayPage(target ?? book?.lastPageIndex ?? 0)
-    if target == nil, let book, book.lastPageOffsetY.isFinite, book.lastPageOffsetY > 1,
+    // PDFKit can lose a pre-layout page jump even at the top of a later page.
+    if target == nil, let book, book.lastPageOffsetY.isFinite,
+       page > 0 || book.lastPageOffsetY > 1,
        let savedPage = view.document?.page(at: page), displayMode == .continuous {
       let bounds = savedPage.bounds(for: .cropBox)
-      let point = CGPoint(x: bounds.minX, y: max(bounds.minY, bounds.maxY - book.lastPageOffsetY))
+      let point = CGPoint(x: bounds.minX, y: max(bounds.minY, bounds.maxY - max(0, book.lastPageOffsetY)))
       view.pendingReadingOffset = PDFDestination(page: savedPage, at: point)
       view.restoreReadingOffsetIfReady()
     }

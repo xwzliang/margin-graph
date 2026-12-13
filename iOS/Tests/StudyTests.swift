@@ -3638,6 +3638,21 @@ extension StudyTests {
     XCTAssertEqual(try XCTUnwrap(next.view.visibleReadingPosition()).offset, 0, accuracy: 2)
   }
 
+  @MainActor func testReopenAtTopOfLaterPageAfterFirstLayout() async throws {
+    let db = try Database(inMemory: true)
+    var book = try await library.importSource(samplePDF(), db: db)
+    book.lastPageIndex = 1
+    book.lastPageOffsetY = 0
+    let pages = Pages()
+    pages.show(book, library: library, cards: [])
+    let host = ReaderPDFHost(pages.view)
+    host.frame = CGRect(x: 0, y: 0, width: 375, height: 300)
+    host.layoutIfNeeded()
+    let restored = try XCTUnwrap(pages.view.visibleReadingPosition())
+    XCTAssertEqual(restored.index, 1)
+    XCTAssertEqual(restored.offset, 0, accuracy: 2)
+  }
+
   @MainActor func testReadingOffsetSurvivesAViewportThatFitsTheEntirePDF() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
