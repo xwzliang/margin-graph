@@ -213,6 +213,7 @@ struct Study: View {
   let search: MapSearch
   let select: (NoteCard) -> Void
   @Binding var toolbarID: UUID?
+  var rowID: UUID? = nil
   let edits: MapEdits?
   let fold: (NoteCard) -> Void
   var freeform = false
@@ -247,7 +248,8 @@ struct Study: View {
       let visibleCards = rows.map(\.card)
       let cardWidth = TreeLayoutConfiguration().nodeSize.width
       let fitsDock = cardWidth >= MapCardDock.requiredWidth(buttons: 3, scale: zoom)
-      let dockID = arranging || position.selecting || !fitsDock || search.previewOnly ? nil : toolbarID
+      let actions = arranging || position.selecting || search.previewOnly ? nil : rowID
+      let dockID = fitsDock ? actions : nil
       let extra = dockID.map { [$0: MapCardDock.height(scale: zoom)] } ?? [:]
       let placement = MobileMapLayout(visibleCards, freeform: freeform, extraHeights: extra, foldable: parents)
       let layout = placement.tree
@@ -273,7 +275,8 @@ struct Study: View {
         edits?.beginTitle(card)
       }
       ZoomCanvas(
-        memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil, fitsDock: fitsDock,
+        memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil,
+        detachedRowID: fitsDock ? nil : actions,
         keyboard: keys, keyAction: { key in
           guard let edits else { return }
           guard let selected else {
@@ -1651,7 +1654,7 @@ private struct ZoomCanvas<Content: View>: View {
   let commit: (UUID, MapDrop) -> Void
   let history: MapHistory
   let browsing: Bool
-  let fitsDock: Bool
+  let detachedRowID: UUID?
   let keyboard: MapKeyboardFocus
   let keyAction: (MapKey) -> Void
   let editingTitleID: UUID?
@@ -2007,7 +2010,7 @@ private struct ZoomCanvas<Content: View>: View {
             }
           }.allowsHitTesting(menu != nil)
         }
-        if !search.previewOnly, !arranging, !position.selecting, !fitsDock, let id = toolbarID, let card = cards.first(where: { $0.id == id }) {
+        if let id = detachedRowID, let card = cards.first(where: { $0.id == id }) {
           ScrollView(.horizontal, showsIndicators: false) {
             MapCardDock(color: card.colorIndex, width: viewportSize.width) { action(id, $0) }
               .frame(minWidth: viewportSize.width)

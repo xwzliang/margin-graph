@@ -941,7 +941,20 @@ struct Reader: View {
   @State private var tappedEmphasis: PassageEmphasisEdit?
   @State private var pdfToolbarID: UUID?
   @State private var deletingPassage: SavedPDFHighlight?
-  @State private var toolbarID: UUID?
+  // Saving an excerpt selects its action row without opening a new
+  // floating toolbar. Tapping a range or card explicitly opens both.
+  private struct MapActions {
+    var rowID: UUID?
+    private var showsToolbar = false
+    var toolbarID: UUID? {
+      get { showsToolbar ? rowID : nil }
+      set {
+        rowID = newValue
+        showsToolbar = newValue != nil
+      }
+    }
+  }
+  @State private var mapActions = MapActions()
   @State private var deletingCard: NoteCard?
   private struct DeckRequest: Identifiable {
     let card: NoteCard
@@ -1013,7 +1026,7 @@ struct Reader: View {
     if next != layer {
       viewportMemory?.flush()
       mapZoom = next == nil ? viewportMemory?.location?.zoom ?? 1 : 1
-      toolbarID = nil
+      mapActions.toolbarID = nil
       mapSearch.close()
       revealedParents.removeAll()
     }
@@ -1026,20 +1039,26 @@ struct Reader: View {
     if next != layer { switchMap(next) }
   }
 
-  // A link can point inside a folded child map. Reveal only the projected
-  // ancestors for this visit and leave the saved fold state untouched.
-  private func focusLink(_ card: NoteCard, sourceDocument: Document? = nil) {
-    locate(card.id)
-    revealedParents = Set(Branch.rows(displayed, expanded: false, revealing: [card.id])
-      .filter(\.requiredForSearch)
-      .map(\.id))
-    revealedParents.formIntersection(displayed.filter(\.isFolded).map(\.id))
-    selected = card.id
-    linkedPassage = sourceDocument?.isMedia == true ? nil : PassageJump(card: card.id, sourceDocument: sourceDocument?.id)
-    mapPosition.requestedCard = card.id
+  // Links and timeline ranges can target a folded card. Temporarily
+  // reveal its projected ancestors and refocus even on repeated visits.
+  private func focusMapCard(_ id: UUID) {
+    locate(id)
+    let folded = displayed.filter(\.isFolded).map(\.id)
+    revealedParents = []
+    if !folded.isEmpty {
+      revealedParents = Set(Branch.rows(displayed, expanded: false, revealing: [id])
+        .filter(\.requiredForSearch).map(\.id)).intersection(folded)
+    }
+    selected = id
+    mapPosition.requestedCard = id
     mapPosition.focusRequest += 1
+  }
+
+  private func focusLink(_ card: NoteCard, sourceDocument: Document? = nil) {
+    focusMapCard(card.id)
+    linkedPassage = sourceDocument?.isMedia == true ? nil : PassageJump(card: card.id, sourceDocument: sourceDocument?.id)
     if let sourceDocument {
-      toolbarID = nil
+      mapActions.toolbarID = nil
       mapSearch.close()
       if pages.book?.id != sourceDocument.id { show(sourceDocument, page: card.startPage) }
       revealSource += 1
@@ -1054,7 +1073,7 @@ struct Reader: View {
         destination = (route, onMap)
       } else if let target = cards.first(where: { $0.id == route.cardID }) {
         if onMap {
-          toolbarID = nil
+          mapActions.toolbarID = nil
           mapSearch.close()
           focusLink(target)
         } else { select(target) }
@@ -1073,7 +1092,7 @@ struct Reader: View {
   }
 
   private func finishMove(_ id: UUID) throws {
-    toolbarID = nil
+    mapActions.toolbarID = nil
     mapSearch.close()
     try refresh()
     guard let card = cards.first(where: { $0.id == id }) else {
@@ -1103,10 +1122,10 @@ struct Reader: View {
                  choose: chooseMapLayer, present: { layerSheet = $0 }, freeform: freeformMapEnabled,
                  toggleLayout: {
                    mapPosition.arranging = false
-                   toolbarID = nil
+                   mapActions.toolbarID = nil
                    freeformMapEnabled.toggle()
                  }, moveCards: {
-                   toolbarID = selected
+                   mapActions.toolbarID = selected
                    mapPosition.arranging = true
                  })
   }
@@ -1177,7 +1196,7 @@ struct Reader: View {
       mapHistory.record(creation)
       try refresh()
       selected = creation.card.id
-      toolbarID = nil
+      mapActions.toolbarID = nil
       mapPosition.titleCard = creation.card
     }
   }
@@ -1190,7 +1209,7 @@ struct Reader: View {
   }
 
   func select(_ card: NoteCard) {
-    toolbarID = nil
+    mapActions.toolbarID = nil
     selected = card.id
     reveal(card)
     editing = card
@@ -1260,20 +1279,20 @@ struct Reader: View {
         guard let card = cards.first(where: { $0.id == projected.id }) else { return }
         if map && MindMapLayers.isAnchor(card) { switchMap(card.id) }
         else if map || split {
-          if map && toolbarID == card.id { editing = card; return }
+          if map && mapActions.toolbarID == card.id { editing = card; return }
           selected = card.id
-          toolbarID = map ? card.id : nil
+          mapActions.toolbarID = map ? card.id : nil
           locate(card.id)
           reveal(card)
         } else { select(card) }
       },
-      toolbarID: $toolbarID, edits: MapEdits(navigate: { card in
+      toolbarID: $mapActions.toolbarID, rowID: mapActions.rowID, edits: MapEdits(navigate: { card in
         selected = card.id
-        toolbarID = card.id
+        mapActions.toolbarID = card.id
         reveal(card)
       }, action: mapAction,
       beginTitle: { card in
-        toolbarID = nil
+        mapActions.toolbarID = nil
         selected = card.id
       }, rename: { card, title in
         store.run {
@@ -1333,18 +1352,18 @@ struct Reader: View {
       .onChange(of: mapSearch.jump) {
         guard map, let card = matches.first(where: { $0.id == mapSearch.current }) else { return }
         mapPosition.arranging = false
-        toolbarID = MindMapLayers.isAnchor(card) ? nil : card.id
+        mapActions.toolbarID = MindMapLayers.isAnchor(card) ? nil : card.id
         selected = card.id
         reveal(card)
       }
       .onChange(of: mapSearch.current) { old, current in
-        if map, mapSearch.presented, current == nil, toolbarID == old { toolbarID = nil }
+        if map, mapSearch.presented, current == nil, mapActions.toolbarID == old { mapActions.toolbarID = nil }
       }
   }
 
   private var outlineSidebar: some View {
     OutlineSidebarView(cards: visibleMapCards, selectedCardID: selected, filter: $sidebarFilter, onSelect: { card in
-      toolbarID = card.id
+      mapActions.toolbarID = card.id
       selected = card.id
       reveal(card)
     }, onToggleFold: { id, folded in
@@ -1417,8 +1436,9 @@ struct Reader: View {
     .onChange(of: pages.book?.filePath) { jump = false; pdfToolbarID = nil; closeMenu() }
     .onChange(of: mode) { closeMenu() }
     .onChange(of: pdfToolbarID) { if pdfToolbarID == nil { tappedEmphasis = nil } }
-    .onChange(of: toolbarID) { if toolbarID != nil { pdfToolbarID = nil } }
+    .onChange(of: mapActions.toolbarID) { if mapActions.toolbarID != nil { pdfToolbarID = nil } }
     .onChange(of: selected) { _, id in
+      if let row = mapActions.rowID, row != id { mapActions.toolbarID = nil }
       if id != pdfToolbarID { pdfToolbarID = nil }
       if id != linkedPassage?.card { linkedPassage = nil }
     }
@@ -1438,7 +1458,7 @@ struct Reader: View {
       Button("Delete card", role: .destructive) {
         store.run {
           try db.transaction { try db.removeNotebookCard(card) }
-          toolbarID = nil
+          mapActions.toolbarID = nil
           selected = nil
           try refresh()
         }
@@ -1618,7 +1638,7 @@ struct Reader: View {
         store.run {
           try refresh()
           selected = saved.id
-          toolbarID = saved.id
+          mapActions.toolbarID = saved.id
           locate(saved.id)
         }
       }
@@ -1658,7 +1678,7 @@ struct Reader: View {
           pages.view.clearSelection()
           selected = cards.contains(where: { $0.id == card.id }) ? card.id : nil
           locate(card.id)
-          if toolbarID != nil { toolbarID = selected }
+          if mapActions.toolbarID != nil { mapActions.toolbarID = selected }
         }, read: { saved, line in
           pendingInitialPassage = nil
           reveal(saved, at: line)
@@ -2552,8 +2572,8 @@ struct Reader: View {
         mapHistory.record(creation)
         try refresh()
         if pages.book?.id == book.id {
-          selected = creation.card.id
-          locate(creation.card.id)
+          focusMapCard(creation.card.id)
+          mapActions.rowID = creation.card.id
           pages.playPassage(from: range.start, to: range.end)
         }
         UIAccessibility.post(notification: .announcement, argument: "Media excerpt saved")
@@ -2683,7 +2703,7 @@ struct Reader: View {
   private func showSaved(_ card: NoteCard, hit: (page: Int, point: CGPoint)? = nil) {
     tappedEmphasis = nil
     pages.view.clearSelection()
-    toolbarID = nil
+    mapActions.toolbarID = nil
     selected = card.id
     locate(card.id)
     passageID = hit.flatMap { hit in
@@ -2704,7 +2724,7 @@ struct Reader: View {
   }
 
   private var savedHighlight: SavedPDFHighlight? {
-    guard let id = pdfToolbarID, id == selected, toolbarID == nil,
+    guard let id = pdfToolbarID, id == selected, mapActions.toolbarID == nil,
           let card = cards.first(where: { $0.id == id }), let book = pages.book,
           highlightSource(card)?.id == book.id, let pdf = pages.view.document else { return nil }
     if let edit = tappedEmphasis, edit.card.id == id {
@@ -2854,8 +2874,8 @@ struct Reader: View {
                          duration: pages.mediaDuration, cards: sourceCards, selected: selected,
                          mark: $mediaMark, save: saveMediaExcerpt, cancelPassageStart: pages.cancelPassageStart) { id in
         guard let card = sourceCards.first(where: { $0.id == id }) else { return }
-        selected = id
-        locate(id)
+        focusMapCard(id)
+        mapActions.toolbarID = MindMapLayers.isAnchor(card) ? nil : id
         reveal(card)
       }
       .id(ObjectIdentifier(player))

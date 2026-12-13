@@ -4271,6 +4271,75 @@ extension MobileTests {
     XCTAssertTrue(transport[1].waitForExistence(timeout: 5))
   }
 
+  func testMediaExcerptCardActions() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMedia", "-documentRight", "YES",
+                           "-stackNotebookPanes", "NO", "-notebookWidthFraction", "0.5"]
+    app.launch()
+    let book = app.buttons["book-Field recording"]
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    book.tap()
+    let excerpt = app.buttons["Excerpt 30s"]
+    XCTAssertTrue(excerpt.waitForExistence(timeout: 8))
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "enabled == true"), object: excerpt)], timeout: 8), .completed)
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let timeline = app.descendants(matching: .any)["Media timeline"].firstMatch
+    let comment = app.buttons["Card row Add Comment"].firstMatch
+    let edit = app.buttons["Edit selected card"].firstMatch
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func check(_ button: XCUIElement) {
+      XCTAssertTrue(button.waitForExistence(timeout: 5))
+      XCTAssertTrue(button.isHittable && canvas.frame.insetBy(dx: -1, dy: -1).contains(button.frame), button.label)
+      XCTAssertFalse(button.frame.intersects(timeline.frame))
+    }
+    tapVisibleCenter(excerpt, in: app)
+    XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
+    app.buttons["Pause"].tap()
+    capture("Created media card")
+    check(comment)
+    XCTAssertLessThan(canvas.frame.midX, timeline.frame.midX)
+    XCTAssertFalse(edit.exists)
+    comment.tap()
+    let editor = app.navigationBars["Edit Card"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    let paper = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5))
+    paper.tap()
+    XCTAssertTrue(comment.waitForNonExistence(timeout: 4))
+    func replay() {
+      timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.65)).tap()
+      XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
+      app.buttons["Pause"].tap()
+      check(edit)
+      check(comment)
+    }
+    replay()
+    let centered = comment.frame.midX
+    XCTAssertFalse(edit.frame.intersects(comment.frame))
+    capture("Replayed media card")
+    edit.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    paper.tap()
+    XCTAssertTrue(edit.waitForNonExistence(timeout: 4))
+    XCTAssertFalse(comment.exists)
+    paper.press(forDuration: 0.1, thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)))
+    replay()
+    XCTAssertEqual(comment.frame.midX, centered, accuracy: 2)
+  }
+
   func testScrubbingPausesInsideSavedExcerpt() {
     continueAfterFailure = false
     let device = XCUIDevice.shared, prior = device.orientation

@@ -314,9 +314,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   Choose **Document Options → Full Screen Video** for Apple's playback
   controls. Tap **Done** to return to the same playback position and
   unfinished excerpt.
+- Saving a media excerpt shows its MindMap card and action row. Tap a
+  saved range to replay it, bring the card back into view and open its
+  floating toolbar. Tap blank map paper to dismiss both sets of actions.
 - Drag the media timeline to pause and scrub. Releasing inside a saved
-  range keeps the playhead there. Tap the range to select its map card
-  and replay the passage. The five-second buttons skip without changing
+  range keeps the playhead there. The five-second buttons skip without changing
   whether playback is paused. For a custom range, tap **Mark Excerpt**,
   move the playhead to the other end, then tap **Finish Excerpt**. The
   five-second transport buttons, clock, six playback speeds and excerpt

@@ -2300,6 +2300,14 @@ Generate filmstrip frames in a cancellable task keyed by source and
 loaded duration. Scrubs and five-second skips clear the saved passage’s
 end boundary so playback can move beyond the excerpt.
 
+A media excerpt can be selected while its floating toolbar is closed.
+Saving it on Mac shows the card row, while tapping a saved timeline range
+also opens the toolbar. On iOS, use the same row owner for layout, inline
+actions and the detached row at small zoom. Clear it on a blank-paper tap
+even when the toolbar is already closed. Request map focus on every range
+tap so replay can return to the same card after a pan. Temporarily reveal
+folded ancestors without changing their saved fold state.
+
 In the iOS notebook, the first tap on SwiftUI VideoPlayer exposed its
 own scrubber and ten-second skips over the shared five-second transport.
 Use an aspect-fit AVPlayerLayer with one accessible button for the whole
