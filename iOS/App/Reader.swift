@@ -3135,6 +3135,7 @@ private struct MediaReaderPlayback: View {
   @State private var playing = false
   @State private var rate: Float = 1
   @State private var observer: Any?
+  @State private var scrubbing = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -3149,14 +3150,19 @@ private struct MediaReaderPlayback: View {
                     markInTime: $mark, seek: seek, togglePlayPause: toggle, setRate: { speed in
                       player.defaultRate = speed
                       if player.rate != 0 { player.rate = speed }
-                    }, save: save, select: select)
+                    }, save: save, select: select, scrubbingChanged: { active in
+                      guard active != scrubbing else { return }
+                      scrubbing = active
+                      if active { player.pause() }
+                    })
     }
     .onAppear {
       time = player.currentTime().seconds.finiteTime ?? 0
       guard observer == nil else { return }
       observer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
-                                                queue: .main) { value in
-        if let seconds = value.seconds.finiteTime { time = seconds }
+                                                queue: .main) { _ in
+        // A queued tick from before the last seek must not rewind the clock.
+        if !scrubbing, let seconds = player.currentTime().seconds.finiteTime { time = seconds }
       }
     }
     .onReceive(player.publisher(for: \.rate).receive(on: DispatchQueue.main)) { playing = $0 != 0 }

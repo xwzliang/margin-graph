@@ -2300,6 +2300,15 @@ Generate filmstrip frames in a cancellable task keyed by source and
 loaded duration. Scrubs and five-second skips clear the saved passage’s
 end boundary so playback can move beyond the excerpt.
 
+The final translation of a drag can be zero even after a long scrub.
+Give the drag priority over a separate spatial tap so only a tap replays
+a saved passage. Pause once when dragging starts, clear the excerpt end
+and ignore periodic time updates until release or cancellation. A queued
+tick can predate the final seek, so read the current player position on
+delivery. Keep the five-second buttons independent of drag-to-pause.
+Test an active saved passage by dragging within it, checking the clock
+stays put and then tapping the same segment to restart playback.
+
 On a cold iOS media open, AVPlayer can report a requested rate of 1
 while the item is still preparing and the playhead is at the seek target.
 Wait for readyToPlay and a successful precise seek before setting the

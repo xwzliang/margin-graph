@@ -259,6 +259,34 @@ final class MediaDocumentTests: XCTestCase {
     #endif
 
     @MainActor
+    func testScrubPausesAndClearsExcerptWithoutChangingSpeed() {
+        let coordinator = MediaPlaybackCoordinator()
+        coordinator.player = AVPlayer()
+        coordinator.duration = 36
+        coordinator.setRate(1.5)
+        coordinator.play(until: 30)
+        XCTAssertTrue(coordinator.isPlaying)
+        coordinator.isScrubbing = true
+        XCTAssertFalse(coordinator.isPlaying)
+        XCTAssertNil(coordinator.stopAtTime)
+        coordinator.seek(to: 24)
+        coordinator.isScrubbing = true
+        coordinator.seek(to: 18)
+        coordinator.isScrubbing = false
+        XCTAssertFalse(coordinator.isScrubbing)
+        XCTAssertEqual(coordinator.currentTime, 18)
+        XCTAssertFalse(coordinator.isPlaying)
+        XCTAssertEqual(coordinator.playbackRate, 1.5)
+
+        coordinator.play()
+        coordinator.seek(to: 23)
+        XCTAssertTrue(coordinator.isPlaying)
+        coordinator.isScrubbing = true
+        coordinator.teardown()
+        XCTAssertFalse(coordinator.isScrubbing)
+    }
+
+    @MainActor
     func testMediaPlaybackCoordinatorAutoStopAtBoundary() {
         let coordinator = MediaPlaybackCoordinator()
         let player = AVPlayer()

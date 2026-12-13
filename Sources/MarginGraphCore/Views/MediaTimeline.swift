@@ -100,10 +100,11 @@ struct MediaTimeline: View {
     let setRate: (Float) -> Void
     let save: (MediaExcerpt) -> Void
     let select: (UUID) -> Void
-    var scrubbingChanged: (Bool) -> Void = { _ in }
+    let scrubbingChanged: (Bool) -> Void
 
     @Environment(\.colorScheme) private var scheme
     @State private var filmstripThumbnails: [FilmstripThumbnail] = []
+    @GestureState private var dragging = false
 
     private let speedOptions: [(rate: Float, label: String)] = [
         (0.5, "0.5"),
@@ -134,6 +135,10 @@ struct MediaTimeline: View {
         }
         .layoutPriority(1)
         .overlay(alignment: .top) { Rectangle().fill(MarginNoteTheme.separatorColor).frame(height: 0.5) }
+        // GestureState also resets when the system cancels a drag.
+        .onChange(of: dragging) { _, active in
+            if !active { scrubbingChanged(false) }
+        }
         .onDisappear { scrubbingChanged(false) }
         .task(id: Source(url: url, duration: duration)) {
             filmstripThumbnails = []
@@ -344,29 +349,40 @@ struct MediaTimeline: View {
                 @unknown default: break
                 }
             }
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        guard abs(value.translation.width) >= 3, duration > 0 else { return }
-                        scrubbingChanged(true)
-                        seek(min(1, max(0, value.location.x / totalW)) * duration)
-                    }
-                    .onEnded { value in
-                        scrubbingChanged(false)
-                        guard duration > 0 else { return }
-                        let time = min(1, max(0, value.location.x / totalW)) * duration
-                        if abs(value.translation.width) < 3, value.location.y >= rulerH, markInTime == nil,
-                           let card = cards.last(where: { card in
-                               guard let start = card.videoStartTime else { return false }
-                               return time >= start && time <= (card.videoEndTime ?? start + 5)
-                           }) {
-                            select(card.id)
-                        } else {
-                            seek(time)
-                        }
-                    }
-            )
+            .gesture(trackGesture(width: totalW, rulerHeight: rulerH))
         }
+    }
+
+    private func trackGesture(width: CGFloat, rulerHeight: CGFloat) -> some Gesture {
+        func time(at point: CGPoint) -> Double {
+            min(1, max(0, point.x / width)) * duration
+        }
+        // Once the drag wins, returning to its starting point is still a scrub.
+        let drag = DragGesture(minimumDistance: 3)
+            .updating($dragging) { _, active, _ in active = true }
+            .onChanged { value in
+                guard duration > 0 else { return }
+                scrubbingChanged(true)
+                seek(time(at: value.location))
+            }
+            .onEnded { value in
+                if duration > 0 { seek(time(at: value.location)) }
+                scrubbingChanged(false)
+            }
+        let tap = SpatialTapGesture().onEnded { value in
+            guard duration > 0 else { return }
+            let target = time(at: value.location)
+            if value.location.y >= rulerHeight, markInTime == nil,
+               let card = cards.last(where: { card in
+                   guard let start = card.videoStartTime else { return false }
+                   return target >= start && target <= (card.videoEndTime ?? start + 5)
+               }) {
+                select(card.id)
+            } else {
+                seek(target)
+            }
+        }
+        return drag.exclusively(before: tap)
     }
 
     @ViewBuilder

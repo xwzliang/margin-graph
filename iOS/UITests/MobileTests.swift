@@ -4271,6 +4271,51 @@ extension MobileTests {
     XCTAssertTrue(transport[1].waitForExistence(timeout: 5))
   }
 
+  func testScrubbingPausesInsideSavedExcerpt() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMedia"]
+    app.launch()
+    let book = app.buttons["book-Field recording"]
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    book.tap()
+    let excerpt = app.buttons["Excerpt 30s"]
+    XCTAssertTrue(excerpt.waitForExistence(timeout: 8))
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "enabled == true"), object: excerpt)], timeout: 8), .completed)
+    tapVisibleCenter(excerpt, in: app)
+    let timeline = app.descendants(matching: .any)["Media timeline"].firstMatch
+    func point(_ fraction: CGFloat) -> XCUICoordinate {
+      timeline.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.65))
+    }
+    let play = app.buttons["Play"], pause = app.buttons["Pause"]
+    point(0.3).tap()
+    XCTAssertTrue(pause.waitForExistence(timeout: 5))
+    point(0.12).press(forDuration: 0.15, thenDragTo: point(0.5))
+    XCTAssertTrue(play.waitForExistence(timeout: 3), "Dragging inside the excerpt must pause playback")
+    XCTAssertEqual(timeline.value as? String, "00:18")
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Paused inside excerpt"
+    shot.lifetime = .keepAlways
+    add(shot)
+    let moved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != '00:18'"), object: timeline)
+    moved.isInverted = true
+    XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 1.2), .completed)
+    app.buttons["Forward 5 seconds"].tap()
+    XCTAssertEqual(timeline.value as? String, "00:23")
+    play.tap()
+    XCTAssertTrue(pause.waitForExistence(timeout: 4))
+    app.buttons["Rewind 5 seconds"].tap()
+    XCTAssertTrue(pause.exists, "A five-second skip should keep playing")
+    pause.tap()
+    point(0.5).tap()
+    XCTAssertTrue(pause.waitForExistence(timeout: 5))
+    XCTAssertTrue((timeline.value as? String)?.hasPrefix("00:0") == true)
+  }
+
   func testCustomMediaTimelineExcerpt() {
     continueAfterFailure = false
     let device = XCUIDevice.shared, prior = device.orientation

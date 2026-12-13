@@ -275,7 +275,11 @@ public final class MediaPlaybackCoordinator: ObservableObject {
     @Published public var duration: Double = 0
     @Published public var playbackRate: Float = 1.0
     @Published public var stopAtTime: Double? = nil
-    public var isScrubbing: Bool = false
+    public var isScrubbing = false {
+        didSet {
+            if isScrubbing && !oldValue { pause() }
+        }
+    }
 
     private var timeObserverToken: Any?
     private var endObserverToken: Any?
@@ -312,10 +316,11 @@ public final class MediaPlaybackCoordinator: ObservableObject {
 
         // 50ms interval for precise playback observation and range stopping
         let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
-        timeObserverToken = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self, weak newPlayer] time in
+        timeObserverToken = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self, weak newPlayer] _ in
             DispatchQueue.main.async {
-                guard let self, let newPlayer, !self.isScrubbing else { return }
-                let sec = CMTimeGetSeconds(time)
+                guard let self, let newPlayer, self.player === newPlayer, !self.isScrubbing else { return }
+                // A queued tick may predate the final seek or a player change.
+                let sec = newPlayer.currentTime().seconds
                 if sec.isFinite && !sec.isNaN {
                     self.currentTime = sec
 
@@ -348,6 +353,7 @@ public final class MediaPlaybackCoordinator: ObservableObject {
         }
         player?.pause()
         player = nil
+        isScrubbing = false
         isPlaying = false
         stopAtTime = nil
     }
