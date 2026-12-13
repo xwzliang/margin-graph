@@ -305,10 +305,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   Check reading order on multi-column pages. Smaller crops often help.
 - In an audio or video notebook, **Excerpt 30s** saves the passage starting
   at the current playhead and stops at the end of the recording if sooner.
-  Video excerpts include a poster frame when one is available. Select the
-  card to replay its saved range. The media title switches documents and
-  the book icon opens Bibliography. For a single timestamp, use **Document
-  Options → Document actions → Add timestamp card**.
+  In a narrow toolbar, look for the scissors and **30s**. Video excerpts
+  include a poster frame when one is available. Select the card to replay
+  its saved range. The book icon opens Bibliography. For a single timestamp,
+  use **Document Options → Document actions → Add timestamp card**.
+- Tap the audio or video title to switch documents. The list stays inside
+  the document pane and follows tab order. Long titles wrap and the current
+  document has a checkmark. Select it again to keep the current playhead and
+  unfinished mark, or use **Manage Documents…** at the end of the list.
 - Tap the video picture once to play or pause, just like clicking the
   picture on Mac. The notebook timeline stays visible below the video.
   Choose **Document Options → Full Screen Video** for Apple's playback

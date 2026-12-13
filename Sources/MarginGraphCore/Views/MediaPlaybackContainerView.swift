@@ -169,7 +169,7 @@ public struct MediaPlaybackContainerView: View {
                 MediaDocumentLabel(document: document)
             }
             .menuStyle(.borderlessButton)
-            .frame(maxWidth: 320, alignment: .leading)
+            .frame(maxWidth: MediaDocumentLabel.maximumWidth, alignment: .leading)
 
             Spacer()
 

@@ -4165,6 +4165,95 @@ extension MobileTests {
     app.navigationBars["Edit Card"].buttons["Cancel"].tap()
   }
 
+  func testMediaDocumentSwitcher() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    let switcher = app.buttons["Switch media document"].firstMatch
+    let picker = app.descendants(matching: .any)["media.picker"].firstMatch
+    let manage = app.buttons["Manage Documents…"].firstMatch
+    let active = app.buttons["Field recording"].firstMatch
+    let survey = app.buttons["Tide survey"].firstMatch
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func start(_ tabs: String) {
+      app.launchArguments = ["-isolatedStudyTest", "-sampleMedia", tabs, "-documentRight", "YES",
+                             "-stackNotebookPanes", "NO", "-notebookWidthFraction", "0.5"]
+      app.launch()
+      openStudy(app)
+      let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field recording,'")).firstMatch
+      XCTAssertTrue(book.waitForExistence(timeout: 12))
+      book.tap()
+      XCTAssertTrue(switcher.waitForExistence(timeout: 8))
+    }
+    func openPicker() {
+      let toolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch.frame
+      XCTAssertTrue(switcher.isHittable && toolbar.contains(switcher.frame))
+      tapVisibleCenter(switcher, in: app)
+      XCTAssertTrue(picker.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.frame.contains(picker.frame))
+      XCTAssertGreaterThanOrEqual(picker.frame.minX, toolbar.minX)
+      XCTAssertLessThanOrEqual(picker.frame.maxX, toolbar.maxX)
+      XCTAssertGreaterThanOrEqual(picker.frame.minY, toolbar.maxY - 1)
+      XCTAssertTrue(active.isHittable && active.isSelected)
+      XCTAssertFalse(survey.isSelected)
+      XCTAssertLessThan(active.frame.maxY, survey.frame.midY)
+      XCTAssertTrue(picker.frame.insetBy(dx: -1, dy: -1).contains(active.frame))
+    }
+    start("-sampleTabs")
+    let mark = app.buttons["Mark Excerpt"]
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "enabled == true"), object: mark)], timeout: 8), .completed)
+    mark.tap()
+    openPicker()
+    XCTAssertTrue(manage.isHittable)
+    XCTAssertTrue(picker.frame.insetBy(dx: -1, dy: -1).contains(manage.frame), "\(picker.frame) and \(manage.frame)")
+    XCTAssertEqual(picker.frame.height, manage.frame.maxY - active.frame.minY, accuracy: 1)
+    XCTAssertLessThan(survey.frame.maxY, manage.frame.midY)
+    capture("Media document switcher")
+    active.tap()
+    XCTAssertTrue(picker.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Cancel marking"].isHittable)
+    openPicker()
+    manage.tap()
+    XCTAssertTrue(app.staticTexts["Manage Study Documents"].waitForExistence(timeout: 5))
+    app.buttons["Done"].tap()
+    XCTAssertTrue(switcher.waitForExistence(timeout: 5))
+    openPicker()
+    survey.tap()
+    XCTAssertTrue(app.buttons["Find"].waitForExistence(timeout: 6))
+    XCTAssertFalse(switcher.exists)
+    tapVisibleCenter(app.buttons["Document tab Field recording"], in: app)
+    XCTAssertTrue(mark.waitForExistence(timeout: 6))
+    openPicker()
+    device.orientation = .portrait
+    XCTAssertTrue(picker.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(picker.frame) && manage.isHittable)
+    capture("Portrait media document switcher")
+    device.orientation = .landscapeLeft
+    XCTAssertTrue(picker.waitForExistence(timeout: 5))
+    app.buttons["Dismiss"].firstMatch.tap()
+    XCTAssertTrue(picker.waitForNonExistence(timeout: 4))
+
+    start("-manyTabs")
+    openPicker()
+    capture("Scrollable media documents")
+    for _ in 0..<6 where !manage.isHittable { picker.swipeUp() }
+    XCTAssertTrue(manage.isHittable && picker.frame.insetBy(dx: -1, dy: -1).contains(manage.frame))
+    let last = app.buttons["Coastal measurements and field observations — volume 12"].firstMatch
+    XCTAssertTrue(last.isHittable)
+    capture("Last media document")
+    last.tap()
+    XCTAssertTrue(app.buttons["Find"].waitForExistence(timeout: 6))
+    XCTAssertFalse(switcher.exists)
+  }
+
   func testMediaExcerptToolbar() {
     continueAfterFailure = false
     let device = XCUIDevice.shared, prior = device.orientation
@@ -4182,6 +4271,9 @@ extension MobileTests {
     XCTAssertTrue(excerpt.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
       predicate: NSPredicate(format: "enabled == true"), object: excerpt)], timeout: 10), .completed)
+    let toolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch.frame
+    if toolbar.width >= 375 { XCTAssertGreaterThanOrEqual(switcher.frame.width, 95.5) }
+    XCTAssertLessThanOrEqual(switcher.frame.width, 321)
     XCTAssertLessThan(switcher.frame.maxX, bibliography.frame.midX)
     XCTAssertLessThan(bibliography.frame.maxX, excerpt.frame.midX)
     for button in [switcher, bibliography, excerpt] {

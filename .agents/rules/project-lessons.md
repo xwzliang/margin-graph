@@ -2300,6 +2300,15 @@ Generate filmstrip frames in a cancellable task keyed by source and
 loaded duration. Scrubs and five-second skips clear the saved passage’s
 end boundary so playback can move beyond the excerpt.
 
+In an iPhone landscape split, the system media title menu began at
+x=334 while its document pane started at x=427. Anchor the switcher to
+the media title in document coordinates. Measure the full wrapped rows
+inside the scroll view and limit the viewport to the available height.
+Check both the first and last row against the visible panel. A short list
+must hug its contents, and a long list must scroll to the final volume
+and Manage Documents. Reselecting the active tab keeps the same player
+and unfinished mark.
+
 A media excerpt can be selected while its floating toolbar is closed.
 Saving it on Mac shows the card row, while tapping a saved timeline range
 also opens the toolbar. On iOS, use the same row owner for layout, inline

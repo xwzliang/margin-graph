@@ -274,8 +274,10 @@ extension HighlightRect {
 }
 
 enum NotebookMenuAnchor: String {
-  case settings, share, document, bookmarks, contents, appearance, documents, documentPane, studyPane
-  var isDocumentPanel: Bool { self == .bookmarks || self == .contents || self == .appearance || self == .documents }
+  case settings, share, document, bookmarks, contents, appearance, documents, media, documentPane, studyPane
+  var isDocumentPanel: Bool {
+    self == .bookmarks || self == .contents || self == .appearance || self == .documents || self == .media
+  }
 }
 
 struct OptionsAnchor: PreferenceKey {
@@ -862,7 +864,7 @@ struct Reader: View {
   @Environment(\.dismiss) private var leaveNotebook
   @Environment(\.showMarginNoteImport) private var showMarginNoteImport
   private enum PaneMenu {
-    case settings, notebookActions, share, exportOptions, documentActions, bookmarks, contents, appearance, documents
+    case settings, notebookActions, share, exportOptions, documentActions, bookmarks, contents, appearance, documents, media
   }
   @State private var paneMenu: PaneMenu?
   @State private var fromDocument = false
@@ -1217,6 +1219,7 @@ struct Reader: View {
   private var menuAnchor: NotebookMenuAnchor? {
     guard options != nil || paneMenu != nil else { return nil }
     if paneMenu == .documents { return .documents }
+    if paneMenu == .media { return .media }
     if paneMenu == .bookmarks { return .bookmarks }
     if paneMenu == .contents { return .contents }
     if paneMenu == .appearance { return .appearance }
@@ -2241,6 +2244,7 @@ struct Reader: View {
       let panelName = menuAnchor.rawValue
       let panelWidth: CGFloat = switch menuAnchor {
       case .documents: 360
+      case .media: MediaDocumentLabel.maximumWidth
       case .contents: 320
       default: 280
       }
@@ -2254,9 +2258,13 @@ struct Reader: View {
         InWindowPopoverContainer(anchorFrame: anchor, containerWidth: document.width,
                                  containerHeight: document.height, popoverWidth: panelWidth, onDismiss: closeMenu) {
           Group {
-            if menuAnchor == .documents {
-              DocumentTabPicker(books: books, selected: book.id, select: selectDocument)
-                .frame(maxHeight: min(420, max(44, space - 24)))
+            if menuAnchor == .documents || menuAnchor == .media {
+              DocumentTabPicker(books: books, selected: book.id, availableHeight: min(420, max(0, space - 24)),
+                                select: selectDocument,
+                                manage: menuAnchor == .media ? {
+                                  closeMenu()
+                                  documentManager = .manage
+                                } : nil)
             } else if menuAnchor == .appearance {
               ReadingAppearance(library: store.library, book: book, topic: topic.id, db: db,
                                 maxHeight: max(44, space - 24), preview: $appearancePreview,
@@ -2295,7 +2303,7 @@ struct Reader: View {
             }
           }
           .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
-          .accessibilityIdentifier(menuAnchor == .documents ? "document.picker" : "pdf." + panelName)
+          .accessibilityIdentifier(menuAnchor == .documents ? "document.picker" : menuAnchor == .media ? "media.picker" : "pdf." + panelName)
           .accessibilityAction(.escape, closeMenu)
         }
         .frame(width: document.width, height: document.height)
@@ -2528,19 +2536,31 @@ struct Reader: View {
             .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.appearance: $0] }
         }
       } else if let book = pages.book, pages.player != nil {
-        Menu {
-          openDocuments
-          Button("Manage Documents…") { documentManager = .manage }
+        // Share the space left by Bibliography, Options and the four
+        // navigation buttons shown when the document fills the window.
+        let labelSpace = available - width * (layout.both ? 2 : 6)
+        let titleMinimum = min(96, max(44, labelSpace - 56))
+        Button {
+          findingText = false
+          options = nil
+          paneMenu = .media
         } label: {
-          MediaDocumentLabel(document: book).frame(minHeight: 44).contentShape(Rectangle())
+          MediaDocumentLabel(document: book)
+            .frame(minWidth: titleMinimum, maxWidth: MediaDocumentLabel.maximumWidth, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .accessibilityLabel("Switch media document").accessibilityValue(book.title)
+        .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.media: $0] }
         Spacer(minLength: 0)
         PaneTool(title: "Bibliography", icon: MarginNoteTheme.Toolbar.bibliographyIcon,
                  width: width, style: .bibliography) { bibliography = true }
         Button(action: excerptMedia) {
-          QuickMediaExcerptLabel().frame(minHeight: 44).contentShape(Rectangle())
+          ViewThatFits(in: .horizontal) {
+            QuickMediaExcerptLabel()
+            QuickMediaExcerptLabel(compact: true)
+          }.frame(minHeight: 44).contentShape(Rectangle())
         }
+        .accessibilityLabel("Excerpt 30s")
         .disabled(pages.mediaDuration <= 0 || savingMediaExcerpt)
       } else { Spacer(minLength: 0) }
       optionsButton(pages.view.document == nil ? width : tools.utility)

@@ -74,7 +74,21 @@ struct MobileApp: App {
               let file = try AVAudioFile(forWriting: url, settings: format.settings)
               for _ in 0..<36 { try file.write(from: buffer) }
             }
-            load(url)
+            load(url) { recording in
+              let many = CommandLine.arguments.contains("-manyTabs")
+              guard many || CommandLine.arguments.contains("-sampleTabs"),
+                    let topic = try fixture.allTopics().first else { return }
+              let sample = try samplePDF()
+              for number in 1...(many ? 12 : 1) {
+                let title = number == 1 ? "Tide survey" : "Coastal measurements and field observations — volume \(number)"
+                let book = Document(title: title, filePath: title + ".pdf", md5: UUID().uuidString, totalPages: 2)
+                try FileManager.default.copyItem(at: sample, to: self.library.source(book))
+                try fixture.insertDocument(book)
+                try fixture.addDocument(to: topic.id, md5: book.md5)
+              }
+              try fixture.updateTopicLastDocument(id: topic.id, md5: recording.md5)
+              try self.refresh()
+            }
             return
           }
           if CommandLine.arguments.contains("-sampleWord"), let encoded = ProcessInfo.processInfo.environment["MG_TEST_DOCX"],

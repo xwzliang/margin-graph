@@ -457,18 +457,31 @@ struct DocumentTabLayout {
 struct DocumentTabPicker: View {
   let books: [Document]
   let selected: UUID
+  let availableHeight: CGFloat
   let select: (Document) -> Void
+  let manage: (() -> Void)?
+  @State private var contentHeight: CGFloat = 0
+  @State private var headerHeight: CGFloat = 0
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("Study Documents (\(books.count))").font(.caption.weight(.semibold))
-        .foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 8)
-      Divider()
-      ViewThatFits(in: .vertical) {
-        rows.fixedSize(horizontal: false, vertical: true)
-        ScrollViewReader { proxy in
-          ScrollView { rows }
-            .onAppear { proxy.scrollTo(selected, anchor: .center) }
+      if manage == nil {
+        Text("Study Documents (\(books.count))").font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 8)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .overlay(alignment: .bottom) { Divider() }
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+      }
+      ScrollViewReader { proxy in
+        ScrollView {
+          rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(contentHeight, max(0, availableHeight - headerHeight)))
+        .task(id: contentHeight) {
+          guard contentHeight > availableHeight - headerHeight else { return }
+          await Task.yield()
+          if !Task.isCancelled { proxy.scrollTo(selected, anchor: .center) }
         }
       }
     }.font(.subheadline).buttonStyle(.plain)
@@ -479,9 +492,11 @@ struct DocumentTabPicker: View {
       ForEach(books) { book in
         let active = book.id == selected
         Button { select(book) } label: {
-          HStack(spacing: 10) {
-            Image(systemName: active ? "checkmark" : DocumentFormatStyle(book.documentType).symbol)
-              .frame(width: 18).foregroundStyle(active ? Color.accentColor : .secondary)
+          HStack(spacing: manage == nil ? 10 : 4) {
+            if manage == nil || active {
+              Image(systemName: active ? "checkmark" : DocumentFormatStyle(book.documentType).symbol)
+                .frame(width: 18).foregroundStyle(active ? Color.accentColor : .secondary)
+            }
             Text(book.title).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
           }
           .padding(.horizontal, 12).padding(.vertical, 6)
@@ -491,6 +506,15 @@ struct DocumentTabPicker: View {
         }
         .accessibilityLabel(book.title).accessibilityAddTraits(active ? .isSelected : [])
         .id(book.id)
+      }
+      if let manage {
+        Divider()
+        Button(action: manage) {
+          Text("Manage Documents…")
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
       }
     }
   }

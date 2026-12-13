@@ -36,6 +36,7 @@ public struct MediaExcerpt {
 }
 
 struct MediaDocumentLabel: View {
+    static let maximumWidth: CGFloat = 320
     let document: Document
 
     var body: some View {
@@ -44,18 +45,25 @@ struct MediaDocumentLabel: View {
                 ? MediaDocumentHelper.documentType(for: URL(fileURLWithPath: document.filePath)) : document.documentType)
             Image(systemName: format.symbol).font(.system(size: 11)).foregroundStyle(format.iconColor)
             Text(document.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+            #if os(iOS)
+            Spacer(minLength: 0)
+            #endif
             Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
+        #if os(macOS)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+        #endif
     }
 }
 
 struct QuickMediaExcerptLabel: View {
+    var compact = false
+
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "scissors").font(.system(size: 10))
-            Text("Excerpt 30s").font(.system(size: 11, weight: .medium))
+            Text(compact ? "30s" : "Excerpt 30s").font(.system(size: 11, weight: .medium))
         }
         .fixedSize().padding(.horizontal, 7).padding(.vertical, 4)
         .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
