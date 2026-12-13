@@ -2300,6 +2300,17 @@ Generate filmstrip frames in a cancellable task keyed by source and
 loaded duration. Scrubs and five-second skips clear the saved passage’s
 end boundary so playback can move beyond the excerpt.
 
+In the iOS notebook, the first tap on SwiftUI VideoPlayer exposed its
+own scrubber and ten-second skips over the shared five-second transport.
+Use an aspect-fit AVPlayerLayer with one accessible button for the whole
+picture, including letterboxing. Route it through the timeline toggle.
+Keep native controls in a separate full-screen presentation with the same
+player. Disable the covered notebook and keep the mark outside the video
+surface. Check the paused frame after rotation and dismissal.
+[XCTest can list covered controls](https://developer.apple.com/documentation/xcuiautomation/xcuielement/exists).
+Check that background actions are disabled or hidden and cannot receive
+taps while the cover is visible.
+
 The final translation of a drag can be zero even after a long scrub.
 Give the drag priority over a separate spatial tap so only a tap replays
 a saved passage. Pause once when dragging starts, clear the excerpt end

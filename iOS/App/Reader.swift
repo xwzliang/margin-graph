@@ -905,6 +905,7 @@ struct Reader: View {
   @State private var followID: UUID?
   @State private var picking = false
   @State private var mediaMark: Double?
+  @State private var fullScreenVideo = false
   @State private var savingMediaExcerpt = false
   @State private var documentManager: StudyDocumentSheetMode?
   @State private var importAfterManager = false
@@ -1383,6 +1384,14 @@ struct Reader: View {
 
   private var notebook: some View {
     workspace
+    .disabled(fullScreenVideo)
+    .accessibilityHidden(fullScreenVideo)
+    .fullScreenCover(isPresented: $fullScreenVideo) {
+      if let player = pages.player {
+        ExpandedVideo(player: player) { fullScreenVideo = false }
+      }
+    }
+    .onChange(of: pages.player) { fullScreenVideo = false }
     .task(id: pages.hidesPageNumbers ? pages.book?.filePath : nil) {
       guard pages.hidesPageNumbers, let book = pages.book else { return }
       let url = store.library.source(book), database = db
@@ -1657,7 +1666,9 @@ struct Reader: View {
         })
     }
     .onDisappear {
-      pages.pauseMedia()
+      // A full-screen presentation temporarily hides this reader while
+      // the same AVPlayer continues to own the current passage and rate.
+      if !fullScreenVideo { pages.pauseMedia() }
       pages.flushPosition(savePosition)
       viewportMemory?.flush()
     }
@@ -2111,6 +2122,16 @@ struct Reader: View {
         onRedoPDFReplacement: menu.redo ? { openVersion(menu.book, .redo) } : nil,
         onMoreActions: { paneMenu = .documentActions },
         onNotebookSettings: layout.both ? nil : { options = nil; paneMenu = .settings })
+    } else if fromDocument, paneMenu == .settings, pages.player != nil,
+              pages.book?.documentType != "audio" {
+      VStack(spacing: 0) {
+        row("Full Screen Video", systemImage: "arrow.up.left.and.arrow.down.right") {
+          fullScreenVideo = true
+        }
+        .font(.subheadline).padding(.horizontal, 6)
+        Divider()
+        studyMenuItems(layout)
+      }
     } else {
       studyMenuItems(layout)
     }
@@ -2829,7 +2850,7 @@ struct Reader: View {
   @ViewBuilder private func reader(wide: Bool, split: Bool) -> some View {
     if let player = pages.player, let book = pages.book {
       let sourceCards = displayed.filter { $0.videoStartTime != nil && $0.reviewSource(in: books)?.id == book.id }
-      MediaReaderPlayback(player: player, book: book, url: store.library.source(book),
+      MediaReaderPlayback(player: player, book: book, url: store.library.source(book), expanded: fullScreenVideo,
                          duration: pages.mediaDuration, cards: sourceCards, selected: selected,
                          mark: $mediaMark, save: saveMediaExcerpt, cancelPassageStart: pages.cancelPassageStart) { id in
         guard let card = sourceCards.first(where: { $0.id == id }) else { return }
@@ -3119,10 +3140,66 @@ private struct LinkedReader: View {
   }
 }
 
+// A backing layer follows the pane during rotation and divider moves.
+// The surrounding button owns all interaction, including the letterbox.
+private struct NotebookVideo: UIViewRepresentable {
+  let player: AVPlayer
+
+  // The standard pressed state briefly dims the entire picture.
+  struct PictureStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+  }
+
+  final class Surface: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var video: AVPlayerLayer { layer as! AVPlayerLayer }
+  }
+
+  func makeUIView(context: Context) -> Surface {
+    let view = Surface()
+    view.backgroundColor = .black
+    view.video.videoGravity = .resizeAspect
+    view.isUserInteractionEnabled = false
+    return view
+  }
+
+  func updateUIView(_ view: Surface, context: Context) {
+    if view.video.player !== player { view.video.player = player }
+  }
+
+  static func dismantleUIView(_ view: Surface, coordinator: ()) {
+    view.video.player = nil
+  }
+}
+
+private struct ExpandedVideo: View {
+  let player: AVPlayer
+  let close: () -> Void
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack {
+        Button(action: close) {
+          Text("Done").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .keyboardShortcut(.cancelAction)
+        .accessibilityIdentifier("media.closeVideo")
+        Spacer()
+      }.padding(.horizontal, 12)
+      VideoPlayer(player: player)
+    }
+    .background(Color.black.ignoresSafeArea())
+    .environment(\.colorScheme, .dark)
+    .accessibilityAddTraits(.isModal)
+    .accessibilityAction(.escape, close)
+  }
+}
+
 private struct MediaReaderPlayback: View {
   let player: AVPlayer
   let book: Document
   let url: URL
+  let expanded: Bool
   let duration: Double
   let cards: [NoteCard]
   let selected: UUID?
@@ -3142,8 +3219,17 @@ private struct MediaReaderPlayback: View {
       if book.documentType == "audio" {
         MediaAudioArtwork(title: book.title, time: time, duration: duration)
           .background(Color.black).contentShape(Rectangle()).onTapGesture(perform: toggle)
+      } else if expanded {
+        Color.black
       } else {
-        VideoPlayer(player: player)
+        Button(action: toggle) {
+          NotebookVideo(player: player)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(NotebookVideo.PictureStyle())
+        .accessibilityLabel(playing ? "Pause video" : "Play video")
+        .accessibilityIdentifier("media.video")
       }
       MediaTimeline(url: url, isVideo: book.documentType != "audio", cards: cards, selectedCardID: selected,
                     currentTime: time, duration: duration, isPlaying: playing, playbackRate: rate,

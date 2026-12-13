@@ -309,6 +309,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   card to replay its saved range. The media title switches documents and
   the book icon opens Bibliography. For a single timestamp, use **Document
   Options → Document actions → Add timestamp card**.
+- Tap the video picture once to play or pause, just like clicking the
+  picture on Mac. The notebook timeline stays visible below the video.
+  Choose **Document Options → Full Screen Video** for Apple's playback
+  controls. Tap **Done** to return to the same playback position and
+  unfinished excerpt.
 - Drag the media timeline to pause and scrub. Releasing inside a saved
   range keeps the playhead there. Tap the range to select its map card
   and replay the passage. The five-second buttons skip without changing

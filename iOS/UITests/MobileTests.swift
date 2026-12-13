@@ -4362,7 +4362,7 @@ extension MobileTests {
     playSavedExcerpt("00:00 - 00:05", in: app)
   }
 
-  func testVideoExcerptToolbar() throws {
+  private func openSampleVideo() throws -> XCUIApplication {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleVideo"]
@@ -4375,6 +4375,103 @@ extension MobileTests {
     let excerpt = app.buttons["Excerpt 30s"]
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: excerpt)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+    return app
+  }
+
+  func testVideoPictureTogglesNotebookPlayback() throws {
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = try openSampleVideo()
+    let timeline = app.descendants(matching: .any)["Media timeline"].firstMatch
+    let play = app.buttons["Play"].firstMatch
+    let pause = app.buttons["Pause"].firstMatch
+    let slow = app.buttons["Playback speed 0.5"]
+    slow.tap()
+    XCTAssertTrue(slow.isSelected)
+    let picture = app.buttons["media.video"]
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func checkFrame() {
+      let frame = picture.frame
+      XCTAssertTrue(picture.isHittable && app.frame.contains(frame))
+      XCTAssertEqual(frame.minX, timeline.frame.minX, accuracy: 1)
+      XCTAssertEqual(frame.maxX, timeline.frame.maxX, accuracy: 1)
+      XCTAssertEqual(frame.maxY, timeline.frame.minY, accuracy: 1)
+    }
+    checkFrame()
+    XCTAssertEqual(picture.label, "Play video")
+    picture.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+    capture("After video tap")
+    XCTAssertTrue(pause.waitForExistence(timeout: 1.5), "Tapping the picture should start playback")
+    XCTAssertEqual(picture.label, "Pause video")
+    picture.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+    XCTAssertTrue(play.waitForExistence(timeout: 2))
+    XCTAssertEqual(picture.label, "Play video")
+    XCTAssertTrue(slow.isSelected)
+    capture("Paused video")
+
+    // Keep the mark, rate and paused position through the native player.
+    timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+    XCTAssertEqual(timeline.value as? String, "00:01")
+    app.buttons["Mark Excerpt"].tap()
+    let options = app.buttons["Document Options"].firstMatch
+    tapVisibleCenter(options, in: app)
+    let expand = app.buttons["Full Screen Video"]
+    XCTAssertTrue(expand.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.frame.contains(expand.frame) && expand.isHittable)
+    XCTAssertGreaterThanOrEqual(expand.frame.minX, timeline.frame.minX - 1)
+    capture("Video options")
+    expand.tap()
+    let done = app.buttons["media.closeVideo"]
+    XCTAssertTrue(done.waitForExistence(timeout: 4))
+    XCTAssertTrue(done.isHittable && app.frame.contains(done.frame))
+    capture("Expanded video")
+    // XCTest can still list views underneath a full-screen presentation.
+    let finish = app.buttons["Finish Excerpt (00:01)"]
+    XCTAssertFalse(timeline.exists && timeline.isHittable)
+    XCTAssertFalse(finish.exists && (finish.isHittable || finish.isEnabled))
+    func rotate(_ orientation: UIDeviceOrientation, showing control: XCUIElement) {
+      device.orientation = orientation
+      // XCUIDevice reports the new orientation before UIKit finishes moving
+      // the controls. Wait for the new window and its target before tapping.
+      let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let window = app.frame
+        return (window.width > window.height) == orientation.isLandscape
+          && control.isHittable && window.contains(control.frame)
+      }, object: app)
+      XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
+    }
+    rotate(device.orientation.isLandscape ? .portrait : .landscapeLeft, showing: done)
+    XCTAssertTrue(done.isHittable && app.frame.contains(done.frame))
+    capture("Rotated video")
+    done.tap()
+    XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(picture.waitForExistence(timeout: 4))
+    checkFrame()
+    rotate(UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait, showing: picture)
+    checkFrame()
+    XCTAssertTrue(finish.isHittable && finish.isEnabled)
+    XCTAssertTrue(slow.isSelected)
+    XCTAssertEqual(timeline.value as? String, "00:01")
+    capture("Restored video")
+    app.buttons["Cancel marking"].tap()
+    app.buttons["Forward 5 seconds"].tap()
+    XCTAssertEqual(timeline.value as? String, "00:02")
+    picture.tap()
+    XCTAssertTrue(pause.waitForExistence(timeout: 2))
+    XCTAssertTrue((timeline.value as? String) != "00:02")
+    pause.tap()
+    XCTAssertEqual(picture.label, "Play video")
+  }
+
+  func testVideoExcerptToolbar() throws {
+    let app = try openSampleVideo()
+    let excerpt = app.buttons["Excerpt 30s"]
     let frame = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     frame.name = "Video filmstrip"
     frame.lifetime = .keepAlways
