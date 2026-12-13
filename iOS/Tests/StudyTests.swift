@@ -5134,6 +5134,48 @@ extension StudyTests {
     }
   }
 
+  @MainActor func testPDFFindSwitchRebuildsMatchesAndClampsTheIndex() async throws {
+    let db = try Database(inMemory: true)
+    let first = try await library.importSource(samplePDF(), db: db)
+    let copy = Document(title: "Copy", filePath: "Copy.pdf", md5: "copy", totalPages: 2)
+    try FileManager.default.copyItem(at: library.source(first), to: library.source(copy))
+    let single = Document(title: "Single", filePath: "Single.pdf", md5: "single", totalPages: 1)
+    try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590))
+      .writePDF(to: library.source(single)) { context in
+        context.beginPage()
+        "Notes".draw(at: CGPoint(x: 20, y: 120), withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+      }
+    let pages = Pages()
+    pages.show(first, library: library, cards: [])
+    pages.query = "notes"
+    try await waitForPDFFind(pages)
+    pages.stepMatch(forward: true)
+    let outgoing = pages.view.document
+    pages.show(copy, library: library, cards: [], continuingFind: true)
+    try await waitForPDFFind(pages)
+    XCTAssertEqual(pages.query, "notes")
+    XCTAssertEqual(pages.matchCount, 2)
+    XCTAssertEqual(pages.matchIndex, 1)
+    XCTAssertEqual(pages.page, 1)
+    XCTAssertFalse(outgoing === pages.view.document)
+    XCTAssertTrue(pages.view.currentSelection?.pages.first?.document === pages.view.document)
+    pages.show(single, library: library, cards: [], continuingFind: true)
+    try await waitForPDFFind(pages)
+    XCTAssertEqual(pages.matchCount, 1)
+    XCTAssertEqual(pages.matchIndex, 0)
+    XCTAssertEqual(pages.view.currentSelection?.string, "Notes")
+    pages.query = "recall"
+    pages.show(first, library: library, cards: [], continuingFind: true)
+    try await waitForPDFFind(pages)
+    XCTAssertEqual(pages.page, 1)
+    // A card link or explicit page jump must win over the previous Find.
+    pages.show(copy, library: library, cards: [], page: 0)
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertTrue(pages.query.isEmpty)
+    XCTAssertEqual(pages.page, 0)
+    XCTAssertNil(pages.view.currentSelection?.string)
+  }
+
   @MainActor func testLivePDFFindNavigationAndReset() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

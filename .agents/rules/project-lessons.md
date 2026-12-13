@@ -2272,6 +2272,20 @@ Keep the separator and pane widths when the full 44-point grip cannot
 fit. Tap the X by screen coordinate while typing and verify both panes
 are still visible when the keyboard leaves.
 
+### PDF search across document tabs
+
+The Mac keeps the query and match number when switching PDF tabs,
+clamping to the last available result in the new file. On iOS cancel
+the previous search, discard selections and subscriptions tied to
+the outgoing PDFDocument, then search the incoming document. Keep
+explicit page and card destinations independent from a tab switch.
+
+PDFKit can move to a distant match, chapter or card within the same
+page without sending a page change. Signal reader activity after each
+jump so the position saver runs even without a drag. Check a tall page
+after closing Find and switching tabs. Compare the actual passage's
+screen position, since both the old and new positions show page 1.
+
 ### PDF outline navigation on continuous ebook pages
 
 Two outline headings can share a printed page and have different destination

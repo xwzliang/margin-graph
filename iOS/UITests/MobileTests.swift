@@ -7638,6 +7638,75 @@ extension MobileTests {
     XCTAssertTrue(field.waitForNonExistence(timeout: 4))
   }
 
+  func testPDFSearchAcrossTabs() {
+    checkPDFSearchTabs(keepingFindOpen: true)
+  }
+
+  func testPDFSearchSavesSamePagePassage() {
+    checkPDFSearchTabs(keepingFindOpen: false)
+  }
+
+  private func checkPDFSearchTabs(keepingFindOpen: Bool) {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs", "-mixedPageSizes"]
+    app.launch()
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 10))
+    notebook.tap()
+    let companion = app.buttons["Document tab Companion"]
+    XCTAssertTrue(companion.waitForExistence(timeout: 5))
+    companion.tap()
+    XCTAssertTrue(app.otherElements["Companion passage"].firstMatch.waitForExistence(timeout: 5))
+    app.buttons["Find"].tap()
+    let field = app.textFields["Find in PDF"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("Observation 30")
+    let count = app.staticTexts["pdf.find.count"]
+    let match = app.otherElements["Observation 30"].firstMatch
+    let strip = app.scrollViews["document.tabs"]
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func checkMatch() {
+      XCTAssertTrue(count.waitForExistence(timeout: 5))
+      XCTAssertEqual(count.label, "1 of 1")
+      XCTAssertEqual(field.value as? String, "Observation 30")
+      XCTAssertTrue(match.waitForExistence(timeout: 5))
+      XCTAssertGreaterThanOrEqual(match.frame.midY, strip.frame.maxY)
+      XCTAssertLessThan(match.frame.midY, app.frame.maxY)
+    }
+    checkMatch()
+    if !keepingFindOpen { tapVisibleCenter(app.buttons["Close PDF Find"], in: app) }
+    let y = match.frame.midY
+    capture("Found passage")
+    app.buttons["Document tab Field notes"].tap()
+    if keepingFindOpen {
+      XCTAssertTrue(app.staticTexts["No matches"].waitForExistence(timeout: 5))
+      XCTAssertEqual(field.value as? String, "Observation 30")
+      capture("Find across tabs")
+    }
+    companion.tap()
+    if keepingFindOpen {
+      checkMatch()
+      capture("Find on return")
+    } else {
+      XCTAssertFalse(field.exists)
+      XCTAssertTrue(match.waitForExistence(timeout: 5))
+      capture("Restored passage")
+      XCTAssertEqual(match.frame.midY, y, accuracy: 4)
+    }
+  }
+
   func testLivePDFFindBar() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

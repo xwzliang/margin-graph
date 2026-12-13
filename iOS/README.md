@@ -144,7 +144,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   has a 44-point touch target. If a long counter would crowd the field,
   navigation moves to a second row until more space is available.
   Return advances and dismisses the keyboard so you can excerpt the
-  selected match. Close the Find bar to clear the search.
+  selected match. Switching PDF tabs keeps the query and searches the
+  new document. If it has fewer matches, Find selects its last match.
+  If it has none, the document keeps its saved position. Close Find to
+  clear the search. Returning to a tab restores the passage you left,
+  even when the search moved within a single long page.
 - Scroll or tap blank paper to show the page number at the bottom of the
   document. Tap the number, press **⌘G**, or choose **Document Options →
   More document actions → Go to Page…** to jump. The arrows beside the menu

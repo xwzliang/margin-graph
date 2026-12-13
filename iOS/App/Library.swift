@@ -212,6 +212,9 @@ struct MobileApp: App {
                   for title in ["Companion passage", "Appendix"] {
                     context.beginPage()
                     title.draw(at: CGPoint(x: 40, y: 920), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 36)])
+                    if title == "Companion passage" {
+                      "Observation 30".draw(at: CGPoint(x: 40, y: 1770), withAttributes: [.font: UIFont.systemFont(ofSize: 30)])
+                    }
                   }
                 }
               } else {

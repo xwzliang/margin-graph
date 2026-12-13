@@ -558,11 +558,14 @@ extension PDFView {
       UIColor(white: traits.userInterfaceStyle == .dark ? 0.16 : 0.92, alpha: 1)
     }
   }
-  func show(_ book: Document?, library: Library, cards: [NoteCard], page target: Int? = nil) {
+  func show(_ book: Document?, library: Library, cards: [NoteCard], page target: Int? = nil,
+            continuingFind: Bool = false) {
     view.beginNavigation()
     if let previous = self.book { trails[previous.id] = trail }
     self.book = book
-    query = ""
+    // Keep the field and requested index, never PDFSelections from the old PDF.
+    let resumeFind = continuingFind && target == nil && !query.isEmpty
+    if resumeFind { clearFindResults() } else { query = "" }
     findEvents.removeAll()
     findInFlight = false
     mediaEvents.removeAll()
@@ -602,16 +605,28 @@ extension PDFView {
       view.pendingReadingOffset = PDFDestination(page: savedPage, at: point)
       view.restoreReadingOffsetIfReady()
     }
+    if resumeFind {
+      guard view.document != nil else { query = ""; return }
+      finding = true
+      findReady = true
+      startFindIfReady()
+    }
   }
   private var historyPosition: PDFPageVisit {
     PDFPageVisit(page, edge: displayMode == .continuous ? view.positionForSaving() : nil)
+  }
+
+  private func recordJump(from origin: PDFPageVisit) {
+    trail.visit(from: origin, to: historyPosition)
+    // A jump inside one long page can scroll without a PDFViewPageChanged.
+    NotificationCenter.default.post(name: .readerPageActivity, object: view)
   }
 
   func go(_ index: Int) {
     guard let count = view.document?.pageCount, count > 0 else { return }
     let origin = historyPosition
     displayPage(max(0, min(index, count - 1)))
-    trail.visit(from: origin, to: historyPosition)
+    recordJump(from: origin)
   }
 
   func go(to destination: PDFDestination) {
@@ -622,7 +637,7 @@ extension PDFView {
     view.beginNavigation()
     view.go(to: destination)
     page = index
-    trail.visit(from: origin, to: historyPosition)
+    recordJump(from: origin)
   }
 
   func stepHistory(forward: Bool) {
@@ -667,6 +682,7 @@ extension PDFView {
         if acceptsMatches {
           acceptsMatches = false
           matchCount = matches.count
+          matchIndex = min(matchIndex, max(0, matchCount - 1))
           finding = false
           showMatch()
         }
@@ -674,7 +690,7 @@ extension PDFView {
       }.store(in: &findEvents)
   }
 
-  private func restartFind() {
+  private func clearFindResults() {
     findDelay?.cancel()
     findReady = false
     if acceptsMatches {
@@ -683,12 +699,16 @@ extension PDFView {
     }
     matches.removeAll()
     matchCount = 0
-    matchIndex = 0
     view.highlightedSelections = nil
     // Find temporarily suspends the passage bar and can match exactly
     // the range that was selected before the search.
     view.draggedLines = []
     view.clearSelection()
+  }
+
+  private func restartFind() {
+    clearFindResults()
+    matchIndex = 0
     finding = !query.isEmpty && view.document != nil
     guard finding else { return }
     findDelay = Task { [weak self] in
@@ -733,7 +753,7 @@ extension PDFView {
       let index = pdf.index(for: first)
       if index != NSNotFound {
         page = index
-        trail.visit(from: origin, to: historyPosition)
+        recordJump(from: origin)
       }
     }
   }
@@ -849,7 +869,7 @@ extension PDFView {
       if view.currentPage !== page { view.go(to: page) }
       view.go(to: line.bounds.insetBy(dx: -12, dy: -16), on: page)
       self.page = line.page
-      trail.visit(from: origin, to: historyPosition)
+      recordJump(from: origin)
     } else if let index = card.startPage {
       go(index)
     }
@@ -1075,7 +1095,7 @@ struct Reader: View {
     store.run { try db.updateDocumentPosition(md5: hash, pageIndex: index, pageOffsetY: offset) }
   }
 
-  func show(_ book: Document?, page: Int? = nil) {
+  func show(_ book: Document?, page: Int? = nil, continuingFind: Bool = false) {
     pages.flushPosition(savePosition)
     if pages.book?.id != book?.id { mediaMark = nil }
     if paneMenu == .contents || paneMenu == .appearance { closeMenu() }
@@ -1091,7 +1111,9 @@ struct Reader: View {
       if layer == nil { mapZoom = memory.location?.zoom ?? 1 }
     }
     if pages.book?.filePath != (saved ?? book)?.filePath { pdfTool = .hand }
-    pages.show(saved ?? book, library: store.library, cards: cards, page: page)
+    pages.show(saved ?? book, library: store.library, cards: cards, page: page,
+               continuingFind: search && continuingFind)
+    if search && pages.view.document == nil { closeFind() }
     if let book {
       store.run {
         try db.updateTopicLastDocument(id: topic.id, md5: book.md5)
@@ -1887,7 +1909,7 @@ struct Reader: View {
     }) { mode in
       let manager = StudyDocumentManagementSheet(
         documents: books, allDocuments: store.books, activeDocument: pages.book, initialMode: mode,
-        onSwitchDocument: { show($0); revealSource += 1 }, onDetachDocument: detach,
+        onSwitchDocument: selectDocument, onDetachDocument: detach,
         onAddExistingDocument: attach, onImportDocument: {
           importAfterManager = true
           documentManager = nil
@@ -2165,7 +2187,7 @@ struct Reader: View {
 
   private func selectDocument(_ book: Document) {
     closeMenu()
-    if pages.book?.id != book.id { show(book) }
+    if pages.book?.id != book.id { show(book, continuingFind: true) }
     revealSource += 1
   }
 
@@ -2740,7 +2762,7 @@ struct Reader: View {
               let active = pages.book?.id == book.id
               HStack(spacing: 0) {
                 Button {
-                  if !active { show(book) }
+                  if !active { show(book, continuingFind: true) }
                 } label: {
                   DocumentTabLabel(format: DocumentFormatStyle(book.documentType), title: book.title,
                                    active: active, count: books.count, showsFormat: layout.showsFormat)
