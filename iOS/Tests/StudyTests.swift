@@ -2465,6 +2465,48 @@ extension StudyTests {
     XCTAssertGreaterThanOrEqual(accessible.width, 11 * 44)
   }
 
+  @MainActor func testPassageGroupsFitNarrowPanesWithoutShrinkingActions() {
+    for large in [false, true] {
+      for hasTarget in [false, true] {
+        let arrangement: PDFSelectionCommands.Arrangement = hasTarget ? .stacked : .paired
+        let view = UIHostingConfiguration {
+          PDFSelectionCommands(hasTarget: hasTarget, canEmphasize: hasTarget,
+                               arrangement: arrangement, largeTargets: large) { _ in }
+        }.margins(.all, 0).makeContentView()
+        let size = view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        let padding = 2 * PDFPassageStyle.horizontalPadding - PDFPassageStyle.itemSpacing
+        XCTAssertLessThanOrEqual(size.width + padding, 320 - 8)
+        XCTAssertEqual(size.height, hasTarget ? (large ? 176 : 132) : 88)
+      }
+    }
+  }
+
+  @MainActor func testPassageToolbarReflowsAsTheSameSelectionResizes() throws {
+    let view = NotebookPDFView()
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 600, height: 660)
+    let pdf = try XCTUnwrap(PDFDocument(url: samplePDF()))
+    view.document = pdf
+    host.layoutIfNeeded()
+    let selection = try XCTUnwrap(pdf.findString("Field notes", withOptions: []).first)
+    let bar = host.selectionBar
+    bar.configure(hasSelectedCard: false, covers: nil, perform: { _ in })
+    bar.setDragSelection(selection)
+    let strip = try XCTUnwrap(bar.subviews.compactMap { $0 as? UIScrollView }.first)
+    for (width, height): (CGFloat, CGFloat) in [(600, 44), (366, 44), (320, 88), (366, 44), (600, 44)] {
+      host.frame.size.width = width
+      host.layoutIfNeeded()
+      bar.layoutIfNeeded()
+      XCTAssertFalse(strip.isHidden)
+      XCTAssertEqual(strip.frame.height, height)
+      XCTAssertEqual(strip.contentSize.width, strip.bounds.width)
+      XCTAssertTrue(bar.bounds.contains(strip.frame))
+      XCTAssertFalse(strip.frame.intersects(view.convert(selection.bounds(for: selection.pages[0]), from: selection.pages[0])))
+      XCTAssertEqual(view.currentSelection?.string, "Field notes")
+      XCTAssertNil(bar.hitTest(.zero, with: nil))
+    }
+  }
+
   @MainActor func testPDFSelectionToolbarPlacement() throws {
     let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
     func place(_ first: CGRect, _ last: CGRect, width: CGFloat = 720) throws -> (frame: CGRect, edge: CGFloat?, anchor: CGFloat) {

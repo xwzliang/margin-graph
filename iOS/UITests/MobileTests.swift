@@ -3452,9 +3452,12 @@ extension MobileTests {
     app.textViews["Title"].typeText("Evidence")
     tap("Save")
     func findField() {
-      search.tap()
+      // After undoing a deletion XCTest may try to scroll the stationary
+      // Find field. Tap its visible center and verify the actual query.
+      tapVisibleCenter(search, in: app)
       let value = search.value as? String ?? ""
       search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count) + "Field\n")
+      XCTAssertEqual(search.value as? String, "Field")
     }
     func command(_ label: String) { notebookDocumentAction(label, in: app) }
     findField()
@@ -6554,14 +6557,30 @@ extension MobileTests {
     check("1 of 2", "PDF Find typing")
     field.typeText("\n")
     check("2 of 2", "PDF Find split")
+    let actions = app.scrollViews["PDF selection actions"].firstMatch
+    func checkActions(rows: CGFloat) {
+      XCTAssertTrue(actions.waitForExistence(timeout: 5))
+      let frame = actions.frame
+      XCTAssertTrue(app.frame.contains(frame))
+      XCTAssertGreaterThanOrEqual(frame.minX, divider.frame.midX)
+      XCTAssertEqual(frame.height, rows * 44, accuracy: 1)
+      for name in ["Copy", "color-0", "color-4", "Add Comment", "Add Tag", "Research", "Excerpt", "Use selection in card"] {
+        let button = actions.buttons["pdf-selection-" + name].firstMatch
+        XCTAssertTrue(button.isHittable && frame.insetBy(dx: -1, dy: -1).contains(button.frame), name)
+        XCTAssertEqual(button.frame.height, 44, accuracy: 1)
+      }
+    }
+    checkActions(rows: 1)
     let grip = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     grip.press(forDuration: 0.2, thenDragTo: grip.withOffset(CGVector(dx: 240, dy: 0)))
     XCTAssertGreaterThan(divider.frame.midX, equal + 20)
     check("2 of 2", "PDF Find narrow")
+    checkActions(rows: 2)
     tapVisibleCenter(next, in: app)
     divider.doubleTap()
     XCTAssertEqual(divider.frame.midX, equal, accuracy: 2)
     check("1 of 2", "PDF Find restored")
+    checkActions(rows: 1)
     tapVisibleCenter(close, in: app)
     XCTAssertTrue(field.waitForNonExistence(timeout: 4))
   }

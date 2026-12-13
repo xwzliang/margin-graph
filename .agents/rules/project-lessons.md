@@ -3147,3 +3147,20 @@ the selected match, jump revision and dock state with the layout. Scroll
 after SwiftUI installs that layout. Reading a live toolbar binding from
 an earlier frame can leave an iPad match about 27 points off center.
 Test by switching twice between Title Only and Content Only at non-unit zoom.
+
+### Keeping PDF selection actions visible in narrow panes
+
+Measure the rendered row, including the two iOS actions after Research
+and the strip insets. Try the Mac spacing first, then reclaim the gaps
+before wrapping whole groups. An equal landscape split can be only 366
+points wide on iPhone. A 320-point document pane needs more than one row.
+Use the measured height to check both sides of the passage and its handle
+targets. A wrapped toolbar must not cover the range being edited. Retain
+the scrollable row when neither side fits, and keep the saved-highlight
+strip's offset during recoloring. Cache measurements for the current
+selection so scrolling PDFKit doesn't rebuild the hosted buttons.
+
+After Undo Delete Emphasis, XCTest on iPhone can request an accessibility
+scroll to the stationary Find field and report a hit point of (-1, -1).
+Tap the visible field center, verify the resulting query and exercise
+the restored emphasis. This checks what a finger can actually reach.

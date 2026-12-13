@@ -32,6 +32,8 @@ struct SavedPDFHighlight: Equatable {
   private weak var documentScroll: UIScrollView?
   private var observations: [NSKeyValueObservation] = []
   private var buttons: UIView?
+  private var rows: [PDFSelectionCommands.Arrangement: UIView] = [:]
+  private let inset = PDFPassageStyle.horizontalPadding - PDFPassageStyle.itemSpacing / 2
   private var hasSelectedCard = false
   private var canEmphasize = false
   private var saved: SavedPDFHighlight?
@@ -187,9 +189,17 @@ struct SavedPDFHighlight: Equatable {
 
   private func updateButtons(force: Bool) {
     let emphasis = showingSaved || covers?(selectionLines) == true
-    guard force || buttons == nil || canEmphasize != emphasis else { return }
+    guard force || rows.isEmpty || canEmphasize != emphasis else { return }
     canEmphasize = emphasis
-    buttons?.removeFromSuperview()
+    rows.removeAll()
+    setNeedsLayout()
+  }
+
+  // Measure only the arrangements needed for this selection. Scrolling the
+  // PDF can change which side has room without changing any of the actions.
+  private func controls(_ arrangement: PDFSelectionCommands.Arrangement) -> UIView {
+    if let view = rows[arrangement] { return view }
+    let emphasis = canEmphasize
     let largeTargets = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
       || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning || UIAccessibility.isAssistiveTouchRunning
     let view = UIHostingConfiguration {
@@ -199,7 +209,7 @@ struct SavedPDFHighlight: Equatable {
       } else {
         PDFSelectionCommands(hasTarget: hasSelectedCard || emphasis, canEmphasize: emphasis,
           selectedColor: showingSaved ? saved?.card.colorIndex : nil, hasText: !showingSaved || saved?.text.isEmpty == false,
-          deleteLabel: saved?.deleteLabel ?? "Delete Note", largeTargets: largeTargets) { [weak self] action in
+          deleteLabel: saved?.deleteLabel ?? "Delete Note", arrangement: arrangement, largeTargets: largeTargets) { [weak self] action in
           guard let self else { return }
           if showingSaved, let saved { savedAction?(saved, action) }
           else { perform?(action) }
@@ -207,12 +217,9 @@ struct SavedPDFHighlight: Equatable {
       }
     }.margins(.all, 0).makeContentView()
     let size = view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-    let inset = PDFPassageStyle.horizontalPadding - PDFPassageStyle.itemSpacing / 2
     view.frame = CGRect(origin: CGPoint(x: inset, y: 0), size: size)
-    buttons = view
-    strip.addSubview(view)
-    strip.contentSize = CGSize(width: size.width + 2 * inset, height: size.height)
-    setNeedsLayout()
+    rows[arrangement] = view
+    return view
   }
 
   override func layoutSubviews() {
@@ -237,13 +244,41 @@ struct SavedPDFHighlight: Equatable {
       let point = convert(center, from: handles)
       return bounds.contains(point) ? point : nil
     }
-    guard let first = visible.first, let last = visible.last,
-          let placement = Self.placement(in: bounds, first: first, last: last, size: strip.contentSize,
-                                         underline: showingSaved && saved?.emphasis != nil,
-                                         startKnob: knob(true), endKnob: knob(false)) else {
+    let start = knob(true), end = knob(false)
+    func place(_ size: CGSize) -> Placement? {
+      guard let first = visible.first, let last = visible.last else { return nil }
+      return Self.placement(in: bounds, first: first, last: last, size: size,
+                            underline: showingSaved && saved?.emphasis != nil, startKnob: start, endKnob: end)
+    }
+    func size(_ view: UIView) -> CGSize {
+      CGSize(width: view.bounds.width + 2 * inset, height: view.bounds.height)
+    }
+    var view = controls(.inline)
+    guard var placement = place(size(view)) else {
       strip.isHidden = true
       pill.isHidden = true
       return
+    }
+    // Keep the Mac row whenever possible. Multirow actions must fit beside
+    // the passage, never over the selection or its drag handles. In a short
+    // viewport retain the scrolling row, as for saved highlights.
+    if !showingSaved, size(view).width > placement.frame.width {
+      for arrangement in PDFSelectionCommands.Arrangement.allCases.dropFirst() {
+        let candidate = controls(arrangement)
+        let measured = size(candidate)
+        guard let wrapped = place(measured), arrangement == .compact || wrapped.edge != nil else { break }
+        if measured.width <= wrapped.frame.width {
+          view = candidate
+          placement = wrapped
+          break
+        }
+      }
+    }
+    if buttons !== view {
+      buttons?.removeFromSuperview()
+      buttons = view
+      strip.addSubview(view)
+      strip.contentSize = size(view)
     }
     strip.frame = placement.frame
     strip.isHidden = false
@@ -252,7 +287,7 @@ struct SavedPDFHighlight: Equatable {
     if !strip.isDragging && !strip.isDecelerating && strip.contentOffset.x > maxOffset {
       strip.contentOffset.x = maxOffset
     }
-    let body = strip.frame.insetBy(dx: 0, dy: (strip.frame.height - PDFPassageStyle.pillHeight) / 2)
+    let body = strip.frame.insetBy(dx: 0, dy: (44 - PDFPassageStyle.pillHeight) / 2)
     let path = UIBezierPath(roundedRect: body, cornerRadius: PDFPassageStyle.radius)
     if let edge = placement.edge {
       let below = edge == placement.frame.minY
@@ -302,9 +337,11 @@ struct SavedPDFHighlight: Equatable {
     endpoints.path = markers
   }
 
+  typealias Placement = (frame: CGRect, edge: CGFloat?, anchor: CGFloat)
+
   static func placement(in bounds: CGRect, first: CGRect, last: CGRect, size: CGSize,
                         underline: Bool = false, startKnob: CGPoint? = nil, endKnob: CGPoint? = nil)
-    -> (frame: CGRect, edge: CGFloat?, anchor: CGFloat)? {
+    -> Placement? {
     let safe = bounds.insetBy(dx: 4, dy: 4)
     let width = min(safe.width, size.width)
     let height = size.height

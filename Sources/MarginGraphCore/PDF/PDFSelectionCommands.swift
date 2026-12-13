@@ -77,14 +77,17 @@ struct PDFSelectionCommands: View {
     var hasText = true
     var deleteLabel = "Delete Note"
     #if os(iOS)
+    enum Arrangement: CaseIterable { case inline, compact, paired, stacked }
+    var arrangement: Arrangement = .inline
     var largeTargets = false
     // Include the space between symbols in the touchable button labels.
     private var minimum: CGFloat { largeTargets ? 44 : PDFPassageStyle.buttonHeight }
     private let height: CGFloat = 44
     private let spacing: CGFloat = 0
     private let paletteSpacing: CGFloat = 0
-    private let iconWidth = PDFPassageStyle.iconWidth + PDFPassageStyle.itemSpacing
-    private let textPadding = PDFPassageStyle.labelPadding + PDFPassageStyle.itemSpacing / 2
+    private var gap: CGFloat { arrangement == .compact ? 0 : PDFPassageStyle.itemSpacing }
+    private var iconWidth: CGFloat { PDFPassageStyle.iconWidth + gap }
+    private var textPadding: CGFloat { PDFPassageStyle.labelPadding + gap / 2 }
     private var labelSize: CGFloat { largeTargets ? 15 : PDFPassageStyle.fontSize }
     #else
     private let minimum: CGFloat = 0
@@ -98,56 +101,103 @@ struct PDFSelectionCommands: View {
     let perform: (PDFSelectionCommand) -> Void
 
     var body: some View {
-        HStack(spacing: spacing) {
-            textButton("Copy", .copy)
-            if canEmphasize { textButton("Emphasize", .emphasize).disabled(!hasText) }
-            if hasTarget {
-                textButton("As title", .asTitle).disabled(!hasText)
-                textButton("Add note", .addNote).disabled(!hasText)
-                textButton("Merge", .merge).disabled(selectedColor != nil)
+        commands
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
+            .fixedSize()
+    }
+
+    @ViewBuilder private var commands: some View {
+        #if os(iOS)
+        switch arrangement {
+        case .inline, .compact:
+            inline
+        case .paired:
+            VStack(spacing: 0) {
+                HStack(spacing: 0) { copyActions; targetActions; separator; palette }
+                HStack(spacing: 0) { annotations }
             }
-            separator
-            HStack(spacing: paletteSpacing) {
-                ForEach(0..<5) { index in
-                    let names = ["Yellow", "Green", "Blue", "Red", "Purple"]
-                    Button {
-                        perform(.highlight(index))
-                    } label: {
-                        Circle().fill(MarginNoteTheme.cardColors(for: index).accent)
-                            .frame(width: 13, height: 13)
-                            .overlay { if selectedColor == index { Circle().stroke(.white, lineWidth: 2) } }
-                            .frame(width: max(20, minimum), height: height)
-                            .contentShape(Rectangle())
-                    }
-                    #if os(macOS)
-                    .toolbarHitTarget()
-                    #endif
-                    .accessibilityAddTraits(selectedColor == index ? .isSelected : [])
-                    .accessibilityLabel(names[index] + " highlight")
-                    .accessibilityIdentifier("pdf-selection-color-\(index)")
+        case .stacked:
+            VStack(spacing: 0) {
+                if largeTargets && hasTarget {
+                    HStack(spacing: 0) { copyActions }
+                    HStack(spacing: 0) { targetActions }
+                } else {
+                    HStack(spacing: 0) { copyActions; targetActions }
                 }
-            }
-            separator
-            iconButton("Add Comment", "text.bubble", .comment)
-            iconButton("Add Tag", "tag", .tag)
-            iconButton("Research", "sparkles", .research).disabled(!hasText)
-            if selectedColor != nil {
-                iconButton("Edit Card", "textformat", .edit)
-                separator
-                iconButton(deleteLabel, "trash", .delete)
-            } else {
-                #if os(iOS)
-                separator
-                textButton("Excerpt", .excerpt)
-                iconButton("Use selection in card", "rectangle.stack.badge.plus", .reuse)
-                #else
-                Image(systemName: "textformat").font(.system(size: 11)).accessibilityHidden(true)
-                #endif
+                palette
+                HStack(spacing: 0) { annotations }
             }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.white)
-        .fixedSize()
+        #else
+        inline
+        #endif
+    }
+
+    private var inline: some View {
+        HStack(spacing: spacing) {
+            copyActions
+            targetActions
+            separator
+            palette
+            separator
+            annotations
+        }
+    }
+
+    @ViewBuilder private var copyActions: some View {
+        textButton("Copy", .copy)
+        if canEmphasize { textButton("Emphasize", .emphasize).disabled(!hasText) }
+    }
+
+    @ViewBuilder private var targetActions: some View {
+        if hasTarget {
+            textButton("As title", .asTitle).disabled(!hasText)
+            textButton("Add note", .addNote).disabled(!hasText)
+            textButton("Merge", .merge).disabled(selectedColor != nil)
+        }
+    }
+
+    private var palette: some View {
+        HStack(spacing: paletteSpacing) {
+            ForEach(0..<5) { index in
+                let names = ["Yellow", "Green", "Blue", "Red", "Purple"]
+                Button {
+                    perform(.highlight(index))
+                } label: {
+                    Circle().fill(MarginNoteTheme.cardColors(for: index).accent)
+                        .frame(width: 13, height: 13)
+                        .overlay { if selectedColor == index { Circle().stroke(.white, lineWidth: 2) } }
+                        .frame(width: max(20, minimum), height: height)
+                        .contentShape(Rectangle())
+                }
+                #if os(macOS)
+                .toolbarHitTarget()
+                #endif
+                .accessibilityAddTraits(selectedColor == index ? .isSelected : [])
+                .accessibilityLabel(names[index] + " highlight")
+                .accessibilityIdentifier("pdf-selection-color-\(index)")
+            }
+        }
+    }
+
+    @ViewBuilder private var annotations: some View {
+        iconButton("Add Comment", "text.bubble", .comment)
+        iconButton("Add Tag", "tag", .tag)
+        iconButton("Research", "sparkles", .research).disabled(!hasText)
+        if selectedColor != nil {
+            iconButton("Edit Card", "textformat", .edit)
+            separator
+            iconButton(deleteLabel, "trash", .delete)
+        } else {
+            #if os(iOS)
+            separator
+            textButton("Excerpt", .excerpt)
+            iconButton("Use selection in card", "rectangle.stack.badge.plus", .reuse)
+            #else
+            Image(systemName: "textformat").font(.system(size: 11)).accessibilityHidden(true)
+            #endif
+        }
     }
 
     private var separator: some View {

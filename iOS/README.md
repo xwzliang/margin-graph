@@ -162,11 +162,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   document actions**. Search results work as selections. Share an annotated
   copy from **Document Options → More document actions**.
 - The toolbar points to the end of a dragged selection or flips above its
-  start when space is tight. Swipe sideways for actions that don't fit.
+  start when space is tight. In a narrow pane, the actions wrap into
+  groups so **Excerpt** and **Use selection in card** stay together.
+  Swipe sideways if there is too little height for another row.
   Widen the pane to see the full row again. Rotating keeps an onscreen
   passage in view. If you already scrolled away, the reader keeps your
-  current place instead. The 40-point bar has a 44-point touch height.
-  Color and icon buttons are 28 and 31 points wide. Accessibility text
+  current place instead. Each row has a 44-point touch height. Color
+  buttons are 28 points wide. Icons use 31 points, shrinking to 28 when
+  reducing the gaps keeps the actions on one row. Accessibility text
   sizes, VoiceOver, Switch Control and AssistiveTouch expand the buttons
   to at least 44 points wide.
 - **Document Options** opens the Mac reader's 205-point menu from the
@@ -186,8 +189,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   a card selected, **As title**, **Add note** and **Merge** apply the text to
   that card. A selection inside a single existing highlight can use its card
   directly. **Emphasize** is available inside a saved highlight. The toolbar’s
-  Undo and Redo buttons reverse these edits. Swipe the strip sideways in a narrow
-  pane to reach the five colors, comment, tag and web research buttons.
+  Undo and Redo buttons reverse these edits.
 - Tap a saved highlight or rectangle excerpt to open its actions beside the
   passage. Swipe the strip to recolor the existing card, edit it, or delete it.
   For a card with several passages, **Delete Passage** removes the tapped
