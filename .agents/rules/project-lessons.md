@@ -3324,3 +3324,17 @@ orientation notification can arrive while the controls are still moving.
 Scroll through the form’s side margin in UI tests. A drag starting
 25 points from its left edge landed inside Add tag on the fitted iPad
 sheet and left the lower card links row offscreen.
+
+### Show the full saved excerpt while editing
+
+A four-line passage label hid the entire second passage after a blank
+line. Render the complete wording in the shared Mac excerpt box. Give
+Passages its own target in the heading so the user can reach it even
+when the excerpt is taller than the sheet. Verify the preview changes
+with the draft order and reverts on Cancel.
+
+For scans with text, size the displayed image independently of the
+thumbnail request. Changing the decode limit when expanding would start
+a new load. Keep the compact layout and the excerpt input in place when
+the user clears all text to type a correction. Scope image checks to the
+editor form because the outline can show the same scan underneath.

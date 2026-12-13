@@ -661,6 +661,9 @@ struct Editor: View {
   @Environment(\.colorScheme) private var scheme
   @State private var tagInput = ""
   @State private var addingExcerpt = false
+  @State private var showingPassages = false
+  @State private var expandedImage = false
+  @State private var appliedRecognition = false
   private enum WritingField { case title, excerpt, notes }
   @FocusState private var writing: WritingField?
   @State private var deck: UUID?
@@ -720,12 +723,79 @@ struct Editor: View {
     } catch { self.error = error.localizedDescription }
   }
 
+  // A user can clear the field before typing a correction. Keep the field
+  // and the scan's display size stable until the draft is dismissed.
+  private var showsExcerpt: Bool {
+    original == nil || original?.highlightText.isEmpty == false || appliedRecognition
+      || (!addingExcerpt && !card.highlightText.isEmpty)
+  }
+
   private var excerptInput: some View {
     CardEditorSection("Excerpt") {
-      TextField("Excerpt", text: $card.highlightText, prompt: Text(""), axis: .vertical)
+      let field = TextField("Excerpt", text: $card.highlightText, prompt: Text(""), axis: .vertical)
         .focused($writing, equals: .excerpt)
-        .font(.system(size: 12)).lineLimit(2...12)
-        .modifier(CardWritingBox(minHeight: 44))
+      if original != nil && !addingExcerpt {
+        field.textFieldStyle(.plain)
+          .accessibilityIdentifier("cardEditor.excerptInput")
+          .foregroundStyle(writing == .excerpt ? Color.primary : Color.secondary)
+          .frame(minHeight: 24, alignment: .leading)
+          .modifier(CardExcerptBox())
+          .background { CardWritingViewport() }
+      } else {
+        field.font(.system(size: 12)).lineLimit(2...12)
+          .modifier(CardWritingBox(minHeight: 44))
+      }
+    }
+  }
+
+  private var passagePreview: some View {
+    CardEditorSection("Excerpt", accessory: {
+      Spacer()
+      Button { showingPassages = true } label: {
+        HStack(spacing: 4) {
+          Text("Passages (\(card.effectiveSegments.count))")
+          Image(systemName: "chevron.right").font(.caption)
+        }
+        .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+      }
+      .accessibilityLabel("Passages")
+      .buttonStyle(.borderless)
+    }) {
+      CardExcerptPreview(text: card.highlightText.isEmpty ? card.passageText : card.highlightText)
+        .contentShape(Rectangle())
+        .onTapGesture { showingPassages = true }
+    }
+  }
+
+  private func imageExcerpt(_ key: String) -> some View {
+    let hasText = showsExcerpt && original != nil
+    return VStack(spacing: 4) {
+      HStack {
+        NavigationLink {
+          if let url = store.library.imageURL(key) {
+            ImageTextReview(source: .saved(url), existing: card.highlightText, savingImage: false) {
+              card.highlightText = $0
+              appliedRecognition = true
+              addingExcerpt = false
+            }
+          } else {
+            ContentUnavailableView("Image unavailable", systemImage: "photo",
+              description: Text("Import a library folder that includes this card’s image."))
+          }
+        } label: {
+          Label("Recognize text", systemImage: "text.viewfinder").frame(minHeight: 44)
+        }
+        Spacer()
+        if hasText {
+          Button { expandedImage.toggle() } label: {
+            Image(systemName: expandedImage ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+              .frame(width: 44, height: 44).contentShape(Rectangle())
+          }
+          .accessibilityLabel(expandedImage ? "Collapse image" : "Expand image")
+        }
+      }
+      .buttonStyle(.borderless).font(.subheadline)
+      CardImage(key: key, limit: 520, displayLimit: hasText && !expandedImage ? 120 : nil)
     }
   }
 
@@ -752,33 +822,13 @@ struct Editor: View {
               }
             }
             if let key = card.highlightPicHash, !key.isEmpty {
-              NavigationLink("Recognize text") {
-                if let url = store.library.imageURL(key) {
-                  ImageTextReview(source: .saved(url), existing: card.highlightText, savingImage: false) {
-                    card.highlightText = $0
-                  }
-                } else {
-                  ContentUnavailableView("Image unavailable", systemImage: "photo",
-                    description: Text("Import a library folder that includes this card’s image."))
-                }
-              }
-              CardImage(key: key, limit: 520)
+              imageExcerpt(key)
+                .listRowInsets(EdgeInsets())
             }
             if original.map(MindMapLayers.isAnchor) != true {
               if card.usesPassageEditor {
-                NavigationLink {
-                  PassageEditor(card: $card, canSave: canSave) { line in
-                    commit()
-                    if error == nil { read(card, line) }
-                  }
-                } label: {
-                  VStack(alignment: .leading, spacing: 4) {
-                    Text("Passages (\(card.effectiveSegments.count))")
-                    Text(card.highlightText.isEmpty ? card.passageText : card.highlightText)
-                      .font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
-                  }
-                }.accessibilityLabel("Passages")
-              } else if original == nil || original?.highlightText.isEmpty == false || (!addingExcerpt && !card.highlightText.isEmpty) {
+                passagePreview.listRowInsets(EdgeInsets())
+              } else if showsExcerpt {
                 excerptInput
               }
             }
@@ -840,8 +890,7 @@ struct Editor: View {
           if original == nil, let layer, let anchor = cards.first(where: { $0.id == layer }) {
             Toggle("Include in " + anchor.title, isOn: $addToLayer)
           }
-          if let original, original.highlightText.isEmpty, !card.usesPassageEditor,
-             !MindMapLayers.isAnchor(original), (addingExcerpt || card.highlightText.isEmpty) {
+          if let original, !showsExcerpt, !card.usesPassageEditor, !MindMapLayers.isAnchor(original) {
             if addingExcerpt { excerptInput }
             else { Button("Add excerpt") { addingExcerpt = true } }
           }
@@ -890,6 +939,12 @@ struct Editor: View {
       .contentMargins(.top, 8, for: .scrollContent)
       .scrollDismissesKeyboard(.immediately)
       .accessibilityIdentifier("cardEditor.form")
+      .navigationDestination(isPresented: $showingPassages) {
+        PassageEditor(card: $card, canSave: canSave) { line in
+          commit()
+          if error == nil { read(card, line) }
+        }
+      }
       .toolbarBackground(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.96), for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)
       .navigationTitle(original == nil ? "New card" : "Edit Card").navigationBarTitleDisplayMode(
@@ -2185,6 +2240,8 @@ struct CardImage: View {
   @EnvironmentObject var store: Store
   let key: String?
   let limit: CGFloat
+  // Expanding a scan changes its layout without triggering another decode.
+  var displayLimit: CGFloat? = nil
   private struct Request: Equatable {
     let libraryID: UUID
     let key: String
@@ -2209,7 +2266,7 @@ struct CardImage: View {
       VStack(spacing: 0) {
         if let preview, preview.request == request {
           if let image = preview.image {
-            Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: limit)
+            Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: displayLimit ?? limit)
               .accessibilityLabel("Image excerpt")
           } else {
             Text("Image unavailable").font(.caption).foregroundStyle(.secondary)

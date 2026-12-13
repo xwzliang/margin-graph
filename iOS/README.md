@@ -212,8 +212,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   **Passage** to add another highlight from the same PDF, or attach the first
   passage to an unassigned card. **Title** replaces the title and **Notes**
   appends text on any card in this notebook. Review the draft before saving.
-- Open **Passages** on a card to edit, reorder or remove passages, or save
-  and jump to a source page. **Done** returns to the draft. **Cancel** on
+- The card editor shows the full **Excerpt** between the title and
+  comments. Scroll the card for longer excerpts. Tap a single excerpt
+  to edit it directly. For a card with linked passages, tap the preview
+  or **Passages** to edit, reorder or remove passages, or save and jump
+  to a source page. **Done** returns to the draft. **Cancel** on
   the card discards the changes. Separately edited excerpt wording stays
   independent until you choose **Use passage text instead**. The source PDF
   stays unchanged.
@@ -300,7 +303,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   The card links to the selected area, or to the page for a whole-page
   scan. Undo and Redo work for both. The PDF stays unchanged.
 - On an existing image card, **Recognize text** lets you append to the excerpt
-  or replace it. Tap **Apply**, then save the card. If automatic recognition
+  or replace it. Tap **Apply**, then save the card. Cards with text show
+  a compact preview above the excerpt. Tap **Expand image** to inspect
+  the scan and **Collapse image** to return to the text. If recognition
   misses words, choose a supported language and tap **Recognize again**.
   Check reading order on multi-column pages. Smaller crops often help.
 - In an audio or video notebook, **Excerpt 30s** saves the passage starting

@@ -219,6 +219,26 @@ struct MobileApp: App {
                 title: "Reading", notesText: "Page note", startPage: 0))
               try self.refresh()
             }
+          } else if CommandLine.arguments.contains("-sampleLongExcerpt") {
+            load(sample) { book in
+              guard let topic = try fixture.allTopics().first else { return }
+              let parts = [
+                ExcerptSegment(text: """
+                  At low tide the marker was visible.
+                  The water reached the first notch.
+                  The wind was blowing offshore.
+                  """),
+                ExcerptSegment(text: """
+                  By noon the marker was submerged.
+                  The second notch was under water.
+                  Record the next reading at sunset.
+                  """)
+              ]
+              try fixture.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Tide readings",
+                highlightText: parts.map(\.text).joined(separator: "\n\n"), notesText: "Check the marker.",
+                startPage: 0, colorIndex: 2, excerptSegments: parts))
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleTable") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }

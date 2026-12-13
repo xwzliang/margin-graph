@@ -92,12 +92,7 @@ public struct CardEditorSheet: View {
                     // Excerpt (Read-only preview from PDF)
                     if !card.highlightText.isEmpty {
                         CardEditorSection("Excerpt") {
-                            Text(card.highlightText)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color(white: 0.95), in: RoundedRectangle(cornerRadius: 6))
+                            CardExcerptPreview(text: card.highlightText)
                         }
                     }
 
@@ -179,6 +174,30 @@ public struct CardEditorSheet: View {
         } catch {
             saveError = error.localizedDescription
         }
+    }
+}
+
+struct CardExcerptBox: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(white: scheme == .dark ? 0.16 : 0.95), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+struct CardExcerptPreview: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("cardEditor.excerpt")
+            .modifier(CardExcerptBox())
     }
 }
 

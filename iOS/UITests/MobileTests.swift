@@ -3591,6 +3591,47 @@ extension MobileTests {
     add(map)
   }
 
+  func testLongExcerptInCardEditor() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    app.launchArguments = ["-isolatedStudyTest", "-sampleLongExcerpt"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    app.buttons["Tide readings"].firstMatch.tap()
+    openSelectedEditor(app)
+    let form = app.collectionViews["cardEditor.form"].firstMatch
+    let preview = form.staticTexts["cardEditor.excerpt"].firstMatch
+    let passages = form.buttons["Passages"].firstMatch
+    XCTAssertTrue(passages.waitForExistence(timeout: 5))
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Long excerpt"
+    shot.lifetime = .keepAlways
+    add(shot)
+    XCTAssertTrue(preview.exists)
+    XCTAssertTrue(preview.label.hasPrefix("At low tide"))
+    XCTAssertTrue(preview.label.hasSuffix("at sunset."))
+    XCTAssertGreaterThan(preview.frame.height, 6 * 14)
+    XCTAssertTrue(form.frame.contains(preview.frame))
+    XCTAssertGreaterThanOrEqual(passages.frame.height, 44)
+    XCTAssertTrue(form.frame.contains(passages.frame))
+    XCTAssertLessThanOrEqual(passages.frame.maxY, preview.frame.minY)
+    let saved = preview.label
+    passages.tap()
+    app.buttons["Move down"].firstMatch.tap()
+    app.buttons["Done"].tap()
+    XCTAssertTrue(preview.waitForExistence(timeout: 5))
+    XCTAssertTrue(preview.label.hasPrefix("By noon"))
+    XCTAssertTrue(preview.label.hasSuffix("offshore."))
+    app.buttons["Cancel"].tap()
+    openSelectedEditor(app)
+    XCTAssertEqual(preview.label, saved)
+  }
+
   func testPassages() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -3935,9 +3976,9 @@ extension MobileTests {
     search.typeText("proofreadscan\n")
     tap("Image · Page 1")
     openSelectedEditor(app)
-    // The outline behind the editor can expose a second, small thumbnail.
-    // Check the full preview repeatedly after reopening the filtered card.
-    let previews = app.images.matching(NSPredicate(format: "label == 'Image excerpt'"))
+    // Scope the query to the sheet so the outline's thumbnail cannot pass it.
+    let form = app.collectionViews["cardEditor.form"].firstMatch
+    let previews = form.images.matching(NSPredicate(format: "label == 'Image excerpt'"))
     func editorImage() -> CGRect? {
       previews.allElementsBoundByIndex.map(\.frame).first { $0.height > 100 }
     }
@@ -3945,6 +3986,12 @@ extension MobileTests {
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: loaded, object: app)],
                                   timeout: 8), .completed)
     guard let initial = editorImage() else { return XCTFail("Missing editor preview") }
+    let excerpt = form.descendants(matching: .any)["cardEditor.excerptInput"].firstMatch
+    XCTAssertTrue(excerpt.waitForExistence(timeout: 4))
+    XCTAssertTrue((excerpt.value as? String)?.contains("proofreadscan") == true)
+    XCTAssertTrue(form.frame.contains(initial))
+    XCTAssertTrue(form.frame.contains(excerpt.frame))
+    XCTAssertLessThanOrEqual(initial.maxY, excerpt.frame.minY)
     func capturePreview(_ title: String) {
       let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
       shot.name = title
@@ -3958,7 +4005,29 @@ extension MobileTests {
       XCTAssertEqual(editorImage(), initial, "The image row collapsed or moved while idle")
     } while Date() < deadline
     capturePreview("Filtered scan after three seconds")
-    tap("Recognize text")
+    let expand = form.buttons["Expand image"].firstMatch
+    XCTAssertTrue(expand.isHittable && form.frame.contains(expand.frame))
+    XCTAssertGreaterThanOrEqual(expand.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(expand.frame.height, 44)
+    expand.tap()
+    let collapse = form.buttons["Collapse image"].firstMatch
+    XCTAssertTrue(collapse.waitForExistence(timeout: 4) && form.frame.contains(collapse.frame))
+    XCTAssertGreaterThan(editorImage()?.height ?? 0, initial.height * 2)
+    capturePreview("Expanded scan")
+    collapse.tap()
+    XCTAssertTrue(expand.waitForExistence(timeout: 4))
+    XCTAssertEqual(editorImage(), initial)
+    XCTAssertTrue((excerpt.value as? String)?.contains("proofreadscan") == true)
+    let length = (excerpt.value as? String ?? "").count
+    excerpt.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.94)).tap()
+    excerpt.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: length))
+    XCTAssertTrue(excerpt.exists)
+    XCTAssertEqual(excerpt.value as? String ?? "", "")
+    XCTAssertTrue(expand.exists)
+    excerpt.typeText("Temporary correction")
+    XCTAssertEqual(excerpt.value as? String, "Temporary correction")
+    assertWritingFieldVisible(excerpt, in: app)
+    tapCardEditorButton("Recognize text", in: app)
     XCTAssertTrue(again.waitForExistence(timeout: 60))
     tap("Replace")
     tap("Apply")
