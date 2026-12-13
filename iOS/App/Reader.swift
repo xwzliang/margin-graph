@@ -23,7 +23,7 @@ private final class HighlightTap: UITapGestureRecognizer {
 // SwiftUI can resize both axes at once when rotating a split notebook. Capture
 // the reading position before PDFKit sees the new bounds and repaginates.
 final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
-  let pdf: PDFView
+  let pdf: NotebookPDFView
   let handles: HighlightHandles
   let selectionBar: PDFSelectionBar
   let captureOverlay: PDFCaptureOverlay
@@ -124,7 +124,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     NotificationCenter.default.post(name: .readerPageActivity, object: pdf)
   }
 
-  init(_ pdf: PDFView) {
+  init(_ pdf: NotebookPDFView) {
     self.pdf = pdf
     captureOverlay = PDFCaptureOverlay(pdf: pdf)
     handles = HighlightHandles(pdf: pdf)
@@ -153,11 +153,14 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
       scroll.panGestureRecognizer.addTarget(self, action: #selector(readerScrolled))
     }
     guard pdf.superview === self, !bounds.isEmpty else { return }
-    defer { (pdf as? NotebookPDFView)?.restoreReadingOffsetIfReady() }
+    defer { pdf.restoreReadingOffsetIfReady() }
     guard pdf.frame != bounds else { return }
-    let page = pdf.currentPage
-    let destination = readingPosition()
+    let previous = pdf.preservedAnchor
+    let page = previous?.page ?? pdf.currentPage
+    let destination = previous?.destination ?? readingPosition()
     let passage = selectionBar.visiblePassage
+    pdf.isRestoringPosition = destination != nil
+    defer { pdf.isRestoringPosition = false }
     pdf.frame = bounds
     guard let destination, destination.page?.document === pdf.document else { return }
     pdf.layoutIfNeeded()
@@ -177,6 +180,8 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
         scroll.scrollRectToVisible(scroll.convert(rect, from: pdf).insetBy(dx: -22, dy: -44), animated: false)
       }
     }
+    pdf.layoutIfNeeded()
+    pdf.rememberAnchor(destination, page: page)
   }
 
   private func readingPosition() -> PDFDestination? {
@@ -190,7 +195,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
 }
 
 struct PDFSurface: UIViewRepresentable {
-  let view: PDFView
+  let view: NotebookPDFView
   var passage: HighlightPassage? = nil
   var save: ((HighlightResize) -> Void)? = nil
   var textTool: MarginNotePDFTool?
@@ -330,12 +335,63 @@ private struct PageCards: Identifiable {
   var hidesPageNumbers = false
   var pendingReadingOffset: PDFDestination?
 
+  // A tall pane can fit the whole document. PDFKit then clamps the scroll
+  // offset and may pick a different current page. Retain the requested
+  // corner across resizes only while the resulting viewport is unchanged.
+  fileprivate struct ReadingAnchor {
+    let destination: PDFDestination
+    let page: PDFPage?
+    let offset: CGPoint
+    let scale: CGFloat
+  }
+  private var anchor: ReadingAnchor?
+  fileprivate var isRestoringPosition = false
+
+  fileprivate var preservedAnchor: ReadingAnchor? {
+    guard let anchor, anchor.destination.page?.document === document,
+          displayMode == .singlePageContinuous, let scroll = documentView?.enclosingScroll,
+          abs(scroll.contentOffset.x - anchor.offset.x) < 1,
+          abs(scroll.contentOffset.y - anchor.offset.y) < 1,
+          scaleFactor == anchor.scale else {
+      self.anchor = nil
+      return nil
+    }
+    return anchor
+  }
+
+  fileprivate func rememberAnchor(_ destination: PDFDestination, page: PDFPage?) {
+    guard let scroll = documentView?.enclosingScroll else { return }
+    anchor = ReadingAnchor(destination: destination, page: page, offset: scroll.contentOffset, scale: scaleFactor)
+  }
+
+  fileprivate func beginNavigation() {
+    pendingReadingOffset = nil
+    anchor = nil
+  }
+
+  var readingPage: PDFPage? {
+    if isRestoringPosition { return nil }
+    return preservedAnchor?.page ?? currentPage
+  }
+
   func restoreReadingOffsetIfReady() {
     guard let destination = pendingReadingOffset, destination.page?.document === document,
           superview != nil, !bounds.isEmpty else { return }
-    pendingReadingOffset = nil
+    beginNavigation()
+    isRestoringPosition = true
+    defer { isRestoringPosition = false }
     layoutIfNeeded()
     go(to: destination)
+    layoutIfNeeded()
+    rememberAnchor(destination, page: destination.page)
+  }
+
+  fileprivate func positionForSaving() -> (index: Int, offset: CGFloat)? {
+    if let destination = preservedAnchor?.destination, let page = destination.page, let document {
+      let box = page.bounds(for: .cropBox)
+      return (document.index(for: page), min(box.height, max(0, box.maxY - destination.point.y)))
+    }
+    return visibleReadingPosition()
   }
 
   func visibleReadingPosition() -> (index: Int, offset: CGFloat)? {
@@ -435,7 +491,7 @@ extension PDFView {
     guard let book else { return }
     if displayMode == .singlePage, view.document?.page(at: page) != nil {
       save(book.md5, page, 0)
-    } else if let position = view.visibleReadingPosition() {
+    } else if let position = view.positionForSaving() {
       save(book.md5, position.index, position.offset)
     }
   }
@@ -488,7 +544,7 @@ extension PDFView {
     }
   }
   func show(_ book: Document?, library: Library, cards: [NoteCard], page target: Int? = nil) {
-    view.pendingReadingOffset = nil
+    view.beginNavigation()
     if let previous = self.book { trails[previous.id] = trail }
     self.book = book
     query = ""
@@ -541,7 +597,7 @@ extension PDFView {
     guard let pdf = view.document, let target = destination.page, target.document === pdf else { return }
     let index = pdf.index(for: target)
     guard (0..<pdf.pageCount).contains(index) else { return }
-    view.pendingReadingOffset = nil
+    view.beginNavigation()
     trail.visit(from: page, to: index)
     view.go(to: destination)
     page = index
@@ -553,7 +609,7 @@ extension PDFView {
   }
 
   private func displayPage(_ index: Int) {
-    view.pendingReadingOffset = nil
+    view.beginNavigation()
     guard let pdf = view.document, let p = pdf.page(at: max(0, min(index, pdf.pageCount - 1)))
     else { return }
     view.go(to: p)
@@ -633,6 +689,7 @@ extension PDFView {
       view.highlightedSelections = [marker]
     }
     let origin = page
+    view.beginNavigation()
     view.setCurrentSelection(match, animate: true)
     view.go(to: match)
     // In a tall split pane both pages may already be visible. PDFKit can
@@ -746,7 +803,7 @@ extension PDFView {
 
   func reveal(_ card: NoteCard, at target: HighlightRect? = nil) {
     guard let pdf = view.document else { return }
-    view.pendingReadingOffset = nil
+    view.beginNavigation()
     let lines = imageTextLines[card.id] ?? card.lines(in: pdf)
     if let line = target.flatMap({ lines.contains($0) ? $0 : nil }) ?? lines.first,
       let page = pdf.page(at: line.page) {
@@ -1562,7 +1619,7 @@ struct Reader: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: pages.view)) {
       _ in
-      guard let p = pages.view.currentPage, let pdf = pages.view.document, pages.book != nil
+      guard let p = pages.view.readingPage, let pdf = pages.view.document, pages.book != nil
       else { return }
       let index = pdf.index(for: p)
       guard index < pdf.pageCount else { return }

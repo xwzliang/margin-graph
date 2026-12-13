@@ -587,7 +587,7 @@ private struct ReviewSource: View {
               .onReceive(
                 NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: pages.view)
               ) { _ in
-                guard let page = pages.view.currentPage else { return }
+                guard let page = pages.view.readingPage else { return }
                 let index = pdf.index(for: page)
                 if index < pdf.pageCount { pages.page = index }
               }

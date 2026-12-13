@@ -3604,6 +3604,69 @@ extension StudyTests {
     XCTAssertEqual(try XCTUnwrap(next.view.visibleReadingPosition()).offset, 0, accuracy: 2)
   }
 
+  @MainActor func testReadingOffsetSurvivesAViewportThatFitsTheEntirePDF() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let pages = Pages()
+    let view = pages.view
+    let host = ReaderPDFHost(view)
+    func resize(_ height: CGFloat) {
+      host.frame = CGRect(x: 0, y: 0, width: 500, height: height)
+      host.layoutIfNeeded()
+      view.layoutIfNeeded()
+    }
+    resize(400)
+    pages.show(book, library: library, cards: [])
+    let pdf = try XCTUnwrap(view.document)
+    let first = try XCTUnwrap(pdf.page(at: 0))
+    let second = try XCTUnwrap(pdf.page(at: 1))
+    view.autoScales = false
+    view.scaleFactor = 1
+    let top = first.bounds(for: .cropBox).maxY
+    view.go(to: PDFDestination(page: first, at: CGPoint(x: 0, y: top - 90)))
+    view.layoutIfNeeded()
+    let start = try XCTUnwrap(view.readingPositionAtTop())
+    XCTAssertEqual(start.offset, 90, accuracy: 2)
+    resize(1350)
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 0, accuracy: 2)
+    XCTAssertTrue(view.readingPage === first)
+    var saved: Double?
+    pages.schedulePositionSave { _, _, offset in saved = offset }
+    pages.flushPosition { _, index, offset in
+      XCTAssertEqual(index, 0)
+      saved = offset
+    }
+    XCTAssertEqual(try XCTUnwrap(saved), start.offset, accuracy: 2)
+    resize(400)
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, start.offset, accuracy: 2)
+
+    let scroll = try XCTUnwrap(view.documentView?.enclosingScroll)
+    scroll.contentOffset.y += 60
+    view.layoutIfNeeded()
+    let moved = try XCTUnwrap(view.readingPositionAtTop())
+    XCTAssertGreaterThan(moved.offset, start.offset + 40)
+    resize(1350)
+    resize(400)
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, moved.offset, accuracy: 2)
+
+    resize(1350)
+    pages.go(1)
+    resize(400)
+    XCTAssertTrue(view.currentPage === second)
+
+    // Reopen while both pages fit. The offset should take effect as
+    // soon as the pane becomes short enough to scroll there again.
+    var reopened = book
+    reopened.lastPageOffsetY = try XCTUnwrap(saved)
+    resize(1600)
+    pages.show(reopened, library: library, cards: [])
+    XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 0, accuracy: 2)
+    resize(400)
+    let restored = try XCTUnwrap(view.readingPositionAtTop())
+    XCTAssertEqual(restored.index, 0)
+    XCTAssertEqual(restored.offset, start.offset, accuracy: 2)
+  }
+
   @MainActor func testResizeKeepsTheVisibleTailOfThePreviousPage() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

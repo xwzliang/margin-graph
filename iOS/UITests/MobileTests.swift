@@ -5772,6 +5772,86 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testCropCancellationKeepsReadingOffset() {
+    checkReadingOffsetAfterRotation(.cancel)
+  }
+
+  func testCropSwipeDismissalKeepsReadingOffset() {
+    checkReadingOffsetAfterRotation(.swipe)
+  }
+
+  func testPDFRotationRoundTripKeepsReadingOffset() {
+    checkReadingOffsetAfterRotation(.reader)
+  }
+
+  private enum RotationPath: String { case reader = "Reader", cancel = "Crop cancel", swipe = "Crop swipe" }
+
+  private func checkReadingOffsetAfterRotation(_ path: RotationPath) {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    device.orientation = .landscapeLeft
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let first = pdfTab(at: "1 / 2", in: app)
+    let heading = app.otherElements["Field notes"].firstMatch
+    XCTAssertTrue(first.waitForExistence(timeout: 6) && heading.waitForExistence(timeout: 5))
+    let initial = heading.frame.midY
+    let start = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)),
+                withVelocity: .slow, thenHoldForDuration: 0.4)
+    let scrolled = heading.frame.midY
+    XCTAssertLessThan(scrolled, initial - 15)
+    func capture(_ stage: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = path.rawValue + " " + stage
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    capture("before rotation")
+    let page = app.otherElements["Page crop"].firstMatch
+    if path != .reader {
+      app.buttons["Crop Excerpt"].firstMatch.tap()
+      XCTAssertTrue(page.waitForExistence(timeout: 6))
+    }
+    for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+      device.orientation = orientation
+      let ready = NSPredicate { _, _ in
+        let bounds = app.frame
+        guard (bounds.width > bounds.height) == orientation.isLandscape else { return false }
+        if path == .cancel || (path == .swipe && orientation == .portrait) {
+          return page.exists && bounds.contains(page.frame) && app.buttons["Cancel"].isHittable
+        }
+        return app.scrollViews["document.tabs"].exists
+      }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: app)],
+                                    timeout: 6), .completed)
+      if orientation == .portrait {
+        capture("portrait")
+        if path == .swipe {
+          let bar = app.navigationBars["Crop Excerpt"]
+          let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+          let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92))
+          start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+          XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+        }
+      }
+    }
+    if path == .cancel {
+      app.buttons["Cancel"].tap()
+      XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+    }
+    let restored = NSPredicate { _, _ in
+      first.exists && heading.exists && abs(heading.frame.midY - scrolled) <= 4
+    }
+    let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: app)], timeout: 5)
+    capture("after rotation")
+    XCTAssertEqual(result, .completed, "Heading was at \(scrolled), now \(heading.exists ? heading.frame.midY : -1)")
+  }
+
   func testReopenPDFAtReadingOffset() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

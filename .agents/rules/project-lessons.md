@@ -3348,3 +3348,19 @@ After inserting the reviewed crop, reveal the card when its source page
 has changed or its region is offscreen. Leave a visible crop in place.
 Check both the PDF page number and the saved toolbar after rotating twice,
 then undo and redo the capture and inspect the saved image.
+
+### Keep the requested reading point across tall PDF layouts
+
+On the Mini, a two-page document can fit entirely in a portrait split.
+PDFKit clamps the scroll offset to zero and can report the second page
+as current. Recomputing the next resize from that temporary position
+moved the heading 681.5 points offscreen in landscape. This happened
+with the crop sheet closed as well as after Cancel.
+
+Remember the requested page-space corner and active page together
+with the scroll offset and scale PDFKit actually displayed. While that
+viewport is unchanged, use the requested position for the next resize
+and for saving. Ignore intermediate page notifications during layout.
+Clear the remembered position on navigation, even if both pages fit and
+the jump cannot move the scroll view. Test the actual PDF coordinates
+after shrinking, not just the value returned for persistence.
