@@ -3316,6 +3316,20 @@ after SwiftUI installs that layout. Reading a live toolbar binding from
 an earlier frame can leave an iPad match about 27 points off center.
 Test by switching twice between Title Only and Content Only at non-unit zoom.
 
+### PDF passage actions beside the split divider
+
+On an equal iPhone split, the selection toolbar could fit inside the PDF
+and still overlap the divider buttons by 13 to 15 points. Reserve their
+full touch targets, including the restore button when a pane is hidden.
+Use the same grip center as the workspace and resolve it in the PDF
+viewport during layout. Scrolling needs no SwiftUI geometry updates.
+
+Keep the strip close to a Find match by using the gap normally reserved
+for selection handles. Check the selected pages and bounds first, and
+preserve the full clearance for draggable handles. Exercise both pane
+orders, compare the accessibility frames and tap the last action after
+a tab switch. A visible button can still lose part of its touch target.
+
 ### Keeping PDF selection actions visible in narrow panes
 
 Measure the rendered row, including the two iOS actions after Research

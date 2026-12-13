@@ -2,6 +2,29 @@ import SwiftUI
 
 extension EnvironmentValues {
   @Entry var mapScrollbarClearance = MapScrollbars.Clearance()
+  @Entry var pdfGrip: PDFPaneGrip? = nil
+}
+
+// The PDF fills the pane below the tabs. Resolve the grip in that viewport
+// at layout time so scrolling the document never changes SwiftUI state.
+enum PDFPaneGrip: Equatable {
+  case side(height: CGFloat, leading: Bool, restore: Bool)
+  case bottom
+
+  func frame(in bounds: CGRect) -> CGRect {
+    let size = NotebookDivider.touchSize
+    switch self {
+    case .side(let height, let leading, let restore):
+      let header = height - bounds.height
+      guard let center = NotebookDivider.gripCenter(height: height, below: header) else { return .null }
+      let width = restore ? size : NotebookDivider.reach
+      return CGRect(x: leading ? bounds.minX : bounds.maxX - width,
+                    y: bounds.minY + center - header - size / 2, width: width, height: size)
+    case .bottom:
+      return CGRect(x: bounds.midX - NotebookDivider.reach, y: bounds.maxY - size / 2,
+                    width: 2 * NotebookDivider.reach, height: size / 2)
+    }
+  }
 }
 
 // Measure the actual notebook window, including Split View and Stage Manager.
@@ -36,6 +59,13 @@ struct PaneSplit {
   var divider: CGFloat { reversed ? available - document : document }
   var documentStart: CGFloat { reversed ? divider + Self.gap : 0 }
   var cardsStart: CGFloat { reversed ? 0 : divider + Self.gap }
+
+  func pdfGrip(height: CGFloat, both: Bool, restore: Bool) -> PDFPaneGrip? {
+    guard both || restore else { return nil }
+    // In a lower document pane the header already separates the PDF from the divider.
+    if !across { return reversed ? nil : .bottom }
+    return .side(height: height, leading: reversed, restore: restore)
+  }
 
   func documentDelta(_ translation: CGFloat) -> CGFloat { reversed ? -translation : translation }
 
@@ -386,6 +416,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         NotebookPanes(split: split) {
           if reading || both {
             source(wide, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
+              .environment(\.pdfGrip, split.pdfGrip(height: size.height, both: both, restore: showRestore))
               .clipped().contentShape(Rectangle())
               .transformAnchorPreference(key: OptionsAnchor.self, value: .bounds) { $0[.documentPane] = $1 }
           }

@@ -7616,6 +7616,7 @@ extension MobileTests {
       let frame = actions.frame
       XCTAssertTrue(app.frame.contains(frame))
       XCTAssertGreaterThanOrEqual(frame.minX, divider.frame.midX)
+      checkPassageClearance(actions, in: app)
       XCTAssertEqual(frame.height, rows * 44, accuracy: 1)
       for name in ["Copy", "color-0", "color-4", "Add Comment", "Add Tag", "Research", "Excerpt", "Use selection in card"] {
         let button = actions.buttons["pdf-selection-" + name].firstMatch
@@ -7638,6 +7639,15 @@ extension MobileTests {
     XCTAssertTrue(field.waitForNonExistence(timeout: 4))
   }
 
+  private func checkPassageClearance(_ actions: XCUIElement, in app: XCUIApplication) {
+    for name in ["Collapse document", "Resize panes", "Collapse study pane"] {
+      let target = app.descendants(matching: .any)[name].firstMatch
+      XCTAssertTrue(target.exists, name)
+      XCTAssertFalse(actions.frame.intersects(target.frame),
+                     "Action strip \(actions.frame) overlaps \(name) \(target.frame)")
+    }
+  }
+
   func testPDFSearchAcrossTabs() {
     checkPDFSearchTabs(keepingFindOpen: true)
   }
@@ -7653,7 +7663,8 @@ extension MobileTests {
     device.orientation = .landscapeLeft
     defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs", "-mixedPageSizes"]
+    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs", "-mixedPageSizes",
+                           "-documentRight", "NO", "-stackNotebookPanes", "NO", "-notebookWidthFraction", "0.5"]
     app.launch()
     openStudy(app)
     let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
@@ -7699,6 +7710,15 @@ extension MobileTests {
     if keepingFindOpen {
       checkMatch()
       capture("Find on return")
+      let actions = app.scrollViews["PDF selection actions"].firstMatch
+      XCTAssertTrue(actions.waitForExistence(timeout: 5))
+      checkPassageClearance(actions, in: app)
+      let reuse = actions.buttons["pdf-selection-Use selection in card"].firstMatch
+      XCTAssertTrue(reuse.isHittable && actions.frame.contains(reuse.frame))
+      tapVisibleCenter(reuse, in: app)
+      XCTAssertTrue(app.navigationBars["Use selection"].waitForExistence(timeout: 5))
+      app.buttons["Cancel"].firstMatch.tap()
+      XCTAssertTrue(companion.isSelected)
     } else {
       XCTAssertFalse(field.exists)
       XCTAssertTrue(match.waitForExistence(timeout: 5))

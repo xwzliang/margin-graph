@@ -176,7 +176,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   document actions**. Search results work as selections. Share an annotated
   copy from **Document Options → More document actions**.
 - The toolbar points to the end of a dragged selection or flips above its
-  start when space is tight. In a narrow pane, the actions wrap into
+  start when space is tight. It moves clear of the split divider and the
+  **Restore Split View** button so you can tap the actions at either end.
+  In a narrow pane, the actions wrap into
   groups so **Excerpt** and **Use selection in card** stay together.
   Swipe sideways if there is too little height for another row.
   Widen the pane to see the full row again. Rotating keeps an onscreen

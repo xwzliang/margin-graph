@@ -195,6 +195,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
 }
 
 struct PDFSurface: UIViewRepresentable {
+  @Environment(\.pdfGrip) private var grip
   let view: NotebookPDFView
   var passage: HighlightPassage? = nil
   var save: ((HighlightResize) -> Void)? = nil
@@ -220,6 +221,7 @@ struct PDFSurface: UIViewRepresentable {
     uiView.textTool = textTool
     uiView.captureOverlay.save = capture
     uiView.handles.save = save
+    uiView.selectionBar.grip = grip
     uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction,
                                  passage: passage, saved: savedHighlight, savedAction: savedAction)
   }

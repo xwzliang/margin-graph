@@ -2759,6 +2759,60 @@ extension StudyTests {
     }
   }
 
+  @MainActor func testPassageToolbarClearsDividerAndRestoreTargets() throws {
+    let bounds = CGRect(x: 0, y: 0, width: 366, height: 240)
+    let line = CGRect(x: 4, y: 8, width: 320, height: 18)
+    let row = CGSize(width: 350, height: 44)
+    let original = try XCTUnwrap(PDFSelectionBar.placement(in: bounds, first: line, last: line, size: row))
+    for leading in [false, true] {
+      let split = PaneSplit(size: CGSize(width: 733, height: 372), across: true, fraction: 0.5, reversed: leading)
+      for restore in [false, true] {
+        let grip = try XCTUnwrap(split.pdfGrip(height: 372, both: !restore, restore: restore))
+        let target = grip.frame(in: bounds)
+        XCTAssertEqual(target.midY, 96)
+        XCTAssertEqual(target.width, restore ? 44 : 50)
+        XCTAssertEqual(leading ? target.minX : target.maxX, leading ? bounds.minX : bounds.maxX)
+        XCTAssertTrue(original.frame.intersects(target))
+        let placed = try XCTUnwrap(PDFSelectionBar.placement(in: bounds, first: line, last: line,
+                                                            size: row, avoiding: target))
+        XCTAssertEqual(placed.frame.width, row.width)
+        XCTAssertGreaterThan(placed.frame.minY, target.maxY)
+        XCTAssertEqual(placed.edge, placed.frame.minY)
+        let match = CGRect(x: 24, y: 0, width: 150, height: 22)
+        let tight = try XCTUnwrap(PDFSelectionBar.placement(in: bounds, first: match, last: match,
+          size: row, avoiding: target, isFindMatch: true))
+        XCTAssertLessThan(tight.frame.maxY, target.minY)
+        XCTAssertGreaterThanOrEqual(tight.frame.minY, match.maxY + PDFPassageStyle.arrowHeight)
+        let narrow = try XCTUnwrap(PDFSelectionBar.placement(in: bounds, first: line, last: line,
+          size: CGSize(width: 200, height: 44), avoiding: target))
+        XCTAssertEqual(narrow.frame.minY, original.frame.minY)
+        XCTAssertFalse(narrow.frame.intersects(target))
+      }
+    }
+  }
+
+  @MainActor func testPassageToolbarAvoidsGripInShortAndStackedPanes() throws {
+    let pane = CGRect(x: 0, y: 0, width: 320, height: 88)
+    let line = CGRect(x: 0, y: 2, width: 200, height: 12)
+    let size = CGSize(width: 350, height: 44)
+    let grip = PDFPaneGrip.side(height: 220, leading: true, restore: false).frame(in: pane)
+    let short = try XCTUnwrap(PDFSelectionBar.placement(in: pane, first: line, last: line,
+      size: size, endKnob: CGPoint(x: 20, y: 17), avoiding: grip))
+    XCTAssertGreaterThanOrEqual(short.frame.minY, 39)
+    XCTAssertTrue(pane.contains(short.frame))
+    XCTAssertFalse(short.frame.intersects(grip))
+    XCTAssertLessThan(short.frame.width, pane.width - 8)
+    let split = PaneSplit(size: CGSize(width: 320, height: 520), across: false, fraction: 0.5, reversed: false)
+    let bottom = try XCTUnwrap(split.pdfGrip(height: 520, both: true, restore: false)).frame(in: pane)
+    let docked = try XCTUnwrap(PDFSelectionBar.placement(in: pane, first: line, last: pane, size: size,
+      avoiding: bottom))
+    XCTAssertNil(docked.edge)
+    XCTAssertTrue(pane.contains(docked.frame))
+    XCTAssertLessThan(docked.frame.maxY, bottom.minY)
+    XCTAssertEqual(docked.frame.width, 312)
+    XCTAssertNil(split.pdfGrip(height: 520, both: false, restore: false))
+  }
+
   @MainActor func testPassageToolbarTouchSizing() {
     func measure(large: Bool) -> CGSize {
       let view = UIHostingConfiguration {

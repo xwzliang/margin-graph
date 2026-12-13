@@ -26,6 +26,9 @@ struct SavedPDFHighlight: Equatable {
 @MainActor final class PDFSelectionBar: UIView {
   private let pdf: PDFView
   private let strip = UIScrollView()
+  var grip: PDFPaneGrip? {
+    didSet { if oldValue != grip { setNeedsLayout() } }
+  }
   private let pill = CAShapeLayer()
   private let tint = CAShapeLayer()
   private let endpoints = CAShapeLayer()
@@ -40,6 +43,7 @@ struct SavedPDFHighlight: Equatable {
   private var showingSaved = false
   private var savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)?
   private var pageBounds: [(PDFPage, CGRect)] = []
+  private var isFindMatch = false
   private var perform: ((PDFSelectionCommand) -> Void)?
   private var covers: (([HighlightRect]) -> Bool)?
   private var selectionLines: [HighlightRect] = []
@@ -147,6 +151,7 @@ struct SavedPDFHighlight: Equatable {
   private func refreshSelection(force: Bool, resetScroll: Bool = false) {
     let wasSaved = showingSaved
     pageBounds = []
+    isFindMatch = false
     selectionLines = []
     if perform != nil, let document = pdf.document, let selection = pdf.readableSelection(pdf.currentSelection) {
       pageBounds = selection.pages.compactMap { page in
@@ -156,6 +161,9 @@ struct SavedPDFHighlight: Equatable {
       }
       if !pageBounds.isEmpty {
         selectionLines = PDFHighlightResolver.lineRects(from: selection, document: document)
+        if let marker = pdf.highlightedSelections?.first, marker.pages == selection.pages {
+          isFindMatch = pageBounds.allSatisfy { marker.bounds(for: $0.0) == $0.1 }
+        }
       }
     }
     if perform != nil && draggedLines != selectionLines { (pdf as? NotebookPDFView)?.draggedLines = [] }
@@ -245,10 +253,12 @@ struct SavedPDFHighlight: Equatable {
       return bounds.contains(point) ? point : nil
     }
     let start = knob(true), end = knob(false)
+    let obstacle = grip?.frame(in: bounds) ?? .null
     func place(_ size: CGSize) -> Placement? {
       guard let first = visible.first, let last = visible.last else { return nil }
       return Self.placement(in: bounds, first: first, last: last, size: size,
-                            underline: showingSaved && saved?.emphasis != nil, startKnob: start, endKnob: end)
+                            underline: showingSaved && saved?.emphasis != nil, startKnob: start, endKnob: end,
+                            avoiding: obstacle, isFindMatch: isFindMatch)
     }
     func size(_ view: UIView) -> CGSize {
       CGSize(width: view.bounds.width + 2 * inset, height: view.bounds.height)
@@ -340,7 +350,8 @@ struct SavedPDFHighlight: Equatable {
   typealias Placement = (frame: CGRect, edge: CGFloat?, anchor: CGFloat)
 
   static func placement(in bounds: CGRect, first: CGRect, last: CGRect, size: CGSize,
-                        underline: Bool = false, startKnob: CGPoint? = nil, endKnob: CGPoint? = nil)
+                        underline: Bool = false, startKnob: CGPoint? = nil, endKnob: CGPoint? = nil,
+                        avoiding grip: CGRect = .null, isFindMatch: Bool = false)
     -> Placement? {
     let safe = bounds.insetBy(dx: 4, dy: 4)
     let width = min(safe.width, size.width)
@@ -352,25 +363,54 @@ struct SavedPDFHighlight: Equatable {
     let gap: CGFloat = underline ? 8 : 23
     let below = max(last.maxY, endKnob.map { $0.y + 22 } ?? (last.maxY + gap))
     let above = min(first.minY, startKnob.map { $0.y - 22 } ?? (first.minY - gap)) - height
-    let anchor: CGFloat, y: CGFloat, edge: CGFloat?
-    if underline && above >= safe.minY {
-      anchor = first.midX; y = above; edge = y + height
-    } else if below + height <= safe.maxY {
-      anchor = endKnob?.x ?? last.midX; y = below; edge = y
-    } else if above >= safe.minY {
-      anchor = startKnob?.x ?? first.midX; y = above; edge = y + height
-    } else {
-      // A selection can span every visible page. Dock inside the viewport
-      // so all actions remain reachable, even with both endpoints offscreen.
-      anchor = safe.midX; y = safe.maxY - height; edge = nil
-    }
     // Use the Mac margins where they fit, then spend that space on actions.
     let left = min(10, (bounds.width - width) / 2)
     let right = min(18, bounds.width - width - left)
-    let x = min(max(bounds.minX + left, anchor - width / 2), bounds.maxX - right - width)
-    let clearance = 3 * PDFPassageStyle.arrowHeight
-    let tip = min(max(x + clearance, anchor), x + width - clearance)
-    return (CGRect(x: x, y: y, width: width, height: height), edge, tip)
+    let blocked = grip.isNull ? CGRect.null : grip.insetBy(dx: -4, dy: -1)
+    enum Side { case above, below, docked }
+    func row(_ side: Side, allowScroll: Bool) -> Placement? {
+      let y: CGFloat, anchor: CGFloat
+      switch side {
+      case .above: y = above; anchor = startKnob?.x ?? first.midX
+      case .below: y = below; anchor = endKnob?.x ?? last.midX
+      case .docked: y = safe.maxY - height; anchor = safe.midX
+      }
+      guard y >= safe.minY, y + height <= safe.maxY else { return nil }
+      let x = min(max(bounds.minX + left, anchor - width / 2), bounds.maxX - right - width)
+      var frame = CGRect(x: x, y: y, width: width, height: height)
+      if frame.intersects(blocked) {
+        // Slide beside the grip first. If the row needs the whole width,
+        // move away from the passage, never across its handles.
+        let before = blocked.minX - safe.minX
+        let after = safe.maxX - blocked.maxX
+        let room = max(before, after)
+        let shifted = side == .below ? blocked.maxY : blocked.minY - height
+        // Find has no drag knobs. Spend its extra gap before detaching
+        // the row from the text, keeping space for the arrow itself.
+        let tight = side == .below ? blocked.minY - height : blocked.maxY
+        let clearsMatch = side == .below ? tight >= last.maxY + PDFPassageStyle.arrowHeight
+          : tight + height <= first.minY - PDFPassageStyle.arrowHeight
+        if room < width && isFindMatch && startKnob == nil && endKnob == nil && side != .docked && clearsMatch {
+          frame.origin.y = tight
+        } else if room < width && shifted >= safe.minY && shifted + height <= safe.maxY {
+          frame.origin.y = shifted
+        } else {
+          guard room >= width || (allowScroll && room >= 44) else { return nil }
+          frame.size.width = min(width, room)
+          frame.origin.x = before >= after ? blocked.minX - frame.width : blocked.maxX
+        }
+      }
+      let clearance = 3 * PDFPassageStyle.arrowHeight
+      let tip = min(max(frame.minX + clearance, anchor), frame.maxX - clearance)
+      let edge = side == .docked ? nil : (side == .below ? frame.minY : frame.maxY)
+      return (frame, edge, tip)
+    }
+    for allowScroll in [false, true] {
+      if let result = row(underline ? .above : .below, allowScroll: allowScroll)
+        ?? row(underline ? .below : .above, allowScroll: allowScroll) { return result }
+    }
+    // When the selection spans the viewport, dock a scrollable row.
+    return row(.docked, allowScroll: true)
   }
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
