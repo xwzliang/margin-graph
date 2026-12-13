@@ -5366,6 +5366,11 @@ extension MobileTests {
     XCTAssertTrue(create.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(create.frame))
     capture("Landscape library options")
+    let rows = ["Import MarginNote 3…", "Manage Libraries…", "New library",
+                "Import library folder", "Export library with files",
+                "Import SQLite snapshot", "Share database snapshot"]
+    let positions = rows.map { app.buttons[$0].firstMatch.frame.midY }
+    for (first, next) in zip(positions, positions.dropFirst()) { XCTAssertLessThan(first, next) }
     create.tap()
     app.alerts.buttons["Cancel"].firstMatch.tap()
     book.tap()
@@ -6877,6 +6882,90 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testManageLibrariesAliasDefaultAndSwitching() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    device.orientation = phone ? .portrait : .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleLibraryMove"]
+    app.launch()
+    func button(_ label: String) -> XCUIElement {
+      let item = app.buttons[label].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), label)
+      XCTAssertTrue(app.frame.insetBy(dx: -0.5, dy: -0.5).contains(item.frame), item.debugDescription)
+      return item
+    }
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    _ = button("book-Field notes")
+    openShelfMenu(phone ? "Libraries" : "Library options", in: app)
+    let manage = button("Manage Libraries…")
+    XCTAssertLessThan(button("Import MarginNote 3…").frame.midY, button("Archive").frame.midY)
+    XCTAssertLessThan(button("Archive").frame.midY, button("Reading").frame.midY)
+    XCTAssertLessThan(button("Reading").frame.midY, manage.frame.midY)
+    capture("Registered libraries")
+    manage.tap()
+    button("Set as Default").tap()
+    XCTAssertTrue(app.staticTexts["DEFAULT"].exists && app.staticTexts["ACTIVE"].exists)
+    capture("Manage Libraries")
+    button("Rename Library").tap()
+    let field = app.textFields["Library alias name"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText(" project")
+    device.orientation = phone ? .landscapeLeft : .portrait
+    let settled = NSPredicate { _, _ in
+      let window = app.frame
+      guard (window.width > window.height) == phone, field.exists else { return false }
+      return abs(field.frame.midX - window.midX - 25) <= 1 && field.frame.width > 350
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                  timeout: 6), .completed)
+    field.typeText("s")
+    XCTAssertEqual(field.value as? String, "Archive projects")
+    let save = button("Save")
+    XCTAssertTrue(save.isHittable)
+    let keyboard = app.keyboards.firstMatch
+    if keyboard.exists && !keyboard.frame.isEmpty {
+      XCTAssertFalse(keyboard.frame.intersects(save.frame))
+      XCTAssertFalse(keyboard.frame.intersects(field.frame))
+    }
+    capture("Library alias editing")
+    save.tap()
+    XCTAssertTrue(app.staticTexts["Archive projects"].waitForExistence(timeout: 5))
+    device.orientation = phone ? .portrait : .landscapeLeft
+    button("Rename Library").tap()
+    field.typeText(" discard")
+    button("Cancel").tap()
+    XCTAssertTrue(app.staticTexts["Archive projects"].exists)
+    button("Add Library…").tap()
+    _ = button("Import library folder")
+    capture("Add Library menu")
+    button("New library").tap()
+    app.alerts.buttons["Cancel"].firstMatch.tap()
+    openShelfMenu(phone ? "Libraries" : "Library options", in: app)
+    _ = button("Archive projects")
+    button("Switch to Default Library").tap()
+    _ = button("Try a sample PDF")
+    openShelfMenu("Libraries", in: app)
+    button("Manage Libraries…").tap()
+    button("Use Last Opened").tap()
+    XCTAssertFalse(app.staticTexts["DEFAULT"].exists)
+    button("Done").tap()
+    openShelfMenu("Libraries", in: app)
+    button("Manage Libraries…").tap()
+    XCTAssertFalse(app.staticTexts["DEFAULT"].exists)
+    button("Open Library").tap()
+    _ = button("book-Field notes")
+  }
+
   func testMoveToLibraryAndBack() {
     continueAfterFailure = false
     let app = XCUIApplication()

@@ -37,7 +37,34 @@ struct MobileApp: App {
   @Published var error: String?
   @Published var busy = false
   @Published var exportingPackage = false
-  private var defaults: UserDefaults { .standard }
+  private let defaults: UserDefaults
+  @Published private(set) var defaultLibraryID: UUID?
+
+  init(defaults: UserDefaults = .standard) {
+    self.defaults = defaults
+    if !CommandLine.arguments.contains("-isolatedStudyTest") {
+      defaultLibraryID = defaults.string(forKey: "defaultLibrary").flatMap(UUID.init(uuidString:))
+    }
+  }
+
+  var defaultLibrary: Library? { libraries.first { $0.id == defaultLibraryID } }
+
+  var startupLibrary: Library {
+    let last = defaults.string(forKey: "active")
+    return defaultLibrary ?? libraries.first { $0.id.uuidString == last } ?? libraries.first ?? library
+  }
+
+  func setDefaultLibrary(_ id: UUID?) {
+    guard id == nil || libraries.contains(where: { $0.id == id }) else { return }
+    defaultLibraryID = id
+    guard !CommandLine.arguments.contains("-isolatedStudyTest") else { return }
+    defaults.set(id?.uuidString, forKey: "defaultLibrary")
+  }
+
+  func renameLibrary(_ item: Library, alias: String) {
+    objectWillChange.send()
+    item.alias = alias
+  }
 
   func start() {
     #if DEBUG
@@ -406,8 +433,7 @@ struct MobileApp: App {
     #endif
     libraries = (defaults.stringArray(forKey: "libraries") ?? []).compactMap(UUID.init(uuidString:))
       .map(Library.init)
-    let current = libraries.first { $0.id.uuidString == defaults.string(forKey: "active") }
-    open(current ?? libraries.first ?? library)
+    open(startupLibrary)
   }
   func run(_ action: () throws -> Void) {
     do { try action() } catch { self.error = error.localizedDescription }
@@ -562,22 +588,41 @@ struct Shelf: View {
   @State private var tab = MainNavigationTab.document
   @State private var folder: UUID?
   @State private var importedBook: UUID?
+  @State private var managingLibraries = false
   @Environment(\.colorScheme) private var scheme
+
+  private func importLibrary(_ type: Selection) {
+    managingLibraries = false
+    selection = type
+    picking = true
+  }
+
+  private var newLibrary: some View {
+    Button("New library", systemImage: "plus") {
+      managingLibraries = false
+      creating = "library"
+    }
+  }
 
   private func libraries(sidebar: Bool) -> some View {
     Menu {
       Section("Libraries") {
+        marginNoteImport
         ForEach(store.libraries) { lib in
           Button {
             store.open(lib)
           } label: {
             Label(
               lib.displayName(in: store.libraries),
-              systemImage: lib.id == store.library.id ? "checkmark" : "books.vertical")
+              systemImage: lib.id == store.library.id ? "checkmark"
+                : lib.id == store.defaultLibraryID ? "star.fill" : "books.vertical")
           }
         }
-        Button("New library") { creating = "library" }
-        marginNoteImport
+        Button("Manage Libraries…", systemImage: "gearshape") { managingLibraries = true }
+        if let target = store.defaultLibrary, target.id != store.library.id {
+          Button("Switch to Default Library", systemImage: "house.fill") { store.open(target) }
+        }
+        newLibrary
         let originals = store.library.originalPackages
         if originals.count == 1, let original = originals.first {
           Button("Share original MarginNote file") { shareOriginal(original) }
@@ -595,18 +640,12 @@ struct Shelf: View {
             }
           }
         }
-        Button("Import library folder") {
-          selection = .importFolder
-          picking = true
-        }
+        Button("Import library folder") { importLibrary(.importFolder) }
         Button("Export library with files") {
           selection = .exportFolder
           picking = true
         }
-        Button("Import SQLite snapshot") {
-          selection = .snapshot
-          picking = true
-        }
+        Button("Import SQLite snapshot") { importLibrary(.snapshot) }
         Button("Share database snapshot") {
           store.run {
             let file = try SharedFile("MarginGraph.sqlite")
@@ -622,7 +661,7 @@ struct Shelf: View {
       } else {
         Label("Libraries", systemImage: "books.vertical")
       }
-    }
+    }.menuOrder(.fixed)
   }
 
   private func navigation(wide: Bool, short: Bool = false) -> some View {
@@ -696,7 +735,10 @@ struct Shelf: View {
   }
 
   private var marginNoteImport: some View {
-    Button("Import MarginNote 3…") { choosingDestination = true }
+    Button("Import MarginNote 3…", systemImage: "folder.badge.gearshape") {
+      managingLibraries = false
+      choosingDestination = true
+    }
   }
 
   private func choosePackage(current: Bool) {
@@ -954,6 +996,18 @@ struct Shelf: View {
           }
         }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         Button("Cancel", role: .cancel) {}
+      }
+    }
+    .allowsHitTesting(!managingLibraries)
+    .accessibilityHidden(managingLibraries)
+    .overlay {
+      if managingLibraries {
+        MobileLibraryManager(presented: $managingLibraries) {
+          newLibrary
+          marginNoteImport
+          Button("Import library folder") { importLibrary(.importFolder) }
+          Button("Import SQLite snapshot") { importLibrary(.snapshot) }
+        }
       }
     }
     .environment(\.showMarginNoteImport, $choosingDestination)

@@ -27,7 +27,16 @@ struct Library: Identifiable {
     let ext = book.isMedia ? URL(fileURLWithPath: book.filePath).pathExtension : "pdf"
     return root.appending(path: book.id.uuidString).appendingPathExtension(ext)
   }
-  var name: String { UserDefaults.standard.string(forKey: id.uuidString) ?? "My library" }
+  var originalName: String { UserDefaults.standard.string(forKey: id.uuidString) ?? "My library" }
+  var alias: String? {
+    get { UserDefaults.standard.string(forKey: "libraryAlias." + id.uuidString) }
+    nonmutating set {
+      let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+      UserDefaults.standard.set(trimmed?.isEmpty == false && trimmed != originalName ? trimmed : nil,
+                                forKey: "libraryAlias." + id.uuidString)
+    }
+  }
+  var name: String { alias ?? originalName }
 
   func open(copy: URL? = nil) throws -> Database {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

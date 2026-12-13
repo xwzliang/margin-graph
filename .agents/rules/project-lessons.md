@@ -1674,6 +1674,26 @@ Files action appeared as Save to Files on the simulators and 保存到“文件�
 on the physical iPhone. Check the specific action in both export tests.
 Opening a sheet alone does not establish that Files is available.
 
+### Library management and action order
+
+SwiftUI reversed the Libraries section on the iPad when the menu
+opened above its anchor. Set menuOrder(.fixed) on the menu and compare
+the rendered positions of actions on both the sidebar and header paths.
+Check the Add Library menu separately. A menu item can exist in the
+accessibility tree while it is outside the menu’s scroll viewport.
+
+Keep library aliases and the startup preference keyed by library UUID.
+The alias must leave the original name, database and source files intact.
+Prefer a registered default at launch and fall back to the last active
+library when it is absent. Opening another library must not overwrite
+the explicit startup choice. Keep UI fixtures from changing the user’s
+startup preference.
+
+When testing an alias edit across rotation, wait for the input to reach
+its new bounds and type again. XCTest can report an empty keyboard frame
+when there is no onscreen keyboard. Check visible keyboard overlap and
+exercise the Save button directly.
+
 ### Library navigation in short windows
 
 A landscape phone can have 734 points of usable width even with a

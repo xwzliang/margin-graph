@@ -398,6 +398,50 @@ final class StudyTests: XCTestCase {
 
   private let library = Library(id: UUID())
 
+  @MainActor func testStartupDefaultSurvivesLibraryChangesAndFallsBackWhenMissing() throws {
+    let suite = UUID().uuidString
+    let settings = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { settings.removePersistentDomain(forName: suite) }
+    let other = Library(id: UUID())
+    let original = Store(defaults: settings)
+    try original.activate(library, Database(inMemory: true))
+    try original.activate(other, Database(inMemory: true))
+    XCTAssertEqual(original.startupLibrary.id, other.id)
+    original.setDefaultLibrary(library.id)
+    XCTAssertEqual(original.library.id, other.id)
+    XCTAssertEqual(settings.string(forKey: "active"), other.id.uuidString)
+    let reopened = Store(defaults: settings)
+    reopened.libraries = [library, other]
+    XCTAssertEqual(reopened.startupLibrary.id, library.id)
+    reopened.setDefaultLibrary(UUID())
+    XCTAssertEqual(reopened.defaultLibrary?.id, library.id)
+    reopened.libraries = [other]
+    XCTAssertNil(reopened.defaultLibrary)
+    XCTAssertEqual(reopened.startupLibrary.id, other.id)
+    reopened.setDefaultLibrary(nil)
+    let lastOpened = Store(defaults: settings)
+    lastOpened.libraries = [library, other]
+    XCTAssertEqual(lastOpened.startupLibrary.id, other.id)
+  }
+
+  func testLibraryAliasPreservesOriginalNameIdentityAndDuplicateDisambiguation() {
+    let other = Library(id: UUID())
+    let original = library.originalName
+    let database = library.database
+    defer { library.alias = nil; other.alias = nil }
+    library.alias = "  Research  "
+    other.alias = "Research"
+    XCTAssertEqual(Library(id: library.id).name, "Research")
+    XCTAssertEqual(library.originalName, original)
+    XCTAssertEqual(library.database, database)
+    let items = [library, other]
+    XCTAssertNotEqual(library.displayName(in: items), other.displayName(in: items))
+    library.alias = "  "
+    XCTAssertNil(library.alias)
+    XCTAssertEqual(library.name, original)
+    XCTAssertEqual(other.displayName(in: items), "Research")
+  }
+
   override func setUpWithError() throws {
     try FileManager.default.createDirectory(at: library.root, withIntermediateDirectories: true)
   }

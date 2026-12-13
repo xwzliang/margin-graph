@@ -51,6 +51,16 @@ device builds. The Mac app still builds through Swift Package Manager.
   scrolls if the keyboard leaves too little height. Narrower windows keep
   navigation along the bottom. Rotating preserves selected books.
   The magnifying glass searches across sections.
+- Open **Libraries → Manage Libraries…** to see the active library, set a
+  startup default, or open another library. In a wide window the ellipsis
+  at the bottom of the sidebar also opens the library menu. **Rename Library**
+  sets a local alias. Clear it and save to restore the original name. No
+  files are renamed. **Set as Default** takes effect on the next launch.
+  Choose **Switch to Default Library** to open it now, or **Use Last Opened**
+  to resume opening the most recently used library at startup.
+  **Add Library…** creates a library or imports a copy from Files. The mobile
+  app keeps its own files, so the Mac actions for revealing an external
+  database in Finder and removing a shortcut to it do not apply here.
 - **Study** shows notebook covers and card counts. Sort by title or update
   date. **Reference** lists saved citations and notebooks without a citation.
   Tap a row to manage its BibTeX entry or the book icon to open the notebook.
