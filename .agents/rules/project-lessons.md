@@ -1324,6 +1324,12 @@ The study menu imports the file or directory selected in its open panel. Return 
 - **Reference layout**: Give the bibliography tabs a bounded height and allocate
   the remaining height to the list and detail panes. An unconstrained native split
   view can leave the list at the bottom of a tall shelf window.
+- **Reference selection during search**: Resolve the detail by citation key
+  against the active file. Filter only the list. On Mac, searching down to zero
+  results leaves the selected entry and Study actions open. Exercise that state
+  across rotation on iOS and clear the search to check the selected row returns.
+  Give the search completion button its own identifier because the keyboard
+  can expose an offscreen Done key with the same label in landscape.
 - **Reference study links**: Store notebook links in the active library by
   bibliography path and citation key. Update topics in place to keep their links.
   Org export updates the resolved entry in its own bibliography, preserving existing

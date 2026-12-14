@@ -7210,6 +7210,55 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testReferenceSelectionDuringSearchAndRotation() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    device.orientation = .landscapeLeft
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-sampleReview"]
+    app.launch()
+    openStudy(app)
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name)
+      XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(item.frame), item.debugDescription)
+      return item
+    }
+    button("library-Reference").tap()
+    button("Open sample bibliography").tap()
+    button("reference-reading").tap()
+    XCTAssertTrue(button("Open PDF & Mind Map").isHittable)
+    let row = button("reference-reading")
+    XCTAssertTrue(row.isSelected)
+    XCTAssertLessThan(row.frame.maxX, button("Edit…").frame.minX)
+    for name in ["Open Bibliography…", "New Bibliography…", "Reading.bib", "Close", "Reload", "Edit…"] {
+      XCTAssertGreaterThanOrEqual(button(name).frame.height, 43)
+    }
+    captureNotebookShelf("Reference workspace")
+    let search = app.textFields["Search title, author, citation key, or ISBN"].firstMatch
+    search.tap()
+    search.typeText("absent")
+    XCTAssertTrue(app.staticTexts["0 references"].waitForExistence(timeout: 5))
+    XCTAssertFalse(row.exists)
+    button("finish-reference-search").tap()
+    XCTAssertTrue(button("Edit…").isHittable)
+    XCTAssertTrue(button("Open PDF & Mind Map").isHittable)
+    captureNotebookShelf("Filtered reference")
+    device.orientation = .portrait
+    XCTAssertTrue(button("Edit…").isHittable)
+    captureNotebookShelf("Portrait reference")
+    device.orientation = .landscapeLeft
+    XCTAssertEqual(search.value as? String, "absent")
+    button("Clear search").tap()
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    XCTAssertTrue(row.isSelected)
+    button("finish-reference-search").tap()
+    button("Reload").tap()
+    XCTAssertTrue(button("Open PDF & Mind Map").isHittable)
+  }
+
   func testBibliographyWorkspace() {
     continueAfterFailure = false
     let app = XCUIApplication()

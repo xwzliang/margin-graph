@@ -63,6 +63,7 @@ struct ReferenceStudySection: View {
   let entry: BibTeXEntry
   let file: URL
   @Binding var destination: ReferenceDestination?
+  let copyToNotebook: () -> Void
   @State private var target: ReferenceStudyTarget?
   @State private var linking = false
   @State private var locating = false
@@ -70,26 +71,26 @@ struct ReferenceStudySection: View {
   @State private var failure: String?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("Study").font(.headline)
+    VStack(alignment: .leading, spacing: 0) {
+      Text("Study").font(.footnote.bold()).padding(.bottom, 8)
       if let target {
         Text(target.title ?? "Link a notebook or locate this reference’s PDF.")
-          .font(.callout).foregroundStyle(.secondary)
+          .font(.footnote).foregroundStyle(.secondary)
         if let pdf = target.attachment {
           Text(pdf.lastPathComponent).font(.caption).foregroundStyle(.secondary)
-          Button("Add PDF & Open Study") { importPDF(pdf, target: target) }.buttonStyle(.borderedProminent)
+          Button("Add PDF & Open Study") { importPDF(pdf, target: target) }.buttonStyle(ShelfButtonStyle(kind: .prominent, compact: true))
         }
         if target.document != nil || target.topic != nil {
           Button(target.document != nil ? "Open PDF & Mind Map" : "Open Mind Map") {
             store.run { destination = try store.openReference(entry, in: file, target: target) }
-          }.buttonStyle(.borderedProminent)
+          }.buttonStyle(ShelfButtonStyle(kind: .prominent, compact: true))
         }
-        ViewThatFits(in: .horizontal) {
-          HStack { actions(target) }
-          VStack(alignment: .leading) { actions(target) }
-        }.buttonStyle(.bordered)
       } else if failure == nil { ProgressView() }
-      if let failure { Text(failure).font(.callout).foregroundStyle(.secondary) }
+      if let failure { Text(failure).font(.footnote).foregroundStyle(.secondary) }
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) { actions }.fixedSize()
+        VStack(alignment: .leading, spacing: 0) { actions }
+      }.buttonStyle(ShelfButtonStyle())
     }
     .task(id: revision) {
       failure = nil
@@ -123,11 +124,14 @@ struct ReferenceStudySection: View {
     }
   }
 
-  @ViewBuilder private func actions(_ target: ReferenceStudyTarget) -> some View {
-    Button(target.isSaved ? "Change Link…" : "Link Notebook…") { linking = true }
-      .disabled(store.topics.isEmpty)
-    if target.document == nil {
-      Button("Locate PDF…") { locating = true }
+  @ViewBuilder private var actions: some View {
+    if let target {
+      Button(target.isSaved ? "Change Link…" : "Link Notebook…") { linking = true }
+        .disabled(store.topics.isEmpty)
+      if target.document == nil {
+        Button("Locate PDF…") { locating = true }
+      }
     }
+    Button("Copy to notebook…", action: copyToNotebook)
   }
 }

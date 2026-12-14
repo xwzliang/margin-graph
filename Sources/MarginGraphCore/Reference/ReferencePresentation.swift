@@ -2,6 +2,11 @@ import SwiftUI
 
 public enum ReferenceLayout {
     public static let listFraction: CGFloat = 0.48
+
+    @MainActor public static var selectionPrompt: some View {
+        ContentUnavailableView("Select a reference", systemImage: "doc.text",
+            description: Text("View its BibTeX entry, PDF, mind map, and Org-roam literature note."))
+    }
 }
 
 extension BibTeXEntry {
@@ -21,27 +26,45 @@ public struct ReferenceTabLabel: View {
         self.selected = selected
     }
 
+    #if os(iOS)
+    private let accent = Color(uiColor: .systemBlue)
+    #else
+    private let accent = Color.accentColor
+    #endif
+
     public var body: some View {
         Text(name)
-            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+            .foregroundStyle(selected ? accent : Color.primary)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(selected ? Color.accentColor.opacity(0.13) : Color.secondary.opacity(0.10),
+            .background(selected ? accent.opacity(0.13) : Color.secondary.opacity(0.10),
                         in: RoundedRectangle(cornerRadius: 5))
     }
 }
 
 public struct ReferenceRow: View {
     let entry: BibTeXEntry
+    let selected: Bool
 
-    public init(entry: BibTeXEntry) { self.entry = entry }
+    public init(entry: BibTeXEntry, selected: Bool = false) {
+        self.entry = entry
+        self.selected = selected
+    }
+
+    #if os(iOS)
+    private let titleFont = Font.footnote
+    private let metadataFont = Font.caption2
+    #else
+    private let titleFont = Font.body
+    private let metadataFont = Font.caption
+    #endif
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(entry.title.isEmpty ? entry.key : entry.title)
-                .font(.body.weight(.medium)).lineLimit(2)
+                .font(titleFont.weight(.medium)).lineLimit(2)
             Text([entry.author, entry.year, entry.key].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                .font(metadataFont).foregroundStyle(selected ? Color.white.opacity(0.9) : .secondary).lineLimit(1)
         }
         .padding(.vertical, 4)
     }

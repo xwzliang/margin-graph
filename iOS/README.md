@@ -109,13 +109,16 @@ device builds. The Mac app still builds through Swift Package Manager.
   Tap a row to manage its BibTeX entry or the book icon to open the notebook.
 - In **Reference**, choose **Open Bibliography…** for one or more UTF-8
   `.bib` or `.bibtex` files, or **New Bibliography…** to create one in Files.
-  Switch files with the tabs. **Close** removes a tab and leaves the file
+  Switch files with the tabs. When the tabs fill the row, swipe through them
+  beside **Close** and **Reload**. **Close** removes a tab and leaves the file
   intact. The app remembers tabs and selected keys when the provider grants
   continuing access. Reopen a file in Files if access expires.
 - Search by title, author, key, type, year or ISBN. Wide windows show the
-  Mac list and detail panes side by side. In narrow windows, tap an entry
-  for details and **References** to return to the list. When height is limited,
-  the plus beside search opens the entry actions.
+  Mac list and detail panes side by side. Filtering the list keeps the selected
+  reference and its Study actions open, even with no matches. In narrow
+  windows, tap an entry for details and **References** to return to the
+  filtered list. In short windows, **Done** beside search restores the file
+  controls. The plus beside search opens entry actions when they cannot fit.
 - **Add Entry…**, **From ISBN…** and **From PDF…** prepare entries for review.
   ISBN lookup sends the number to Open Library. PDF inspection runs locally
   and omits temporary Files paths. A matching entry in an open tab is selected

@@ -4,6 +4,42 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+// Match the visible Mac buttons while retaining the full touch area.
+// The schedule preview belongs to the same accessible button as its grade.
+struct ShelfButtonStyle: ButtonStyle {
+  enum Kind { case standard, small, prominent, link }
+  static let blue = Color(red: 0.2, green: 0.39, blue: 1)
+  var kind: Kind = .standard
+  var interval: String?
+  var compact = false
+  @Environment(\.isEnabled) private var enabled
+  @Environment(\.colorScheme) private var scheme
+  @ScaledMetric(relativeTo: .body) private var size: CGFloat = 13
+  @ScaledMetric(relativeTo: .caption) private var caption: CGFloat = 11
+
+  func makeBody(configuration: Configuration) -> some View {
+    let prominent = kind == .prominent
+    let large = prominent && interval == nil && !compact
+    let fill = scheme == .dark ? Color(white: 0.32) : .white
+    VStack(spacing: 3) {
+      configuration.label
+        .font(.system(size: kind == .small ? caption : size, weight: large ? .medium : .regular))
+        .foregroundStyle(prominent ? Color.white : kind == .link ? (scheme == .dark ? .blue : Self.blue) : .primary)
+        .padding(.horizontal, kind == .link ? 0 : 8)
+        .padding(.vertical, large ? 6 : 2)
+        .background(prominent ? Self.blue : kind == .link ? .clear : fill,
+                    in: RoundedRectangle(cornerRadius: large ? 6 : 5))
+        .shadow(color: kind == .standard || kind == .small ? .black.opacity(0.18) : .clear, radius: 1, y: 0.5)
+      if let interval {
+        Text(interval).font(.system(size: caption)).foregroundStyle(.secondary)
+      }
+    }
+    .frame(minWidth: 44, maxWidth: interval == nil ? nil : .infinity, minHeight: 44)
+    .contentShape(Rectangle())
+    .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.65 : 1)
+  }
+}
+
 struct NotebookWindow: Hashable, Codable {
   // Each request gets its own scene, even for the same page.
   private(set) var id = UUID()

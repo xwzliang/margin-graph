@@ -330,40 +330,6 @@ private struct ReviewProgressStyle: ProgressViewStyle {
   }
 }
 
-// Match the visible Mac buttons while retaining the full touch area.
-// The schedule preview belongs to the same accessible button as its grade.
-private struct ReviewButtonStyle: ButtonStyle {
-  enum Kind { case standard, prominent, link }
-  static let blue = Color(red: 0.2, green: 0.39, blue: 1)
-  var kind: Kind = .standard
-  var interval: String?
-  @Environment(\.colorScheme) private var scheme
-  @ScaledMetric(relativeTo: .body) private var size: CGFloat = 13
-  @ScaledMetric(relativeTo: .caption) private var caption: CGFloat = 11
-
-  func makeBody(configuration: Configuration) -> some View {
-    let prominent = kind == .prominent
-    let large = prominent && interval == nil
-    let fill = scheme == .dark ? Color(white: 0.32) : .white
-    VStack(spacing: 3) {
-      configuration.label
-        .font(.system(size: size, weight: large ? .medium : .regular))
-        .foregroundStyle(prominent ? Color.white : kind == .link ? (scheme == .dark ? .blue : Self.blue) : .primary)
-        .padding(.horizontal, kind == .link ? 0 : 8)
-        .padding(.vertical, large ? 6 : 2)
-        .background(prominent ? Self.blue : kind == .link ? .clear : fill,
-                    in: RoundedRectangle(cornerRadius: large ? 6 : 5))
-        .shadow(color: kind == .standard ? .black.opacity(0.18) : .clear, radius: 1, y: 0.5)
-      if let interval {
-        Text(interval).font(.system(size: caption)).foregroundStyle(.secondary)
-      }
-    }
-    .frame(minWidth: 44, maxWidth: interval == nil ? nil : .infinity, minHeight: 44)
-    .contentShape(Rectangle())
-    .opacity(configuration.isPressed ? 0.65 : 1)
-  }
-}
-
 struct Review: View {
   let topic: UUID?
   let deck: UUID?
@@ -498,9 +464,9 @@ struct Review: View {
       Button(book.isMedia ? "Jump to Media" : "Jump to PDF") {
         openPassage(card, book)
         dismiss()
-      }.buttonStyle(ReviewButtonStyle())
+      }.buttonStyle(ShelfButtonStyle())
     }
-    Button("Preview source") { source = book }.buttonStyle(ReviewButtonStyle(kind: .link))
+    Button("Preview source") { source = book }.buttonStyle(ShelfButtonStyle(kind: .link))
   }
 
   private func grades(_ current: ReviewItem) -> some View {
@@ -509,7 +475,7 @@ struct Review: View {
         let days = SRSEngine.calculate(item: current, quality: rating.rawValue).intervalDays
         let interval = days == 1 ? "1 day" : "\(days) days"
         Button(rating.title) { grade(rating) }
-          .buttonStyle(ReviewButtonStyle(kind: .prominent, interval: interval))
+          .buttonStyle(ShelfButtonStyle(kind: .prominent, interval: interval))
           .accessibilityLabel(rating.title).accessibilityValue(interval)
           .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
       }
@@ -535,7 +501,7 @@ struct Review: View {
         Spacer(minLength: 8)
         if revealed, let current { grades(current) }
         else {
-          Button("Show Answer") { revealed = true }.buttonStyle(ReviewButtonStyle(kind: .prominent))
+          Button("Show Answer") { revealed = true }.buttonStyle(ShelfButtonStyle(kind: .prominent))
             .keyboardShortcut(.space, modifiers: [])
         }
       }
@@ -578,10 +544,10 @@ struct Review: View {
 
   private var undoButton: some View {
     Button("Undo last grade", systemImage: "arrow.uturn.backward", action: undo)
-      .buttonStyle(ReviewButtonStyle(kind: .link))
+      .buttonStyle(ShelfButtonStyle(kind: .link))
   }
 
-  private var closeButton: some View { Button("Close") { dismiss() }.buttonStyle(ReviewButtonStyle()) }
+  private var closeButton: some View { Button("Close") { dismiss() }.buttonStyle(ShelfButtonStyle()) }
 
   var body: some View {
     GeometryReader { geometry in
@@ -596,7 +562,7 @@ struct Review: View {
           .padding(.horizontal, inset)
       }.scrollBounceBehavior(.basedOnSize).accessibilityIdentifier("Review session").id(card?.id)
     }.background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.915))
-      .tint(scheme == .dark ? Color(uiColor: .systemBlue) : ReviewButtonStyle.blue)
+      .tint(scheme == .dark ? Color(uiColor: .systemBlue) : ShelfButtonStyle.blue)
       .toolbar(.hidden, for: .navigationBar)
       .sheet(item: $source) { book in
         if let card { ReviewSource(book: book, card: card) }

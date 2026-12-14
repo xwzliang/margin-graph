@@ -96,7 +96,7 @@ struct LiteratureFolderButton: View {
         }
       }
       .accessibilityLabel("Literature Folder…")
-      .buttonStyle(.bordered).font(.subheadline)
+      .buttonStyle(ShelfButtonStyle())
       if !compact {
         Group {
           if let warning = folder.warning {

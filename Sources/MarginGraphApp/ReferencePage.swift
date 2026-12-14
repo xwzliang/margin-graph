@@ -260,8 +260,7 @@ struct ReferencePage: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
-            ContentUnavailableView("Select a reference", systemImage: "doc.text",
-                description: Text("View its BibTeX entry, PDF, mind map, and Org-roam literature note."))
+            ReferenceLayout.selectionPrompt
         }
     }
 

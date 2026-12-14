@@ -252,64 +252,103 @@ struct ReferenceShelf<Add: View>: View {
   @State private var opening = false
   @State private var creating = false
 
+  @Environment(\.colorScheme) private var scheme
+  @FocusState private var searching: Bool
+
+  private var header: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 6) {
+        if wide { Text("Reference").font(.headline) }
+        if short { LiteratureFolderButton(compact: true) }
+        Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) {
+            Button("Open Bibliography…") { opening = true }
+            Button("New Bibliography…") { creating = true }
+          }.fixedSize()
+          HStack(spacing: 6) {
+            Button("Open Bibliography…", systemImage: "folder") { opening = true }
+            Button("New Bibliography…", systemImage: "doc.badge.plus") { creating = true }
+          }.labelStyle(.iconOnly)
+        }.buttonStyle(ShelfButtonStyle())
+        if wide { add() }
+      }
+      if !short { LiteratureFolderButton(compact: false) }
+      #if DEBUG
+      if files.tabs.isEmpty, CommandLine.arguments.contains("-sampleBibliography") {
+        Button("Open sample bibliography") {
+          files.run {
+            let dir = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("Reading.bib")
+            try Data("@book{reading, title={Field notes}, author={Study Author}, year={2024}, file={book.pdf}}\n".utf8).write(to: url)
+            if CommandLine.arguments.contains("-sampleLiterature") {
+              await store.literatureFolder.choose(dir)
+            }
+            try await files.open(url)
+          }
+        }
+      }
+      #endif
+      if !files.tabs.isEmpty {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 6) { tabs; tabActions }.fixedSize()
+          HStack(spacing: 6) {
+            ScrollViewReader { proxy in
+              ScrollView(.horizontal) {
+                HStack(spacing: 6) { tabs }
+              }.scrollIndicators(.hidden)
+                .onChange(of: files.active, initial: true) { _, id in
+                  proxy.scrollTo(id, anchor: .center)
+                }
+            }
+            tabActions
+          }
+        }.font(.footnote)
+      }
+    }.padding(.horizontal, 16).padding(.vertical, short ? 0 : 6)
+  }
+
+  @ViewBuilder private var tabs: some View {
+    tab("Notebook citations", id: nil)
+    ForEach(files.tabs) { item in tab(item.name, id: item.id) }
+  }
+
+  @ViewBuilder private var tabActions: some View {
+    if files.active != nil {
+      Button("Close") { files.run { try await files.close() } }.buttonStyle(ShelfButtonStyle())
+      Button("Reload") { files.run { try await files.select(files.active) } }.buttonStyle(ShelfButtonStyle())
+    }
+  }
+
   var body: some View {
     VStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack {
-          if wide { Text("Reference").font(.title2.bold()) }
-          if short { LiteratureFolderButton(compact: true) }
-          Spacer(minLength: 0)
-          Button("Open Bibliography…") { opening = true }
-          Button("New Bibliography…") { creating = true }
-          if wide { add() }
-        }.font(.subheadline).buttonStyle(.bordered)
-        if !short { LiteratureFolderButton(compact: false) }
-        #if DEBUG
-        if CommandLine.arguments.contains("-sampleBibliography") {
-          Button("Open sample bibliography") {
-            files.run {
-              let dir = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-              try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-              let url = dir.appendingPathComponent("Reading.bib")
-              try Data("@book{reading, title={Field notes}, author={Study Author}, year={2024}, file={book.pdf}}\n".utf8).write(to: url)
-              if CommandLine.arguments.contains("-sampleLiterature") {
-                await store.literatureFolder.choose(dir)
-              }
-              try await files.open(url)
-            }
-          }
-        }
-        #endif
-        if !files.tabs.isEmpty {
-          HStack(spacing: 6) {
-            ScrollView(.horizontal) {
-              HStack(spacing: 6) {
-                tab("Notebook citations", id: nil)
-                ForEach(files.tabs) { item in tab(item.name, id: item.id) }
-              }
-            }.scrollIndicators(.hidden)
-            if files.active != nil {
-              Button("Close") { files.run { try await files.close() } }.frame(minHeight: 44)
-              Button("Reload") { files.run { try await files.select(files.active) } }.frame(minHeight: 44)
-            }
-          }
-        }
-        if let message = files.message {
-          Text(message).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-        }
-      }.padding(.horizontal, 16).padding(.vertical, 6)
-      Divider()
+      if !short || !searching {
+        header
+        Divider()
+      }
       if files.active == nil {
         TextField("Search Reference", text: $query).textFieldStyle(.roundedBorder)
           .padding(.horizontal, 16).padding(.top, 6)
         NotebookCitations(query: $query)
       }
-      else if let file = files.file { BibliographyBrowser(files: files, file: file, query: $query, destination: $destination).id(files.active) }
+      else if let file = files.file {
+        BibliographyBrowser(files: files, file: file, query: $query, destination: $destination,
+                            searching: $searching).id(files.active)
+      }
       else if !files.busy {
         ContentUnavailableView("Reopen the bibliography in Files", systemImage: "folder",
                                description: Text("Close the unavailable tab and choose Open Bibliography."))
       } else { Spacer() }
+      if let message = files.message {
+        Divider()
+        Label(message, systemImage: "info.circle")
+          .font(.callout).textSelection(.enabled).padding(12)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
     }
+    .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.92))
+    .tint(scheme == .dark ? Color(uiColor: .systemBlue) : ShelfButtonStyle.blue)
     .navigationDestination(item: $destination) { route in
       if route.library == store.library.id, let db = store.db,
          let topic = store.topics.first(where: { $0.id == route.topic }) {
@@ -345,8 +384,9 @@ struct ReferenceShelf<Add: View>: View {
 
   private func tab(_ name: String, id: UUID?) -> some View {
     Button { files.run { try await files.select(id) } } label: {
-      ReferenceTabLabel(name: name, selected: files.active == id).frame(minHeight: 44)
-    }.buttonStyle(.plain).accessibilityAddTraits(files.active == id ? .isSelected : [])
+      ReferenceTabLabel(name: name, selected: files.active == id)
+        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityAddTraits(files.active == id ? .isSelected : []).id(id)
   }
 }
 
@@ -356,7 +396,7 @@ private struct BibliographyBrowser: View {
   let file: BibliographyFile
   @Binding var query: String
   @Binding var destination: ReferenceDestination?
-  @FocusState private var searching: Bool
+  let searching: FocusState<Bool>.Binding
 
   private struct Edit: Identifiable {
     let id = UUID()
@@ -377,14 +417,17 @@ private struct BibliographyBrowser: View {
     GeometryReader { space in
       let wide = space.size.width >= 600
       let matches = file.entries.filter { $0.matchesReferenceSearch(query) }
-      let selected = matches.first { $0.key == files.selectedKey }
+      // Searching filters the list, not the open record. Keep the detail and
+      // its Study link alive even when the selected row is no longer visible.
+      let key = files.selectedKey
+      let selected = file.entries.first { $0.key == key }
       HStack(spacing: 0) {
         if wide || selected == nil {
           list(matches, short: space.size.height < 260).frame(width: wide ? space.size.width * ReferenceLayout.listFraction : nil)
         }
         if wide { Divider() }
         if let selected { detail(selected, wide: wide) }
-        else if wide { ContentUnavailableView("Select a reference", systemImage: "doc.text") }
+        else if wide { ReferenceLayout.selectionPrompt.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .sheet(item: $edit) { item in
@@ -446,11 +489,15 @@ private struct BibliographyBrowser: View {
   private func list(_ matches: [BibTeXEntry], short: Bool) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
-        ReferenceSearchBar(text: $query, focus: $searching) {
+        ReferenceSearchBar(text: $query, focus: searching) {
           TextField("Search title, author, citation key, or ISBN", text: $query)
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .font(.footnote).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .submitLabel(.done).onSubmit { searching.wrappedValue = false }
         }
-        if short {
+        if searching.wrappedValue {
+          Button("Done") { searching.wrappedValue = false }.buttonStyle(ShelfButtonStyle())
+            .accessibilityIdentifier("finish-reference-search")
+        } else if short {
           Menu { entryActions } label: {
             Image(systemName: "plus.circle").frame(width: 44, height: 44)
           }.accessibilityLabel("Add reference")
@@ -458,9 +505,7 @@ private struct BibliographyBrowser: View {
       }.padding([.horizontal, .top], 12)
       if !short {
         ViewThatFits(in: .horizontal) {
-          HStack { entryActions }.buttonStyle(.bordered).font(.subheadline).fixedSize()
-          HStack(spacing: 6) { entryActions }
-            .buttonStyle(CompactReferenceButton()).fixedSize()
+          HStack(spacing: 8) { entryActions }.buttonStyle(ShelfButtonStyle(kind: .small)).fixedSize()
           Menu("Add reference") { entryActions }.buttonStyle(.bordered)
         }.frame(minHeight: 44).padding(.horizontal, 10)
       }
@@ -470,15 +515,23 @@ private struct BibliographyBrowser: View {
             files.message = BibTeXError.duplicate(entry.key).localizedDescription
             return
           }
-          searching = false
+          searching.wrappedValue = false
           files.selectedKey = entry.key
         } label: {
-          ReferenceRow(entry: entry).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          let selected = files.selectedKey == entry.key
+          ReferenceRow(entry: entry, selected: selected)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .padding(.horizontal, 6)
+            .foregroundStyle(selected ? Color.white : .primary)
+            .background(selected ? Color(red: 0.16, green: 0.35, blue: 0.83) : .clear,
+                        in: RoundedRectangle(cornerRadius: 5))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("reference-" + entry.key)
           .accessibilityAddTraits(files.selectedKey == entry.key ? .isSelected : [])
-          .listRowBackground(files.selectedKey == entry.key ? Color.accentColor.opacity(0.13) : Color.clear)
-      }.listStyle(.plain)
+          .listRowInsets(EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10))
+          .listRowSeparator(files.selectedKey == entry.key ? .hidden : .automatic)
+      }.listStyle(.plain).contentMargins(.top, 9, for: .scrollContent)
+        .background(Color(uiColor: .systemBackground))
       Text(matches.count == 1 ? "1 reference" : "\(matches.count) references").font(.caption).foregroundStyle(.secondary).padding(8)
     }
   }
@@ -494,22 +547,21 @@ private struct BibliographyBrowser: View {
 
   private func detail(_ entry: BibTeXEntry, wide: Bool) -> some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: 0) {
         if !wide {
-          Button { files.selectedKey = nil } label: { Label("References", systemImage: "chevron.left") }
+          Button { files.selectedKey = nil } label: { Label("References", systemImage: "chevron.left").frame(minHeight: 44) }
         }
-        Text(entry.title.isEmpty ? entry.key : entry.title).font(.title3.bold())
-        Text(entry.key).font(.callout.monospaced()).foregroundStyle(.secondary)
+        Text(entry.title.isEmpty ? entry.key : entry.title).font(.subheadline.bold()).padding(.bottom, 12)
+        Text(entry.key).font(.footnote.monospaced()).foregroundStyle(.secondary)
         ViewThatFits(in: .horizontal) {
-          HStack { editActions(entry) }.buttonStyle(.bordered).fixedSize()
-          HStack(spacing: 6) { editActions(entry) }.buttonStyle(CompactReferenceButton()).fixedSize()
-          VStack(alignment: .leading) { editActions(entry) }.buttonStyle(.bordered)
-        }
+          HStack(spacing: 8) { editActions(entry) }.fixedSize()
+          VStack(alignment: .leading, spacing: 0) { editActions(entry) }
+        }.buttonStyle(ShelfButtonStyle())
         Divider()
-        ReferenceStudySection(entry: entry, file: file.url, destination: $destination).id(entry.source)
-        Button("Copy to notebook…") { copying = entry }.buttonStyle(.bordered)
+        ReferenceStudySection(entry: entry, file: file.url, destination: $destination) { copying = entry }
+          .id(entry.source).padding(.top, 12)
         Divider()
-        Text(entry.source).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+        Text(entry.source).font(.footnote.monospaced()).textSelection(.enabled).padding(.top, 12)
       }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
     }
   }
@@ -583,17 +635,6 @@ private struct ReferencePicker: UIViewControllerRepresentable {
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
       owner.dismiss()
     }
-  }
-}
-
-private struct CompactReferenceButton: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label.font(.subheadline)
-      .foregroundStyle(Color.accentColor)
-      .padding(.horizontal, 6).padding(.vertical, 7)
-      .background(Color.accentColor.opacity(configuration.isPressed ? 0.24 : 0.12),
-                  in: RoundedRectangle(cornerRadius: 6))
-      .frame(minHeight: 44).contentShape(Rectangle())
   }
 }
 
