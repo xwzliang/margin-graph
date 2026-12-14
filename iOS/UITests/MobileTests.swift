@@ -7572,6 +7572,77 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testRecentLibrariesAndRestore() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    device.orientation = phone ? .portrait : .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleLibraryMove"]
+    app.launch()
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name)
+      XCTAssertTrue(app.frame.insetBy(dx: -0.5, dy: -0.5).contains(item.frame), item.debugDescription)
+      return item
+    }
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func openMenu() { openShelfMenu(phone ? "Libraries" : "Library options", in: app) }
+    func switchLibrary(from current: String, to next: String) {
+      openMenu()
+      button("Open Recent Library").tap()
+      let active = button(current)
+      let target = button(next)
+      XCTAssertFalse(active.isEnabled)
+      XCTAssertLessThan(active.frame.midY, target.frame.midY)
+      XCTAssertTrue(target.isHittable)
+      capture("Recent libraries from " + current)
+      target.tap()
+    }
+    _ = button("book-Field notes")
+    switchLibrary(from: "Reading", to: "Archive")
+    _ = button("Try a sample PDF")
+    switchLibrary(from: "Archive", to: "Reading")
+    _ = button("book-Field notes")
+    openMenu()
+    button("Manage Libraries…").tap()
+    let remove = button("Remove library from list")
+    XCTAssertEqual(remove.value as? String, "Reading")
+    XCTAssertGreaterThanOrEqual(remove.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(remove.frame.height, 44)
+    XCTAssertEqual(app.buttons.matching(identifier: "Remove library from list").count, 1)
+    capture("Manage registered libraries")
+    remove.tap()
+    let alert = app.alerts["Remove library from list?"]
+    XCTAssertTrue(alert.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(alert.frame))
+    XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Archive'")).firstMatch.exists)
+    capture("Remove library confirmation")
+    alert.buttons["Cancel"].tap()
+    XCTAssertTrue(app.staticTexts["2 libraries registered"].exists)
+    remove.tap()
+    alert.buttons["Remove from List"].tap()
+    XCTAssertTrue(app.staticTexts["1 library registered"].waitForExistence(timeout: 5))
+    XCTAssertFalse(remove.exists)
+    button("Add Library…").tap()
+    button("Restore Library…").tap()
+    _ = button("Reading")
+    capture("Restore local library")
+    button("Reading").tap()
+    XCTAssertTrue(app.staticTexts["2 libraries registered"].waitForExistence(timeout: 5))
+    button("Open Library").tap()
+    button("book-Field notes").tap()
+    chooseStudyMode("Map", in: app)
+    _ = button("Travel notes")
+  }
+
   func testManageLibrariesAliasDefaultAndSwitching() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -7601,9 +7672,9 @@ extension MobileTests {
     openShelfMenu(phone ? "Libraries" : "Library options", in: app)
     let manage = button("Manage Libraries…")
     XCTAssertTrue(manage.isHittable, manage.debugDescription)
-    XCTAssertLessThan(button("Import MarginNote 3…").frame.midY, button("Archive").frame.midY)
-    XCTAssertLessThan(button("Archive").frame.midY, button("Reading").frame.midY)
-    XCTAssertLessThan(button("Reading").frame.midY, manage.frame.midY)
+    let recent = button("Open Recent Library")
+    XCTAssertLessThan(button("Import MarginNote 3…").frame.midY, recent.frame.midY)
+    XCTAssertLessThan(recent.frame.midY, manage.frame.midY)
     capture("Registered libraries")
     manage.tap()
     button("Set as Default").tap()
@@ -7645,7 +7716,10 @@ extension MobileTests {
     button("New library").tap()
     app.alerts.buttons["Cancel"].firstMatch.tap()
     openShelfMenu(phone ? "Libraries" : "Library options", in: app)
+    button("Open Recent Library").tap()
     _ = button("Archive projects")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+    openShelfMenu(phone ? "Libraries" : "Library options", in: app)
     button("Switch to Default Library").tap()
     _ = button("Try a sample PDF")
     func openManager() {
@@ -7679,6 +7753,7 @@ extension MobileTests {
     }
     func libraries() {
       openShelfMenu(app.buttons["Library options"].exists ? "Library options" : "Libraries", in: app)
+      button("Open Recent Library").tap()
     }
     _ = button("book-Field notes")
     openShelfMenu("Actions for Field notes", in: app)

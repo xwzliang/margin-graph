@@ -41,7 +41,11 @@ struct MobileApp: App {
   let notebookChanges = PassthroughSubject<(topic: UUID, source: ObjectIdentifier), Never>()
   let bibliographies = Bibliographies()
   let literatureFolder = LiteratureFolder()
-  @Published var libraries: [Library] = []
+  // The catalog owns every local library, including ones removed from the
+  // switcher. Their directories and aliases stay intact for restoration.
+  @Published private var catalog: [Library] = []
+  @Published private var removedIDs: Set<UUID> = []
+  @Published private var recentIDs: [UUID] = []
   @Published var library = Library(id: UUID())
   @Published var db: Database?
   @Published var topics: [Topic] = []
@@ -55,13 +59,32 @@ struct MobileApp: App {
   @Published var deletingShelfItems = false
   @Published var exportingPackage = false
   private let defaults: UserDefaults
+  private let isolated = CommandLine.arguments.contains("-isolatedStudyTest")
   @Published private(set) var defaultLibraryID: UUID?
 
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
-    if !CommandLine.arguments.contains("-isolatedStudyTest") {
-      defaultLibraryID = defaults.string(forKey: "defaultLibrary").flatMap(UUID.init(uuidString:))
+    guard !isolated else { return }
+    func ids(_ key: String) -> [UUID] {
+      var seen = Set<UUID>()
+      return (defaults.stringArray(forKey: key) ?? []).compactMap(UUID.init(uuidString:)).filter { seen.insert($0).inserted }
     }
+    let registered = ids("libraries")
+    catalog = registered.map(Library.init)
+    removedIDs = Set(ids("removedLibraries")).intersection(registered.dropFirst())
+    defaultLibraryID = defaults.string(forKey: "defaultLibrary").flatMap(UUID.init(uuidString:))
+    let known = Set(registered).subtracting(removedIDs)
+    recentIDs = Array(ids("recentLibraries").filter(known.contains).prefix(RecentLibraries.limit))
+    // Older installations stored only the last successful open.
+    if let last = defaults.string(forKey: "active").flatMap(UUID.init(uuidString:)), known.contains(last) {
+      recentIDs = RecentLibraries.recording(last, in: recentIDs)
+    }
+  }
+
+  var libraries: [Library] { catalog.filter { !removedIDs.contains($0.id) } }
+  var removedLibraries: [Library] { catalog.filter { removedIDs.contains($0.id) } }
+  var recentLibraries: [Library] {
+    recentIDs.compactMap { id in catalog.first { $0.id == id && !removedIDs.contains(id) } }
   }
 
   var defaultLibrary: Library? { libraries.first { $0.id == defaultLibraryID } }
@@ -74,8 +97,46 @@ struct MobileApp: App {
   func setDefaultLibrary(_ id: UUID?) {
     guard id == nil || libraries.contains(where: { $0.id == id }) else { return }
     defaultLibraryID = id
-    guard !CommandLine.arguments.contains("-isolatedStudyTest") else { return }
+    guard !isolated else { return }
     defaults.set(id?.uuidString, forKey: "defaultLibrary")
+  }
+
+  func canRemove(_ item: Library) -> Bool {
+    // The first library is created at startup and serves as the built-in fallback.
+    catalog.first?.id != item.id && libraries.contains { $0.id == item.id }
+  }
+
+  func fallbackForRemoval(of item: Library) -> Library? {
+    guard item.id == library.id else { return nil }
+    return defaultLibrary.flatMap { $0.id == item.id ? nil : $0 } ?? catalog.first
+  }
+
+  func removeFromList(_ item: Library) throws {
+    guard !busy, canRemove(item), let builtIn = catalog.first else { return }
+    if let fallback = fallbackForRemoval(of: item) {
+      // Open the replacement successfully before changing any registration.
+      guard FileManager.default.fileExists(atPath: fallback.database.path) else {
+        throw DatabaseError.open("The fallback library is unavailable. Choose another default and try again.")
+      }
+      try activate(fallback, fallback.open())
+    }
+    if defaultLibraryID == item.id { setDefaultLibrary(builtIn.id) }
+    removedIDs.insert(item.id)
+    recentIDs.removeAll { $0 == item.id }
+    saveCatalog()
+  }
+
+  func restoreToList(_ item: Library) {
+    guard !busy, removedIDs.remove(item.id) != nil else { return }
+    saveCatalog()
+  }
+
+  private func saveCatalog() {
+    guard !isolated else { return }
+    defaults.set(catalog.map { $0.id.uuidString }, forKey: "libraries")
+    defaults.set(removedIDs.map(\.uuidString), forKey: "removedLibraries")
+    defaults.set(recentIDs.map(\.uuidString), forKey: "recentLibraries")
+    if db != nil { defaults.set(library.id.uuidString, forKey: "active") }
   }
 
   func renameLibrary(_ item: Library, alias: String) {
@@ -452,8 +513,6 @@ struct MobileApp: App {
         return
       }
     #endif
-    libraries = (defaults.stringArray(forKey: "libraries") ?? []).compactMap(UUID.init(uuidString:))
-      .map(Library.init)
     open(startupLibrary)
   }
   func run(_ action: () throws -> Void) {
@@ -470,10 +529,10 @@ struct MobileApp: App {
       throw error
     }
     library = next
-    if !libraries.contains(where: { $0.id == next.id }) { libraries.append(next) }
-    guard !CommandLine.arguments.contains("-isolatedStudyTest") else { return }
-    defaults.set(libraries.map { $0.id.uuidString }, forKey: "libraries")
-    defaults.set(next.id.uuidString, forKey: "active")
+    if !catalog.contains(where: { $0.id == next.id }) { catalog.append(next) }
+    removedIDs.remove(next.id)
+    recentIDs = RecentLibraries.recording(next.id, in: recentIDs)
+    saveCatalog()
   }
   func refresh() throws {
     guard let db else { return }
@@ -657,19 +716,33 @@ struct Shelf: View {
     }
   }
 
+  private func libraryItem(_ item: Library, in libraries: [Library]) -> some View {
+    let current = item.id == store.library.id
+    return Button {
+      store.open(item)
+    } label: {
+      Label(item.displayName(in: libraries),
+            systemImage: current ? "checkmark" : item.id == store.defaultLibraryID ? "star.fill" : "books.vertical")
+    }
+    .disabled(current)
+  }
+
   private func libraries(sidebar: Bool) -> some View {
     Menu {
       Section("Libraries") {
         marginNoteImport
-        ForEach(store.libraries) { lib in
-          Button {
-            store.open(lib)
-          } label: {
-            Label(
-              lib.displayName(in: store.libraries),
-              systemImage: lib.id == store.library.id ? "checkmark"
-                : lib.id == store.defaultLibraryID ? "star.fill" : "books.vertical")
-          }
+        if !store.libraries.isEmpty {
+          Menu(RecentLibraries.title, systemImage: "clock") {
+            let libraries = store.libraries
+            let recent = store.recentLibraries
+            let others = libraries.filter { item in !recent.contains { $0.id == item.id } }
+            ForEach(recent) { libraryItem($0, in: libraries) }
+            if !others.isEmpty {
+              Section("Other Libraries") {
+                ForEach(others) { libraryItem($0, in: libraries) }
+              }
+            }
+          }.menuOrder(.fixed)
         }
         Button(LibraryCommand.manage.rawValue, systemImage: "gearshape") { managingLibraries = true }
         if let target = store.defaultLibrary, target.id != store.library.id {

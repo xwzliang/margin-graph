@@ -1,5 +1,21 @@
 import SwiftUI
 
+public enum RecentLibraries {
+    public static let title = "Open Recent Library"
+    public static let limit = 10
+
+    // Desktop history uses paths. Mobile libraries keep their IDs when renamed.
+    public static func recording<ID: Hashable>(_ opened: ID, in previous: [ID]) -> [ID] {
+        var seen: Set<ID> = [opened]
+        var result = [opened]
+        for item in previous where seen.insert(item).inserted {
+            result.append(item)
+            if result.count == limit { break }
+        }
+        return result
+    }
+}
+
 public enum LibraryCommand: String, CaseIterable {
     case open = "Open Document…"
     case backup = "Open MarginNote Database or Backup…"

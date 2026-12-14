@@ -413,17 +413,80 @@ final class StudyTests: XCTestCase {
     XCTAssertEqual(original.library.id, other.id)
     XCTAssertEqual(settings.string(forKey: "active"), other.id.uuidString)
     let reopened = Store(defaults: settings)
-    reopened.libraries = [library, other]
     XCTAssertEqual(reopened.startupLibrary.id, library.id)
     reopened.setDefaultLibrary(UUID())
     XCTAssertEqual(reopened.defaultLibrary?.id, library.id)
-    reopened.libraries = [other]
-    XCTAssertNil(reopened.defaultLibrary)
-    XCTAssertEqual(reopened.startupLibrary.id, other.id)
-    reopened.setDefaultLibrary(nil)
+    settings.set([other.id.uuidString], forKey: "libraries")
+    let missing = Store(defaults: settings)
+    XCTAssertNil(missing.defaultLibrary)
+    XCTAssertEqual(missing.startupLibrary.id, other.id)
+    missing.setDefaultLibrary(nil)
+    settings.set([library.id.uuidString, other.id.uuidString], forKey: "libraries")
     let lastOpened = Store(defaults: settings)
-    lastOpened.libraries = [library, other]
     XCTAssertEqual(lastOpened.startupLibrary.id, other.id)
+  }
+
+  @MainActor func testRecentLibrariesPersistDeduplicateAndIgnoreFailedOpens() throws {
+    let suite = UUID().uuidString
+    let settings = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { settings.removePersistentDomain(forName: suite) }
+    let items = (0..<12).map { _ in Library(id: UUID()) }
+    settings.set(items.map { $0.id.uuidString }, forKey: "libraries")
+    settings.set(items[0].id.uuidString, forKey: "active")
+    let store = Store(defaults: settings)
+    XCTAssertEqual(store.recentLibraries.map(\.id), [items[0].id])
+    let db = try Database(inMemory: true)
+    for item in items { try store.activate(item, db) }
+    store.setDefaultLibrary(items[1].id)
+    try store.activate(items[5], db)
+    let expected = [5, 11, 10, 9, 8, 7, 6, 4, 3, 2].map { items[$0].id }
+    XCTAssertEqual(store.recentLibraries.map(\.id), expected)
+    XCTAssertEqual(store.libraries.map(\.id), items.map(\.id))
+    let broken = try Database(inMemory: true)
+    try broken.execute("DROP TABLE topics")
+    XCTAssertThrowsError(try store.activate(items[2], broken))
+    XCTAssertTrue(store.db === db)
+    XCTAssertEqual(store.library.id, items[5].id)
+    XCTAssertEqual(store.recentLibraries.map(\.id), expected)
+    let restarted = Store(defaults: settings)
+    XCTAssertEqual(restarted.recentLibraries.map(\.id), expected)
+    XCTAssertEqual(restarted.startupLibrary.id, items[1].id)
+  }
+
+  @MainActor func testRemovedLibraryIsRecoverableAndExcludedFromHistory() throws {
+    let suite = UUID().uuidString
+    let settings = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { settings.removePersistentDomain(forName: suite) }
+    let other = Library(id: UUID())
+    defer { other.alias = nil }
+    other.alias = "Travel"
+    let store = Store(defaults: settings)
+    let db = try Database(inMemory: true)
+    try store.activate(library, db)
+    try store.activate(other, db)
+    store.setDefaultLibrary(other.id)
+    // The in-memory fallback has no file. A failed switch must leave
+    // the active entry, its history and the startup choice intact.
+    XCTAssertThrowsError(try store.removeFromList(other))
+    XCTAssertEqual(store.library.id, other.id)
+    XCTAssertEqual(store.defaultLibraryID, other.id)
+    XCTAssertTrue(store.removedLibraries.isEmpty)
+    try store.activate(library, db)
+    try store.removeFromList(library)
+    XCTAssertEqual(store.libraries.count, 2)
+    try store.removeFromList(other)
+    let restarted = Store(defaults: settings)
+    XCTAssertEqual(restarted.libraries.map(\.id), [library.id])
+    XCTAssertEqual(restarted.recentLibraries.map(\.id), [library.id])
+    XCTAssertEqual(restarted.defaultLibraryID, library.id)
+    let removed = try XCTUnwrap(restarted.removedLibraries.first)
+    XCTAssertEqual(removed.name, "Travel")
+    restarted.restoreToList(removed)
+    restarted.restoreToList(removed)
+    let restored = Store(defaults: settings)
+    XCTAssertEqual(restored.libraries.map(\.id), [library.id, other.id])
+    XCTAssertEqual(restored.recentLibraries.map(\.id), [library.id])
+    XCTAssertTrue(restored.removedLibraries.isEmpty)
   }
 
   func testLibraryAliasPreservesOriginalNameIdentityAndDuplicateDisambiguation() {

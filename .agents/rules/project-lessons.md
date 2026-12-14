@@ -3818,3 +3818,18 @@ appeared as a second accessibility button with an infinite origin, even
 with accessibilityHidden on the button and its stack. Register the keys
 on the window's root controller instead. Check that the phone exposes no
 such button before the menu opens and that its menu row is hittable.
+
+### Recent and removed libraries on mobile
+
+Keep the local catalog in registration order. Key the recent list by
+library ID, resolve aliases at display time and update history only after
+the database and shelf have opened successfully. A failed open must leave
+the previous database and its position in history intact. The startup
+default remains a separate choice.
+
+The Mac can re-register a database through Finder. Mobile copies live
+inside the sandbox, so removing a library from the list must retain its
+catalog entry, files and alias. Exclude it from recents, startup and move
+destinations until restored. Open a valid fallback before hiding the
+active library. Test cancellation and failure as well as restoration by
+opening a card saved in the original library.

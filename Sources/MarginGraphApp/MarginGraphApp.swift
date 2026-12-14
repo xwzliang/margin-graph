@@ -916,12 +916,7 @@ final class AppModel: ObservableObject {
     }
 
     func saveRecentDatabase(path: String) {
-        var recents = UserDefaults.standard.stringArray(forKey: "MarginGraph.RecentDatabases") ?? []
-        recents.removeAll(where: { $0 == path })
-        recents.insert(path, at: 0)
-        if recents.count > 10 {
-            recents = Array(recents.prefix(10))
-        }
+        let recents = RecentLibraries.recording(path, in: recentDatabasePaths)
         UserDefaults.standard.set(recents, forKey: "MarginGraph.RecentDatabases")
         recentDatabasePaths = recents
     }
@@ -4176,7 +4171,7 @@ struct MarginGraphApp: App {
                 .keyboardShortcut(LibraryCommand.manage.shortcut)
 
                 if !model.recentDatabasePaths.isEmpty {
-                    Menu("Open Recent Library") {
+                    Menu(RecentLibraries.title) {
                         ForEach(model.recentDatabasePaths, id: \.self) { path in
                             Button(URL(fileURLWithPath: path).lastPathComponent) {
                                 Task { @MainActor in

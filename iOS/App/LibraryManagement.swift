@@ -6,6 +6,7 @@ struct MobileLibraryManager<AddItems: View>: View {
   @Binding var presented: Bool
   @ViewBuilder let addItems: () -> AddItems
   @State private var editing: UUID?
+  @State private var removing: Library?
   @State private var draft = ""
   @FocusState private var focused: Bool
 
@@ -53,6 +54,17 @@ struct MobileLibraryManager<AddItems: View>: View {
     .accessibilityAction(.escape) {
       if editing != nil { editing = nil } else { presented = false }
     }
+    .alert("Remove library from list?", isPresented: Binding(
+      get: { removing != nil }, set: { if !$0 { removing = nil } }
+    ), presenting: removing) { item in
+      Button("Remove from List", role: .destructive) {
+        store.run { try store.removeFromList(item) }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: { item in
+      let next = store.fallbackForRemoval(of: item).map { "“\($0.displayName(in: store.libraries))” will open. " } ?? ""
+      Text(next + "“\(item.displayName(in: store.libraries))” and all its files will stay on this device. Restore it from Add Library… at any time.")
+    }
   }
 
   private var header: some View {
@@ -66,7 +78,18 @@ struct MobileLibraryManager<AddItems: View>: View {
           .font(.system(size: 11.5)).foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
-      Menu(content: addItems) {
+      Menu {
+        addItems()
+        if !store.removedLibraries.isEmpty {
+          Menu("Restore Library…", systemImage: "arrow.uturn.backward") {
+            ForEach(store.removedLibraries) { item in
+              Button(item.displayName(in: store.libraries + store.removedLibraries)) {
+                store.restoreToList(item)
+              }
+            }
+          }.menuOrder(.fixed)
+        }
+      } label: {
         Label("Add Library…", systemImage: "plus")
           .font(.system(size: 12, weight: .medium)).fixedSize().frame(minHeight: 32)
       }.buttonStyle(.borderedProminent).menuOrder(.fixed).disabled(editing != nil)
@@ -135,23 +158,38 @@ struct MobileLibraryManager<AddItems: View>: View {
           .frame(minWidth: 28, minHeight: 32)
       }
     }.buttonStyle(.bordered).tint(.primary)
-    let open = Button {
-      presented = false
-      store.open(item)
-    } label: {
-      Label("Open Library", systemImage: "arrow.right.circle").frame(minHeight: 32)
-    }.buttonStyle(.borderedProminent)
+    let controls = HStack(spacing: 8) {
+      if !active {
+        Button {
+          presented = false
+          store.open(item)
+        } label: {
+          Label("Open Library", systemImage: "arrow.right.circle").frame(minHeight: 32)
+        }.buttonStyle(.borderedProminent)
+      }
+      if store.canRemove(item) {
+        Button(role: .destructive) { removing = item } label: {
+          Label("Remove library from list", systemImage: "trash")
+            .labelStyle(.iconOnly).frame(minWidth: 28, minHeight: 32)
+        }.buttonStyle(.bordered).tint(.primary)
+          .accessibilityValue(item.displayName(in: store.libraries))
+      }
+    }
     return ViewThatFits(in: .horizontal) {
       HStack(spacing: 8) {
         preferences
-        if !active { open }
+        controls
+      }.fixedSize()
+      HStack(spacing: 8) {
+        preferences.labelStyle(.titleOnly)
+        controls
       }.fixedSize()
       VStack(alignment: .leading, spacing: 6) {
         ViewThatFits(in: .horizontal) {
           preferences.fixedSize()
           preferences.labelStyle(.titleOnly)
         }
-        if !active { open }
+        controls
       }
     }.font(.system(size: 11))
   }

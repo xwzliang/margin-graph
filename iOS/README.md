@@ -75,9 +75,17 @@ device builds. The Mac app still builds through Swift Package Manager.
   files are renamed. **Set as Default** takes effect on the next launch.
   Choose **Switch to Default Library** to open it now, or **Use Last Opened**
   to resume opening the most recently used library at startup.
-  **Add Library…** creates a library or imports a copy from Files. The mobile
-  app keeps its own files, so the Mac actions for revealing an external
-  database in Finder and removing a shortcut to it do not apply here.
+  **Open Recent Library** in the library menu lists the last ten libraries
+  you opened, most recent first. Older entries appear under **Other Libraries**.
+  Changing an alias updates the list without changing the order.
+- **Add Library…** creates a library or imports a copy from Files. In
+  **Manage Libraries…**, the trash button removes a library from the list
+  and keeps its books, cards and alias on this device. This does not free
+  storage. Choose **Add Library… → Restore Library…** to list it again.
+  The first local library stays registered. Removing the active library
+  opens your default, or the first library if there is no other default.
+  Removing an explicit default resets it to the first library. The Mac
+  Finder action is unavailable for these app-private files.
 - **Study** shows notebook covers and card counts. Sort by title or update
   date. **Reference** lists saved citations and notebooks without a citation.
   Tap a row to manage its BibTeX entry or the book icon to open the notebook.
