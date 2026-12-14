@@ -1858,6 +1858,12 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   This fits two 44 pt rows and the divider. Rotate twice and inspect
   screenshots with the software keyboard visible. A field can remain
   tappable while the footer covers the bottom of its text.
+- Keep the editor rows mounted when a stacked header grows during
+  rotation. The lazy section dropped keyboard focus on the return to
+  portrait, even though the draft and its accessibility identifier
+  survived. Pin the header visually in tall forms. Test by sending text
+  to the application without tapping again and checking its insertion
+  point and the saved title.
 - Arrange a field suggestion's name and description as a row only when
   both fit. The default iOS List can hyphenate a short field name such
   as location at accessibility sizes. Stack the description below it.

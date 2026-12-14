@@ -293,15 +293,19 @@ struct ReferenceEntryEditor: View {
             VStack(alignment: .leading, spacing: 10) {
                 ScrollView {
                     #if os(iOS)
-                    LazyVStack(spacing: 0, pinnedViews: layout.pinHeader ? [.sectionHeaders] : []) {
-                        Section {
-                            fieldRows(layout)
-                        } header: {
-                            header(layout)
-                                .padding(.bottom, layout.inlineLabels ? 3 : 6)
-                                .background(Color(uiColor: .systemBackground))
-                                .id("reference-header")
-                        }
+                    // A taller stacked header can push the active row out of
+                    // a lazy section during rotation. Keep the inputs mounted.
+                    VStack(spacing: 0) {
+                        header(layout)
+                            .padding(.bottom, layout.inlineLabels ? 3 : 6)
+                            .background(Color(uiColor: .systemBackground))
+                            .visualEffect { content, geometry in
+                                let top = geometry.frame(in: .scrollView).minY
+                                return content.offset(y: layout.pinHeader ? max(0, -top) : 0)
+                            }
+                            .zIndex(1)
+                            .id("reference-header")
+                        fieldRows(layout)
                     }
                     #else
                     fieldRows(layout)

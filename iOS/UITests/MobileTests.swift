@@ -7644,7 +7644,7 @@ extension MobileTests {
     record("Reference editor")
     value.tap()
     value.typeText(" revised")
-    let revised = value.value as? String
+    var revised = value.value as? String
     XCTAssertTrue(revised?.contains("revised") == true)
     // The reported interface orientation can change while the editor
     // is still rotating and the field frames are in transit.
@@ -7671,9 +7671,15 @@ extension MobileTests {
       device.orientation = .portrait
       XCTAssertTrue(value.waitForExistence(timeout: 5))
       XCTAssertEqual(value.value as? String, revised)
+      record("Return to portrait")
       checkLandscape()
     }
     record("Rotated reference editor")
+    // Send input to the current responder. Tapping the field again would
+    // hide a lost insertion point during the change of columns.
+    app.typeText("2")
+    XCTAssertEqual(value.value as? String, revised?.replacingOccurrences(of: "revised", with: "revised2"))
+    revised = value.value as? String
     button("Add Field").tap()
     let search = app.textFields["Search fields or enter a custom name"].firstMatch
     XCTAssertTrue(search.waitForExistence(timeout: 6))
