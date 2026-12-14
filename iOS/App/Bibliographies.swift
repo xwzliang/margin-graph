@@ -197,6 +197,28 @@ struct BibliographyFile: Sendable {
     try await open(url, replacing: id)
   }
 
+  func bibliography(for document: Document, database: Database, topicID: UUID,
+                    includesNotebookLink: Bool, localPDF: URL) async throws -> [DocumentBibliographyEntry] {
+    try await Task.detached(priority: .userInitiated) { [tabs, urls] in
+      var resolutionError: Error?
+      let files = tabs.compactMap { tab -> URL? in
+        do { return try tab.resolve(urls[tab.id]) }
+        catch {
+          if resolutionError == nil { resolutionError = error }
+          return nil
+        }
+      }
+      let records = try DocumentBibliographyEntry.lookup(for: document, database: database, topicID: topicID,
+        includesNotebookLink: includesNotebookLink, files: files, localPDF: localPDF) { requested in
+          guard let url = files.first(where: { $0.standardizedFileURL.path == requested.standardizedFileURL.path })
+          else { throw DatabaseError.open("Reopen " + requested.lastPathComponent + " in Reference.") }
+          return try BibliographyFile.open(url).entries
+        }
+      if records.isEmpty, !document.isMedia, let resolutionError { throw resolutionError }
+      return records
+    }.value
+  }
+
   private func catalog(excluding selected: URL? = nil) async throws -> [(UUID, BibTeXEntry)] {
     try await Task.detached(priority: .userInitiated) { [tabs, urls] in
       try tabs.flatMap { tab -> [(UUID, BibTeXEntry)] in

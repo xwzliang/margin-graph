@@ -1063,7 +1063,8 @@ struct Reader: View {
   @State private var emphasisChoices: EmphasisChoices?
   @State private var selectingPDFText = false
   @State private var pickedCard: NoteCard?
-  @State private var bibliography = false
+  @State private var choosingCitation = false
+  @State private var bibliographyDocument: Document?
   @State private var reference: BibTeXEntry?
   @State private var jump = false
   @State private var rename = false
@@ -1945,7 +1946,14 @@ struct Reader: View {
         }
       }
     }
-    .sheet(isPresented: $bibliography) {
+    .fullScreenCover(item: $bibliographyDocument) { document in
+      DocumentBibliographySheet {
+        try await store.bibliographies.bibliography(for: document, database: db, topicID: topic.id,
+          includesNotebookLink: books.count == 1 && books.first?.id == document.id,
+          localPDF: store.library.source(document))
+      }
+    }
+    .sheet(isPresented: $choosingCitation) {
       CitationPicker(notebook: LiteratureNotebook(topic: topic, cards: cards, books: books),
                      reference: reference, url: pages.book.map { store.library.source($0) },
                      title: pages.book?.title ?? topic.title) { entry in
@@ -2168,7 +2176,7 @@ struct Reader: View {
       row("Share highlighted PDF") { sharePDF(highlighted: pdf) }
     }
 
-    row("Bibliography", systemImage: "book.closed") { bibliography = true }
+    row("Bibliography", systemImage: "book.closed") { bibliographyDocument = pages.book }
   }
 
   @ViewBuilder private func settingsItems(_ layout: NotebookLayoutActions) -> some View {
@@ -2205,7 +2213,7 @@ struct Reader: View {
     }
 
     if pages.book != nil { row("Document actions") { paneMenu = .documentActions } }
-    row(reference.map { "Citation · " + $0.key } ?? "Choose BibTeX citation", systemImage: "book.closed") { bibliography = true }
+    row(reference.map { "Citation · " + $0.key } ?? "Choose BibTeX citation", systemImage: "book.closed") { choosingCitation = true }
     row("Share / Export", systemImage: "square.and.arrow.up") { paneMenu = .share }
   }
 
@@ -2738,7 +2746,7 @@ struct Reader: View {
                  selected: paneMenu == .contents, action: openContents)
           .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.contents: $0] }
         PaneTool(title: "Bibliography", icon: MarginNoteTheme.Toolbar.bibliographyIcon,
-                 width: tools.utility, style: .bibliography) { bibliography = true }
+                 width: tools.utility, style: .bibliography) { bibliographyDocument = pages.book }
         let bookmarked = savedPages.contains(pages.page)
         PaneTool(title: bookmarked ? "Remove bookmark" : "Add bookmark",
                  icon: bookmarked ? "bookmark.fill" : "bookmark", width: tools.bookmark,
@@ -2772,7 +2780,7 @@ struct Reader: View {
         .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.media: $0] }
         Spacer(minLength: 0)
         PaneTool(title: "Bibliography", icon: MarginNoteTheme.Toolbar.bibliographyIcon,
-                 width: width, style: .bibliography) { bibliography = true }
+                 width: width, style: .bibliography) { bibliographyDocument = pages.book }
         Button(action: excerptMedia) {
           ViewThatFits(in: .horizontal) {
             QuickMediaExcerptLabel()

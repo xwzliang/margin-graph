@@ -5247,7 +5247,8 @@ extension MobileTests {
       XCTAssertTrue(button.isHittable && app.frame.contains(button.frame))
     }
     tapVisibleCenter(bibliography, in: app)
-    XCTAssertTrue(app.navigationBars["Citation"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.staticTexts["No Linked BibTeX Entry"].waitForExistence(timeout: 6), app.debugDescription)
+    captureNotebookShelf("Empty document bibliography")
     app.buttons["Done"].firstMatch.tap()
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Media reader toolbar"
@@ -5594,6 +5595,18 @@ extension MobileTests {
     return app
   }
 
+  private func rotate(_ app: XCUIApplication, to orientation: UIDeviceOrientation, showing control: XCUIElement) {
+    XCUIDevice.shared.orientation = orientation
+    // XCUIDevice reports the new orientation before UIKit finishes moving
+    // the controls. Wait for the new window and its target before tapping.
+    let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      let window = app.frame
+      return (window.width > window.height) == orientation.isLandscape
+        && control.isHittable && window.contains(control.frame)
+    }, object: app)
+    XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
+  }
+
   func testVideoPictureTogglesNotebookPlayback() throws {
     let device = XCUIDevice.shared, prior = device.orientation
     device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
@@ -5651,25 +5664,14 @@ extension MobileTests {
     let finish = app.buttons["Finish Excerpt (00:01)"]
     XCTAssertFalse(timeline.exists && timeline.isHittable)
     XCTAssertFalse(finish.exists && (finish.isHittable || finish.isEnabled))
-    func rotate(_ orientation: UIDeviceOrientation, showing control: XCUIElement) {
-      device.orientation = orientation
-      // XCUIDevice reports the new orientation before UIKit finishes moving
-      // the controls. Wait for the new window and its target before tapping.
-      let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-        let window = app.frame
-        return (window.width > window.height) == orientation.isLandscape
-          && control.isHittable && window.contains(control.frame)
-      }, object: app)
-      XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
-    }
-    rotate(device.orientation.isLandscape ? .portrait : .landscapeLeft, showing: done)
+    rotate(app, to: device.orientation.isLandscape ? .portrait : .landscapeLeft, showing: done)
     XCTAssertTrue(done.isHittable && app.frame.contains(done.frame))
     capture("Rotated video")
     done.tap()
     XCTAssertTrue(done.waitForNonExistence(timeout: 5))
     XCTAssertTrue(picture.waitForExistence(timeout: 4))
     checkFrame()
-    rotate(UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait, showing: picture)
+    rotate(app, to: UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait, showing: picture)
     checkFrame()
     XCTAssertTrue(finish.isHittable && finish.isEnabled)
     XCTAssertTrue(slow.isSelected)
@@ -8058,6 +8060,9 @@ extension MobileTests {
 
   func testReferenceStudyNavigation() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-sampleReview"]
     app.launch()
@@ -8082,6 +8087,22 @@ extension MobileTests {
     let bar = app.buttons["Back"].firstMatch
     XCTAssertTrue(bar.waitForExistence(timeout: 6), app.debugDescription)
     XCTAssertTrue(app.buttons["Collapse document"].waitForExistence(timeout: 5), app.debugDescription)
+    tap("Bibliography")
+    let source = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '@book{reading'")).firstMatch
+    XCTAssertTrue(source.waitForExistence(timeout: 8), app.debugDescription)
+    let done = app.buttons["Done"].firstMatch
+    for landscape in [false, true] {
+      if landscape { rotate(app, to: .landscapeLeft, showing: done) }
+      XCTAssertTrue(app.staticTexts["Linked BibTeX"].exists)
+      XCTAssertTrue(app.staticTexts["Reading.bib"].exists)
+      XCTAssertTrue(source.label.contains("Study Author"))
+      XCTAssertTrue(done.isHittable && app.frame.contains(done.frame))
+      XCTAssertGreaterThanOrEqual(done.frame.height, 44)
+      XCTAssertTrue(app.frame.contains(source.frame))
+      captureNotebookShelf(landscape ? "Rotated linked entry" : "Linked BibTeX")
+    }
+    tap("Done")
+    rotate(app, to: .portrait, showing: bar)
     bar.tap()
     tap("Change Link…")
     tap("Use Automatic Match")

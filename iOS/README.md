@@ -172,6 +172,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   notebook citation copies and are keyed by bibliography path and citation
   key. After moving a bibliography or importing a desktop library, you may
   need to link it again.
+- Tap **Bibliography** in the document toolbar or document actions to
+  view **Linked BibTeX**. The panel shows the title, file name and selectable
+  source of each linked entry. It checks saved document links first and
+  includes notebook-only links when the notebook has just one document.
+  If none resolve, it looks for an exact PDF attachment path. Keep the
+  bibliography open in **Reference** so iOS can use its Files permission.
+  To edit a separate notebook copy, use **More notebook actions → Choose
+  BibTeX citation**.
 - **Open PDF & Mind Map** shows both panes when they fit. **Open Mind Map**
   works without a PDF. **Locate PDF…** lets Files grant access and copies
   the selected PDF into the library, adding it to the matched notebook

@@ -1335,6 +1335,11 @@ The study menu imports the file or directory selected in its open panel. Return 
   Org export updates the resolved entry in its own bibliography, preserving existing
   attachments. Use the standard Study workspace for linked references so the PDF
   and the notebook open together, and keep the selected citation when returning.
+- **Reader bibliography access on iOS**: A saved link identifies a file
+  and key. Only read through a matching Reference tab’s Files URL or
+  resolved bookmark. Resolve links without selecting a tab, and compare
+  attachment paths without opening them. Keep the notebook citation editor
+  separate from the document’s read-only Linked BibTeX panel.
 - **Reader bibliography lookup**: Resolve saved citations using the active
   document’s book hash, and use notebook-only links for single-document notebooks.
   An exact PDF attachment path can identify an entry in an open bibliography.

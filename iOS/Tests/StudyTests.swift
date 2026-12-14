@@ -5157,6 +5157,51 @@ extension StudyTests {
     XCTAssertEqual(find(UITextField.self, in: window)?.text, "win")
   }
 
+  @MainActor func testDocumentBibliographyUsesGrantedFilesWithoutChangingSelection() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let topic = Topic(title: "Reader")
+    try db.insertTopic(topic)
+    let files = Bibliographies(defaults: nil)
+    let active = library.root.appending(path: "Active.bib")
+    let reading = library.root.appending(path: "Reading.bib")
+    let pdf = library.source(book)
+    try Data("@book{key,title={Wrong file},file={/other/\(pdf.lastPathComponent)}}".utf8).write(to: active)
+    try Data("""
+      @book{key,title={Saved}}
+      @book{map,title={Map only}}
+      @book{attachment,title={Attached},file={\(pdf.path)}}
+      """.utf8).write(to: reading)
+    try await files.open(active)
+    files.selectedKey = "key"
+    let original = files.active
+    func entries(single: Bool = false) async throws -> [String] {
+      try await files.bibliography(for: book, database: db, topicID: topic.id,
+        includesNotebookLink: single, localPDF: pdf).map { $0.entry.title }
+    }
+    let empty = try await entries()
+    XCTAssertTrue(empty.isEmpty)
+    try db.saveReferenceStudyLink(.init(topicID: topic.id), bibliography: reading, key: "map")
+    do {
+      _ = try await entries(single: true)
+      XCTFail("A database path cannot grant access to a readable file")
+    } catch { XCTAssertTrue(error.localizedDescription.contains("Reading.bib")) }
+    try await files.open(reading)
+    try await files.select(original)
+    let attached = try await entries()
+    XCTAssertEqual(attached, ["Attached"])
+    let single = try await entries(single: true)
+    XCTAssertEqual(single, ["Map only"])
+    for key in ["missing", "key"] {
+      try db.saveReferenceStudyLink(.init(topicID: topic.id, bookMD5: book.md5), bibliography: reading, key: key)
+    }
+    let linked = try await entries(single: true)
+    XCTAssertEqual(linked, ["Saved", "Map only"])
+    XCTAssertEqual(files.active, original)
+    XCTAssertEqual(files.selectedKey, "key")
+    XCTAssertNil(try db.citation(topic: topic.id))
+  }
+
   @MainActor func testReferenceStudyNavigation() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
