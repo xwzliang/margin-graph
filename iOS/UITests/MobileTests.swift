@@ -7605,6 +7605,9 @@ extension MobileTests {
       XCTAssertTrue(strip.frame.insetBy(dx: -1, dy: -1).contains(tab.frame), tab.debugDescription)
       XCTAssertTrue(tab.isSelected)
       XCTAssertLessThanOrEqual(tab.frame.maxX, button("Close").frame.minX)
+      let citations = button("Notebook citations")
+      XCTAssertLessThanOrEqual(button("Reload").frame.maxX, citations.frame.minX)
+      XCTAssertGreaterThanOrEqual(citations.frame.width, 43.5)
       XCTAssertGreaterThanOrEqual(button("Reload").frame.height, 43.9)
     }
     button("library-Reference").tap()
@@ -7787,6 +7790,49 @@ extension MobileTests {
     captureNotebookShelf("Wide unlinked reference controls")
   }
 
+  func testClearingReferenceSearchRevealsTheSelectedRow() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-manyReferences", "-sampleReview"]
+    app.launch()
+    openStudy(app)
+    func tap(_ label: String) {
+      let item = app.buttons[label].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8) && item.isHittable, label)
+      item.tap()
+    }
+    tap("library-Reference")
+    tap("Open sample bibliography")
+    let field = app.textFields["Search title, author, citation key, or ISBN"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["41 references"].exists)
+    let last = app.buttons["reference-reading"].firstMatch
+    XCTAssertFalse(last.exists && last.isHittable)
+    field.tap()
+    field.typeText("Study Author")
+    tap("finish-reference-search")
+    XCTAssertTrue(app.staticTexts["1 reference"].waitForExistence(timeout: 5))
+    tap("reference-reading")
+    XCTAssertTrue(app.buttons["Open PDF & Mind Map"].waitForExistence(timeout: 5))
+    let clear = app.buttons["Clear search"].firstMatch
+    XCTAssertGreaterThanOrEqual(clear.frame.height, 43.5)
+    XCTAssertLessThanOrEqual(field.frame.maxX, clear.frame.minX)
+    captureNotebookShelf("Filtered bibliography result")
+    tap("Clear search")
+    tap("finish-reference-search")
+    let revealed = NSPredicate { _, _ in
+      last.exists && last.isSelected && last.isHittable && app.frame.contains(last.frame)
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: revealed, object: last)],
+                                  timeout: 5), .completed, app.debugDescription)
+    XCTAssertTrue(app.staticTexts["41 references"].exists)
+    XCTAssertTrue(app.buttons["Open PDF & Mind Map"].isHittable)
+    captureNotebookShelf("Restored bibliography selection")
+  }
+
   func testReferenceSelectionDuringSearchAndRotation() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -7806,6 +7852,20 @@ extension MobileTests {
     button("library-Reference").tap()
     button("Open sample bibliography").tap()
     let first = button("reference-reading")
+    let file = button("Reading.bib"), close = button("Close"), reload = button("Reload")
+    let citations = button("Notebook citations")
+    let list = app.scrollViews["bibliography-list"].firstMatch
+    XCTAssertTrue(list.exists)
+    XCTAssertEqual(file.frame.minX, list.frame.minX + 16, accuracy: 1)
+    XCTAssertEqual(first.frame.minX, list.frame.minX + 10, accuracy: 1)
+    XCTAssertEqual(first.frame.height, 49, accuracy: 1)
+    XCTAssertEqual(close.frame.minX - file.frame.maxX, 6, accuracy: 1)
+    XCTAssertEqual(reload.frame.minX - close.frame.maxX, 6, accuracy: 1)
+    XCTAssertLessThan(reload.frame.maxX, citations.frame.minX)
+    let add = button("Add Entry…")
+    XCTAssertEqual(add.frame.minX, list.frame.minX + 12, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(add.frame.height, 43.5)
+    XCTAssertLessThanOrEqual(add.frame.maxY, first.frame.minY)
     let prompt = app.staticTexts["Select a reference"].firstMatch
     XCTAssertTrue(prompt.waitForExistence(timeout: 5))
     XCTAssertGreaterThan(prompt.frame.minX, first.frame.maxX)

@@ -1324,6 +1324,20 @@ The study menu imports the file or directory selected in its open panel. Return 
 - **Reference layout**: Give the bibliography tabs a bounded height and allocate
   the remaining height to the list and detail panes. An unconstrained native split
   view can leave the list at the bottom of a tall shelf window.
+- **On-device Reference checks**: Use the app-hosted StudyTests with
+  `-isolatedStudyTest` and a temporary bibliography. Wait for the shelf
+  to reload the file before focusing the search field. On the Mini the
+  last row was visible before the keyboard and detail finished moving.
+  Check the settled pane bounds before capturing the window. These checks
+  complement the separate end-to-end UI automation suite.
+- **Reference list viewport**: Clearing an iPhone landscape search restored
+  41 matches but left the selected last entry below the visible list when
+  the shelf header returned. A synchronous scroll during the filter update
+  still showed rows 37–40. Reveal the selected match after layout using the
+  filter and measured viewport as task inputs. Keep taps and manual scrolling
+  independent of that task. Check the tab, action and row insets from the
+  pane edge because a native list cell can include the row padding in its
+  accessibility frame.
 - **Reference selection during search**: Resolve the detail by citation key
   against the active file. Filter only the list. On Mac, searching down to zero
   results leaves the selected entry and Study actions open. Exercise that state

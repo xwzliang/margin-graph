@@ -188,11 +188,11 @@ struct ReferencePage: View {
 
     private var entryList: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
+            VStack(spacing: ReferenceLayout.actionSpacing) {
                 ReferenceSearchBar(text: $search, focus: $isSearchFocused) {
-                    TextField("Search title, author, citation key, or ISBN", text: $search)
+                    TextField(ReferenceLayout.searchPrompt, text: $search)
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: ReferenceLayout.actionSpacing) {
                     Button("Add Entry…") {
                         guard let file = workspace.selectedFile else { return }
                         editor = Editor(file: file, original: nil, draft: BibTeXEntryDraft())
@@ -210,7 +210,7 @@ struct ReferencePage: View {
                 .controlSize(.small)
                 .disabled(workspace.busy || workspace.selectedFile == nil)
             }
-            .padding(12)
+            .padding(ReferenceLayout.searchInset)
 
             List(selection: $workspace.selectedEntryKey) {
                 ForEach(Array(matchingEntries.enumerated()), id: \.offset) { _, entry in

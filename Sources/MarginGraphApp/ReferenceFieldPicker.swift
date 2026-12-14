@@ -51,7 +51,7 @@ struct ReferenceFieldPicker: View {
                     .lineLimit(1)
             }
             HStack {
-                ReferenceSearchBar(text: $query, focus: $isSearchFocused, compactBorder: true) {
+                ReferenceSearchBar(text: $query, focus: $isSearchFocused) {
                     TextField("Search fields or enter a custom name", text: $query)
                         .onKeyPress(.downArrow) { moveSelection(from: selected, by: 1, choices: choices) }
                         .onKeyPress(.upArrow) { moveSelection(from: selected, by: -1, choices: choices) }

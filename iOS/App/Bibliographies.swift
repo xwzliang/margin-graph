@@ -361,7 +361,12 @@ struct ReferenceShelf: View {
               }
             }
             let url = dir.appendingPathComponent("Reading.bib")
-            try Data("@book{reading, title={Field notes}, author={Study Author}, year={2024}, file={book.pdf}}\n".utf8).write(to: url)
+            var sample = "@book{reading, title={Field notes}, author={Study Author}, year={2024}, file={book.pdf}}\n"
+            if CommandLine.arguments.contains("-manyReferences") {
+              let preceding = (1...40).map { "@book{coast\($0), title={Coastal research \($0)}, year={2023}}\n" }
+              sample = preceding.joined() + sample
+            }
+            try Data(sample.utf8).write(to: url)
             if CommandLine.arguments.contains("-sampleLiterature") {
               await store.literatureFolder.choose(dir)
             }
@@ -380,43 +385,71 @@ struct ReferenceShelf: View {
       #endif
       if !files.tabs.isEmpty {
         ViewThatFits(in: .horizontal) {
-          HStack(spacing: ReferenceLayout.tabSpacing) { tabs(); tabActions.labelStyle(.titleOnly) }.fixedSize()
-          HStack(spacing: 6) {
-            GeometryReader { space in
-              ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                  HStack(spacing: ReferenceLayout.tabSpacing) { tabs(maxWidth: space.size.width) }
-                    .frame(minHeight: space.size.height)
-                }.scrollIndicators(.hidden)
-                  .accessibilityIdentifier("bibliography-tabs")
-                  .onChange(of: files.active, initial: true) { _, _ in
-                    proxy.scrollTo(tabID(files.active), anchor: .center)
-                  }
-                  .onChange(of: space.size.width) { _, _ in
-                    proxy.scrollTo(tabID(files.active), anchor: .center)
-                  }
-              }
-            }.frame(height: max(44, tabHeight))
-            ViewThatFits(in: .horizontal) {
-              tabActions.labelStyle(.titleOnly).fixedSize()
-              tabActions.labelStyle(.iconOnly)
-            }.layoutPriority(1)
+          HStack(spacing: ReferenceLayout.tabSpacing) {
+            HStack(spacing: ReferenceLayout.tabSpacing) {
+              tabs()
+              tabActions.labelStyle(.titleOnly)
+            }.fixedSize()
+            Spacer(minLength: 0)
+            citationsTab().fixedSize()
           }
+          GeometryReader { bounds in
+            HStack(spacing: ReferenceLayout.tabSpacing) {
+              scrollingTabs.frame(minWidth: min(200, bounds.size.width * 0.45))
+              // Reserve enough of the strip to identify the selected file
+              // before choosing full labels for the trailing controls.
+              ViewThatFits(in: .horizontal) {
+                HStack(spacing: ReferenceLayout.tabSpacing) {
+                  tabActions.labelStyle(.titleOnly)
+                  citationsTab()
+                }.fixedSize()
+                HStack(spacing: ReferenceLayout.tabSpacing) {
+                  tabActions.labelStyle(.titleOnly)
+                  citationsTab(iconOnly: true)
+                }.fixedSize()
+                HStack(spacing: ReferenceLayout.tabSpacing) {
+                  tabActions.labelStyle(.iconOnly)
+                  citationsTab(iconOnly: true)
+                }
+              }.layoutPriority(1)
+            }
+          }.frame(height: max(44, tabHeight))
         }.font(.footnote)
       }
     }.padding(.horizontal, ReferenceLayout.headerInset)
   }
 
-  private func tabID(_ id: UUID?) -> String { id?.uuidString ?? "notebook-citations" }
+  private var scrollingTabs: some View {
+    GeometryReader { space in
+      ScrollViewReader { proxy in
+        ScrollView(.horizontal) {
+          HStack(spacing: ReferenceLayout.tabSpacing) { tabs(maxWidth: space.size.width) }
+            .frame(minHeight: space.size.height)
+        }.scrollIndicators(.hidden)
+          .accessibilityIdentifier("bibliography-tabs")
+          .onChange(of: files.active, initial: true) { _, active in
+            if let active { proxy.scrollTo(active, anchor: .center) }
+          }
+          .onChange(of: space.size.width) { _, _ in
+            if let active = files.active { proxy.scrollTo(active, anchor: .center) }
+          }
+      }
+    }
+  }
 
-  @ViewBuilder private func tabs(maxWidth: CGFloat? = nil) -> some View {
-    tab("Notebook citations", id: nil, maxWidth: maxWidth)
-    ForEach(files.tabs) { item in tab(item.name, id: item.id, maxWidth: maxWidth) }
+  private func tabs(maxWidth: CGFloat? = nil) -> some View {
+    ForEach(files.tabs) { item in
+      tab(item.name, id: item.id, maxWidth: maxWidth).id(item.id)
+    }
+  }
+
+  private func citationsTab(iconOnly: Bool = false) -> some View {
+    tab("Notebook citations", id: nil, maxWidth: nil, iconOnly: iconOnly)
   }
 
   @ViewBuilder private var tabActions: some View {
     if files.active != nil {
-      HStack(spacing: 6) {
+      HStack(spacing: ReferenceLayout.tabSpacing) {
         Button("Close", systemImage: "xmark") { files.run { try await files.close() } }
         Button("Reload", systemImage: "arrow.clockwise") { files.run { try await files.select(files.active) } }
       }.buttonStyle(ShelfButtonStyle())
@@ -449,7 +482,7 @@ struct ReferenceShelf: View {
             Button("Done") { searching = false }.buttonStyle(ShelfButtonStyle())
               .accessibilityIdentifier("finish-reference-search")
           }
-        }.padding(.horizontal, ReferenceLayout.headerInset).padding(.top, 6)
+        }.padding(.horizontal, ReferenceLayout.headerInset)
         NotebookCitations(query: $query)
       } else if let file = files.file {
         BibliographyBrowser(files: files, file: file, query: $query, destination: $destination,
@@ -498,13 +531,21 @@ struct ReferenceShelf: View {
     }
   }
 
-  private func tab(_ name: String, id: UUID?, maxWidth: CGFloat?) -> some View {
+  private func tab(_ name: String, id: UUID?, maxWidth: CGFloat?, iconOnly: Bool = false) -> some View {
     Button { files.run { try await files.select(id) } } label: {
-      ReferenceTabLabel(name: name, selected: files.active == id)
+      Group {
+        if iconOnly {
+          Image(systemName: "books.vertical")
+            .font(.body)
+            .foregroundStyle(files.active == id ? Color.accentColor : .primary)
+        } else {
+          ReferenceTabLabel(name: name, selected: files.active == id)
+        }
+      }
         .lineLimit(1).truncationMode(.middle)
         .frame(minWidth: 44, maxWidth: maxWidth.map { max(44, $0) }, minHeight: 44)
         .contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityAddTraits(files.active == id ? .isSelected : []).id(tabID(id))
+    }.buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(files.active == id ? .isSelected : [])
   }
 }
 
@@ -530,6 +571,12 @@ private struct BibliographyBrowser: View {
   @State private var choosingPDF = false
   @State private var askingISBN = false
   @State private var isbn = ""
+  @State private var listSize = CGSize.zero
+
+  private struct ListPosition: Equatable {
+    let filter: String
+    let size: CGSize
+  }
 
   var body: some View {
     GeometryReader { space in
@@ -602,7 +649,7 @@ private struct BibliographyBrowser: View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
         ReferenceSearchBar(text: $query, focus: searching) {
-          TextField("Search title, author, citation key, or ISBN", text: $query)
+          TextField(ReferenceLayout.searchPrompt, text: $query)
             .font(.footnote).textInputAutocapitalization(.never).autocorrectionDisabled()
             .submitLabel(.done).onSubmit { searching.wrappedValue = false }
         }
@@ -614,38 +661,63 @@ private struct BibliographyBrowser: View {
             Image(systemName: "plus.circle").frame(width: 44, height: 44)
           }.accessibilityLabel("Add reference")
         }
-      }.padding([.horizontal, .top], 12)
+      }.padding(.horizontal, ReferenceLayout.searchInset)
       if !short {
         ViewThatFits(in: .horizontal) {
-          HStack(spacing: 8) { entryActions }.buttonStyle(ShelfButtonStyle(kind: .small)).fixedSize()
+          HStack(spacing: ReferenceLayout.actionSpacing) { entryActions }.buttonStyle(ShelfButtonStyle(kind: .small)).fixedSize()
           Menu("Add reference") { entryActions }.buttonStyle(.bordered)
-        }.frame(minHeight: 44).padding(.horizontal, 10)
+        }.frame(minHeight: 44).padding(.horizontal, ReferenceLayout.searchInset)
       }
-      List(Array(matches.enumerated()), id: \.offset) { _, entry in
-        Button {
-          guard file.entries.filter({ $0.key == entry.key }).count == 1 else {
-            files.message = BibTeXError.duplicate(entry.key).localizedDescription
-            return
+      ScrollViewReader { proxy in
+        let selectedRow = files.selectedKey.flatMap { key in matches.firstIndex { $0.key == key } }
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(matches.indices, id: \.self) { index in
+              referenceButton(matches[index], selected: index == selectedRow)
+                .padding(.vertical, 1)
+                .overlay(alignment: .bottom) {
+                  if index < matches.count - 1, index != selectedRow, index + 1 != selectedRow {
+                    Divider().padding(.horizontal, 6)
+                  }
+                }
+            }
           }
-          searching.wrappedValue = false
-          files.selectedKey = entry.key
-        } label: {
-          let selected = files.selectedKey == entry.key
-          ReferenceRow(entry: entry, selected: selected)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .padding(.horizontal, 6)
-            .foregroundStyle(selected ? Color.white : .primary)
-            .background(selected ? Color(red: 0.16, green: 0.35, blue: 0.83) : .clear,
-                        in: RoundedRectangle(cornerRadius: 5))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityIdentifier("reference-" + entry.key)
-          .accessibilityAddTraits(files.selectedKey == entry.key ? .isSelected : [])
-          .listRowInsets(EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10))
-          .listRowSeparator(files.selectedKey == entry.key ? .hidden : .automatic)
-      }.listStyle(.plain).contentMargins(.top, 9, for: .scrollContent)
+          .padding(.horizontal, 10)
+          .padding(.top, 9)
+        }
         .background(Color(uiColor: .systemBackground))
-      Text(ReferenceLayout.countLabel(matches.count)).font(.caption).foregroundStyle(.secondary).padding(8)
+        .accessibilityIdentifier("bibliography-list")
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { listSize = $0 }
+        .task(id: ListPosition(filter: query, size: listSize)) {
+          // Clearing search can restore the header after the rows change.
+          // Use the latest layout and leave subsequent manual scrolling alone.
+          guard let selectedRow, listSize.height > 0 else { return }
+          await Task.yield()
+          if !Task.isCancelled { proxy.scrollTo(selectedRow, anchor: .center) }
+        }
+      }
+      Text(ReferenceLayout.countLabel(matches.count)).font(.caption2).foregroundStyle(.secondary).padding(8)
     }
+  }
+
+  private func referenceButton(_ entry: BibTeXEntry, selected: Bool) -> some View {
+    Button {
+      guard file.entries.filter({ $0.key == entry.key }).count == 1 else {
+        files.message = BibTeXError.duplicate(entry.key).localizedDescription
+        return
+      }
+      searching.wrappedValue = false
+      files.selectedKey = entry.key
+    } label: {
+      ReferenceRow(entry: entry, selected: selected)
+        .frame(maxWidth: .infinity, minHeight: 49, alignment: .leading)
+        .padding(.horizontal, 6)
+        .foregroundStyle(selected ? Color.white : .primary)
+        .background(selected ? Color(red: 0.16, green: 0.35, blue: 0.83) : .clear,
+                    in: RoundedRectangle(cornerRadius: 5))
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityIdentifier("reference-" + entry.key)
+      .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   @ViewBuilder private func editActions(_ entry: BibTeXEntry) -> some View {

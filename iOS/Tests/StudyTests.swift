@@ -5148,6 +5148,95 @@ extension StudyTests {
     XCTAssertTrue(FileManager.default.fileExists(atPath: pdf.path))
   }
 
+  @MainActor func testWindowReferenceSearchRestoresSelection() async throws {
+    struct ShelfHost: View {
+      let files: Bibliographies
+      @State private var query = ""
+
+      var body: some View {
+        NavigationStack {
+          GeometryReader { bounds in
+            ReferenceShelf(files: files, query: $query, wide: bounds.size.width >= 600,
+                           short: bounds.size.height < 500)
+          }
+        }
+      }
+    }
+
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let files = Bibliographies(defaults: nil)
+    let store = Store(bibliographies: files)
+    store.db = try Database(inMemory: true)
+    store.library = library
+    let url = library.root.appendingPathComponent("Reading.bib")
+    let rows = (1...40).map { "@book{coast\($0), title={Coastal research \($0)}, year={2023}}\n" }
+    try Data((rows.joined() + "@book{reading, title={Field notes}, author={Study Author}}").utf8).write(to: url)
+    try await files.open(url)
+    let shelf = ShelfHost(files: files).environmentObject(store).environmentObject(LiteratureFolder(defaults: nil))
+    window.rootViewController = UIHostingController(rootView: shelf)
+    window.makeKeyAndVisible()
+
+    func descendants(_ view: UIView) -> [UIView] {
+      if view is UITextField { return [view] }
+      return [view] + view.subviews.flatMap { descendants($0) }
+    }
+    func list() -> UIScrollView? {
+      descendants(window).compactMap { $0 as? UIScrollView }.max { $0.contentSize.height < $1.contentSize.height }
+    }
+    func settle(_ stage: String, until ready: () -> Bool) async throws {
+      var stable = 0
+      for _ in 0..<60 {
+        try await Task.sleep(for: .milliseconds(50))
+        window.layoutIfNeeded()
+        stable = ready() ? stable + 1 : 0
+        if stable == 10 { return }
+      }
+      XCTFail("Reference list did not settle \(stage), content size \(String(describing: list()?.contentSize))")
+    }
+    // ReferenceShelf reloads the active file on appearance. Its first
+    // transient text field can be replaced while that read completes.
+    try await settle("after reopening") { !files.busy && (list()?.contentSize.height ?? 0) > 1800 }
+    let field = try XCTUnwrap(descendants(window).compactMap { $0 as? UITextField }.first)
+    XCTAssertTrue(field.becomeFirstResponder())
+    try await settle("with keyboard") { field.window === window && field.isFirstResponder }
+    field.insertText("Study Author")
+    try await settle("while filtering") { field.isFirstResponder && (list()?.contentSize.height ?? .infinity) < 200 }
+    XCTAssertEqual(field.text, "Study Author")
+    // Narrow windows replace the list with the detail when a row is selected.
+    let split = window.bounds.width >= 600
+    if split { files.selectedKey = "reading" }
+    field.selectAll(nil)
+    field.deleteBackward()
+    _ = field.resignFirstResponder()
+    // On hardware the final scroll offset can arrive before the keyboard
+    // finishes animating the two panes. Check the settled window as well.
+    try await settle("after clearing") {
+      guard !field.isFirstResponder, let list = list(), list.contentSize.height > 1800 else { return false }
+      return !split || list.bounds.maxY >= list.contentSize.height - 2
+    }
+    XCTAssertEqual(field.text, "")
+    XCTAssertEqual(files.selectedKey, split ? "reading" : nil)
+    if split {
+      let panes = descendants(window).compactMap { $0 as? UIScrollView }
+        .map { $0.convert($0.bounds, to: window) }
+      let detail = try XCTUnwrap(panes.first { $0.minX > window.bounds.width * 0.4 && $0.height > 100 })
+      let search = field.convert(field.bounds, to: window)
+      XCTAssertGreaterThanOrEqual(detail.minY, window.safeAreaInsets.top + 3 * 44 - 1)
+      XCTAssertLessThanOrEqual(detail.minY, search.midY)
+      XCTAssertGreaterThanOrEqual(detail.minX, search.maxX)
+    }
+    let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+      window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+    }
+    let shot = XCTAttachment(image: image)
+    shot.name = "Reference search in app"
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
   @MainActor func testReferenceNotebookSearchLeavesRoomForResultsAboveKeyboard() async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let previous = scene.keyWindow

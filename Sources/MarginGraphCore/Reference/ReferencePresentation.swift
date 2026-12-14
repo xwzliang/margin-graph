@@ -17,6 +17,10 @@ public enum ReferenceLayout {
     public static let listFraction: CGFloat = 0.48
     public static let headerInset: CGFloat = 16
     public static let tabSpacing: CGFloat = 6
+    public static let searchInset: CGFloat = 12
+    public static let actionSpacing: CGFloat = 8
+    public static let searchHeight: CGFloat = 22
+    public static let searchPrompt = "Search title, author, citation key, or ISBN"
     public static let defaultFilename = "references.bib"
 
     public static func countLabel(_ count: Int) -> String {
@@ -262,7 +266,8 @@ public struct ReferenceRow: View {
 
     #if os(iOS)
     private let titleFont = Font.footnote
-    private let metadataFont = Font.caption2
+    @ScaledMetric(relativeTo: .caption2) private var metadataSize: CGFloat = 10
+    private var metadataFont: Font { .system(size: metadataSize) }
     #else
     private let titleFont = Font.body
     private let metadataFont = Font.caption

@@ -121,15 +121,18 @@ device builds. The Mac app still builds through Swift Package Manager.
   Files open in selection order with the first readable one selected.
   Unreadable files are listed separately. **Close** selects the first
   remaining file. Closing the last file returns to the empty workspace.
-  Switch files with the tabs. When the tabs fill the row, swipe through them
-  beside **Close** and **Reload**. The selected tab scrolls into view after a
+  The file tabs come first, followed by **Close** and **Reload**.
+  **Notebook citations** stays at the trailing edge and uses a books icon
+  in narrow windows. When the tabs fill the row, swipe through them.
+  The selected tab scrolls into view after a
   resize or tab change. Long names shorten in the middle to keep the end of
   the filename visible. **Close** removes a tab and leaves the file
   intact. The app remembers tabs and selected keys when the provider grants
   continuing access. Reopen a file in Files if access expires.
 - Search by title, author, key, type, year or ISBN. Wide windows show the
   Mac list and detail panes side by side. Filtering the list keeps the selected
-  reference and its Study actions open, even with no matches. In narrow
+  reference and its Study actions open, even with no matches. Clearing the
+  search reveals the selected entry again in a long list. In narrow
   windows, tap an entry for details and **References** to return to the
   filtered list. In short windows, **Done** beside search restores the file
   controls. The plus beside search opens entry actions when they cannot fit.

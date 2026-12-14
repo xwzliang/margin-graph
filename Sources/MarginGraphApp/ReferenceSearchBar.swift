@@ -1,16 +1,23 @@
 import SwiftUI
+#if os(macOS)
+import MarginGraphCore
+#endif
 
 struct ReferenceSearchBar<Field: View>: View {
     @Binding var text: String
     let focus: FocusState<Bool>.Binding
-    var compactBorder = false
     @ViewBuilder let field: () -> Field
 
     #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var fieldSize: CGFloat = 13
-    private var borderInset: CGFloat { compactBorder ? max(0, (clearSize - fieldSize * 1.25 - 6) / 2) : 0 }
+    // Let the hit area extend beyond the visible Mac border. At large
+    // text sizes the field grows with its content instead of clipping.
+    private var borderInset: CGFloat {
+        let height = max(ReferenceLayout.searchHeight, fieldSize * 1.25 + 6)
+        return max(0, (clearSize - height) / 2)
+    }
     private let clearSize: CGFloat = 44
-    private var background: Color { Color(uiColor: compactBorder ? .systemBackground : .secondarySystemBackground) }
+    private let background = Color(uiColor: .systemBackground)
     private let border = Color(uiColor: .separator)
     #else
     private let borderInset: CGFloat = 0
@@ -24,6 +31,11 @@ struct ReferenceSearchBar<Field: View>: View {
             field()
                 .textFieldStyle(.plain)
                 .focused(focus)
+                #if os(iOS)
+                .frame(minHeight: clearSize)
+                .contentShape(Rectangle())
+                .onTapGesture { focus.wrappedValue = true }
+                #endif
 
             if !text.isEmpty {
                 Button {
@@ -43,7 +55,7 @@ struct ReferenceSearchBar<Field: View>: View {
         }
         .padding(.leading, 7)
         .padding(.trailing, 3)
-        .frame(minHeight: max(22, clearSize))
+        .frame(minHeight: max(ReferenceLayout.searchHeight, clearSize))
         .background {
             RoundedRectangle(cornerRadius: 5).fill(background).padding(.vertical, borderInset)
         }
