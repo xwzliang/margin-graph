@@ -10,16 +10,16 @@ final class StudyNotebooksTests: XCTestCase {
     }
 
     @MainActor
-    func testNotebookMatchingDoesNotRequireAnAvailableFile() {
+    func testNotebookMatchingDoesNotRequireAnAvailableFile() throws {
         let document = Document(title: "Book", filePath: "/unavailable/share/book.pdf",
                                 md5: "abcdef123", totalPages: 10)
         let byHash = Topic(title: "My notebook", bookMD5List: ["abcdef"])
-        XCTAssertEqual(StudyNotebooksView.matchingDocument(for: byHash, documents: [document]), document)
+        XCTAssertEqual(try StudyDocumentIndex([document]).cover(for: byHash), document)
         let byTitle = Topic(title: "Book")
-        XCTAssertEqual(StudyNotebooksView.matchingDocument(for: byTitle, documents: [document]), document)
+        XCTAssertEqual(try StudyDocumentIndex([document]).cover(for: byTitle), document)
         let placeholder = Document(title: "Book", filePath: "", md5: "abcdef123", totalPages: 10)
-        XCTAssertNil(StudyNotebooksView.matchingDocument(for: byTitle, documents: [placeholder]))
-        XCTAssertNil(StudyNotebooksView.matchingDocument(for: Topic(title: "Unrelated"), documents: [document]))
+        XCTAssertNil(try StudyDocumentIndex([placeholder]).cover(for: byTitle))
+        XCTAssertNil(try StudyDocumentIndex([document]).cover(for: Topic(title: "Unrelated")))
     }
 }
 
@@ -87,5 +87,112 @@ extension StudyNotebooksTests {
         XCTAssertNotNil(try db.reviewItem(cardId: cards[2].id))
         XCTAssertEqual(try db.allDocuments().map(\.md5), [book.md5])
         XCTAssertEqual(try db.getBookmarks(for: book.md5), [1])
+    }
+}
+
+extension StudyNotebooksTests {
+    func testCoverMatchesReaderWithPrefixTabsAndLastReadDocument() throws {
+        let db = try Database(inMemory: true)
+        let decoy = Document(title: "A", filePath: "/share/A.pdf", md5: "abc1234567", totalPages: 1)
+        let first = Document(title: "First", filePath: "/share/first.pdf", md5: "abc123", totalPages: 1)
+        let second = Document(title: "Second", filePath: "/share/second.pdf", md5: "xyz1234", totalPages: 1)
+        for book in [decoy, first, second] { try db.insertDocument(book) }
+        let index = StudyDocumentIndex(try db.allDocuments())
+        let topic = Topic(title: "A", bookMD5List: ["", "abc123", "xyz123", "xyz1234"], lastDocumentMD5: second.md5)
+        try db.insertTopic(topic)
+        XCTAssertEqual(try db.documentsForTopic(id: topic.id).map(\.id), [first.id, second.id])
+        XCTAssertEqual(try index.cover(for: topic, database: db)?.id, second.id)
+        let lastOnly = Topic(title: "A", lastDocumentMD5: second.md5)
+        XCTAssertEqual(try index.cover(for: lastOnly)?.id, second.id)
+        try db.removeDocument(from: topic.id, md5: second.md5)
+        XCTAssertEqual(try index.cover(for: topic, database: db)?.id, first.id, "Even a stale topic respects exclusions")
+        XCTAssertEqual(try index.cover(for: Topic(title: "A", bookMD5List: ["xyz12345"]))?.id, second.id)
+    }
+
+    func testCoverRecoversCardSourcesInCreationOrderAndRespectsDetachment() throws {
+        let db = try Database(inMemory: true)
+        let first = Document(title: "Zoology", filePath: "Wildlife.pdf", md5: "zoo1234", totalPages: 1)
+        let other = Document(title: "Atlas", filePath: "Maps.pdf", md5: "atlas1234", totalPages: 1)
+        for book in [first, other] { try db.insertDocument(book) }
+        let topic = Topic(title: "Atlas", bookMD5List: ["stale"])
+        try db.insertTopic(topic)
+        for (offset, hash) in ["zoo123", "atlas123", "zoo123"].enumerated() {
+            var card = NoteCard(topicId: topic.id, bookMD5: hash, title: "Card")
+            card.createdAt = Date(timeIntervalSince1970: Double(offset))
+            try db.insertCard(card)
+        }
+        let index = StudyDocumentIndex(try db.allDocuments())
+        XCTAssertEqual(try index.cover(for: topic, database: db)?.id, first.id)
+        XCTAssertEqual(try db.documentsForTopic(id: topic.id).map(\.id), [first.id, other.id])
+        try db.removeDocument(from: topic.id, md5: first.md5)
+        XCTAssertEqual(try index.cover(for: topic, database: db)?.id, other.id)
+        try db.removeDocument(from: topic.id, md5: other.md5)
+        XCTAssertNil(try index.cover(for: topic, database: db))
+        XCTAssertTrue(try db.documentsForTopic(id: topic.id).isEmpty)
+        XCTAssertEqual(try db.cardsForTopic(id: topic.id).count, 3)
+        XCTAssertEqual(try db.allDocuments().count, 2)
+    }
+
+    func testNamedCoverPrefersExactTitleOrFilenameAndIgnoresEmptyMetadata() throws {
+        let short = Document(title: "Field", filePath: "Field.pdf", md5: "a", totalPages: 2)
+        let book = Document(title: " Field Notes ", filePath: "/volume/Coastal Guide.pdf", md5: "b", totalPages: 2)
+        let unnamed = Document(title: "  ", filePath: "Unfiled.pdf", md5: "", totalPages: 1)
+        let index = StudyDocumentIndex([unnamed, short, book])
+        for name in ["  FIELD notes  ", "coastal GUIDE", "Coastal Guide excerpts", "Guide"] {
+            XCTAssertEqual(try index.cover(for: Topic(title: name))?.id, book.id, name)
+        }
+        XCTAssertNil(try index.cover(for: Topic(title: "  ")))
+        XCTAssertNil(try index.cover(for: Topic(title: "Other", bookMD5List: [""])))
+    }
+}
+
+extension StudyNotebooksTests {
+    func testRepeatedBackupRepairPreservesSharedSourcesAndDetachedNotebooks() throws {
+        let db = try Database(inMemory: true)
+        let atlas = Document(title: "Atlas", filePath: "Coastal Guide.pdf", md5: "ab120aba4321", totalPages: 1)
+        let marine = Document(title: "Marine life", filePath: "Marine life.pdf", md5: "f003be12345a", totalPages: 1)
+        try db.insertDocument(atlas)
+        try db.insertDocument(marine)
+        let prefix = String(marine.md5.prefix(6))
+        let linked = Topic(title: "Atlas", bookMD5List: [prefix])
+        let named = Topic(title: "Coastal Guide")
+        let detached = Topic(title: "Detached Atlas", bookMD5List: [atlas.md5])
+        let source = Topic(title: "Source cards")
+        for topic in [linked, named, detached, source] { try db.insertTopic(topic) }
+        try db.removeDocument(from: detached.id, md5: atlas.md5)
+        try db.insertCard(NoteCard(topicId: source.id, bookMD5: prefix, title: "Reef"))
+
+        for _ in 0..<2 {
+            try db.syncAvailableDocuments()
+            XCTAssertEqual(try db.getTopic(id: linked.id)?.bookMD5List, [marine.md5])
+            XCTAssertEqual(try db.getTopic(id: named.id)?.bookMD5List, [atlas.md5])
+            XCTAssertEqual(try db.getTopic(id: detached.id)?.bookMD5List, [])
+            XCTAssertEqual(try db.getTopic(id: source.id)?.bookMD5List, [marine.md5])
+            XCTAssertEqual(try db.documentsForTopic(id: linked.id).map(\.md5), [marine.md5])
+            XCTAssertEqual(try db.allTopics().count, 4)
+        }
+    }
+}
+
+extension StudyNotebooksTests {
+    func testBackupRepairKeepsExplicitTabOrderAndOnlyCollapsesMatchingStub() throws {
+        let db = try Database(inMemory: true)
+        let hashes = ["delta", "bravo", "charlie"]
+        for hash in hashes {
+            try db.insertDocument(Document(title: hash, filePath: hash + ".pdf", md5: hash, totalPages: 1))
+        }
+        let populated = Topic(title: "Course", bookMD5List: hashes, lastDocumentMD5: hashes[2])
+        let stub = Topic(title: "Course", bookMD5List: [hashes[1]])
+        let separate = Topic(title: "Standalone", bookMD5List: [hashes[1]])
+        let unlinked = Topic(title: "Course")
+        for topic in [populated, stub, separate, unlinked] { try db.insertTopic(topic) }
+        try db.insertCard(NoteCard(topicId: populated.id, bookMD5: hashes[1], title: "Card"))
+        try db.syncAvailableDocuments()
+        XCTAssertNil(try db.getTopic(id: stub.id))
+        XCTAssertNotNil(try db.getTopic(id: unlinked.id))
+        XCTAssertNotNil(try db.getTopic(id: separate.id))
+        let repaired = try XCTUnwrap(db.getTopic(id: populated.id))
+        XCTAssertEqual(repaired.bookMD5List, hashes)
+        XCTAssertEqual(try StudyDocumentIndex(db.allDocuments()).cover(for: repaired, database: db)?.md5, hashes[2])
     }
 }

@@ -3917,3 +3917,19 @@ alive through the next deletion check. Use native weak references and
 read only the live registrations' topic IDs. Regression-test the retry
 immediately after releasing the last reader, without a delay or run-loop
 turn that would mask a temporary retain.
+
+### Notebook previews after backup repair
+
+The Mac backup loader can repair a notebook before the shelf renders.
+Test with an explicit shortened book ID pointing to one PDF and a notebook
+title matching a different PDF. Verify the stored tab list as well as the
+thumbnail pixels and the reader's tab. Repeat synchronization. Once repair
+expands a partial ID, a shared document alone must never identify an empty
+notebook as a duplicate of a populated one.
+
+Use the same document index for shelf and reader. Give an exact book ID
+priority over a longer ID with that prefix. Ignore empty IDs and empty
+title fragments. Respect explicit exclusions at every fallback, including
+card sources and filenames. Resolve visible previews away from the render
+pass without probing network paths. Retrieve only grouped book IDs for
+card fallback and keep their order stable across repairs.

@@ -68,65 +68,24 @@ public extension Database {
 
     func documentsForTopic(id: UUID) throws -> [Document] {
         guard let topic = try getTopic(id: id) else { return [] }
-        let excluded = try excludedDocumentHashes(topicID: id)
-        let allDocs = try allDocuments()
-            .filter { doc in !excluded.contains { Self.bookHashesMatch($0, doc.md5) } }
-            .filter { !$0.filePath.isEmpty }
-        func preferredDocument(matching predicate: (Document) -> Bool) -> Document? {
-            let matches = allDocs.filter(predicate)
-            guard matches.count > 1 else { return matches.first }
-            return matches.first { FileManager.default.fileExists(atPath: $0.filePath) } ?? matches.first
-        }
-        var results: [Document] = []
+        let index = StudyDocumentIndex(try allDocuments())
+        return try index.documents(for: topic, database: self, opening: true)
+    }
 
-        // 1. Direct or prefix match with topic.bookMD5List
-        for bookMD5 in topic.bookMD5List {
-            if let found = preferredDocument(matching: {
-                $0.md5 == bookMD5 ||
-                $0.md5.hasPrefix(bookMD5) ||
-                bookMD5.hasPrefix($0.md5)
-            }) {
-                if !results.contains(where: { $0.id == found.id }) {
-                    results.append(found)
-                }
+    // Only needed for notebooks without a resolvable tab. Reading complete
+    // NoteCards here would decode every note and attachment just to find IDs.
+    internal func cardBookHashes(topicID: UUID) throws -> [String] {
+        try withStatement("""
+            SELECT book_md5 FROM cards WHERE topic_id = ? AND book_md5 != ''
+            GROUP BY book_md5 ORDER BY MIN(created_at), book_md5
+            """) { stmt in
+            bind(topicID.uuidString, to: 1, in: stmt)
+            var hashes: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let hash = text(stmt, 0) { hashes.append(hash) }
             }
+            return hashes
         }
-
-        // 2. Fallback to cards in this topic if no direct book match found
-        if results.isEmpty {
-            let cards = try cardsForTopic(id: id)
-            let cardBookMD5s = Set(cards.compactMap { $0.bookMD5 })
-            for bookMD5 in cardBookMD5s {
-                if let found = preferredDocument(matching: {
-                    $0.md5 == bookMD5 ||
-                    $0.md5.hasPrefix(bookMD5) ||
-                    bookMD5.hasPrefix($0.md5)
-                }) {
-                    if !results.contains(where: { $0.id == found.id }) {
-                        results.append(found)
-                    }
-                }
-            }
-        }
-
-        // 3. Fallback to matching document by title or file name
-        if results.isEmpty {
-            let cleanTopicTitle = topic.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let found = preferredDocument(matching: {
-                let cleanDocTitle = $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                let dFileName = URL(fileURLWithPath: $0.filePath).deletingPathExtension().lastPathComponent
-                return cleanDocTitle.localizedCaseInsensitiveCompare(cleanTopicTitle) == .orderedSame ||
-                       cleanDocTitle.localizedCaseInsensitiveContains(cleanTopicTitle) ||
-                       cleanTopicTitle.localizedCaseInsensitiveContains(cleanDocTitle) ||
-                       dFileName.localizedCaseInsensitiveCompare(cleanTopicTitle) == .orderedSame ||
-                       cleanTopicTitle.localizedCaseInsensitiveContains(dFileName) ||
-                       dFileName.localizedCaseInsensitiveContains(cleanTopicTitle)
-            }) {
-                results.append(found)
-            }
-        }
-
-        return results
     }
 
     static func bookHashesMatch(_ first: String, _ second: String) -> Bool {
@@ -189,5 +148,95 @@ public extension Database {
             bind(id.uuidString, to: 2, in: stmt)
             try requireDone(stmt)
         }
+    }
+}
+
+/// One metadata snapshot for all visible notebooks. The shelf never tests
+/// filesystem paths, which may be on an offline share or in another app.
+struct StudyDocumentIndex: Sendable {
+    private let books: [Document]
+    private let byHash: [String: Document]
+    private let names: [[String]]?
+
+    init(_ documents: [Document], prepareNames: Bool = false) {
+        books = documents.filter { !$0.filePath.isEmpty }
+        byHash = Dictionary(books.map { ($0.md5, $0) }, uniquingKeysWith: { first, _ in first })
+        names = prepareNames ? books.map(Self.names) : nil
+    }
+
+    private static func names(_ book: Document) -> [String] {
+        let filename = (book.filePath as NSString).lastPathComponent as NSString
+        return [book.title, filename.deletingPathExtension]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    private func preferred(_ matches: [Document], opening: Bool) -> Document? {
+        #if os(macOS)
+        if opening && matches.count > 1,
+           let available = matches.first(where: { FileManager.default.fileExists(atPath: $0.filePath) }) {
+            return available
+        }
+        #endif
+        return matches.first
+    }
+
+    func book(matching hash: String, excluding excluded: [String], opening: Bool = false) -> Document? {
+        guard !hash.isEmpty else { return nil }
+        func allowed(_ book: Document) -> Bool {
+            !excluded.contains { Database.bookHashesMatch($0, book.md5) }
+        }
+        if let exact = byHash[hash] { return allowed(exact) ? exact : nil }
+        return preferred(books.filter { Database.bookHashesMatch(hash, $0.md5) && allowed($0) }, opening: opening)
+    }
+
+    func named(_ title: String, excluding excluded: [String], opening: Bool = false) -> Document? {
+        let query = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return nil }
+        var exact = [Document]()
+        var partial = [Document]()
+        for (i, book) in books.enumerated() {
+            guard !excluded.contains(where: { Database.bookHashesMatch($0, book.md5) }) else { continue }
+            let labels = names?[i] ?? Self.names(book)
+            if labels.contains(where: { $0.localizedCaseInsensitiveCompare(query) == .orderedSame }) {
+                exact.append(book)
+            } else if labels.contains(where: {
+                $0.localizedCaseInsensitiveContains(query) || query.localizedCaseInsensitiveContains($0)
+            }) {
+                partial.append(book)
+            }
+        }
+        return preferred(exact.isEmpty ? partial : exact, opening: opening)
+    }
+
+    func documents(for topic: Topic, database: Database?, opening: Bool = false) throws -> [Document] {
+        guard !books.isEmpty else { return [] }
+        let excluded = try database?.excludedDocumentHashes(topicID: topic.id) ?? []
+        func matching(_ hashes: [String]) -> [Document] {
+            var seen = Set<UUID>()
+            return hashes.compactMap { hash in
+                guard let match = book(matching: hash, excluding: excluded, opening: opening),
+                      seen.insert(match.id).inserted else { return nil }
+                return match
+            }
+        }
+
+        let tabs = matching(topic.bookMD5List)
+        if !tabs.isEmpty { return tabs }
+        if let database {
+            let sources = matching(try database.cardBookHashes(topicID: topic.id))
+            if !sources.isEmpty { return sources }
+        }
+
+        // Some transferred notebooks only have the last document recorded.
+        // It must never open an extra tab alongside an explicit study set.
+        if let last = topic.lastDocumentMD5, let book = matching([last]).first { return [book] }
+
+        guard let match = named(topic.title, excluding: excluded, opening: opening) else { return [] }
+        return [match]
+    }
+
+    func cover(for topic: Topic, database: Database? = nil) throws -> Document? {
+        let tabs = try documents(for: topic, database: database)
+        return tabs.first { $0.md5 == topic.lastDocumentMD5 } ?? tabs.first
     }
 }

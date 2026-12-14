@@ -245,6 +245,11 @@ struct MobileApp: App {
             load(try sampleEPUB(in: library.root))
             return
           }
+          if CommandLine.arguments.contains("-sampleNotebookCovers") {
+            try sampleNotebookCovers(in: library, db: fixture)
+            try refresh()
+            return
+          }
           if CommandLine.arguments.contains("-sampleNotebookShelf") {
             load(try samplePDF()) { book in
               for name in ["Alpha", "Winter"] {
@@ -1407,15 +1412,13 @@ private struct NotebookShelf<Tools: View>: View {
   @State private var searching = false
 
   var body: some View {
-    let books = Dictionary(store.books.map { ($0.md5, $0) }, uniquingKeysWith: { first, _ in first })
-    NotebookBrowser(topics: store.topics, counts: store.counts, query: $query, searching: $searching,
+    NotebookBrowser(topics: store.topics, counts: store.counts, documents: store.books, database: store.db,
+                    query: $query, searching: $searching,
                     recent: $recent, menu: $menu, create: create, open: open, rename: { topic, name in
       guard !store.busy, let db = store.db else { throw NotebookShelfError.changed }
       try db.renameShelfNotebook(topic, title: name)
       try store.refresh()
-    }, remove: store.removeNotebooks) { topic, count in
-      let book = topic.lastDocumentMD5.flatMap { books[$0] }
-        ?? topic.bookMD5List.lazy.compactMap { books[$0] }.first
+    }, remove: store.removeNotebooks) { book, count in
       ShelfCover(book: book, notebookCount: count)
     } tools: {
       Button {

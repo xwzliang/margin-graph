@@ -9861,3 +9861,62 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Field notes, 0 cards"].isHittable)
   }
 }
+
+extension MobileTests {
+  func testMigratedNotebookCoversFollowReader() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleNotebookCovers"]
+    app.launch()
+    openStudy(app)
+    app.segmentedControls.buttons["Name"].tap()
+
+    enum Badge { case teal, pink, detached }
+    func badge(_ tile: XCUIElement) -> Badge? {
+      // Count actual thumbnail pixels. Element existence alone cannot
+      // distinguish the fallback glyph from a resolved PDF preview.
+      guard tile.exists, tile.isHittable, let source = tile.screenshot().image.cgImage else { return nil }
+      var bytes = [UInt8](repeating: 0, count: 128 * 128 * 4)
+      return bytes.withUnsafeMutableBytes { raw -> Badge? in
+        guard let context = CGContext(data: raw.baseAddress, width: 128, height: 128, bitsPerComponent: 8,
+                                      bytesPerRow: 512, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(source, in: CGRect(x: 0, y: 0, width: 128, height: 128))
+        var teal = 0, pink = 0, red = 0
+        for i in stride(from: 0, to: raw.count, by: 4) {
+          let r = raw[i], g = raw[i + 1], b = raw[i + 2]
+          if r < 70 && g > 100 && b > 100 { teal += 1 }
+          if r > 145 && g < 85 && b > 100 { pink += 1 }
+          if r > 150 && g < 125 && b < 95 { red += 1 }
+        }
+        if teal > 120 { return .teal }
+        if pink > 120 { return .pink }
+        return red > 35 ? .detached : nil
+      }
+    }
+    func expect(_ label: String, _ expected: Badge) {
+      let tile = app.buttons[label]
+      let ready = NSPredicate { _, _ in badge(tile) == expected }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: app)],
+                                    timeout: 8), .completed, label)
+    }
+    expect("Atlas, 0 cards", .teal)
+    expect("Coastal Guide, 0 cards", .pink)
+    expect("Source cards, 1 card", .teal)
+    expect("Detached Atlas, 0 cards", .detached)
+    captureNotebookShelf("Migrated notebook covers")
+    app.buttons["Atlas, 0 cards"].tap()
+    XCTAssertTrue(app.buttons["Document tab Marine life"].waitForExistence(timeout: 8))
+    captureNotebookShelf("Migrated notebook reader")
+    app.buttons["Back"].firstMatch.tap()
+    app.buttons["Show notebook list"].tap()
+    app.buttons["Show notebook grid"].tap()
+    expect("Atlas, 0 cards", .teal)
+    expect("Detached Atlas, 0 cards", .detached)
+  }
+}

@@ -192,9 +192,51 @@ struct NotebookTile<Artwork: View>: View {
     }
 }
 
+// Resolve only visible tiles, in order, away from SwiftUI's render pass.
+// A changing selection or search must not rebuild the document index.
+private actor NotebookCoverLookup {
+    let index: StudyDocumentIndex
+    let database: Database?
+
+    init(documents: [Document], database: Database?) {
+        self.index = StudyDocumentIndex(documents)
+        self.database = database
+    }
+
+    func cover(for topic: Topic) -> Document? {
+        guard !Task.isCancelled else { return nil }
+        return try? index.cover(for: topic, database: database)
+    }
+}
+
+private struct NotebookPreview<Artwork: View>: View {
+    let topic: Topic
+    let count: Int
+    let lookup: NotebookCoverLookup
+    let artwork: (Document?, Int) -> Artwork
+    @State private var book: Document?
+
+    private struct Request: Equatable {
+        let topic: Topic
+        let count: Int
+        let lookup: ObjectIdentifier
+    }
+
+    var body: some View {
+        artwork(book, count)
+            .task(id: Request(topic: topic, count: count, lookup: ObjectIdentifier(lookup))) {
+                let match = await lookup.cover(for: topic)
+                guard !Task.isCancelled else { return }
+                book = match
+            }
+    }
+}
+
 struct NotebookBrowser<Artwork: View, Tools: View>: View {
     let topics: [Topic]
     let counts: [UUID: Int]
+    let documents: [Document]
+    let database: Database?
     @Binding var query: String
     @Binding var searching: Bool
     @Binding var recent: Bool
@@ -203,9 +245,15 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
     let open: (Topic) -> Void
     let rename: (Topic, String) throws -> Void
     let remove: (NotebookRemoval) throws -> Void
-    @ViewBuilder let artwork: (Topic, Int) -> Artwork
+    @ViewBuilder let artwork: (Document?, Int) -> Artwork
     @ViewBuilder let tools: () -> Tools
 
+    private struct Catalog: Equatable {
+        let documents: [Document]
+        let database: ObjectIdentifier?
+    }
+
+    @State private var lookup = NotebookCoverLookup(documents: [], database: nil)
     @State private var filter = NotebookFilter.all
     @State private var list = false
     @State private var selecting = false
@@ -319,7 +367,7 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
         } delete: {
             removal = NotebookRemoval(topics: [topic], counts: counts)
         } artwork: {
-            artwork(topic, count)
+            NotebookPreview(topic: topic, count: count, lookup: lookup, artwork: artwork)
         }
     }
 
@@ -373,6 +421,9 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
                 content(results, width: proxy.size.width)
                 if selecting && !tight { batch(Set(results.map(\.id))) }
             }
+        }
+        .onChange(of: Catalog(documents: documents, database: database.map(ObjectIdentifier.init)), initial: true) { _, _ in
+            lookup = NotebookCoverLookup(documents: documents, database: database)
         }
         .onChange(of: topics.map(\.id)) { _, ids in
             selected.formIntersection(ids)

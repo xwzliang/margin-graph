@@ -204,24 +204,24 @@ public extension Database {
             }
         }
 
-        // Clean up dummy topics with 0 cards when a real topic with cards already exists for the same book or title
-        let cardCounts = (try? cardCountsByTopic()) ?? [:]
-        let topicsWithCards = allTopicsCached.filter { (cardCounts[$0.id] ?? 0) > 0 }
-        var booksWithCards = Set<String>()
-        var titlesWithCards = Set<String>()
-        for t in topicsWithCards {
-            for b in t.bookMD5List { booksWithCards.insert(b.lowercased()) }
-            let clean = t.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !clean.isEmpty { titlesWithCards.insert(clean) }
+        // A repaired notebook can share a PDF with a populated notebook.
+        // Only collapse an empty import stub when the same sibling matches
+        // both its name and its sole book. Matching either alone loses data.
+        let cardCounts = try cardCountsByTopic()
+        func titleKey(_ topic: Topic) -> String {
+            topic.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
-
-        for topic in allTopicsCached where (cardCounts[topic.id] ?? 0) == 0 {
-            let cleanTitle = topic.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let hasSisterTitle = !cleanTitle.isEmpty && titlesWithCards.contains(cleanTitle)
-            let hasSisterBook = topic.bookMD5List.contains { booksWithCards.contains($0.lowercased()) }
-            if hasSisterTitle || hasSisterBook {
-                try? deleteTopic(id: topic.id)
-            }
+        let populated = Dictionary(grouping: allTopicsCached.filter { cardCounts[$0.id, default: 0] > 0 },
+                                   by: titleKey)
+        for topic in allTopicsCached where cardCounts[topic.id, default: 0] == 0 {
+            let title = titleKey(topic)
+            guard !title.isEmpty, topic.bookMD5List.count == 1, let hash = topic.bookMD5List.first, !hash.isEmpty,
+                  let siblings = populated[title],
+                  siblings.contains(where: { $0.bookMD5List.contains(hash) }),
+                  try excludedDocumentHashes(topicID: topic.id).isEmpty else { continue }
+            // Recheck the snapshot and zero-card count under the write lock.
+            do { try NotebookRemoval(topics: [topic], counts: [:]).apply(to: self) }
+            catch NotebookShelfError.changed { continue }
         }
 
         // 2. Discover physical PDF files in search directories
@@ -387,11 +387,18 @@ public extension Database {
     }
 
     func topicCardBookMD5s() throws -> [UUID: Set<String>] {
-        try withStatement("SELECT topic_id, book_md5 FROM cards WHERE book_md5 IS NOT NULL AND book_md5 != '' GROUP BY topic_id, book_md5") { stmt in
-            var map: [UUID: Set<String>] = [:]
+        try orderedTopicCardBookMD5s().mapValues { Set($0) }
+    }
+
+    private func orderedTopicCardBookMD5s() throws -> [UUID: [String]] {
+        try withStatement("""
+            SELECT topic_id, book_md5 FROM cards WHERE book_md5 != ''
+            GROUP BY topic_id, book_md5 ORDER BY MIN(created_at), book_md5
+            """) { stmt in
+            var map: [UUID: [String]] = [:]
             while sqlite3_step(stmt) == SQLITE_ROW {
                 if let tStr = text(stmt, 0), let tid = UUID(uuidString: tStr), let bMD5 = text(stmt, 1), !bMD5.isEmpty {
-                    map[tid, default: []].insert(bMD5)
+                    map[tid, default: []].append(bMD5)
                 }
             }
             return map
@@ -400,74 +407,45 @@ public extension Database {
 
     func repairTopicBookMD5Lists() throws {
         let validDocs: [Document] = try allDocuments().filter { !$0.filePath.isEmpty }
-        let validMD5s = Set(validDocs.map(\.md5))
         let movedDocumentHashes = Set(validDocs.filter { DocumentLibraryMove.isManagedPath($0.filePath) }.map(\.md5))
         let topics = try allTopics()
-        let topicMD5Map = try topicCardBookMD5s()
-
-        struct PreparedDoc {
-            let md5: String
-            let lowerTitle: String
-            let lowerFileName: String
+        let topicMD5Map = try orderedTopicCardBookMD5s()
+        let exclusions = try withStatement("SELECT topic_id, book_md5 FROM topic_document_exclusions") { stmt in
+            var map: [UUID: [String]] = [:]
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let raw = text(stmt, 0), let id = UUID(uuidString: raw), let hash = text(stmt, 1) {
+                    map[id, default: []].append(hash)
+                }
+            }
+            return map
         }
-        let preparedDocs = validDocs.map { doc -> PreparedDoc in
-            let fn = (doc.filePath as NSString).lastPathComponent
-            let fnNoExt = (fn as NSString).deletingPathExtension.lowercased()
-            return PreparedDoc(
-                md5: doc.md5,
-                lowerTitle: doc.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-                lowerFileName: fnNoExt
-            )
-        }
-
-        let docByMD5 = Dictionary(validDocs.map { ($0.md5, $0) }, uniquingKeysWith: { first, _ in first })
+        let index = StudyDocumentIndex(validDocs, prepareNames: true)
         var topicsToUpdate: [(original: Topic, updated: Topic)] = []
 
         for var topic in topics {
-            let cardMD5s = topicMD5Map[topic.id] ?? []
-
+            let excluded = exclusions[topic.id] ?? []
             var newBookList: [String] = []
-
-            // 1. If topic has cards with book_md5, use those book_md5s that exist in validMD5s
-            for cmd5 in cardMD5s {
-                if let exact = docByMD5[cmd5] {
-                    if !newBookList.contains(exact.md5) {
-                        newBookList.append(exact.md5)
-                    }
-                } else if let exact = validDocs.first(where: { $0.md5.hasPrefix(cmd5) || cmd5.hasPrefix($0.md5) }) {
-                    if !newBookList.contains(exact.md5) {
-                        newBookList.append(exact.md5)
-                    }
-                } else if !newBookList.contains(cmd5) {
-                    newBookList.append(cmd5)
-                }
+            func append(_ hash: String, keepMissing: Bool = false) {
+                guard !hash.isEmpty, !excluded.contains(where: { Self.bookHashesMatch($0, hash) }) else { return }
+                let book = index.book(matching: hash, excluding: excluded)
+                guard book != nil || keepMissing else { return }
+                let resolved = book?.md5 ?? hash
+                if !newBookList.contains(resolved) { newBookList.append(resolved) }
             }
 
-            // Keep explicit attachments to moved documents even when a different book has the same title.
-            for hash in topic.bookMD5List where movedDocumentHashes.contains(hash) && !newBookList.contains(hash) {
-                newBookList.append(hash)
+            // Some legacy exports list hundreds of phantom IDs. Keep
+            // coherent tab lists in order, even when only one has cards.
+            let tabs = topic.bookMD5List
+            let coherent = tabs.count <= 2 || (tabs.count <= validDocs.count && tabs.allSatisfy {
+                index.book(matching: $0, excluding: []) != nil
+            })
+            for hash in tabs where coherent || movedDocumentHashes.contains(hash) {
+                append(hash)
             }
-
-            // 2. If topic has no cards or card MD5s didn't match a document, match by topic title
-            if newBookList.isEmpty {
-                let cleanLowerTitle = topic.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if !cleanLowerTitle.isEmpty, let match = preparedDocs.first(where: { doc in
-                    doc.lowerTitle == cleanLowerTitle ||
-                    doc.lowerFileName == cleanLowerTitle ||
-                    cleanLowerTitle.contains(doc.lowerFileName) ||
-                    doc.lowerFileName.contains(cleanLowerTitle) ||
-                    cleanLowerTitle.contains(doc.lowerTitle) ||
-                    doc.lowerTitle.contains(cleanLowerTitle)
-                }) {
-                    newBookList.append(match.md5)
-                }
-            }
-
-            // 3. If still empty, only keep bookMD5s from the original list that match a valid document
-            if newBookList.isEmpty && topic.bookMD5List.count <= 2 {
-                for m in topic.bookMD5List where validMD5s.contains(m) && !newBookList.contains(m) {
-                    newBookList.append(m)
-                }
+            for hash in topicMD5Map[topic.id] ?? [] { append(hash, keepMissing: true) }
+            if newBookList.isEmpty, let last = topic.lastDocumentMD5 { append(last) }
+            if newBookList.isEmpty, let named = index.named(topic.title, excluding: excluded) {
+                newBookList.append(named.md5)
             }
 
             if newBookList != topic.bookMD5List {

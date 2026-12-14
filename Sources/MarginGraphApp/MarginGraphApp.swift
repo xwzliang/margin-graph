@@ -3948,6 +3948,7 @@ struct MarginGraphApp: App {
                             StudyNotebooksView(
                                 topics: model.topics,
                                 documents: model.documents,
+                                database: model.database,
                                 cardCounts: model.cardCounts,
                                 isSearchPresented: $model.isShelfSearchPresented,
                                 searchQuery: $model.shelfSearchQuery,

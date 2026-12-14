@@ -95,6 +95,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   screen, dismiss the keyboard to restore the full header. Tap **New** to
   create a notebook or the ellipsis to open, rename or delete one. Long
   press a notebook to copy its link.
+- The small preview on a Study cover uses the last-read book in the
+  notebook, or its first tab. When a transferred notebook has incomplete
+  links, the shelf and reader can match shortened book IDs, card sources,
+  the saved last-read book, and finally a title or filename. Detaching a
+  book excludes it from these matches. A preview needs a local source file.
 - **Select All** applies to the current results. Filtering keeps earlier
   selections. Check the number hidden and the card count before confirming
   deletion. Deleting a notebook permanently removes its cards and review

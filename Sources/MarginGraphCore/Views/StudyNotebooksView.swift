@@ -18,6 +18,7 @@ private let notebookCoverQueue = DispatchQueue(label: "MarginGraph.NotebookCover
 public struct StudyNotebooksView: View {
     public var topics: [Topic]
     public var documents: [Document]
+    private let database: Database?
     public var cardCounts: [UUID: Int]
     public var onOpenTopic: (Topic) -> Void
     public var onCreateTopic: () -> Void
@@ -33,6 +34,7 @@ public struct StudyNotebooksView: View {
     public init(
         topics: [Topic],
         documents: [Document] = [],
+        database: Database? = nil,
         cardCounts: [UUID: Int] = [:],
         isSearchPresented: Binding<Bool> = .constant(false),
         searchQuery: Binding<String> = .constant(""),
@@ -44,6 +46,7 @@ public struct StudyNotebooksView: View {
     ) {
         self.topics = topics
         self.documents = documents
+        self.database = database
         self.cardCounts = cardCounts
         self._isSearchPresented = isSearchPresented
         self._searchQuery = searchQuery
@@ -54,33 +57,15 @@ public struct StudyNotebooksView: View {
         self.onDeleteSelection = onDeleteSelection
     }
 
-    static func matchingDocument(for topic: Topic, documents: [Document]) -> Document? {
-        // Rendering must not probe every candidate path on a network volume.
-        // Missing/unavailable covers are handled by the background loader.
-        documents.first { doc in
-            guard !doc.filePath.isEmpty else { return false }
-            let cleanTopicTitle = topic.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let cleanDocTitle = doc.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let dFileName = URL(fileURLWithPath: doc.filePath).deletingPathExtension().lastPathComponent
-            return topic.bookMD5List.contains { bmd5 in
-                bmd5 == doc.md5 || bmd5.hasPrefix(doc.md5) || doc.md5.hasPrefix(bmd5)
-            } || cleanDocTitle.localizedCaseInsensitiveCompare(cleanTopicTitle) == .orderedSame
-              || cleanTopicTitle.localizedCaseInsensitiveContains(cleanDocTitle)
-              || cleanDocTitle.localizedCaseInsensitiveContains(cleanTopicTitle)
-              || dFileName.localizedCaseInsensitiveCompare(cleanTopicTitle) == .orderedSame
-              || cleanTopicTitle.localizedCaseInsensitiveContains(dFileName)
-              || dFileName.localizedCaseInsensitiveContains(cleanTopicTitle)
-        }
-    }
-
     public var body: some View {
-        NotebookBrowser(topics: topics, counts: cardCounts, query: $searchQuery, searching: $isSearchPresented,
+        NotebookBrowser(topics: topics, counts: cardCounts, documents: documents, database: database,
+                        query: $searchQuery, searching: $isSearchPresented,
                         recent: $recent, menu: $menu, create: onCreateTopic, open: onOpenTopic,
                         rename: { onRenameTopic?($0, $1) }, remove: { request in
             if let onDeleteSelection { try onDeleteSelection(request) }
             else { request.topics.forEach(onDeleteTopic) }
-        }) { topic, count in
-            NotebookArtwork(document: Self.matchingDocument(for: topic, documents: documents), cardCount: count)
+        }) { document, count in
+            NotebookArtwork(document: document, cardCount: count)
         } tools: {
             EmptyView()
         }

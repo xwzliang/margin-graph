@@ -178,6 +178,36 @@ struct ShareSheet: UIViewControllerRepresentable {
   func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
+#if DEBUG
+@MainActor
+func sampleNotebookCovers(in library: Library, db: Database) throws {
+  let atlas = Document(title: "Atlas", filePath: "Coastal Guide.pdf", md5: "ab120aba4321", totalPages: 1)
+  let marine = Document(title: "Marine life", filePath: "Marine life.pdf", md5: "f003be12345a", totalPages: 1)
+  let bounds = CGRect(x: 0, y: 0, width: 420, height: 590)
+  for book in [atlas, marine] {
+    try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: library.source(book)) { context in
+      context.beginPage()
+      let color = book.id == atlas.id ? UIColor(red: 0.77, green: 0.11, blue: 0.53, alpha: 1)
+        : UIColor(red: 0, green: 0.59, blue: 0.63, alpha: 1)
+      color.setFill()
+      context.cgContext.fill(bounds)
+      book.title.draw(at: CGPoint(x: 32, y: 68),
+                      withAttributes: [.font: UIFont.boldSystemFont(ofSize: 32), .foregroundColor: UIColor.white])
+    }
+    try db.insertDocument(book)
+  }
+  let prefix = String(marine.md5.prefix(6))
+  let detached = Topic(title: "Detached Atlas", bookMD5List: [atlas.md5])
+  let fromCard = Topic(title: "Source cards")
+  try db.insertTopic(Topic(title: "Atlas", bookMD5List: [prefix]))
+  try db.insertTopic(Topic(title: "Coastal Guide"))
+  try db.insertTopic(detached)
+  try db.removeDocument(from: detached.id, md5: atlas.md5)
+  try db.insertTopic(fromCard)
+  try db.insertCard(NoteCard(topicId: fromCard.id, bookMD5: prefix, title: "Reef"))
+}
+#endif
+
 @MainActor
 func samplePDF(numbered: Bool = false) throws -> URL {
   let url = URL.temporaryDirectory.appending(path: numbered ? "Numbered field notes.pdf" : "Field notes.pdf")
