@@ -1,4 +1,35 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+enum IncomingDocument {
+  case book, marginNote
+
+  init?(_ url: URL) {
+    guard url.isFileURL else { return nil }
+    switch url.pathExtension.lowercased() {
+    case "marginpkg", "marginnotes", "marginbackup", "marginbackupall": self = .marginNote
+    case "pdf": self = .book
+    default:
+      let type = UTType(filenameExtension: url.pathExtension)
+      guard MobileBookFormat(url: url) != nil || type?.conforms(to: .audio) == true
+              || type?.conforms(to: .movie) == true else { return nil }
+      self = .book
+    }
+  }
+
+  // A share-sheet handoff can create a disposable copy here even when
+  // opening in place is enabled. Never delete a Files provider's original,
+  // a directory, or a path through a symlink.
+  static func discardInboxCopy(_ url: URL) {
+    guard url.isFileURL else { return }
+    let inbox = URL.documentsDirectory.resolvingSymlinksInPath().appending(path: "Inbox", directoryHint: .isDirectory)
+    guard url.deletingLastPathComponent().lastPathComponent == "Inbox",
+          url.deletingLastPathComponent().resolvingSymlinksInPath().path == inbox.path,
+          let info = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey]),
+          info.isRegularFile == true, info.isSymbolicLink != true else { return }
+    try? FileManager.default.removeItem(at: url)
+  }
+}
 
 extension EnvironmentValues {
   @Entry var openReviewPassage: (@MainActor (NoteCard, Document) -> Void)?
@@ -66,17 +97,29 @@ struct PresentationWindow: UIViewRepresentable {
   func updateUIView(_ view: UIView, context: Context) {}
 }
 
+// A PDF scan can still be preparing its next question between two alerts.
+struct CheckingAnnotations: PreferenceKey {
+  static let defaultValue = false
+  static func reduce(value: inout Bool, nextValue: () -> Bool) {
+    value = nextValue() || value
+  }
+}
+
 struct NotebookNavigation: ViewModifier {
   @EnvironmentObject private var store: Store
   @State private var probe = PresentationWindow.Probe()
-  @State private var pending: Request?
+  @State private var pending: [Request] = []
+  @State private var checkingAnnotations = false
   @Binding var createdTopic: UUID?
   let mountedLibrary: UUID?
+  let blocked: Bool
+  let openFile: (URL) -> Void
   let open: (NavigationPath) -> Void
 
   private var ready: UUID? {
-    guard mountedLibrary == store.library.id, store.db != nil, !store.busy else { return nil }
-    return pending?.id ?? createdTopic.flatMap { id in
+    guard mountedLibrary == store.library.id, store.db != nil, !store.busy,
+          store.error == nil, !blocked, !checkingAnnotations else { return nil }
+    return pending.first?.id ?? createdTopic.flatMap { id in
       store.topics.contains(where: { $0.id == id }) ? id : nil
     }
   }
@@ -90,12 +133,15 @@ struct NotebookNavigation: ViewModifier {
 
   func body(content: Content) -> some View {
     content
+      .onPreferenceChange(CheckingAnnotations.self) { checkingAnnotations = $0 }
       .background(PresentationWindow(probe: probe).frame(width: 0, height: 0).allowsHitTesting(false))
       .environment(\.openReviewPassage) { card, book in
-        pending = Request(url: card.deepLinkURL, sourceDocument: book.id, library: store.library.id)
+        pending.append(Request(url: card.deepLinkURL, sourceDocument: book.id, library: store.library.id))
       }
       .onOpenURL { url in
-        if url.scheme?.lowercased() == "margin-graph" { pending = Request(url: url) }
+        guard url.isFileURL || url.scheme?.lowercased() == "margin-graph" else { return }
+        // A cold launch may deliver the URL before the startup library opens.
+        pending.append(Request(url: url, library: store.db == nil ? nil : store.library.id))
       }
       .task(id: ready) {
         guard let delivery = ready else { return }
@@ -105,9 +151,19 @@ struct NotebookNavigation: ViewModifier {
           if let root = probe.view?.window?.rootViewController, root.presentedViewController == nil,
              root.transitionCoordinator == nil, !store.busy, let db = store.db {
             guard ready == delivery else { return }
-            if let request = pending {
-              pending = nil
-              guard request.library == nil || request.library == store.library.id else { return }
+            if let request = pending.first {
+              pending.removeFirst()
+              guard request.library == nil || request.library == store.library.id else {
+                if request.url.isFileURL {
+                  IncomingDocument.discardInboxCopy(request.url)
+                  store.error = "The active library changed. Open the file again."
+                }
+                return
+              }
+              if request.url.isFileURL {
+                openFile(request.url)
+                return
+              }
               store.run {
                 let link = try NotebookLink(request.url, db: db, sourceDocument: request.sourceDocument)
                 createdTopic = nil

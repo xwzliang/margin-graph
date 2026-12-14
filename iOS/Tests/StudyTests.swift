@@ -1699,6 +1699,59 @@ extension StudyTests {
     return provider
   }
 
+  func testOpenInRegistersSupportedDocumentsWithoutClaimingOtherArchives() throws {
+    let types = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]])
+    XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") as? Bool, true)
+    let registered = types.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
+    XCTAssertTrue(types.allSatisfy { $0["CFBundleTypeRole"] as? String == "Viewer" && $0["LSHandlerRank"] as? String == "Alternate" })
+    XCTAssertTrue(Set(registered).isDisjoint(with: [UTType.data.identifier, UTType.zip.identifier, UTType.database.identifier]))
+    for ext in ["PDF", "epub", "md", "markdown", "txt", "rtf", "html", "xhtml", "webarchive", "docx",
+                "cbz", "fb2", "zfb2", "mov", "mp3", "marginpkg", "marginnotes", "marginbackup", "marginbackupall"] {
+      let url = library.root.appending(path: "New book." + ext)
+      XCTAssertEqual(IncomingDocument(url), ext.hasPrefix("margin") ? .marginNote : .book, ext)
+      let type = try XCTUnwrap(UTType(filenameExtension: ext.lowercased()), ext)
+      XCTAssertTrue(registered.compactMap { UTType($0) }.contains { type.conforms(to: $0) }, "\(ext) \(type)")
+    }
+    for name in ["Database.sqlite", "Arbitrary.zip", "App.swift", "Book.pdf.exe"] {
+      XCTAssertNil(IncomingDocument(library.root.appending(path: name)))
+    }
+    XCTAssertNil(IncomingDocument(try XCTUnwrap(URL(string: "https://example.org/Book.pdf"))))
+  }
+
+  @MainActor func testOpenInCoordinatesOriginalAndReopensWithoutMoving() async throws {
+    let db = try Database(inMemory: true)
+    let folder = DocumentFolder(name: "Reading")
+    try db.insertFolder(folder)
+    let source = try samplePDF(numbered: true)
+    let original = try Data(contentsOf: source)
+    let book = try await library.importSource(source, db: db, folder: folder.id)
+    let unrelated = library.root.appending(path: "Inbox", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: false)
+    let other = unrelated.appending(path: "Renamed.PDF")
+    try original.write(to: other)
+    let existing = try await library.importSource(other, db: db)
+    XCTAssertEqual(existing.id, book.id)
+    XCTAssertEqual(existing.folderId, folder.id)
+    XCTAssertEqual(try db.allTopics().count, 1)
+    XCTAssertEqual(try Data(contentsOf: source), original)
+    XCTAssertEqual(try Data(contentsOf: other), original)
+    try FileManager.default.removeItem(at: other)
+    XCTAssertEqual(try Data(contentsOf: library.source(book)), original)
+    let directory = library.root.appending(path: "Folder.pdf")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    let link = library.root.appending(path: "Alias.pdf")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+    let before = try FileManager.default.contentsOfDirectory(atPath: library.root.path).sorted()
+    for invalid in [directory, link] {
+      do {
+        _ = try await library.importSource(invalid, db: db)
+        XCTFail("Expected to reject " + invalid.lastPathComponent)
+      } catch {}
+    }
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.root.path).sorted(), before)
+    XCTAssertEqual(try db.allDocuments().count, 1)
+  }
+
   @MainActor func testShelfDropOrdersFilesAndKeepsDuplicatesInTheirFolders() async throws {
     let db = try Database(inMemory: true)
     let folder = DocumentFolder(name: "Reading")

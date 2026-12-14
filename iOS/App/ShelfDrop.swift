@@ -47,9 +47,7 @@ struct ShelfDrop {
     }
 
     private static func supported(_ url: URL) -> Bool {
-      if MobileBookFormat(url: url) != nil || url.pathExtension.lowercased() == "pdf" { return true }
-      guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
-      return type.conforms(to: .audio) || type.conforms(to: .movie)
+      IncomingDocument(url) == .book
     }
   }
 

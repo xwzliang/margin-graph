@@ -59,7 +59,7 @@ extension Library {
     do {
       try fm.createDirectory(at: originals, withIntermediateDirectories: false)
       let original = originals.appending(path: input.lastPathComponent)
-      try ReferenceUpdate.coordinated(input, writing: false) { try Self.copyFile($0, to: original) }
+      try Self.copyIncomingFile(input, to: original)
       let staging = root.appending(path: "Unpacked")
       try fm.createDirectory(at: staging, withIntermediateDirectories: false)
       defer { try? fm.removeItem(at: staging) }

@@ -553,9 +553,7 @@ struct MobileApp: App {
           }
         } else {
           let imported = try await Task.detached {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            return try await current.importSource(
+            try await current.importSource(
               url, db: db, replacing: book, topic: topic, folder: folder)
           }.value
           try refresh()
@@ -595,6 +593,10 @@ struct Shelf: View {
   @State private var importedBook: UUID?
   @State private var newPDFs: NewPDFs?
   private struct ImportedStudy: Hashable { let topic: UUID }
+  private struct OpenedBook: Hashable {
+    let topic: UUID
+    let delivery = UUID()
+  }
   @State private var managingLibraries = false
   @State private var showingHelp = false
   @Environment(\.colorScheme) private var scheme
@@ -615,6 +617,26 @@ struct Shelf: View {
   private func importDocument() {
     selection = tab == .document ? .shelfBook : .source
     picking = true
+  }
+
+  private func openFile(_ url: URL) {
+    switch IncomingDocument(url) {
+    case .marginNote:
+      incomingPackage = url
+      choosingDestination = true
+    case .book:
+      store.importDocument(url, folder: tab == .document ? folder : nil) { book, added in
+        let topic = try store.openBook(book)
+        tab = .document
+        filter = ""
+        folder = book.folderId
+        path = NavigationPath([OpenedBook(topic: topic)])
+        if added { newPDFs = NewPDFs(library: store.library.id, added: [book]) }
+      }
+    case nil:
+      IncomingDocument.discardInboxCopy(url)
+      store.error = "Choose a supported PDF, ebook, media file or MarginNote package."
+    }
   }
 
   private func libraries(sidebar: Bool) -> some View {
@@ -728,6 +750,7 @@ struct Shelf: View {
   @State private var importedTopic: UUID?
 
   @State private var choosingDestination = false
+  @State private var incomingPackage: URL?
   @State private var pickingPackage = false
   @State private var intoCurrent = false
   @State private var pending: PendingMarginNote?
@@ -753,7 +776,17 @@ struct Shelf: View {
     }
   }
 
+  private func cancelPackage() {
+    if let incomingPackage { IncomingDocument.discardInboxCopy(incomingPackage) }
+    incomingPackage = nil
+  }
+
   private func choosePackage(current: Bool) {
+    if let url = incomingPackage {
+      incomingPackage = nil
+      openPackage(url, current: current)
+      return
+    }
     intoCurrent = current
     #if DEBUG
     if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-sampleMarginNote") {
@@ -949,6 +982,11 @@ struct Shelf: View {
             .id(link.delivery)
         }
       }
+      .navigationDestination(for: OpenedBook.self) { book in
+        if let topic = store.topics.first(where: { $0.id == book.topic }), let db = store.db {
+          Reader(topic: topic, db: db).id(book.delivery)
+        }
+      }
       .navigationDestination(for: ImportedStudy.self) { imported in
         if let topic = store.topics.first(where: { $0.id == imported.topic }), let db = store.db {
           Reader(topic: topic, db: db, initialStudySplit: true)
@@ -1042,7 +1080,7 @@ struct Shelf: View {
     .alert("Import MarginNote 3", isPresented: $choosingDestination) {
       Button("Current Library") { choosePackage(current: true) }
       Button("New Library") { choosePackage(current: false) }
-      Button("Cancel", role: .cancel) {}
+      Button("Cancel", role: .cancel, action: cancelPackage)
     } message: {
       Text("Add notebooks to “" + store.library.name + "” or open a separate library. You can review matching notebooks before importing.")
     }
@@ -1056,6 +1094,8 @@ struct Shelf: View {
       if old != current {
         folder = nil
         newPDFs = nil
+        cancelPackage()
+        choosingDestination = false
         createdTopic = nil
         path = NavigationPath(importedTopic.map { [$0] } ?? [])
         importedTopic = nil
@@ -1068,7 +1108,9 @@ struct Shelf: View {
       filter = ""
       path = NavigationPath([ImportedStudy(topic: topic)])
     })
-    .modifier(NotebookNavigation(createdTopic: $createdTopic, mountedLibrary: mountedLibrary) { destination in
+    .modifier(NotebookNavigation(createdTopic: $createdTopic, mountedLibrary: mountedLibrary,
+                                 blocked: managingLibraries || choosingDestination || pending != nil || newPDFs != nil,
+                                 openFile: openFile) { destination in
       tab = .study
       filter = ""
       path = destination

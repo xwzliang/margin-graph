@@ -2,8 +2,79 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>LSSupportsOpeningDocumentsInPlace</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Books and media</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>com.adobe.pdf</string>
+        <string>org.idpf.epub-container</string>
+        <string>public.plain-text</string>
+        <string>net.daringfireball.markdown</string>
+        <string>com.broliang.margingraph.markdown</string>
+        <string>public.rtf</string>
+        <string>public.html</string>
+        <string>public.xhtml</string>
+        <string>com.apple.webarchive</string>
+        <string>org.openxmlformats.wordprocessingml.document</string>
+        <string>org.idpf.comicbook-zip-archive</string>
+        <string>org.fictionbook.fb2</string>
+        <string>org.fictionbook.zfb2</string>
+        <string>public.movie</string>
+        <string>public.audio</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>MarginNote notebooks</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>com.qreader.marginnote.marginpkg</string>
+        <string>com.qreader.marginnote.marginnotes</string>
+        <string>com.qreader.marginnote.marginbackup</string>
+        <string>com.qreader.marginnote.marginbackupall</string>
+      </array>
+    </dict>
+  </array>
   <key>UTImportedTypeDeclarations</key>
   <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.broliang.margingraph.markdown</string>
+      <key>UTTypeDescription</key><string>Markdown</string>
+      <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><string>markdown</string>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.qreader.marginnote.marginpkg</string>
+      <key>UTTypeDescription</key><string>MarginNote Package</string>
+      <key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array>
+      <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><string>marginpkg</string></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.qreader.marginnote.marginnotes</string>
+      <key>UTTypeDescription</key><string>MarginNote Notes</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><string>marginnotes</string></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.qreader.marginnote.marginbackup</string>
+      <key>UTTypeDescription</key><string>MarginNote Backup</string>
+      <key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array>
+      <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><string>marginbackup</string></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.qreader.marginnote.marginbackupall</string>
+      <key>UTTypeDescription</key><string>MarginNote Backup</string>
+      <key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array>
+      <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><string>marginbackupall</string></dict>
+    </dict>
     <dict>
       <key>UTTypeIdentifier</key><string>org.idpf.comicbook-zip-archive</string>
       <key>UTTypeDescription</key><string>Comic Book Archive</string>

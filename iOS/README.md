@@ -8,6 +8,15 @@ device builds. The Mac app still builds through Swift Package Manager.
 
 - Start with **Try a sample PDF**, import a FictionBook, Markdown file, plain-text book, unprotected EPUB, unlocked PDF,
   or playable audio or video from Files, or create an empty notebook with **+**.
+- From Files or another app, choose **Share → MarginGraph** (look under
+  **More** if needed) to open a book or media file. MarginGraph reads a
+  copy into the active library and opens it in the reader. When browsing
+  a folder on the Document shelf, new files go there. Opening the same
+  content again reuses the existing book and keeps its folder. A marked
+  PDF offers to turn its highlights into cards on first import.
+  Finish any open editor before the file appears. MarginNote packages
+  ask which library to use. Use the import picker for generic ZIP and
+  SQLite files, including FictionBook files ending in `.fb2.zip`.
 - **Import PDF, ebook or media** accepts FictionBook (`.fb2`, `.zfb2` or `.fb2.zip`), EPUB, HTML, Safari Web Archive, rich text (`.rtf`), Markdown (`.md` or `.markdown`),
   Word documents (`.docx`) and plain text (`.txt` or `.text`) from Files on the shelf or
   inside a notebook. The app keeps the original and prints the chapters

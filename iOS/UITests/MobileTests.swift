@@ -1,4 +1,5 @@
 import GameController
+import PDFKit
 import XCTest
 
 final class MobileTests: XCTestCase {
@@ -7509,6 +7510,171 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  // Use the runner as a separate sharing app. A file URL passed to
+  // XCUIApplication.open can launch the recipient without a file handoff.
+  @MainActor private func sendFile(_ file: URL, to app: XCUIApplication) {
+    let runner = XCUIApplication(bundleIdentifier: Bundle.main.bundleIdentifier!)
+    runner.activate()
+    let host = UIViewController()
+    let window: UIWindow
+    if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+      window = UIWindow(windowScene: scene)
+    } else {
+      window = UIWindow(frame: UIScreen.main.bounds)
+    }
+    window.rootViewController = host
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+    share.popoverPresentationController?.sourceView = host.view
+    share.popoverPresentationController?.sourceRect = CGRect(x: 40, y: 40, width: 40, height: 40)
+    host.present(share, animated: false)
+    let appName = NSPredicate(format: "label IN %@", ["MarginGraph", "Copy to MarginGraph", "Open in MarginGraph"])
+    var destination = runner.cells.matching(appName).firstMatch
+    // A populated device only exposes the visible part of the apps row.
+    // Scroll that row, never the nearby suggestions or action buttons.
+    let row = runner.scrollViews.containing(.cell, identifier: "shareCell").firstMatch
+    let more = row.cells.matching(NSPredicate(format: "label IN %@", ["More", "More Apps"])).firstMatch
+    _ = destination.waitForExistence(timeout: 2)
+    for _ in 0..<8 {
+      if destination.exists && destination.isHittable { break }
+      guard row.exists else { break }
+      if more.exists && more.isHittable {
+        more.tap()
+        // In the full Apps table the name belongs to a child label.
+        // The offscreen label's frame is a placeholder. Target its row.
+        destination = runner.tables.cells.containing(appName).firstMatch
+        break
+      }
+      row.swipeLeft()
+    }
+    guard destination.waitForExistence(timeout: 5) else {
+      return XCTFail("MarginGraph is missing from the system share sheet.")
+    }
+    if runner.tables.firstMatch.exists {
+      let table = runner.tables.firstMatch
+      // The runner and share extension have separate animation clocks.
+      // A row may be hittable while the Apps list is still decelerating.
+      var last = CGRect.null
+      let settled = NSPredicate { _, _ in
+        guard destination.exists else { return false }
+        let frame = destination.frame
+        defer { last = frame }
+        return frame == last && destination.isHittable && table.frame.contains(frame)
+      }
+      for _ in 0..<6 {
+        if destination.isHittable && table.frame.contains(destination.frame) { break }
+        if destination.frame.midY > table.frame.midY { table.swipeUp() }
+        else { table.swipeDown() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+      }
+      let ready = XCTNSPredicateExpectation(predicate: settled, object: runner)
+      guard XCTWaiter.wait(for: [ready], timeout: 6) == .completed else {
+        return XCTFail("The MarginGraph row did not settle inside the Apps list.")
+      }
+    }
+    guard destination.isHittable else { return XCTFail("MarginGraph is outside the visible apps list.") }
+    destination.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+  }
+
+  @MainActor func testOpenInMarkedPDF() throws {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let originalOrientation = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = originalOrientation.isValidInterfaceOrientation ? originalOrientation : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-dropIntoFolder"]
+    // Give each run a fresh name, then share the exact same file twice.
+    let name = "Inlet " + UUID().uuidString.prefix(4)
+    let file = URL.temporaryDirectory.appending(path: name + ".pdf")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590)).pdfData { page in
+      page.beginPage()
+      "Inlet".draw(at: CGPoint(x: 32, y: 65), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 32)])
+    }
+    let pdf = try XCTUnwrap(PDFDocument(data: data))
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let mark = PDFAnnotation(bounds: try XCTUnwrap(pdf.findString("Inlet").first).bounds(for: page),
+                             forType: .highlight, withProperties: nil)
+    mark.contents = "Tide table"
+    mark.color = .yellow
+    page.addAnnotation(mark)
+    XCTAssertTrue(pdf.write(to: file))
+    let original = try Data(contentsOf: file)
+    let fixture = XCTAttachment(data: original, uniformTypeIdentifier: "com.adobe.pdf")
+    fixture.name = "Inlet"
+    fixture.lifetime = .keepAlways
+    add(fixture)
+    app.launch()
+    XCTAssertTrue(app.buttons["folder-Reading"].waitForExistence(timeout: 15))
+    app.buttons["folder-Reading"].tap()
+    XCTAssertTrue(app.staticTexts["No books here"].waitForExistence(timeout: 6))
+    sendFile(file, to: app)
+    let alert = app.alerts.firstMatch
+    XCTAssertTrue(alert.buttons["Turn into Cards"].waitForExistence(timeout: 15), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(alert.frame))
+    let question = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    question.name = "Open In highlight offer"
+    question.lifetime = .keepAlways
+    add(question)
+    alert.buttons["Turn into Cards"].tap()
+    XCTAssertTrue(app.buttons["Document tab " + name].waitForExistence(timeout: 10), app.debugDescription)
+    let card = app.scrollViews["Mind map canvas"].buttons.matching(
+      NSPredicate(format: "label CONTAINS 'Tide table' OR label == 'Inlet'")).firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
+    let study = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    study.name = "Open In study"
+    study.lifetime = .keepAlways
+    add(study)
+    card.tap()
+    openSelectedEditor(app)
+    let title = app.textViews["Title"]
+    title.tap()
+    title.typeText("draft")
+    let draft = title.value as? String
+    XCTAssertTrue(draft?.contains("draft") == true)
+    let chapter = "Harbour " + name.suffix(4)
+    let text = URL.temporaryDirectory.appending(path: chapter + ".txt")
+    defer { try? FileManager.default.removeItem(at: text) }
+    try "Chapter 1\nA high tide.".write(to: text, atomically: true, encoding: .utf8)
+    sendFile(text, to: app)
+    XCTAssertEqual(title.value as? String, draft)
+    app.navigationBars["Edit Card"].buttons["Cancel"].tap()
+    XCTAssertTrue(app.buttons["Document tab " + chapter].waitForExistence(timeout: 15), app.debugDescription)
+    sendFile(file, to: app)
+    XCTAssertTrue(app.buttons["Document tab " + name].waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertFalse(alert.exists)
+    app.buttons["Back"].tap()
+    XCTAssertTrue(app.buttons["book-" + name].waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertEqual(app.buttons.matching(identifier: "book-" + name).count, 1)
+    XCTAssertFalse(app.buttons["book-Field notes"].exists)
+    XCTAssertEqual(try Data(contentsOf: file), original)
+  }
+
+  @MainActor func testOpenInPackageChoice() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 15))
+    let file = URL.temporaryDirectory.appending(path: "Incoming.marginpkg")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let original = Data("Invalid package. Cancel before reading.".utf8)
+    try original.write(to: file)
+    sendFile(file, to: app)
+    let choice = app.alerts["Import MarginNote 3"]
+    XCTAssertTrue(choice.waitForExistence(timeout: 10), app.debugDescription)
+    for name in ["Current Library", "New Library", "Cancel"] {
+      XCTAssertTrue(app.frame.contains(choice.buttons[name].frame))
+    }
+    choice.buttons["Cancel"].tap()
+    XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["book-Field notes"].isHittable)
+    XCTAssertEqual(try Data(contentsOf: file), original)
+  }
+
   @MainActor func testExternalNotebookLinks() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -7826,10 +7992,14 @@ private func chooseStudyMode(_ mode: String, in app: XCUIApplication) {
     XCTAssertTrue(app.buttons["Restore study pane"].waitForExistence(timeout: 5), app.debugDescription)
     return
   }
-  let restore = app.buttons["Restore study pane"].firstMatch
-  if restore.exists { tapVisibleCenter(restore, in: app) }
   let outline = app.buttons["Toggle Outline"].firstMatch
-  XCTAssertTrue(outline.waitForExistence(timeout: 5))
+  let restore = app.buttons["Restore study pane"].firstMatch
+  // The import sheet can still be dismissing when the merge finishes.
+  // Wait for the reader to choose its layout before looking for Restore.
+  let pane = app.buttons.matching(NSPredicate(format: "label IN %@", ["Toggle Outline", "Restore study pane"])).firstMatch
+  XCTAssertTrue(pane.waitForExistence(timeout: 10), app.debugDescription)
+  if restore.exists { tapVisibleCenter(restore, in: app) }
+  XCTAssertTrue(outline.waitForExistence(timeout: 5), app.debugDescription)
   if mode == "Outline" && !app.textFields["Search cards and tags"].exists {
     if app.frame.width >= 902 && app.buttons["Document Options"].exists {
       notebookSetting("Outline", in: app)

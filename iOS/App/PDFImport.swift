@@ -310,6 +310,27 @@ private struct PDFMergeQuestions: ViewModifier {
   }
 }
 
+// SwiftUI writes false to an alert binding as it dismisses. A quick scan of
+// the next file must not reuse the previous question's presentation state.
+private struct HighlightQuestion: View {
+  let book: String
+  let count: Int
+  let accept: () -> Void
+  let skip: () -> Void
+  @State private var presented = false
+
+  var body: some View {
+    Color.clear.frame(width: 0, height: 0)
+      .onAppear { presented = true }
+      .alert("Import PDF Highlights as Cards?", isPresented: $presented) {
+        Button("Turn into Cards", action: accept)
+        Button("Skip", role: .cancel, action: skip)
+      } message: {
+        Text("Found \(count) highlighted note\(count == 1 ? "" : "s") in “\(book)”. Would you like to turn these highlights into study notebook cards?")
+      }
+  }
+}
+
 // Scan one managed PDF at a time. A shelf batch may also have a partial
 // failure alert, and the picker or a preceding question may still be leaving.
 struct OfferPDFHighlights: ViewModifier {
@@ -319,7 +340,6 @@ struct OfferPDFHighlights: ViewModifier {
   @EnvironmentObject private var store: Store
   @State private var probe = PresentationWindow.Probe()
   @State private var preview: PDFImport.Preview?
-  @State private var askImport = false
   @State private var askMerge = false
   @State private var saving = false
   @State private var lastTopic: UUID?
@@ -386,10 +406,7 @@ struct OfferPDFHighlights: ViewModifier {
                                                    db: db, topicID: topicID)
           guard !Task.isCancelled, store.db === db, self.batch?.books.first?.id == book.id else { return }
           if found.candidates.isEmpty { advance() }
-          else {
-            preview = found
-            askImport = true
-          }
+          else { preview = found }
         } catch {
           guard !Task.isCancelled, store.db === db, self.batch?.books.first?.id == book.id else { return }
           store.error = "Could not check “" + book.title + "” for annotations. " + error.localizedDescription
@@ -405,6 +422,7 @@ struct OfferPDFHighlights: ViewModifier {
     content
       .background(PresentationWindow(probe: probe).frame(width: 0, height: 0).allowsHitTesting(false))
       .disabled(batch != nil)
+      .transformPreference(CheckingAnnotations.self) { if batch != nil { $0 = true } }
       .overlay {
         if saving || checking != nil {
           VStack {
@@ -424,19 +442,17 @@ struct OfferPDFHighlights: ViewModifier {
         checking = nil
         preview = nil
         lastTopic = nil
-        askImport = false
         askMerge = false
       }
       .task(id: batch?.books.first?.id) { await scan() }
-      .alert("Import PDF Highlights as Cards?", isPresented: $askImport, presenting: preview) { found in
-        Button("Turn into Cards") {
-          if found.canMerge(Set(found.candidates.map(\.id))) { askMerge = true }
-          else { save(.separate) }
+      .background {
+        if let preview {
+          HighlightQuestion(book: preview.book.title, count: preview.candidates.count, accept: {
+            if preview.canMerge(Set(preview.candidates.map(\.id))) { askMerge = true }
+            else { save(.separate) }
+          }, skip: advance)
+          .id(preview.book.id)
         }
-        Button("Skip", role: .cancel) { advance() }
-      } message: { found in
-        let count = found.candidates.count
-        Text("Found \(count) highlighted note\(count == 1 ? "" : "s") in “\(found.book.title)”. Would you like to turn these highlights into study notebook cards?")
       }
       .modifier(PDFMergeQuestions(askMerge: $askMerge, save: save, cancel: advance))
   }

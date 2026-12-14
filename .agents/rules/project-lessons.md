@@ -3664,3 +3664,37 @@ destination. Keep the current document and library identity with each
 scan. Skipping a slow scan must discard its late result while preserving
 the source and its annotations. Test skipping one marked file and accepting
 the next in a drop containing duplicate bytes.
+
+### Exercise Open In from another app and clean up only Inbox copies
+
+XCUIApplication.open launched MarginGraph with a runner file URL on the
+iOS 18.1 simulator but did not deliver that document. Present the system
+share sheet from the foreground test runner and select MarginGraph. Check
+the built bundle's registered types too. The system declaration for .md
+can take priority over extra extensions on the same imported identifier.
+
+Opening in place can still deliver a copy in the recipient's Documents/Inbox.
+Leaving it there doubles storage and causes later handoffs to pick up numeric
+suffixes. Coordinate the read under security-scoped access and convert the
+managed copy after leaving the coordinator. Limit cleanup to regular files
+directly inside the app's own Inbox. Test with an unrelated folder named
+Inbox and verify the sender's bytes after a repeat handoff and cancellation.
+
+Keep URLs ordered in the receiving window, wait for pending editors and
+annotation questions, and check the library again before consuming them.
+Reopen identical content in its existing folder without adding another
+notebook or offering to reimport the same marks.
+
+Give each automatic highlight question its own presentation state keyed
+by the book. Reusing one Boolean can leave a disabled shelf after Skip
+when the next scan completes during dismissal. After a package merge,
+wait for either Restore study pane or Toggle Outline before deciding
+whether the compact reader needs to expand its study pane.
+
+A populated iPad can show only a few share cells. Scroll the apps row
+to More. In the full Apps list the exact app name is a child of a table
+cell. Scroll its row into view before tapping. An offscreen child label
+can report a placeholder frame in the first visible row.
+Wait for the destination row to stop moving and fit inside the table
+before tapping its center. On the Mini a hittable row could still be
+moving, and tapping during the scroll left the Apps list open.

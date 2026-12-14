@@ -70,8 +70,10 @@ struct Library: Identifiable {
     _ url: URL, db: Database, replacing: Document? = nil, topic: UUID? = nil, folder: UUID? = nil
   ) async throws -> Document {
     let staged = root.appending(path: UUID().uuidString).appendingPathExtension(FictionBookPublication.sourceExtension(url))
-    try FileManager.default.copyItem(at: url, to: staged)
     defer { try? FileManager.default.removeItem(at: staged) }
+    // Files may need to download or coordinate the original. Release the
+    // provider as soon as the copy is safe, before rendering or indexing.
+    try Self.copyIncomingFile(url, to: staged)
     return try await importStagedSource(staged, originalName: url.lastPathComponent, db: db,
                                         replacing: replacing, topic: topic, folder: folder)
   }
@@ -233,6 +235,11 @@ extension Library {
   }
 
   // Only copy referenced, regular files. Never follow a link supplied by a transfer folder.
+  static func copyIncomingFile(_ input: URL, to output: URL) throws {
+    defer { IncomingDocument.discardInboxCopy(input) }
+    try ReferenceUpdate.coordinated(input, writing: false) { try copyFile($0, to: output) }
+  }
+
   static func copyFile(_ input: URL, to output: URL) throws {
     let values = try input.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
     guard values.isRegularFile == true, values.isSymbolicLink != true else {
