@@ -863,7 +863,27 @@ struct Shelf: View {
     }
   }
 
-  private func navigation(wide: Bool, short: Bool = false) -> some View {
+  @ScaledMetric(relativeTo: .caption2) private var preferredCaption = ShelfTabLabel.captionSize
+
+  // Reserve the search slot too. Measure the heaviest label so selecting
+  // another destination never resizes the other captions.
+  static func bottomBarCaption(width: CGFloat, preferred: CGFloat) -> CGFloat {
+    let tabs = MainNavigationTab.allCases
+    let available = width / CGFloat(tabs.count + 1) - 8
+    var size = preferred
+    while size > ShelfTabLabel.captionSize {
+      let font = UIFont.systemFont(ofSize: size, weight: .bold)
+      if tabs.allSatisfy({ ($0.rawValue as NSString).size(withAttributes: [.font: font]).width <= available }) {
+        break
+      }
+      size -= 1
+    }
+    return max(ShelfTabLabel.captionSize, size)
+  }
+
+  private func navigation(bottomBarWidth: CGFloat? = nil, short: Bool = false) -> some View {
+    let wide = bottomBarWidth == nil
+    let caption = bottomBarWidth.map { Self.bottomBarCaption(width: $0, preferred: preferredCaption) }
     let layout = wide ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
     return layout {
       NavigationLink { LibrarySearch() } label: {
@@ -873,22 +893,12 @@ struct Shelf: View {
       if wide { Spacer(minLength: 0) }
       ForEach(MainNavigationTab.allCases) { item in
         Button { tab = item } label: {
-          if wide {
-            ShelfTabLabel(tab: item, isSelected: tab == item, verticalPadding: short ? 3 : 10)
-              .frame(minHeight: 44)
-              .fixedSize(horizontal: false, vertical: short)
-          } else {
-            VStack(spacing: 4) {
-              Image(systemName: item.icon).font(.system(size: 19, weight: .medium))
-              Text(item.rawValue).font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
-            }.frame(maxWidth: .infinity, minHeight: 54)
-              .foregroundStyle(tab == item ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
-              .background(tab == item ? MarginNoteTheme.sidebarActiveBackground : .clear)
-              .overlay(alignment: .top) {
-                if tab == item { MarginNoteTheme.sidebarActiveIndicator.frame(height: 3) }
-              }.contentShape(Rectangle())
-          }
+          ShelfTabLabel(tab: item, isSelected: tab == item, verticalPadding: short ? 3 : 10,
+                        bottomBarSize: caption)
+            .frame(minHeight: 44)
+            .fixedSize(horizontal: false, vertical: short)
         }.accessibilityLabel(item.rawValue).accessibilityIdentifier("library-" + item.rawValue)
+          .accessibilityShowsLargeContentViewer { Label(item.rawValue, systemImage: item.icon) }
           .accessibilityAddTraits(tab == item ? .isSelected : []).padding(.vertical, wide && !short ? 3 : 0)
       }
       if wide {
@@ -1050,12 +1060,12 @@ struct Shelf: View {
         let wide = geometry.size.width >= Self.sidebarThreshold
         HStack(spacing: 0) {
           if wide && geometry.size.height >= 430 {
-            navigation(wide: true)
+            navigation()
           } else if wide {
             // Preserve the shelf and search field when the keyboard leaves less
             // height than the tabs, search, help and library controls require.
             ScrollView(.vertical, showsIndicators: false) {
-              navigation(wide: true, short: true)
+              navigation(short: true)
                 .frame(minHeight: geometry.size.height)
             }.scrollBounceBehavior(.basedOnSize)
               .frame(width: MarginNoteTheme.sidebarWidth)
@@ -1069,7 +1079,7 @@ struct Shelf: View {
               ShelfDropSample().fixedSize().padding(12)
             }
             #endif
-            if !wide { navigation(wide: false) }
+            if !wide { navigation(bottomBarWidth: geometry.size.width) }
           }
         }.toolbar(wide ? .hidden : .visible, for: .navigationBar)
           .toolbar {

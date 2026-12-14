@@ -6,6 +6,10 @@ device builds. The Mac app still builds through Swift Package Manager.
 
 ## Study on mobile
 
+- **Document**, **Study**, **Review** and **Reference** move from the Mac
+  sidebar to the bottom bar when the window is narrow. The labels grow
+  together up to the space available. At accessibility text sizes, touch
+  and hold a tab to see its larger icon and name.
 - Start with **Try a sample PDF**, import a FictionBook, Markdown file, plain-text book, unprotected EPUB, unlocked PDF,
   or playable audio or video from Files, or create an empty notebook with **+**.
 - With a hardware keyboard on the shelf or in a notebook, press **⌘O**

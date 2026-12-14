@@ -8,6 +8,21 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  @MainActor func testShelfBottomBarFitsEveryCaptionIncludingTheSelectedTab() {
+    for width: CGFloat in [320, 375, 393, 430, 600, 651] {
+      let tabs = MainNavigationTab.allCases
+      let slot = width / CGFloat(tabs.count + 1)
+      XCTAssertEqual(Shelf.bottomBarCaption(width: width, preferred: 10), 10)
+      let size = Shelf.bottomBarCaption(width: width, preferred: 32)
+      XCTAssertGreaterThanOrEqual(size, 10)
+      if width >= 375 { XCTAssertGreaterThan(size, 10) }
+      let font = UIFont.systemFont(ofSize: size, weight: .bold)
+      for tab in tabs {
+        XCTAssertLessThanOrEqual((tab.rawValue as NSString).size(withAttributes: [.font: font]).width, slot - 8)
+      }
+    }
+  }
+
   func testLibraryAliasEditorUsesMacWidthAndKeepsBadgesClear() {
     let controls = CGSize(width: 128, height: 46)
     for status in [CGSize.zero, CGSize(width: 72, height: 16), CGSize(width: 134, height: 16)] {

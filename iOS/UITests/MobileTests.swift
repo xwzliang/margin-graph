@@ -6513,6 +6513,69 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["library-Reference"].isSelected)
   }
 
+  // Device orientation changes before the accessibility frames finish rotating.
+  private func rotateShelf(_ app: XCUIApplication, to orientation: UIDeviceOrientation) {
+    let document = app.buttons["library-Document"].firstMatch
+    let study = app.buttons["library-Study"].firstMatch
+    XCUIDevice.shared.orientation = orientation
+    let settled = NSPredicate { _, _ in
+      guard document.exists, study.exists, (app.frame.width > app.frame.height) == orientation.isLandscape
+      else { return false }
+      return app.frame.width < 652
+        ? abs(document.frame.midY - study.frame.midY) <= 1
+        : abs(document.frame.midX - study.frame.midX) <= 1 && abs(document.frame.width - 72) <= 1
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                  timeout: 5), .completed)
+  }
+
+  func testLargeTextLibraryTabsAcrossRotation() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-emptyShelf",
+                           "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+    app.launch()
+    let names = ["Document", "Study", "Review", "Reference"]
+    let tabs = names.map { app.buttons["library-" + $0].firstMatch }
+    XCTAssertTrue(tabs[0].waitForExistence(timeout: 12))
+    func check(_ name: String) {
+      let row = app.frame.width < 652
+      var previous = app.buttons["Search library"].firstMatch.frame
+      for (label, tab) in zip(names, tabs) {
+        XCTAssertEqual(tab.label, label)
+        XCTAssertTrue(tab.isHittable && app.frame.insetBy(dx: -1, dy: -1).contains(tab.frame))
+        XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
+        if row {
+          XCTAssertGreaterThanOrEqual(tab.frame.minX, previous.maxX - 0.5)
+          XCTAssertEqual(tab.frame.width, app.frame.width / 5, accuracy: 1)
+        } else {
+          XCTAssertGreaterThanOrEqual(tab.frame.minY, previous.maxY - 0.5)
+          XCTAssertEqual(tab.frame.width, 72, accuracy: 1)
+        }
+        previous = tab.frame
+      }
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    check("Large text library tabs")
+    tabs[3].tap()
+    XCTAssertTrue(tabs[3].isSelected)
+    rotateShelf(app, to: .landscapeLeft)
+    check("Large text library sidebar")
+    XCTAssertTrue(tabs[3].isSelected)
+    rotateShelf(app, to: .portrait)
+    XCTAssertTrue(tabs[3].isSelected)
+    tabs[0].tap()
+    XCTAssertTrue(app.staticTexts["No Documents"].waitForExistence(timeout: 5))
+    check("Restored large text library tabs")
+  }
+
   func testBookshelfRotationKeepsActionsAndSelection() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -6587,16 +6650,7 @@ extension MobileTests {
     book.tap()
     XCTAssertTrue(book.isSelected)
     func rotate(_ orientation: UIDeviceOrientation) {
-      device.orientation = orientation
-      let settled = NSPredicate { _, _ in
-        guard document.exists, study.exists, (app.frame.width > app.frame.height) == orientation.isLandscape
-        else { return false }
-        return app.frame.width < 652
-          ? abs(document.frame.midY - study.frame.midY) <= 1
-          : abs(document.frame.midX - study.frame.midX) <= 1 && abs(document.frame.width - 72) <= 1
-      }
-      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
-                                    timeout: 5), .completed)
+      rotateShelf(app, to: orientation)
       XCTAssertTrue(book.isSelected)
     }
     rotate(.portrait)
@@ -6611,7 +6665,20 @@ extension MobileTests {
     XCTAssertTrue(app.frame.contains(rename.frame))
     capture("Landscape book actions")
     rename.tap()
-    app.buttons["Cancel"].firstMatch.tap()
+    // On the Mini the keyboard moves the dialog after Cancel becomes hittable.
+    let title = app.textFields["Document Title"].firstMatch
+    let cancel = app.buttons["Cancel"].firstMatch
+    var previousFrame: CGRect?
+    let ready = NSPredicate { _, _ in
+      guard title.exists, cancel.exists, cancel.isHittable else { return false }
+      let frame = cancel.frame
+      defer { previousFrame = frame }
+      return frame == previousFrame && app.frame.contains(frame)
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: app)],
+                                  timeout: 6), .completed)
+    cancel.tap()
+    XCTAssertTrue(title.waitForNonExistence(timeout: 5))
     book.tap()
     XCTAssertTrue(back.waitForExistence(timeout: 8))
   }

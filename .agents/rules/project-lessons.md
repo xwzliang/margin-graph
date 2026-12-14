@@ -3918,6 +3918,19 @@ against cyclic legacy parents. Use the same hierarchy when validating
 a move in the transaction. Keep the source shelf open for moves from
 a cover or a selection and navigate out when moving the open folder.
 
+### Compact library navigation at large text sizes
+
+Scaling each bottom caption independently with a 75% minimum still
+truncated Document and Reference at accessibility XL. Size all four
+labels together using the widest bold caption. Include Search when
+dividing the available width, leave a gap between neighboring labels
+and offer the iOS Large Content Viewer. Keep the Mac sidebar at its
+original dimensions when the window is wide again.
+
+XCTest can read the whole accessibility label while visible text ends
+in an ellipsis. Compare screenshots at accessibility sizes as well as
+checking button frames and selection across rotation.
+
 ### Empty document shelves and folder navigation
 
 Render the empty state in the shelf scroll view. An overlay can leave
@@ -3943,6 +3956,9 @@ XCTest can type into a focused field while the keyboard frame is outside
 the window. Check screenshots with the software keyboard visible and
 type through portrait and landscape. Verify the result
 by reopening after Cancel and checking the trimmed title after Return.
+On the Mini, Cancel can become hittable before the keyboard moves
+the dialog. Wait for its frame to settle and verify the title field
+disappears before tapping a book behind the dialog.
 
 ### Document shelf artwork and touch targets
 

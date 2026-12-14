@@ -485,22 +485,34 @@ struct ShelfTabLabel: View {
     let isSelected: Bool
     var verticalPadding: CGFloat = 10
 
-    var body: some View {
-        HStack(spacing: 0) {
-            // Left teal indicator line
-            Rectangle()
-                .fill(isSelected ? MarginNoteTheme.sidebarActiveIndicator : Color.clear)
-                .frame(width: 3)
+    static let captionSize: CGFloat = 10
+    var bottomBarSize: CGFloat?
 
-            VStack(spacing: 4) {
-                Image(systemName: tab.icon)
-                    .font(.system(size: 19, weight: .medium))
-                Text(tab.rawValue)
-                    .font(.system(size: 10, weight: isSelected ? .medium : .regular))
+    private var label: some View {
+        VStack(spacing: 4) {
+            Image(systemName: tab.icon)
+                .font(.system(size: 19, weight: .medium))
+            Text(tab.rawValue)
+                .font(.system(size: bottomBarSize ?? Self.captionSize, weight: isSelected ? .medium : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
+        }
+        .foregroundStyle(isSelected ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
+        .frame(maxWidth: .infinity)
+    }
+
+    var body: some View {
+        let indicator = isSelected ? MarginNoteTheme.sidebarActiveIndicator : Color.clear
+        Group {
+            if bottomBarSize != nil {
+                label.frame(minHeight: 54)
+                    .overlay(alignment: .top) { indicator.frame(height: 3) }
+            } else {
+                HStack(spacing: 0) {
+                    indicator.frame(width: 3)
+                    label.padding(.vertical, verticalPadding)
+                }
             }
-            .foregroundStyle(isSelected ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, verticalPadding)
         }
         .background(isSelected ? MarginNoteTheme.sidebarActiveBackground : Color.clear, ignoresSafeAreaEdges: [])
         .contentShape(Rectangle())
