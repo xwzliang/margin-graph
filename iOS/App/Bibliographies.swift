@@ -138,7 +138,7 @@ struct BibliographyFile: Sendable {
     defaults?.set(attachments, forKey: attachmentKey)
   }
 
-  func open(_ url: URL, replacing id: UUID? = nil) async throws {
+  private func loadTab(_ url: URL, replacing id: UUID? = nil) async throws -> (UUID, BibliographyFile) {
     let (loaded, bookmark) = try await Task.detached(priority: .userInitiated) {
       let file = try BibliographyFile.open(url)
       let bookmark = Self.bookmark(for: url)
@@ -154,10 +154,35 @@ struct BibliographyFile: Sendable {
       tabs[index] = tab
     } else { tabs.append(tab) }
     urls[target] = url
+    if bookmark == nil { message = "This provider only allowed access for this session. Reopen the file next time." }
+    return (target, loaded)
+  }
+
+  func open(_ url: URL, replacing id: UUID? = nil) async throws {
+    let (target, loaded) = try await loadTab(url, replacing: id)
     active = target
     file = loaded
     persist()
-    if bookmark == nil { message = "This provider only allowed access for this session. Reopen the file next time." }
+  }
+
+  // Open Files selections in picker order. Only publish the first readable
+  // file as active, so later tabs cannot reset the editor or search.
+  func openSelection(_ selection: [URL]) async {
+    var opened = false
+    var failures: [String] = []
+    var seen = Set<URL>()
+    for url in selection where seen.insert(url.standardizedFileURL).inserted {
+      do {
+        let (id, loaded) = try await loadTab(url)
+        if !opened {
+          active = id
+          file = loaded
+          opened = true
+        }
+      } catch { failures.append(url.lastPathComponent + " — " + error.localizedDescription) }
+    }
+    if opened { persist() }
+    if !failures.isEmpty { message = failures.joined(separator: "\n") }
   }
 
   func select(_ id: UUID?) async throws {
@@ -198,7 +223,7 @@ struct BibliographyFile: Sendable {
     guard let active, let index = tabs.firstIndex(where: { $0.id == active }) else { return }
     tabs.remove(at: index)
     urls[active] = nil
-    try await select(tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id)
+    try await select(tabs.first?.id)
   }
 
   func apply(_ change: BibliographyFile.Change, to snapshot: BibliographyFile, pdf: URL? = nil) async throws {
@@ -241,25 +266,26 @@ private struct EmptyBibliography: FileDocument {
   }
 }
 
-struct ReferenceShelf<Add: View>: View {
+struct ReferenceShelf: View {
   @ObservedObject var files: Bibliographies
   @Binding var query: String
   let wide: Bool
   let short: Bool
-  @ViewBuilder let add: () -> Add
   @EnvironmentObject private var store: Store
   @State private var destination: ReferenceDestination?
+  @State private var showingCitations = false
   @State private var opening = false
   @State private var creating = false
 
   @Environment(\.colorScheme) private var scheme
   @FocusState private var searching: Bool
+  @ScaledMetric(relativeTo: .title2) private var titleSize: CGFloat = 17
   @ScaledMetric(relativeTo: .footnote) private var tabHeight: CGFloat = 26
 
   private var header: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 6) {
-        if wide { Text("Reference").font(.headline) }
+        if wide { Text("Reference").font(.system(size: titleSize, weight: .bold)).lineLimit(1) }
         if short { LiteratureFolderButton(compact: true) }
         Spacer(minLength: 0)
         ViewThatFits(in: .horizontal) {
@@ -272,7 +298,6 @@ struct ReferenceShelf<Add: View>: View {
             Button("New Bibliography…", systemImage: "doc.badge.plus") { creating = true }
           }.labelStyle(.iconOnly)
         }.buttonStyle(ShelfButtonStyle())
-        if wide { add() }
       }
       if !short { LiteratureFolderButton(compact: false) }
       #if DEBUG
@@ -281,11 +306,12 @@ struct ReferenceShelf<Add: View>: View {
           files.run {
             let dir = LibraryStorage.current.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var others: [URL] = []
             if CommandLine.arguments.contains("-manyBibliographies") {
               for number in 1...7 {
                 let extra = dir.appendingPathComponent("Coastal research and field observations volume \(number).bib")
                 try Data("@book{coast\(number), title={Coast \(number)}}".utf8).write(to: extra)
-                try await files.open(extra)
+                others.append(extra)
               }
             }
             let url = dir.appendingPathComponent("Reading.bib")
@@ -293,19 +319,19 @@ struct ReferenceShelf<Add: View>: View {
             if CommandLine.arguments.contains("-sampleLiterature") {
               await store.literatureFolder.choose(dir)
             }
-            try await files.open(url)
+            await files.openSelection([url] + others)
           }
         }
       }
       #endif
       if !files.tabs.isEmpty {
         ViewThatFits(in: .horizontal) {
-          HStack(spacing: 6) { tabs(); tabActions.labelStyle(.titleOnly) }.fixedSize()
+          HStack(spacing: ReferenceLayout.tabSpacing) { tabs(); tabActions.labelStyle(.titleOnly) }.fixedSize()
           HStack(spacing: 6) {
             GeometryReader { space in
               ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                  HStack(spacing: 6) { tabs(maxWidth: space.size.width) }
+                  HStack(spacing: ReferenceLayout.tabSpacing) { tabs(maxWidth: space.size.width) }
                     .frame(minHeight: space.size.height)
                 }.scrollIndicators(.hidden)
                   .accessibilityIdentifier("bibliography-tabs")
@@ -324,7 +350,7 @@ struct ReferenceShelf<Add: View>: View {
           }
         }.font(.footnote)
       }
-    }.padding(.horizontal, 16).padding(.vertical, short ? 0 : 6)
+    }.padding(.horizontal, ReferenceLayout.headerInset)
   }
 
   private func tabID(_ id: UUID?) -> String { id?.uuidString ?? "notebook-citations" }
@@ -349,12 +375,29 @@ struct ReferenceShelf<Add: View>: View {
         header
         Divider()
       }
-      if files.active == nil {
-        TextField("Search Reference", text: $query).textFieldStyle(.roundedBorder)
-          .padding(.horizontal, 16).padding(.top, 6)
+      if files.tabs.isEmpty && !showingCitations {
+        ReferenceLayout.emptyWorkspace { showingCitations = true }
+      } else if files.active == nil {
+        HStack(spacing: 8) {
+          if files.tabs.isEmpty {
+            Button("Bibliographies", systemImage: "chevron.left") {
+              searching = false
+              query = ""
+              showingCitations = false
+            }.labelStyle(.iconOnly).buttonStyle(ShelfButtonStyle(kind: .link))
+          }
+          ReferenceSearchBar(text: $query, focus: $searching) {
+            TextField("Search Reference", text: $query)
+              .font(.footnote).textInputAutocapitalization(.never).autocorrectionDisabled()
+              .submitLabel(.done).onSubmit { searching = false }
+          }
+          if searching {
+            Button("Done") { searching = false }.buttonStyle(ShelfButtonStyle())
+              .accessibilityIdentifier("finish-reference-search")
+          }
+        }.padding(.horizontal, ReferenceLayout.headerInset).padding(.top, 6)
         NotebookCitations(query: $query)
-      }
-      else if let file = files.file {
+      } else if let file = files.file {
         BibliographyBrowser(files: files, file: file, query: $query, destination: $destination,
                             searching: $searching).id(files.active)
       }
@@ -377,25 +420,22 @@ struct ReferenceShelf<Add: View>: View {
         Reader(topic: topic, db: db, initialStudySplit: route.split, newPDFs: route.newPDFs)
       }
     }
-    .onChange(of: files.active) { _, _ in query = "" }
+    .onChange(of: files.active) { _, _ in
+      query = ""
+      searching = false
+      showingCitations = false
+    }
     .disabled(files.busy)
     .overlay { if files.busy { ProgressView().padding().background(.regularMaterial) } }
     .task { await store.literatureFolder.restore() }
     .task { if files.active != nil { files.run { try await files.select(files.active) } } }
     .sheet(isPresented: $opening) {
       ReferencePicker(types: [.data], multiple: true) { urls in
-        files.run {
-          var failures: [String] = []
-          for url in urls {
-            do { try await files.open(url) }
-            catch { failures.append(url.lastPathComponent + " — " + error.localizedDescription) }
-          }
-          if !failures.isEmpty { files.message = failures.joined(separator: "\n") }
-        }
+        files.run { await files.openSelection(urls) }
       }
     }
     .fileExporter(isPresented: $creating, document: EmptyBibliography(), contentType: EmptyBibliography.type,
-                  defaultFilename: "References.bib") { result in
+                  defaultFilename: ReferenceLayout.defaultFilename) { result in
       files.run {
         let url = try result.get()
         do { try await files.open(url) }
@@ -556,7 +596,7 @@ private struct BibliographyBrowser: View {
           .listRowSeparator(files.selectedKey == entry.key ? .hidden : .automatic)
       }.listStyle(.plain).contentMargins(.top, 9, for: .scrollContent)
         .background(Color(uiColor: .systemBackground))
-      Text(matches.count == 1 ? "1 reference" : "\(matches.count) references").font(.caption).foregroundStyle(.secondary).padding(8)
+      Text(ReferenceLayout.countLabel(matches.count)).font(.caption).foregroundStyle(.secondary).padding(8)
     }
   }
 

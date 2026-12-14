@@ -1049,7 +1049,7 @@ struct Shelf: View {
         if wide { addMenu(wide: true) }
       }.navigationTitle("Review")
     case .reference:
-      ReferenceShelf(files: store.bibliographies, query: $filter, wide: wide, short: short) { addMenu(wide: true) }
+      ReferenceShelf(files: store.bibliographies, query: $filter, wide: wide, short: short)
         .environmentObject(store.literatureFolder).navigationTitle("Reference")
     }
   }

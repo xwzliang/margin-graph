@@ -141,7 +141,7 @@ final class ReferenceWorkspace: ObservableObject {
         let panel = NSSavePanel()
         panel.title = "Create BibTeX Database"
         panel.allowedContentTypes = [UTType(filenameExtension: "bib") ?? .plainText]
-        panel.nameFieldStringValue = "references.bib"
+        panel.nameFieldStringValue = ReferenceLayout.defaultFilename
         panel.directoryURL = selectedFile?.deletingLastPathComponent()
         guard await show(panel), let url = panel.url else { return }
         try Data().write(to: url, options: .withoutOverwriting)

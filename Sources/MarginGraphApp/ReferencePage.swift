@@ -64,8 +64,7 @@ struct ReferencePage: View {
             header
             Divider()
             if workspace.files.isEmpty {
-                ContentUnavailableView("No bibliography open", systemImage: "books.vertical",
-                    description: Text("Open the .bib files you use in Ebib, or create a bibliography."))
+                ReferenceLayout.emptyWorkspace()
             } else {
                 GeometryReader { geometry in
                     HStack(alignment: .top, spacing: 0) {
@@ -170,7 +169,7 @@ struct ReferencePage: View {
             }
             if !workspace.files.isEmpty {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: ReferenceLayout.tabSpacing) {
                         ForEach(workspace.files, id: \.self) { file in
                             let selected = workspace.selectedFile == file
                             Button { workspace.select(file) } label: {
@@ -190,7 +189,7 @@ struct ReferencePage: View {
                 .frame(height: 28)
             }
         }
-        .padding(16)
+        .padding(ReferenceLayout.headerInset)
         .disabled(workspace.busy)
     }
 
@@ -226,7 +225,7 @@ struct ReferencePage: View {
                         .tag(entry.key)
                 }
             }
-            Text("\(matchingEntries.count) references")
+            Text(ReferenceLayout.countLabel(matchingEntries.count))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(8)

@@ -111,10 +111,16 @@ device builds. The Mac app still builds through Swift Package Manager.
   deletion. Deleting a notebook permanently removes its cards and review
   schedules. The source documents, bookmarks and other notebooks remain.
   Close the notebook in other windows first.
-- **Reference** lists saved citations and notebooks without a citation.
-  Tap a row to manage its BibTeX entry or the book icon to open the notebook.
+- **Reference** opens the Mac bibliography workspace. With no file open,
+  choose **Notebook citations** below the prompt to see saved copies and
+  notebooks without a citation. With files open, use the **Notebook
+  citations** tab. Search by notebook name or BibTeX text, tap a row to
+  manage its entry, or tap the book icon to open the notebook.
 - In **Reference**, choose **Open Bibliography…** for one or more UTF-8
   `.bib` or `.bibtex` files, or **New Bibliography…** to create one in Files.
+  Files open in selection order with the first readable one selected.
+  Unreadable files are listed separately. **Close** selects the first
+  remaining file. Closing the last file returns to the empty workspace.
   Switch files with the tabs. When the tabs fill the row, swipe through them
   beside **Close** and **Reload**. The selected tab scrolls into view after a
   resize or tab change. Long names shorten in the middle to keep the end of

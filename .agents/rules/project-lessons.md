@@ -1856,6 +1856,18 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
 - Preserve the original source ranges and locked key for desktop bibliography edits. Independent notebook copies expand macros, allow key edits, and omit attachment paths. Validate renamed fields too, since renaming bypasses picker filtering.
 
 ### Editing bibliographies in Files
+- Preserve picker order and activate the first readable bibliography. On
+  close select the first remaining file. Test with at least three tabs
+  since closing either of two tabs always leaves the same destination.
+  Keep notebook copies reachable even when the last bibliography closes.
+- The Mac empty Reference prompt occupies a 400-point column at the top
+  left. The default iOS content-unavailable view centers itself across
+  the entire pane. Check placement relative to the header divider.
+- In simulator Files the export action can say Move, and its filename
+  field can hide the extension. Verify the local destination and a unique
+  basename before saving. Check the actual .bib tab after reopening.
+  Use a stable identifier for the app's Done button because the keyboard
+  can also expose an offscreen Done button.
 - A notebook citation is an independent copy. Only that editor may freely change
   an existing key and omit desktop attachment paths. Direct bibliography edits
   lock existing keys and preserve source fields, comments and macros.

@@ -2,10 +2,70 @@ import SwiftUI
 
 public enum ReferenceLayout {
     public static let listFraction: CGFloat = 0.48
+    public static let headerInset: CGFloat = 16
+    public static let tabSpacing: CGFloat = 6
+    public static let defaultFilename = "references.bib"
+
+    public static func countLabel(_ count: Int) -> String {
+        count == 1 ? "1 reference" : "\(count) references"
+    }
+
+    @MainActor public static func emptyWorkspace(showCitations: (() -> Void)? = nil) -> some View {
+        ReferencePrompt(title: "No bibliography open", icon: "books.vertical",
+                        detail: "Open the .bib files you use in Ebib, or create a bibliography.",
+                        showCitations: showCitations)
+    }
 
     @MainActor public static var selectionPrompt: some View {
-        ContentUnavailableView("Select a reference", systemImage: "doc.text",
-            description: Text("View its BibTeX entry, PDF, mind map, and Org-roam literature note."))
+        ReferencePrompt(title: "Select a reference", icon: "doc.text",
+                        detail: "View its BibTeX entry, PDF, mind map, and Org-roam literature note.")
+    }
+}
+
+private struct ReferencePrompt: View {
+    let title: String
+    let icon: String
+    let detail: String
+    var showCitations: (() -> Void)?
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 26
+    @ScaledMetric(relativeTo: .body) private var detailSize: CGFloat = 13
+    #endif
+
+    var body: some View {
+        #if os(iOS)
+        // UIKit centers ContentUnavailableView across the whole window. Match
+        // the Mac prompt's top-leading column, including in split windows.
+        ScrollView {
+            VStack(spacing: 0) {
+                Image(systemName: icon)
+                    .font(.system(size: 36))
+                    .foregroundStyle(.tertiary)
+                    .frame(height: 44)
+                    .padding(.bottom, 22)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: titleSize, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(detail)
+                    .font(.system(size: detailSize))
+                    .padding(.top, 10)
+                if let showCitations {
+                    Button("Notebook citations", action: showCitations)
+                        .buttonStyle(ShelfButtonStyle())
+                        .padding(.top, 8)
+                }
+            }
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(20)
+            .frame(maxWidth: 400)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        #else
+        ContentUnavailableView(title, systemImage: icon, description: Text(detail))
+        #endif
     }
 }
 

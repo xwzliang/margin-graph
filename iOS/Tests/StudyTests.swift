@@ -4928,6 +4928,39 @@ extension StudyTests {
     XCTAssertThrowsError(try BibliographyFile.open(pdf))
   }
 
+  @MainActor func testBibliographySelectionUsesFirstReadableFileAndCloseReturnsToFirstTab() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let urls = ["One.bib", "Two.bib", "Three.bibtex", "Four.bib"].map { library.root.appendingPathComponent($0) }
+    for (index, url) in urls.enumerated() {
+      try Data("@book{item\(index),title={Item \(index)}}".utf8).write(to: url)
+    }
+    let files = Bibliographies(defaults: defaults)
+    try await files.open(urls[0])
+    files.selectedKey = "item0"
+    let missing = library.root.appendingPathComponent("Missing.bib")
+    await files.openSelection([missing, urls[2], urls[1], urls[2], urls[3]])
+    XCTAssertEqual(files.tabs.map(\.name), ["One.bib", "Three.bibtex", "Two.bib", "Four.bib"])
+    XCTAssertEqual(files.file?.entries.first?.key, "item2")
+    XCTAssertTrue(files.message?.contains("Missing.bib") == true)
+    files.selectedKey = "item2"
+    await files.openSelection([urls[0], urls[1]])
+    XCTAssertEqual(files.selectedKey, "item0")
+    XCTAssertEqual(files.tabs.count, 4)
+    await files.openSelection([missing])
+    XCTAssertEqual(files.selectedKey, "item0")
+    let restored = Bibliographies(defaults: defaults)
+    try await restored.select(restored.active)
+    XCTAssertEqual(restored.selectedKey, "item0")
+    try await restored.select(restored.tabs[1].id)
+    XCTAssertEqual(restored.selectedKey, "item2")
+    try await restored.close()
+    XCTAssertEqual(restored.selectedKey, "item0")
+    XCTAssertEqual(restored.file?.url.lastPathComponent, "One.bib")
+    XCTAssertEqual(try BibliographyFile.open(urls[2]).entries.first?.key, "item2")
+  }
+
   @MainActor func testBibliographyTabsRestoreAndClose() async throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

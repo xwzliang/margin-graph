@@ -4,6 +4,12 @@ import XCTest
 @testable import MarginGraphCore
 
 final class ReferenceWorkflowTests: XCTestCase {
+    func testReferenceCountFollowsFilteredListSize() {
+        XCTAssertEqual(ReferenceLayout.countLabel(0), "0 references")
+        XCTAssertEqual(ReferenceLayout.countLabel(1), "1 reference")
+        XCTAssertEqual(ReferenceLayout.countLabel(2), "2 references")
+    }
+
     func testBibTeXUpdatesOnlyTargetAndDetectsExternalEdits() throws {
         let folder = try tempDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }

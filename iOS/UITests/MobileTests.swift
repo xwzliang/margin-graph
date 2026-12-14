@@ -58,6 +58,7 @@ final class MobileTests: XCTestCase {
     XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 5))
     app.buttons["Back"].firstMatch.tap()
     tap("library-Reference")
+    tap("Notebook citations")
     tap("citation-Field notes")
     tap("Done")
     tap("Open notebook Field notes")
@@ -7476,6 +7477,97 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testReferenceEmptyWorkspaceAndNotebookSearch() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func button(_ label: String) -> XCUIElement {
+      let item = app.buttons[label].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 10), label)
+      XCTAssertTrue(item.isHittable && app.frame.insetBy(dx: -1, dy: -1).contains(item.frame), item.debugDescription)
+      XCTAssertGreaterThanOrEqual(item.frame.height, 43.5)
+      return item
+    }
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 12))
+    button("library-Reference").tap()
+    let prompt = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'No bibliography open'")).firstMatch
+    XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.textFields["Search Reference"].exists)
+    let open = button("Open Bibliography…")
+    let new = button("New Bibliography…")
+    XCTAssertLessThan(open.frame.maxX, new.frame.minX)
+    _ = button("Literature Folder…")
+    captureNotebookShelf("Empty Reference workspace")
+    button("Notebook citations").tap()
+    let row = app.buttons["citation-Field notes"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    let search = app.textFields["Search Reference"].firstMatch
+    search.tap()
+    search.typeText("absent")
+    XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+    button("Clear search").tap()
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    search.typeText("Field")
+    button("finish-reference-search").tap()
+    rotateShelf(app, to: UIDevice.current.userInterfaceIdiom == .pad ? .portrait : .landscapeLeft)
+    XCTAssertEqual(search.value as? String, "Field")
+    XCTAssertTrue(row.isHittable)
+    captureNotebookShelf("Filtered notebook citations")
+    button("Bibliographies").tap()
+    XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+    button("Notebook citations").tap()
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    XCTAssertNotEqual(search.value as? String, "Field")
+  }
+
+  #if targetEnvironment(simulator)
+  func testReferenceFilePickers() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 12))
+    app.buttons["library-Reference"].tap()
+    app.buttons["Open Bibliography…"].firstMatch.tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+    cancel.tap()
+    XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+
+    app.buttons["New Bibliography…"].firstMatch.tap()
+    let name = app.textFields.matching(NSPredicate(format: "value == 'references'")).firstMatch
+    XCTAssertTrue(name.waitForExistence(timeout: 10), app.debugDescription)
+    let local = app.otherElements.matching(NSPredicate(format: "identifier CONTAINS 'com.apple.FileProvider.LocalStorage'")).firstMatch
+    XCTAssertTrue(local.exists)
+    let base = "MGStudy" + UUID().uuidString.prefix(8)
+    name.tap()
+    app.typeKey("a", modifierFlags: .command)
+    name.typeText(base)
+    XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value == %@", base)).firstMatch.exists)
+    let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Move", "Save"])).firstMatch
+    XCTAssertTrue(save.waitForExistence(timeout: 5))
+    save.tap()
+    let filename = base + ".bib"
+    let tab = app.buttons[filename].firstMatch
+    XCTAssertTrue(tab.waitForExistence(timeout: 10), app.debugDescription)
+    app.buttons["Close"].firstMatch.tap()
+    XCTAssertTrue(tab.waitForNonExistence(timeout: 5))
+    app.buttons["Open Bibliography…"].firstMatch.tap()
+    let item = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", base)).firstMatch
+    XCTAssertTrue(item.waitForExistence(timeout: 10), app.debugDescription)
+    item.tap()
+    let open = app.buttons["Open"].firstMatch
+    if open.exists && open.isHittable { open.tap() }
+    XCTAssertTrue(tab.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["0 references"].exists)
+  }
+  #endif
+
   func testReferenceEditorAndOverflowTabs() {
     exerciseReferenceEditor(largeText: false)
   }
@@ -7562,8 +7654,8 @@ extension MobileTests {
     device.orientation = .portrait
     checkTab("Reading.bib")
     button("Close").tap()
-    XCTAssertTrue(app.buttons["reference-coast7"].waitForExistence(timeout: 6))
-    checkTab("Coastal research and field observations volume 7.bib")
+    XCTAssertTrue(app.buttons["reference-coast1"].waitForExistence(timeout: 6))
+    checkTab("Coastal research and field observations volume 1.bib")
     record("Long bibliography tab")
   }
 
@@ -7585,7 +7677,13 @@ extension MobileTests {
     }
     button("library-Reference").tap()
     button("Open sample bibliography").tap()
-    button("reference-reading").tap()
+    let first = button("reference-reading")
+    let prompt = app.staticTexts["Select a reference"].firstMatch
+    XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(prompt.frame.minX, first.frame.maxX)
+    XCTAssertTrue(app.staticTexts["1 reference"].exists)
+    captureNotebookShelf("Reference selection prompt")
+    first.tap()
     XCTAssertTrue(button("Open PDF & Mind Map").isHittable)
     let row = button("reference-reading")
     XCTAssertTrue(row.isSelected)
@@ -7677,6 +7775,7 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["reference-reading"].waitForExistence(timeout: 5))
     tap("reference-reading")
     tap("Close")
+    tap("Notebook citations")
     XCTAssertTrue(app.buttons["citation-Field notes"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["Reading.bib"].exists)
   }
