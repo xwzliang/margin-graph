@@ -2234,6 +2234,72 @@ extension MobileTests {
     XCTAssertEqual(parent.frame.midX, pane.midX, accuracy: 2)
   }
 
+  func testNotebookViewShortcuts() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let document = app.buttons["Document Options"].firstMatch
+    let study = app.buttons["Notebook Settings"].firstMatch
+    let toggle = app.buttons["Toggle Outline"].firstMatch
+    let filter = app.textFields["Search notes or #tag"].firstMatch
+    func capture(_ label: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = label
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    XCTAssertTrue(document.waitForExistence(timeout: 8))
+    app.typeKey(.command, modifierFlags: [])
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertTrue(study.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Restore study pane"].waitForExistence(timeout: 5))
+    notebookDocumentAction("Next page", in: app)
+    let second = pdfTab(at: "2 / 2", in: app)
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    app.typeKey("4", modifierFlags: .command)
+    XCTAssertTrue(study.waitForExistence(timeout: 5))
+    XCTAssertTrue(document.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Search MindMap"].exists)
+    app.typeKey("2", modifierFlags: .command)
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    XCTAssertTrue(study.exists && document.exists)
+    let grip = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(grip.waitForExistence(timeout: 5))
+    capture("Keyboard split view")
+    app.typeKey("3", modifierFlags: .command)
+    if pad {
+      XCTAssertTrue(filter.waitForExistence(timeout: 5))
+      XCTAssertTrue(second.exists && study.exists)
+      XCTAssertTrue(app.frame.contains(filter.frame))
+      capture("Keyboard three view")
+    } else {
+      XCTAssertTrue(document.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(study.exists && !filter.exists)
+    }
+    app.typeKey("o", modifierFlags: [.command, .option])
+    if pad {
+      XCTAssertTrue(filter.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(second.exists)
+    } else {
+      XCTAssertTrue(filter.waitForExistence(timeout: 5))
+      capture("Keyboard compact outline")
+    }
+    app.typeKey("o", modifierFlags: [.command, .option])
+    if pad { XCTAssertTrue(filter.waitForExistence(timeout: 5)) }
+    else { XCTAssertTrue(filter.waitForNonExistence(timeout: 5)) }
+    XCTAssertEqual(toggle.isSelected, pad)
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertTrue(study.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+  }
+
   func testNotebookZoomShortcuts() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -2291,6 +2357,9 @@ extension MobileTests {
     XCTAssertTrue(field.exists)
     // One hardware key gives the text field one unambiguous undo step.
     app.typeKey("7", modifierFlags: [])
+    XCTAssertEqual(field.value as? String, "7")
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertTrue(field.exists, "Changing view must not dismiss a title draft")
     XCTAssertEqual(field.value as? String, "7")
     // iPad also exposes the keyboard's Undo button when the field has focus.
     let undo = app.buttons.matching(NSPredicate(format: "label == 'Undo' AND value == 'Undo Create Note'")).firstMatch

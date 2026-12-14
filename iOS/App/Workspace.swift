@@ -302,6 +302,7 @@ private struct OutlineHandle: View {
 }
 
 struct NotebookLayoutActions {
+  enum OutlineAction { case toggleCompact, returnToMap, showSidebar, showList }
   let current: String
   let both: Bool
   let across: Bool
@@ -309,6 +310,7 @@ struct NotebookLayoutActions {
   let canStack: Bool
   let viewMode: NotebookViewMode
   let outlineVisible: Bool
+  let outlineAction: OutlineAction
   let toggleOutline: () -> Void
   let selectViewMode: (NotebookViewMode) -> Void
   let choose: (String) -> Void
@@ -319,12 +321,36 @@ struct NotebookLayoutActions {
   let stack: () -> Void
 }
 
+// Register once on the workspace. Either toolbar can disappear, including
+// while an iPad changes size or an iPhone switches to a single pane.
+private struct NotebookViewShortcuts: View {
+  let layout: NotebookLayoutActions
+  let hasSource: Bool
+
+  var body: some View {
+    VStack {
+      ForEach(NotebookViewMode.available(hasDocument: hasSource), id: \.self) { choice in
+        Button(choice.rawValue) { layout.selectViewMode(choice) }
+          .keyboardShortcut(choice.shortcut)
+      }
+      Button(layout.outlineVisible ? "Hide Outline" : "Show Outline", action: layout.toggleOutline)
+        .keyboardShortcut(NotebookViewMode.outlineShortcut)
+        // The label stays "Show Outline" when entering compact Three View.
+        // Refresh the registered command when its destination changes.
+        .id(layout.outlineAction)
+    }
+    .frame(width: 0, height: 0).clipped().opacity(0)
+    .allowsHitTesting(false).accessibilityHidden(true)
+  }
+}
+
 struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>: View {
   @Binding var mode: String
   let hasSource: Bool
   var findingText: FocusState<Bool>.Binding
   var editingPage: Bool
   var drawing = false
+  var allowViewShortcuts = true
   let revealSource: Int
   @State var showWide = true
   @State var showNarrow = false
@@ -365,6 +391,11 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
       let canSplit = hasSource && current != "Read" && (wide || tall)
       let both = canSplit && (visible.wrappedValue || sidebarWidth > 0)
       let showOutline = current == "Outline" || (three && sidebarWidth == 0 && compactOutline)
+      let outlineAction: NotebookLayoutActions.OutlineAction =
+        if three && sidebarWidth == 0 { .toggleCompact }
+        else if three || showOutline { .returnToMap }
+        else if both && outlineSplit.width(outlineWidth) > 0 { .showSidebar }
+        else { .showList }
       // A software keyboard can temporarily leave too little height for
       // stacked panes. Keep the active PDF search visible until submission.
       let reading = current == "Read" || (drawing && !both) || (!canSplit && (findingText.wrappedValue || editingPage))
@@ -380,11 +411,14 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         current: current, both: both, across: across, canSplit: canSplit, canStack: both && wide && tall && !three,
         viewMode: reading ? .document : (three ? .three : (both ? .split : .map)),
         outlineVisible: showOutline || sidebarWidth > 0,
+        outlineAction: outlineAction,
         toggleOutline: {
-          if three && sidebarWidth == 0 { compactOutline.toggle() }
-          else if three || showOutline { mode = "Map" }
-          else if both && outlineSplit.width(outlineWidth) > 0 { mode = "Three" }
-          else { mode = "Outline" }
+          switch outlineAction {
+          case .toggleCompact: compactOutline.toggle()
+          case .returnToMap: mode = "Map"
+          case .showSidebar: mode = "Three"
+          case .showList: mode = "Outline"
+          }
         },
         selectViewMode: { choice in
           switch choice {
@@ -450,6 +484,11 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           }
         }
       }.frame(width: size.width, height: size.height, alignment: .topLeading)
+      .background {
+        if allowViewShortcuts && !drawing && !editingPage && !findingText.wrappedValue && menuAnchor == nil {
+          NotebookViewShortcuts(layout: actions, hasSource: hasSource)
+        }
+      }
       .accessibilityHidden(menuAnchor?.isDocumentPanel == true || (menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading)))
       .overlayPreferenceValue(OptionsAnchor.self) { anchors in
         Group {

@@ -3782,3 +3782,18 @@ horizontal ViewThatFits in the formatting button can expand vertically
 inside a fitted form. Bound the accessory row and plain writing box so
 the title, notes and tags retain their spacing. Exercise tag entry after
 reopening and check that the action stays inside the form after rotation.
+
+### Notebook shortcuts across layout changes
+
+Register view shortcuts on the workspace so hiding either toolbar leaves
+the commands available. Remove the registrations during inline edits,
+selection, ink and modal controls. Keep the mode labels and key equivalents
+shared with the Mac View menu.
+
+On iPhone, entering Three View from Split View leaves the command named
+Show Outline, but its destination changes from the card list to the compact
+sidebar. The keyboard command kept opening the list even though tapping
+the toolbar opened the sidebar. Give the shortcut the identity of its
+current action, including changes caused by resizing. In UI tests, check
+the sidebar search field after toggling twice and verify that the original
+PDF page returns. A selected Outline icon alone also matches the wrong list.

@@ -438,6 +438,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   window restores its filter and width. Use **Toggle Outline** to see the
   outline on a phone. **Split View (2-View)**, **MindMap Only** and
   **Document Only (1-View)** are available in the same menu.
+  With a hardware keyboard, press **⌘1** for Document Only, **⌘2** for
+  Split View, **⌘3** for Three View or **⌘4** for MindMap Only. **⌥⌘O**
+  toggles the outline. In a narrow Three View it switches between the
+  map and the same searchable outline that appears beside a wide map.
+  Notebooks without a document offer MindMap Only and the outline.
 - On iPads that support multiple windows, choose **Notebook Settings →
   More notebook actions → Open in New Window** to open the same notebook
   and document at the current PDF page. Each window can navigate and undo

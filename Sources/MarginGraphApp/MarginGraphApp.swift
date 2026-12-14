@@ -4219,32 +4219,32 @@ struct MarginGraphApp: App {
             }
 
             CommandMenu("View") {
-                Button("Document Only (1-View)") {
+                Button(NotebookViewMode.document.rawValue) {
                     model.workspaceMode = .readerOnly
                 }
-                .keyboardShortcut("1", modifiers: .command)
+                .keyboardShortcut(NotebookViewMode.document.shortcut)
 
-                Button("Split View (2-View)") {
+                Button(NotebookViewMode.split.rawValue) {
                     model.workspaceMode = .splitView
                 }
-                .keyboardShortcut("2", modifiers: .command)
+                .keyboardShortcut(NotebookViewMode.split.shortcut)
 
-                Button("Three View (3-View)") {
+                Button(NotebookViewMode.three.rawValue) {
                     model.workspaceMode = .threeView
                 }
-                .keyboardShortcut("3", modifiers: .command)
+                .keyboardShortcut(NotebookViewMode.three.shortcut)
 
-                Button("MindMap Only") {
+                Button(NotebookViewMode.map.rawValue) {
                     model.workspaceMode = .mindMapOnly
                 }
-                .keyboardShortcut("4", modifiers: .command)
+                .keyboardShortcut(NotebookViewMode.map.shortcut)
 
                 Divider()
 
                 Button(model.isOutlineVisible ? "Hide Outline" : "Show Outline") {
                     model.isOutlineVisible.toggle()
                 }
-                .keyboardShortcut("o", modifiers: [.command, .option])
+                .keyboardShortcut(NotebookViewMode.outlineShortcut)
 
                 Divider()
 

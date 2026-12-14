@@ -1390,7 +1390,10 @@ struct Reader: View {
     @Bindable var filter = mapSearch
     let matches = filter.matches(in: displayed)
     return NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText, editingPage: jump,
-                      drawing: ink != nil, revealSource: revealSource,
+                      drawing: ink != nil,
+                      allowViewShortcuts: mapPosition.titleCard == nil && !mapPosition.selecting
+                        && !mapPosition.arranging && mapSearch.panel == nil && editing == nil,
+                      revealSource: revealSource,
                       showWide: initialStudySplit ?? true,
                       showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       VStack(spacing: 0) {

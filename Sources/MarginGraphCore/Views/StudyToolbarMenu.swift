@@ -8,6 +8,21 @@ public enum NotebookViewMode: String, CaseIterable {
     case split = "Split View (2-View)"
     case three = "Three View (3-View)"
     case map = "MindMap Only"
+
+    public static func available(hasDocument: Bool) -> [Self] {
+        hasDocument ? allCases : [.map]
+    }
+
+    public var shortcut: KeyboardShortcut {
+        switch self {
+        case .document: KeyboardShortcut("1")
+        case .split: KeyboardShortcut("2")
+        case .three: KeyboardShortcut("3")
+        case .map: KeyboardShortcut("4")
+        }
+    }
+
+    public static let outlineShortcut = KeyboardShortcut("o", modifiers: [.command, .option])
 }
 
 /// Keep the primary notebook commands in the same order on both platforms.
@@ -49,7 +64,7 @@ public struct StudyToolbarMenu: View {
                     .padding(.horizontal, 8)
                     .padding(.top, 4)
                     .accessibilityAddTraits(.isHeader)
-                ForEach(hasDocument ? NotebookViewMode.allCases : [.map], id: \.self) { mode in
+                ForEach(NotebookViewMode.available(hasDocument: hasDocument), id: \.self) { mode in
                     item(mode.rawValue, .mode(mode), selected: current == mode)
                 }
                 Divider().padding(.vertical, 3)
