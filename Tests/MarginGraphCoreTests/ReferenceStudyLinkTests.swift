@@ -6,6 +6,18 @@ import XCTest
 final class ReferenceStudyLinkTests: XCTestCase {
     private let bibliography = URL(fileURLWithPath: "/sample/refs.bib")
 
+    func testPrimaryActionPrefersTheExistingDocumentThenTheAttachmentThenTheMap() {
+        let pdf = URL(fileURLWithPath: "/sample/reading.pdf")
+        var target = ReferenceStudyTarget()
+        XCTAssertNil(target.primaryAction)
+        target.topic = Topic(title: "Notes")
+        XCTAssertEqual(target.primaryAction, .openMap)
+        target.attachment = pdf
+        XCTAssertEqual(target.primaryAction, .addPDF(pdf))
+        target.document = Document(title: "Reading", filePath: pdf.path, md5: "book", totalPages: 2)
+        XCTAssertEqual(target.primaryAction, .openDocument)
+    }
+
     @MainActor
     func testReferenceNotebookPickerFitsMacPanelWithAndWithoutSavedLink() {
         let topic = Topic(title: "Field notes")

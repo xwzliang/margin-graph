@@ -189,6 +189,25 @@ public struct ReferenceStudyTarget: Sendable {
     }
 
     public var title: String? { topic?.title ?? document?.title ?? attachment?.deletingPathExtension().lastPathComponent }
+
+    public enum Action: Equatable, Sendable {
+        case openDocument, addPDF(URL), openMap
+
+        var label: String {
+            switch self {
+            case .openDocument: "Open PDF & Mind Map"
+            case .addPDF: "Add PDF & Open Study"
+            case .openMap: "Open Mind Map"
+            }
+        }
+    }
+
+    public var primaryAction: Action? {
+        if document != nil { return .openDocument }
+        if let attachment { return .addPDF(attachment) }
+        if topic != nil { return .openMap }
+        return nil
+    }
 }
 
 public enum ReferenceStudyError: LocalizedError {

@@ -366,8 +366,16 @@ struct ReferenceShelf: View {
               await store.literatureFolder.choose(dir)
             }
             await files.openSelection([url] + others)
+            if LibraryStorage.current.isolated, CommandLine.arguments.contains("-sampleLinkedAttachment"),
+               let db = store.db, let snapshot = files.file, let entry = snapshot.entries.first {
+              let topic = Topic(title: "Reading journal")
+              try db.insertTopic(topic)
+              try db.chooseStudyNotebook(topic.id, bibliography: url, key: entry.key)
+              try store.refresh()
+              try await files.apply(.save(entry, replacing: entry), to: snapshot, pdf: samplePDF(numbered: true))
+            }
           }
-        }
+        }.buttonStyle(ShelfButtonStyle())
       }
       #endif
       if !files.tabs.isEmpty {
@@ -650,23 +658,12 @@ private struct BibliographyBrowser: View {
   }
 
   private func detail(_ entry: BibTeXEntry, wide: Bool) -> some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 0) {
-        if !wide {
-          Button { files.selectedKey = nil } label: { Label("References", systemImage: "chevron.left").frame(minHeight: 44) }
-        }
-        Text(entry.title.isEmpty ? entry.key : entry.title).font(.subheadline.bold()).padding(.bottom, 12)
-        Text(entry.key).font(.footnote.monospaced()).foregroundStyle(.secondary)
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 8) { editActions(entry) }.fixedSize()
-          VStack(alignment: .leading, spacing: 0) { editActions(entry) }
-        }.buttonStyle(ShelfButtonStyle())
-        Divider()
-        ReferenceStudySection(entry: entry, file: file.url, destination: $destination) { copying = entry }
-          .id(entry.source).padding(.top, 12)
-        Divider()
-        Text(entry.source).font(.footnote.monospaced()).textSelection(.enabled).padding(.top, 12)
-      }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+    ReferenceEntryDetail(entry: entry, back: wide ? nil : { files.selectedKey = nil }) {
+      editActions(entry)
+    } study: {
+      Divider()
+      ReferenceStudySection(entry: entry, file: file.url, destination: $destination) { copying = entry }
+        .id(entry.source)
     }
   }
 }

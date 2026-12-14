@@ -7711,6 +7711,82 @@ extension MobileTests {
     record("Long bibliography tab")
   }
 
+  func testReferenceImportsAttachmentIntoLinkedNotebookOnce() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-sampleLinkedAttachment"]
+    app.launch()
+    openStudy(app)
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name + app.debugDescription)
+      XCTAssertTrue(item.isHittable && app.frame.contains(item.frame), item.debugDescription)
+      return item
+    }
+    button("library-Reference").tap()
+    button("Open sample bibliography").tap()
+    let add = button("Add PDF & Open Study")
+    XCTAssertTrue(app.staticTexts["Reading journal"].exists)
+    XCTAssertFalse(app.buttons["Open Mind Map"].exists)
+    XCTAssertFalse(app.buttons["Open PDF & Mind Map"].exists)
+    XCTAssertLessThanOrEqual(add.frame.maxY, button("Change Link…").frame.minY)
+    captureNotebookShelf("Reference with PDF to import")
+    add.tap()
+    XCTAssertTrue(app.buttons["Collapse document"].waitForExistence(timeout: 10), app.debugDescription)
+    button("Back").tap()
+    let reopen = button("Open PDF & Mind Map")
+    XCTAssertTrue(app.staticTexts["Reading journal"].exists)
+    XCTAssertFalse(add.exists || app.buttons["Locate PDF…"].exists)
+    captureNotebookShelf("Reference with imported PDF")
+    reopen.tap()
+    XCTAssertTrue(app.buttons["Collapse document"].waitForExistence(timeout: 8))
+    button("Back").tap()
+    XCTAssertTrue(button("Open PDF & Mind Map").isEnabled)
+  }
+
+  func testReferenceActionsKeepLinkAndLocateTogether() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-manyBibliographies"]
+    app.launch()
+    openStudy(app)
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name)
+      XCTAssertTrue(item.isHittable && app.frame.contains(item.frame), item.debugDescription)
+      XCTAssertGreaterThanOrEqual(item.frame.height, 43.5)
+      return item
+    }
+    button("library-Reference").tap()
+    button("Open sample bibliography").tap()
+    button("Close").tap()
+    button("reference-coast1").tap()
+    let link = button("Link Notebook…"), locate = button("Locate PDF…"), copy = button("Copy to notebook…")
+    let edit = button("Edit…"), literature = button("Open Literature Note…"), delete = button("Delete…")
+    for (first, second) in [(edit, literature), (literature, delete), (link, locate)] {
+      XCTAssertEqual(first.frame.midY, second.frame.midY, accuracy: 1)
+      XCTAssertLessThan(first.frame.maxX, second.frame.minX)
+    }
+    XCTAssertFalse(app.buttons["Open Mind Map"].exists)
+    XCTAssertFalse(app.buttons["Add PDF & Open Study"].exists)
+    XCTAssertFalse(app.buttons["Open PDF & Mind Map"].exists)
+    XCTAssertFalse(copy.frame.intersects(link.frame) || copy.frame.intersects(locate.frame))
+    captureNotebookShelf("Unlinked reference controls")
+    rotate(app, to: .landscapeLeft, showing: link)
+    XCTAssertEqual(link.frame.midY, locate.frame.midY, accuracy: 1)
+    XCTAssertTrue(locate.isHittable)
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertEqual(link.frame.midY, copy.frame.midY, accuracy: 1)
+    }
+    captureNotebookShelf("Wide unlinked reference controls")
+  }
+
   func testReferenceSelectionDuringSearchAndRotation() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -7737,6 +7813,10 @@ extension MobileTests {
     captureNotebookShelf("Reference selection prompt")
     first.tap()
     XCTAssertTrue(button("Open PDF & Mind Map").isHittable)
+    XCTAssertFalse(app.buttons["Open Mind Map"].exists)
+    XCTAssertFalse(app.buttons["Add PDF & Open Study"].exists)
+    XCTAssertFalse(app.buttons["Locate PDF…"].exists)
+    XCTAssertLessThanOrEqual(button("Open PDF & Mind Map").frame.maxY, button("Link Notebook…").frame.minY)
     let row = button("reference-reading")
     XCTAssertTrue(row.isSelected)
     XCTAssertLessThan(row.frame.maxX, button("Edit…").frame.minX)

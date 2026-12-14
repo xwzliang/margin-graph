@@ -115,6 +115,142 @@ public struct ReferenceTabLabel: View {
     }
 }
 
+public struct ReferenceEntryDetail<Edits: View, Study: View>: View {
+    let entry: BibTeXEntry
+    let back: (() -> Void)?
+    let edits: Edits
+    let study: Study
+
+    public init(entry: BibTeXEntry, back: (() -> Void)? = nil,
+                @ViewBuilder edits: () -> Edits, @ViewBuilder study: () -> Study) {
+        self.entry = entry
+        self.back = back
+        self.edits = edits()
+        self.study = study()
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                #if os(iOS)
+                if let back {
+                    Button(action: back) { Label("References", systemImage: "chevron.left").frame(minHeight: 44) }
+                        .padding(.bottom, -12)
+                }
+                #endif
+                Text(entry.title.isEmpty ? entry.key : entry.title)
+                    #if os(iOS)
+                    .font(.subheadline.bold())
+                    #else
+                    .font(.title3.bold())
+                    #endif
+                Text(entry.key)
+                    #if os(iOS)
+                    .font(.caption.monospaced())
+                    #else
+                    .font(.callout.monospaced())
+                    #endif
+                    .foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { edits }.fixedSize()
+                    VStack(alignment: .leading) { edits }
+                }
+                #if os(iOS)
+                // The 44 pt target already includes 12 pt above and below
+                // the visible button. Keep it clear of the adjacent rows.
+                .buttonStyle(ShelfButtonStyle())
+                .padding(.vertical, -12)
+                #endif
+                study
+                Divider()
+                Text(entry.source)
+                    #if os(iOS)
+                    .font(.footnote.monospaced())
+                    #else
+                    .font(.system(.body, design: .monospaced))
+                    #endif
+                    .textSelection(.enabled)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+public struct ReferenceStudyControls: View {
+    let target: ReferenceStudyTarget
+    let canLink: Bool
+    let open: (ReferenceStudyTarget.Action) -> Void
+    let link: () -> Void
+    let locate: () -> Void
+    let copy: (() -> Void)?
+
+    public init(target: ReferenceStudyTarget, canLink: Bool,
+                open: @escaping (ReferenceStudyTarget.Action) -> Void,
+                link: @escaping () -> Void, locate: @escaping () -> Void,
+                copy: (() -> Void)? = nil) {
+        self.target = target
+        self.canLink = canLink
+        self.open = open
+        self.link = link
+        self.locate = locate
+        self.copy = copy
+    }
+
+    @ViewBuilder private var links: some View {
+        Button(target.isSaved ? "Change Link…" : "Link Notebook…", action: link)
+            .disabled(!canLink)
+        if target.document == nil { Button("Locate PDF…", action: locate) }
+    }
+
+    @ViewBuilder private var copyButton: some View {
+        if let copy { Button("Copy to notebook…", action: copy) }
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Study")
+                #if os(iOS)
+                .font(.footnote.bold())
+                #else
+                .font(.headline)
+                #endif
+            Text(target.title ?? "Link a notebook or locate this reference’s PDF.")
+                #if os(iOS)
+                .font(.caption)
+                #else
+                .font(.callout)
+                #endif
+                .foregroundStyle(.secondary)
+            if let action = target.primaryAction {
+                Button(action.label) { open(action) }
+                    #if os(iOS)
+                    .buttonStyle(ShelfButtonStyle(kind: .prominent, compact: true))
+                    .padding(.top, -8)
+                    #else
+                    .buttonStyle(.borderedProminent)
+                    #endif
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { links; copyButton }.fixedSize()
+                #if os(iOS)
+                // Wrap the mobile-only action before splitting the Mac pair.
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) { links }.fixedSize()
+                    copyButton
+                }
+                #endif
+                VStack(alignment: .leading) { links; copyButton }
+            }
+            #if os(iOS)
+            .buttonStyle(ShelfButtonStyle())
+            .padding(.top, -8)
+            .padding(.bottom, -12)
+            #endif
+        }
+    }
+}
+
 public struct ReferenceRow: View {
     let entry: BibTeXEntry
     let selected: Bool

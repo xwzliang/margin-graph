@@ -180,8 +180,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   bibliography open in **Reference** so iOS can use its Files permission.
   To edit a separate notebook copy, use **More notebook actions → Choose
   BibTeX citation**.
-- **Open PDF & Mind Map** shows both panes when they fit. **Open Mind Map**
-  works without a PDF. **Locate PDF…** lets Files grant access and copies
+- In Reference, the primary **Study** button follows the Mac order. A local
+  document opens with **Open PDF & Mind Map**. Otherwise a previously chosen
+  PDF offers **Add PDF & Open Study**. With just a notebook, choose **Open
+  Mind Map**. The three actions share one position. **Copy to notebook…**
+  moves to its own row when space is tight so the link and PDF controls
+  can stay together.
+- **Open PDF & Mind Map** shows both panes when they fit.
+  **Locate PDF…** lets Files grant access and copies
   the selected PDF into the library, adding it to the matched notebook
   when one is shown. Desktop attachment paths alone cannot grant iOS access.
 - Saving a new **From PDF…** entry remembers the selected PDF locally when

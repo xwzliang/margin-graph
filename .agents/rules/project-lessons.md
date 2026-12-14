@@ -1330,6 +1330,12 @@ The study menu imports the file or directory selected in its open panel. Return 
   across rotation on iOS and clear the search to check the selected row returns.
   Give the search completion button its own identifier because the keyboard
   can expose an offscreen Done key with the same label in landscape.
+- **Reference details and Study actions**: A resolved target may have both
+  a notebook and a granted PDF. Use the shared primary action to open the
+  library document first, then offer an attachment import, then open a
+  standalone map. Keep the link and locate buttons together when the mobile
+  copy action needs a second row. Check the action again after returning
+  from an import so the reader reuses the newly linked document.
 - **Reference study links**: Store notebook links in the active library by
   bibliography path and citation key. Update topics in place to keep their links.
   Org export updates the resolved entry in its own bibliography, preserving existing

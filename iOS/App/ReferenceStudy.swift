@@ -72,25 +72,26 @@ struct ReferenceStudySection: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("Study").font(.footnote.bold()).padding(.bottom, 8)
       if let target {
-        Text(target.title ?? "Link a notebook or locate this reference’s PDF.")
-          .font(.footnote).foregroundStyle(.secondary)
-        if let pdf = target.attachment {
-          Text(pdf.lastPathComponent).font(.caption).foregroundStyle(.secondary)
-          Button("Add PDF & Open Study") { importPDF(pdf, target: target) }.buttonStyle(ShelfButtonStyle(kind: .prominent, compact: true))
-        }
-        if target.document != nil || target.topic != nil {
-          Button(target.document != nil ? "Open PDF & Mind Map" : "Open Mind Map") {
+        ReferenceStudyControls(target: target, canLink: !store.topics.isEmpty) { action in
+          switch action {
+          case .addPDF(let pdf): importPDF(pdf, target: target)
+          case .openDocument, .openMap:
             store.run { destination = try store.openReference(entry, in: file, target: target) }
-          }.buttonStyle(ShelfButtonStyle(kind: .prominent, compact: true))
+          }
+        } link: {
+          linking = true
+        } locate: {
+          locating = true
+        } copy: {
+          copyToNotebook()
         }
-      } else if failure == nil { ProgressView() }
-      if let failure { Text(failure).font(.footnote).foregroundStyle(.secondary) }
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 8) { actions }.fixedSize()
-        VStack(alignment: .leading, spacing: 0) { actions }
-      }.buttonStyle(ShelfButtonStyle())
+      } else if let failure {
+        Text(failure).font(.footnote).foregroundStyle(.secondary)
+        Button("Copy to notebook…", action: copyToNotebook).buttonStyle(ShelfButtonStyle())
+      } else {
+        ProgressView("Loading Study…")
+      }
     }
     .task(id: revision) {
       failure = nil
@@ -98,7 +99,10 @@ struct ReferenceStudySection: View {
         let result = try await store.studyTarget(entry, in: file)
         if !Task.isCancelled { target = result }
       } catch {
-        if !Task.isCancelled { failure = error.localizedDescription }
+        if !Task.isCancelled {
+          target = nil
+          failure = error.localizedDescription
+        }
       }
     }
     .fullScreenCover(isPresented: $linking) {
@@ -122,16 +126,5 @@ struct ReferenceStudySection: View {
       if added { route.newPDFs = NewPDFs(library: store.library.id, added: [book]) }
       destination = route
     }
-  }
-
-  @ViewBuilder private var actions: some View {
-    if let target {
-      Button(target.isSaved ? "Change Link…" : "Link Notebook…") { linking = true }
-        .disabled(store.topics.isEmpty)
-      if target.document == nil {
-        Button("Locate PDF…") { locating = true }
-      }
-    }
-    Button("Copy to notebook…", action: copyToNotebook)
   }
 }

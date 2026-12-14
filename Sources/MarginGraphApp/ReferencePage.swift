@@ -229,27 +229,15 @@ struct ReferencePage: View {
     @ViewBuilder
     private var entryDetail: some View {
         if let entry = selected, let file = workspace.selectedFile {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(entry.title.isEmpty ? entry.key : entry.title).font(.title3.bold())
-                    Text(entry.key).font(.callout.monospaced()).foregroundStyle(.secondary)
-                    ViewThatFits(in: .horizontal) {
-                        HStack { editButtons(for: entry, in: file) }
-                        VStack(alignment: .leading) { editButtons(for: entry, in: file) }
-                    }
+            ReferenceEntryDetail(entry: entry) {
+                editButtons(for: entry, in: file)
                     .disabled(workspace.busy)
-                    if let studyMatch, studyMatch.request == studyRequest {
-                        Divider()
-                        studySection(studyMatch)
-                            .disabled(workspace.busy)
-                    }
+            } study: {
+                if let studyMatch, studyMatch.request == studyRequest {
                     Divider()
-                    Text(entry.source)
-                        .font(.system(.body, design: .monospaced))
-                        .textSelection(.enabled)
+                    studySection(studyMatch)
+                        .disabled(workspace.busy)
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
             ReferenceLayout.selectionPrompt
@@ -257,52 +245,19 @@ struct ReferencePage: View {
     }
 
     private func studySection(_ match: StudyMatch) -> some View {
-        let target = match.target
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("Study").font(.headline)
-            if let title = target.title {
-                Text(title).font(.callout).foregroundStyle(.secondary)
-            } else {
-                Text("Link a notebook or locate this reference’s PDF.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            if target.document != nil {
-                studyButton("Open PDF & Mind Map", match: match)
-            } else if target.attachment != nil {
-                studyButton("Add PDF & Open Study", match: match)
-            } else if target.topic != nil {
-                studyButton("Open Mind Map", match: match)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack { studyLinkButtons(match) }
-                VStack(alignment: .leading) { studyLinkButtons(match) }
-            }
-        }
-    }
-
-    private func studyButton(_ label: String, match: StudyMatch) -> some View {
-        Button(label) {
+        let request = match.request
+        return ReferenceStudyControls(target: match.target, canLink: !model.topics.isEmpty) { _ in
             workspace.execute {
-                try model.openReferenceStudy(match.target, entry: match.request.entry, bibliography: match.request.file)
+                try model.openReferenceStudy(match.target, entry: request.entry, bibliography: request.file)
             }
-        }
-        .buttonStyle(.borderedProminent)
-    }
-
-    @ViewBuilder
-    private func studyLinkButtons(_ match: StudyMatch) -> some View {
-        Button(match.target.isSaved ? "Change Link…" : "Link Notebook…") {
+        } link: {
             linkEditor = LinkEditor(match: match)
-        }
-        .disabled(model.topics.isEmpty)
-        if match.target.document == nil {
-            Button("Locate PDF…") {
-                workspace.execute {
-                    guard let pdf = await workspace.choosePDF(title: "Locate the Reference PDF"),
-                          match.request.library == ObjectIdentifier(model.database) else { return }
-                    try model.openReferenceStudy(match.target, entry: match.request.entry,
-                                                 bibliography: match.request.file, locatedPDF: pdf)
-                }
+        } locate: {
+            workspace.execute {
+                guard let pdf = await workspace.choosePDF(title: "Locate the Reference PDF"),
+                      request.library == ObjectIdentifier(model.database) else { return }
+                try model.openReferenceStudy(match.target, entry: request.entry,
+                                             bibliography: request.file, locatedPDF: pdf)
             }
         }
     }

@@ -97,7 +97,7 @@ struct MobileApp: App {
     try refresh()
   }
 
-  let bibliographies = Bibliographies()
+  let bibliographies: Bibliographies
   let literatureFolder = LiteratureFolder()
   // The catalog owns every local library, including ones removed from the
   // switcher. Their directories and aliases stay intact for restoration.
@@ -120,7 +120,8 @@ struct MobileApp: App {
   private let isolated = LibraryStorage.current.isolated
   @Published private(set) var defaultLibraryID: UUID?
 
-  init(defaults: UserDefaults = LibraryStorage.current.defaults) {
+  init(defaults: UserDefaults = LibraryStorage.current.defaults, bibliographies: Bibliographies? = nil) {
+    self.bibliographies = bibliographies ?? Bibliographies()
     self.defaults = defaults
     guard !isolated else { return }
     func ids(_ key: String) -> [UUID] {

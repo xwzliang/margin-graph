@@ -5092,6 +5092,36 @@ extension StudyTests {
     XCTAssertFalse(full.inlineLabels)
   }
 
+  @MainActor func testLinkedMapOffersItsGrantedPDFThenReusesTheImportedDocument() async throws {
+    let store = Store(bibliographies: Bibliographies(defaults: nil))
+    let db = try Database(inMemory: true)
+    store.db = db
+    store.library = library
+    let topic = Topic(title: "Notes")
+    try db.insertTopic(topic)
+    try store.refresh()
+    let file = library.root.appending(path: "book.bib")
+    try Data().write(to: file)
+    let pdf = try samplePDF()
+    let entry = try BibTeXLibrary.entry("@book{reading,title={Reading}}")
+    try await store.bibliographies.open(file)
+    let snapshot = try XCTUnwrap(store.bibliographies.file)
+    try await store.bibliographies.apply(.save(entry, replacing: nil), to: snapshot, pdf: pdf)
+    try db.chooseStudyNotebook(topic.id, bibliography: file, key: entry.key)
+    let linked = try await store.studyTarget(entry, in: file)
+    XCTAssertEqual(linked.topic?.id, topic.id)
+    XCTAssertEqual(linked.primaryAction, .addPDF(pdf))
+    XCTAssertTrue(try db.documentsForTopic(id: topic.id).isEmpty)
+    let book = try await library.importSource(pdf, db: db, topic: topic.id)
+    let route = try store.openReference(entry, in: file, target: linked, imported: book)
+    XCTAssertTrue(route.split)
+    XCTAssertEqual(route.topic, topic.id)
+    let reopened = try await store.studyTarget(entry, in: file)
+    XCTAssertEqual(reopened.primaryAction, .openDocument)
+    XCTAssertEqual(reopened.document?.id, book.id)
+    XCTAssertEqual(try db.documentsForTopic(id: topic.id).map(\.id), [book.id])
+  }
+
   @MainActor func testReferencePDFGrantFollowsSavedEntry() async throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
