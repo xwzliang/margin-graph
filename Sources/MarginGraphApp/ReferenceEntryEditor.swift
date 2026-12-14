@@ -15,16 +15,50 @@ struct ReferenceEntryEditor: View {
     @State private var isChoosingField = false
     @State private var addedFieldID: UUID?
     private enum EditorFocus: Hashable {
+        case type
+        case key
         case fieldName(UUID)
         case fieldValue(UUID)
         case addField
     }
 
-    private struct Layout {
+    static let panelSize = CGSize(width: 630, height: 530)
+
+    struct Layout {
         var short = false
         var stacked = false
         var nameWidth: CGFloat = 132
         var inset: CGFloat = 20
+        #if os(iOS)
+        var pinHeader = false
+        var keyExample: String
+        let sectionSpacing: CGFloat = 3
+        let labelSpacing: CGFloat = -5
+        let removeSpacing: CGFloat = 2
+        var top: CGFloat { short ? 4 : 20 }
+        var bottom: CGFloat { short ? 4 : 8 }
+
+        init(size: CGSize, font: CGFloat) {
+            short = size.height < 310
+            // Leave 10 points between columns and another 46 for the minus
+            // button. Its 44-point tap area extends into the Mac trailing gap.
+            inset = size.width >= 132 + 10 * font + 56 + 40 ? 20 : 12
+            let available = max(0, size.width - 2 * inset - 56)
+            nameWidth = min(132, max(0, available - 10 * font))
+            stacked = nameWidth < 6 * font
+            pinHeader = !stacked && size.height >= 450
+            let keyWidth = size.width - 2 * inset - (stacked ? 0 : nameWidth + 14)
+            keyExample = keyWidth >= 15 * font ? "e.g. Snyder_2005_SaveTheCat" : "e.g. Snyder_2005"
+        }
+        #else
+        let keyExample = "e.g. Snyder_2005_SaveTheCat"
+        let sectionSpacing: CGFloat = 14
+        let labelSpacing: CGFloat = 5
+        let removeSpacing: CGFloat = 10
+        var top: CGFloat { inset }
+        var bottom: CGFloat { inset }
+        #endif
+
         func columns<Content: View>(spacing: CGFloat, @ViewBuilder content: () -> Content) -> some View {
             let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                                  : AnyLayout(HStackLayout(alignment: .top, spacing: spacing))
@@ -32,7 +66,8 @@ struct ReferenceEntryEditor: View {
         }
     }
     #if os(iOS)
-    @ScaledMetric(relativeTo: .footnote) private var fieldSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .body) private var fieldSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 10
     @State private var preview: BibTeXEntry?
     private let rowSpacing: CGFloat = 0
     private let removeHeight: CGFloat = 44
@@ -45,32 +80,49 @@ struct ReferenceEntryEditor: View {
 
     var body: some View {
         #if os(iOS)
-        GeometryReader { space in
-            let width = min(space.size.width, 630)
-            let short = space.size.height < 310
-            let inset: CGFloat = short ? 6 : width < 420 ? 12 : 20
-            let available = max(0, width - 2 * inset - removeWidth - 20)
-            // Keep the Mac name column when a useful value column fits beside it.
-            // AnyLayout preserves the field and its focus as the columns stack.
-            let nameWidth = min(132, available * 0.4)
-            let layout = Layout(short: short, stacked: nameWidth < 6 * fieldSize ||
-                                available - nameWidth < 10 * fieldSize, nameWidth: nameWidth, inset: inset)
-            editor(layout)
+        if notebookCopy {
+            // Independent notebook copies already have a navigation container.
+            mobileForm.toolbar(.hidden, for: .navigationBar).background(.background)
+        } else {
+            mobileForm
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .referencePanel()
+                .padding(8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .referenceBackdrop {
+                    if isChoosingField { isChoosingField = false }
+                    else if !busy { dismiss() }
+                }
         }
-        .toolbar(.hidden, for: .navigationBar)
-        .background(.background)
         #else
         editor(Layout())
         #endif
     }
 
+    #if os(iOS)
+    private var mobileForm: some View {
+        GeometryReader { bounds in
+            editor(Layout(size: bounds.size, font: fieldSize))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: Self.panelSize.width, maxHeight: Self.panelSize.height)
+    }
+    private var captionFont: Font { .system(size: captionSize, weight: .medium) }
+    #else
+    private var captionFont: Font { .caption.weight(.medium) }
+    #endif
+
     private func editor(_ layout: Layout) -> some View {
         let short = layout.short
-        return VStack(alignment: .leading, spacing: short ? 4 : 14) {
+        return VStack(alignment: .leading, spacing: layout.sectionSpacing) {
             if !short {
                 Text(isEditing ? "Edit Reference" : "Add Reference")
+                    #if os(iOS)
+                    .bold()
+                    .padding(.bottom, 11)
+                    #else
                     .font(.headline)
+                    #endif
                     .accessibilityAddTraits(.isHeader)
             }
             #if os(macOS)
@@ -100,10 +152,11 @@ struct ReferenceEntryEditor: View {
         #if os(macOS)
         .textFieldStyle(.roundedBorder)
         #endif
-        .padding(layout.inset)
+        .padding(.horizontal, layout.inset)
+        .padding(.top, layout.top)
+        .padding(.bottom, layout.bottom)
         #if os(iOS)
-        .frame(maxWidth: 630)
-        .font(.footnote)
+        .font(.system(size: fieldSize))
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .buttonStyle(ShelfButtonStyle())
@@ -120,7 +173,7 @@ struct ReferenceEntryEditor: View {
             }
         }
         #else
-        .frame(width: 630, height: 530)
+        .frame(width: Self.panelSize.width, height: Self.panelSize.height)
         #endif
         .disabled(isChoosingField)
         .accessibilityHidden(isChoosingField)
@@ -170,46 +223,53 @@ struct ReferenceEntryEditor: View {
     #endif
 
     private func header(_ layout: Layout) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: layout.sectionSpacing) {
             layout.columns(spacing: 14) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Entry type").font(.caption.weight(.medium))
+                VStack(alignment: .leading, spacing: layout.labelSpacing) {
+                    Text("Entry type").font(captionFont)
                     TextField("book", text: $draft.type)
                         .accessibilityLabel("Entry type")
                         #if os(iOS)
-                        .referenceInput()
+                        .referenceInput(focus: $focus, target: .type)
                         #endif
                 }
                 .frame(width: layout.stacked ? nil : layout.nameWidth)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Citation key").font(.caption.weight(.medium))
+                VStack(alignment: .leading, spacing: layout.labelSpacing) {
+                    Text("Citation key").font(captionFont)
                     if isEditing && !notebookCopy {
                         Text(draft.key)
+                            #if os(iOS)
+                            .font(.system(size: fieldSize, design: .monospaced))
+                            #else
                             .font(.system(.body, design: .monospaced))
+                            #endif
                             .textSelection(.enabled)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .frame(minHeight: removeHeight)
                             .accessibilityLabel("Citation key, \(draft.key)")
                     } else {
-                        TextField("e.g. Snyder_2005_SaveTheCat", text: $draft.key)
+                        TextField(layout.keyExample, text: $draft.key)
                             .accessibilityLabel("Citation key")
                             #if os(iOS)
-                            .referenceInput()
+                            .referenceInput(focus: $focus, target: .key)
                             #endif
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
-            if !layout.stacked {
+            if !layout.stacked && !layout.short {
                 HStack(spacing: 10) {
                     Text("Field").frame(width: layout.nameWidth, alignment: .leading)
                     Text("Value")
                     Spacer()
                 }
-                .font(.caption.weight(.medium))
+                .font(captionFont)
                 .foregroundStyle(.secondary)
+                #if os(iOS)
+                .padding(.top, 11)
+                #endif
             }
         }
     }
@@ -218,46 +278,32 @@ struct ReferenceEntryEditor: View {
         ScrollViewReader { scroll in
             VStack(alignment: .leading, spacing: 10) {
                 ScrollView {
-                    VStack(spacing: rowSpacing) {
-                        #if os(iOS)
-                        header(layout).padding(.bottom, 6)
-                        #endif
-                        ForEach($draft.fields) { $field in
-                            HStack(alignment: .top, spacing: 10) {
-                                layout.columns(spacing: 10) {
-                                    TextField("Field name", text: $field.name)
-                                        .accessibilityLabel("Field name")
-                                        .focused($focus, equals: .fieldName(field.id))
-                                        #if os(iOS)
-                                        .referenceInput()
-                                        #endif
-                                        .frame(width: layout.stacked ? nil : layout.nameWidth)
-                                    valueEditor($field)
-                                }
-                                Button {
-                                    let id = field.id
-                                    draft.fields.removeAll { $0.id == id }
-                                } label: {
-                                    Image(systemName: "minus.circle")
-                                        .frame(width: removeWidth, height: removeHeight)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel(field.name.isEmpty ? "Remove field" : "Remove \(field.name)")
-                                .help(field.name.isEmpty ? "Remove field" : "Remove \(field.name)")
-                            }
-                            .id(field.id)
+                    #if os(iOS)
+                    LazyVStack(spacing: 0, pinnedViews: layout.pinHeader ? [.sectionHeaders] : []) {
+                        Section {
+                            fieldRows(layout)
+                        } header: {
+                            header(layout)
+                                .padding(.bottom, 6)
+                                .background(Color(uiColor: .systemBackground))
+                                .id("reference-header")
                         }
                     }
-                    #if os(macOS)
-                    .padding(.trailing, 8)
+                    #else
+                    fieldRows(layout)
                     #endif
-                    .padding(.vertical, 2)
                 }
                 #if os(iOS)
                 .scrollDismissesKeyboard(.interactively)
                 .accessibilityIdentifier("reference-fields")
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                    revealFocus(in: scroll, layout: layout)
+                }
+                // UIKit may finish changing the keyboard inset after SwiftUI
+                // has resized the form, without sending another focus event.
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { _ in
+                    revealFocus(in: scroll, layout: layout)
+                }
                 #endif
                 .onChange(of: addedFieldID) { _, id in
                     if let id { scroll.scrollTo(id, anchor: .bottom) }
@@ -269,6 +315,55 @@ struct ReferenceEntryEditor: View {
             }
         }
         .frame(maxHeight: .infinity)
+    }
+
+    #if os(iOS)
+    private func revealFocus(in scroll: ScrollViewProxy, layout: Layout) {
+        switch focus {
+        case .fieldName, .fieldValue:
+            if let focus { scroll.scrollTo(focus, anchor: layout.pinHeader ? .bottom : .center) }
+        case .type, .key:
+            scroll.scrollTo("reference-header", anchor: .top)
+        default: break
+        }
+    }
+    #endif
+
+    private func fieldRows(_ layout: Layout) -> some View {
+        VStack(spacing: rowSpacing) {
+            ForEach($draft.fields) { $field in
+                HStack(alignment: .top, spacing: layout.removeSpacing) {
+                    layout.columns(spacing: 10) {
+                        TextField("Field name", text: $field.name)
+                            .accessibilityLabel("Field name")
+                            #if os(iOS)
+                            .referenceInput(focus: $focus, target: .fieldName(field.id))
+                            #else
+                            .focused($focus, equals: .fieldName(field.id))
+                            #endif
+                            .frame(width: layout.stacked ? nil : layout.nameWidth)
+                        valueEditor($field)
+                    }
+                    Button {
+                        let id = field.id
+                        draft.fields.removeAll { $0.id == id }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                            .frame(width: removeWidth, height: removeHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(field.name.isEmpty ? "Remove field" : "Remove \(field.name)")
+                    .help(field.name.isEmpty ? "Remove field" : "Remove \(field.name)")
+                }
+                .id(field.id)
+            }
+        }
+        #if os(macOS)
+        .padding(.trailing, 8)
+        #endif
+        .padding(.vertical, 2)
     }
 
     private var addButton: some View {
@@ -298,10 +393,9 @@ struct ReferenceEntryEditor: View {
         let id = field.wrappedValue.id
         let label = field.wrappedValue.name
         #if os(iOS)
-        return TextField("Optional", text: field.value, axis: .vertical)
+        return TextField("", text: field.value, axis: .vertical)
             .lineLimit(1...5)
-            .focused($focus, equals: .fieldValue(id))
-            .referenceInput()
+            .referenceInput(focus: $focus, target: .fieldValue(id), multiline: true)
             .accessibilityIdentifier("citation-field-" + label)
             .accessibilityLabel(label.isEmpty ? "Field value" : label + " value")
         #else
@@ -371,18 +465,23 @@ struct ReferenceEntryEditor: View {
 
 #if os(iOS)
 private extension View {
-    // UIKit gives single-line and expanding fields different rounded border heights.
-    func referenceInput() -> some View {
-        textFieldStyle(.plain)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .frame(minHeight: 32)
+    func referenceInput<T: Hashable>(focus: FocusState<T?>.Binding, target: T, multiline: Bool = false) -> some View {
+        let active = focus.wrappedValue == target
+        return textFieldStyle(.plain)
+            .focused(focus, equals: target)
+            .padding(.horizontal, multiline ? 6 : 10)
+            .padding(.vertical, multiline ? 4 : 3)
+            .frame(minHeight: multiline ? 24 : 22)
             .overlay {
                 RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(Color.secondary.opacity(0.32))
+                    .strokeBorder(active ? ShelfButtonStyle.blue : Color.secondary.opacity(0.28),
+                                  lineWidth: active ? 2 : 0.75)
                     .allowsHitTesting(false)
             }
             .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .onTapGesture { focus.wrappedValue = target }
+            .id(target)
     }
 }
 #endif

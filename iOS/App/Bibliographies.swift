@@ -494,12 +494,10 @@ private struct BibliographyBrowser: View {
         else if wide { ReferenceLayout.selectionPrompt.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    .sheet(item: $edit) { item in
-      NavigationStack {
-        ReferenceEntryEditor(draft: item.draft, isEditing: item.original != nil) { entry in
-          try await files.apply(.save(entry, replacing: item.original), to: item.snapshot, pdf: item.pdf)
-          if !entry.matchesReferenceSearch(query) { query = "" }
-        }
+    .fullScreenCover(item: $edit) { item in
+      ReferenceEntryEditor(draft: item.draft, isEditing: item.original != nil) { entry in
+        try await files.apply(.save(entry, replacing: item.original), to: item.snapshot, pdf: item.pdf)
+        if !entry.matchesReferenceSearch(query) { query = "" }
       }
     }
     .literatureNote(for: $literature)

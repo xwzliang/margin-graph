@@ -131,7 +131,7 @@ public struct ReferenceRow: View {
 }
 
 #if os(iOS)
-private extension View {
+extension View {
     func referencePanel() -> some View {
         background {
             RoundedRectangle(cornerRadius: 14).fill(Color(uiColor: .systemBackground))

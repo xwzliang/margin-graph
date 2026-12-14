@@ -1843,9 +1843,20 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
 
 - Keep each field's identity stable when its name moves above its value.
   Use the available row width after reserving the remove button and scale
-  the minimum text widths with Dynamic Type. Single-line and expanding
-  UIKit text fields have different default border heights. Give both
-  the same inset and minimum height.
+  the minimum text widths with Dynamic Type. Size the editor from the
+  usable area above the keyboard. A default iPad sheet can offer less
+  than the Mac's 630 pt width even when the window has room.
+- Keep the single-line and multiline borders centered in 44 pt rows.
+  The Mac minus button and its trailing inset share one wider tap area
+  on mobile. Check that it does not overlap the text field. Keep the
+  editable key in the same scroll section when pinning the header.
+- When rotating with the software keyboard open, the value can retain
+  focus below the scroll view. Bring the focused field into view when
+  its viewport changes size. Wait for the rotated columns to settle and
+  check that the edited value remains tappable as well as unchanged.
+- Arrange a field suggestion's name and description as a row only when
+  both fit. The default iOS List can hyphenate a short field name such
+  as location at accessibility sizes. Stack the description below it.
 - Test a long active bibliography name after rotation and closing the last
   tab in an overflowing strip. The window can contain an offscreen tab's
   accessibility frame even when the tab extends under an adjacent button.

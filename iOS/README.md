@@ -137,6 +137,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   ISBN lookup sends the number to Open Library. PDF inspection runs locally
   and omits temporary Files paths. A matching entry in an open tab is selected
   automatically. Close unavailable tabs before checking for duplicate keys.
+- **Add Reference** and **Edit Reference** use the Mac’s 630 × 530 pt panel
+  when it fits. The field rows leave room for 44 pt touch targets. With
+  less space, the editor scrolls the column headings with the fields and
+  moves **Add Field** beside the preview. Larger text can move a field
+  description below its name. Rotate without closing the editor to keep
+  your draft and search.
 - **Save Entry** and confirmed deletions in a bibliography change the file
   directly. Existing keys stay fixed. If another editor changes the file,
   copy any unsaved text, cancel, then **Reload** before trying again.

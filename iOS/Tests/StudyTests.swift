@@ -5001,6 +5001,31 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testReferenceEditorSizingFollowsAvailableSpace() {
+    let panel = ReferenceEntryEditor.panelSize
+    XCTAssertEqual(panel, CGSize(width: 630, height: 530))
+    func layout(_ width: CGFloat, _ height: CGFloat, font: CGFloat = 13) -> ReferenceEntryEditor.Layout {
+      ReferenceEntryEditor.Layout(size: CGSize(width: width, height: height), font: font)
+    }
+    let full = layout(panel.width, panel.height)
+    XCTAssertEqual(full.inset, 20)
+    XCTAssertEqual(full.nameWidth, 132)
+    XCTAssertTrue(full.pinHeader)
+    XCTAssertFalse(full.stacked)
+    let phone = layout(377, 530)
+    XCTAssertEqual(phone.nameWidth, 132)
+    XCTAssertFalse(phone.stacked)
+    let compact = layout(304, 530)
+    XCTAssertFalse(compact.stacked)
+    XCTAssertLessThan(compact.nameWidth, full.nameWidth)
+    XCTAssertTrue(layout(377, 530, font: 21).stacked)
+    let rotated = layout(630, 130, font: 21)
+    XCTAssertFalse(rotated.stacked)
+    XCTAssertFalse(rotated.pinHeader)
+    XCTAssertTrue(rotated.short)
+    XCTAssertEqual(rotated.nameWidth, full.nameWidth)
+  }
+
   @MainActor func testReferencePDFGrantFollowsSavedEntry() async throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

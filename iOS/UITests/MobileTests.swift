@@ -7615,6 +7615,24 @@ extension MobileTests {
     XCTAssertTrue(value.waitForExistence(timeout: 6))
     let name = app.textFields["Field name"].firstMatch
     XCTAssertTrue(app.staticTexts["Citation key, reading"].exists)
+    XCTAssertFalse(app.textFields["Citation key"].exists)
+    let heading = app.staticTexts["Edit Reference"].firstMatch
+    let save = app.buttons["Save Entry"].firstMatch
+    let remove = app.buttons["Remove title"].firstMatch
+    let width = min(630, app.frame.width - 16)
+    let left = app.frame.midX - width / 2
+    if !largeText {
+      XCTAssertEqual(heading.frame.minX, left + 20, accuracy: 1)
+      XCTAssertEqual(save.frame.maxX, left + width - 20, accuracy: 1)
+      XCTAssertEqual(save.frame.midY - heading.frame.minY, 480, accuracy: 1)
+      XCTAssertEqual(remove.frame.midX, left + width - 42, accuracy: 1)
+      XCTAssertEqual(remove.frame.midY - heading.frame.minY, 140, accuracy: 3)
+      XCTAssertEqual(value.frame.midY, name.frame.midY, accuracy: 1)
+    }
+    XCTAssertTrue(remove.isHittable)
+    XCTAssertGreaterThanOrEqual(remove.frame.width, 43.9)
+    XCTAssertGreaterThanOrEqual(remove.frame.height, 43.9)
+    XCTAssertFalse(remove.frame.intersects(value.frame))
     if largeText && UIDevice.current.userInterfaceIdiom == .phone {
       XCTAssertGreaterThan(value.frame.minY, name.frame.minY)
     } else if !largeText {
@@ -7629,7 +7647,18 @@ extension MobileTests {
     let revised = value.value as? String
     XCTAssertTrue(revised?.contains("revised") == true)
     device.orientation = .landscapeLeft
+    // The reported interface orientation can change while the editor
+    // is still rotating and the field frames are in transit.
+    let fields = app.scrollViews["reference-fields"].firstMatch
+    let landscape = NSPredicate { _, _ in
+      app.frame.width > app.frame.height && value.isHittable &&
+        value.frame.minX > name.frame.maxX && abs(value.frame.midY - name.frame.midY) < 1 &&
+        fields.frame.insetBy(dx: -1, dy: -1).contains(value.frame)
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: landscape, object: app)],
+                                  timeout: 6), .completed)
     XCTAssertEqual(value.value as? String, revised)
+    record("Rotated reference editor")
     button("Add Field").tap()
     let search = app.textFields["Search fields or enter a custom name"].firstMatch
     XCTAssertTrue(search.waitForExistence(timeout: 6))
@@ -7759,8 +7788,18 @@ extension MobileTests {
     tap("Add Entry…")
     let key = app.textFields["Citation key"]
     XCTAssertTrue(key.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Add Reference"].exists)
+    XCTAssertGreaterThan(key.frame.minX, app.textFields["Entry type"].firstMatch.frame.maxX)
+    captureNotebookShelf("Add Reference form")
+    tap("Remove year")
+    XCTAssertTrue(app.textFields["citation-field-year"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.textFields["citation-field-author"].exists)
     key.tap()
     key.typeText("extra")
+    device.orientation = .landscapeLeft
+    XCTAssertEqual(key.value as? String, "extra")
+    device.orientation = .portrait
+    XCTAssertEqual(key.value as? String, "extra")
     tap("Save Entry")
     tap("Delete…")
     tap("Cancel")

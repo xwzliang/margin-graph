@@ -13,6 +13,12 @@ struct ReferenceFieldPicker: View {
     @State private var query = ""
     @State private var selection: String?
     @FocusState private var isSearchFocused: Bool
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 13
+    private let spacing: CGFloat = 0
+    #else
+    private let spacing: CGFloat = 10
+    #endif
 
     var body: some View {
         let suggestions = draft.fieldSuggestions(matching: query).filter { accepts($0.name) }
@@ -34,14 +40,18 @@ struct ReferenceFieldPicker: View {
                 .disabled(selected == nil)
         }
 
-        return VStack(alignment: .leading, spacing: short ? 3 : 10) {
+        return VStack(alignment: .leading, spacing: short ? 3 : spacing) {
             if !short {
                 Text(entryType.isEmpty ? "Add Field" : "Add Field to @\(entryType)")
+                    #if os(iOS)
+                    .bold()
+                    #else
                     .font(.headline)
+                    #endif
                     .lineLimit(1)
             }
             HStack {
-                ReferenceSearchBar(text: $query, focus: $isSearchFocused) {
+                ReferenceSearchBar(text: $query, focus: $isSearchFocused, compactBorder: true) {
                     TextField("Search fields or enter a custom name", text: $query)
                         .onKeyPress(.downArrow) { moveSelection(from: selected, by: 1, choices: choices) }
                         .onKeyPress(.upArrow) { moveSelection(from: selected, by: -1, choices: choices) }
@@ -58,12 +68,7 @@ struct ReferenceFieldPicker: View {
                 ScrollViewReader { scroll in
                     List(selection: Binding(get: { selected }, set: { selection = $0 })) {
                         ForEach(suggestions) { field in
-                            HStack(spacing: 10) {
-                                Text(field.name).font(.system(.body, design: .monospaced))
-                                if let label = field.label {
-                                    Text(label).foregroundStyle(.secondary)
-                                }
-                            }
+                            suggestion(field)
                             .tag(field.name)
                             .id(field.name)
                         }
@@ -77,6 +82,7 @@ struct ReferenceFieldPicker: View {
                     .listStyle(.bordered)
                     #else
                     .listStyle(.plain)
+                    .overlay { Rectangle().strokeBorder(Color(uiColor: .separator), lineWidth: 0.5).allowsHitTesting(false) }
                     .scrollDismissesKeyboard(.interactively)
                     #endif
                     .onChange(of: selected) { _, name in
@@ -87,13 +93,15 @@ struct ReferenceFieldPicker: View {
 
             if !short { actions }
         }
-        .padding(short ? 4 : 18)
         #if os(iOS)
+        .padding([.horizontal, .top], short ? 4 : 18)
+        .padding(.bottom, short ? 4 : 6)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .font(.footnote)
+        .font(.system(size: textSize))
         .buttonStyle(ShelfButtonStyle())
         #else
+        .padding(short ? 4 : 18)
         .defaultFocus($isSearchFocused, true, priority: .userInitiated)
         #endif
         .task {
@@ -101,6 +109,24 @@ struct ReferenceFieldPicker: View {
             if !Task.isCancelled { isSearchFocused = true }
         }
         .onChange(of: query) { selection = nil }
+    }
+
+    private func suggestion(_ field: BibTeXFieldSuggestion) -> some View {
+        #if os(iOS)
+        let name = Text(field.name).font(.system(size: textSize, design: .monospaced))
+        let detail = field.label.map { Text($0).font(.system(size: textSize)).foregroundStyle(.secondary) }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { name; detail }
+            VStack(alignment: .leading, spacing: 3) { name; detail }
+        }
+        .accessibilityElement(children: .combine)
+        .listRowInsets(EdgeInsets(top: 4, leading: 7, bottom: 4, trailing: 7))
+        #else
+        return HStack(spacing: 10) {
+            Text(field.name).font(.system(.body, design: .monospaced))
+            if let label = field.label { Text(label).foregroundStyle(.secondary) }
+        }
+        #endif
     }
 
     private func preferredChoice(suggestions: [BibTeXFieldSuggestion], customName: String?) -> String? {
