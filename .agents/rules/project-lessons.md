@@ -3918,6 +3918,19 @@ against cyclic legacy parents. Use the same hierarchy when validating
 a move in the transaction. Keep the source shelf open for moves from
 a cover or a selection and navigate out when moving the open folder.
 
+### Empty document shelves and folder navigation
+
+Render the empty state in the shelf scroll view. An overlay can leave
+the last action unreachable with a short window or large text. Measure
+the complete button row at the current text size before stacking it.
+Keep the drop target on the enclosing shelf so dropping the first book
+still works. Use the same resolved folder parent for both the Back
+label and navigation, including repaired legacy folder hierarchies.
+
+Keep a search with no results separate from an empty folder. Check
+that clearing the query restores the previous selection and that
+cancelling the file picker leaves the current folder open.
+
 ### Keep shelf naming consistent through rotation
 
 Use the shared ShelfNameSheet for document and folder names. Capture

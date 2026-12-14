@@ -1507,6 +1507,102 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Document Options"].firstMatch.waitForExistence(timeout: 8))
   }
 
+  func testEmptyShelfAndNestedFolderActions() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-emptyShelf"]
+    app.launch()
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name)
+      XCTAssertTrue(item.isHittable && app.frame.contains(item.frame), item.debugDescription)
+      XCTAssertGreaterThanOrEqual(item.frame.height, 43.5)
+      return item
+    }
+    func create(_ action: String, _ name: String) {
+      button(action).tap()
+      let field = app.textFields["Folder Name"].firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      field.typeText(name)
+      app.buttons["Create"].firstMatch.tap()
+      app.buttons["folder-" + name].firstMatch.tap()
+    }
+
+    XCTAssertTrue(app.staticTexts["No Documents"].waitForExistence(timeout: 12))
+    let open = button("Import Document / Media…")
+    let createFolder = button("Create Folder")
+    XCTAssertEqual(open.frame.midY, createFolder.frame.midY, accuracy: 1)
+    XCTAssertLessThan(open.frame.maxX, createFolder.frame.minX)
+    _ = button("Try a sample PDF")
+    capture("Empty bookshelf")
+    create("Create Folder", "Study")
+    let back = button("Back to All Documents")
+    let subfolder = button("shelf.empty.create")
+    let picker = button("Import to Folder…")
+    if pad {
+      XCTAssertEqual(back.frame.midY, subfolder.frame.midY, accuracy: 1)
+      XCTAssertLessThan(subfolder.frame.maxX, picker.frame.minX)
+      XCTAssertLessThan(picker.frame.maxX, back.frame.minX)
+    } else {
+      XCTAssertLessThan(subfolder.frame.maxY, picker.frame.minY)
+      XCTAssertLessThan(picker.frame.maxY, back.frame.minY)
+    }
+    capture("Empty Study folder")
+    picker.tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+    cancel.tap()
+    button("Back to All Documents").tap()
+    app.buttons["folder-Study"].firstMatch.tap()
+    create("shelf.empty.create", "Reading")
+    device.orientation = pad ? .portrait : .landscapeLeft
+    let parent = app.buttons["Back to Parent Folder"].firstMatch
+    XCTAssertTrue(parent.waitForExistence(timeout: 6))
+    XCTAssertEqual(parent.frame.midY, subfolder.frame.midY, accuracy: 1)
+    device.orientation = pad ? .landscapeLeft : .portrait
+    button("Back to Parent Folder").tap()
+    XCTAssertTrue(app.buttons["folder-Reading"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["folder-Study"].exists)
+  }
+
+  func testEmptyFolderAtLargeText() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-dropIntoFolder",
+                           "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+    app.launch()
+    let folder = app.buttons["folder-Reading"].firstMatch
+    XCTAssertTrue(folder.waitForExistence(timeout: 12))
+    folder.tap()
+    let back = app.buttons["Back to All Documents"].firstMatch
+    XCTAssertTrue(back.waitForExistence(timeout: 5))
+    let picker = app.buttons["Import to Folder…"].firstMatch
+    XCTAssertGreaterThanOrEqual(back.frame.minY, picker.frame.maxY)
+    if !back.isHittable { picker.swipeUp() }
+    XCTAssertTrue(back.isHittable && app.frame.contains(back.frame), back.debugDescription)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Large text empty folder"
+    shot.lifetime = .keepAlways
+    add(shot)
+    back.tap()
+    XCTAssertTrue(folder.waitForExistence(timeout: 5))
+  }
+
   func testBookshelfFolders() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -6233,7 +6329,11 @@ extension MobileTests {
     button("Search documents").tap()
     let query = app.textFields["Search all folders and books"]
     query.tap()
-    query.typeText("Field")
+    query.typeText("FieldXYZ")
+    XCTAssertTrue(app.staticTexts["No Documents Found"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Create Folder"].exists || app.buttons["Import to Folder…"].exists)
+    query.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
+    XCTAssertTrue(book.waitForExistence(timeout: 5))
     button("Deselect All").tap()
     button("Cancel").tap()
     XCTAssertFalse(book.isSelected)
@@ -8608,7 +8708,7 @@ extension MobileTests {
     app.launch()
     XCTAssertTrue(app.buttons["folder-Reading"].waitForExistence(timeout: 15))
     app.buttons["folder-Reading"].tap()
-    XCTAssertTrue(app.staticTexts["No books here"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["Import to Folder…"].waitForExistence(timeout: 6))
     sendFile(file, to: app)
     let alert = app.alerts.firstMatch
     XCTAssertTrue(alert.buttons["Turn into Cards"].waitForExistence(timeout: 15), app.debugDescription)
@@ -8762,7 +8862,7 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 15))
     if inFolder {
       app.buttons["folder-Reading"].tap()
-      XCTAssertTrue(app.staticTexts["No books here"].waitForExistence(timeout: 6))
+      XCTAssertTrue(app.buttons["Import to Folder…"].waitForExistence(timeout: 6))
     }
     let source = app.descendants(matching: .any)["drop-source"].firstMatch
     XCTAssertTrue(source.waitForExistence(timeout: 6), app.debugDescription)
@@ -8795,7 +8895,7 @@ extension MobileTests {
     let book = app.buttons["book-Field notes"]
     XCTAssertTrue(book.waitForExistence(timeout: 12))
     app.buttons["folder-Reading"].tap()
-    XCTAssertTrue(app.staticTexts["No books here"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Import to Folder…"].waitForExistence(timeout: 5))
     app.typeKey(.command, modifierFlags: [])
     app.typeKey("o", modifierFlags: .command)
     XCTAssertTrue(app.buttons["Document tab Numbered field notes"].waitForExistence(timeout: 15))

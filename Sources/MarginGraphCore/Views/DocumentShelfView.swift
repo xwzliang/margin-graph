@@ -409,21 +409,12 @@ public struct DocumentShelfView: View {
                 // Main Content Area
                 ScrollView {
                     if sortedFolders.isEmpty && sortedDocuments.isEmpty {
-                        if !searchQuery.isEmpty {
-                            VStack(spacing: 16) {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 48))
-                                    .foregroundStyle(.secondary)
-                                Text("No Documents Found")
-                                    .font(.headline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 300)
-                        } else if currentFolderID == nil {
-                            emptyShelfView
-                        } else {
-                            emptyFolderView
-                        }
+                        EmptyDocumentShelf(
+                            folderName: currentFolder?.name, hasParent: currentFolder?.parentId != nil,
+                            searching: !searchQuery.isEmpty, onImport: onImportDocument,
+                            onCreate: { naming = .create(parent: currentFolder, folderCount: folders.count) },
+                            onBack: { currentFolderID = currentFolder?.parentId }
+                        )
                     } else {
                         LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
                             // Display folders in current scope (both at root and inside nested folders)
@@ -1158,57 +1149,6 @@ public struct DocumentShelfView: View {
         selectedDocumentIDs.removeAll()
         selectedFolderIDs.removeAll()
         isSelectionMode = false
-    }
-
-    // MARK: - Empty Views
-
-    private var emptyShelfView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "doc.badge.plus")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
-            Text("No Documents")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-                Button("Import Document / Media…", action: onImportDocument)
-                    .buttonStyle(.borderedProminent)
-                Button("Create Folder") {
-                    naming = .create(parent: currentFolder, folderCount: folders.count)
-                }
-                .buttonStyle(.bordered)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 300)
-    }
-
-    private var emptyFolderView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "folder")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
-            Text(currentFolder?.name ?? "Folder is Empty")
-                .font(.headline)
-                .foregroundStyle(.primary)
-            Text("This folder is empty. Create a subfolder, right-click any document to move it here, or import a new file.")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
-            HStack(spacing: 12) {
-                Button("New Subfolder") {
-                    naming = .create(parent: currentFolder, folderCount: folders.count)
-                }
-                .buttonStyle(.borderedProminent)
-                Button("Import to Folder…", action: onImportDocument)
-                    .buttonStyle(.bordered)
-                Button(currentFolder?.parentId == nil ? "Back to All Documents" : "Back to Parent Folder") {
-                    currentFolderID = currentFolder?.parentId
-                }
-                .buttonStyle(.bordered)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 300)
     }
 }
 

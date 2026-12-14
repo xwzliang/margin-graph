@@ -277,15 +277,20 @@ struct ShelfGrid<Content: View>: View {
   @Environment(\.colorScheme) private var scheme
   var topPadding = ShelfLayout.padding
   var footerInset: CGFloat = 0
+  var emptyShelf: EmptyDocumentShelf?
   @ViewBuilder let content: () -> Content
   var body: some View {
     GeometryReader { geometry in
       // Retain two full columns on compact phones when only the margins need to shrink.
       let margin = min(ShelfLayout.padding, max(8, (geometry.size.width - 320) / 2))
       ScrollView {
-        LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing - footerInset) {
-          content()
-        }.padding(.horizontal, margin).padding(.top, topPadding).padding(.bottom, ShelfLayout.padding - footerInset)
+        if let emptyShelf {
+          emptyShelf.padding(.horizontal, margin).padding(.vertical, 8)
+        } else {
+          LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing - footerInset) {
+            content()
+          }.padding(.horizontal, margin).padding(.top, topPadding).padding(.bottom, ShelfLayout.padding - footerInset)
+        }
       }
     }.background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
   }
@@ -690,7 +695,13 @@ struct Bookshelf: View {
         Button("Up one level", systemImage: "arrow.up") { navigate(tree.parent(folder.id)) }
           .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal)
       }
-      ShelfGrid(topPadding: short && selecting ? 8 : ShelfLayout.padding, footerInset: ShelfLayout.footerExtraHeight) {
+      ShelfGrid(topPadding: short && selecting ? 8 : ShelfLayout.padding, footerInset: ShelfLayout.footerExtraHeight,
+                emptyShelf: canSelect ? nil : EmptyDocumentShelf(
+                  folderName: folder?.name, hasParent: folder.flatMap { tree.parent($0.id) } != nil,
+                  searching: searching, onImport: importBook, onCreate: createFolder,
+                  onBack: { navigate(folder.flatMap { tree.parent($0.id) }) },
+                  onSample: current == nil && store.books.isEmpty ? { store.run { store.load(try samplePDF()) } } : nil
+                )) {
         ForEach(folders) { child in
           VStack(spacing: 0) {
             Button {
@@ -736,19 +747,6 @@ struct Bookshelf: View {
               ShelfBookDetail(book: book)
             }
           }.frame(width: ShelfLayout.coverWidth)
-        }
-      }.overlay {
-        if books.isEmpty && folders.isEmpty {
-          ContentUnavailableView {
-            Label(searching ? "No matches" : "No books here", systemImage: "books.vertical")
-          } actions: {
-            if !searching && !selecting {
-              Button("Import PDF, ebook or media") { importBook() }
-              if current == nil && store.books.isEmpty {
-                Button("Try a sample PDF") { store.run { store.load(try samplePDF()) } }
-              }
-            }
-          }
         }
       }
     }

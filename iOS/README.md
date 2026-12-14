@@ -171,6 +171,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   rename, move or delete the current folder. Moving the open folder takes
   you to its new parent. Deleting a folder moves its contents up one level.
   Importing a duplicate keeps its location.
+- On an empty **Document** shelf, choose **Import Document / Media…**,
+  **Create Folder** or **Try a sample PDF**. Inside an empty folder,
+  choose **New Subfolder**, **Import to Folder…** or go back one level.
+  These actions stack when the row would be too wide. Scroll to reach
+  them in a short window or with large text. A search that finds no
+  documents shows **No Documents Found**. Clear the search to return.
 - **New Folder** and **New Subfolder** suggest a numbered name. Type to
   replace it or tap **Create** to accept it. Subfolder dialogs show the
   parent folder. Use **Rename Folder…** or **Rename…** below a cover to

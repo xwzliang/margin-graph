@@ -246,6 +246,81 @@ struct ShelfDropOutline: View {
     }
 }
 
+struct EmptyDocumentShelf: View {
+    let folderName: String?
+    let hasParent: Bool
+    let searching: Bool
+    let onImport: () -> Void
+    let onCreate: () -> Void
+    let onBack: () -> Void
+    var onSample: (() -> Void)?
+
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .body) private var detailSize: CGFloat = 13
+    private let instructions = "This folder is empty. Create a subfolder, use Move to… below a document to move it here, or import a new file."
+    #else
+    private let detailSize: CGFloat = 13
+    private let instructions = "This folder is empty. Create a subfolder, right-click any document to move it here, or import a new file."
+    #endif
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: searching ? "magnifyingglass" : folderName == nil ? "doc.badge.plus" : "folder")
+                .font(.system(size: 48))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(searching ? "No Documents Found" : folderName ?? "No Documents")
+                .font(.headline)
+                .foregroundStyle(searching || folderName == nil ? Color.secondary : Color.primary)
+            if !searching {
+                if folderName != nil {
+                    Text(instructions)
+                        .font(.system(size: detailSize))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: 360)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { actions }.fixedSize(horizontal: true, vertical: false)
+                    VStack(spacing: 4) { actions }
+                }
+                #if os(iOS)
+                if folderName == nil, let onSample {
+                    Button("Try a sample PDF", action: onSample)
+                        .buttonStyle(ShelfButtonStyle(kind: .link))
+                }
+                #endif
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, minHeight: 300)
+    }
+
+    @ViewBuilder private var actions: some View {
+        if folderName == nil {
+            action("Import Document / Media…", prominent: true, perform: onImport)
+            action("Create Folder", perform: onCreate)
+        } else {
+            action("New Subfolder", prominent: true, perform: onCreate)
+                .accessibilityIdentifier("shelf.empty.create")
+            action("Import to Folder…", perform: onImport)
+            action(hasParent ? "Back to Parent Folder" : "Back to All Documents", perform: onBack)
+        }
+    }
+
+    @ViewBuilder private func action(_ title: String, prominent: Bool = false, perform: @escaping () -> Void) -> some View {
+        let button = Button(title, action: perform)
+        #if os(iOS)
+        button.buttonStyle(ShelfButtonStyle(kind: prominent ? .prominent : .standard, compact: true))
+        #else
+        if prominent {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered)
+        }
+        #endif
+    }
+}
+
 struct ShelfTitle: View {
     let title: String
     var folder = false
