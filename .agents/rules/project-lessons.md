@@ -1871,6 +1871,11 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   close select the first remaining file. Test with at least three tabs
   since closing either of two tabs always leaves the same destination.
   Keep notebook copies reachable even when the last bibliography closes.
+- Resolve an ISBN against every open bibliography before making a
+  network request. Match equivalent ISBN-10 and ISBN-13 forms. A unique
+  match should select the owning tab offline. A different edition can
+  share a title, so avoid a second title-only match on the online result.
+  Reserve the keys from all tabs and review the draft before saving.
 - The Mac empty Reference prompt occupies a 400-point column at the top
   left. The default iOS content-unavailable view centers itself across
   the entire pane. Check placement relative to the header divider.

@@ -120,16 +120,9 @@ struct ReferencePage: View {
                 workspace.selectedEntryKey = entry.key
             }
         }
-        .alert("Look up a book by ISBN", isPresented: $isISBNPresented) {
-            TextField("ISBN-10 or ISBN-13", text: $isbn)
-            Button("Cancel", role: .cancel) {}
-            Button("Look Up") {
-                guard let file = workspace.selectedFile else { return }
-                let number = isbn
-                workspace.execute { try await show(workspace.proposeISBN(number), in: file) }
-            }
-        } message: {
-            Text("MarginGraph sends the ISBN to Open Library to fetch citation details.")
+        .isbnLookupAlert(isPresented: $isISBNPresented, isbn: $isbn) { number in
+            guard let file = workspace.selectedFile else { return }
+            workspace.execute { try await show(workspace.proposeISBN(number), in: file) }
         }
         .sheet(item: $pendingNote, onDismiss: openPendingNote) { entry in
             LiteratureNoteChoice(entry: entry, cancel: { pendingNote = nil }) { kind in

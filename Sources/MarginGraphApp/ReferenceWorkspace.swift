@@ -188,13 +188,8 @@ final class ReferenceWorkspace: ObservableObject {
 
     func proposeISBN(_ isbn: String) async throws -> Proposal {
         let located = try await catalogByFile()
-        let catalog = located.flatMap(\.entries)
-        guard let number = ISBN.canonical(isbn) else { throw ISBNLookup.LookupError.invalidISBN }
-        if let existing = ReferenceMetadata.match(ReferenceMetadata(fields: ["isbn": number]), in: catalog) {
-            return proposal(existing, in: located)
-        }
-        let entry = try await ISBNLookup.fetch(number).entry(avoiding: Set(catalog.map(\.key)))
-        return Proposal(entry: entry, existingFile: nil)
+        let entry = try await ISBNLookup.resolve(isbn, in: located.flatMap(\.entries))
+        return proposal(entry, in: located)
     }
 
     func proposePDF(_ url: URL) async throws -> Proposal {

@@ -213,6 +213,17 @@ public struct ISBNLookup: Sendable {
         }
     }
 
+    /// Resolve the exact edition locally before disclosing an ISBN to the catalog.
+    public static func resolve(_ isbn: String, in entries: [BibTeXEntry],
+                               lookup: (String) async throws -> ReferenceMetadata = { try await fetch($0) })
+        async throws -> BibTeXEntry {
+        guard let number = ISBN.canonical(isbn) else { throw LookupError.invalidISBN }
+        if let existing = ReferenceMetadata.match(ReferenceMetadata(fields: ["isbn": number]), in: entries) {
+            return existing
+        }
+        return try await lookup(number).entry(avoiding: Set(entries.map(\.key)))
+    }
+
     public static func fetch(_ isbn: String, session: URLSession = .shared) async throws -> ReferenceMetadata {
         guard let number = ISBN.canonical(isbn) else { throw LookupError.invalidISBN }
         var components = URLComponents()

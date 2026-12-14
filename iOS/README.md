@@ -134,9 +134,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   filtered list. In short windows, **Done** beside search restores the file
   controls. The plus beside search opens entry actions when they cannot fit.
 - **Add Entry…**, **From ISBN…** and **From PDF…** prepare entries for review.
-  ISBN lookup sends the number to Open Library. PDF inspection runs locally
-  and omits temporary Files paths. A matching entry in an open tab is selected
-  automatically. Close unavailable tabs before checking for duplicate keys.
+  **Look Up** checks ISBN-10 and ISBN-13 across open bibliographies first.
+  A unique match opens in its own tab, even offline. Otherwise the app
+  sends the valid ISBN to Open Library. Review the draft before choosing
+  **Save Entry**. PDF inspection runs locally and omits temporary Files
+  paths. Close unavailable tabs before checking for duplicate keys.
 - **Add Reference** and **Edit Reference** use the Mac’s 630 × 530 pt panel
   when it fits. The field rows leave room for 44 pt touch targets. With
   less space, the editor scrolls the column headings with the fields and

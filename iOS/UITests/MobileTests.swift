@@ -7743,6 +7743,64 @@ extension MobileTests {
     XCTAssertTrue(button("Open PDF & Mind Map").isHittable)
   }
 
+  func testReferenceISBN() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-manyBibliographies"]
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    device.orientation = .portrait
+    app.launch()
+    openStudy(app)
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), name)
+      XCTAssertTrue(app.frame.contains(button.frame), name)
+      button.tap()
+    }
+    tap("library-Reference")
+    tap("Open sample bibliography")
+    let alert = app.alerts["Look up a book by ISBN"].firstMatch
+    let field = alert.textFields["ISBN-10 or ISBN-13"].firstMatch
+    func prompt() {
+      tap("From ISBN…")
+      XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertTrue(app.frame.contains(alert.frame))
+      XCTAssertEqual(field.placeholderValue, "ISBN-10 or ISBN-13")
+      XCTAssertTrue((field.value as? String ?? "").isEmpty || field.value as? String == field.placeholderValue)
+      XCTAssertTrue(alert.staticTexts["MarginGraph sends the ISBN to Open Library to fetch citation details."].exists)
+    }
+    prompt()
+    captureNotebookShelf("ISBN lookup")
+    field.typeText("123")
+    tap("Cancel")
+    prompt()
+    field.typeText("9780140328722")
+    tap("Look Up")
+    XCTAssertTrue(app.staticTexts["Enter a valid ISBN-10 or ISBN-13."].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["reference-reading"].exists)
+    prompt()
+    field.typeText("9780140328721")
+    device.orientation = .landscapeLeft
+    // The system alert rotates in its own window. Wait for both frames.
+    let landscape = NSPredicate { _, _ in
+      let bounds = app.frame
+      return bounds.width > bounds.height && bounds.contains(alert.frame) &&
+        bounds.contains(field.frame) && alert.buttons["Look Up"].isHittable
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: landscape, object: app)],
+                                  timeout: 6), .completed, app.debugDescription)
+    XCTAssertEqual(field.value as? String, "9780140328721")
+    captureNotebookShelf("ISBN landscape")
+    tap("Look Up")
+    let existing = "This reference is already in Coastal research and field observations volume 1.bib."
+    XCTAssertTrue(app.staticTexts[existing].firstMatch.waitForExistence(timeout: 7), app.debugDescription)
+    XCTAssertTrue(app.buttons["Edit…"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["Add Reference"].exists)
+    captureNotebookShelf("ISBN existing reference")
+  }
+
   func testBibliographyWorkspace() {
     continueAfterFailure = false
     let app = XCUIApplication()

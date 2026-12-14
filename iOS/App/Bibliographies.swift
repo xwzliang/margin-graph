@@ -209,14 +209,25 @@ struct BibliographyFile: Sendable {
   func proposal(_ metadata: ReferenceMetadata, pdf: URL? = nil) async throws -> BibTeXEntryDraft? {
     let records = try await catalog()
     let entries = records.map { $0.1 }
-    if let match = ReferenceMetadata.match(metadata, in: entries, fileURL: pdf),
-       let tab = records.first(where: { $0.1 == match })?.0 {
+    let entry = try ReferenceMetadata.match(metadata, in: entries, fileURL: pdf)
+      ?? metadata.entry(avoiding: Set(entries.map(\.key)))
+    return try await review(entry, in: records)
+  }
+
+  func proposeISBN(_ number: String) async throws -> BibTeXEntryDraft? {
+    let records = try await catalog()
+    let entry = try await ISBNLookup.resolve(number, in: records.map { $0.1 })
+    return try await review(entry, in: records)
+  }
+
+  private func review(_ entry: BibTeXEntry, in records: [(UUID, BibTeXEntry)]) async throws -> BibTeXEntryDraft? {
+    if let tab = records.first(where: { $0.1 == entry })?.0 {
       try await select(tab)
-      selectedKey = match.key
-      message = "Already in this bibliography — " + match.key
+      selectedKey = entry.key
+      if let file { message = "This reference is already in \(file.url.lastPathComponent)." }
       return nil
     }
-    return try BibTeXEntryDraft(metadata.entry(avoiding: Set(entries.map(\.key))))
+    return try BibTeXEntryDraft(entry)
   }
 
   func close() async throws {
@@ -310,7 +321,8 @@ struct ReferenceShelf: View {
             if CommandLine.arguments.contains("-manyBibliographies") {
               for number in 1...7 {
                 let extra = dir.appendingPathComponent("Coastal research and field observations volume \(number).bib")
-                try Data("@book{coast\(number), title={Coast \(number)}}".utf8).write(to: extra)
+                let isbn = number == 1 ? ", isbn={0-14-032872-6}" : ""
+                try Data("@book{coast\(number), title={Coast \(number)}\(isbn)}".utf8).write(to: extra)
                 others.append(extra)
               }
             }
@@ -515,13 +527,9 @@ private struct BibliographyBrowser: View {
     } message: { entry in
       Text("Remove “\(entry.key)” from \(file.url.lastPathComponent)? Existing Org notes may still cite this key. Notebook copies stay unchanged.")
     }
-    .alert("From ISBN", isPresented: $askingISBN) {
-      TextField("ISBN", text: $isbn)
-      Button("Cancel", role: .cancel) {}
-      Button("Look up ISBN") {
-        files.run { try await propose(ISBNLookup.fetch(isbn)) }
-      }.disabled(ISBN.canonical(isbn) == nil)
-    } message: { Text("Send the ISBN to Open Library and review the result before saving.") }
+    .isbnLookupAlert(isPresented: $askingISBN, isbn: $isbn) { number in
+      files.run { review(try await files.proposeISBN(number)) }
+    }
     .referenceFilePicker(.pdf, isPresented: $choosingPDF) { url in
       files.run {
         let metadata = try await Task.detached(priority: .userInitiated) {
@@ -529,13 +537,13 @@ private struct BibliographyBrowser: View {
             MobileCitation.inspect(actual, title: actual.deletingPathExtension().lastPathComponent)
           }
         }.value
-        try await propose(metadata, pdf: url)
+        review(try await files.proposal(metadata, pdf: url), pdf: url)
       }
     }
   }
 
-  private func propose(_ metadata: ReferenceMetadata, pdf: URL? = nil) async throws {
-    guard let draft = try await files.proposal(metadata, pdf: pdf) else {
+  private func review(_ draft: BibTeXEntryDraft?, pdf: URL? = nil) {
+    guard let draft else {
       query = ""
       return
     }
@@ -544,7 +552,7 @@ private struct BibliographyBrowser: View {
 
   @ViewBuilder private var entryActions: some View {
     Button("Add Entry…") { edit = Edit(snapshot: file, original: nil, draft: BibTeXEntryDraft()) }
-    Button("From ISBN…") { askingISBN = true }
+    Button("From ISBN…") { isbn = ""; askingISBN = true }
     Button("From PDF…") { choosingPDF = true }
   }
 

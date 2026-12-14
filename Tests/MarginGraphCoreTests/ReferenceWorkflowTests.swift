@@ -68,6 +68,28 @@ final class ReferenceWorkflowTests: XCTestCase {
         XCTAssertEqual(try BibTeXLibrary.load(file).entries.map(\.key), ["Film", edited.key])
     }
 
+    func testISBNResolutionChecksTheCatalogBeforeLookup() async throws {
+        let existing = try BibTeXLibrary.entry("@book{Notes, title={Notes}, isbn={0-14-032872-6}}")
+        func unexpectedLookup(_ number: String) async throws -> ReferenceMetadata {
+            XCTFail("Unexpected catalog request for \(number)")
+            throw ISBNLookup.LookupError.unavailable
+        }
+        let local = try await ISBNLookup.resolve("9780140328721", in: [existing], lookup: unexpectedLookup)
+        XCTAssertEqual(local, existing)
+        do {
+            _ = try await ISBNLookup.resolve("9780140328722", in: [existing], lookup: unexpectedLookup)
+            XCTFail("Invalid checksum accepted")
+        } catch ISBNLookup.LookupError.invalidISBN {}
+
+        // A different edition with the same title needs its own draft and key.
+        let draft = try await ISBNLookup.resolve("1-932907-00-9", in: [existing]) { number in
+            XCTAssertEqual(number, "9781932907001")
+            return ReferenceMetadata(fields: ["title": "Notes", "isbn": number])
+        }
+        XCTAssertEqual(draft.key, "Notes_2")
+        XCTAssertEqual(draft.fields["isbn"], "9781932907001")
+    }
+
     func testPDFTextResolutionAndISBNLookupPayload() throws {
         XCTAssertEqual(ISBN.canonical("0-14-032872-6"), "9780140328721")
         XCTAssertNil(ISBN.canonical("9780140328722"))

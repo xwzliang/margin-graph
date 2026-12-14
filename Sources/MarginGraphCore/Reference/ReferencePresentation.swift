@@ -1,5 +1,18 @@
 import SwiftUI
 
+public extension View {
+    func isbnLookupAlert(isPresented: Binding<Bool>, isbn: Binding<String>,
+                         submit: @escaping (String) -> Void) -> some View {
+        alert("Look up a book by ISBN", isPresented: isPresented) {
+            TextField("ISBN-10 or ISBN-13", text: isbn)
+            Button("Cancel", role: .cancel) {}
+            Button("Look Up") { submit(isbn.wrappedValue) }
+        } message: {
+            Text("MarginGraph sends the ISBN to Open Library to fetch citation details.")
+        }
+    }
+}
+
 public enum ReferenceLayout {
     public static let listFraction: CGFloat = 0.48
     public static let headerInset: CGFloat = 16

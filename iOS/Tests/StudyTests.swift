@@ -4961,6 +4961,28 @@ extension StudyTests {
     XCTAssertEqual(try BibliographyFile.open(urls[2]).entries.first?.key, "item2")
   }
 
+  @MainActor func testISBNOpensMatchingTabWithoutEditingEitherFile() async throws {
+    let first = library.root.appendingPathComponent("first.bib")
+    let second = library.root.appendingPathComponent("second.bib")
+    let source = Data("@book{local, title={Notes}, isbn={0-14-032872-6}}".utf8)
+    try source.write(to: first)
+    try Data().write(to: second)
+    let files = Bibliographies(defaults: nil)
+    await files.openSelection([second, first])
+    do {
+      _ = try await files.proposeISBN("9780140328722")
+      XCTFail("Expected a checksum error")
+    } catch ISBNLookup.LookupError.invalidISBN {}
+    XCTAssertEqual(files.file?.url, second)
+    let draft = try await files.proposeISBN("9780140328721")
+    XCTAssertNil(draft)
+    XCTAssertEqual(files.file?.url, first)
+    XCTAssertEqual(files.selectedKey, "local")
+    XCTAssertEqual(files.message, "This reference is already in first.bib.")
+    XCTAssertEqual(try Data(contentsOf: first), source)
+    XCTAssertEqual(try Data(contentsOf: second), Data())
+  }
+
   @MainActor func testBibliographyTabsRestoreAndClose() async throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
