@@ -8,6 +8,26 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  func testLibraryAliasEditorUsesMacWidthAndKeepsBadgesClear() {
+    let controls = CGSize(width: 128, height: 46)
+    for status in [CGSize.zero, CGSize(width: 72, height: 16), CGSize(width: 134, height: 16)] {
+      for width in stride(from: CGFloat(198), through: 514, by: 0.5) {
+        let row = LibraryAliasLayout.Frames(width: width, controls: controls, status: status)
+        let fits = width >= 220 + 6 + controls.width + (status.width == 0 ? 0 : status.width + 8)
+        XCTAssertEqual(row.field.width, fits ? 220 : width)
+        XCTAssertEqual(row.buttons.minX, fits ? 226 : 0)
+        XCTAssertEqual(row.buttons.minY, fits ? 0 : 52)
+        XCTAssertEqual(row.badges.maxX, width)
+        XCTAssertLessThanOrEqual(row.buttons.maxX, width)
+        XCTAssertGreaterThanOrEqual(row.badges.minX, 0)
+        if status.width > 0 {
+          XCTAssertFalse(row.badges.intersects(row.field))
+          XCTAssertFalse(row.badges.intersects(row.buttons))
+        }
+      }
+    }
+  }
+
   func testNotebookToolbarCentersMatchMac() {
     for pane in stride(from: CGFloat(320), through: 900, by: 0.5) {
       let row = NotebookToolbarLayout(pane: pane, slots: 9, study: true)

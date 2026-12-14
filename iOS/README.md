@@ -74,9 +74,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   Mac width when space permits, with 44-point touch targets. It scrolls
   in short windows. Tap the back row to return from a submenu or tap
   outside the card or press Escape to close it. **Library Tools…** groups library creation,
-  transfers and snapshots. **Rename Library**
-  sets a local alias. Clear it and save to restore the original name. No
-  files are renamed. **Set as Default** takes effect on the next launch.
+  transfers and snapshots. **Rename Library** sets a local alias. The original
+  name stays visible in parentheses. Save and Cancel sit beside the field
+  when space permits and move below it in narrower windows. You can rotate
+  while editing. Clear the alias and save to restore the original name.
+  Files keep their names. **Set as Default** takes effect on the next launch.
   Choose **Switch to Default Library** to open it now, or **Use Last Opened**
   to resume opening the most recently used library at startup.
   **Libraries…** in the menu lists the last ten libraries

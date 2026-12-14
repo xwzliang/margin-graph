@@ -3837,6 +3837,12 @@ while it is open and suspend file shortcuts during inline edits, ink and
 selections. Test the manager from page two as well as from the shelf,
 including cancellation, title undo and a populated library list.
 
+Keep one alias field in the library manager while rotating or resizing.
+Use the Mac field width and spacing when the measured buttons and status
+badges fit. Reposition the same controls with a SwiftUI Layout so a change
+of width preserves focus and text selection. Include both badges in the
+fit calculation and test typing across a compact-to-wide transition.
+
 On iOS 18.1 a zero-sized SwiftUI keyboard shortcut named Manage Libraries…
 appeared as a second accessibility button with an infinite origin, even
 with accessibilityHidden on the button and its stack. Register the keys

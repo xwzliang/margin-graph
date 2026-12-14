@@ -8,6 +8,44 @@ struct ShelfMenuAnchor: PreferenceKey {
     }
 }
 
+public enum LibraryPanelLayout {
+    public static let width: CGFloat = 620
+    public static let height: CGFloat = 460
+    public static let aliasWidth: CGFloat = 220
+    public static let editorSpacing: CGFloat = 6
+}
+
+public struct LibraryStatusBadges: View {
+    private let active: Bool
+    private let isDefault: Bool
+
+    public init(active: Bool, isDefault: Bool) {
+        self.active = active
+        self.isDefault = isDefault
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            if active {
+                Text("ACTIVE")
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.green, in: Capsule())
+            }
+            if isDefault {
+                HStack(spacing: 3) {
+                    Image(systemName: "star.fill").font(.system(size: 8)).accessibilityHidden(true)
+                    Text("DEFAULT")
+                }
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Color.blue, in: Capsule())
+            }
+        }
+        .font(.system(size: 9.5, weight: .bold))
+        .foregroundStyle(.white)
+        .fixedSize()
+    }
+}
+
 public enum ShelfMenuLayout {
     public static let width: CGFloat = 335
     public static let sidebarInset = MarginNoteTheme.sidebarWidth + 6

@@ -42,7 +42,7 @@ struct MobileLibraryManager<AddItems: View>: View {
           }.padding(.horizontal, 20).padding(.vertical, 4)
         }
       }
-      .frame(maxWidth: 620, maxHeight: 460)
+      .frame(maxWidth: LibraryPanelLayout.width, maxHeight: LibraryPanelLayout.height)
       .background(Color(uiColor: .systemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
       .clipShape(RoundedRectangle(cornerRadius: 14))
       .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
@@ -107,24 +107,43 @@ struct MobileLibraryManager<AddItems: View>: View {
                     in: RoundedRectangle(cornerRadius: 8))
         .padding(.top, 2)
       VStack(alignment: .leading, spacing: 4) {
+        let badges = LibraryStatusBadges(active: active, isDefault: isDefault)
         if editing == item.id {
-          TextField("Library alias name", text: $draft)
-            .textFieldStyle(.roundedBorder).focused($focused)
-            .onAppear { focused = true }
-            .onSubmit { save(item) }
-          HStack {
-            Button("Save") { save(item) }.buttonStyle(.borderedProminent)
-            Button("Cancel") { editing = nil }.buttonStyle(.bordered)
+          LibraryAliasLayout {
+            TextField("Library alias name", text: $draft)
+              .font(.system(size: 14))
+              .textFieldStyle(.roundedBorder).focused($focused)
+              .onAppear { focused = true }
+              .onSubmit { save(item) }
+            HStack(spacing: LibraryPanelLayout.editorSpacing) {
+              Button { save(item) } label: {
+                Text("Save").frame(minWidth: 28, minHeight: 32)
+              }.buttonStyle(.borderedProminent)
+              Button { editing = nil } label: {
+                Text("Cancel").frame(minWidth: 28, minHeight: 32)
+              }.buttonStyle(.bordered)
+            }.font(.system(size: 13)).fixedSize()
+            badges
           }
         } else {
+          let name = Text(item.displayName(in: store.libraries)).font(.system(size: 13, weight: .semibold))
           HStack(spacing: 8) {
-            Text(item.displayName(in: store.libraries)).font(.system(size: 13, weight: .semibold))
+            if item.alias != nil {
+              let original = Text("(\(item.originalName))").font(.system(size: 11.5)).foregroundStyle(.secondary)
+              ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { name; original }.fixedSize()
+                VStack(alignment: .leading, spacing: 4) { name; original }
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+            } else {
+              name
+            }
             Spacer(minLength: 0)
-            if active { badge("ACTIVE", color: .green) }
-            if isDefault { badge("DEFAULT", color: .blue) }
+            badges
           }
-          Text(item.alias == nil ? "On this device" : item.originalName)
-            .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        Text("On this device").font(.system(size: 11)).foregroundStyle(.secondary)
+        if editing != item.id {
           actions(item, active: active, isDefault: isDefault).disabled(editing != nil)
         }
       }
@@ -135,11 +154,6 @@ struct MobileLibraryManager<AddItems: View>: View {
       RoundedRectangle(cornerRadius: 10).stroke(active ? Color.accentColor.opacity(0.4) : .clear, lineWidth: 1.5)
         .allowsHitTesting(false)
     }
-  }
-
-  private func badge(_ title: String, color: Color) -> some View {
-    Text(title).font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white)
-      .padding(.horizontal, 6).padding(.vertical, 2).background(color, in: Capsule()).fixedSize()
   }
 
   private func actions(_ item: Library, active: Bool, isDefault: Bool) -> some View {
@@ -197,6 +211,47 @@ struct MobileLibraryManager<AddItems: View>: View {
   private func save(_ item: Library) {
     store.renameLibrary(item, alias: draft)
     editing = nil
+  }
+}
+
+/// Move the same focused field across widths. A second TextField in a
+/// ViewThatFits fallback would get its own first responder and selection.
+struct LibraryAliasLayout: Layout {
+  struct Frames {
+    let field, buttons, badges: CGRect
+    var height: CGFloat { max(field.maxY, buttons.maxY, badges.maxY) }
+
+    init(width: CGFloat, controls: CGSize, status: CGSize) {
+      let gap = LibraryPanelLayout.editorSpacing
+      let trailing = status.width > 0 ? status.width + 8 : 0
+      let inline = LibraryPanelLayout.aliasWidth + gap + controls.width + trailing <= width
+      let row = max(44, controls.height)
+      field = CGRect(x: 0, y: 0, width: inline ? LibraryPanelLayout.aliasWidth : width, height: row)
+      buttons = CGRect(x: inline ? field.maxX + gap : 0, y: inline ? 0 : row + gap,
+                       width: controls.width, height: row)
+      let wrap = !inline && controls.width + trailing > width
+      badges = CGRect(x: width - status.width,
+                      y: wrap ? buttons.maxY + gap : buttons.midY - status.height / 2,
+                      width: status.width, height: status.height)
+    }
+  }
+
+  private func frames(width: CGFloat, subviews: Subviews) -> Frames {
+    Frames(width: width, controls: subviews[1].sizeThatFits(.unspecified),
+           status: subviews[2].sizeThatFits(.unspecified))
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? LibraryPanelLayout.width
+    return CGSize(width: width, height: frames(width: width, subviews: subviews).height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let layout = frames(width: bounds.width, subviews: subviews)
+    for (view, rect) in zip(subviews, [layout.field, layout.buttons, layout.badges]) {
+      view.place(at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.midY),
+                 anchor: .leading, proposal: ProposedViewSize(rect.size))
+    }
   }
 }
 

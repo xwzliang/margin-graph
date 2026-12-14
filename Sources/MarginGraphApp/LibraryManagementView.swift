@@ -85,7 +85,7 @@ struct LibraryManagementView: View {
             .padding(.vertical, 12)
             .background(Color(NSColor.windowBackgroundColor))
         }
-        .frame(width: 620, height: 460)
+        .frame(width: LibraryPanelLayout.width, height: LibraryPanelLayout.height)
     }
 
     @ViewBuilder
@@ -107,10 +107,10 @@ struct LibraryManagementView: View {
                 // Name / Alias Row
                 HStack(spacing: 8) {
                     if editingAliasID == entry.id {
-                        HStack(spacing: 6) {
+                        HStack(spacing: LibraryPanelLayout.editorSpacing) {
                             TextField("Library alias name", text: $aliasDraft)
                                 .textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: 220)
+                                .frame(maxWidth: LibraryPanelLayout.aliasWidth)
                                 .onSubmit {
                                     commitAlias(entry: entry)
                                 }
@@ -140,28 +140,7 @@ struct LibraryManagementView: View {
 
                     Spacer()
 
-                    // Badges
-                    if isCurrent {
-                        Text("ACTIVE")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.green, in: Capsule())
-                    }
-
-                    if entry.isDefault {
-                        HStack(spacing: 3) {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 8))
-                            Text("DEFAULT")
-                                .font(.system(size: 9.5, weight: .bold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.blue, in: Capsule())
-                    }
+                    LibraryStatusBadges(active: isCurrent, isDefault: entry.isDefault)
                 }
 
                 // Subtitle: Path or Working folder

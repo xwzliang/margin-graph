@@ -8204,18 +8204,30 @@ extension MobileTests {
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.tap()
     field.typeText(" project")
+    if phone {
+      XCTAssertGreaterThanOrEqual(button("Save").frame.minY, field.frame.maxY)
+      capture("Compact library alias editing")
+    }
     device.orientation = phone ? .landscapeLeft : .portrait
     let settled = NSPredicate { _, _ in
       let window = app.frame
       guard (window.width > window.height) == phone, field.exists else { return false }
-      return abs(field.frame.midX - window.midX - 25) <= 1 && field.frame.width > 350
+      return abs(field.frame.width - 220) <= 1 && abs(field.frame.midX - window.midX + 122) <= 1
     }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
                                   timeout: 6), .completed)
     field.typeText("s")
     XCTAssertEqual(field.value as? String, "Archive projects")
     let save = button("Save")
-    XCTAssertTrue(save.isHittable)
+    let cancel = button("Cancel")
+    let status = app.staticTexts["DEFAULT"].firstMatch
+    XCTAssertTrue(status.exists)
+    XCTAssertEqual(save.frame.midY, field.frame.midY, accuracy: 1)
+    XCTAssertEqual(save.frame.minX - field.frame.maxX, 6, accuracy: 1)
+    XCTAssertEqual(cancel.frame.minX - save.frame.maxX, 6, accuracy: 1)
+    XCTAssertLessThan(cancel.frame.maxX, status.frame.minX)
+    XCTAssertEqual(status.frame.midY, field.frame.midY, accuracy: 1)
+    XCTAssertTrue(save.isHittable && cancel.isHittable)
     let keyboard = app.keyboards.firstMatch
     if keyboard.exists && !keyboard.frame.isEmpty {
       XCTAssertFalse(keyboard.frame.intersects(save.frame))
@@ -8224,6 +8236,10 @@ extension MobileTests {
     capture("Library alias editing")
     save.tap()
     XCTAssertTrue(app.staticTexts["Archive projects"].waitForExistence(timeout: 5))
+    let original = app.staticTexts["(Archive)"].firstMatch
+    XCTAssertTrue(original.exists)
+    XCTAssertEqual(original.frame.midY, app.staticTexts["Archive projects"].firstMatch.frame.midY, accuracy: 1)
+    capture("Library alias saved")
     device.orientation = phone ? .portrait : .landscapeLeft
     button("Rename Library").tap()
     field.typeText(" discard")
