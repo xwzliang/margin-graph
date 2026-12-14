@@ -1670,6 +1670,65 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Import PDF Highlights…"].exists)
   }
 
+  func testMergedHighlightsAcrossDrawingVersions() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleAnnotations", "-consecutiveHighlights", "-roundedReplacement"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame))
+      if label == "Document Options" { tapVisibleCenter(button, in: app) }
+      else { button.tap() }
+    }
+    let bar = app.navigationBars["PDF annotations"]
+    func verify(_ stage: String) {
+      XCTAssertTrue(app.buttons["Document tab Annotated sample"].waitForExistence(timeout: 10))
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = "Imported highlight " + stage
+      shot.lifetime = .keepAlways
+      add(shot)
+      notebookDocumentAction("Import PDF highlights", in: app)
+      XCTAssertTrue(app.staticTexts["No new annotations"].waitForExistence(timeout: 6), app.debugDescription)
+      bar.buttons["Cancel"].tap()
+      XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+    }
+    openShelfMenu("Actions for Annotated sample", in: app)
+    tap("Import PDF Highlights…")
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second comment'")).firstMatch
+      .waitForExistence(timeout: 6))
+    bar.buttons["Import"].tap()
+    tap("Merge Consecutive Notes")
+    tap("One Native Note")
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 8))
+    verify("before drawing")
+    tap("Pen and marker")
+    let canvas = app.otherElements["Drawing surface"].firstMatch
+    XCTAssertTrue(canvas.waitForExistence(timeout: 8))
+    let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.56))
+    start.press(forDuration: 0.1, thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.62)))
+    tap("Save")
+    tap("Save version")
+    XCTAssertTrue(canvas.waitForNonExistence(timeout: 10))
+    verify("with ink")
+    notebookDocumentAction("Replace PDF or restore version", in: app)
+    tap("Preview annotated sample")
+    tap("Use this PDF")
+    XCTAssertTrue(app.navigationBars["PDF versions"].waitForNonExistence(timeout: 8))
+    verify("replacement")
+    for (action, stage) in [("Restore Previous PDF", "restored"), ("Redo PDF Replacement", "redone")] {
+      tap("Document Options")
+      tap(action)
+      tap("Use this PDF")
+      XCTAssertTrue(app.navigationBars["PDF versions"].waitForNonExistence(timeout: 8))
+      verify(stage)
+    }
+  }
+
   func testSelectivePDFImport() {
     continueAfterFailure = false
     let app = XCUIApplication()

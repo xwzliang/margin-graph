@@ -1089,6 +1089,11 @@ struct Reader: View {
   @State private var deckRequest: DeckRequest?
   func refresh() throws {
     try store.refresh()
+    try reloadNotebook()
+    pages.mark(cards)
+  }
+
+  private func reloadNotebook() throws {
     books = try db.documentsForTopic(id: topic.id)
     let graph = try db.notebookGraph(id: topic.id)
     cards = NoteCard.filterMarginNoteDocumentRootCard(from: graph.cards)
@@ -1096,7 +1101,6 @@ struct Reader: View {
     switchMap(layer)
     links = graph.links
     textLines = NoteTextLinks.connections(in: cards)
-    pages.mark(cards)
   }
   private func savePosition(_ hash: String, _ index: Int, _ offset: Double) {
     store.run { try db.updateDocumentPosition(md5: hash, pageIndex: index, pageOffsetY: offset) }
@@ -1108,6 +1112,12 @@ struct Reader: View {
     if paneMenu == .contents || paneMenu == .appearance { closeMenu() }
     savedPages = book.flatMap { try? db.getBookmarks(for: $0.md5) } ?? []
     let saved = book.flatMap { try? db.getDocument(id: $0.id) }
+    // A version switch can update the source marks in every notebook.
+    // Also cover a background tab first reopened after a switch elsewhere.
+    if let saved, books.contains(where: { $0.id == saved.id && $0.filePath != saved.filePath }) {
+      do { try reloadNotebook() }
+      catch { store.error = error.localizedDescription; return }
+    }
     if viewportMemory == nil || viewportMemory?.documentMD5 != book?.md5 {
       viewportMemory?.close()
       let currentTopic = (try? db.getTopic(id: topic.id)) ?? topic
@@ -1680,11 +1690,7 @@ struct Reader: View {
       guard ink == nil, let current = pages.book, !current.isMedia,
         let updated = catalog.first(where: { $0.id == current.id }),
         updated.filePath != current.filePath else { return }
-      let page = pages.page
-      store.run {
-        books = try db.documentsForTopic(id: topic.id)
-        show(updated, page: page)
-      }
+      show(updated, page: pages.page)
     }
     .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: pages.view)) {
       _ in
@@ -1904,7 +1910,7 @@ struct Reader: View {
       PDFVersions(book: request.book, library: store.library, db: db, initialPage: pages.page,
                   initialAction: request.action) { updated in
         let page = pages.page
-        store.run { try refresh() }
+        store.run { try store.refresh() }
         show(updated, page: page)
       }
     }
@@ -2500,7 +2506,7 @@ struct Reader: View {
     let scale = view.scaleFactor
     let offset = view.documentView?.enclosingScroll?.contentOffset
     let page = pages.page
-    store.run { try refresh() }
+    store.run { try store.refresh() }
     show(current, page: page)
     if updated != nil {
       if abs(view.scaleFactor - scale) > 0.001 { view.scaleFactor = scale }

@@ -70,7 +70,7 @@ final class PendingPDF: Sendable {
       if action == .replace {
         try withFile(input) { try Library.copyFile(input, to: candidate) }
       }
-      count = try Self.validate(original: library.source(book), candidate: candidate)
+      count = try Self.validate(original: library.source(book), candidate: candidate).after.pageCount
       url = candidate
     } catch {
       if action == .replace {
@@ -86,7 +86,7 @@ final class PendingPDF: Sendable {
     }
   }
 
-  private static func validate(original: URL, candidate: URL) throws -> Int {
+  private static func validate(original: URL, candidate: URL) throws -> (before: PDFDocument, after: PDFDocument) {
     guard let before = PDFDocument(url: original), !before.isLocked, before.pageCount > 0 else {
       throw ReplacementError.unreadableOriginal
     }
@@ -94,7 +94,7 @@ final class PendingPDF: Sendable {
       throw ReplacementError.unreadableReplacement
     }
     try PDFRevision.validate(after, against: before)
-    return after.pageCount
+    return (before, after)
   }
 
   func apply(db: Database) throws -> Document {
@@ -110,11 +110,13 @@ final class PendingPDF: Sendable {
       }
     }
     do {
-      let pages = try Self.validate(original: original, candidate: target)
+      let (before, after) = try Self.validate(original: original, candidate: target)
+      let pages = after.pageCount
       return try db.transaction {
         guard var current = try db.getDocument(id: book.id), current.md5 == book.md5,
           current.filePath == book.filePath
         else { throw ReplacementError.documentChanged }
+        try PDFImport.reconcileMarks(from: before, to: after, hash: current.md5, db: db)
         try PDFRevision.switchVersion(
           action, from: original.lastPathComponent,
           to: target.lastPathComponent, hash: current.md5, in: db)
@@ -271,8 +273,11 @@ struct PDFVersions: View {
             #if DEBUG
               if CommandLine.arguments.contains("-isolatedStudyTest") {
                 Button("Preview annotated sample") {
-                  do { prepare(.replace, try annotatedSample(samplePDF(), in: library.root)) } catch
-                  { self.error = error.localizedDescription }
+                  do {
+                    let rounded = CommandLine.arguments.contains("-roundedReplacement")
+                    let sample = try annotatedSample(samplePDF(), in: library.root, consecutive: rounded)
+                    prepare(.replace, rounded ? try roundedSample(sample, in: library.root) : sample)
+                  } catch { self.error = error.localizedDescription }
                 }
               }
             #endif

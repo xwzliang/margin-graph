@@ -349,6 +349,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   The reader shows the card color in place of each imported mark. Unselected
   marks remain visible. New single and merged cards remember their original
   marks after you edit the comments, recolor the card or move its passage.
+  When saving ink, replacing a PDF, restoring or redoing, the app checks
+  for small differences in how the two files store the same mark. A unique
+  match on the same page must have the same type and comment, with every
+  edge within 0.01 PDF points. Ambiguous matches remain available to import.
   Deleting a card reveals those marks again and lets you reimport them.
   Older single cards rely on their original regions and comment to match.
 - Tap a saved highlight to select its card without leaving the current page.

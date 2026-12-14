@@ -1,5 +1,6 @@
 import CryptoKit
 import PDFKit
+import SQLite3
 import SwiftUI
 
 // Keep the scan's PDFKit objects confined to this actor. The reader has its
@@ -146,6 +147,97 @@ actor PDFImport {
   private static func sourceLines(_ annotation: PDFAnnotation, page: PDFPage, index: Int) -> [HighlightRect] {
     regions(annotation, page: page).map {
       HighlightRect(page: index, x: $0.minX, y: $0.minY, width: $0.width, height: $0.height)
+    }
+  }
+
+  private struct RevisionMark {
+    let type: String
+    let note: String
+    let lines: [HighlightRect]
+    let digest: String
+
+    // PDFKit can preserve the width of a quad when a writer rounds its
+    // origin. Comparing edges directly avoids rounding-bin boundaries.
+    func matches(_ other: Self) -> Bool {
+      type == other.type && note == other.note && lines.count == other.lines.count
+        && zip(lines, other.lines).allSatisfy { a, b in
+          let r = a.bounds, s = b.bounds
+          return abs(r.minX - s.minX) <= 0.01 && abs(r.maxX - s.maxX) <= 0.01
+            && abs(r.minY - s.minY) <= 0.01 && abs(r.maxY - s.maxY) <= 0.01
+        }
+    }
+  }
+
+  private static func revisionMarks(_ pdf: PDFDocument, page index: Int) throws -> [RevisionMark] {
+    guard let page = pdf.page(at: index) else { return [] }
+    return try page.annotations.compactMap { annotation in
+      guard let type = annotation.type, markup.contains(type) else { return nil }
+      let note = (annotation.contents ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !isReaderMark(note) else { return nil }
+      let lines = sourceLines(annotation, page: page, index: index)
+      guard !lines.isEmpty else { return nil }
+      return RevisionMark(type: type, note: note, lines: lines, digest: try signature(lines, note: note))
+    }
+  }
+
+  // A merged card may no longer have the original lines or comments. Match
+  // the two source PDFs before switching versions, without changing card
+  // text, coordinates, color or edit timestamps. Only visit imported pages.
+  static func reconcileMarks(from before: PDFDocument, to after: PDFDocument, hash: String, db: Database) throws {
+    var pages = Set<Int>()
+    var cards = [(id: String, marks: [String])]()
+    let decoder = JSONDecoder()
+    try db.withStatement("""
+      SELECT id, book_md5, pdf_import_marks, highlight_rects FROM cards
+      WHERE pdf_import_marks IS NOT NULL AND (book_md5 LIKE ? OR ? LIKE (book_md5 || '%'))
+      """) { stmt in
+      db.bind(hash + "%", to: 1, in: stmt)
+      db.bind(hash, to: 2, in: stmt)
+      while true {
+        let step = sqlite3_step(stmt)
+        if step == SQLITE_DONE { break }
+        guard step == SQLITE_ROW else { throw DatabaseError.sqlite("Could not read imported PDF marks.") }
+        guard let id = db.text(stmt, 0), Database.bookHashesMatch(db.text(stmt, 1) ?? "", hash),
+              let json = db.text(stmt, 2), let marks = try? decoder.decode([String].self, from: Data(json.utf8))
+        else { continue }
+        cards.append((id, marks))
+        var legacy = false
+        for mark in marks {
+          if let separator = mark.firstIndex(of: ":"), let page = Int(mark[..<separator]) { pages.insert(page) }
+          else { legacy = true }
+        }
+        if legacy, let rects = db.text(stmt, 3),
+           let lines = try? decoder.decode([HighlightRect].self, from: Data(rects.utf8)) {
+          pages.formUnion(lines.map(\.page))
+        }
+      }
+    }
+    var changes = [String: String]()
+    for index in pages where (0..<before.pageCount).contains(index) {
+      try autoreleasepool {
+        let old = try revisionMarks(before, page: index)
+        let next = try revisionMarks(after, page: index)
+        let exact = Set(next.map(\.digest))
+        for mark in old where !exact.contains(mark.digest) {
+          let matches = next.filter(mark.matches)
+          guard matches.count == 1, let match = matches.first,
+                old.filter(match.matches).count == 1 else { continue }
+          let prefix = String(index) + ":"
+          changes[mark.digest] = prefix + match.digest
+          changes[prefix + mark.digest] = prefix + match.digest
+        }
+      }
+    }
+    guard !changes.isEmpty else { return }
+    for card in cards {
+      let updated = card.marks.map { changes[$0] ?? $0 }
+      guard updated != card.marks else { continue }
+      let json = String(decoding: try JSONEncoder().encode(updated), as: UTF8.self)
+      try db.withStatement("UPDATE cards SET pdf_import_marks = ? WHERE id = ?") { stmt in
+        db.bind(json, to: 1, in: stmt)
+        db.bind(card.id, to: 2, in: stmt)
+        try db.requireDone(stmt)
+      }
     }
   }
 
@@ -675,6 +767,22 @@ struct PDFImportSheet: View {
 }
 
 #if DEBUG
+  // Simulate another PDF writer serializing corners at hundredth-point precision.
+  func roundedSample(_ source: URL, in folder: URL) throws -> URL {
+    guard let pdf = PDFDocument(url: source), let page = pdf.page(at: 0) else {
+      throw DatabaseError.open("Missing sample")
+    }
+    func rounded(_ value: CGFloat) -> CGFloat { (value * 100).rounded() / 100 }
+    for mark in page.annotations {
+      let r = mark.bounds
+      mark.bounds = CGRect(x: rounded(r.minX), y: rounded(r.minY),
+                           width: rounded(r.maxX) - rounded(r.minX), height: rounded(r.maxY) - rounded(r.minY))
+    }
+    let url = folder.appending(path: "Rounded.pdf")
+    guard pdf.write(to: url) else { throw DatabaseError.open("Cannot write sample") }
+    return url
+  }
+
   func annotatedSample(_ source: URL, in folder: URL, consecutive: Bool = false, name: String = "Annotated sample") throws -> URL {
     let url = folder.appending(path: name + ".pdf")
     guard let pdf = PDFDocument(url: source) else { throw DatabaseError.open("Missing sample") }

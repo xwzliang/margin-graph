@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -2099,6 +2100,138 @@ extension StudyTests {
     let batch = try XCTUnwrap(NewPDFs(library: library.id, added: [book] + other + [plain]))
     XCTAssertEqual(batch.books.map(\.id), [book.id, plain.id])
     XCTAssertEqual(try db.allTopics().map(\.id), [topic.id])
+  }
+
+  @MainActor func testSourceMarkupAcrossInkReplacementRestoreAndRedo() async throws {
+    let db = try Database(inMemory: true)
+    let input = try annotatedSample(samplePDF(), in: library.root, consecutive: true)
+    let original = try Data(contentsOf: input)
+    let book = try await library.importSource(input, db: db)
+    let importer = PDFImport()
+    let draft = try await importer.preview(url: library.source(book), book: book, db: db)
+    try draft.save(Set(draft.candidates.map(\.id)), to: db, merge: .native)
+    var card = try XCTUnwrap(db.cardsForTopic(id: draft.topic.id).first)
+    XCTAssertEqual(card.importedPDFMarks?.count, 2)
+    card.notesText = "My edited notes"
+    card.colorIndex = 4
+    try db.updateCard(card)
+    let pages = Pages()
+    let stroke = InkStroke(points: [CGPoint(x: 30, y: 90), CGPoint(x: 180, y: 110)],
+                           width: 3, color: .blue, marker: false)
+    func check(_ current: Document, _ stage: String, ink: Bool) async throws {
+      let cards = try db.cardsForTopic(id: draft.topic.id)
+      var expected = card
+      expected.importedPDFMarks = cards.first?.importedPDFMarks
+      XCTAssertEqual(expected.importedPDFMarks?.count, 2, stage)
+      XCTAssertEqual(cards, [expected], stage)
+      pages.show(current, library: library, cards: cards)
+      let page = try XCTUnwrap(pages.view.document?.page(at: 0))
+      let visible = page.annotations.filter(\.shouldDisplay)
+      XCTAssertEqual(visible.compactMap(InkStroke.identifier), ink ? [stroke.id] : [], stage)
+      XCTAssertEqual(visible.filter { $0.type == "Underline" }.count, 0, stage)
+      XCTAssertEqual(visible.filter { $0.type == "Highlight" }.map(\.color),
+                     [palette(4).withAlphaComponent(0.65)], stage)
+      let file = library.source(current)
+      let native = try XCTUnwrap(PDFDocument(url: file)?.page(at: 0))
+      XCTAssertEqual(native.annotations.filter { $0.shouldDisplay && $0.type == "Underline" }.count, 2, stage)
+      let scan = try await importer.preview(url: file, book: current, db: db)
+      XCTAssertEqual(scan.candidates.map(\.notesText), [], stage)
+    }
+    try await check(book, "Original", ink: false)
+    let drawn = try InkEdit.save([.add(0, stroke)], book: book, library: library, db: db)
+    try await check(drawn, "Ink", ink: true)
+
+    let replacement = try roundedSample(input, in: library.root)
+    try db.execute("""
+      CREATE TRIGGER fail_version BEFORE UPDATE OF file_path ON documents
+      BEGIN SELECT RAISE(ABORT, 'Simulated version write failure'); END
+      """)
+    XCTAssertThrowsError(try PendingPDF(book: drawn, library: library, action: .replace, url: replacement).apply(db: db))
+    try db.execute("DROP TRIGGER fail_version")
+    XCTAssertEqual(try db.getDocument(id: book.id)?.filePath, drawn.filePath)
+    XCTAssertEqual(try db.getCard(id: card.id), card)
+    let replaced = try PendingPDF(book: drawn, library: library, action: .replace, url: replacement).apply(db: db)
+    try await check(replaced, "Replacement", ink: false)
+    let restored = try PendingPDF(book: replaced, library: library, action: .restore,
+                                  url: library.source(drawn)).apply(db: db)
+    try await check(restored, "Restore", ink: true)
+    let redone = try PendingPDF(book: restored, library: library, action: .redo,
+                                url: library.source(replaced)).apply(db: db)
+    try await check(redone, "Redo", ink: false)
+    XCTAssertEqual(try Data(contentsOf: library.source(book)), original)
+    XCTAssertEqual(try Data(contentsOf: input), original)
+  }
+
+  @MainActor func testSourceMarkupPreservesChangedAndAmbiguousMarks() async throws {
+    let db = try Database(inMemory: true)
+    let input = try annotatedSample(samplePDF(), in: library.root, consecutive: true)
+    let book = try await library.importSource(input, db: db)
+    let importer = PDFImport()
+    let draft = try await importer.preview(url: library.source(book), book: book, db: db)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let old = try draft.candidates.enumerated().map { index, mark in
+      var bytes = try encoder.encode(mark.highlightRects)
+      bytes.append(contentsOf: mark.notesText.utf8)
+      return (index == 0 ? "" : "0:") + Data(SHA256.hash(data: bytes)).base64EncodedString()
+    }
+    try draft.save(Set(draft.candidates.map(\.id)), to: db, merge: .native)
+    var card = try XCTUnwrap(db.cardsForTopic(id: draft.topic.id).first)
+    card.importedPDFMarks = old
+    card.notesText = "Revised comments"
+    try db.updateCard(card)
+    var other = NoteCard(topicId: draft.topic.id, bookMD5: "unrelated", title: "Other")
+    other.importedPDFMarks = old
+    try db.insertCard(other)
+    let previous = try await importer.preview(url: library.source(book), book: book, db: db)
+    XCTAssertTrue(previous.candidates.isEmpty)
+    let pdf = try XCTUnwrap(PDFDocument(url: input))
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let first = try XCTUnwrap(page.annotations.first { $0.contents == "First comment" })
+    let bounds = first.bounds
+    first.bounds = first.bounds.offsetBy(dx: 1, dy: 0)
+    let second = try XCTUnwrap(page.annotations.first { $0.contents == "Second comment" })
+    second.contents = "New comment"
+    let url = library.root.appending(path: "Changed.pdf")
+    XCTAssertTrue(pdf.write(to: url))
+    let replacement = try PendingPDF(book: book, library: library, action: .replace, url: url).apply(db: db)
+    XCTAssertEqual(try db.getCard(id: card.id), card)
+    XCTAssertEqual(try db.getCard(id: other.id), other)
+    let revised = try await importer.preview(url: library.source(replacement), book: replacement, db: db)
+    XCTAssertEqual(Set(revised.candidates.map(\.notesText)), ["First comment", "New comment"])
+    let pages = Pages()
+    pages.show(replacement, library: library, cards: [card])
+    let visible = try XCTUnwrap(pages.view.document?.page(at: 0)).annotations.filter(\.shouldDisplay)
+    XCTAssertEqual(visible.filter { $0.type == "Underline" }.count, 2)
+    let restored = try PendingPDF(book: replacement, library: library, action: .restore,
+                                  url: library.source(book)).apply(db: db)
+    let again = try await importer.preview(url: library.source(restored), book: restored, db: db)
+    XCTAssertTrue(again.candidates.isEmpty)
+
+    // Two equally close matches must not be silently assigned to the card.
+    let near = [-0.003, 0.003].map { offset in
+      let mark = PDFAnnotation(bounds: bounds.offsetBy(dx: offset, dy: 0), forType: .underline, withProperties: nil)
+      mark.contents = first.contents
+      page.addAnnotation(mark)
+      return mark
+    }
+    XCTAssertTrue(pdf.write(to: url))
+    let ambiguous = try PendingPDF(book: restored, library: library, action: .replace, url: url).apply(db: db)
+    XCTAssertEqual(try db.getCard(id: card.id), card)
+    let choices = try await importer.preview(url: library.source(ambiguous), book: ambiguous, db: db)
+    XCTAssertEqual(choices.candidates.count, 4)
+    let base = try PendingPDF(book: ambiguous, library: library, action: .restore,
+                              url: library.source(book)).apply(db: db)
+    page.removeAnnotation(near[0])
+    XCTAssertTrue(pdf.write(to: url))
+    let unique = try PendingPDF(book: base, library: library, action: .replace, url: url).apply(db: db)
+    let remaining = try await importer.preview(url: library.source(unique), book: unique, db: db)
+    XCTAssertEqual(remaining.candidates.count, 2)
+    XCTAssertEqual(Set(remaining.candidates.map(\.notesText)), ["First comment", "New comment"])
+    XCTAssertEqual(try db.getCard(id: other.id), other)
+    let updated = try XCTUnwrap(db.getCard(id: card.id)?.importedPDFMarks)
+    XCTAssertNotEqual(updated.first, old.first)
+    XCTAssertEqual(updated.last, old.last)
   }
 
   @MainActor func testSourceMarkupOnlyHidesImportedMarksAndRestoresOnRemoval() async throws {

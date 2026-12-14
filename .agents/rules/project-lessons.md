@@ -3716,3 +3716,24 @@ or document change. Leave notes, ink, skipped marks and initially hidden
 annotations alone. Compare the source bytes, exported PDF, edited and
 moved passages, and the actual rendered colors for both a yellow highlight
 and two green underlines merged into a single card.
+
+### Keep imported marks attached across PDF versions
+
+A PDF writer can round annotation corners while PDFKit keeps the original
+quad width. In the two-underline fixture, the left edge moved from 108.5888
+to 108.59 points. The right edge crossed a rounding boundary, so hashing
+rounded corners still offered a duplicate and drew the underline again.
+
+Keep the reader and scanner on exact digests. At a version switch, compare
+the actual marks in the outgoing and incoming PDFs on imported pages only.
+Require the same type, comment and line count and a unique match in both
+directions within 0.01 points per edge. Update only the remembered source
+digests inside the document transaction. Preserve the edited card and both
+source files. Exercise failed writes, a different book, a genuine move,
+changed comments, competing near matches, and ink save, replace, restore
+and redo. Check the visible highlights and rescan at each step.
+
+Refresh the notebook graph before opening a changed file path, including
+a tab reopened after another window replaced its PDF. Reloading only the
+book list leaves the reader using the old annotation digests. Draw the
+refreshed cards on the new PDF once and defer the swap during ink drafts.
