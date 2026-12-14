@@ -16,6 +16,78 @@ public enum DatabaseError: Error, LocalizedError {
     }
 }
 
+/// Frozen at confirmation so filtering or switching windows cannot change
+/// which notebooks a destructive action affects.
+public struct NotebookRemoval {
+    public let topics: [Topic]
+    let counts: [UUID: Int]
+    let hidden: Int
+
+    public init(topics: [Topic], counts: [UUID: Int], hidden: Int = 0) {
+        self.topics = topics
+        self.counts = counts
+        self.hidden = hidden
+    }
+
+    var title: String {
+        topics.count == 1 ? "Delete Notebook?" : "Delete \(topics.count) Notebooks?"
+    }
+
+    var message: String {
+        let cards = topics.reduce(0) { $0 + counts[$1.id, default: 0] }
+        var names = topics.prefix(3).map { "“\($0.title)”" }.joined(separator: ", ")
+        if topics.count > 3 { names += " and \(topics.count - 3) more" }
+        var text = names + "\n"
+        if hidden > 0 { text += "\(hidden) hidden by search or filter.\n" }
+        text += "This permanently deletes \(cards) \(cards == 1 ? "card" : "cards") and their review schedules. Documents and bookmarks stay on the shelf."
+        return text
+    }
+
+    public func apply(to database: Database) throws {
+        try database.transaction(immediate: true) {
+            for topic in topics {
+                guard let current = try database.getTopic(id: topic.id),
+                      current.title == topic.title,
+                      current.updatedAt.timeIntervalSince1970 == topic.updatedAt.timeIntervalSince1970,
+                      try database.notebookCardCount(topic.id) == counts[topic.id, default: 0] else {
+                    throw NotebookShelfError.changed
+                }
+                try database.deleteTopic(id: topic.id)
+            }
+        }
+    }
+}
+
+enum NotebookShelfError: LocalizedError {
+    case changed, openReader
+
+    var errorDescription: String? {
+        switch self {
+        case .changed: "The notebook changed. Check the shelf and try again."
+        case .openReader: "Close the selected notebook in other windows before deleting it."
+        }
+    }
+}
+
+extension Database {
+    fileprivate func notebookCardCount(_ id: UUID) throws -> Int {
+        try withStatement("SELECT count(*) FROM cards WHERE topic_id = ?") { statement in
+            bind(id.uuidString, to: 1, in: statement)
+            guard sqlite3_step(statement) == SQLITE_ROW else { throw NotebookShelfError.changed }
+            return Int(sqlite3_column_int64(statement, 0))
+        }
+    }
+
+    public func renameShelfNotebook(_ topic: Topic, title: String) throws {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != topic.title else { return }
+        try transaction(immediate: true) {
+            guard try getTopic(id: topic.id)?.title == topic.title else { throw NotebookShelfError.changed }
+            try renameTopic(id: topic.id, newTitle: name)
+        }
+    }
+}
+
 public final class Database: @unchecked Sendable {
     public let path: String
     public var isInMemory: Bool { path == ":memory:" }

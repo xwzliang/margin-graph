@@ -6185,6 +6185,7 @@ extension MobileTests {
     app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
     app.launch()
     openStudy(app)
+    app.buttons["Search notebooks"].tap()
     let query = app.textFields["Search Study"]
     XCTAssertTrue(query.waitForExistence(timeout: 6))
     query.tap()
@@ -9721,5 +9722,142 @@ extension MobileTests {
     tab.tap()
     XCTAssertEqual(tab.value as? String, position)
     XCTAssertTrue(app.buttons["Remove bookmark"].exists)
+  }
+}
+
+extension MobileTests {
+  private func captureNotebookShelf(_ title: String) {
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = title
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
+  func testNotebookShelfManagement() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    device.orientation = phone ? .portrait : .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleNotebookShelf"]
+    app.launch()
+    openStudy(app)
+    let alpha = app.buttons["Alpha, 0 cards"]
+    XCTAssertTrue(alpha.waitForExistence(timeout: 10))
+    app.segmentedControls.buttons["Name"].tap()
+    XCTAssertTrue(alpha.isHittable)
+    captureNotebookShelf("Study notebook grid")
+    let actions = app.buttons["Actions for notebook Alpha"]
+    XCTAssertEqual(actions.frame.width, 44, accuracy: 1)
+    XCTAssertEqual(actions.frame.height, 44, accuracy: 1)
+    actions.tap()
+    let panel = app.scrollViews["notebook.actions"].firstMatch
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    func checkPanel() {
+      let frame = panel.frame
+      XCTAssertEqual(frame.width, 170, accuracy: 1)
+      XCTAssertTrue(app.frame.insetBy(dx: 11, dy: 11).contains(frame))
+      var bottom = frame.minY
+      for label in ["Open Notebook", "Rename…", "Delete"] {
+        let item = panel.buttons[label]
+        XCTAssertTrue(item.isHittable, label)
+        XCTAssertTrue(frame.insetBy(dx: -1, dy: -1).contains(item.frame), label)
+        XCTAssertGreaterThanOrEqual(item.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(item.frame.minY, bottom - 1)
+        bottom = item.frame.maxY
+      }
+    }
+    checkPanel()
+    captureNotebookShelf("Study notebook actions")
+    device.orientation = phone ? .landscapeLeft : .portrait
+    let settled = NSPredicate { _, _ in
+      (app.frame.width > app.frame.height) == phone && panel.exists && abs(panel.frame.width - 170) <= 1
+        && app.frame.insetBy(dx: 11, dy: 11).contains(panel.frame)
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                  timeout: 6), .completed)
+    checkPanel()
+    panel.buttons["Rename…"].tap()
+    let title = app.alerts.textFields.firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    title.tap()
+    title.typeText("Beta")
+    app.alerts.buttons["Rename"].tap()
+    let renamed = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Actions for notebook ' AND label CONTAINS 'Beta'")).firstMatch
+    XCTAssertTrue(renamed.waitForExistence(timeout: 5))
+    renamed.tap()
+    panel.buttons["Open Notebook"].tap()
+    let back = app.buttons["Back"].firstMatch
+    XCTAssertTrue(back.waitForExistence(timeout: 8))
+    back.tap()
+    XCTAssertTrue(renamed.waitForExistence(timeout: 5))
+    renamed.tap()
+    panel.buttons["Delete"].tap()
+    app.alerts.buttons["Cancel"].tap()
+    XCTAssertTrue(renamed.exists)
+    renamed.tap()
+    panel.buttons["Delete"].tap()
+    app.alerts.buttons["Delete"].tap()
+    XCTAssertTrue(renamed.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Winter, 1 card"].exists)
+    app.buttons["library-Document"].tap()
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 5))
+  }
+
+  func testNotebookShelfFilteredSelection() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleNotebookShelf"]
+    app.launch()
+    openStudy(app)
+    app.buttons["Show notebook list"].tap()
+    let winter = app.buttons["Winter, 1 card"]
+    let alpha = app.buttons["Alpha, 0 cards"]
+    XCTAssertTrue(winter.waitForExistence(timeout: 5))
+    captureNotebookShelf("Study notebook list")
+    func filter(_ name: String) {
+      app.buttons["Filter notebooks"].tap()
+      let panel = app.scrollViews["notebook.actions"].firstMatch
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.frame.contains(panel.frame))
+      panel.buttons[name].tap()
+    }
+    filter("With Cards")
+    XCTAssertFalse(alpha.exists)
+    app.buttons["Select"].tap()
+    app.buttons["Select All"].tap()
+    XCTAssertTrue(winter.isSelected)
+    filter("Empty")
+    XCTAssertFalse(winter.exists)
+    alpha.tap()
+    device.orientation = .portrait
+    let delete = app.buttons["Delete selected notebooks"]
+    let settled = NSPredicate { _, _ in
+      app.frame.height > app.frame.width && delete.exists && app.frame.contains(delete.frame) && delete.isHittable
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                  timeout: 6), .completed)
+    XCTAssertTrue(alpha.isSelected)
+    delete.tap()
+    let alert = app.alerts["Delete 2 Notebooks?"]
+    XCTAssertTrue(alert.waitForExistence(timeout: 5))
+    XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS '1 hidden' AND label CONTAINS '1 card'")).firstMatch.exists)
+    captureNotebookShelf("Confirm notebook deletion")
+    alert.buttons["Cancel"].tap()
+    XCTAssertTrue(alpha.isSelected)
+    delete.tap()
+    alert.buttons["Delete"].tap()
+    XCTAssertTrue(alpha.waitForNonExistence(timeout: 5))
+    filter("All")
+    XCTAssertFalse(winter.exists)
+    XCTAssertTrue(app.buttons["Field notes, 0 cards"].exists)
+    app.buttons["Show notebook grid"].tap()
+    XCTAssertTrue(app.buttons["Field notes, 0 cards"].isHittable)
   }
 }

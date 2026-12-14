@@ -515,18 +515,17 @@ final class AppModel: ObservableObject {
         enterStudyWorkspace(topic: newTopic)
     }
 
-    func deleteTopic(_ topic: Topic) {
-        try? database.deleteTopic(id: topic.id)
-        if selectedTopicID == topic.id {
-            selectedTopicID = nil
-        }
+    func deleteNotebooks(_ request: NotebookRemoval) throws {
+        try request.apply(to: database)
+        if request.topics.contains(where: { $0.id == selectedTopicID }) { selectedTopicID = nil }
         reloadLibrary()
     }
 
     func renameTopic(_ topic: Topic, newTitle: String) {
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        try? database.renameTopic(id: topic.id, newTitle: trimmed)
+        do { try database.renameShelfNotebook(topic, title: trimmed) }
+        catch { databaseErrorMessage = error.localizedDescription }
         reloadLibrary()
     }
 
@@ -3959,11 +3958,13 @@ struct MarginGraphApp: App {
                                     model.createTopic()
                                 },
                                 onDeleteTopic: { topic in
-                                    model.deleteTopic(topic)
+                                    do { try model.deleteNotebooks(NotebookRemoval(topics: [topic], counts: model.cardCounts)) }
+                                    catch { model.databaseErrorMessage = error.localizedDescription }
                                 },
                                 onRenameTopic: { topic, newTitle in
                                     model.renameTopic(topic, newTitle: newTitle)
-                                }
+                                },
+                                onDeleteSelection: model.deleteNotebooks
                             )
                         case .review:
                             ReviewDecksView(

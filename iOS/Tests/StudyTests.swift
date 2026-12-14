@@ -6172,3 +6172,28 @@ extension StudyTests {
     XCTAssertFalse(pages.finding)
   }
 }
+
+extension StudyTests {
+  @MainActor
+  func testNotebookRemovalProtectsOpenReadersUntilReleased() throws {
+    let store = Store()
+    let db = try Database(inMemory: true)
+    store.db = db
+    let topic = Topic(title: "Draft")
+    try db.insertTopic(topic)
+    try store.refresh()
+    let request = NotebookRemoval(topics: store.topics, counts: store.counts)
+    var first: Pages? = Pages()
+    var second: Pages? = Pages()
+    store.registerReader(try XCTUnwrap(first), topic: topic.id)
+    store.registerReader(try XCTUnwrap(second), topic: topic.id)
+    first = nil
+    XCTAssertThrowsError(try store.removeNotebooks(request)) { error in
+      XCTAssertEqual(error as? NotebookShelfError, .openReader)
+    }
+    XCTAssertEqual(try db.allTopics().count, 1)
+    second = nil
+    try store.removeNotebooks(request)
+    XCTAssertTrue(store.topics.isEmpty)
+  }
+}

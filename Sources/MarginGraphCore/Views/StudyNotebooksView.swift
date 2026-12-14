@@ -26,11 +26,9 @@ public struct StudyNotebooksView: View {
     @Binding public var isSearchPresented: Bool
     @Binding public var searchQuery: String
 
-    @State private var sortMode: Int = 0 // 0: Recent, 1: Name
-    @State private var filter: String = "All"
-    @State private var topicToRename: Topic? = nil
-    @State private var renameTopicTitle: String = ""
-    @FocusState private var isSearchFieldFocused: Bool
+    @State private var recent = true
+    @State private var menu: NotebookShelfMenu?
+    private let onDeleteSelection: ((NotebookRemoval) throws -> Void)?
 
     public init(
         topics: [Topic],
@@ -41,7 +39,8 @@ public struct StudyNotebooksView: View {
         onOpenTopic: @escaping (Topic) -> Void,
         onCreateTopic: @escaping () -> Void,
         onDeleteTopic: @escaping (Topic) -> Void,
-        onRenameTopic: ((Topic, String) -> Void)? = nil
+        onRenameTopic: ((Topic, String) -> Void)? = nil,
+        onDeleteSelection: ((NotebookRemoval) throws -> Void)? = nil
     ) {
         self.topics = topics
         self.documents = documents
@@ -52,24 +51,7 @@ public struct StudyNotebooksView: View {
         self.onCreateTopic = onCreateTopic
         self.onDeleteTopic = onDeleteTopic
         self.onRenameTopic = onRenameTopic
-    }
-
-    private var sortedTopics: [Topic] {
-        var list = topics
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty {
-            list = list.filter { $0.title.localizedCaseInsensitiveContains(query) }
-        }
-        if sortMode == 0 {
-            return list.sorted {
-                if $0.updatedAt != $1.updatedAt {
-                    return $0.updatedAt > $1.updatedAt
-                }
-                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-            }
-        } else {
-            return list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-        }
+        self.onDeleteSelection = onDeleteSelection
     }
 
     static func matchingDocument(for topic: Topic, documents: [Document]) -> Document? {
@@ -91,208 +73,20 @@ public struct StudyNotebooksView: View {
         }
     }
 
-    private var searchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-
-            TextField("Search notebooks…", text: $searchQuery)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused($isSearchFieldFocused)
-
-            if !searchQuery.isEmpty {
-                Button {
-                    searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-
-            Button("Cancel") {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    searchQuery = ""
-                    isSearchPresented = false
-                    isSearchFieldFocused = false
-                }
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(Color.accentColor)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .padding(.horizontal, 24)
-        .padding(.bottom, 8)
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                isSearchFieldFocused = true
-            }
-        }
-        .onChange(of: isSearchPresented) { presented in
-            if presented {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    isSearchFieldFocused = true
-                }
-            } else {
-                isSearchFieldFocused = false
-            }
-        }
-        .onExitCommand {
-            withAnimation(.easeInOut(duration: 0.15)) {
-                searchQuery = ""
-                isSearchPresented = false
-                isSearchFieldFocused = false
-            }
-        }
-    }
-
-    private func renameTopicSheet(topic: Topic) -> some View {
-        VStack(spacing: 18) {
-            Text("Rename Notebook")
-                .font(.headline)
-
-            TextField("Notebook Title", text: $renameTopicTitle)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 300)
-
-            HStack(spacing: 12) {
-                Button("Cancel") {
-                    topicToRename = nil
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Spacer()
-
-                Button("Rename") {
-                    let trimmed = renameTopicTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        onRenameTopic?(topic, trimmed)
-                    }
-                    topicToRename = nil
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(renameTopicTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .frame(width: 300)
-        }
-        .padding(24)
-    }
-
     public var body: some View {
-        VStack(spacing: 0) {
-            // Top Bar
-            HStack(spacing: 12) {
-                Button(action: onCreateTopic) {
-                    Text("New")
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(.primary)
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Menu {
-                    Button("All") { filter = "All" }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(filter)
-                            .font(.system(size: 13, weight: .regular))
-                        Image(systemName: "arrowtriangle.down.fill")
-                            .font(.system(size: 8))
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .menuStyle(.borderlessButton)
-
-                Spacer()
-
-                Button("Select") {
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-
-                Image(systemName: "list.bullet")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
-
-            if isSearchPresented {
-                searchBar
-            }
-
-            // Subheader: Recent | Name
-            Picker("", selection: $sortMode) {
-                Text("Recent").tag(0)
-                Text("Name").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 190)
-            .padding(.bottom, 18)
-
-            Divider()
-                .background(MarginNoteTheme.separatorColor)
-
-            // Notebooks Grid
-            ScrollView {
-                if sortedTopics.isEmpty {
-                    VStack(spacing: 16) {
-                        Image(systemName: "square.grid.2x2")
-                            .font(.system(size: 48))
-                            .foregroundStyle(.secondary)
-                        Text(searchQuery.isEmpty ? "No Study Notebooks" : "No Notebooks Found")
-                            .font(.headline)
-                            .foregroundStyle(.secondary)
-                        if searchQuery.isEmpty {
-                            Button("New Notebook", action: onCreateTopic)
-                                .buttonStyle(.borderedProminent)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 300)
-                } else {
-                    LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
-                        ForEach(sortedTopics, id: \.id) { topic in
-                            NotebookCardView(
-                                topic: topic,
-                                document: Self.matchingDocument(for: topic, documents: documents),
-                                cardCount: cardCounts[topic.id] ?? 0,
-                                onOpen: { onOpenTopic(topic) },
-                                onRename: {
-                                    renameTopicTitle = topic.title
-                                    topicToRename = topic
-                                },
-                                onDelete: { onDeleteTopic(topic) }
-                            )
-                            .contextMenu {
-                                Button("Open Notebook") { onOpenTopic(topic) }
-                                Divider()
-                                Button("Rename…") {
-                                    renameTopicTitle = topic.title
-                                    topicToRename = topic
-                                }
-                                Divider()
-                                Button("Delete", role: .destructive) { onDeleteTopic(topic) }
-                            }
-                        }
-                    }
-                    .padding(ShelfLayout.padding)
-                }
-            }
+        NotebookBrowser(topics: topics, counts: cardCounts, query: $searchQuery, searching: $isSearchPresented,
+                        recent: $recent, menu: $menu, create: onCreateTopic, open: onOpenTopic,
+                        rename: { onRenameTopic?($0, $1) }, remove: { request in
+            if let onDeleteSelection { try onDeleteSelection(request) }
+            else { request.topics.forEach(onDeleteTopic) }
+        }) { topic, count in
+            NotebookArtwork(document: Self.matchingDocument(for: topic, documents: documents), cardCount: count)
+        } tools: {
+            EmptyView()
         }
         .background(MarginNoteTheme.shelfBackground)
-        .sheet(item: $topicToRename) { topic in
-            renameTopicSheet(topic: topic)
-        }
+        .accessibilityHidden(menu != nil)
+        .notebookMenu($menu)
     }
 }
 
@@ -304,9 +98,7 @@ public struct NotebookCardView: View {
     public var onRename: (() -> Void)?
     public var onDelete: (() -> Void)?
 
-    @State private var isShowingActionCard: Bool = false
-    @State private var loadedThumbnail: NSImage?
-    @State private var thumbnailPath: String?
+    @State private var menu: NotebookShelfMenu?
 
     public init(
         topic: Topic,
@@ -325,66 +117,25 @@ public struct NotebookCardView: View {
     }
 
     public var body: some View {
-        Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 6) {
-                // Notebook Preview Cover
-                ShelfNotebookCover(thumbnail: loadedThumbnail.map { Image(nsImage: $0) }, cardCount: cardCount)
-
-                // Title Below
-                Text(topic.title)
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
-
-                // Cloud & More dots
-                HStack {
-                    Image(systemName: "icloud.fill")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.secondary.opacity(0.6))
-                    Spacer()
-                    Button {
-                        isShowingActionCard.toggle()
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.secondary.opacity(0.75))
-                            .frame(width: 22, height: 16)
-                            .background(isShowingActionCard ? Color.secondary.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 3))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $isShowingActionCard, arrowEdge: .trailing) {
-                        NotebookActionCardView(
-                            topic: topic,
-                            onOpen: {
-                                isShowingActionCard = false
-                                onOpen()
-                            },
-                            onRename: {
-                                isShowingActionCard = false
-                                onRename?()
-                            },
-                            onDelete: {
-                                isShowingActionCard = false
-                                onDelete?()
-                            }
-                        )
-                    }
-                }
-                .padding(.horizontal, 4)
-            }
-            .frame(width: 148)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                onOpen()
-            }
+        NotebookTile(topic: topic, count: cardCount, list: false, selecting: false, selected: false,
+                     menu: $menu, open: onOpen, rename: { onRename?() }, delete: { onDelete?() }) {
+            NotebookArtwork(document: document, cardCount: cardCount)
         }
-        .buttonStyle(.plain)
-        .onAppear { loadThumbnailAsync() }
-        .onChange(of: document?.filePath) { _, _ in loadThumbnailAsync() }
-        .onDisappear { thumbnailPath = nil }
+        .notebookMenu($menu)
+    }
+}
+
+private struct NotebookArtwork: View {
+    let document: Document?
+    let cardCount: Int
+    @State private var loadedThumbnail: NSImage?
+    @State private var thumbnailPath: String?
+
+    var body: some View {
+        ShelfNotebookCover(thumbnail: loadedThumbnail.map { Image(nsImage: $0) }, cardCount: cardCount)
+            .onAppear { loadThumbnailAsync() }
+            .onChange(of: document?.filePath) { _, _ in loadThumbnailAsync() }
+            .onDisappear { thumbnailPath = nil }
     }
 
     private func loadThumbnailAsync() {
@@ -421,98 +172,5 @@ public struct NotebookCardView: View {
         let image = page.thumbnail(of: thumbSize, for: .mediaBox)
         DocumentCoverStore.save(image, path: path, variant: "notebook-v1")
         return image
-    }
-}
-
-public struct NotebookActionCardView: View {
-    public var topic: Topic
-    public var onOpen: () -> Void
-    public var onRename: () -> Void
-    public var onDelete: () -> Void
-
-    @State private var hoveredItem: String? = nil
-
-    public init(
-        topic: Topic,
-        onOpen: @escaping () -> Void,
-        onRename: @escaping () -> Void,
-        onDelete: @escaping () -> Void
-    ) {
-        self.topic = topic
-        self.onOpen = onOpen
-        self.onRename = onRename
-        self.onDelete = onDelete
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            // Open Notebook
-            Button(action: onOpen) {
-                HStack(spacing: 8) {
-                    Image(systemName: "book.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 16)
-                    Text("Open Notebook")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(hoveredItem == "open" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hoveredItem = $0 ? "open" : nil }
-
-            Divider()
-                .padding(.vertical, 2)
-
-            // Rename
-            Button(action: onRename) {
-                HStack(spacing: 8) {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.primary)
-                        .frame(width: 16)
-                    Text("Rename…")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(hoveredItem == "rename" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hoveredItem = $0 ? "rename" : nil }
-
-            Divider()
-                .padding(.vertical, 2)
-
-            // Delete
-            Button(role: .destructive, action: onDelete) {
-                HStack(spacing: 8) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.red)
-                        .frame(width: 16)
-                    Text("Delete")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.red)
-                    Spacer()
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(hoveredItem == "delete" ? Color.red.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hoveredItem = $0 ? "delete" : nil }
-        }
-        .padding(6)
-        .frame(width: 170)
     }
 }

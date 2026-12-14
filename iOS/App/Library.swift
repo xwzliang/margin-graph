@@ -39,6 +39,28 @@ struct MobileApp: App {
 
 @MainActor final class Store: ObservableObject {
   let notebookChanges = PassthroughSubject<(topic: UUID, source: ObjectIdentifier), Never>()
+  // Readers own their pages through sheets, navigation pushes and window
+  // suspension. Weak references protect unsaved drafts without retaining a reader.
+  private struct ReaderRegistration {
+    weak var pages: Pages?
+    let topic: UUID
+  }
+  private var readers: [ReaderRegistration] = []
+
+  func registerReader(_ pages: Pages, topic: UUID) {
+    readers.removeAll { $0.pages == nil || $0.pages === pages }
+    readers.append(ReaderRegistration(pages: pages, topic: topic))
+  }
+
+  func removeNotebooks(_ request: NotebookRemoval) throws {
+    guard !busy, let db else { throw NotebookShelfError.changed }
+    readers.removeAll { $0.pages == nil }
+    let open = Set(readers.map(\.topic))
+    guard open.isDisjoint(with: request.topics.map(\.id)) else { throw NotebookShelfError.openReader }
+    try request.apply(to: db)
+    try refresh()
+  }
+
   let bibliographies = Bibliographies()
   let literatureFolder = LiteratureFolder()
   // The catalog owns every local library, including ones removed from the
@@ -221,6 +243,19 @@ struct MobileApp: App {
           }
           if CommandLine.arguments.contains("-sampleEPUB") {
             load(try sampleEPUB(in: library.root))
+            return
+          }
+          if CommandLine.arguments.contains("-sampleNotebookShelf") {
+            load(try samplePDF()) { book in
+              for name in ["Alpha", "Winter"] {
+                let topic = Topic(title: name, bookMD5List: [book.md5], updatedAt: Date(timeIntervalSince1970: 100))
+                try fixture.insertTopic(topic)
+                if name == "Winter" {
+                  try fixture.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Winter review"))
+                }
+              }
+              try self.refresh()
+            }
             return
           }
           if CommandLine.arguments.contains("-sampleShelfFolders") {
@@ -538,6 +573,7 @@ struct MobileApp: App {
       db = old
       throw error
     }
+    if library.id != next.id { readers.removeAll() }
     library = next
     if !catalog.contains(where: { $0.id == next.id }) { catalog.append(next) }
     removedIDs.remove(next.id)
@@ -687,11 +723,13 @@ struct Shelf: View {
   }
   @State private var showingLibraryMenu = false
   @State private var shelfMenu: ShelfMenuRequest?
-  private var showingShelfMenu: Bool { showingLibraryMenu || shelfMenu != nil }
+  @State private var notebookMenu: NotebookShelfMenu?
+  private var showingShelfMenu: Bool { showingLibraryMenu || shelfMenu != nil || notebookMenu != nil }
 
   private func closeShelfMenu() {
     showingLibraryMenu = false
     shelfMenu = nil
+    notebookMenu = nil
   }
 
   @State private var managingLibraries = false
@@ -931,36 +969,16 @@ struct Shelf: View {
   }
 
   @State private var filter = ""
-  @AppStorage("recentNotebooks") private var recent = true
-
-  private var wideHeader: some View {
-    HStack(spacing: 12) {
-      if tab == .study {
-        Button("New") { creating = "notebook" }.frame(minWidth: 44, minHeight: 44)
-      } else {
-        Text(tab.rawValue).fontWeight(.medium)
-      }
-      Spacer()
-      TextField("Search " + tab.rawValue, text: $filter).textFieldStyle(.roundedBorder)
-        .frame(maxWidth: 230)
-      Spacer()
-      if tab == .study {
-        Picker("Sort notebooks", selection: $recent) {
-          Text("Recent").tag(true)
-          Text("Name").tag(false)
-        }.pickerStyle(.segmented).frame(width: 130)
-      }
-      addMenu(wide: true)
-    }.font(.system(size: 13)).padding(.horizontal, 24).frame(minHeight: 54)
-  }
-
   @ViewBuilder private func section(wide: Bool, short: Bool) -> some View {
     switch tab {
     case .document:
       Bookshelf(current: $folder, shelfMenu: $shelfMenu, importBook: importDocument, importedBook: $importedBook, newPDFs: $newPDFs,
                 wide: wide, short: short, manageLibraries: { managingLibraries = true })
     case .study:
-      NotebookShelf(query: $filter).navigationTitle("Study")
+      NotebookShelf(query: $filter, menu: $notebookMenu, create: { creating = "notebook" },
+                    open: { path.append($0.id) }) {
+        if wide { addMenu(wide: true) }
+      }.navigationTitle("Study")
     case .review:
       ReviewShelf(query: $filter, open: { path.append($0) }) {
         if wide {
@@ -996,14 +1014,6 @@ struct Shelf: View {
               .background(MarginNoteTheme.sidebarBackground.ignoresSafeArea(edges: .bottom))
           }
           VStack(spacing: 0) {
-            if tab == .study {
-              if wide { wideHeader }
-              else {
-                TextField("Search " + tab.rawValue, text: $filter)
-                  .textFieldStyle(.roundedBorder).padding(.horizontal, 16).padding(.vertical, 6)
-              }
-              Divider()
-            }
             section(wide: wide, short: geometry.size.height < 500).frame(maxWidth: .infinity, maxHeight: .infinity)
             #if DEBUG
             if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-sampleDrop"),
@@ -1139,6 +1149,7 @@ struct Shelf: View {
     .disabled(managingLibraries)
     .allowsHitTesting(!managingLibraries)
     .accessibilityHidden(managingLibraries || showingShelfMenu)
+    .notebookMenu($notebookMenu)
     .overlayPreferenceValue(ShelfMenuAnchor.self) { anchor in
       if let shelfMenu {
         ShelfActionPanel(request: shelfMenu, anchor: anchor, close: closeShelfMenu)
@@ -1385,46 +1396,37 @@ private struct ReviewShelf<NewDeck: View>: View {
   }
 }
 
-private struct NotebookShelf: View {
+private struct NotebookShelf<Tools: View>: View {
   @EnvironmentObject private var store: Store
   @Binding var query: String
+  @Binding var menu: NotebookShelfMenu?
+  let create: () -> Void
+  let open: (Topic) -> Void
+  @ViewBuilder let tools: () -> Tools
   @AppStorage("recentNotebooks") private var recent = true
+  @State private var searching = false
 
   var body: some View {
     let books = Dictionary(store.books.map { ($0.md5, $0) }, uniquingKeysWith: { first, _ in first })
-    let topics = store.topics.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
-      .sorted {
-        if recent && $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
-        return $0.title.localizedStandardCompare($1.title) == .orderedAscending
-      }
-    ShelfGrid {
-      ForEach(topics) { topic in
-        let book = topic.lastDocumentMD5.flatMap { books[$0] }
-          ?? topic.bookMD5List.lazy.compactMap { books[$0] }.first
-        let count = store.counts[topic.id, default: 0]
-        let detail = count == 1 ? "1 card" : "\(count) cards"
-        NavigationLink(value: topic.id) {
-          VStack(spacing: 6) {
-            ShelfCover(book: book, notebookCount: count)
-            ShelfTitle(title: topic.title)
-          }.contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(topic.title + ", " + detail)
-          .contextMenu { CopyDeepLink(url: DeepLinkHandler.url(forTopic: topic.id), title: "Copy Notebook Link") }
-      }
-    }.overlay {
-      if topics.isEmpty {
-        ContentUnavailableView(query.isEmpty ? "Create a notebook with +" : "No matching notebooks",
-                               systemImage: "book.closed")
-      }
+    NotebookBrowser(topics: store.topics, counts: store.counts, query: $query, searching: $searching,
+                    recent: $recent, menu: $menu, create: create, open: open, rename: { topic, name in
+      guard !store.busy, let db = store.db else { throw NotebookShelfError.changed }
+      try db.renameShelfNotebook(topic, title: name)
+      try store.refresh()
+    }, remove: store.removeNotebooks) { topic, count in
+      let book = topic.lastDocumentMD5.flatMap { books[$0] }
+        ?? topic.bookMD5List.lazy.compactMap { books[$0] }.first
+      ShelfCover(book: book, notebookCount: count)
+    } tools: {
+      Button {
+        if searching { query = "" }
+        searching.toggle()
+      } label: {
+        Image(systemName: "magnifyingglass").font(.system(size: 14))
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }.accessibilityLabel("Search notebooks")
+      tools()
     }
-      .toolbar {
-        Menu {
-          Picker("Sort notebooks", selection: $recent) {
-            Text("Recently updated").tag(true)
-            Text("Title").tag(false)
-          }
-        } label: { Label("Sort notebooks", systemImage: "arrow.up.arrow.down") }
-      }
   }
 }
 

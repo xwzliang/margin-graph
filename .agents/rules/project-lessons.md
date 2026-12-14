@@ -3896,3 +3896,24 @@ Only cache successful decodes. Check the actual color pattern on a video
 cover after selection and rotation. Wait for the new window orientation
 and a hittable toolbar before tapping. The simulator can report the new
 orientation while its screenshot still shows the previous layout.
+
+### Study shelf selection and notebook deletion
+
+Keep selected notebook IDs independent of the visible results. Select All
+and Deselect All apply to those results, while confirmation includes hidden
+selections and the total number of cards. Freeze the selection at confirmation.
+Check the title, modification time and card count inside one immediate
+transaction before each deletion. A failure on the second notebook must
+restore the first notebook's cards, text index, reviews and deck entries.
+Deleting a notebook must never remove the underlying document or bookmarks.
+
+On iPad, another window may still own an unsaved draft. Track live reader
+owners weakly at the library level. A sheet or navigation push can hide a
+reader without closing it. Exercise deletion after returning to the shelf
+as well as with two live readers for the same notebook.
+
+Enumerating weak NSMapTable keys through allObjects can keep the pages
+alive through the next deletion check. Use native weak references and
+read only the live registrations' topic IDs. Regression-test the retry
+immediately after releasing the last reader, without a delay or run-loop
+turn that would mask a temporary retain.

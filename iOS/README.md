@@ -90,8 +90,17 @@ device builds. The Mac app still builds through Swift Package Manager.
   opens your default, or the first library if there is no other default.
   Removing an explicit default resets it to the first library. The Mac
   Finder action is unavailable for these app-private files.
-- **Study** shows notebook covers and card counts. Sort by title or update
-  date. **Reference** lists saved citations and notebooks without a citation.
+- **Study** shares the Mac notebook grid, list, filters and **Recent** or
+  **Name** sort order. Tap the magnifying glass to search titles. On a short
+  screen, dismiss the keyboard to restore the full header. Tap **New** to
+  create a notebook or the ellipsis to open, rename or delete one. Long
+  press a notebook to copy its link.
+- **Select All** applies to the current results. Filtering keeps earlier
+  selections. Check the number hidden and the card count before confirming
+  deletion. Deleting a notebook permanently removes its cards and review
+  schedules. The source documents, bookmarks and other notebooks remain.
+  Close the notebook in other windows first.
+- **Reference** lists saved citations and notebooks without a citation.
   Tap a row to manage its BibTeX entry or the book icon to open the notebook.
 - In **Reference**, choose **Open Bibliography…** for one or more UTF-8
   `.bib` or `.bibtex` files, or **New Bibliography…** to create one in Files.

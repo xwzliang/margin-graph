@@ -1695,6 +1695,7 @@ struct Reader: View {
       }
     }
     .task(id: topic.id) {
+      store.registerReader(pages, topic: topic.id)
       store.run {
         try refresh(notify: false)
         if (openingLink || initialStudySplit != nil) && !appliedStudyLayout {
