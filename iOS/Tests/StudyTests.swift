@@ -1712,6 +1712,7 @@ extension StudyTests {
       XCTAssertEqual(IncomingDocument(url), ext.hasPrefix("margin") ? .marginNote : .book, ext)
       let type = try XCTUnwrap(UTType(filenameExtension: ext.lowercased()), ext)
       XCTAssertTrue(registered.compactMap { UTType($0) }.contains { type.conforms(to: $0) }, "\(ext) \(type)")
+      XCTAssertTrue(IncomingDocument.openTypes.contains { type.conforms(to: $0) }, "Open Document: \(ext)")
     }
     for name in ["Database.sqlite", "Arbitrary.zip", "App.swift", "Book.pdf.exe"] {
       XCTAssertNil(IncomingDocument(library.root.appending(path: name)))

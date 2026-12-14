@@ -1,5 +1,19 @@
 import SwiftUI
 
+public enum LibraryCommand: String, CaseIterable {
+    case open = "Open Document…"
+    case backup = "Open MarginNote Database or Backup…"
+    case manage = "Manage Libraries…"
+
+    public var shortcut: KeyboardShortcut {
+        switch self {
+        case .open: KeyboardShortcut("o")
+        case .backup: KeyboardShortcut("o", modifiers: [.command, .shift])
+        case .manage: KeyboardShortcut("l", modifiers: [.command, .shift])
+        }
+    }
+}
+
 public enum MainNavigationTab: String, CaseIterable, Identifiable {
     case document = "Document"
     case study = "Study"

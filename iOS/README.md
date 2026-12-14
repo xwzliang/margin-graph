@@ -8,6 +8,12 @@ device builds. The Mac app still builds through Swift Package Manager.
 
 - Start with **Try a sample PDF**, import a FictionBook, Markdown file, plain-text book, unprotected EPUB, unlocked PDF,
   or playable audio or video from Files, or create an empty notebook with **+**.
+- With a hardware keyboard on the shelf or in a notebook, press **⌘O**
+  to open one or more documents from Files. Each opens in its own
+  notebook or an existing one that uses the book. **⇧⌘O** starts the
+  MarginNote database or backup import. On iOS, choose the current
+  library or a new library before selecting the file. **⇧⌘L** opens
+  Manage Libraries. Finish a card title, drawing or selection first.
 - From Files or another app, choose **Share → MarginGraph** (look under
   **More** if needed) to open a book or media file. MarginGraph reads a
   copy into the active library and opens it in the reader. When browsing

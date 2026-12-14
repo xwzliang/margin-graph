@@ -794,6 +794,7 @@ struct Bookshelf: View {
         .padding(.horizontal, 8).padding(.bottom, short ? 0 : (wide ? 20 : 6))
       }
     }
+    .preference(key: LibraryCommandsSuspended.self, value: selecting)
     .navigationDestination(
       isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })
     ) {

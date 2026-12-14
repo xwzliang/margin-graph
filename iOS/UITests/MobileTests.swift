@@ -2358,6 +2358,8 @@ extension MobileTests {
     // One hardware key gives the text field one unambiguous undo step.
     app.typeKey("7", modifierFlags: [])
     XCTAssertEqual(field.value as? String, "7")
+    app.typeKey("l", modifierFlags: [.command, .shift])
+    XCTAssertFalse(app.staticTexts["Manage Libraries"].exists)
     app.typeKey("1", modifierFlags: .command)
     XCTAssertTrue(field.exists, "Changing view must not dismiss a title draft")
     XCTAssertEqual(field.value as? String, "7")
@@ -7593,8 +7595,12 @@ extension MobileTests {
       add(shot)
     }
     _ = button("book-Field notes")
+    if phone {
+      XCTAssertFalse(app.buttons["Manage Libraries…"].exists, "The shortcut must not expose a second menu button")
+    }
     openShelfMenu(phone ? "Libraries" : "Library options", in: app)
     let manage = button("Manage Libraries…")
+    XCTAssertTrue(manage.isHittable, manage.debugDescription)
     XCTAssertLessThan(button("Import MarginNote 3…").frame.midY, button("Archive").frame.midY)
     XCTAssertLessThan(button("Archive").frame.midY, button("Reading").frame.midY)
     XCTAssertLessThan(button("Reading").frame.midY, manage.frame.midY)
@@ -7980,6 +7986,92 @@ extension MobileTests {
     device.orientation = pad ? .portrait : .landscapeLeft
     XCTAssertTrue(book.waitForExistence(timeout: 5))
     XCTAssertTrue(book.isHittable)
+  }
+
+  func testOpenDocumentsKeepsBatchFolder() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-dropIntoFolder", "-sampleOpenDocuments"]
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    app.buttons["folder-Reading"].tap()
+    XCTAssertTrue(app.staticTexts["No books here"].waitForExistence(timeout: 5))
+    app.typeKey(.command, modifierFlags: [])
+    app.typeKey("o", modifierFlags: .command)
+    XCTAssertTrue(app.buttons["Document tab Numbered field notes"].waitForExistence(timeout: 15))
+    app.buttons["Back"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["book-Numbered field notes"].waitForExistence(timeout: 8))
+    XCTAssertFalse(book.exists, "Reopening the original must not move it or redirect the rest of the batch")
+  }
+
+  func testLibraryFileShortcuts() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleLibraryMove", "-sampleMarginNote"]
+    app.launch()
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func checkManager(_ name: String) {
+      app.typeKey("l", modifierFlags: [.command, .shift])
+      let title = app.staticTexts["Manage Libraries"].firstMatch
+      XCTAssertTrue(title.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.staticTexts["Archive"].exists && app.staticTexts["Reading"].exists)
+      for label in ["Add Library…", "Done"] {
+        let button = app.buttons[label].firstMatch
+        XCTAssertTrue(app.frame.contains(button.frame))
+        XCTAssertTrue(button.isHittable)
+      }
+      capture(name)
+      app.buttons["Done"].firstMatch.tap()
+      XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+    }
+    func cancelOpen() {
+      app.typeKey("o", modifierFlags: .command)
+      let cancel = app.buttons["Cancel"].firstMatch
+      XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+      XCTAssertFalse(app.alerts["Import MarginNote 3"].exists)
+      cancel.tap()
+      XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+    }
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    app.typeKey(.command, modifierFlags: [])
+    checkManager("Library manager from shelf")
+    cancelOpen()
+    XCTAssertTrue(book.isHittable)
+    book.tap()
+    let document = app.buttons["Document Options"].firstMatch
+    XCTAssertTrue(document.waitForExistence(timeout: 8))
+    notebookDocumentAction("Next page", in: app)
+    let second = pdfTab(at: "2 / 2", in: app)
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    checkManager("Library manager from reader")
+    cancelOpen()
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    let destination = app.alerts["Import MarginNote 3"]
+    app.typeKey("o", modifierFlags: [.command, .shift])
+    XCTAssertTrue(destination.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(destination.frame))
+    XCTAssertTrue(destination.buttons["New Library"].isHittable)
+    capture("Backup destination from reader")
+    destination.buttons["Cancel"].tap()
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    app.typeKey("o", modifierFlags: [.command, .shift])
+    XCTAssertTrue(destination.waitForExistence(timeout: 5))
+    destination.buttons["Current Library"].tap()
+    XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 12))
+    chooseStudyMode("Outline", in: app)
+    XCTAssertTrue(app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS 'Archive card'")).firstMatch.waitForExistence(timeout: 6))
   }
 
   func testShelfPresentsBookPicker() {

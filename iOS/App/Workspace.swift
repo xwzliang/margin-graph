@@ -375,6 +375,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
     // binding only when the gesture ends.
     let widthRatio = widthFraction
     let heightRatio = heightFraction
+    let shortcutsEnabled = allowViewShortcuts && !drawing && !editingPage && !findingText.wrappedValue && menuAnchor == nil
     GeometryReader { geometry in
       let size = geometry.size
       let wide = PaneSplit.fits(size, across: true)
@@ -485,7 +486,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         }
       }.frame(width: size.width, height: size.height, alignment: .topLeading)
       .background {
-        if allowViewShortcuts && !drawing && !editingPage && !findingText.wrappedValue && menuAnchor == nil {
+        if shortcutsEnabled {
           NotebookViewShortcuts(layout: actions, hasSource: hasSource)
         }
       }
@@ -509,6 +510,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         if canSplit && wide { visible.wrappedValue = true } else { mode = "Read" }
       }
     }
+    .preference(key: LibraryCommandsSuspended.self, value: !shortcutsEnabled)
     .onChange(of: mode) { findingText.wrappedValue = false }
   }
 }

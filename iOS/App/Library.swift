@@ -637,13 +637,13 @@ struct Shelf: View {
     picking = true
   }
 
-  private func openFile(_ url: URL) {
+  private func openFile(_ url: URL, destinationFolder: UUID?) {
     switch IncomingDocument(url) {
     case .marginNote:
       incomingPackage = url
       choosingDestination = true
     case .book:
-      store.importDocument(url, folder: tab == .document ? folder : nil) { book, added in
+      store.importDocument(url, folder: destinationFolder) { book, added in
         let topic = try store.openBook(book)
         tab = .document
         filter = ""
@@ -671,7 +671,7 @@ struct Shelf: View {
                 : lib.id == store.defaultLibraryID ? "star.fill" : "books.vertical")
           }
         }
-        Button("Manage Libraries…", systemImage: "gearshape") { managingLibraries = true }
+        Button(LibraryCommand.manage.rawValue, systemImage: "gearshape") { managingLibraries = true }
         if let target = store.defaultLibrary, target.id != store.library.id {
           Button("Switch to Default Library", systemImage: "house.fill") { store.open(target) }
         }
@@ -1088,6 +1088,7 @@ struct Shelf: View {
         Button("Cancel", role: .cancel) {}
       }
     }
+    .disabled(managingLibraries)
     .allowsHitTesting(!managingLibraries)
     .accessibilityHidden(managingLibraries)
     .overlay {
@@ -1139,8 +1140,10 @@ struct Shelf: View {
       filter = ""
       path = NavigationPath([ImportedStudy(topic: topic)])
     })
-    .modifier(NotebookNavigation(createdTopic: $createdTopic, mountedLibrary: mountedLibrary,
-                                 blocked: managingLibraries || choosingDestination || pending != nil || newPDFs != nil,
+    .modifier(NotebookNavigation(createdTopic: $createdTopic, managingLibraries: $managingLibraries,
+                                 choosingDestination: $choosingDestination, mountedLibrary: mountedLibrary,
+                                 folder: tab == .document ? folder : nil,
+                                 blocked: picking || pickingPackage || pending != nil || newPDFs != nil,
                                  openFile: openFile) { destination in
       tab = .study
       filter = ""

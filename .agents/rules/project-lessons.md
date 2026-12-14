@@ -3797,3 +3797,24 @@ the toolbar opened the sidebar. Give the shortcut the identity of its
 current action, including changes caused by resizing. In UI tests, check
 the sidebar search field after toggling twice and verify that the original
 PDF page returns. A selected Outline icon alone also matches the wrong list.
+
+### Open Document in a notebook window
+
+Use the Mac File menu titles and keys for the window's commands. The
+shelf Import button only adds a book. Open Document must also navigate
+to it. Deliver picker results through the window's existing Open In
+queue so conversions, highlight questions and package prompts finish
+in order. Save the library and folder for the whole selection. Opening
+a duplicate first can change the displayed folder before the next file
+starts. Never move the duplicate or import later files into that folder.
+
+The library manager is an in-window overlay. Disable underlying controls
+while it is open and suspend file shortcuts during inline edits, ink and
+selections. Test the manager from page two as well as from the shelf,
+including cancellation, title undo and a populated library list.
+
+On iOS 18.1 a zero-sized SwiftUI keyboard shortcut named Manage Libraries…
+appeared as a second accessibility button with an infinite origin, even
+with accessibilityHidden on the button and its stack. Register the keys
+on the window's root controller instead. Check that the phone exposes no
+such button before the menu opens and that its menu row is hittable.

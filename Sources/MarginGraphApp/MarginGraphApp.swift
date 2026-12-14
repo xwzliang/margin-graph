@@ -4147,15 +4147,15 @@ struct MarginGraphApp: App {
         .defaultSize(width: 1440, height: 920)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Open Document…") {
+                Button(LibraryCommand.open.rawValue) {
                     model.openDocumentPicker(attachToTopic: false)
                 }
-                .keyboardShortcut("o", modifiers: .command)
+                .keyboardShortcut(LibraryCommand.open.shortcut)
 
-                Button("Open MarginNote Database or Backup…") {
+                Button(LibraryCommand.backup.rawValue) {
                     model.openMarginNoteBackupPicker()
                 }
-                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .keyboardShortcut(LibraryCommand.backup.shortcut)
 
                 Divider()
 
@@ -4170,10 +4170,10 @@ struct MarginGraphApp: App {
 
                 Divider()
 
-                Button("Manage Libraries…") {
+                Button(LibraryCommand.manage.rawValue) {
                     model.isShowingManageLibraries = true
                 }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .keyboardShortcut(LibraryCommand.manage.shortcut)
 
                 if !model.recentDatabasePaths.isEmpty {
                     Menu("Open Recent Library") {

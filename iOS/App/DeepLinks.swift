@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 enum IncomingDocument {
   case book, marginNote
 
+  static let openTypes = MobileEBook.importTypes + ["marginpkg", "marginnotes", "marginbackup", "marginbackupall"]
+    .compactMap { UTType(filenameExtension: $0) }
+
   init?(_ url: URL) {
     guard url.isFileURL else { return nil }
     switch url.pathExtension.lowercased() {
@@ -105,20 +108,99 @@ struct CheckingAnnotations: PreferenceKey {
   }
 }
 
+// A sheet owns its own key commands. Inline drafts and selections need
+// the same protection even though they don't present a view controller.
+struct LibraryCommandsSuspended: PreferenceKey {
+  static let defaultValue = false
+  static func reduce(value: inout Bool, nextValue: () -> Bool) {
+    value = nextValue() || value
+  }
+}
+
+// A zero-sized SwiftUI shortcut button can shadow the real Manage Libraries
+// action in the accessibility tree. Register directly on the receiving
+// window's controller without taking first responder from the current pane.
+private struct LibraryKeys: UIViewRepresentable {
+  let enabled: Bool
+  let perform: (LibraryCommand) -> Void
+
+  final class Host: UIView {
+    static let active = NSMapTable<UIWindow, Host>.weakToWeakObjects()
+    private weak var controller: UIViewController?
+    var action: ((LibraryCommand) -> Void)? { didSet { updateCommands() } }
+    private lazy var commands = LibraryCommand.allCases.map { item in
+      let key = item.shortcut
+      var flags: UIKeyModifierFlags = .command
+      if key.modifiers.contains(.shift) { flags.insert(.shift) }
+      let command = UIKeyCommand(input: String(key.key.character), modifierFlags: flags,
+                                 action: #selector(UIWindow.performLibraryCommand(_:)))
+      command.discoverabilityTitle = item.rawValue
+      return command
+    }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      updateCommands()
+    }
+
+    private func updateCommands() {
+      let next = action == nil ? nil : window?.rootViewController
+      guard next !== controller else { return }
+      if let controller {
+        commands.forEach(controller.removeKeyCommand)
+        if let prior = controller.viewIfLoaded?.window, Self.active.object(forKey: prior) === self {
+          Self.active.removeObject(forKey: prior)
+        }
+      }
+      controller = next
+      if let next, let window {
+        Self.active.setObject(self, forKey: window)
+        commands.forEach(next.addKeyCommand)
+      }
+    }
+  }
+
+  func makeUIView(context: Context) -> Host { Host() }
+  func updateUIView(_ view: Host, context: Context) { view.action = enabled ? perform : nil }
+  static func dismantleUIView(_ view: Host, coordinator: ()) { view.action = nil }
+}
+
+private extension UIWindow {
+  @objc func performLibraryCommand(_ command: UIKeyCommand) {
+    guard let root = rootViewController, root.presentedViewController == nil, root.transitionCoordinator == nil,
+          let host = LibraryKeys.Host.active.object(forKey: self), host.window === self,
+          let item = LibraryCommand.allCases.first(where: {
+            String($0.shortcut.key.character) == command.input
+              && $0.shortcut.modifiers.contains(.shift) == command.modifierFlags.contains(.shift)
+          }) else { return }
+    host.action?(item)
+  }
+}
+
 struct NotebookNavigation: ViewModifier {
   @EnvironmentObject private var store: Store
   @State private var probe = PresentationWindow.Probe()
   @State private var pending: [Request] = []
   @State private var checkingAnnotations = false
+  @State private var suspended = false
+  @State private var pickingDocuments = false
+  @State private var pickerTarget: (library: UUID, folder: UUID?)?
   @Binding var createdTopic: UUID?
+  @Binding var managingLibraries: Bool
+  @Binding var choosingDestination: Bool
   let mountedLibrary: UUID?
+  let folder: UUID?
   let blocked: Bool
-  let openFile: (URL) -> Void
+  let openFile: (URL, UUID?) -> Void
   let open: (NavigationPath) -> Void
 
+  private var available: Bool {
+    mountedLibrary == store.library.id && store.db != nil && !store.busy && store.error == nil
+      && !blocked && !checkingAnnotations && !managingLibraries && !choosingDestination && !pickingDocuments
+  }
+
   private var ready: UUID? {
-    guard mountedLibrary == store.library.id, store.db != nil, !store.busy,
-          store.error == nil, !blocked, !checkingAnnotations else { return nil }
+    guard available else { return nil }
     return pending.first?.id ?? createdTopic.flatMap { id in
       store.topics.contains(where: { $0.id == id }) ? id : nil
     }
@@ -129,11 +211,53 @@ struct NotebookNavigation: ViewModifier {
     let url: URL
     var sourceDocument: UUID?
     var library: UUID?
+    var folder: UUID?
+  }
+
+  private func enqueue(_ urls: [URL]) {
+    guard let target = pickerTarget else { return }
+    // Opening a duplicate can navigate to its original folder. Keep the
+    // destination chosen for the whole batch before opening the first file.
+    pending.append(contentsOf: urls.map { Request(url: $0, library: target.library, folder: target.folder) })
+  }
+
+  private func showPicker() {
+    pickerTarget = (store.library.id, folder)
+    #if DEBUG
+    if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-sampleOpenDocuments") {
+      store.run {
+        let original = URL.temporaryDirectory.appending(path: "Field notes.pdf")
+        enqueue([original, try samplePDF(numbered: true)])
+      }
+      return
+    }
+    #endif
+    pickingDocuments = true
+  }
+
+  // Register once per window, including when the shelf is behind a reader.
+  // Reuse the Open In queue so each selection waits for the previous
+  // document's copy, conversion and highlight questions to finish.
+  private var commands: some View {
+    LibraryKeys(enabled: available && !suspended && pending.isEmpty && createdTopic == nil) { command in
+      switch command {
+      case .open: showPicker()
+      case .backup: choosingDestination = true
+      case .manage: managingLibraries = true
+      }
+    }
+    .frame(width: 0, height: 0).allowsHitTesting(false)
+    .fileImporter(isPresented: $pickingDocuments, allowedContentTypes: IncomingDocument.openTypes,
+                  allowsMultipleSelection: true) { result in
+      store.run { enqueue(try result.get()) }
+    }
   }
 
   func body(content: Content) -> some View {
     content
       .onPreferenceChange(CheckingAnnotations.self) { checkingAnnotations = $0 }
+      .onPreferenceChange(LibraryCommandsSuspended.self) { suspended = $0 }
+      .background { commands }
       .background(PresentationWindow(probe: probe).frame(width: 0, height: 0).allowsHitTesting(false))
       .environment(\.openReviewPassage) { card, book in
         pending.append(Request(url: card.deepLinkURL, sourceDocument: book.id, library: store.library.id))
@@ -141,7 +265,7 @@ struct NotebookNavigation: ViewModifier {
       .onOpenURL { url in
         guard url.isFileURL || url.scheme?.lowercased() == "margin-graph" else { return }
         // A cold launch may deliver the URL before the startup library opens.
-        pending.append(Request(url: url, library: store.db == nil ? nil : store.library.id))
+        pending.append(Request(url: url, library: store.db == nil ? nil : store.library.id, folder: folder))
       }
       .task(id: ready) {
         guard let delivery = ready else { return }
@@ -161,7 +285,7 @@ struct NotebookNavigation: ViewModifier {
                 return
               }
               if request.url.isFileURL {
-                openFile(request.url)
+                openFile(request.url, request.folder)
                 return
               }
               store.run {
