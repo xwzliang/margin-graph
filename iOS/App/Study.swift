@@ -567,6 +567,7 @@ struct MapCardLabel: View {
 // scroll position to reveal a short field, or the insertion point in a tall one.
 private struct CardWritingViewport: UIViewRepresentable {
   final class Probe: UIView {
+    private var lastSize: CGSize = .zero
     private weak var input: UIView?
     private var keyboardFrame: CGRect?
 
@@ -583,6 +584,19 @@ private struct CardWritingViewport: UIViewRepresentable {
       }
       events.addObserver(self, selector: #selector(keyboardChanged),
                          name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+      events.addObserver(self, selector: #selector(keyboardChanged),
+                         name: UIResponder.keyboardDidShowNotification, object: nil)
+    }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard lastSize != bounds.size else { return }
+      lastSize = bounds.size
+      if input?.isFirstResponder == true { scheduleReveal() }
+    }
+
+    private func scheduleReveal() {
+      DispatchQueue.main.async { [weak self] in self?.reveal() }
     }
 
     @objc private func editing(_ event: Notification) {
@@ -590,14 +604,14 @@ private struct CardWritingViewport: UIViewRepresentable {
             field.isFirstResponder, field.isDescendant(of: scroll),
             bounds.intersects(field.convert(field.bounds, to: self)) else { return }
       input = field
-      reveal()
+      scheduleReveal()
     }
 
     @objc private func keyboardChanged(_ event: Notification) {
       guard let window, (event.object as? UIScreen).map({ $0 === window.screen }) != false,
             let frame = event.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
       keyboardFrame = frame
-      reveal()
+      scheduleReveal()
     }
 
     private func reveal() {
@@ -607,13 +621,27 @@ private struct CardWritingViewport: UIViewRepresentable {
       let keyboard = keyboardFrame.map { window.convert($0, from: window.screen.coordinateSpace) }
         ?? window.keyboardLayoutGuide.layoutFrame
       let viewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
-      let box = field.convert(field.bounds, to: window)
+      // A SwiftUI TextEditor can give its UITextView a taller temporary
+      // frame than the writing box while a fitted sheet is resizing.
+      let box = field.convert(field.bounds, to: window).intersection(convert(bounds, to: window))
+      guard !box.isEmpty else { return }
       guard !keyboard.isEmpty, keyboard.minY < window.bounds.maxY - window.safeAreaInsets.bottom,
             keyboard.maxX > box.minX, keyboard.minX < box.maxX, keyboard.maxY > box.minY else { return }
       let bottom = min(viewport.maxY, keyboard.minY) - 8
       let top = viewport.minY + 8
       guard bottom > top else { return }
-      let target = box.height <= bottom - top ? box : field.convert(text.caretRect(for: selection.end), to: window)
+      let available = bottom - top
+      let target: CGRect
+      if box.height <= available {
+        target = box
+      } else {
+        let caret = field.convert(text.caretRect(for: selection.end), to: window)
+        // If editing the beginning of a tall field, reveal the first
+        // screenful instead of leaving empty space above a single line.
+        target = caret.maxY <= box.minY + available
+          ? CGRect(x: box.minX, y: box.minY, width: box.width, height: available)
+          : caret
+      }
       let delta = target.maxY > bottom ? target.maxY - bottom : min(0, target.minY - top)
       guard abs(delta) > 1 else { return }
       let minY = -scroll.adjustedContentInset.top
@@ -840,11 +868,13 @@ struct Editor: View {
               Spacer(minLength: 4)
               Button(action: openFormatting) {
                 ViewThatFits(in: .horizontal) {
-                  Label("Formatted notes", systemImage: "textformat").fixedSize()
+                  Label("Formatted notes", systemImage: "textformat").labelStyle(.titleAndIcon).fixedSize()
                   Image(systemName: "textformat")
                 }
                 .font(.subheadline)
-                .frame(minWidth: 44, minHeight: 44)
+                // Keep ViewThatFits from taking half the proposed form
+                // height on a fitted iPad sheet.
+                .frame(minWidth: 44).frame(height: 44)
                 .contentShape(Rectangle())
               }
               .buttonStyle(.borderless)
@@ -856,6 +886,7 @@ struct Editor: View {
                   .scrollContentBackground(.hidden)
                   .accessibilityLabel("Comments & Notes")
                   .modifier(CardWritingBox(minHeight: 110))
+                  .frame(height: 110)
               } else if let inlineDraft, !inlineDraft.readOnly {
                 NoteSurface(draft: inlineDraft) { text in
                   if card.notesText != text { card.notesText = text }

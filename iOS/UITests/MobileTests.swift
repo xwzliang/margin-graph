@@ -5448,8 +5448,11 @@ private func assertWritingFieldVisible(_ field: XCUIElement, in app: XCUIApplica
     let visibleHeight = min(field.frame.maxY, bottom) - max(field.frame.minY, top)
     return visibleHeight > 0 && visibleHeight >= min(80, field.frame.height, bottom - top - 8)
   }
-  XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: fits, object: app)], timeout: 4),
-                 .completed, "Input \(field.frame), header \(header.frame), keyboard \(keyboard.frame)", file: file, line: line)
+  let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: fits, object: app)], timeout: 4)
+  if result != .completed {
+    let bar = done.exists ? done.frame : .null
+    XCTFail("Input \(field.frame), header \(header.frame), keyboard \(keyboard.frame), Done \(bar)", file: file, line: line)
+  }
 }
 
 private func tapCardEditorButton(_ label: String, in app: XCUIApplication,
@@ -5466,7 +5469,7 @@ private func tapCardEditorButton(_ label: String, in app: XCUIApplication,
       let keyboard = app.keyboards.firstMatch
       let bottom = keyboard.exists ? min(bounds.maxY, keyboard.frame.minY) : bounds.maxY
       let visible = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
-      if button.exists && button.isHittable && visible.contains(button.frame) { break }
+      if button.exists && visible.contains(button.frame) && button.isHittable { break }
       let down = button.exists && button.frame.midY < visible.midY
       let shift = min(150, visible.height / 3)
       let origin = app.coordinate(withNormalizedOffset: .zero)
@@ -7267,6 +7270,7 @@ extension MobileTests {
     XCTAssertEqual(notes.value as? String, "What did we see?")
     XCTAssertLessThan(blue.frame.maxY, title.frame.minY)
     XCTAssertLessThan(title.frame.maxY, notes.frame.minY)
+    XCTAssertLessThanOrEqual(notes.frame.minY - title.frame.maxY, 90, "Unexpected gap above notes")
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Card editor layout"
     shot.lifetime = .keepAlways

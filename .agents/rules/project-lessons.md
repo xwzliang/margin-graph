@@ -3761,3 +3761,24 @@ layouts. Scope automation to the intended scene, restore its study pane
 when needed, and verify the first reader again after closing the second.
 An interrupted Split View run can restore two identical test shelves.
 The first shelf can start before the second scene is connected.
+
+### Check the visible writing box after sheet layout
+
+On the landscape Mini, the underlying text view measured 182 points high
+during editing while the rendered notes field was only 98 points high.
+The 158-point space above the keyboard could fit the field. Tracking only
+the caret left the second paragraph just above the Done bar and hid the
+bottom of the box. Intersect the field with its SwiftUI container and
+check again after layout changes. Reveal the beginning of a tall field
+when editing there, and follow the caret farther down.
+
+Use the keyboard notification in window coordinates. A keyboard layout
+guide can still have a zero frame at that point. Verify inputs against
+both the keyboard and its accessory. Scroll an offscreen Formatted notes
+button into the form viewport before asking XCTest for a hit point.
+
+Check the plain card again after cancelling a draft on the Mini. A
+horizontal ViewThatFits in the formatting button can expand vertically
+inside a fitted form. Bound the accessory row and plain writing box so
+the title, notes and tags retain their spacing. Exercise tag entry after
+reopening and check that the action stays inside the form after rotation.
