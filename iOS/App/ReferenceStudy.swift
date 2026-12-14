@@ -101,7 +101,7 @@ struct ReferenceStudySection: View {
         if !Task.isCancelled { failure = error.localizedDescription }
       }
     }
-    .sheet(isPresented: $linking) {
+    .fullScreenCover(isPresented: $linking) {
       ReferenceNotebookPicker(topics: store.topics, cardCounts: store.counts,
                               selectedID: target?.topic?.id, canReset: target?.isSaved == true) { topic in
         guard let db = store.db else { throw ReferenceStudyError.cannotOpenNotebook }

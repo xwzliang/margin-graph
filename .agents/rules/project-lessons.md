@@ -1880,6 +1880,12 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   saved tabs, external edits and rotation with temporary bibliographies.
 
 ### Reference study links across platforms
+- Keep the notebook picker selection independent of the filtered rows and
+  the search field mounted during keyboard and rotation changes. In a short
+  window, let a row tap or Done restore the footer. Check the heading, rows
+  and buttons against the Mac panel insets. On iOS a full-screen cover's
+  accessibility group can report the entire window even when the visible
+  panel is narrower.
 - Resolve saved notebook and document choices before automatic guesses. Share
   ranking and ambiguity handling, but check readability at the mobile library
   source URL because a stored desktop path may point outside the iOS sandbox.

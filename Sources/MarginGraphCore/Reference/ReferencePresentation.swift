@@ -159,48 +159,167 @@ public struct ReferenceNotebookPicker: View {
             }
     }
 
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Link Study Notebook").font(.headline)
-            TextField("Search notebooks", text: $search)
+    static let panelSize = CGSize(width: 480, height: 420)
+    static let inset: CGFloat = 20
+
+    private var title: some View {
+        Text("Link Study Notebook")
             #if os(iOS)
-                .textFieldStyle(.roundedBorder)
+            .font(.system(size: textSize, weight: .bold))
+            #else
+            .font(.headline)
             #endif
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func label(_ topic: Topic) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(topic.title)
+            Text("Cards: \(cardCounts[topic.id, default: 0]) · Created \(topic.createdAt.formatted(date: .abbreviated, time: .omitted))")
+                #if os(iOS)
+                .font(.system(size: detailSize))
+                .foregroundStyle(topic.id == selectedID && !searching ? Color.white.opacity(0.85) : .secondary)
+                #else
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                #endif
+        }
+        .padding(.vertical, 3)
+    }
+
+    public var body: some View {
+        #if os(iOS)
+        GeometryReader { bounds in
+            let size = Self.panelSize
+            let height = min(size.height, max(0, bounds.size.height - 16))
+            panel(height: height)
+                .frame(width: min(size.width, max(0, bounds.size.width - 16)), height: height)
+                .background {
+                    RoundedRectangle(cornerRadius: 14).fill(Color(uiColor: .systemBackground))
+                        .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(.black.opacity(0.3), ignoresSafeAreaEdges: .all)
+        .presentationBackground(.clear)
+        .accessibilityAction(.escape) { dismiss() }
+        #else
+        VStack(alignment: .leading, spacing: 12) {
+            title
+            TextField("Search notebooks", text: $search)
             List(selection: $selectedID) {
                 ForEach(matchingTopics) { topic in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(topic.title)
-                        Text("Cards: \(cardCounts[topic.id, default: 0]) · Created \(topic.createdAt.formatted(date: .abbreviated, time: .omitted))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 3)
-                    #if os(iOS)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                    #endif
-                    .tag(topic.id)
-                    .accessibilityIdentifier("link-notebook-" + topic.title)
+                    label(topic).tag(topic.id)
+                        .accessibilityIdentifier("link-notebook-" + topic.title)
                 }
             }
             if let errorMessage {
                 Text(errorMessage).font(.callout).foregroundStyle(.secondary)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack { resetButton; Spacer(); confirmation }
-                VStack(alignment: .leading) {
-                    resetButton
-                    HStack { Spacer(); confirmation }
+            footer
+        }
+        .padding(Self.inset)
+        .frame(width: Self.panelSize.width, height: Self.panelSize.height)
+        #endif
+    }
+
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .caption) private var detailSize: CGFloat = 10
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+    @FocusState private var searching: Bool
+
+    private func panel(height: CGFloat) -> some View {
+        // Keep the same field mounted while the keyboard moves the panel.
+        // On a landscape phone leave room for a result and a way to finish typing.
+        let compact = height < 240
+        let editingInShortWindow = compact && searching
+        return VStack(alignment: .leading, spacing: 0) {
+            if !editingInShortWindow { title }
+            HStack(spacing: 8) {
+                TextField("Search notebooks", text: $search)
+                    .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($searching)
+                    .submitLabel(.done)
+                    .onSubmit { searching = false }
+                    .padding(.horizontal, 4).padding(.vertical, 2)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 2)
+                            .stroke(searching ? ShelfButtonStyle.blue.opacity(0.5) : Color(uiColor: .separator),
+                                    lineWidth: searching ? 3 : 0.5)
+                            .allowsHitTesting(false)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .onTapGesture { searching = true }
+                if editingInShortWindow {
+                    Button("Done") { searching = false }
+                        .accessibilityIdentifier("finish-notebook-search")
                 }
             }
+            notebookList(compact: compact)
+            if !editingInShortWindow { footer }
         }
-        .padding(20)
-        #if os(macOS)
-        .frame(width: 480, height: 420)
-        #else
-        .buttonStyle(.bordered)
-        .controlSize(.large)
-        #endif
+        .padding(.horizontal, Self.inset)
+        .padding(.top, compact ? 4 : Self.inset)
+        .padding(.bottom, compact ? 4 : 8)
+        .font(.system(size: textSize))
+        .buttonStyle(ShelfButtonStyle())
+    }
+
+    private func notebookList(compact: Bool) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    if let errorMessage {
+                        Text(errorMessage).foregroundStyle(.secondary).id("link.error")
+                    }
+                    ForEach(matchingTopics) { topic in
+                        let selected = topic.id == selectedID
+                        let highlight = searching ? Color(uiColor: .systemGray4) : Color(red: 0.16, green: 0.35, blue: 0.83)
+                        Button {
+                            selectedID = topic.id
+                            searching = false
+                        } label: {
+                            HStack {
+                                label(topic)
+                                if selected && differentiate { Image(systemName: "checkmark").accessibilityHidden(true) }
+                            }
+                            .foregroundStyle(selected && !searching ? Color.white : .primary)
+                            .padding(.horizontal, 6)
+                            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                            .background(selected ? highlight : .clear, in: RoundedRectangle(cornerRadius: 5))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("link-notebook-" + topic.title)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, compact ? 0 : 10)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                if let selectedID { proxy.scrollTo(selectedID, anchor: .center) }
+            }
+            .onChange(of: errorMessage) { _, message in
+                if message != nil { proxy.scrollTo("link.error") }
+            }
+        }
+    }
+    #endif
+
+    private var footer: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { resetButton; Spacer(); confirmation }
+            VStack(alignment: .leading, spacing: 0) {
+                resetButton
+                HStack { Spacer(); confirmation }
+            }
+        }
     }
 
     @ViewBuilder private var resetButton: some View {
@@ -214,6 +333,9 @@ public struct ReferenceNotebookPicker: View {
         }
         .keyboardShortcut(.defaultAction)
         .disabled(selectedID == nil)
+        #if os(iOS)
+        .buttonStyle(ShelfButtonStyle(kind: .prominent, compact: true))
+        #endif
     }
 
     private func finish(_ topic: Topic?) {

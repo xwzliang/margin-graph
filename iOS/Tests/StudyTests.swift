@@ -5027,6 +5027,45 @@ extension StudyTests {
     XCTAssertTrue(FileManager.default.fileExists(atPath: pdf.path))
   }
 
+  @MainActor func testReferenceNotebookSearchLeavesRoomForResultsAboveKeyboard() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let topic = Topic(title: "Winter")
+    let picker = ReferenceNotebookPicker(topics: [topic], cardCounts: [:], selectedID: topic.id,
+                                         canReset: true) { _ in XCTFail("Typing must not save a link") }
+    // Leave only the height above a landscape phone keyboard, even with a hardware keyboard.
+    window.rootViewController = UIHostingController(rootView: picker.frame(height: 156))
+    window.makeKeyAndVisible()
+    func find<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
+      if let match = view as? T { return match }
+      // UITextField has its own single-line scroll view.
+      if view is UITextField { return nil }
+      return view.subviews.lazy.compactMap { find(type, in: $0) }.first
+    }
+    func settle() async throws {
+      window.layoutIfNeeded()
+      try await Task.sleep(for: .milliseconds(100))
+      window.layoutIfNeeded()
+    }
+    try await settle()
+    let field = try XCTUnwrap(find(UITextField.self, in: window))
+    XCTAssertTrue(field.becomeFirstResponder())
+    try await settle()
+    field.insertText("win")
+    try await settle()
+    XCTAssertTrue(field.isFirstResponder)
+    XCTAssertEqual(field.text, "win")
+    let results = try XCTUnwrap(find(UIScrollView.self, in: window))
+    XCTAssertGreaterThanOrEqual(results.bounds.height, 46)
+    XCTAssertLessThanOrEqual(field.convert(field.bounds, to: window).maxY,
+                             results.convert(results.bounds, to: window).minY)
+    XCTAssertTrue(field.resignFirstResponder())
+    try await settle()
+    XCTAssertEqual(find(UITextField.self, in: window)?.text, "win")
+  }
+
   @MainActor func testReferenceStudyNavigation() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

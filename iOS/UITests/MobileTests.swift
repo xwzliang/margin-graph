@@ -7782,6 +7782,107 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testReferenceNotebookPickerAcrossRotation() {
+    checkReferenceNotebookPicker(largeText: false)
+  }
+
+  func testReferenceNotebookPickerAtLargeText() {
+    checkReferenceNotebookPicker(largeText: true)
+  }
+
+  private func checkReferenceNotebookPicker(largeText: Bool) {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-sampleNotebookShelf"]
+    if largeText {
+      app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+    }
+    app.launch()
+    openStudy(app)
+    let heading = app.staticTexts["Link Study Notebook"].firstMatch
+    let field = app.textFields["Search notebooks"].firstMatch
+    let winter = app.buttons["link-notebook-Winter"].firstMatch
+    let alpha = app.buttons["link-notebook-Alpha"].firstMatch
+    let save = app.buttons["Save Link"].firstMatch
+    let cancel = app.buttons["Cancel"].firstMatch
+    let automatic = app.buttons["Use Automatic Match"].firstMatch
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label)
+      XCTAssertTrue(button.isHittable, button.debugDescription)
+      button.tap()
+    }
+    func shot(_ name: String) { captureNotebookShelf((largeText ? "Large " : "") + name) }
+    func checkPanel(reset: Bool) {
+      XCTAssertTrue(heading.waitForExistence(timeout: 6), app.debugDescription)
+      // The presentation covers the whole screen. Measure the actual content edges.
+      let width = min(480, app.frame.width - 16)
+      let frame = CGRect(x: app.frame.midX - width / 2, y: heading.frame.minY - 20, width: width, height: 420)
+      XCTAssertTrue(app.frame.contains(frame))
+      XCTAssertEqual(heading.frame.minX, frame.minX + 20, accuracy: 1)
+      XCTAssertEqual(save.frame.maxY, frame.maxY - 8, accuracy: 1)
+      XCTAssertEqual(winter.frame.width, width - 60, accuracy: 1)
+      XCTAssertEqual(field.frame.minX, frame.minX + 20, accuracy: 5)
+      XCTAssertEqual(save.frame.maxX, frame.maxX - 20, accuracy: 1)
+      XCTAssertLessThan(cancel.frame.maxX, save.frame.minX)
+      XCTAssertEqual(automatic.exists, reset)
+      let actions = reset ? [automatic, cancel, save] : [cancel, save]
+      for item in actions + [winter, alpha] {
+        XCTAssertTrue(item.isHittable && frame.insetBy(dx: -1, dy: -1).contains(item.frame), item.debugDescription)
+        XCTAssertGreaterThanOrEqual(item.frame.height, 43.5)
+      }
+      XCTAssertLessThanOrEqual(alpha.frame.maxY, winter.frame.minY)
+      XCTAssertLessThanOrEqual(winter.frame.maxY, actions[0].frame.minY)
+      if reset { XCTAssertFalse(automatic.frame.intersects(cancel.frame)) }
+    }
+    tap("library-Reference")
+    tap("Open sample bibliography")
+    tap("reference-reading")
+    tap("Link Notebook…")
+    checkPanel(reset: false)
+    winter.tap()
+    XCTAssertTrue(winter.isSelected)
+    shot("Link notebook selection")
+    field.tap()
+    field.typeText("win")
+    XCTAssertTrue(alpha.waitForNonExistence(timeout: 5))
+    device.orientation = .landscapeLeft
+    let landscape = NSPredicate { _, _ in
+      app.frame.width > app.frame.height && winter.exists && winter.isHittable
+        && abs(winter.frame.midX - app.frame.midX) < 1 && abs(winter.frame.width - 420) < 1
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: landscape, object: app)],
+                                  timeout: 6), .completed)
+    XCTAssertEqual(field.value as? String, "win")
+    XCTAssertTrue(winter.isSelected)
+    XCTAssertTrue(app.frame.contains(winter.frame))
+    XCTAssertLessThanOrEqual(field.frame.maxY, winter.frame.minY)
+    shot("Link notebook keyboard")
+    field.typeText("ter")
+    XCTAssertEqual(field.value as? String, "winter")
+    winter.tap()
+    XCTAssertTrue(save.waitForExistence(timeout: 5))
+    tap("Save Link")
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    device.orientation = .portrait
+    tap("Change Link…")
+    checkPanel(reset: true)
+    XCTAssertTrue(winter.isSelected)
+    shot("Change notebook link")
+    alpha.tap()
+    XCTAssertTrue(alpha.isSelected)
+    cancel.tap()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    tap("Change Link…")
+    XCTAssertTrue(winter.waitForExistence(timeout: 5) && winter.isSelected)
+    tap("Use Automatic Match")
+    XCTAssertTrue(app.buttons["Link Notebook…"].waitForExistence(timeout: 6))
+  }
+
   func testReferenceStudyNavigation() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -7799,6 +7900,8 @@ extension MobileTests {
     tap("reference-reading")
     tap("Link Notebook…")
     XCTAssertTrue(app.textFields["Search notebooks"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["link-notebook-Field notes"].firstMatch.isSelected)
+    captureNotebookShelf("Automatic notebook match")
     tap("Save Link")
     tap("Reload")
     XCTAssertTrue(app.buttons["Change Link…"].waitForExistence(timeout: 5))

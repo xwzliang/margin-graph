@@ -152,9 +152,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   changes the file, use **Share a copy** to preserve your draft before
   reopening. Duplicate matches must be resolved in Files.
 - In a bibliography entry, **Study** uses the same matching rules as the Mac.
-  **Link Notebook…** saves your choice. **Change Link…** lets you choose
-  another notebook or **Use Automatic Match**. Opening a match remembers
-  the notebook and PDF in this library. These links are separate from
+  Choose a notebook in **Link Notebook…**, then tap **Save Link**. Searching
+  and rotating the device preserve your selection. If the keyboard covers
+  most of the window, tap a result or **Done** to reveal the actions.
+  **Change Link…** lets you pick another notebook or return to
+  **Use Automatic Match**. Opening a match remembers the notebook and
+  PDF in this library. These links are separate from
   notebook citation copies and are keyed by bibliography path and citation
   key. After moving a bibliography or importing a desktop library, you may
   need to link it again.

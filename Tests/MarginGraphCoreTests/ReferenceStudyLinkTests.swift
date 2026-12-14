@@ -1,9 +1,23 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import MarginGraphCore
 
 final class ReferenceStudyLinkTests: XCTestCase {
     private let bibliography = URL(fileURLWithPath: "/sample/refs.bib")
+
+    @MainActor
+    func testReferenceNotebookPickerFitsMacPanelWithAndWithoutSavedLink() {
+        let topic = Topic(title: "Field notes")
+        for canReset in [false, true] {
+            let picker = ReferenceNotebookPicker(topics: [topic], cardCounts: [topic.id: 3],
+                                                 selectedID: topic.id, canReset: canReset) { _ in
+                XCTFail("Opening the picker should leave the link unchanged")
+            }
+            let host = NSHostingView(rootView: picker)
+            XCTAssertEqual(host.fittingSize, CGSize(width: 480, height: 420))
+        }
+    }
 
     func testAttachmentsPreserveExistingFieldsAndAreIdempotent() throws {
         let source = "@book(Key,\r\n  title = \"A Study\",\r\n  publisher = press,\r\n  file = \"old.pdf; notes.txt\"\r\n)"
