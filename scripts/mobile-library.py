@@ -2,13 +2,18 @@
 """Copy a trusted MarginGraph library between Mac and Files without editing the original."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+import json
+import plistlib
 import re
 import shutil
 import sqlite3
+import stat
+import tempfile
 import uuid
 import zipfile
+import zlib
 
 
 def regular(path):
@@ -18,9 +23,157 @@ def regular(path):
 
 
 def image_names(key):
-    if Path(key).name != key or key in (".", ".."):
+    if Path(key).name != key or key in (".", "..") or "\x00" in key:
         raise ValueError("Invalid card image name")
     return [key] + [f"{key}.{ext}" for ext in ("png", "heic", "jpg", "jpeg", "gif", "webp")]
+
+
+# A backup can contain whole books and videos. Only materialize one matching
+# picture at a time, never the complete ZMEDIA table or retained ZIP blob.
+MAX_PICTURE = 64 * 1024 * 1024
+
+
+def picture(data):
+    if data.startswith(b"bplist"):
+        try:
+            objects = plistlib.loads(data).get("$objects", [])
+        except (ValueError, AttributeError, plistlib.InvalidFileException, OverflowError):
+            return None
+        if not isinstance(objects, list):
+            return None
+    else:
+        objects = [data]
+    for item in objects:
+        if not isinstance(item, bytes) or len(item) < 12:
+            continue
+        if (item.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"II*\0", b"MM\0*"))
+                or item.startswith(b"RIFF") and item[8:12] == b"WEBP"
+                or item[4:8] == b"ftyp" and item[8:12] in (b"heic", b"heix", b"mif1", b"avif", b"hevc", b"msf1")):
+            return item
+    return None
+
+
+def embedded_images(db, keys):
+    try:
+        # ZMD5 is not indexed in some backups. Scan the keys once.
+        for row, key in db.execute("SELECT rowid,ZMD5 FROM ZMEDIA WHERE length(ZDATA) BETWEEN 1 AND ?",
+                                   (MAX_PICTURE,)):
+            if key in keys:
+                raw, = db.execute("SELECT ZDATA FROM ZMEDIA WHERE rowid=?", (row,)).fetchone()
+                if isinstance(raw, bytes) and (image := picture(raw)):
+                    yield key, image
+    except sqlite3.DatabaseError:
+        # Older notes databases can omit ZMEDIA entirely.
+        return
+
+
+@contextmanager
+def retained_package(db, row, tmp):
+    # zipfile only needs random access to the central directory and the
+    # selected entries. Skip staging all the books on Python 3.11 and up.
+    if hasattr(db, "blobopen"):
+        with db.blobopen("imported_packages", "archive", row, readonly=True) as blob:
+            class Reader:
+                read, tell = blob.read, blob.tell
+
+                def seek(self, offset, whence=0):
+                    try:
+                        blob.seek(offset, whence)
+                    except (ValueError, OverflowError) as exc:
+                        raise zipfile.BadZipFile("Invalid retained archive offset") from exc
+                    return blob.tell()
+
+                def seekable(self):
+                    return True
+            yield Reader()
+    else:
+        # System Python on older Macs lacks the incremental BLOB API.
+        with tempfile.TemporaryFile(dir=tmp) as target:
+            length, = db.execute("SELECT length(archive) FROM imported_packages WHERE rowid=?", (row,)).fetchone()
+            if not length or length + 64_000_000 > shutil.disk_usage(tmp).free:
+                raise zipfile.BadZipFile("Cannot stage retained package")
+            while True:
+                chunk, = db.execute("SELECT substr(archive,?,1048576) FROM imported_packages WHERE rowid=?",
+                                    (target.tell() + 1, row)).fetchone()
+                if not chunk:
+                    break
+                target.write(chunk)
+            yield target
+
+
+def retained_images(db, row, keys):
+    with tempfile.TemporaryDirectory() as tmp, retained_package(db, row, tmp) as package:
+        with zipfile.ZipFile(package) as archive:
+            notes = []
+            files = {}
+            for entry in archive.infolist():
+                parts = entry.filename.split("/")
+                if entry.is_dir() or "__MACOSX" in parts or parts[-1].startswith("._"):
+                    continue
+                if stat.S_ISLNK(entry.external_attr >> 16) or "\\" in entry.filename or any(
+                        part in ("", ".", "..") for part in parts):
+                    return
+                if entry.filename.lower().endswith((".sqlite", ".marginnotes")):
+                    notes.append(entry)
+                files.setdefault(parts[-1], []).append(entry)
+            if len(notes) != 1 or notes[0].file_size + 64_000_000 > shutil.disk_usage(tmp).free:
+                return
+            # Never use an archive path as the output filename.
+            path = Path(tmp) / "notes.sqlite"
+            with archive.open(notes[0]) as src, path.open("wb") as dest:
+                shutil.copyfileobj(src, dest)
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
+                source.execute("PRAGMA trusted_schema=OFF")
+                yield from embedded_images(source, keys)
+            for key in sorted(keys):
+                matches = [entry for name in image_names(key) for entry in files.get(name, [])]
+                if len(matches) == 1 and matches[0].file_size <= MAX_PICTURE:
+                    if image := picture(archive.read(matches[0])):
+                        yield key, image
+
+
+def recover_images(db, pending, output, backups):
+    def save(images):
+        for key, image in images:
+            if key in pending:
+                with (output / key).open("xb") as dest:
+                    dest.write(image)
+                pending.remove(key)
+
+    if not pending:
+        return
+    save(embedded_images(db, pending))
+    for path in dict.fromkeys(backups):
+        if pending and regular(path):
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
+                source.execute("PRAGMA trusted_schema=OFF")
+                save(embedded_images(source, pending))
+    if not pending or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imported_packages'").fetchone():
+        return
+    books, topics = {}, {}
+    for key, book, topic in db.execute("SELECT highlight_pic_hash,book_md5,topic_id FROM cards WHERE highlight_pic_hash IS NOT NULL"):
+        if key in pending:
+            if book is not None:
+                books.setdefault(book, set()).add(key)
+            else:
+                topics.setdefault(topic, set()).add(key)
+    for row, book, raw in db.execute("SELECT rowid,document_md5,topic_ids FROM imported_packages"):
+        keys = set(books.get(book, ()))
+        try:
+            ids = json.loads(raw or "[]")
+            if isinstance(ids, list):
+                for topic in ids:
+                    if isinstance(topic, str):
+                        keys.update(topics.get(topic, ()))
+        except ValueError:
+            pass
+        keys.intersection_update(pending)
+        if keys:
+            try:
+                save(retained_images(db, row, keys))
+            except (zipfile.BadZipFile, NotImplementedError, RuntimeError, sqlite3.DatabaseError, EOFError, zlib.error):
+                # Preserve the original archive and report unresolved keys below.
+                continue
 
 
 def rendered_book(path, digest, directories):
@@ -137,6 +290,7 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
     database = source / "MarginGraph.sqlite" if restore else source
     if not regular(database):
         raise ValueError("Expected a MarginGraph SQLite database")
+    backups = []
     if restore:
         for directory in ("Sources", "Media", "Versions"):
             if (source / directory).is_symlink():
@@ -145,7 +299,16 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
     else:
         documents = [*documents, database.parent / "Documents",
                      Path.home() / "Library/Application Support/MarginGraph/Documents"]
-        media = [*media, database.parent / "Media",
+        roots = []
+        for path in media:
+            if path.suffix.lower() in (".sqlite", ".marginnotes") and not path.is_dir():
+                backups.append(path.absolute())
+                path = path.with_name(path.name + ".files")
+            elif path.name == "MarginNotes.sqlite.files":
+                backups.append(path.absolute().with_suffix(""))
+            roots.append(path)
+        backups.append(database.parent / "MarginNotes.sqlite")
+        media = [*roots, database.parent / "Media", database.parent / "MarginNotes.sqlite.files",
                  Path.home() / "Library/Application Support/MarginGraph/media"]
 
     # Refuse existing destinations, including empty folders. Only clean our own new copy.
@@ -201,14 +364,29 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
                 if restore:
                     copy.execute("UPDATE documents SET file_path=? WHERE id=?", (str(target), identifier))
 
+            pending = set()
             for (key,) in copy.execute("SELECT DISTINCT highlight_pic_hash FROM cards WHERE highlight_pic_hash != ''"):
                 candidates = (root / name for root in media for name in image_names(key))
                 image = next((p for p in candidates if regular(p)), None)
                 if image is None:
-                    print(f"Missing card image: {key}")
-                    missing += 1
+                    pending.add(key)
                 else:
-                    shutil.copyfile(image, output / "Media" / image.name)
+                    target = output / "Media" / image.name
+                    # Some .files sidecars use the same keyed wrapper as ZMEDIA.
+                    with image.open("rb") as stream:
+                        if stream.read(6) == b"bplist":
+                            if image.stat().st_size <= MAX_PICTURE and (decoded := picture(image.read_bytes())):
+                                target.write_bytes(decoded)
+                            else:
+                                pending.add(key)
+                        else:
+                            stream.seek(0)
+                            with target.open("wb") as dest:
+                                shutil.copyfileobj(stream, dest)
+            recover_images(copy, pending, output / "Media", backups)
+            for key in sorted(pending):
+                print(f"Missing card image: {key}")
+            missing += len(pending)
             copy.commit()
     except BaseException:
         shutil.rmtree(output)
@@ -222,7 +400,7 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path, help="Mac database to pack or transfer folder to restore")
     parser.add_argument("output", type=Path, help="New folder, which must not already exist")
     parser.add_argument("--media", action="append", type=Path, default=[],
-                        help="Additional card image directory when packing, repeat as needed")
+                        help="Card image directory or MarginNote database when packing, repeat as needed")
     parser.add_argument("--documents", action="append", type=Path, default=[],
                         help="Additional Mac converted PDF directory when packing, repeat as needed")
     args = parser.parse_args()

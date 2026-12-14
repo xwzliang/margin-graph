@@ -5617,6 +5617,10 @@ extension StudyTests {
     XCTAssertEqual(try Data(contentsOf: snapshot), original)
     let topic = try XCTUnwrap(db.allTopics().first)
     var card = try XCTUnwrap(db.cardsForTopic(id: topic.id).first)
+    let key = try XCTUnwrap(card.highlightPicHash)
+    let png = try Data(contentsOf: XCTUnwrap(library.imageURL(key)))
+    XCTAssertEqual(SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined() + ".png", key)
+    XCTAssertNotNil(UIImage(data: png))
     XCTAssertEqual(Set(card.tags), ["local", "archived"])
     XCTAssertEqual(card.notesText, "Original with local edits\n#archived")
     XCTAssertEqual(card.richComments?.first?.text, "Original")
@@ -5630,6 +5634,86 @@ extension StudyTests {
     try db.updateCard(card)
     let reopened = try library.open()
     XCTAssertEqual(try reopened.notebookGraph(id: topic.id).cards, [card])
+  }
+
+  func testRetainedImageTransferAfterMetadataRecovery() throws {
+    let db = try library.open(copy: sampleLegacySnapshot(in: library))
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let card = try XCTUnwrap(db.cardsForTopic(id: topic.id).first)
+    let key = try XCTUnwrap(card.highlightPicHash)
+    let file = try XCTUnwrap(library.imageURL(key))
+    let original = try Data(contentsOf: file)
+    try FileManager.default.removeItem(at: file)
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 0)
+    XCTAssertNil(library.imageURL(key))
+    let packed = folder.appending(path: "Media").appendingPathComponent(key)
+    XCTAssertEqual(try Data(contentsOf: packed), original)
+    try FileManager.default.removeItem(at: packed)
+    let recovered = Library(id: UUID()), newer = Library(id: UUID())
+    defer {
+      for copy in [recovered, newer] { try? FileManager.default.removeItem(at: copy.root) }
+    }
+    let (copy, unavailable) = try recovered.importFolder(folder)
+    XCTAssertEqual(unavailable, 0)
+    XCTAssertEqual(try copy.getCard(id: card.id), card)
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(recovered.imageURL(key))), original)
+    let replacement = try XCTUnwrap(UIImage(systemName: "star")?.pngData())
+    try replacement.write(to: packed)
+    XCTAssertEqual(try newer.importFolder(folder).1, 0)
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(newer.imageURL(key))), replacement)
+  }
+
+  func testEmbeddedMediaSkipsUnreferencedAndUnsafeImages() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Imported")
+    try db.insertTopic(topic)
+    let png = try XCTUnwrap(UIImage(systemName: "book")?.pngData())
+    let wrapped = try PropertyListSerialization.data(fromPropertyList: ["$objects": ["$null", png]],
+                                                      format: .binary, options: 0)
+    let hex = wrapped.map { String(format: "%02x", $0) }.joined()
+    try db.execute("""
+      CREATE TABLE ZMEDIA(ZMD5 TEXT, ZDATA BLOB);
+      INSERT INTO ZMEDIA VALUES ('picture', X'\(hex)'), ('unused', X'\(hex)'), ('../outside', X'\(hex)'),
+        ('broken', X'89504e470d0a1a0a'), ('large', zeroblob(100));
+      """)
+    try FileManager.default.createDirectory(at: library.media, withIntermediateDirectories: true)
+    try wrapped.write(to: library.media.appending(path: "wrapper.png"))
+    for key in ["picture", "picture", "wrapper", "broken", "../outside", "unavailable"] {
+      var card = NoteCard(topicId: topic.id, title: key)
+      card.highlightPicHash = key
+      try db.insertCard(card)
+    }
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 3)
+    let images = folder.appending(path: "Media")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: images.path).sorted(), ["picture", "wrapper"])
+    XCTAssertEqual(try Data(contentsOf: images.appending(path: "wrapper")), png)
+    XCTAssertEqual(try Data(contentsOf: library.media.appending(path: "wrapper.png")), wrapped)
+    XCTAssertEqual(try Data(contentsOf: images.appending(path: "picture")), png)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "outside").path))
+  }
+
+  @MainActor func testRetainedSidecarStaysWithinItsBook() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Original")
+    try db.insertTopic(topic)
+    var card = NoteCard(topicId: topic.id, title: "Old scan")
+    card.highlightPicHash = "picture"
+    card.bookMD5 = "other"
+    try db.insertCard(card)
+    let package = try sampleMarginNote(in: library.root)
+    let hex = try Data(contentsOf: package).map { String(format: "%02x", $0) }.joined()
+    try db.execute("INSERT INTO imported_packages VALUES('book', '[\"\(topic.id)\"]', X'', X'\(hex)')")
+    XCTAssertEqual(try library.exportFolder(db: db, into: library.root).1, 1)
+    card.bookMD5 = "book"
+    try db.updateCard(card)
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 0)
+    let image = try Data(contentsOf: folder.appending(path: "Media/picture"))
+    XCTAssertNotNil(UIImage(data: image))
+    try db.execute("UPDATE imported_packages SET archive=X'00'")
+    XCTAssertEqual(try library.exportFolder(db: db, into: library.root).1, 1)
   }
 
   func testLegacyRecoveryRetriesAndRollsBack() throws {

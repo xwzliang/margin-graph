@@ -1004,7 +1004,6 @@ final class AppModel: ObservableObject {
                     do {
                         let newDb = try Database(url: url)
                         self.database = newDb
-                        self.mediaStorage.clearFallbackDatabase()
                         // Working databases retain document paths into their source backup.
                         // Restore attachment lookup from those roots when opened directly.
                         let roots = Set(((try? newDb.allDocuments()) ?? []).compactMap { document -> URL? in
@@ -1015,16 +1014,12 @@ final class AppModel: ObservableObject {
                                 return URL(fileURLWithPath: NSString.path(withComponents: Array(source.pathComponents[...index])))
                             }.first
                         })
-                        self.mediaStorage.fallbackDirectories = roots.sorted { $0.path < $1.path }.map {
-                            $0.appendingPathComponent("MarginNotes.sqlite.files")
-                        }
-                        // A restored mobile library keeps its card images beside the database.
-                        let portableMedia = url.deletingLastPathComponent().appendingPathComponent("Media")
-                        if fileManager.fileExists(atPath: portableMedia.path) {
-                            self.mediaStorage.fallbackDirectories.insert(portableMedia, at: 0)
-                        }
-                        self.mediaStorage.fallbackDatabaseURL = roots.sorted { $0.path < $1.path }.first?
-                            .appendingPathComponent("MarginNotes.sqlite")
+                        let backups = roots.sorted { $0.path < $1.path }
+                        self.mediaStorage.configureFallbacks(
+                            workingDatabase: url,
+                            backupDirectories: backups.map { $0.appendingPathComponent("MarginNotes.sqlite.files") },
+                            backupDatabase: backups.first?.appendingPathComponent("MarginNotes.sqlite")
+                        )
                         self.activeDatabaseName = url.lastPathComponent
                         self.activeDatabaseURL = url
                         self.externalLibraryDirectory = url.deletingLastPathComponent()
@@ -1110,12 +1105,9 @@ final class AppModel: ObservableObject {
                     }
                 }
 
-                if fileManager.fileExists(atPath: mediaDir.path) {
-                    self.mediaStorage.fallbackDirectories = [mediaDir]
-                } else {
-                    self.mediaStorage.fallbackDirectories.removeAll()
-                }
-                self.mediaStorage.fallbackDatabaseURL = sqliteURL
+                self.mediaStorage.configureFallbacks(workingDatabase: actualDbURL,
+                    backupDirectories: fileManager.fileExists(atPath: mediaDir.path) ? [mediaDir] : [],
+                    backupDatabase: sqliteURL)
 
                 self.database = newDb
                 self.activeDatabaseName = entry.displayName
@@ -1179,12 +1171,9 @@ final class AppModel: ObservableObject {
                 }.value
             }
 
-            if fileManager.fileExists(atPath: mediaDir.path) {
-                self.mediaStorage.fallbackDirectories = [mediaDir]
-            } else {
-                self.mediaStorage.fallbackDirectories.removeAll()
-            }
-            self.mediaStorage.fallbackDatabaseURL = sqliteURL
+            self.mediaStorage.configureFallbacks(workingDatabase: actualDbURL,
+                backupDirectories: fileManager.fileExists(atPath: mediaDir.path) ? [mediaDir] : [],
+                backupDatabase: sqliteURL)
 
             self.database = newDb
             self.activeDatabaseName = entry.displayName

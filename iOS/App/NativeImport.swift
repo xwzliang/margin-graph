@@ -107,12 +107,14 @@ extension Library {
     }
   }
 
-  static func unpack(_ url: URL, into directory: URL, singleFileExtensions: Set<String>? = nil) throws -> [URL] {
+  static func unpack(_ url: URL, into directory: URL, singleFileExtensions: Set<String>? = nil,
+                     additionalImages: Set<String> = []) throws -> [URL] {
     let archive = try Archive(url: url, accessMode: .read)
     let fm = FileManager.default
     let capacity = try directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
     var remaining = max(0, (capacity ?? 512_000_000) - 64_000_000)
     var files: [URL] = []
+    var sidecars: [URL] = []
     for entry in archive {
       try Task.checkCancellation()
       let parts = entry.path.split(separator: "/", omittingEmptySubsequences: false)
@@ -122,12 +124,18 @@ extension Library {
       }
       guard entry.type == .file, !parts.contains("__MACOSX"), !entry.path.contains("/._"),
             !entry.path.hasPrefix("._") else { continue }
+      var sidecar = false
       if let singleFileExtensions {
         let ext = (entry.path as NSString).pathExtension.lowercased()
-        guard singleFileExtensions.contains(ext) else { continue }
-        guard files.isEmpty else { throw DatabaseError.open("The archive contains more than one matching document.") }
+        if singleFileExtensions.contains(ext) {
+          guard files.isEmpty else { throw DatabaseError.open("The archive contains more than one matching document.") }
+        } else {
+          guard additionalImages.contains(String(parts.last ?? "")),
+                entry.uncompressedSize <= UInt64(maxRecoveredImageBytes) else { continue }
+          sidecar = true
+        }
       }
-      guard !parts.isEmpty, parts.last != "", files.count < 100_000,
+      guard !parts.isEmpty, parts.last != "", files.count + sidecars.count < 100_000,
             entry.uncompressedSize <= UInt64(remaining) else {
         throw DatabaseError.open("The package is too large or incomplete. Check available storage.")
       }
@@ -148,9 +156,9 @@ extension Library {
         throw DatabaseError.open("Damaged archive.")
       }
       remaining -= Int(written)
-      files.append(output)
+      if sidecar { sidecars.append(output) } else { files.append(output) }
     }
-    return files
+    return files.isEmpty ? [] : files + sidecars
   }
 }
 
@@ -366,9 +374,22 @@ func sampleLegacySnapshot(in library: Library) throws -> URL {
   card.richComments = try FormattedNote.encode(NSAttributedString(
     string: "Original", attributes: [.font: UIFont.boldSystemFont(ofSize: 17)]))
   card.tags = ["archived"]
+  let picture = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 80)).pngData { context in
+    UIColor.systemTeal.setFill()
+    context.fill(CGRect(x: 0, y: 0, width: 200, height: 80))
+    for column in 0..<5 {
+      UIColor.white.setFill()
+      context.fill(CGRect(x: 20 + 34 * column, y: 55 - 10 * column, width: 22, height: 12 + 10 * column))
+    }
+  }
+  card.highlightPicHash = try library.saveImage(picture)
   try db.insertCard(card)
   let file = try library.exportPackage(.notebook(topic.id), db: db)
   defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+  // Only the retained ZMEDIA row can restore this image.
+  if let key = card.highlightPicHash, let image = library.imageURL(key) {
+    try FileManager.default.removeItem(at: image)
+  }
   let bytes = try Data(contentsOf: file.url)
   let hex = bytes.map { String(format: "%02x", $0) }.joined()
   card.notesText = "Original with local edits"

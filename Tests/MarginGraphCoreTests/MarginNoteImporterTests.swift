@@ -4,6 +4,27 @@ import AppKit
 @testable import MarginGraphCore
 
 final class MarginNoteImporterTests: XCTestCase {
+    func testRestoredMediaPrecedesBackupAndResetsOnLibraryChange() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let media = try MediaStorage(directoryURL: root.appendingPathComponent("Local"))
+        let backup = root.appendingPathComponent("MarginNotes.sqlite.files")
+        let portable = root.appendingPathComponent("Media")
+        for folder in [backup, portable] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let original = try XCTUnwrap(NSImage(systemSymbolName: "book", accessibilityDescription: nil)?.tiffRepresentation)
+        let edited = try XCTUnwrap(NSImage(systemSymbolName: "star", accessibilityDescription: nil)?.tiffRepresentation)
+        try original.write(to: backup.appendingPathComponent("scan"))
+        try edited.write(to: portable.appendingPathComponent("scan"))
+        media.configureFallbacks(workingDatabase: root.appendingPathComponent("MarginGraph.sqlite"),
+                                 backupDirectories: [backup], backupDatabase: nil)
+        XCTAssertEqual(media.loadImage(hash: "scan"), edited)
+        media.configureFallbacks(workingDatabase: root.appendingPathComponent("Other/MarginGraph.sqlite"),
+                                 backupDirectories: [backup], backupDatabase: nil)
+        XCTAssertEqual(media.loadImage(hash: "scan"), original)
+    }
+
     func testImportsRegisteredHashtagsAndExportsThemAsOrgHeadlineTags() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

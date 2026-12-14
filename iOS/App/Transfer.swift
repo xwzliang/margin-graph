@@ -1,5 +1,6 @@
 import AVFoundation
 import CryptoKit
+import ImageIO
 import PDFKit
 import SQLite3
 import SwiftUI
@@ -87,6 +88,12 @@ struct Library: Identifiable {
   var name: String { alias ?? originalName }
 
   func open(copy: URL? = nil) throws -> Database {
+    let db = try openDatabase(copy: copy)
+    if copy != nil { _ = try transferImages(db: db, from: nil, to: media) }
+    return db
+  }
+
+  private func openDatabase(copy: URL?) throws -> Database {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     if let copy {
       try Self.copyFile(copy, to: database)
@@ -314,11 +321,15 @@ extension Library {
     try ReferenceUpdate.coordinated(input, writing: false) { try copyFile($0, to: output) }
   }
 
-  static func copyFile(_ input: URL, to output: URL) throws {
+  private static func checkRegularFile(_ input: URL) throws {
     let values = try input.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
     guard values.isRegularFile == true, values.isSymbolicLink != true else {
       throw DatabaseError.open("Expected a regular file named " + input.lastPathComponent)
     }
+  }
+
+  static func copyFile(_ input: URL, to output: URL) throws {
+    try checkRegularFile(input)
     try FileManager.default.copyItem(at: input, to: output)
   }
 
@@ -365,32 +376,146 @@ extension Library {
       }
       try Self.copyFile(input, to: exporting ? portable : local)
     }
-    let keys = try db.withStatement(
-      "SELECT DISTINCT highlight_pic_hash FROM cards WHERE highlight_pic_hash IS NOT NULL AND highlight_pic_hash != ''"
-    ) { statement in
-      var result: [String] = []
+    return missing + (try transferImages(db: db, from: exporting ? media : images, to: exporting ? images : media))
+  }
+
+  private func transferImages(db: Database, from input: URL?, to output: URL) throws -> Int {
+    let fm = FileManager.default
+    var pending = Set<String>()
+    var byBook = [String: Set<String>]()
+    var byTopic = [UUID: Set<String>]()
+    try db.withStatement("""
+      SELECT DISTINCT highlight_pic_hash, book_md5, topic_id FROM cards WHERE highlight_pic_hash != ''
+      """) { statement in
       var status = sqlite3_step(statement)
       while status == SQLITE_ROW {
-        if let key = db.text(statement, 0) { result.append(key) }
-        status = sqlite3_step(statement)
+        defer { status = sqlite3_step(statement) }
+        guard let key = db.text(statement, 0) else { continue }
+        pending.insert(key)
+        guard !Self.imageNames(key).isEmpty, key.utf8.count == sqlite3_column_bytes(statement, 0) else { continue }
+        if let book = db.text(statement, 1) {
+          byBook[book, default: []].insert(key)
+        } else if let topic = db.text(statement, 2).flatMap(UUID.init(uuidString:)) {
+          byTopic[topic, default: []].insert(key)
+        }
       }
       guard status == SQLITE_DONE else { throw DatabaseError.sqlite("Could not list card images.") }
-      return result
     }
-    for key in keys {
-      let from = exporting ? media : images
-      guard
-        let input = Self.imageNames(key).map({ from.appendingPathComponent($0) }).first(where: {
-          fm.fileExists(atPath: $0.path)
-        })
-      else {
-        missing += 1
-        continue
+    guard !pending.isEmpty else { return 0 }
+    try fm.createDirectory(at: output, withIntermediateDirectories: true)
+    // Recovery is independent of tag/comment markers. Never rewrite a
+    // card's key or overwrite a newer loose image with the archived one.
+    func save(_ raw: Data, for key: String) throws {
+      guard pending.contains(key) else { return }
+      let bytes = MediaStorage.extractImageData(from: raw) ?? raw
+      guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+            CGImageSourceCreateThumbnailAtIndex(source, 0, [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceThumbnailMaxPixelSize: 32
+            ] as CFDictionary) != nil else { return }
+      let file = output.appendingPathComponent(key)
+      if !fm.fileExists(atPath: file.path) { try bytes.write(to: file, options: .withoutOverwriting) }
+      pending.remove(key)
+    }
+    if let input {
+      for key in pending {
+        try Task.checkCancellation()
+        guard let file = Self.imageNames(key).map({ input.appendingPathComponent($0) })
+          .first(where: { fm.fileExists(atPath: $0.path) }) else { continue }
+        try Self.checkRegularFile(file)
+        // Older transfer helpers copied MarginNote's binary plist wrappers
+        // verbatim. Read only the header for ordinary image files.
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        if try handle.read(upToCount: 6) == Data("bplist".utf8) {
+          if try handle.seekToEnd() <= Self.maxRecoveredImageBytes {
+            try save(Data(contentsOf: file), for: key)
+          }
+          continue
+        }
+        let target = output.appendingPathComponent(file.lastPathComponent)
+        if !fm.fileExists(atPath: target.path) { try fm.copyItem(at: file, to: target) }
+        pending.remove(key)
       }
-      let output = (exporting ? images : media).appendingPathComponent(input.lastPathComponent)
-      if !fm.fileExists(atPath: output.path) { try Self.copyFile(input, to: output) }
     }
-    return missing
+    guard !pending.isEmpty else { return 0 }
+    try db.withStatement("SELECT rowid, document_md5, topic_ids FROM imported_packages") { statement in
+      try Self.readEmbeddedImages(sqlite3_db_handle(statement), keys: pending, save: save)
+      guard !pending.isEmpty else { return }
+      var status = sqlite3_step(statement)
+      while status == SQLITE_ROW {
+        defer { status = sqlite3_step(statement) }
+        try Task.checkCancellation()
+        guard let hash = db.text(statement, 1) else { continue }
+        var keys = byBook[hash] ?? []
+        let json = Data((db.text(statement, 2) ?? "").utf8)
+        for topic in (try? JSONDecoder().decode([UUID].self, from: json)) ?? [] {
+          if let more = byTopic[topic] { keys.formUnion(more) }
+        }
+        keys.formIntersection(pending)
+        guard !keys.isEmpty else { continue }
+        let staging = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: staging) }
+        let package = staging.appendingPathComponent("source.marginpkg")
+        let files: [URL]
+        do {
+          try db.copyRetainedArchive(row: sqlite3_column_int64(statement, 0), to: package)
+          files = try Self.unpack(package, into: staging, singleFileExtensions: ["sqlite", "marginnotes"],
+                                  additionalImages: Set(keys.flatMap(Self.imageNames)))
+        } catch {
+          try Task.checkCancellation()
+          continue // An unreadable package must not prevent access to the notebook.
+        }
+        guard let notes = files.first else { continue }
+        var source: OpaquePointer?
+        let result = sqlite3_open_v2(notes.path, &source, SQLITE_OPEN_READONLY, nil)
+        defer { sqlite3_close(source) }
+        if result == SQLITE_OK {
+          sqlite3_exec(source, "PRAGMA trusted_schema=OFF", nil, nil, nil)
+          try Self.readEmbeddedImages(source, keys: keys, save: save)
+        }
+        let sidecars = Dictionary(grouping: files.dropFirst(), by: \.lastPathComponent)
+        for key in keys where pending.contains(key) {
+          let matches = Self.imageNames(key).flatMap { sidecars[$0] ?? [] }
+          if matches.count == 1 { try save(Data(contentsOf: matches[0]), for: key) }
+        }
+        if pending.isEmpty { return }
+      }
+      guard status == SQLITE_DONE else { throw DatabaseError.sqlite("Could not list retained packages.") }
+    }
+    return pending.count
+  }
+
+  static let maxRecoveredImageBytes = 64 * 1024 * 1024
+
+  // Many legacy ZMEDIA tables have no index on ZMD5. Scan names once
+  // and only read the bytes of referenced images, one row at a time.
+  private static func readEmbeddedImages(_ source: OpaquePointer?, keys: Set<String>,
+                                         save: (Data, String) throws -> Void) throws {
+    var rows: OpaquePointer?
+    guard sqlite3_prepare_v2(source, "SELECT rowid,ZMD5,length(ZDATA) FROM ZMEDIA", -1, &rows, nil) == SQLITE_OK,
+          let rows else { return }
+    defer { sqlite3_finalize(rows) }
+    while sqlite3_step(rows) == SQLITE_ROW {
+      try Task.checkCancellation()
+      guard let name = sqlite3_column_text(rows, 1) else { continue }
+      let key = String(cString: name)
+      guard keys.contains(key), !imageNames(key).isEmpty, key.utf8.count == sqlite3_column_bytes(rows, 1),
+            (1...maxRecoveredImageBytes).contains(Int(sqlite3_column_int64(rows, 2))) else { continue }
+      var blob: OpaquePointer?
+      guard sqlite3_blob_open(source, "main", "ZMEDIA", "ZDATA", sqlite3_column_int64(rows, 0), 0, &blob) == SQLITE_OK,
+            let blob else { continue }
+      defer { sqlite3_blob_close(blob) }
+      let length = sqlite3_blob_bytes(blob)
+      guard length > 0 && length <= maxRecoveredImageBytes else { continue }
+      try autoreleasepool {
+        var data = Data(count: Int(length))
+        if data.withUnsafeMutableBytes({ sqlite3_blob_read(blob, $0.baseAddress, length, 0) }) == SQLITE_OK {
+          try save(data, key)
+        }
+      }
+    }
   }
 
   func exportFolder(db: Database, into parent: URL) throws -> (URL, Int) {
@@ -420,7 +545,7 @@ extension Library {
     try fm.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true)
     try fm.createDirectory(at: root, withIntermediateDirectories: false)
     do {
-      let db = try open(copy: folder.appending(path: "MarginGraph.sqlite"))
+      let db = try openDatabase(copy: folder.appending(path: "MarginGraph.sqlite"))
       return (db, try transferAssets(db: db, folder: folder, exporting: false))
     } catch {
       try? fm.removeItem(at: root)

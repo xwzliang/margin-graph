@@ -8430,6 +8430,11 @@ extension MobileTests {
     chooseStudyMode("Outline", in: app)
     app.buttons["Recovered card"].firstMatch.tap()
     openSelectedEditor(app)
+    let form = app.collectionViews["cardEditor.form"].firstMatch
+    let image = form.images["Image excerpt"].firstMatch
+    XCTAssertTrue(image.waitForExistence(timeout: 8))
+    XCTAssertFalse(form.staticTexts["Image unavailable"].exists)
+    captureNotebookShelf("Recovered archive image")
     tapCardEditorButton("Formatted notes", in: app)
     let note = app.textViews["Note text"]
     XCTAssertTrue(note.waitForExistence(timeout: 5))

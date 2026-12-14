@@ -1,3 +1,7 @@
+import base64
+import io
+import json
+import plistlib
 import runpy
 import sqlite3
 import tempfile
@@ -9,6 +13,81 @@ transfer = runpy.run_path(str(Path(__file__).with_name("mobile-library.py")))["t
 
 
 class TransferTests(unittest.TestCase):
+    def test_embedded_images_in_backup_and_retained_package(self):
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        wrapped = plistlib.dumps({"$objects": ["$null", b"not a picture", png]}, fmt=plistlib.FMT_BINARY)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            notes = root / "Notes.marginnotes"
+            with sqlite3.connect(notes) as db:
+                db.execute("CREATE TABLE ZMEDIA(ZMD5 TEXT, ZDATA BLOB)")
+                db.executemany("INSERT INTO ZMEDIA VALUES (?,?)",
+                               [("embedded", wrapped), ("unrelated", png), ("bad", b"not an image"),
+                                ("other-book", png), ("loose", png)])
+            db.close()
+            package = io.BytesIO()
+            with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.write(notes, "nested/Notes.marginnotes")
+                archive.writestr("nested/files/sidecar.png", wrapped)
+                archive.writestr("nested/files/not-requested.png", png)
+            backup = root / "External"
+            backup.mkdir()
+            with sqlite3.connect(backup / "MarginNotes.sqlite") as db:
+                db.execute("CREATE TABLE ZMEDIA(ZMD5 TEXT, ZDATA BLOB)")
+                db.execute("INSERT INTO ZMEDIA VALUES ('external', ?)", (wrapped,))
+            db.close()
+            (root / "Media").mkdir()
+            (root / "Media/loose.png").write_bytes(b"newer")
+            (root / "Media/wrapped").write_bytes(wrapped)
+            source = root / "library.sqlite"
+            with sqlite3.connect(source) as db:
+                db.executescript("""
+                    CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT, md5 TEXT);
+                    CREATE TABLE cards(highlight_pic_hash TEXT, book_md5 TEXT, topic_id TEXT);
+                    CREATE TABLE imported_packages(document_md5 TEXT, topic_ids TEXT, archive BLOB);
+                    INSERT INTO cards VALUES ('embedded','book','one'), ('embedded','book','two'),
+                        ('sidecar',NULL,'one'), ('external','book','one'), ('other-book','different','one'),
+                        ('loose','book','one'), ('bad','book','one'), ('wrapped','book','one');
+                """)
+                db.execute("INSERT INTO imported_packages VALUES (?,?,?)",
+                           ("book", json.dumps(["one"]), package.getvalue()))
+            db.close()
+            original = source.read_bytes()
+            folder = root / "portable"
+            self.assertEqual(transfer(source, folder, media=[backup / "MarginNotes.sqlite.files"]), 2)
+            self.assertEqual(source.read_bytes(), original)
+            pictures = {p.name: p.read_bytes() for p in (folder / "Media").iterdir()}
+            self.assertEqual(pictures, {"embedded": png, "sidecar": png, "external": png, "loose.png": b"newer", "wrapped": png})
+            second = root / "explicit"
+            self.assertEqual(transfer(source, second, media=[backup / "MarginNotes.sqlite"]), 2)
+            self.assertEqual((second / "Media/external").read_bytes(), png)
+            (folder / "Media/embedded").unlink()
+            restored = root / "restored"
+            self.assertEqual(transfer(folder, restored, restore=True), 2)
+            self.assertEqual((restored / "Media/embedded").read_bytes(), png)
+
+    def test_malformed_and_ambiguous_packages_leave_image_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "library.sqlite"
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w") as package:
+                package.writestr("a.marginnotes", b"first")
+                package.writestr("b.sqlite", b"second")
+                package.writestr("scan.png", b"GIF89a" + bytes(12))
+            with sqlite3.connect(source) as db:
+                db.executescript("""
+                    CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT, md5 TEXT);
+                    CREATE TABLE cards(highlight_pic_hash TEXT, book_md5 TEXT, topic_id TEXT);
+                    CREATE TABLE imported_packages(document_md5 TEXT, topic_ids TEXT, archive BLOB);
+                    INSERT INTO cards VALUES ('scan','book','one');
+                """)
+                db.executemany("INSERT INTO imported_packages VALUES ('book','[]',?)",
+                               [(b"bad",), (archive.getvalue(),)])
+            db.close()
+            self.assertEqual(transfer(source, root / "copy"), 1)
+            self.assertEqual(list((root / "copy/Media").iterdir()), [])
+
     def test_versions_round_trip_and_reject_foreign_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

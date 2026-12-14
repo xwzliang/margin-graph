@@ -198,6 +198,17 @@ public final class MediaStorage: @unchecked Sendable {
         }
     }
 
+    /// Opening a restored library folder and opening its SQLite file must
+    /// resolve the same loose images, ahead of the original backup.
+    public func configureFallbacks(workingDatabase: URL, backupDirectories: [URL], backupDatabase: URL?) {
+        clearFallbackDatabase()
+        let portable = workingDatabase.deletingLastPathComponent().appendingPathComponent("Media", isDirectory: true)
+        fallbackDirectories = fileManager.fileExists(atPath: portable.path) ? [portable] + backupDirectories : backupDirectories
+        fallbackDatabaseURL = backupDatabase
+        memoryCache.removeAllObjects()
+        displayImageCache.removeAllObjects()
+    }
+
     public func clearFallbackDatabase() {
         dbQueue.sync {
             if let cachedDbPointer {

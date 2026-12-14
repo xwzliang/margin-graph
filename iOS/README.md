@@ -970,9 +970,11 @@ python3 scripts/mobile-library.py pack "/path/to/MarginGraph.sqlite" "/path/to/S
 ```
 
 The helper reads a consistent SQLite backup and copies available PDFs,
-audio, video and referenced image files. It searches the adjacent Media
-directory and the Mac app's media store. Add `--media "/path/to/MarginNotes.sqlite.files"`
-for an external backup.
+audio, video and referenced image files. It checks the adjacent Media and
+MarginNotes.sqlite.files directories and the Mac app's media store first.
+For a separate backup, add `--media "/path/to/MarginNotes.sqlite"` or
+`--media "/path/to/MarginNotes.sqlite.files"`. Either form checks both
+the database and its companion image folder. You can repeat the option.
 
 Books already converted on Mac travel as fixed PDFs. The helper checks the
 catalog PDF path and the active document-hash PDF in the adjacent Documents
@@ -997,8 +999,18 @@ reapply tags you removed. If an older build already marked a shared document
 as recovered before restoring every notebook, compare against the original
 package in a separate library. Mobile preserves complex RTF for Mac editing.
 
-Check the missing-file count. Images available only
-inside a legacy database or archive are not extracted.
+When a loose image is missing, the helper also looks for its key in the
+adjacent MarginNotes.sqlite and in the original package retained by the
+library. Snapshot imports and folder transfers on iOS can recover images
+embedded in the copied database or retained package. This works even
+after tag recovery has finished. It preserves the current card and any
+newer loose image. A snapshot alone cannot read a separate Mac backup.
+
+Check the folder transfer's missing-file count. Recovery needs the exact
+image key, a matching book or notebook for retained packages, and one
+notes database per package. Embedded and wrapped images larger than
+64 MiB are skipped. If a backup is missing or damaged, keep the original
+library and pack it again with the available image files.
 
 Make the complete folder available in Files. Download cloud files first.
 On the mobile shelf, open **Library Tools… → Import library folder** and select

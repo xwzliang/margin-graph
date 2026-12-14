@@ -2044,6 +2044,22 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   images to avoid uniform template tint. On iPad the underlying card form
   also exposes Highlight, so scope palette taps to the visible toolbar row.
 
+### Recovering card images during transfer
+
+- Keep the card's current image key. Copy loose images first and unwrap
+  binary property lists before writing the portable file. A retained
+  package belongs to the matching book, or to one of its recorded
+  notebooks for cards without a book. A tag or comment recovery marker
+  says nothing about whether an image file exists.
+- Scan ZMEDIA keys once and read only matching blobs. Extract the one
+  notes database and referenced sidecars without unpacking the books.
+  Test a missing last copy, a newer loose file, an unrelated document,
+  corrupt archives, and two cards sharing one image.
+- Open the restored folder and its SQLite file separately on Mac. Both
+  must look in Media beside the working database. The original folder
+  path only checked MarginNotes.sqlite.files, leaving the card blank even
+  though opening the same SQLite file showed the picture.
+
 ### Recovering retained notebook metadata
 
 - Recovery markers belong to a document. Update matching cards across its
