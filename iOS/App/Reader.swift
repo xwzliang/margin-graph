@@ -515,6 +515,7 @@ extension PDFView {
   private(set) var imageTextLines: [UUID: [HighlightRect]] = [:]
   private(set) var emphasisAnchors: [Int: [(id: UUID, line: HighlightRect)]] = [:]
   private var marks: [PDFAnnotation] = []
+  private let sourceMarkup = PDFImport.SourceMarkup()
   var displayMode: PDFReaderDisplayMode {
     view.displayMode == .singlePage ? .singlePage : .continuous
   }
@@ -589,6 +590,7 @@ extension PDFView {
     hidesPageNumbers = book.map { !$0.isMedia && PDFPageNumberPreferences.isHidden(for: $0.md5) } ?? false
     view.hidesPageNumbers = hidesPageNumbers
     view.draggedLines = []
+    sourceMarkup.reset(in: view)
     view.document = book.flatMap { $0.isMedia ? nil : PDFDocument(url: library.source($0)) }
     observeFind()
     applyPageAppearance()
@@ -766,7 +768,9 @@ extension PDFView {
     imageTextLines.removeAll()
     emphasisAnchors.removeAll()
     guard let pdf = view.document, let book else { return }
-    for card in cards where Database.bookHashesMatch(card.bookMD5 ?? "", book.md5) {
+    let matching = cards.filter { Database.bookHashesMatch($0.bookMD5 ?? "", book.md5) }
+    sourceMarkup.update(matching, in: view)
+    for card in matching {
       let lines = card.lines(in: pdf)
       for r in lines { anchors[r.page, default: []].append((card.id, r.bounds, r.lassoPath)) }
       // Resolve once per annotation refresh, never during scrolling or

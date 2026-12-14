@@ -44,7 +44,7 @@ actor PDFImport {
           return
         }
         card.createdAt = first.createdAt
-        card.importedPDFMarks = try run.map { try PDFImport.signature($0) }
+        card.importedPDFMarks = run.flatMap { $0.importedPDFMarks ?? [] }
         result.append(card)
       }
       for candidate in candidates {
@@ -120,14 +120,108 @@ actor PDFImport {
     let note: String
   }
 
-  // Native merging can coalesce several original rectangles into one. Store
-  // the input identities independently of the editable, joined text and notes.
-  private static func signature(_ card: NoteCard) throws -> String {
+  // Older merged cards stored just the digest. Include the original page
+  // on new imports so a moved passage never requires a whole-book search.
+  private static func signature(_ lines: [HighlightRect], note: String) throws -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
-    var data = try encoder.encode(card.highlightRects)
-    data.append(contentsOf: card.notesText.utf8)
+    var data = try encoder.encode(lines)
+    data.append(contentsOf: note.utf8)
     return Data(SHA256.hash(data: data)).base64EncodedString()
+  }
+
+  private static let markup: Set<String> = ["Highlight", "Underline", "StrikeOut", "Squiggly"]
+
+  private static func isReaderMark(_ note: String) -> Bool {
+    let prefix = "MarginGraph-"
+    return note.hasPrefix(prefix) && UUID(uuidString: String(note.dropFirst(prefix.count))) != nil
+  }
+
+  private static func enclosingMark(_ annotation: PDFAnnotation, index: Int, note: String) -> Mark {
+    let r = annotation.bounds
+    let box = HighlightRect(page: index, x: r.minX, y: r.minY, width: r.width, height: r.height)
+    return Mark(lines: [box], note: note)
+  }
+
+  private static func sourceLines(_ annotation: PDFAnnotation, page: PDFPage, index: Int) -> [HighlightRect] {
+    regions(annotation, page: page).map {
+      HighlightRect(page: index, x: $0.minX, y: $0.minY, width: $0.width, height: $0.height)
+    }
+  }
+
+  // Only the reader's private PDF changes. Keep source annotations in the
+  // file, including comments, and leave unrelated marks on the same page alone.
+  @MainActor final class SourceMarkup {
+    private struct Original {
+      let annotation: PDFAnnotation
+      let digest: String
+      let regions: Mark
+      let enclosing: Mark
+      let printable: Bool
+    }
+
+    private var originals: [Int: [Original]] = [:]
+    private var hidden = Set<ObjectIdentifier>()
+
+    private func load(_ page: PDFPage, index: Int) -> [Original] {
+      page.annotations.compactMap { annotation in
+        guard annotation.shouldDisplay, markup.contains(annotation.type ?? "") else { return nil }
+        let note = (annotation.contents ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isReaderMark(note) else { return nil }
+        let lines = sourceLines(annotation, page: page, index: index)
+        guard !lines.isEmpty, let digest = try? signature(lines, note: note) else { return nil }
+        return Original(annotation: annotation, digest: digest, regions: Mark(lines: Set(lines), note: note),
+                        enclosing: enclosingMark(annotation, index: index, note: note), printable: annotation.shouldPrint)
+      }
+    }
+
+    func update(_ cards: [NoteCard], in view: PDFView) {
+      guard let pdf = view.document else { return }
+      var pages = Set<Int>()
+      var imported = Set<String>()
+      var legacy = Set<Mark>()
+      for card in cards {
+        if let marks = card.importedPDFMarks, !marks.isEmpty {
+          for mark in marks {
+            if let separator = mark.firstIndex(of: ":"), let index = Int(mark[..<separator]) {
+              pages.insert(index)
+              imported.insert(String(mark[mark.index(after: separator)...]))
+            } else {
+              pages.formUnion(card.highlightRects.map(\.page))
+              imported.insert(mark)
+            }
+          }
+        } else if !card.highlightRects.isEmpty, card.highlightPicHash == nil {
+          // Match pre-digest single imports by the same exact rectangles
+          // and comment as the scanner. Overlap alone is not a match.
+          pages.formUnion(card.highlightRects.map(\.page))
+          legacy.insert(Mark(lines: Set(card.highlightRects),
+                             note: card.notesText.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+      }
+      for index in pages where originals[index] == nil && (0..<pdf.pageCount).contains(index) {
+        if let page = pdf.page(at: index) { originals[index] = load(page, index: index) }
+      }
+      for originalsOnPage in originals.values {
+        var changed: PDFPage?
+        for source in originalsOnPage {
+          let hide = imported.contains(source.digest) || legacy.contains(source.regions) || legacy.contains(source.enclosing)
+          let id = ObjectIdentifier(source.annotation)
+          guard hide != hidden.contains(id) else { continue }
+          if hide { hidden.insert(id) } else { hidden.remove(id) }
+          source.annotation.shouldDisplay = !hide
+          source.annotation.shouldPrint = !hide && source.printable
+          changed = source.annotation.page
+        }
+        if let changed { view.annotationsChanged(on: changed) }
+      }
+    }
+
+    func reset(in view: PDFView) {
+      if !hidden.isEmpty { update([], in: view) }
+      originals.removeAll()
+      hidden.removeAll()
+    }
   }
 
   static func extract(_ pdf: PDFDocument, topic: UUID, hash: String, cards: [NoteCard]) throws
@@ -139,11 +233,11 @@ actor PDFImport {
   private static func collect(_ pdf: PDFDocument, topic: UUID, hash: String, cards: [NoteCard]) throws -> Scan {
     let cleaner = PDFPageNumberPreferences.isHidden(for: hash) ? PDFNotePageNumberCleaner(document: pdf) : nil
     var known = Set<Mark>()
-    var merged = Set<String>()
+    var imported = Set<String>()
     var notes = [Int: Set<String>]()
     for card in cards
     where card.topicId == topic && Database.bookHashesMatch(card.bookMD5 ?? "", hash) {
-      merged.formUnion(card.importedPDFMarks ?? [])
+      imported.formUnion(card.importedPDFMarks ?? [])
       let lines = Set(card.lines(in: pdf))
       if lines.isEmpty, let page = card.startPage {
         notes[page, default: []].insert(
@@ -171,11 +265,7 @@ actor PDFImport {
         for annotation in ordered {
           try Task.checkCancellation()
           let note = (annotation.contents ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-          if note.hasPrefix("MarginGraph-"),
-            UUID(uuidString: String(note.dropFirst("MarginGraph-".count))) != nil
-          {
-            continue
-          }
+          if isReaderMark(note) { continue }
           let type = annotation.type ?? ""
           if ["Text", "FreeText"].contains(type) {
             previous = nil
@@ -186,21 +276,19 @@ actor PDFImport {
                 notesText: note, startPage: index, endPage: index, colorIndex: colorIndex(annotation.color)))
             continue
           }
-          guard ["Highlight", "Underline", "StrikeOut", "Squiggly"].contains(type) else { continue }
+          guard markup.contains(type) else { continue }
           // An excluded or previously imported mark interrupts the run.
           let prior = previous
           previous = nil
-          let boxes = regions(annotation, page: page)
-          guard !boxes.isEmpty else { continue }
-          func rect(_ r: CGRect) -> HighlightRect {
-            HighlightRect(page: index, x: r.minX, y: r.minY, width: r.width, height: r.height)
-          }
-          let lines = boxes.map(rect)
+          let lines = sourceLines(annotation, page: page, index: index)
+          guard !lines.isEmpty else { continue }
+          let digest = try signature(lines, note: note)
+          let identity = String(index) + ":" + digest
+          guard !imported.contains(identity), !imported.contains(digest) else { continue }
           // Earlier mobile versions stored one enclosing rectangle.
-          let legacy = Mark(lines: [rect(annotation.bounds)], note: note)
-          guard !known.contains(legacy) else { continue }
-          let text = boxes.compactMap {
-            page.selection(for: $0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !known.contains(enclosingMark(annotation, index: index, note: note)) else { continue }
+          let text = lines.compactMap {
+            page.selection(for: $0.bounds)?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
           }
           .filter { !$0.isEmpty }.joined(separator: "\n")
           let color = colorIndex(annotation.color)
@@ -212,8 +300,9 @@ actor PDFImport {
           if card.highlightRects.isEmpty {
             guard !note.isEmpty, notes[index, default: []].insert(note).inserted else { continue }
           } else {
-            if !merged.isEmpty, merged.contains(try signature(card)) { continue }
+            if card.highlightRects != lines, imported.contains(try signature(card.highlightRects, note: note)) { continue }
             guard known.insert(Mark(lines: Set(card.highlightRects), note: note)).inserted else { continue }
+            card.importedPDFMarks = [identity]
             if !card.highlightText.isEmpty {
               let mark = PDFHighlightImporter.ExtractedHighlight(pageIndex: index, bounds: annotation.bounds,
                 text: card.highlightText, note: note, color: annotation.color, colorIndex: color,

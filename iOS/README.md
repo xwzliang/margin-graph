@@ -346,9 +346,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   scans and multi-column layouts. Annotation import only reads existing marks.
 - Repeat scans skip matching regions and comments, including older single
   bounding boxes. Identical page notes on the same page are combined.
-  A merged card remembers its source marks even after you edit its comments.
-  Deleting the card makes those marks available again. Editing comments on a
-  separate card can make its original annotation appear again.
+  The reader shows the card color in place of each imported mark. Unselected
+  marks remain visible. New single and merged cards remember their original
+  marks after you edit the comments, recolor the card or move its passage.
+  Deleting a card reveals those marks again and lets you reimport them.
+  Older single cards rely on their original regions and comment to match.
 - Tap a saved highlight to select its card without leaving the current page.
   When highlights overlap, choose a card from the list. **Document Options → More document actions → Cards on
   this page** also includes page notes and image excerpts. Opening a card

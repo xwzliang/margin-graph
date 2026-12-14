@@ -2101,6 +2101,104 @@ extension StudyTests {
     XCTAssertEqual(try db.allTopics().map(\.id), [topic.id])
   }
 
+  @MainActor func testSourceMarkupOnlyHidesImportedMarksAndRestoresOnRemoval() async throws {
+    let db = try Database(inMemory: true)
+    let source = try annotatedSample(samplePDF(), in: library.root, consecutive: true)
+    let bytes = try Data(contentsOf: source)
+    let book = try await library.importSource(source, db: db)
+    let url = library.source(book)
+    let importer = PDFImport()
+    let draft = try await importer.preview(url: url, book: book, db: db)
+    let first = try XCTUnwrap(draft.candidates.first)
+    try draft.save([first.id], to: db)
+    var saved = try XCTUnwrap(db.getCard(id: first.id))
+    XCTAssertEqual(saved.importedPDFMarks?.count, 1)
+    let pages = Pages()
+    pages.show(book, library: library, cards: [])
+    let pdf = try XCTUnwrap(pages.view.document)
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let selected = try XCTUnwrap(page.annotations.first { $0.contents == "First comment" })
+    let skipped = try XCTUnwrap(page.annotations.first { $0.contents == "Second comment" })
+    let printable = selected.shouldPrint
+    XCTAssertTrue(selected.shouldDisplay && skipped.shouldDisplay)
+    pages.mark([saved])
+    XCTAssertFalse(selected.shouldDisplay)
+    XCTAssertFalse(selected.shouldPrint)
+    XCTAssertTrue(skipped.shouldDisplay)
+    pages.recolor(saved.id, index: 4)
+    XCTAssertFalse(selected.shouldDisplay)
+    let visible = page.annotations.filter { $0.shouldDisplay }
+    XCTAssertEqual(visible.count, 2)
+    XCTAssertEqual(visible.first { $0.type == "Highlight" }?.color, palette(4).withAlphaComponent(0.65))
+    let share = library.root.appending(path: "Highlighted.pdf")
+    XCTAssertTrue(pdf.write(to: share))
+    let copy = try XCTUnwrap(PDFDocument(url: share))
+    let exported = try XCTUnwrap(copy.page(at: 0)).annotations
+    XCTAssertEqual(exported.filter { $0.shouldDisplay }.count, 2)
+    XCTAssertTrue(exported.contains { $0.contents == "Second comment" && $0.shouldDisplay })
+
+    // A comment edit and a passage move must not expose or reimport the
+    // original, even when the new coordinates are on a different page.
+    saved.notesText = "Revised"
+    saved.highlightRects[0].page = 1
+    saved.startPage = 1
+    saved.endPage = 1
+    try db.updateCard(saved)
+    pages.show(book, library: library, cards: [saved])
+    XCTAssertEqual(selected.shouldPrint, printable)
+    XCTAssertTrue(selected.shouldDisplay)
+    let reloaded = try XCTUnwrap(pages.view.document?.page(at: 0))
+    let moved = try XCTUnwrap(reloaded.annotations.first { $0.contents == "First comment" })
+    XCTAssertFalse(moved.shouldDisplay)
+    let rescan = try await importer.preview(url: url, book: book, db: db)
+    XCTAssertEqual(rescan.candidates.map(\.notesText), ["Second comment"])
+    pages.mark([])
+    XCTAssertTrue(moved.shouldDisplay)
+    XCTAssertEqual(moved.shouldPrint, printable)
+    var other = saved
+    other.bookMD5 = "other"
+    pages.mark([other])
+    XCTAssertTrue(moved.shouldDisplay)
+    XCTAssertEqual(try Data(contentsOf: url), bytes)
+    XCTAssertEqual(try Data(contentsOf: source), bytes)
+  }
+
+  @MainActor func testSourceMarkupMatchesLegacyAndMergedMarksWithoutHidingNeighbours() async throws {
+    let db = try Database(inMemory: true)
+    let file = try annotatedSample(samplePDF(), in: library.root, consecutive: true)
+    let book = try await library.importSource(file, db: db)
+    let draft = try await PDFImport().preview(url: library.source(book), book: book, db: db)
+    let pages = Pages()
+    pages.show(book, library: library, cards: [])
+    let page = try XCTUnwrap(pages.view.document?.page(at: 0))
+    let first = try XCTUnwrap(page.annotations.first { $0.contents == "First comment" })
+    let second = try XCTUnwrap(page.annotations.first { $0.contents == "Second comment" })
+    let adjacent = PDFAnnotation(bounds: first.bounds, forType: .highlight, withProperties: nil)
+    adjacent.contents = "Someone else's comment"
+    page.addAnnotation(adjacent)
+    let invisible = PDFAnnotation(bounds: first.bounds, forType: .highlight, withProperties: nil)
+    invisible.contents = first.contents
+    invisible.shouldDisplay = false
+    page.addAnnotation(invisible)
+    var legacy = try XCTUnwrap(draft.candidates.first)
+    legacy.importedPDFMarks = nil
+    pages.mark([legacy])
+    XCTAssertFalse(first.shouldDisplay)
+    XCTAssertTrue(second.shouldDisplay)
+    XCTAssertTrue(adjacent.shouldDisplay)
+    for mode in [PDFImport.Merge.native, .areas] {
+      var joined = try XCTUnwrap(draft.cards(Set(draft.candidates.map(\.id)), merge: mode).first)
+      // Simulate a merged card saved before page prefixes were added.
+      joined.importedPDFMarks = joined.importedPDFMarks?.map { String($0.split(separator: ":").last!) }
+      pages.mark([joined])
+      XCTAssertFalse(first.shouldDisplay || second.shouldDisplay)
+      XCTAssertTrue(adjacent.shouldDisplay)
+      pages.mark([])
+      XCTAssertTrue(first.shouldDisplay && second.shouldDisplay)
+      XCTAssertFalse(invisible.shouldDisplay)
+    }
+  }
+
   @MainActor func testMergePDFHighlightsPreservesCommentsAndSkipsOriginalMarks() async throws {
     let url = try annotatedSample(samplePDF(), in: library.root, consecutive: true)
     let original = try Data(contentsOf: url)
@@ -2297,14 +2395,29 @@ extension StudyTests {
       reopened.page(at: 0)?.annotations.first { $0.type == "Highlight" })
     let r = storedMark.bounds
     var legacy = saved
+    legacy.importedPDFMarks = nil
     legacy.highlightRects = [
       HighlightRect(page: 0, x: r.minX, y: r.minY, width: r.width, height: r.height)
     ]
+    let reader = PDFView()
+    reader.document = reopened
+    let markup = PDFImport.SourceMarkup()
+    let stickyNote = try XCTUnwrap(reopened.page(at: 0)?.annotations.first { $0.type == "Text" })
+    for version in [saved, legacy] {
+      markup.update([version, note], in: reader)
+      XCTAssertFalse(storedMark.shouldDisplay)
+      XCTAssertTrue(stickyNote.shouldDisplay)
+      markup.update([], in: reader)
+      XCTAssertTrue(storedMark.shouldDisplay)
+    }
+    markup.reset(in: reader)
     XCTAssertTrue(
       try PDFImport.extract(reopened, topic: topic, hash: "book", cards: [legacy, note]).isEmpty)
     XCTAssertEqual(
       try PDFImport.extract(reopened, topic: topic, hash: "other", cards: cards).count, 2)
     storedMark.contents = "A different annotation at the same position"
+    markup.update(cards, in: reader)
+    XCTAssertTrue(storedMark.shouldDisplay)
     XCTAssertEqual(
       try PDFImport.extract(reopened, topic: topic, hash: "book", cards: cards).map(\.notesText),
       [storedMark.contents!])

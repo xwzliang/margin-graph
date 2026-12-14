@@ -3698,3 +3698,21 @@ can report a placeholder frame in the first visible row.
 Wait for the destination row to stop moving and fit inside the table
 before tapping its center. On the Mini a hittable row could still be
 moving, and tapping during the scroll left the Apps list open.
+
+### Draw imported PDF highlights once
+
+Mac removes imported marks from a managed PDF. The mobile scanner must
+keep its source intact for selective import, rescans and deletion. A native
+PDF highlight multiplies with the card overlay, so changing the overlay
+opacity alone cannot reproduce the Mac pastel. A converted underline can
+also leave a vivid line across the card highlight.
+
+Remember the original page and digest before page-number filtering or
+merging. Match older digests and exact legacy regions with their comment.
+Cache only relevant pages of the live reader PDF, avoid scanning during
+scrolling, and hide matching display and print appearances while the
+current notebook supplies the card. Restore the original flags on removal
+or document change. Leave notes, ink, skipped marks and initially hidden
+annotations alone. Compare the source bytes, exported PDF, edited and
+moved passages, and the actual rendered colors for both a yellow highlight
+and two green underlines merged into a single card.
