@@ -1066,6 +1066,36 @@ final class StudyTests: XCTestCase {
     XCTAssertEqual(shelf.first?.deckId, deck.id)
   }
 
+  func testPracticeUsesLiveDeckMembershipAndKeepsScheduledReviewSeparate() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Shared ID")
+    try db.insertTopic(topic)
+    let first = NoteCard(topicId: topic.id, title: "First", highlightText: "A")
+    let second = NoteCard(topicId: topic.id, title: "Second", highlightText: "B")
+    let outside = NoteCard(topicId: topic.id, title: "Outside", highlightText: "C")
+    for card in [first, second, outside] { try db.insertCard(card) }
+    let deck = try db.createDeck(id: topic.id, title: "Deck")
+    try db.addCardsToDeck(cardIds: [first.id, second.id], deckId: deck.id)
+    let item = ReviewDeckItem(id: deck.id, title: deck.title, dueCount: 0, totalCount: 2, deckId: deck.id)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    try db.insertReviewItem(ReviewItem(cardId: first.id, dueDate: now.addingTimeInterval(3600)))
+    try db.insertReviewItem(ReviewItem(cardId: second.id, dueDate: now))
+    let mixed = try StudySchedule.load(db, deck: item.deckId, now: now)
+    XCTAssertEqual(try item.beginShelfReview(due: mixed.due(mixed.ids), all: mixed.ids, database: db), [second.id])
+    try db.insertReviewItem(ReviewItem(cardId: second.id, dueDate: now.addingTimeInterval(7200)))
+    let future = try StudySchedule.load(db, deck: item.deckId, now: now)
+    XCTAssertEqual(future.due(future.ids), [])
+    let cards = try item.beginShelfReview(due: future.due(future.ids), all: future.ids, database: db, now: now)
+    XCTAssertEqual(Set(cards), [first.id, second.id])
+    let before = try db.reviewItem(cardId: first.id)
+    let grade = try ReviewChange.apply(.good, card: first.id, group: deck.id, db: db)
+    try grade.undo(db)
+    XCTAssertEqual(try db.reviewItem(cardId: first.id), before)
+    XCTAssertEqual(try db.allDeckReviews()[deck.id], now)
+    let library = try StudySchedule.load(db, now: now)
+    XCTAssertEqual(library.due(library.ids), [outside.id])
+  }
+
   func testLibraryScheduleAndUndo() throws {
     let db = try Database(inMemory: true)
     let a = Topic(title: "A"), b = Topic(title: "B")

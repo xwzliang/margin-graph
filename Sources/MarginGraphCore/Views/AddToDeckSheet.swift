@@ -9,6 +9,15 @@ public struct ReviewDeckItem: Identifiable, Sendable {
     public var deckId: UUID?
     public var lastReviewed: Date?
 
+    // A shelf cover is an explicit request to practice this group. Scheduled
+    // reviews use only the due queue, even when that queue is empty.
+    public func beginShelfReview<Card>(due: [Card], all: @autoclosure () throws -> [Card],
+                                       database: Database, now: Date = Date()) throws -> [Card] {
+        let queue = try due.isEmpty ? all() : due
+        if !queue.isEmpty { try database.recordDeckReview(id: id, date: now) }
+        return queue
+    }
+
     public static func choices(decks: [CardDeck], counts: [UUID: Int], notebooks: [Topic],
                                notebookCounts: [UUID: Int]) -> [Self] {
         let custom = Set(decks.map(\.id))

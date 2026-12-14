@@ -803,7 +803,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   draw dashed map lines. Removing a text link leaves ordinary card links
   intact. Use **Formatted notes** to edit links in styled notes.
 - **Review** shows nonempty custom decks and notebook study sets. Tap a
-  cover to begin reviewing in a sheet. Closing it restores the shelf search
+  cover or list row to review the cards due now. When none are due, the
+  whole set opens for practice, just like on Mac. Opening a set updates
+  **Recent**. Only grading changes a card’s schedule. Closing restores the shelf search
   and refreshes the due counts. Sort by **Recent** or **Name**, search by
   title, or switch between grid and list without losing your search.
   Filter by **Due**, **Notebooks**, or **Custom**. Custom includes empty
@@ -822,7 +824,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   across overlapping decks. See new and returning cards, expand the next
   seven scheduled days, or search notebooks and decks. Sort by name or
   last review and filter to groups with due cards. Pull down to refresh.
-  Choose **Notebook Settings → Review Flashcards** for one notebook or select a deck from the shelf.
+  Choose **Notebook Settings → Review Flashcards** for one notebook.
+  Study schedule, notebook review and **Review due cards** in a deck show
+  **No cards due** when caught up. Choose **Review all cards early** there
+  to start a practice session.
 - Brackets and cloze markup hide answers. Reveal the answer to see tags,
   source details and the interval for each grade. **Jump to PDF** or **Jump to Media**
   leaves review and selects the card in its editable notebook at the saved

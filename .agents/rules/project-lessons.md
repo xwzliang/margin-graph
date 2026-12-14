@@ -3952,3 +3952,17 @@ and keep them out of the normal review queue.
 Exercise grid and list with the same query and sort. Rotate while the
 filter is open, and confirm the panel stays in bounds and hidden
 selections are included in the confirmation before deletion.
+
+### Practice from the Review shelf
+
+Choose the queue from live membership and due dates when opening a
+shelf item. The displayed count may already be stale. Use all eligible
+members in their original order only if none are due. An empty result
+after a concurrent deletion must never fall through to the last open
+notebook. Keep deck and notebook queries separate even for equal IDs.
+
+Opening a nonempty shelf session updates Recent. Only a grade changes
+the card schedule. Check that undo restores the schedule and the visit
+at session start. Keep Study schedule, notebook review and the deck
+editor's due-only action on the scheduled path. Test both entry points
+with the same already-graded card.

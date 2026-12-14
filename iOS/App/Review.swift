@@ -318,8 +318,22 @@ struct ReviewLibrary: View {
 }
 
 struct Review: View {
-  var topic: UUID? = nil
-  var deck: UUID? = nil
+  let topic: UUID?
+  let deck: UUID?
+  let shelf: ReviewDeckItem?
+
+  init(topic: UUID? = nil, deck: UUID? = nil) {
+    self.topic = topic
+    self.deck = deck
+    shelf = nil
+  }
+
+  init(shelf item: ReviewDeckItem) {
+    topic = item.topicId
+    deck = item.deckId
+    shelf = item
+  }
+
   @EnvironmentObject var store: Store
   @State private var schedule: StudySchedule?
   @State private var queue: [UUID] = []
@@ -546,11 +560,13 @@ struct Review: View {
         guard schedule == nil, let db = store.db else { return }
         do {
           let value = try await Task.detached(priority: .userInitiated) { [topic, deck] in
-            try StudySchedule.load(db, topic: topic, deck: deck)
+            try db.transaction { try StudySchedule.load(db, topic: topic, deck: deck) }
           }.value
           guard !Task.isCancelled else { return }
+          let due = value.due(value.ids)
+          let initial = try shelf?.beginShelfReview(due: due, all: value.ids, database: db) ?? due
           schedule = value
-          start(value.due(value.ids), db: db)
+          start(initial, db: db)
         } catch {
           loadFailed = true
           self.error = error.localizedDescription

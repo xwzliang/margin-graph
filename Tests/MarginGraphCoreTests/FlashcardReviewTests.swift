@@ -2,6 +2,43 @@ import XCTest
 @testable import MarginGraphCore
 
 final class FlashcardReviewTests: XCTestCase {
+    func testShelfReviewUsesDueCardsThenFallsBackOnlyToItsOwnMembers() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Field notes")
+        try db.insertTopic(topic)
+        let first = NoteCard(topicId: topic.id, title: "Scheduled")
+        let second = NoteCard(topicId: topic.id, title: "Due")
+        let outside = NoteCard(topicId: topic.id, title: "Another card")
+        for card in [first, second, outside] { try db.insertCard(card) }
+        let deck = try db.createDeck(id: topic.id, title: "Practice")
+        try db.addCardsToDeck(cardIds: [first.id, second.id], deckId: deck.id)
+        let item = ReviewDeckItem(id: deck.id, title: deck.title, dueCount: 0, totalCount: 2, deckId: deck.id)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        try db.insertReviewItem(ReviewItem(cardId: first.id, dueDate: now.addingTimeInterval(60)))
+        try db.insertReviewItem(ReviewItem(cardId: second.id, dueDate: now))
+        let prior = try db.reviewItem(cardId: second.id)
+
+        func open(at date: Date) throws -> [UUID] {
+            try db.transaction {
+                try item.beginShelfReview(due: db.dueCardsForDeck(deckId: deck.id, date: date),
+                                          all: db.cardsForDeck(deckId: deck.id), database: db, now: date).map(\.id)
+            }
+        }
+
+        let earlier = now.addingTimeInterval(-10)
+        XCTAssertEqual(try open(at: earlier), try db.cardsForDeck(deckId: deck.id).map(\.id))
+        XCTAssertEqual(try db.allDeckReviews()[deck.id], earlier)
+        XCTAssertEqual(try open(at: now), [second.id])
+        XCTAssertEqual(try db.allDeckReviews()[deck.id], now)
+        XCTAssertEqual(try db.reviewItem(cardId: second.id), prior)
+
+        // A different window can delete the deck while its old tile is visible.
+        try db.deleteDeck(id: deck.id)
+        XCTAssertTrue(try open(at: now.addingTimeInterval(120)).isEmpty)
+        XCTAssertEqual(try db.allDeckReviews()[deck.id], now)
+        XCTAssertEqual(try db.cardsForTopic(id: topic.id).count, 3)
+    }
+
     func testSharedReviewGradesAndIndexedLookup() throws {
         let db = try Database(inMemory: true)
         let topic = Topic(title: "Practice")

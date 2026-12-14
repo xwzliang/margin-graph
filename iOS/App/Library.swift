@@ -1340,7 +1340,7 @@ private struct ReviewShelf<Tools: View>: View {
       }
     }
     .sheet(item: $reviewing, onDismiss: { revision = UUID() }) { item in
-      Review(topic: item.topicId, deck: item.deckId).sheetContent
+      Review(shelf: item).sheetContent
     }
     .onChange(of: phase) { _, next in if next == .active { revision = UUID() } }
     .task(id: revision) {

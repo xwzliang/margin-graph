@@ -2799,29 +2799,31 @@ final class AppModel: ObservableObject {
     }
 
     func startReviewForDeck(_ deck: ReviewDeckItem) {
-        let now = Date()
-        try? database.recordDeckReview(id: deck.id, date: now)
-        reloadLibrary()
-
-        if let deckId = deck.deckId {
-            let cards = (try? database.cardsForDeck(deckId: deckId)) ?? []
-            let due = (try? database.dueCardsForDeck(deckId: deckId)) ?? []
-            activeReviewCards = due.isEmpty ? cards : due
-            let md5s = Set(cards.compactMap { $0.bookMD5 })
-            activeReviewDocuments = documents.filter { md5s.contains($0.md5) }
+        do {
+            let queue = try database.transaction {
+                let now = Date()
+                if let id = deck.deckId {
+                    return try deck.beginShelfReview(due: database.dueCardsForDeck(deckId: id, date: now),
+                                                     all: database.cardsForDeck(deckId: id), database: database, now: now)
+                }
+                guard let id = deck.topicId else { throw DatabaseError.sqlite("Missing review notebook.") }
+                return try deck.beginShelfReview(due: database.dueCardsForTopic(id: id, date: now),
+                                                 all: database.cardsForTopic(id: id), database: database, now: now)
+            }
+            reloadLibrary()
+            guard !queue.isEmpty else { return }
+            if let id = deck.topicId, let topic = topics.first(where: { $0.id == id }) {
+                selectTopic(topic)
+                activeReviewDocuments = studyDocuments
+            } else {
+                let md5s = Set(queue.compactMap { $0.bookMD5 })
+                activeReviewDocuments = documents.filter { md5s.contains($0.md5) }
+            }
+            activeReviewCards = queue
             isReviewPresented = true
-            return
+        } catch {
+            databaseErrorMessage = error.localizedDescription
         }
-
-        if let topicId = deck.topicId,
-           let topic = topics.first(where: { $0.id == topicId }) {
-            selectTopic(topic)
-            let cards = (try? database.cardsForTopic(id: topicId)) ?? []
-            let due = (try? database.dueCardsForTopic(id: topicId)) ?? []
-            activeReviewCards = due.isEmpty ? cards : due
-            activeReviewDocuments = studyDocuments
-        }
-        isReviewPresented = true
     }
 
     func availableDecksForAddToSheet() -> [ReviewDeckItem] {
@@ -4082,7 +4084,7 @@ struct MarginGraphApp: App {
             }
             .sheet(isPresented: $model.isReviewPresented) {
                 FlashcardReviewView(
-                    cards: model.activeReviewCards.isEmpty ? (model.dueFlashcards.isEmpty ? model.mindMapCards : model.dueFlashcards) : model.activeReviewCards,
+                    cards: model.activeReviewCards,
                     documents: model.activeReviewDocuments.isEmpty ? model.studyDocuments : model.activeReviewDocuments,
                     database: model.database,
                     mediaStorage: model.mediaStorage,
