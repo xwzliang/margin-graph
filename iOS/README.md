@@ -438,6 +438,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   window restores its filter and width. Use **Toggle Outline** to see the
   outline on a phone. **Split View (2-View)**, **MindMap Only** and
   **Document Only (1-View)** are available in the same menu.
+- On iPads that support multiple windows, choose **Notebook Settings →
+  More notebook actions → Open in New Window** to open the same notebook
+  and document at the current PDF page. Each window can navigate and undo
+  its own edits. Saved card changes appear in the other reader when active.
+  Two drafts can change different fields on one card. If they change the
+  same field, the second draft stays open so you can copy your work before
+  reopening the card. **Close Window** dismisses the new reader.
 - A window wide enough for two 320-point panes opens like the Mac, with the
   mind map on the left and the document on the right. Each pane has its own
   44-point toolbar. The study toolbar provides Back, Undo, Redo, Outline,

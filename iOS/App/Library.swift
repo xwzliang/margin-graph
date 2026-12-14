@@ -1,28 +1,44 @@
 import AVFoundation
+import Combine
 import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
+
+struct NotebookWindow: Hashable, Codable {
+  // Each request gets its own scene, even for the same page.
+  private(set) var id = UUID()
+  let library: UUID
+  let topic: UUID
+  let document: UUID?
+  let page: Int?
+}
 
 @main
 struct MobileApp: App {
   @StateObject private var store = Store()
   var body: some Scene {
-    WindowGroup {
-      Shelf().environmentObject(store).tint(.teal)
-        .task { if store.db == nil { store.start() } }
-        .alert(
-          "MarginGraph",
-          isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
-        ) {
-          Button("OK", role: .cancel) {}
-        } message: {
-          Text(store.error ?? "")
-        }
+    WindowGroup { root(nil) }
+    WindowGroup("Study", for: NotebookWindow.self) { request in
+      root(request.wrappedValue)
     }
+  }
+
+  private func root(_ window: NotebookWindow?) -> some View {
+    Shelf(window: window).environmentObject(store).tint(.teal)
+      .task { if store.db == nil { store.start() } }
+      .alert(
+        "MarginGraph",
+        isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
+      ) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text(store.error ?? "")
+      }
   }
 }
 
 @MainActor final class Store: ObservableObject {
+  let notebookChanges = PassthroughSubject<(topic: UUID, source: ObjectIdentifier), Never>()
   let bibliographies = Bibliographies()
   let literatureFolder = LiteratureFolder()
   @Published var libraries: [Library] = []
@@ -569,6 +585,8 @@ extension EnvironmentValues {
 }
 
 struct Shelf: View {
+  let window: NotebookWindow?
+  @State private var deliveredWindow = false
   @EnvironmentObject var store: Store
   @State private var picking = false
   private enum Selection {
@@ -982,6 +1000,12 @@ struct Shelf: View {
             .id(link.delivery)
         }
       }
+      .navigationDestination(for: NotebookWindow.self) { request in
+        if request.library == store.library.id,
+           let topic = store.topics.first(where: { $0.id == request.topic }), let db = store.db {
+          Reader(topic: topic, db: db, initialWindow: request)
+        }
+      }
       .navigationDestination(for: OpenedBook.self) { book in
         if let topic = store.topics.first(where: { $0.id == book.topic }), let db = store.db {
           Reader(topic: topic, db: db).id(book.delivery)
@@ -1102,6 +1126,13 @@ struct Shelf: View {
         filter = ""
       }
       mountedLibrary = current
+    }
+    .onChange(of: mountedLibrary == store.library.id && store.db != nil, initial: true) { _, ready in
+      guard ready, !deliveredWindow, let window else { return }
+      deliveredWindow = true
+      guard window.library == store.library.id, store.topics.contains(where: { $0.id == window.topic }) else { return }
+      tab = .study
+      path = NavigationPath([window])
     }
     .modifier(OfferPDFHighlights(batch: $newPDFs) { topic in
       tab = .study

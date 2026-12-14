@@ -3745,3 +3745,19 @@ from Foundation's reference date can change the last fractional bit.
 For an unchanged-card assertion, read the baseline back after insertion
 and check its expected fields. Compare the whole stored card against that
 baseline after each operation, including its timestamps.
+
+### Keep card drafts and navigation local to each reader
+
+A refresh from another scene can replace the list behind an open editor.
+Capture the original card when presenting the sheet. Looking up its ID in
+the latest list can hide a conflict or make a deleted card look new. Inside
+the write transaction compare each edited field against the opening value.
+Keep notes with their formatting and passage text with its geometry. Merge
+independent changes into the stored card and record only this save for undo.
+Do not publish another change while consuming a reader refresh.
+
+Opening a second iPad reader can narrow both windows to document-only
+layouts. Scope automation to the intended scene, restore its study pane
+when needed, and verify the first reader again after closing the second.
+An interrupted Split View run can restore two identical test shelves.
+The first shelf can start before the second scene is connected.

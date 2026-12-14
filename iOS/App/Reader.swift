@@ -974,6 +974,11 @@ struct Reader: View {
   var initialStudySplit: Bool? = nil
   var openingLink = false
   var initialSourceDocument: UUID? = nil
+  var initialWindow: NotebookWindow? = nil
+  @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+  @Environment(\.openWindow) private var openWindow
+  @Environment(\.dismissWindow) private var dismissWindow
+  @State private var pendingNotebookRefresh = false
   @State var newPDFs: NewPDFs? = nil
   @State private var revealedParents = Set<UUID>()
   private struct PassageJump: Equatable {
@@ -1087,10 +1092,32 @@ struct Reader: View {
     var id: UUID { card.id }
   }
   @State private var deckRequest: DeckRequest?
-  func refresh() throws {
+  private func publishNotebookChange() {
+    guard store.db === db else { return }
+    store.notebookChanges.send((topic.id, ObjectIdentifier(pages)))
+  }
+
+  func refresh(notify: Bool = true) throws {
     try store.refresh()
     try reloadNotebook()
     pages.mark(cards)
+    if notify { publishNotebookChange() }
+  }
+
+  private func receiveNotebookChange() {
+    guard pendingNotebookRefresh, scenePhase == .active, ink == nil, store.db === db else { return }
+    pendingNotebookRefresh = false
+    store.run {
+      // Keep this window's navigation, drafts and undo stack. Never echo
+      // another reader's changes back through the shared catalog.
+      try reloadNotebook()
+      pages.mark(cards)
+      if let selected, !cards.contains(where: { $0.id == selected }) {
+        self.selected = nil
+        mapActions.toolbarID = nil
+        pdfToolbarID = nil
+      }
+    }
   }
 
   private func reloadNotebook() throws {
@@ -1313,6 +1340,7 @@ struct Reader: View {
         maps = MindMapLayers.Index(cards)
         switchMap(layer)
         pages.recolor(id, index: index)
+        publishNotebookChange()
       }
     case .deck:
       store.run {
@@ -1454,6 +1482,7 @@ struct Reader: View {
             cards[index].updatedAt = stored.updatedAt
             maps = MindMapLayers.Index(cards)
             switchMap(layer)
+            publishNotebookChange()
           }
         }
       },
@@ -1592,7 +1621,10 @@ struct Reader: View {
     ), presenting: deletingCard) { card in
       Button("Delete card", role: .destructive) {
         store.run {
-          let deletion = try db.transaction(immediate: true) { try db.removeNotebookCard(card) }
+          let deletion = try db.transaction(immediate: true) {
+            try MapCardEdit.checkUnchanged(card, stored: db.getCard(id: card.id))
+            return try db.removeNotebookCard(card)
+          }
           mapHistory.record(deletion)
           mapActions.toolbarID = nil
           selected = nil
@@ -1660,12 +1692,18 @@ struct Reader: View {
     }
     .task(id: topic.id) {
       store.run {
-        try refresh()
+        try refresh(notify: false)
         if (openingLink || initialStudySplit != nil) && !appliedStudyLayout {
           mode = "Map"
           appliedStudyLayout = true
         }
-        if pages.book == nil { show(books.first { $0.md5 == topic.lastDocumentMD5 } ?? books.first) }
+        if pages.book == nil {
+          if let initialWindow, let book = books.first(where: { $0.id == initialWindow.document }) {
+            show(book, page: initialWindow.page)
+          } else {
+            show(books.first { $0.md5 == topic.lastDocumentMD5 } ?? books.first)
+          }
+        }
         reference = try db.citation(topic: topic.id)
         if !openedInitialCard, let initialCard {
           openedInitialCard = true
@@ -1802,7 +1840,8 @@ struct Reader: View {
       }
     ) { card in
       Editor(
-        card: card, cards: cards, db: db, layer: layer, linksOnly: editingLinksFor == card.id,
+        card: card, original: cards.first { $0.id == card.id }, cards: cards, db: db, layer: layer,
+        linksOnly: editingLinksFor == card.id,
         wideComments: horizontalSizeClass == .regular, relations: LinkDraft(card: card, links: links),
         follow: { followID = $0 },
         changed: { change in
@@ -1825,10 +1864,18 @@ struct Reader: View {
       pages.flushPosition(savePosition)
       viewportMemory?.flush()
     }
+    .onReceive(store.notebookChanges) { change in
+      guard change.topic == topic.id, change.source != ObjectIdentifier(pages) else { return }
+      pendingNotebookRefresh = true
+      receiveNotebookChange()
+    }
+    .onChange(of: ink != nil) { receiveNotebookChange() }
     .onChange(of: scenePhase) {
       if scenePhase != .active {
         pages.flushPosition(savePosition)
         viewportMemory?.flush()
+      } else {
+        receiveNotebookChange()
       }
     }
     .sheet(
@@ -2127,6 +2174,15 @@ struct Reader: View {
     }
     if layout.both { row("Swap panes", action: layout.swap) }
     if layout.canStack { row(layout.across ? "Stack panes" : "Place panes side by side", action: layout.stack) }
+    if supportsMultipleWindows {
+      row("Open in New Window", systemImage: "plus.rectangle.on.rectangle") {
+        openWindow(value: NotebookWindow(library: store.library.id, topic: topic.id, document: pages.book?.id,
+                                         page: pages.view.document == nil ? nil : pages.page))
+      }
+      if initialWindow != nil {
+        row("Close Window", systemImage: "xmark.rectangle") { dismissWindow() }
+      }
+    }
     Divider()
     row("Mind maps", systemImage: "square.3.layers.3d") { layerSheet = .manage }
     row("Rename notebook") {
@@ -2198,7 +2254,8 @@ struct Reader: View {
         fromDocument = false
         paneMenu = .settings
       }.anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.settings: $0] }
-    }.accessibilityElement(children: .contain).accessibilityIdentifier("study.toolbar")
+    }.accessibilityElement(children: .contain)
+      .accessibilityIdentifier(initialWindow == nil ? "study.toolbar" : "study.toolbar.secondary")
   }
 
   private func showPageCards() {
@@ -2722,7 +2779,8 @@ struct Reader: View {
       } else { Spacer(minLength: 0) }
       optionsButton(pages.view.document == nil ? width : tools.utility)
         .padding(.trailing, pages.view.document == nil ? 0 : tools.trailing)
-    }.accessibilityElement(children: .contain).accessibilityIdentifier("document.toolbar")
+    }.accessibilityElement(children: .contain)
+      .accessibilityIdentifier(initialWindow == nil ? "document.toolbar" : "document.toolbar.secondary")
   }
 
   private func excerptMedia() {

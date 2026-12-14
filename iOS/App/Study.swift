@@ -647,6 +647,9 @@ private struct CardWritingBox: ViewModifier {
 
 struct Editor: View {
   @State var card: NoteCard
+  // Keep the opening snapshot for this sheet even if a second reader
+  // edits or deletes the card and SwiftUI rebuilds the surrounding list.
+  @State var original: NoteCard?
   let cards: [NoteCard]
   let db: Database
   let layer: UUID?
@@ -672,7 +675,6 @@ struct Editor: View {
   @State private var deleting = false
   @State private var addToLayer = true
   @State private var error: String?
-  private var original: NoteCard? { cards.first { $0.id == card.id } }
   private var parents: [NoteCard] {
     let excluded = Set(card.allDescendants(in: cards).map(\.id) + [card.id])
     return cards.filter { !excluded.contains($0.id) }
@@ -687,6 +689,8 @@ struct Editor: View {
       if !delete { try inlineDraft?.apply(to: &saved) }
       let change = try db.transaction(immediate: true) { () -> MapHistory.Change? in
         if delete {
+          guard let original else { throw DatabaseError.open("This card is no longer available.") }
+          try MapCardEdit.checkUnchanged(original, stored: db.getCard(id: original.id))
           return .deletion(try db.removeNotebookCard(card))
         }
         saved.tags = CardEditorTags.adding(tagInput, to: saved.tags, commaSeparated: true)

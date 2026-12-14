@@ -45,26 +45,29 @@ struct MapCardEdit {
     var card = draft
     let before: NoteCard?
     let after: NoteCard
-    if var original {
+    if let original {
       guard let stored = try db.getCard(id: draft.id), stored.topicId == draft.topicId else { throw changed }
-      // A hidden synthetic root can make a stored child appear top-level.
-      if original.groupNoteId == card.groupNoteId { card.groupNoteId = stored.groupNoteId }
-      original.groupNoteId = stored.groupNoteId
-      original.mindLinks = stored.mindLinks
-      guard original == stored else { throw changed }
-      if MindMapLayers.isAnchor(stored), card.title != stored.title || !card.highlightText.isEmpty {
+      if MindMapLayers.isAnchor(stored), card.title != original.title || !card.highlightText.isEmpty {
         throw DatabaseError.open("Use Mind maps to rename or dissolve this map before changing its title or excerpt.")
       }
-      card.mindLinks = stored.mindLinks
-      card.mapOrder = card.groupNoteId == stored.groupNoteId ? stored.mapOrder : nil
-      card.mindPos = stored.mindPos
-      card.isFolded = stored.isFolded
-      card.updatedAt = stored.updatedAt
+      // A sheet may outlive another window's save or a PDF revision. Merge
+      // only the fields the user edited, just as we do for undo and redo.
+      guard original.id == stored.id, original.topicId == stored.topicId else { throw changed }
+      var baseline = original
+      if original.groupNoteId == nil, stored.groupNoteId != nil, card.groupNoteId != nil {
+        // A synthetic document root can make a stored child appear top-level.
+        let visible = NoteCard.filterMarginNoteDocumentRootCard(from: try db.cardsForTopic(id: stored.topicId))
+        if visible.first(where: { $0.id == stored.id })?.groupNoteId == nil {
+          baseline.groupNoteId = stored.groupNoteId
+        }
+      }
+      if baseline.groupNoteId != card.groupNoteId { card.mapOrder = nil }
+      if original == draft { try checkUnchanged(original, stored: stored) }
+      card = try merging(baseline, with: card, into: stored, in: db)
       before = stored
       if stored == card {
         after = stored
       } else {
-        if stored.groupNoteId != card.groupNoteId { try validateParent(of: card, in: db) }
         card.updatedAt = Date()
         try db.updateCard(card)
         guard let saved = try db.getCard(id: card.id) else { throw changed }
@@ -100,6 +103,17 @@ struct MapCardEdit {
     .open("The card or its relationships changed. Reopen the notebook to review them.")
   }
 
+  // Ignore only fields managed outside this editor. In particular a PDF
+  // revision can move a source mark without changing the user's card.
+  static func checkUnchanged(_ original: NoteCard, stored: NoteCard?) throws {
+    guard let stored else { throw changed }
+    var expected = original
+    expected.importedPDFMarks = stored.importedPDFMarks
+    expected.mindLinks = stored.mindLinks
+    if original.groupNoteId == nil { expected.groupNoteId = stored.groupNoteId }
+    guard expected == stored else { throw changed }
+  }
+
   private static func validateParent(of card: NoteCard, in db: Database) throws {
     var seen: Set<UUID> = [card.id]
     var cursor = card.groupNoteId
@@ -111,7 +125,15 @@ struct MapCardEdit {
   }
 
   private static func replace(_ expected: NoteCard, with target: NoteCard, in db: Database) throws {
-    guard var current = try db.getCard(id: expected.id), current.topicId == expected.topicId else { throw changed }
+    guard let stored = try db.getCard(id: expected.id), stored.topicId == expected.topicId else { throw changed }
+    var current = try merging(expected, with: target, into: stored, in: db)
+    current.updatedAt = Date()
+    try db.updateCard(current)
+  }
+
+  private static func merging(_ expected: NoteCard, with target: NoteCard, into stored: NoteCard,
+                              in db: Database) throws -> NoteCard {
+    var current = stored
     // Replay just the fields this save changed. Keep joint representations
     // together so rich text and passage geometry cannot drift from their text.
     func copy<T: Equatable>(_ key: WritableKeyPath<NoteCard, T>) throws {
@@ -138,8 +160,7 @@ struct MapCardEdit {
       try HighlightResize(before: expected, after: target).replacePassage(in: &current, forward: true)
     }
     guard MindMapLayers.isAnchor(current) == MindMapLayers.isAnchor(target) else { throw changed }
-    current.updatedAt = Date()
-    try db.updateCard(current)
+    return current
   }
 
   private struct Membership {

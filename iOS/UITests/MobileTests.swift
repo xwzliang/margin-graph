@@ -7038,6 +7038,67 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testNotebookWindows() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    openNotebookActions(app)
+    let open = app.buttons["Open in New Window"].firstMatch
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Notebook window actions"
+    shot.lifetime = .keepAlways
+    add(shot)
+    guard pad else {
+      XCTAssertFalse(open.exists)
+      return
+    }
+    guard open.waitForExistence(timeout: 5) else { return XCTFail("Missing iPad window action") }
+    XCTAssertTrue(app.frame.contains(open.frame))
+    open.tap()
+    // iPadOS can tile the scenes or open the new one full screen. The
+    // original scene can still be first in the accessibility hierarchy.
+    let secondary = app.windows.containing(NSPredicate(format: "identifier IN %@",
+      ["document.toolbar.secondary", "study.toolbar.secondary"])).firstMatch
+    XCTAssertTrue(secondary.waitForExistence(timeout: 10), app.debugDescription)
+    let readers = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    readers.name = "Two notebook windows"
+    readers.lifetime = .keepAlways
+    add(readers)
+    let restore = secondary.buttons["Restore study pane"].firstMatch
+    if restore.exists { restore.tap() }
+    XCTAssertTrue(secondary.buttons["Observation"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    func actions() {
+      secondary.buttons["Notebook Settings"].firstMatch.tap()
+      app.buttons["More notebook actions"].firstMatch.tap()
+    }
+    actions()
+    let close = app.buttons["Close Window"].firstMatch
+    guard close.waitForExistence(timeout: 5) else { return XCTFail("Missing second window") }
+    XCTAssertTrue(secondary.frame.contains(close.frame))
+    app.buttons["New card"].firstMatch.tap()
+    let title = app.textViews["Title"].firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    title.tap()
+    title.typeText("Window note")
+    app.buttons["Save"].firstMatch.tap()
+    XCTAssertTrue(secondary.buttons["Window note"].firstMatch.waitForExistence(timeout: 5))
+    actions()
+    close.tap()
+    XCTAssertTrue(secondary.waitForNonExistence(timeout: 8))
+    chooseStudyMode("Map", in: app)
+    XCTAssertTrue(app.buttons["Window note"].firstMatch.waitForExistence(timeout: 5))
+    openNotebookActions(app)
+    XCTAssertFalse(close.exists)
+  }
+
   func testCardEditorKeyboardActions() {
     continueAfterFailure = false
     let app = XCUIApplication()

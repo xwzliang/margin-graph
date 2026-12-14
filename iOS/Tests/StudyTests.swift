@@ -2158,6 +2158,17 @@ extension StudyTests {
     let redone = try PendingPDF(book: restored, library: library, action: .redo,
                                 url: library.source(replaced)).apply(db: db)
     try await check(redone, "Redo", ink: false)
+    // A card sheet opened before the PDF round trip must keep the new
+    // annotation identities when saving an unrelated edit.
+    let revised = try XCTUnwrap(db.getCard(id: card.id))
+    var pending = card
+    pending.notesText = "Edited in the first window"
+    let edit = try XCTUnwrap(db.transaction(immediate: true) {
+      try MapCardEdit.save(pending, replacing: card, layer: nil, links: LinkDraft(card: card, links: []),
+                           deck: nil, in: db)
+    })
+    XCTAssertEqual(edit.after.importedPDFMarks, revised.importedPDFMarks)
+    XCTAssertEqual(edit.after.notesText, pending.notesText)
     XCTAssertEqual(try Data(contentsOf: library.source(book)), original)
     XCTAssertEqual(try Data(contentsOf: input), original)
   }
@@ -3039,6 +3050,43 @@ extension StudyTests {
     XCTAssertEqual(history.label(redoing: false), "Undo Edit Card")
     XCTAssertEqual(try db.getCard(id: card.id)?.title, "Answer")
     XCTAssertEqual(try db.memberships(of: card.id), memberships)
+  }
+
+  func testWindowDraftsMergeIndependentEditsAndRejectConflictingSaves() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Two readers")
+    try db.insertTopic(topic)
+    let card = NoteCard(topicId: topic.id, title: "Before", notesText: "Original")
+    try db.insertCard(card)
+    let opening = try XCTUnwrap(db.getCard(id: card.id))
+    func save(_ draft: NoteCard) throws -> MapCardEdit? {
+      try db.transaction(immediate: true) {
+        try MapCardEdit.save(draft, replacing: opening, layer: nil, links: LinkDraft(card: opening, links: []),
+                             deck: nil, in: db)
+      }
+    }
+    var first = opening
+    first.title = "New title"
+    let rename = try XCTUnwrap(save(first))
+    var second = opening
+    second.notesText = "New notes"
+    let annotate = try XCTUnwrap(save(second))
+    XCTAssertEqual(annotate.after.title, first.title)
+    XCTAssertEqual(annotate.after.notesText, second.notesText)
+    XCTAssertThrowsError(try MapCardEdit.checkUnchanged(opening, stored: db.getCard(id: card.id)))
+    second.title = "Conflicting title"
+    XCTAssertThrowsError(try save(second))
+    XCTAssertEqual(try db.getCard(id: card.id), annotate.after)
+    try rename.apply(in: db, forward: false)
+    XCTAssertEqual(try db.getCard(id: card.id)?.notesText, second.notesText)
+    try annotate.apply(in: db, forward: false)
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, opening.title)
+    try annotate.apply(in: db, forward: true)
+    try rename.apply(in: db, forward: true)
+    XCTAssertEqual(try db.getCard(id: card.id)?.notesText, second.notesText)
+    try db.deleteCard(id: card.id)
+    XCTAssertThrowsError(try save(first))
+    XCTAssertNil(try db.getCard(id: card.id))
   }
 
   func testEditorHistoryKeepsHiddenParentAndRejectsStaleEdits() throws {
