@@ -156,7 +156,8 @@ actor PDFImport {
         }
       }
     }
-    let colorIndex = PDFHighlightImporter.buildDocumentColorMapping(for: pdf)
+    // A plain PDF (including links and widgets) needs only one pass.
+    lazy var colorIndex = PDFHighlightImporter.buildDocumentColorMapping(for: pdf)
     var result = Scan()
     var previous: PDFHighlightImporter.ExtractedHighlight?
     for index in 0..<pdf.pageCount {
@@ -176,14 +177,13 @@ actor PDFImport {
             continue
           }
           let type = annotation.type ?? ""
-          let color = colorIndex(annotation.color)
           if ["Text", "FreeText"].contains(type) {
             previous = nil
             guard !note.isEmpty, notes[index, default: []].insert(note).inserted else { continue }
             result.cards.append(
               NoteCard(
                 topicId: topic, bookMD5: hash, title: "Note · Page " + String(index + 1),
-                notesText: note, startPage: index, endPage: index, colorIndex: color))
+                notesText: note, startPage: index, endPage: index, colorIndex: colorIndex(annotation.color)))
             continue
           }
           guard ["Highlight", "Underline", "StrikeOut", "Squiggly"].contains(type) else { continue }
@@ -203,6 +203,7 @@ actor PDFImport {
             page.selection(for: $0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
           }
           .filter { !$0.isEmpty }.joined(separator: "\n")
+          let color = colorIndex(annotation.color)
           var card = NoteCard(topicId: topic, bookMD5: hash,
             title: text.isEmpty && note.isEmpty ? "Page " + String(index + 1) : "",
             highlightText: text, notesText: note, startPage: index, endPage: index,
@@ -259,6 +260,188 @@ actor PDFImport {
   }
 }
 
+// Only user-initiated additions should offer conversion. Reopening, locating
+// an existing copy, replacing a PDF and restoring a library are separate flows.
+struct NewPDFs: Hashable {
+  let library: UUID
+  var books: [Document]
+
+  init?(library: UUID, added: [Document]) {
+    self.library = library
+    books = added.filter { $0.documentType == "pdf" }
+    if books.isEmpty { return nil }
+  }
+}
+
+extension Store {
+  func importDocument(_ url: URL, replacing: Document? = nil, topic: UUID? = nil, folder: UUID? = nil,
+                      done: @escaping (Document, Bool) throws -> Void) {
+    let known = Set(books.map(\.id))
+    let target = library.id
+    load(url, book: replacing, topic: topic, folder: folder) { book in
+      guard self.library.id == target else { return }
+      try done(book, replacing == nil && !known.contains(book.id))
+    }
+  }
+}
+
+private struct PDFMergeQuestions: ViewModifier {
+  @Binding var askMerge: Bool
+  @State private var askNative = false
+  let save: (PDFImport.Merge) -> Void
+  let cancel: () -> Void
+
+  func body(content: Content) -> some View {
+    content
+      .alert("Merge Consecutive Notes?", isPresented: $askMerge) {
+        Button("Merge Consecutive Notes") { askNative = true }
+        Button("Keep Separate Cards") { save(.separate) }
+        Button("Cancel", role: .cancel, action: cancel)
+      } message: {
+        Text("Merge adjacent highlights of the same color with no text between them into one card?")
+      }
+      .alert("Merge into One Native Note?", isPresented: $askNative) {
+        Button("One Native Note") { save(.native) }
+        Button("Several Highlighted Areas") { save(.areas) }
+        Button("Cancel", role: .cancel, action: cancel)
+      } message: {
+        Text("Combine the highlights into one continuous passage or keep each highlighted area on the same card.")
+      }
+  }
+}
+
+// Scan one managed PDF at a time. A shelf batch may also have a partial
+// failure alert, and the picker or a preceding question may still be leaving.
+struct OfferPDFHighlights: ViewModifier {
+  @Binding var batch: NewPDFs?
+  var topicID: UUID? = nil
+  let completed: (UUID) -> Void
+  @EnvironmentObject private var store: Store
+  @State private var probe = PresentationWindow.Probe()
+  @State private var preview: PDFImport.Preview?
+  @State private var askImport = false
+  @State private var askMerge = false
+  @State private var saving = false
+  @State private var lastTopic: UUID?
+  @State private var checking: UUID?
+
+  private func advance() {
+    guard batch?.books.isEmpty == false else { return }
+    checking = nil
+    preview = nil
+    batch?.books.removeFirst()
+  }
+
+  private func save(_ mode: PDFImport.Merge) {
+    guard let preview, !saving, let db = store.db, batch?.library == store.library.id else { return }
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        try await Task.detached(priority: .userInitiated) {
+          try preview.save(Set(preview.candidates.map(\.id)), to: db, merge: mode)
+        }.value
+        guard store.db === db else { return }
+        try store.refresh()
+        lastTopic = preview.topic.id
+      } catch {
+        guard store.db === db else { return }
+        store.error = error.localizedDescription
+      }
+      advance()
+    }
+  }
+
+  private func scan() async {
+    guard let batch else { return }
+    while !Task.isCancelled {
+      guard batch.library == store.library.id, let db = store.db else { return }
+      if !store.busy, store.error == nil, let root = probe.view?.window?.rootViewController,
+         root.presentedViewController == nil, root.transitionCoordinator == nil {
+        guard let book = batch.books.first else {
+          self.batch = nil
+          if let lastTopic {
+            self.lastTopic = nil
+            completed(lastTopic)
+          }
+          return
+        }
+        // Avoid flashing a progress panel on short scans or between alerts.
+        let indicator = Task {
+          try await Task.sleep(for: .milliseconds(400))
+          checking = book.id
+        }
+        defer {
+          indicator.cancel()
+          if checking == book.id { checking = nil }
+        }
+        do {
+          #if DEBUG
+          // Keep a scan pending for the cancellation test without a giant fixture.
+          if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-slowPDFScan") {
+            try await Task.sleep(for: .seconds(12))
+          }
+          #endif
+          let found = try await PDFImport().preview(url: store.library.source(book), book: book,
+                                                   db: db, topicID: topicID)
+          guard !Task.isCancelled, store.db === db, self.batch?.books.first?.id == book.id else { return }
+          if found.candidates.isEmpty { advance() }
+          else {
+            preview = found
+            askImport = true
+          }
+        } catch {
+          guard !Task.isCancelled, store.db === db, self.batch?.books.first?.id == book.id else { return }
+          store.error = "Could not check “" + book.title + "” for annotations. " + error.localizedDescription
+          advance()
+        }
+        return
+      }
+      do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+    }
+  }
+
+  func body(content: Content) -> some View {
+    content
+      .background(PresentationWindow(probe: probe).frame(width: 0, height: 0).allowsHitTesting(false))
+      .disabled(batch != nil)
+      .overlay {
+        if saving || checking != nil {
+          VStack {
+            ProgressView(saving ? "Importing…" : "Reading PDF annotations…")
+            if let checking {
+              Button {
+                if batch?.books.first?.id == checking { advance() }
+              } label: {
+                Text("Skip scan").frame(minHeight: 44).contentShape(Rectangle())
+              }
+            }
+          }.padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        }
+      }
+      .onChange(of: store.library.id) { _, _ in
+        batch = nil
+        checking = nil
+        preview = nil
+        lastTopic = nil
+        askImport = false
+        askMerge = false
+      }
+      .task(id: batch?.books.first?.id) { await scan() }
+      .alert("Import PDF Highlights as Cards?", isPresented: $askImport, presenting: preview) { found in
+        Button("Turn into Cards") {
+          if found.canMerge(Set(found.candidates.map(\.id))) { askMerge = true }
+          else { save(.separate) }
+        }
+        Button("Skip", role: .cancel) { advance() }
+      } message: { found in
+        let count = found.candidates.count
+        Text("Found \(count) highlighted note\(count == 1 ? "" : "s") in “\(found.book.title)”. Would you like to turn these highlights into study notebook cards?")
+      }
+      .modifier(PDFMergeQuestions(askMerge: $askMerge, save: save, cancel: advance))
+  }
+}
+
 struct PDFImportSheet: View {
   let url: URL
   let book: Document
@@ -271,7 +454,6 @@ struct PDFImportSheet: View {
   @State private var error: String?
   @State private var saving = false
   @State private var askMerge = false
-  @State private var askNative = false
 
   private func save(_ merge: PDFImport.Merge) {
     guard let preview, !saving else { return }
@@ -372,20 +554,7 @@ struct PDFImportSheet: View {
           preview = found
         } catch is CancellationError {} catch { self.error = error.localizedDescription }
       }
-      .alert("Merge Consecutive Notes?", isPresented: $askMerge) {
-        Button("Merge Consecutive Notes") { askNative = true }
-        Button("Keep Separate Cards") { save(.separate) }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text("Merge adjacent highlights of the same color with no text between them into one card?")
-      }
-      .alert("Merge into One Native Note?", isPresented: $askNative) {
-        Button("One Native Note") { save(.native) }
-        Button("Several Highlighted Areas") { save(.areas) }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text("Combine the highlights into one continuous passage or keep each highlighted area on the same card.")
-      }
+      .modifier(PDFMergeQuestions(askMerge: $askMerge, save: save, cancel: {}))
       .alert(
         "Could not import",
         isPresented: Binding(
@@ -401,8 +570,8 @@ struct PDFImportSheet: View {
 }
 
 #if DEBUG
-  func annotatedSample(_ source: URL, in folder: URL, consecutive: Bool = false) throws -> URL {
-    let url = folder.appending(path: "Annotated sample.pdf")
+  func annotatedSample(_ source: URL, in folder: URL, consecutive: Bool = false, name: String = "Annotated sample") throws -> URL {
+    let url = folder.appending(path: name + ".pdf")
     guard let pdf = PDFDocument(url: source) else { throw DatabaseError.open("Missing sample") }
     let words = consecutive ? ["Field", "notes"] : ["Field notes", "Active recall"]
     for (index, text) in words.enumerated() {

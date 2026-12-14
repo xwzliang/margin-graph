@@ -970,6 +970,7 @@ struct Reader: View {
   var initialStudySplit: Bool? = nil
   var openingLink = false
   var initialSourceDocument: UUID? = nil
+  @State var newPDFs: NewPDFs? = nil
   @State private var revealedParents = Set<UUID>()
   private struct PassageJump: Equatable {
     let card: UUID
@@ -1907,6 +1908,12 @@ struct Reader: View {
       if importAfterManager {
         importAfterManager = false
         reconnect = nil
+        #if DEBUG
+        if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-pickAnnotatedPDF") {
+          receiveDocument(Result { try annotatedSample(samplePDF(), in: URL.temporaryDirectory) })
+          return
+        }
+        #endif
         picking = true
       }
     }) { mode in
@@ -1947,16 +1954,23 @@ struct Reader: View {
       }.disabled(title.isEmpty)
       Button("Cancel", role: .cancel) {}
     }
-    .fileImporter(isPresented: $picking, allowedContentTypes: reconnect == nil ? MobileEBook.importTypes : [.pdf, .movie, .audio]) { result in
-      store.run {
-        store.load(try result.get(), book: reconnect, topic: topic.id) { imported in
-          try refresh()
-          show(imported)
-          revealSource += 1
-        }
+    .fileImporter(isPresented: $picking, allowedContentTypes: reconnect == nil ? MobileEBook.importTypes : [.pdf, .movie, .audio],
+                  onCompletion: receiveDocument)
+    .disabled(store.busy).overlay { if store.busy { ProgressView() } }
+    .modifier(OfferPDFHighlights(batch: $newPDFs, topicID: topic.id) { _ in
+      store.run { try refresh() }
+    })
+  }
+
+  private func receiveDocument(_ result: Result<URL, Error>) {
+    store.run {
+      store.importDocument(try result.get(), replacing: reconnect, topic: topic.id) { imported, added in
+        if added { newPDFs = NewPDFs(library: store.library.id, added: [imported]) }
+        try refresh()
+        show(imported)
+        revealSource += 1
       }
     }
-    .disabled(store.busy).overlay { if store.busy { ProgressView() } }
   }
 
   private func closeMenu() {

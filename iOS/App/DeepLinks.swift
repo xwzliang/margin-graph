@@ -53,7 +53,7 @@ struct CopyDeepLink: View {
 
 // Scope delivery to the receiving window. Replacing a navigation path while
 // a sheet is editing a card, drawing or import can discard unsaved changes.
-private struct LinkWindow: UIViewRepresentable {
+struct PresentationWindow: UIViewRepresentable {
   final class Probe {
     weak var view: UIView?
   }
@@ -68,7 +68,7 @@ private struct LinkWindow: UIViewRepresentable {
 
 struct NotebookNavigation: ViewModifier {
   @EnvironmentObject private var store: Store
-  @State private var probe = LinkWindow.Probe()
+  @State private var probe = PresentationWindow.Probe()
   @State private var pending: Request?
   @Binding var createdTopic: UUID?
   let mountedLibrary: UUID?
@@ -90,7 +90,7 @@ struct NotebookNavigation: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .background(LinkWindow(probe: probe).frame(width: 0, height: 0).allowsHitTesting(false))
+      .background(PresentationWindow(probe: probe).frame(width: 0, height: 0).allowsHitTesting(false))
       .environment(\.openReviewPassage) { card, book in
         pending = Request(url: card.deepLinkURL, sourceDocument: book.id, library: store.library.id)
       }

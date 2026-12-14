@@ -131,7 +131,7 @@ struct ShelfDrop {
 }
 
 extension Store {
-  func dropBooks(_ providers: [NSItemProvider], folder: UUID?, reveal: @escaping (UUID) -> Void) -> Bool {
+  func dropBooks(_ providers: [NSItemProvider], folder: UUID?, reveal: @escaping (UUID, [Document]) -> Void) -> Bool {
     guard let db, !busy, !providers.isEmpty else { return false }
     let target = library
     let known = Set(books.map(\.id))
@@ -145,7 +145,10 @@ extension Store {
       guard self.db === db, self.library.id == target.id else { return }
       run {
         try refresh()
-        if let book = report.added.first ?? report.existing.first { reveal(book) }
+        if let book = report.added.first ?? report.existing.first {
+          let catalog = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+          reveal(book, report.added.compactMap { catalog[$0] })
+        }
         error = report.message
       }
     }
@@ -155,21 +158,44 @@ extension Store {
 
 #if DEBUG
 // Isolated UI tests drag a separate Files-style item into the actual shelf.
-struct ShelfDropSample: View {
-  var body: some View {
-    Label("Shoreline.pdf", systemImage: "doc").padding(12)
-      .contentShape(Rectangle()).accessibilityIdentifier("drop-source")
-      .onDrag {
-        let item = NSItemProvider()
-        item.suggestedName = "Shoreline.pdf"
-        let source = Result { try samplePDF(numbered: true) }
-        item.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { handler in
-          do { handler(try source.get(), false, nil) }
-          catch { handler(nil, false, error) }
+struct ShelfDropSample: UIViewRepresentable {
+  func makeCoordinator() -> Source { Source() }
+
+  func makeUIView(context: Context) -> UILabel {
+    let label = UILabel()
+    label.text = "Shoreline.pdf"
+    label.accessibilityIdentifier = "drop-source"
+    label.isUserInteractionEnabled = true
+    let drag = UIDragInteraction(delegate: context.coordinator)
+    drag.isEnabled = true
+    label.addInteraction(drag)
+    return label
+  }
+
+  func updateUIView(_ view: UILabel, context: Context) {}
+
+  final class Source: NSObject, UIDragInteractionDelegate {
+    func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] {
+      func item(_ name: String, _ file: URL) -> UIDragItem {
+        let provider = NSItemProvider()
+        provider.suggestedName = name
+        provider.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { handler in
+          handler(file, false, nil)
           return nil
         }
-        return item
+        return UIDragItem(itemProvider: provider)
       }
+      do {
+        let sample = try samplePDF(numbered: true)
+        if CommandLine.arguments.contains("-markedBatch") {
+          let dir = URL.temporaryDirectory
+          let first = try annotatedSample(sample, in: dir)
+          let second = try annotatedSample(sample, in: dir, consecutive: true, name: "Shoreline")
+          return [item("Coast.pdf", first), item("Shoreline.pdf", second), item("Copy.pdf", first)]
+        }
+        return [item("Shoreline.pdf", sample)]
+      } catch { return [] }
+    }
   }
 }
 #endif

@@ -593,6 +593,8 @@ struct Shelf: View {
   @State private var tab = MainNavigationTab.document
   @State private var folder: UUID?
   @State private var importedBook: UUID?
+  @State private var newPDFs: NewPDFs?
+  private struct ImportedStudy: Hashable { let topic: UUID }
   @State private var managingLibraries = false
   @State private var showingHelp = false
   @Environment(\.colorScheme) private var scheme
@@ -856,7 +858,7 @@ struct Shelf: View {
   @ViewBuilder private func section(wide: Bool, short: Bool) -> some View {
     switch tab {
     case .document:
-      Bookshelf(current: $folder, importBook: importDocument, importedBook: $importedBook,
+      Bookshelf(current: $folder, importBook: importDocument, importedBook: $importedBook, newPDFs: $newPDFs,
                 wide: wide, short: short, manageLibraries: { managingLibraries = true })
     case .study:
       NotebookShelf(query: $filter).navigationTitle("Study")
@@ -907,7 +909,7 @@ struct Shelf: View {
             #if DEBUG
             if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-sampleDrop"),
                !store.books.contains(where: { $0.title == "Shoreline" }) {
-              ShelfDropSample()
+              ShelfDropSample().fixedSize().padding(12)
             }
             #endif
             if !wide { navigation(wide: false) }
@@ -947,6 +949,11 @@ struct Shelf: View {
             .id(link.delivery)
         }
       }
+      .navigationDestination(for: ImportedStudy.self) { imported in
+        if let topic = store.topics.first(where: { $0.id == imported.topic }), let db = store.db {
+          Reader(topic: topic, db: db, initialStudySplit: true)
+        }
+      }
       .navigationDestination(for: UUID.self) { id in
         if let topic = store.topics.first(where: { $0.id == id }), let db = store.db {
           Reader(topic: topic, db: db)
@@ -966,15 +973,17 @@ struct Shelf: View {
         store.run {
           let url = try result.get()
           switch selection {
-          case .shelfBook:
-            let previous = Set(store.books.map(\.id))
-            store.load(url, folder: folder) { book in
-              importedBook = book.id
-              if previous.contains(book.id) {
+          case .shelfBook, .source:
+            let shelf = selection == .shelfBook
+            store.importDocument(url, folder: shelf ? folder : nil) { book, added in
+              if shelf { importedBook = book.id }
+              if added {
+                newPDFs = NewPDFs(library: store.library.id, added: [book])
+              } else if shelf {
                 store.error = "This book is already in the library. Its folder is unchanged."
               }
             }
-          case .source, .snapshot: store.load(url, snapshot: selection == .snapshot)
+          case .snapshot: store.load(url, snapshot: true)
           case .importFolder, .exportFolder:
             store.transfer(url, exporting: selection == .exportFolder)
           }
@@ -1046,6 +1055,7 @@ struct Shelf: View {
     .onChange(of: store.library.id, initial: true) { old, current in
       if old != current {
         folder = nil
+        newPDFs = nil
         createdTopic = nil
         path = NavigationPath(importedTopic.map { [$0] } ?? [])
         importedTopic = nil
@@ -1053,6 +1063,11 @@ struct Shelf: View {
       }
       mountedLibrary = current
     }
+    .modifier(OfferPDFHighlights(batch: $newPDFs) { topic in
+      tab = .study
+      filter = ""
+      path = NavigationPath([ImportedStudy(topic: topic)])
+    })
     .modifier(NotebookNavigation(createdTopic: $createdTopic, mountedLibrary: mountedLibrary) { destination in
       tab = .study
       filter = ""

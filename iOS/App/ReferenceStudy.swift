@@ -4,6 +4,7 @@ struct ReferenceDestination: Hashable {
   let library: UUID
   let topic: UUID
   let split: Bool
+  var newPDFs: NewPDFs? = nil
 }
 
 extension Store {
@@ -115,8 +116,10 @@ struct ReferenceStudySection: View {
   }
 
   private func importPDF(_ url: URL, target: ReferenceStudyTarget) {
-    store.load(url, topic: target.topic?.id) { book in
-      destination = try store.openReference(entry, in: file, target: target, imported: book)
+    store.importDocument(url, topic: target.topic?.id) { book, added in
+      var route = try store.openReference(entry, in: file, target: target, imported: book)
+      if added { route.newPDFs = NewPDFs(library: store.library.id, added: [book]) }
+      destination = route
     }
   }
 

@@ -2003,6 +2003,51 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testAutomaticHighlightOffersOnlyNewPDFs() async throws {
+    let db = try Database(inMemory: true)
+    let store = Store()
+    store.library = library
+    store.db = db
+    let source = try samplePDF()
+    let marked = try annotatedSample(source, in: library.root)
+    let bytes = try Data(contentsOf: marked)
+    let topic = Topic(title: "Existing study")
+    try db.insertTopic(topic)
+    func importBook(_ url: URL, replacing: Document? = nil) async throws -> (Document, Bool) {
+      let finished = expectation(description: "Imported " + url.lastPathComponent)
+      var result: (Document, Bool)?
+      store.importDocument(url, replacing: replacing, topic: topic.id) { book, added in
+        result = (book, added)
+        finished.fulfill()
+      }
+      await fulfillment(of: [finished], timeout: 10)
+      return try XCTUnwrap(result, store.error ?? "")
+    }
+    let (book, isNew) = try await importBook(marked)
+    XCTAssertTrue(isNew)
+    let importer = PDFImport()
+    let offer = try await importer.preview(url: library.source(book), book: book, db: db, topicID: topic.id)
+    XCTAssertEqual(offer.candidates.count, 2)
+    XCTAssertTrue(try db.cardsForTopic(id: topic.id).isEmpty)
+    let (same, duplicate) = try await importBook(marked)
+    XCTAssertFalse(duplicate)
+    XCTAssertEqual(same.id, book.id)
+    try FileManager.default.removeItem(at: library.source(book))
+    let (_, reconnected) = try await importBook(marked, replacing: book)
+    XCTAssertFalse(reconnected)
+    XCTAssertEqual(try Data(contentsOf: library.source(book)), bytes)
+    let (plain, _) = try await importBook(source)
+    let empty = try await importer.preview(url: library.source(plain), book: plain, db: db, topicID: topic.id)
+    XCTAssertTrue(empty.candidates.isEmpty)
+    let other = ["video", "audio", "epub", "markdown"].map {
+      Document(title: $0, filePath: $0, md5: $0, totalPages: 0, documentType: $0)
+    }
+    XCTAssertNil(NewPDFs(library: library.id, added: other))
+    let batch = try XCTUnwrap(NewPDFs(library: library.id, added: [book] + other + [plain]))
+    XCTAssertEqual(batch.books.map(\.id), [book.id, plain.id])
+    XCTAssertEqual(try db.allTopics().map(\.id), [topic.id])
+  }
+
   @MainActor func testMergePDFHighlightsPreservesCommentsAndSkipsOriginalMarks() async throws {
     let url = try annotatedSample(samplePDF(), in: library.root, consecutive: true)
     let original = try Data(contentsOf: url)

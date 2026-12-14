@@ -3647,3 +3647,20 @@ Feed them to the same importer as Files, one conversion at a time, and
 clean up on success, duplicates and failures. Test a delayed first item,
 a damaged file between valid ones, repeated content, and a real drag into
 an empty folder. Keep the hover border out of hit testing.
+
+### Queue automatic PDF highlight questions in the importing window
+
+Only newly added source PDFs should trigger a scan. Reopening an existing
+book, reconnecting its source and converting an ebook are different events.
+Use the saved PDF and the manual preview’s candidate count. A PDF link or
+a widget with a description alone must not trigger card creation. Defer the
+palette pass until the scanner encounters a supported mark.
+
+After a multi-file drop, allow the duplicate or failure alert to close.
+Wait for the importing window’s presenter and transition to clear before
+each question and before opening Study. Process one preview at a time,
+preserve the reader’s notebook and open only the last successful shelf
+destination. Keep the current document and library identity with each
+scan. Skipping a slow scan must discard its late result while preserving
+the source and its annotations. Test skipping one marked file and accepting
+the next in a drop containing duplicate bytes.

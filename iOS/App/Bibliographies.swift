@@ -313,7 +313,7 @@ struct ReferenceShelf<Add: View>: View {
     .navigationDestination(item: $destination) { route in
       if route.library == store.library.id, let db = store.db,
          let topic = store.topics.first(where: { $0.id == route.topic }) {
-        Reader(topic: topic, db: db, initialStudySplit: route.split)
+        Reader(topic: topic, db: db, initialStudySplit: route.split, newPDFs: route.newPDFs)
       }
     }
     .onChange(of: files.active) { _, _ in query = "" }

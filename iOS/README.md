@@ -307,6 +307,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   Use **Import PDF Highlights…** to turn a saved text box into a card.
   To put handwriting on a study card, save the marks and capture an image
   excerpt. Pen and marker strokes themselves do not create cards.
+- When a newly imported PDF has supported annotations, **Turn into Cards**
+  imports them into the current notebook or the book’s matching notebook.
+  **Skip** keeps the PDF and its marks for later. On long scans, **Skip scan**
+  does the same before the question appears. For a batch on the shelf,
+  the app asks once per new marked PDF, then opens the last notebook you
+  imported cards into. A duplicate or reconnected PDF skips this prompt.
+  To select just a few marks, choose **Skip** and use the manual preview.
 - Choose **Import PDF Highlights…** below a book on the Document shelf,
   press and hold its cover, or use **Document Options** in the reader.
   The shelf preview names the notebook you would reach by opening the book.

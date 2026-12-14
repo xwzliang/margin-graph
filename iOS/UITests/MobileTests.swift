@@ -1435,6 +1435,107 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testAutomaticHighlightBatchSkipsThenMerges() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleDrop", "-markedBatch"]
+    app.launch()
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 15))
+    let source = app.descendants(matching: .any)["drop-source"].firstMatch
+    let start = source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let target = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.48))
+    start.press(forDuration: 1.0, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.7)
+    let alert = app.alerts.firstMatch
+    func choose(_ name: String) {
+      let button = alert.buttons[name]
+      XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertTrue(app.frame.contains(alert.frame))
+      XCTAssertTrue(app.frame.contains(button.frame))
+      button.tap()
+    }
+    func offer(_ title: String) {
+      let label = alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS '2 highlighted notes'", title)).firstMatch
+      XCTAssertTrue(label.waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertTrue(alert.staticTexts["Import PDF Highlights as Cards?"].exists)
+    }
+    choose("OK") // The third inbound document duplicates the first.
+    offer("Coast")
+    choose("Skip")
+    offer("Shoreline")
+    let question = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    question.name = "Automatic highlight offer"
+    question.lifetime = .keepAlways
+    add(question)
+    choose("Turn into Cards")
+    choose("Merge Consecutive Notes")
+    choose("One Native Note")
+    XCTAssertTrue(app.buttons["Document tab Shoreline"].waitForExistence(timeout: 10), app.debugDescription)
+    let result = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    result.name = "Automatic highlight study"
+    result.lifetime = .keepAlways
+    add(result)
+    notebookDocumentAction("Import PDF highlights", in: app)
+    XCTAssertTrue(app.staticTexts["No new annotations"].waitForExistence(timeout: 6))
+    app.navigationBars["PDF annotations"].buttons["Cancel"].tap()
+    app.buttons["Back"].tap()
+    app.buttons["library-Document"].tap()
+    openShelfMenu("Actions for Coast", in: app)
+    app.buttons["Import PDF Highlights…"].firstMatch.tap()
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'First comment'")).firstMatch.waitForExistence(timeout: 5))
+    app.navigationBars["PDF annotations"].buttons["Cancel"].tap()
+  }
+
+  func testAutomaticHighlightImportFromOpenNotebook() { checkReaderOffer(skipScan: false) }
+  func testSkipSlowPDFScanKeepsBookAndAnnotations() { checkReaderOffer(skipScan: true) }
+
+  private func checkReaderOffer(skipScan: Bool) {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-pickAnnotatedPDF"]
+    if skipScan { app.launchArguments.append("-slowPDFScan") }
+    app.launch()
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 12))
+    app.buttons["book-Field notes"].tap()
+    let manage = app.buttons["Manage Notebook Documents"]
+    XCTAssertTrue(manage.waitForExistence(timeout: 8))
+    tapVisibleCenter(manage, in: app)
+    let importer = app.buttons["Import Document…"]
+    XCTAssertTrue(importer.waitForExistence(timeout: 5))
+    tapVisibleCenter(importer, in: app)
+    if skipScan {
+      let skip = app.buttons["Skip scan"]
+      XCTAssertTrue(skip.waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertTrue(app.frame.contains(skip.frame))
+      XCTAssertGreaterThanOrEqual(skip.frame.height, 43.5)
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = "Skip pending scan"
+      shot.lifetime = .keepAlways
+      add(shot)
+      skip.tap()
+      XCTAssertTrue(skip.waitForNonExistence(timeout: 4))
+      XCTAssertTrue(app.buttons["Document tab Annotated sample"].waitForExistence(timeout: 6))
+      notebookDocumentAction("Import PDF highlights", in: app)
+      XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Second comment'")).firstMatch.waitForExistence(timeout: 5))
+      app.navigationBars["PDF annotations"].buttons["Cancel"].tap()
+      return
+    }
+    let offer = app.alerts["Import PDF Highlights as Cards?"]
+    XCTAssertTrue(offer.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(offer.frame))
+    offer.buttons["Turn into Cards"].tap()
+    XCTAssertTrue(offer.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["Document tab Annotated sample"].waitForExistence(timeout: 10))
+    notebookDocumentAction("Import PDF highlights", in: app)
+    XCTAssertTrue(app.staticTexts["No new annotations"].waitForExistence(timeout: 6))
+    app.navigationBars["PDF annotations"].buttons["Cancel"].tap()
+    chooseStudyMode("Outline", in: app)
+    XCTAssertTrue(app.buttons["Active recall"].waitForExistence(timeout: 5))
+  }
+
   func testMergeConsecutiveHighlightsFromShelfAndReader() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

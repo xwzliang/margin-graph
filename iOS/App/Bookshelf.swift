@@ -294,6 +294,7 @@ struct Bookshelf: View {
   @State private var removing: ShelfDeletion?
   let importBook: () -> Void
   @Binding var importedBook: UUID?
+  @Binding var newPDFs: NewPDFs?
   let wide: Bool
   let short: Bool
   let manageLibraries: () -> Void
@@ -765,7 +766,8 @@ struct Bookshelf: View {
     .contentShape(Rectangle())
     .overlay(ShelfDropOutline(targeted: dropTargeted))
     .onDrop(of: ShelfDrop.types, isTargeted: $dropTargeted) { providers in
-      store.dropBooks(providers, folder: current) { id in
+      store.dropBooks(providers, folder: current) { id, added in
+        newPDFs = NewPDFs(library: store.library.id, added: added)
         if !selecting { importedBook = id }
       }
     }
