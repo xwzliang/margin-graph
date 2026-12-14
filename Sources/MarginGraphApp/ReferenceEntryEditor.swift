@@ -28,6 +28,8 @@ struct ReferenceEntryEditor: View {
         var short = false
         var stacked = false
         var nameWidth: CGFloat = 132
+        var inlineLabels = false
+        var typeWidth: CGFloat = 132
         var inset: CGFloat = 20
         #if os(iOS)
         var pinHeader = false
@@ -47,7 +49,13 @@ struct ReferenceEntryEditor: View {
             nameWidth = min(132, max(0, available - 10 * font))
             stacked = nameWidth < 6 * font
             pinHeader = !stacked && size.height >= 450
-            let keyWidth = size.width - 2 * inset - (stacked ? 0 : nameWidth + 14)
+            // A landscape keyboard can leave just 99 points for the form.
+            // Fit the metadata and the first field into two 44-point rows.
+            let labelWidth = 6 * font
+            let columns = size.width - 2 * inset - 14
+            inlineLabels = short && !stacked && columns >= nameWidth + 2 * labelWidth + 8 * font
+            typeWidth = nameWidth + (inlineLabels ? labelWidth : 0)
+            let keyWidth = stacked ? size.width - 2 * inset : columns - typeWidth - (inlineLabels ? labelWidth : 0)
             keyExample = keyWidth >= 15 * font ? "e.g. Snyder_2005_SaveTheCat" : "e.g. Snyder_2005"
         }
         #else
@@ -58,6 +66,12 @@ struct ReferenceEntryEditor: View {
         var top: CGFloat { inset }
         var bottom: CGFloat { inset }
         #endif
+
+        func labeledInput<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+            let layout = inlineLabels ? AnyLayout(HStackLayout(spacing: 6))
+                                      : AnyLayout(VStackLayout(alignment: .leading, spacing: labelSpacing))
+            return layout(content)
+        }
 
         func columns<Content: View>(spacing: CGFloat, @ViewBuilder content: () -> Content) -> some View {
             let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
@@ -225,7 +239,7 @@ struct ReferenceEntryEditor: View {
     private func header(_ layout: Layout) -> some View {
         VStack(alignment: .leading, spacing: layout.sectionSpacing) {
             layout.columns(spacing: 14) {
-                VStack(alignment: .leading, spacing: layout.labelSpacing) {
+                layout.labeledInput {
                     Text("Entry type").font(captionFont)
                     TextField("book", text: $draft.type)
                         .accessibilityLabel("Entry type")
@@ -233,8 +247,8 @@ struct ReferenceEntryEditor: View {
                         .referenceInput(focus: $focus, target: .type)
                         #endif
                 }
-                .frame(width: layout.stacked ? nil : layout.nameWidth)
-                VStack(alignment: .leading, spacing: layout.labelSpacing) {
+                .frame(width: layout.stacked ? nil : layout.typeWidth)
+                layout.labeledInput {
                     Text("Citation key").font(captionFont)
                     if isEditing && !notebookCopy {
                         Text(draft.key)
@@ -284,7 +298,7 @@ struct ReferenceEntryEditor: View {
                             fieldRows(layout)
                         } header: {
                             header(layout)
-                                .padding(.bottom, 6)
+                                .padding(.bottom, layout.inlineLabels ? 3 : 6)
                                 .background(Color(uiColor: .systemBackground))
                                 .id("reference-header")
                         }

@@ -7646,7 +7646,6 @@ extension MobileTests {
     value.typeText(" revised")
     let revised = value.value as? String
     XCTAssertTrue(revised?.contains("revised") == true)
-    device.orientation = .landscapeLeft
     // The reported interface orientation can change while the editor
     // is still rotating and the field frames are in transit.
     let fields = app.scrollViews["reference-fields"].firstMatch
@@ -7655,9 +7654,25 @@ extension MobileTests {
         value.frame.minX > name.frame.maxX && abs(value.frame.midY - name.frame.midY) < 1 &&
         fields.frame.insetBy(dx: -1, dy: -1).contains(value.frame)
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: landscape, object: app)],
-                                  timeout: 6), .completed)
-    XCTAssertEqual(value.value as? String, revised)
+    func checkLandscape() {
+      device.orientation = .landscapeLeft
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: landscape, object: app)],
+                                    timeout: 6), .completed, app.debugDescription)
+      XCTAssertEqual(value.value as? String, revised)
+    }
+    checkLandscape()
+    if largeText && UIDevice.current.userInterfaceIdiom == .phone {
+      if fields.frame.height < 120 {
+        let type = app.textFields["Entry type"].firstMatch
+        XCTAssertTrue(fields.frame.insetBy(dx: -1, dy: -1).contains(name.frame))
+        XCTAssertLessThan(app.staticTexts["Entry type"].firstMatch.frame.maxX, type.frame.minX)
+      }
+      record("First landscape rotation")
+      device.orientation = .portrait
+      XCTAssertTrue(value.waitForExistence(timeout: 5))
+      XCTAssertEqual(value.value as? String, revised)
+      checkLandscape()
+    }
     record("Rotated reference editor")
     button("Add Field").tap()
     let search = app.textFields["Search fields or enter a custom name"].firstMatch

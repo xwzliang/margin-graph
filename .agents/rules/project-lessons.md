@@ -1852,8 +1852,12 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   editable key in the same scroll section when pinning the header.
 - When rotating with the software keyboard open, the value can retain
   focus below the scroll view. Bring the focused field into view when
-  its viewport changes size. Wait for the rotated columns to settle and
-  check that the edited value remains tappable as well as unchanged.
+  its viewport changes size. A rotation callback alone did not prevent
+  clipping. In a short landscape form with 99 pt of scrolling space,
+  put the metadata labels beside their controls when width permits.
+  This fits two 44 pt rows and the divider. Rotate twice and inspect
+  screenshots with the software keyboard visible. A field can remain
+  tappable while the footer covers the bottom of its text.
 - Arrange a field suggestion's name and description as a row only when
   both fit. The default iOS List can hyphenate a short field name such
   as location at accessibility sizes. Stack the description below it.

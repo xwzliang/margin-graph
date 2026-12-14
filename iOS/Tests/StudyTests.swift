@@ -5046,6 +5046,10 @@ extension StudyTests {
     XCTAssertFalse(rotated.pinHeader)
     XCTAssertTrue(rotated.short)
     XCTAssertEqual(rotated.nameWidth, full.nameWidth)
+    XCTAssertTrue(rotated.inlineLabels)
+    XCTAssertGreaterThan(rotated.typeWidth, rotated.nameWidth)
+    XCTAssertFalse(layout(377, 130, font: 21).inlineLabels)
+    XCTAssertFalse(full.inlineLabels)
   }
 
   @MainActor func testReferencePDFGrantFollowsSavedEntry() async throws {
