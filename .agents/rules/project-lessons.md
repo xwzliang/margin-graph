@@ -3737,3 +3737,11 @@ Refresh the notebook graph before opening a changed file path, including
 a tab reopened after another window replaced its PDF. Reloading only the
 book list leaves the reader using the old annotation digests. Draw the
 refreshed cards on the new PDF once and defer the swap during ink drafts.
+
+### Compare saved card snapshots at database precision
+
+SQLite stores dates as floating-point seconds since 1970. A round trip
+from Foundation's reference date can change the last fractional bit.
+For an unchanged-card assertion, read the baseline back after insertion
+and check its expected fields. Compare the whole stored card against that
+baseline after each operation, including its timestamps.

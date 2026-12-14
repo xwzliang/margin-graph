@@ -2183,6 +2183,10 @@ extension StudyTests {
     var other = NoteCard(topicId: draft.topic.id, bookMD5: "unrelated", title: "Other")
     other.importedPDFMarks = old
     try db.insertCard(other)
+    // Compare persisted snapshots. Converting Date to SQLite epoch seconds
+    // can round the sub-microsecond part of a newly created timestamp.
+    let unrelated = try XCTUnwrap(db.getCard(id: other.id))
+    XCTAssertEqual(unrelated.importedPDFMarks, old)
     let previous = try await importer.preview(url: library.source(book), book: book, db: db)
     XCTAssertTrue(previous.candidates.isEmpty)
     let pdf = try XCTUnwrap(PDFDocument(url: input))
@@ -2196,7 +2200,7 @@ extension StudyTests {
     XCTAssertTrue(pdf.write(to: url))
     let replacement = try PendingPDF(book: book, library: library, action: .replace, url: url).apply(db: db)
     XCTAssertEqual(try db.getCard(id: card.id), card)
-    XCTAssertEqual(try db.getCard(id: other.id), other)
+    XCTAssertEqual(try db.getCard(id: other.id), unrelated)
     let revised = try await importer.preview(url: library.source(replacement), book: replacement, db: db)
     XCTAssertEqual(Set(revised.candidates.map(\.notesText)), ["First comment", "New comment"])
     let pages = Pages()
@@ -2228,7 +2232,7 @@ extension StudyTests {
     let remaining = try await importer.preview(url: library.source(unique), book: unique, db: db)
     XCTAssertEqual(remaining.candidates.count, 2)
     XCTAssertEqual(Set(remaining.candidates.map(\.notesText)), ["First comment", "New comment"])
-    XCTAssertEqual(try db.getCard(id: other.id), other)
+    XCTAssertEqual(try db.getCard(id: other.id), unrelated)
     let updated = try XCTUnwrap(db.getCard(id: card.id)?.importedPDFMarks)
     XCTAssertNotEqual(updated.first, old.first)
     XCTAssertEqual(updated.last, old.last)
