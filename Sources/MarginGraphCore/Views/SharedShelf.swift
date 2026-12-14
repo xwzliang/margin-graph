@@ -658,44 +658,25 @@ enum ShelfLayout {
     static let columns = [GridItem(.adaptive(minimum: coverWidth, maximum: 170), spacing: 24)]
 }
 
-struct ReviewDeckGrid<Tile: View>: View {
-    let decks: [ReviewDeckItem]
-    let query: String
-    @Binding var byName: Bool
-    var emptyTitle = "No Flashcard Decks"
-    @ViewBuilder let tile: (ReviewDeckItem) -> Tile
-
-    private var sortedDecks: [ReviewDeckItem] {
-        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return decks.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
-            .sorted {
-                let a = $0.lastReviewed ?? .distantPast, b = $1.lastReviewed ?? .distantPast
-                if !byName && a != b { return a > b }
-                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-            }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Picker("Sort review decks", selection: $byName) {
-                Text("Recent").tag(false)
-                Text("Name").tag(true)
-            }.pickerStyle(.segmented).labelsHidden().frame(width: 190).padding(.bottom, 18)
-            Divider().background(MarginNoteTheme.separatorColor)
-            GeometryReader { geometry in
-                let items = sortedDecks
-                ScrollView {
-                    if items.isEmpty {
-                        VStack(spacing: 16) {
-                            Image(systemName: "rectangle.stack.badge.play").font(.system(size: 48))
-                            Text(query.isEmpty ? emptyTitle : "No Decks Found").font(.headline)
-                        }.foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 300)
-                    } else {
-                        LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
-                            ForEach(items, content: tile)
+extension View {
+    func shelfPopup<Request, Content: View>(_ menu: Binding<Request?>, identifier: String,
+                                            @ViewBuilder content: @escaping (Request) -> Content) -> some View {
+        overlayPreferenceValue(ShelfMenuAnchor.self) { anchor in
+            if let request = menu.wrappedValue {
+                GeometryReader { proxy in
+                    let size = proxy.size
+                    let fallback = CGRect(x: (size.width - 44) / 2, y: 0, width: 44, height: 44)
+                    InWindowPopoverContainer(anchorFrame: anchor.map { proxy[$0] } ?? fallback,
+                                             containerWidth: size.width, containerHeight: size.height,
+                                             popoverWidth: 170, shelfStyle: true,
+                                             onDismiss: { menu.wrappedValue = nil }) {
+                        #if os(iOS)
+                        MenuScroll(availableHeight: max(0, size.height - 32), identifier: identifier) {
+                            content(request)
                         }
-                        .padding(.horizontal, min(ShelfLayout.padding, max(8, (geometry.size.width - 320) / 2)))
-                        .padding(.vertical, ShelfLayout.padding)
+                        #else
+                        content(request)
+                        #endif
                     }
                 }
             }
@@ -703,27 +684,163 @@ struct ReviewDeckGrid<Tile: View>: View {
     }
 }
 
-struct ReviewDeckTile<Actions: View>: View {
-    let deck: ReviewDeckItem
-    let start: () -> Void
-    @ViewBuilder let actions: () -> Actions
+struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, Tools: View>: View {
+    let results: [Item]
+    let kind: String
+    let newLabel: String
+    let filterLabel: String
+    let sortLabel: String
+    let searchPrompt: String
+    let searchLabel: String
+    let filter: String
+    let filtering: Bool
+    @Binding var query: String
+    @Binding var searching: Bool
+    @Binding var recent: Bool
+    @Binding var list: Bool
+    @Binding var selecting: Bool
+    @Binding var selected: Set<UUID>
+    @FocusState.Binding var typing: Bool
+    let create: () -> Void
+    let showFilter: () -> Void
+    @ViewBuilder let tile: (Item) -> Tile
+    @ViewBuilder let empty: () -> Empty
+    @ViewBuilder let batch: () -> Batch
+    @ViewBuilder let tools: () -> Tools
+
+    private func toggleSearch() {
+        if searching { query = "" }
+        searching.toggle()
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            Button(action: create) { Text("New").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                .accessibilityLabel(newLabel)
+            Spacer(minLength: 0)
+            Button {
+                typing = false
+                showFilter()
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        Text(filter)
+                        Image(systemName: "arrowtriangle.down.fill").font(.system(size: 8))
+                    }.fixedSize()
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(filterLabel).accessibilityValue(filter)
+            .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { filtering ? $0 : nil }
+            .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Button { if selecting { selecting = false; selected.removeAll() } else { selecting = true } } label: {
+                Text(selecting ? "Done" : "Select").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            Button { list.toggle() } label: {
+                Image(systemName: list ? "square.grid.2x2" : "list.bullet").font(.system(size: 14))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel(list ? "Show \(kind) grid" : "Show \(kind) list")
+            tools()
+        }.buttonStyle(.plain).font(.system(size: 13))
+    }
+
+    private var search: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(searchPrompt, text: $query)
+                .textFieldStyle(.plain).focused($typing).accessibilityLabel(searchLabel)
+                #if os(iOS)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                #endif
+                .onSubmit { typing = false }
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("Clear search")
+            }
+            Button(action: toggleSearch) { Text("Cancel").frame(minHeight: 44).contentShape(Rectangle()) }
+        }
+        .font(.system(size: 13)).buttonStyle(.plain).padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .onAppear { typing = true }
+        #if os(macOS)
+        .onExitCommand(perform: toggleSearch)
+        #endif
+    }
+
+    private func content(_ results: [Item], width: CGFloat) -> some View {
+        ScrollView {
+            if results.isEmpty {
+                empty()
+            } else if list {
+                LazyVStack(spacing: 0) {
+                    ForEach(results) { tile($0) }
+                }.padding(.horizontal, 24)
+            } else {
+                #if os(iOS)
+                let extra = ShelfLayout.footerExtraHeight
+                #else
+                let extra: CGFloat = 0
+                #endif
+                LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing - extra) {
+                    ForEach(results) { tile($0) }
+                }
+                .padding(.horizontal, min(ShelfLayout.padding, max(8, (width - 320) / 2)))
+                .padding(.top, ShelfLayout.padding).padding(.bottom, ShelfLayout.padding - extra)
+            }
+        }.scrollDismissesKeyboard(.interactively)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button(action: start) {
-                VStack(spacing: 6) {
-                    ShelfDeckCover(dueCount: deck.dueCount, totalCount: deck.totalCount)
-                    Text(deck.title).font(.system(size: 11)).lineLimit(2)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(deck.title)
-                .accessibilityValue("\(deck.dueCount) due, \(deck.totalCount) \(deck.totalCount == 1 ? "card" : "cards")")
-            HStack {
-                Spacer()
-                actions()
-            }.padding(.horizontal, 4)
-        }.frame(width: 148)
+        GeometryReader { proxy in
+            let tight = proxy.size.height < 320 && typing
+            VStack(spacing: 0) {
+                if !tight {
+                    header.padding(.horizontal, min(24, max(4, (proxy.size.width - 344) / 2)))
+                }
+                if searching { search.padding(.horizontal, 16) }
+                if !tight {
+                    Picker(sortLabel, selection: $recent) {
+                        Text("Recent").tag(true)
+                        Text("Name").tag(false)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
+                        .padding(.top, searching ? 8 : 0).padding(.bottom, 18)
+                    Divider()
+                }
+                content(results, width: proxy.size.width)
+                if selecting && !tight { batch() }
+            }
+        }
+    }
+}
+
+struct ShelfSelectionBar: View {
+    let shown: Set<UUID>
+    @Binding var selected: Set<UUID>
+    let label: String
+    let remove: () -> Void
+
+    var body: some View {
+        let all = !shown.isEmpty && shown.isSubset(of: selected)
+        return HStack {
+            Button {
+                if all { selected.subtract(shown) } else { selected.formUnion(shown) }
+            } label: {
+                Text(all ? "Deselect All" : "Select All").frame(minHeight: 44).contentShape(Rectangle())
+            }.disabled(shown.isEmpty)
+            Divider().frame(height: 18)
+            Text("\(selected.count) Selected").fontWeight(.semibold)
+            Divider().frame(height: 18)
+            Button(role: .destructive, action: remove) {
+                Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .foregroundStyle(selected.isEmpty ? Color.secondary : Color.red)
+            .accessibilityLabel(label).disabled(selected.isEmpty)
+        }.font(.system(size: 13)).buttonStyle(.plain).padding(.leading, 12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .shadow(color: .black.opacity(0.15), radius: 8, y: 3).padding(.bottom, 6)
     }
 }
 

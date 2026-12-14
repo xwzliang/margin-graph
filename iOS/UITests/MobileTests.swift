@@ -9920,3 +9920,79 @@ extension MobileTests {
     expect("Detached Atlas, 0 cards", .detached)
   }
 }
+
+extension MobileTests {
+  func testReviewShelfSelectionAndList() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, previous = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview", "-sampleReviewShelf"]
+    app.launch()
+    let tab = app.buttons["library-Review"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 12))
+    tab.tap()
+    let practice = app.buttons["Practice"], notebook = app.buttons["Field notes"]
+    XCTAssertTrue(practice.waitForExistence(timeout: 10))
+    app.segmentedControls.buttons["Name"].tap()
+    for name in ["New deck", "Filter review decks", "Select", "Show review list", "Search review decks",
+                 "Manage decks", "Study schedule", "Manage Practice", "Open notebook Field notes"] {
+      let button = app.buttons[name]
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name)
+      XCTAssertGreaterThanOrEqual(button.frame.width, 43.99, name)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 43.99, name)
+    }
+    captureNotebookShelf("Review deck grid")
+    app.buttons["Show review list"].tap()
+    XCTAssertLessThan(notebook.frame.midY, practice.frame.midY)
+    XCTAssertEqual(practice.value as? String, "1 due, 1 card")
+    captureNotebookShelf("Review deck list")
+    let filter = app.buttons["Filter review decks"], panel = app.scrollViews["review.actions"].firstMatch
+    filter.tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(panel.frame))
+    captureNotebookShelf("Review deck filters")
+    panel.buttons["All"].tap()
+    app.buttons["Select"].tap()
+    app.buttons["Select All"].tap()
+    XCTAssertTrue(practice.isSelected)
+    XCTAssertFalse(notebook.isEnabled)
+    filter.tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    device.orientation = pad ? .portrait : .landscapeLeft
+    let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      (app.frame.width > app.frame.height) != pad && panel.exists && app.frame.contains(panel.frame)
+        && abs(panel.frame.width - 170) < 1 && panel.buttons["Custom"].isHittable
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 8), .completed)
+    panel.buttons["Custom"].tap()
+    let empty = app.buttons["Empty deck"]
+    XCTAssertTrue(empty.waitForExistence(timeout: 5))
+    XCTAssertTrue(practice.isSelected)
+    XCTAssertFalse(notebook.exists)
+    empty.tap()
+    filter.tap()
+    panel.buttons["Notebooks"].tap()
+    let delete = app.buttons["Delete selected decks"]
+    delete.tap()
+    let alert = app.alerts["Delete 2 Decks?"]
+    XCTAssertTrue(alert.waitForExistence(timeout: 5))
+    XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS '2 hidden'")).firstMatch.exists)
+    alert.buttons["Cancel"].tap()
+    delete.tap()
+    alert.buttons["Delete"].tap()
+    XCTAssertTrue(delete.waitForNonExistence(timeout: 5))
+    filter.tap()
+    panel.buttons["Custom"].tap()
+    XCTAssertTrue(app.staticTexts["No custom decks"].waitForExistence(timeout: 5))
+    filter.tap()
+    panel.buttons["All"].tap()
+    app.buttons["Show review grid"].tap()
+    XCTAssertTrue(notebook.isEnabled)
+    XCTAssertEqual(notebook.value as? String, "1 due, 1 card")
+    notebook.tap()
+    XCTAssertTrue(app.buttons["Show Answer"].waitForExistence(timeout: 5))
+  }
+}

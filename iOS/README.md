@@ -805,8 +805,13 @@ device builds. The Mac app still builds through Swift Package Manager.
 - **Review** shows nonempty custom decks and notebook study sets. Tap a
   cover to begin reviewing in a sheet. Closing it restores the shelf search
   and refreshes the due counts. Sort by **Recent** or **Name**, search by
-  title, or choose **Due** to see sets with cards due. The ellipsis under
-  a cover opens its deck editor or source notebook.
+  title, or switch between grid and list without losing your search.
+  Filter by **Due**, **Notebooks**, or **Custom**. Custom includes empty
+  decks. The ellipsis opens a deck editor or its source notebook.
+- **Select** lets you delete custom decks while keeping their notebook
+  cards and schedules. **Select All** applies to visible custom decks.
+  Changing the search or filter keeps earlier selections. The confirmation
+  includes the number hidden from view. Choose **Done** to clear the selection.
 - **New** opens the new deck for editing. **Manage decks** includes empty
   decks. Open a deck there to see due cards and its last review. **Add cards**
   lets you select across notebooks before saving. Search by text or tag and

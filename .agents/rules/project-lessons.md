@@ -3933,3 +3933,22 @@ title fragments. Respect explicit exclusions at every fallback, including
 card sources and filenames. Resolve visible previews away from the render
 pass without probing network paths. Retrieve only grouped book IDs for
 card fallback and keep their order stable across repairs.
+
+### Review deck membership and selection
+
+Read custom deck metadata and review counts in the same transaction.
+Adding a card advances the deck timestamp. A copy from before the add is
+stale even if its name has not changed. Refresh that snapshot before a
+later deletion. Compare original membership as well as metadata when
+saving an editor, since removing a card can leave the timestamp unchanged.
+
+Only custom deck IDs participate in selection. A notebook may share an
+ID with a materialized deck, and deleting that deck can reveal the
+notebook again. Delete only the deck and its memberships, preserving
+the source cards and schedules. Verify rollback with a valid first
+deck and a stale second deck. Include empty decks in the Custom filter
+and keep them out of the normal review queue.
+
+Exercise grid and list with the same query and sort. Rotate while the
+filter is open, and confirm the panel stays in bounds and hidden
+selections are included in the confirmation before deletion.

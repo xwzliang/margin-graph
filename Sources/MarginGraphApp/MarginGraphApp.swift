@@ -2836,13 +2836,6 @@ final class AppModel: ObservableObject {
         reloadStudySet()
     }
 
-    func deleteDeck(_ deckItem: ReviewDeckItem) {
-        if let deckId = deckItem.deckId {
-            try? database.deleteDeck(id: deckId)
-            reloadLibrary()
-        }
-    }
-
     func previewNoteLink(_ url: URL) {
         guard case .openCard(let id) = DeepLinkHandler.parse(url) else { return }
         guard let card = try? database.cardForNoteLink(id: id) else {
@@ -3969,15 +3962,13 @@ struct MarginGraphApp: App {
                             )
                         case .review:
                             ReviewDecksView(
-                                decks: model.reviewDecks,
+                                decks: model.reviewDecks, customDecks: model.customDecks,
+                                topics: model.topics, database: model.database,
                                 isSearchPresented: $model.isShelfSearchPresented,
                                 searchQuery: $model.shelfSearchQuery,
-                                onStartReview: { deck in
-                                    model.startReviewForDeck(deck)
-                                },
-                                onDeleteDeck: { deck in
-                                    model.deleteDeck(deck)
-                                }
+                                onStartReview: model.startReviewForDeck,
+                                onOpenTopic: model.enterStudyWorkspace,
+                                onChange: model.reloadLibrary
                             )
                         case .reference:
                             ReferencePage(workspace: model.referenceWorkspace, model: model, search: $model.shelfSearchQuery)

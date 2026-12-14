@@ -729,12 +729,14 @@ struct Shelf: View {
   @State private var showingLibraryMenu = false
   @State private var shelfMenu: ShelfMenuRequest?
   @State private var notebookMenu: NotebookShelfMenu?
-  private var showingShelfMenu: Bool { showingLibraryMenu || shelfMenu != nil || notebookMenu != nil }
+  @State private var reviewMenu: ReviewShelfMenu?
+  private var showingShelfMenu: Bool { showingLibraryMenu || shelfMenu != nil || notebookMenu != nil || reviewMenu != nil }
 
   private func closeShelfMenu() {
     showingLibraryMenu = false
     shelfMenu = nil
     notebookMenu = nil
+    reviewMenu = nil
   }
 
   @State private var managingLibraries = false
@@ -985,15 +987,9 @@ struct Shelf: View {
         if wide { addMenu(wide: true) }
       }.navigationTitle("Study")
     case .review:
-      ReviewShelf(query: $filter, open: { path.append($0) }) {
-        if wide {
-          Menu { addItems } label: { Text("New").frame(minWidth: 44, minHeight: 44) }
-            primaryAction: { creating = "deck" }
-            .accessibilityLabel("New deck")
-        } else {
-          Button { creating = "deck" } label: { Text("New").frame(minWidth: 44, minHeight: 44) }
-            .accessibilityLabel("New deck")
-        }
+      ReviewShelf(query: $filter, menu: $reviewMenu, open: { path.append($0) },
+                  create: { creating = "deck" }, openTopic: { path.append($0) }) {
+        if wide { addMenu(wide: true) }
       }.navigationTitle("Review")
     case .reference:
       ReferenceShelf(files: store.bibliographies, query: $filter, wide: wide, short: short) { addMenu(wide: true) }
@@ -1134,7 +1130,7 @@ struct Shelf: View {
               UserDefaults.standard.set(name, forKey: lib.id.uuidString)
               store.open(lib)
             case "deck":
-              if let deck = try store.db?.createDeck(title: name) {
+              if let deck = try store.db?.createDeck(title: name.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 tab = .review
                 filter = ""
                 path.append(ReviewShelfDestination.manage(deck.id))
@@ -1155,6 +1151,7 @@ struct Shelf: View {
     .allowsHitTesting(!managingLibraries)
     .accessibilityHidden(managingLibraries || showingShelfMenu)
     .notebookMenu($notebookMenu)
+    .shelfPopup($reviewMenu, identifier: "review.actions") { $0.content }
     .overlayPreferenceValue(ShelfMenuAnchor.self) { anchor in
       if let shelfMenu {
         ShelfActionPanel(request: shelfMenu, anchor: anchor, close: closeShelfMenu)
@@ -1297,70 +1294,46 @@ private struct DeckDirectory: View {
   }
 }
 
-private struct ReviewShelf<NewDeck: View>: View {
+private struct ReviewShelf<Tools: View>: View {
   @EnvironmentObject private var store: Store
   @Environment(\.scenePhase) private var phase
   @Binding var query: String
+  @Binding var menu: ReviewShelfMenu?
   let open: (ReviewShelfDestination) -> Void
-  @ViewBuilder let newDeck: () -> NewDeck
+  let create: () -> Void
+  let openTopic: (UUID) -> Void
+  @ViewBuilder let tools: () -> Tools
   @AppStorage("reviewSortByName") private var byName = false
-  @State private var items: [ReviewDeckItem]?
+  private struct Snapshot: Sendable {
+    let items: [ReviewDeckItem]
+    let decks: [CardDeck]
+  }
+  @State private var snapshot: Snapshot?
   @State private var reviewing: ReviewDeckItem?
   @State private var searching = false
-  @State private var onlyDue = false
   @State private var revision = UUID()
-  @FocusState private var focus: Bool
 
   var body: some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 0) {
-        newDeck()
-        Spacer()
-        Menu {
-          Picker("Show decks", selection: $onlyDue) {
-            Text("All").tag(false)
-            Text("Due").tag(true)
+    Group {
+      if let snapshot {
+        ReviewBrowser(items: snapshot.items, customDecks: snapshot.decks, query: $query, searching: $searching,
+                      recent: Binding(get: { !byName }, set: { byName = !$0 }), menu: $menu,
+                      create: create, start: { reviewing = $0 }, manage: { item in
+          if let id = item.deckId { open(.manage(id)) }
+          else if let id = item.topicId { openTopic(id) }
+        }, remove: { decks in
+          guard !store.busy, let db = store.db else { throw DatabaseError.open("Library unavailable.") }
+          try db.removeReviewDecks(decks)
+          try store.refresh()
+          revision = UUID()
+        }) {
+          headerButton("Search review decks", "magnifyingglass") {
+            if searching { query = "" }
+            searching.toggle()
           }
-        } label: {
-          HStack(spacing: 4) {
-            Text(onlyDue ? "Due" : "All")
-            Image(systemName: "arrowtriangle.down.fill").font(.system(size: 8))
-          }.frame(minHeight: 44)
-        }.accessibilityLabel("Filter review decks").accessibilityValue(onlyDue ? "Due" : "All")
-        Spacer()
-        headerButton("Search review decks", "magnifyingglass") {
-          searching.toggle()
-          if !searching { query = "" }
-        }
-        headerButton("Manage decks", "list.bullet") { open(.decks) }
-        headerButton("Study schedule", "calendar.badge.clock") { open(.schedule) }
-      }.buttonStyle(.plain).font(.system(size: 13))
-        .padding(.horizontal, 24).padding(.vertical, 4)
-      if searching {
-        HStack {
-          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField("Search card decks…", text: $query).focused($focus)
-            .autocorrectionDisabled().textInputAutocapitalization(.never)
-          Button("Cancel") { searching = false; query = "" }
-        }.font(.system(size: 13)).padding(10)
-          .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-          .padding(.horizontal, 24).padding(.bottom, 8).onAppear { focus = true }
-      }
-      if let items {
-        ReviewDeckGrid(decks: onlyDue ? items.filter { $0.dueCount > 0 } : items, query: query, byName: $byName,
-                       emptyTitle: onlyDue ? "No decks due" : "No Flashcard Decks") { item in
-          ReviewDeckTile(deck: item, start: {
-            focus = false
-            reviewing = item
-          }) {
-            if let id = item.deckId {
-              Button { open(.manage(id)) } label: { moreIcon }
-                .accessibilityLabel("Manage " + item.title)
-            } else {
-              NavigationLink(value: item.id) { moreIcon }
-                .accessibilityLabel("Open notebook " + item.title)
-            }
-          }.buttonStyle(.plain)
+          headerButton("Manage decks", "rectangle.stack") { open(.decks) }
+          headerButton("Study schedule", "calendar.badge.clock") { open(.schedule) }
+          tools()
         }
       } else {
         ProgressView("Loading review decks…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1375,23 +1348,20 @@ private struct ReviewShelf<NewDeck: View>: View {
       let work = Task.detached(priority: .userInitiated) {
         try db.transaction {
           let schedule = try StudySchedule.load(db)
-          return try ReviewDeckItem.shelf(decks: db.allDecks(), notebooks: db.allTopics(), lastReviewed: schedule.last,
-                                          deckCounts: { schedule.counts(for: .deck($0)) },
-                                          notebookCounts: { schedule.counts(for: .notebook($0)) })
+          let decks = try db.allDecks()
+          let items = try ReviewDeckItem.shelf(decks: decks, notebooks: db.allTopics(), lastReviewed: schedule.last,
+                                               deckCounts: { schedule.counts(for: .deck($0)) },
+                                               notebookCounts: { schedule.counts(for: .notebook($0)) })
+          return Snapshot(items: items, decks: decks)
         }
       }
       do {
         let result = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-        if !Task.isCancelled { items = result }
+        if !Task.isCancelled { snapshot = result }
       } catch {
-        if !Task.isCancelled { items = []; store.error = error.localizedDescription }
+        if !Task.isCancelled { snapshot = Snapshot(items: [], decks: []); store.error = error.localizedDescription }
       }
     }
-  }
-
-  private var moreIcon: some View {
-    Image(systemName: "ellipsis").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
-      .frame(width: 44, height: 36).contentShape(Rectangle())
   }
 
   private func headerButton(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {

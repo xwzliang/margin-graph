@@ -195,3 +195,62 @@ public extension Database {
         }
     }
 }
+
+// A custom deck can reuse a notebook ID. Accept only actual card_decks
+// snapshots, and keep notebook cards and review_items intact.
+extension Database {
+    func removeReviewDecks(_ decks: [CardDeck]) throws {
+        try transaction(immediate: true) {
+            for deck in decks {
+                try checkDeck(deck)
+                try deleteDeck(id: deck.id)
+            }
+        }
+    }
+
+    private func checkDeck(_ deck: CardDeck) throws {
+        guard let current = try getDeck(id: deck.id), current.title == deck.title,
+              current.createdAt.timeIntervalSince1970 == deck.createdAt.timeIntervalSince1970,
+              current.updatedAt.timeIntervalSince1970 == deck.updatedAt.timeIntervalSince1970 else {
+            throw DatabaseError.open("A deck changed. Reopen the shelf and try again.")
+        }
+    }
+
+    func reviewDeckMembers(_ id: UUID) throws -> Set<UUID> {
+        try withStatement("SELECT card_id FROM deck_cards WHERE deck_id = ?") { statement in
+            bind(id.uuidString, to: 1, in: statement)
+            var result = Set<UUID>()
+            while true {
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW:
+                    if let value = text(statement, 0), let card = UUID(uuidString: value) { result.insert(card) }
+                case SQLITE_DONE: return result
+                default: throw DatabaseError.open("Could not load the cards in this deck.")
+                }
+            }
+        }
+    }
+
+    func saveReviewDeck(_ existing: CardDeck?, title: String, original: Set<UUID>, members: Set<UUID>) throws {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw DatabaseError.open("Enter a deck name.") }
+        try transaction(immediate: true) {
+            let id: UUID
+            if var deck = existing {
+                try checkDeck(deck)
+                guard try reviewDeckMembers(deck.id) == original else {
+                    throw DatabaseError.open("The cards in this deck changed. Reopen the deck and try again.")
+                }
+                deck.title = name
+                deck.updatedAt = Date()
+                try updateDeck(deck)
+                id = deck.id
+                try removeCardsFromDeck(cardIds: Array(original.subtracting(members)), deckId: id)
+            } else {
+                id = try createDeck(title: name).id
+            }
+            let added = existing == nil ? members : members.subtracting(original)
+            if !added.isEmpty { try addCardsToDeck(cardIds: added.sorted { $0.uuidString < $1.uuidString }, deckId: id) }
+        }
+    }
+}

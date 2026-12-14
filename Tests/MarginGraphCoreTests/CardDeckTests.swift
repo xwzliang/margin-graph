@@ -282,3 +282,72 @@ extension CardDeckTests {
         XCTAssertEqual(refreshed.first?.totalCount, 2)
     }
 }
+
+extension CardDeckTests {
+    func testReviewFilterKeepsEmptyDecksEditableButOutOfReview() {
+        let practice = CardDeck(title: "Practice")
+        let empty = CardDeck(title: "Empty")
+        let decks = [practice, empty]
+        let study = Topic(title: "Field notes")
+        let items = ReviewDeckItem.shelf(decks: decks, notebooks: [study], lastReviewed: [practice.id: Date()],
+                                         deckCounts: { $0 == practice.id ? (1, 0) : (0, 0) },
+                                         notebookCounts: { _ in (1, 1) })
+        func ids(_ filter: ReviewFilter, query: String = "", recent: Bool = true) -> [UUID] {
+            filter.results(items, customDecks: decks, query: query, recent: recent).map(\.id)
+        }
+        XCTAssertEqual(ids(.all), [practice.id, study.id])
+        XCTAssertEqual(ids(.all, recent: false), [study.id, practice.id])
+        XCTAssertEqual(ids(.custom), [practice.id, empty.id])
+        XCTAssertEqual(ids(.custom, query: "  emP "), [empty.id])
+        XCTAssertEqual(ids(.notebooks), [study.id])
+        XCTAssertEqual(ids(.due), [study.id])
+        XCTAssertEqual(ids(.due, query: "Practice"), [])
+    }
+
+    func testDeckEditorAndRemovalPreserveSharedCardsAndSchedule() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Field notes")
+        try db.insertTopic(topic)
+        let a = NoteCard(topicId: topic.id, title: "Neuron")
+        let b = NoteCard(topicId: topic.id, title: "Axon")
+        try db.insertCard(a)
+        try db.insertCard(b)
+        _ = try db.createDeck(id: topic.id, title: topic.title)
+        try db.addCardsToDeck(cardIds: [a.id], deckId: topic.id)
+        let materialized = try XCTUnwrap(db.getDeck(id: topic.id))
+        _ = try db.recordCardReview(id: a.id, quality: 4)
+        let schedule = try XCTUnwrap(db.reviewItem(cardId: a.id))
+        try db.saveReviewDeck(nil, title: "  Practice  ", original: [], members: [a.id, b.id])
+        let practice = try XCTUnwrap(db.allDecks().first { $0.title == "Practice" })
+        XCTAssertEqual(try db.reviewDeckMembers(practice.id), [a.id, b.id])
+        try db.saveReviewDeck(practice, title: "Updated", original: [a.id, b.id], members: [b.id])
+        let updated = try XCTUnwrap(db.getDeck(id: practice.id))
+        XCTAssertEqual(updated.title, "Updated")
+        XCTAssertEqual(try db.reviewDeckMembers(practice.id), [b.id])
+        try db.removeReviewDecks([materialized, updated])
+        XCTAssertTrue(try db.allDecks().isEmpty)
+        XCTAssertTrue(try db.reviewDeckMembers(topic.id).isEmpty)
+        XCTAssertNotNil(try db.getTopic(id: topic.id))
+        XCTAssertEqual(try db.cardsForTopic(id: topic.id).count, 2)
+        XCTAssertEqual(try db.reviewItem(cardId: a.id), schedule)
+    }
+
+    func testDeckShelfRollsBackStaleBatchAndRejectsChangedMembership() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Field notes")
+        try db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, title: "Prompt")
+        try db.insertCard(card)
+        let id = try db.createDeck(title: "One").id
+        let second = try db.createDeck(title: "Two")
+        try db.addCardsToDeck(cardIds: [card.id], deckId: id)
+        let first = try XCTUnwrap(db.getDeck(id: id))
+        XCTAssertThrowsError(try db.saveReviewDeck(first, title: "Changed", original: [], members: []))
+        XCTAssertThrowsError(try db.saveReviewDeck(nil, title: "  ", original: [], members: []))
+        try db.saveReviewDeck(second, title: "Renamed", original: [], members: [])
+        XCTAssertThrowsError(try db.removeReviewDecks([first, second]))
+        XCTAssertEqual(try db.getDeck(id: first.id)?.title, "One")
+        XCTAssertEqual(try db.reviewDeckMembers(first.id), [card.id])
+        XCTAssertEqual(try db.getDeck(id: second.id)?.title, "Renamed")
+    }
+}

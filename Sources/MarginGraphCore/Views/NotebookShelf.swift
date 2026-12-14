@@ -52,26 +52,7 @@ enum NotebookShelfMenu {
 
 extension View {
     func notebookMenu(_ menu: Binding<NotebookShelfMenu?>) -> some View {
-        overlayPreferenceValue(ShelfMenuAnchor.self) { anchor in
-            if let request = menu.wrappedValue {
-                GeometryReader { proxy in
-                    let size = proxy.size
-                    let fallback = CGRect(x: (size.width - 44) / 2, y: 0, width: 44, height: 44)
-                    InWindowPopoverContainer(anchorFrame: anchor.map { proxy[$0] } ?? fallback,
-                                             containerWidth: size.width, containerHeight: size.height,
-                                             popoverWidth: 170, shelfStyle: true,
-                                             onDismiss: { menu.wrappedValue = nil }) {
-                        #if os(iOS)
-                        MenuScroll(availableHeight: max(0, size.height - 32), identifier: "notebook.actions") {
-                            request.content
-                        }
-                        #else
-                        request.content
-                        #endif
-                    }
-                }
-            }
-        }
+        shelfPopup(menu, identifier: "notebook.actions") { $0.content }
     }
 }
 
@@ -269,86 +250,11 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
         selected.removeAll()
     }
 
-    private func toggleSearch() {
-        if searching { query = "" }
-        searching.toggle()
-    }
-
-    private var header: some View {
-        HStack(spacing: 0) {
-            Button(action: create) { Text("New").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
-            Spacer(minLength: 0)
-            Button {
-                typing = false
-                menu = .filter(filter) { next in
-                    menu = nil
-                    filter = next
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(filter.rawValue).lineLimit(1)
-                    Image(systemName: "arrowtriangle.down.fill").font(.system(size: 8))
-                }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Filter notebooks").accessibilityValue(filter.rawValue)
-            .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { menu?.filtering == true ? $0 : nil }
-            .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            Button { if selecting { finishSelection() } else { selecting = true } } label: {
-                Text(selecting ? "Done" : "Select").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            }
-            Button { list.toggle() } label: {
-                Image(systemName: list ? "square.grid.2x2" : "list.bullet").font(.system(size: 14))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel(list ? "Show notebook grid" : "Show notebook list")
-            tools()
-        }.buttonStyle(.plain).font(.system(size: 13))
-    }
-
-    private var search: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search notebooks…", text: $query)
-                .textFieldStyle(.plain).focused($typing).accessibilityLabel("Search Study")
-                .onSubmit { typing = false }
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Clear search")
-            }
-            Button(action: toggleSearch) { Text("Cancel").frame(minHeight: 44).contentShape(Rectangle()) }
-        }
-        .font(.system(size: 13)).buttonStyle(.plain).padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .onAppear { typing = true }
-        #if os(macOS)
-        .onExitCommand(perform: toggleSearch)
-        #endif
-    }
-
     private func batch(_ shown: Set<UUID>) -> some View {
-        let all = !shown.isEmpty && shown.isSubset(of: selected)
-        return HStack {
-            Button {
-                if all { selected.subtract(shown) } else { selected.formUnion(shown) }
-            } label: {
-                Text(all ? "Deselect All" : "Select All").frame(minHeight: 44).contentShape(Rectangle())
-            }.disabled(shown.isEmpty)
-            Divider().frame(height: 18)
-            Text("\(selected.count) Selected").fontWeight(.semibold)
-            Divider().frame(height: 18)
-            Button(role: .destructive) {
-                removal = NotebookRemoval(topics: topics.filter { selected.contains($0.id) }, counts: counts,
-                                           hidden: selected.subtracting(shown).count)
-            } label: {
-                Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .foregroundStyle(selected.isEmpty ? Color.secondary : Color.red)
-            .accessibilityLabel("Delete selected notebooks").disabled(selected.isEmpty)
-        }.font(.system(size: 13)).buttonStyle(.plain).padding(.leading, 12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-            .shadow(color: .black.opacity(0.15), radius: 8, y: 3).padding(.bottom, 6)
+        ShelfSelectionBar(shown: shown, selected: $selected, label: "Delete selected notebooks") {
+            removal = NotebookRemoval(topics: topics.filter { selected.contains($0.id) }, counts: counts,
+                                       hidden: selected.subtracting(shown).count)
+        }
     }
 
     private func tile(_ topic: Topic) -> some View {
@@ -371,57 +277,29 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
         }
     }
 
-    private func content(_ results: [Topic], width: CGFloat) -> some View {
-        ScrollView {
-            if results.isEmpty {
-                let empty = topics.isEmpty
-                VStack(spacing: 16) {
-                    Image(systemName: "square.grid.2x2").font(.system(size: 48))
-                    Text(empty ? "No Study Notebooks" : "No Notebooks Found").font(.headline)
-                    if empty { Button("New Notebook", action: create).buttonStyle(.borderedProminent) }
-                }.foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 210)
-            } else if list {
-                LazyVStack(spacing: 0) {
-                    ForEach(results) { tile($0) }
-                }.padding(.horizontal, 24)
-            } else {
-                #if os(iOS)
-                let extra = ShelfLayout.footerExtraHeight
-                #else
-                let extra: CGFloat = 0
-                #endif
-                LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing - extra) {
-                    ForEach(results) { tile($0) }
-                }
-                .padding(.horizontal, min(ShelfLayout.padding, max(8, (width - 320) / 2)))
-                .padding(.top, ShelfLayout.padding).padding(.bottom, ShelfLayout.padding - extra)
-            }
-        }.scrollDismissesKeyboard(.interactively)
-    }
-
     private func attempt(_ change: () throws -> Void) {
         do { try change() } catch { failure = error.localizedDescription }
     }
 
     var body: some View {
         let results = filter.results(topics, counts: counts, query: query, recent: recent)
-        GeometryReader { proxy in
-            let tight = proxy.size.height < 320 && typing
-            VStack(spacing: 0) {
-                if !tight { header.padding(.horizontal, proxy.size.width < 440 ? 12 : 24) }
-                if searching { search.padding(.horizontal, 16) }
-                if !tight {
-                    Picker("Sort notebooks", selection: $recent) {
-                        Text("Recent").tag(true)
-                        Text("Name").tag(false)
-                    }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
-                        .padding(.top, searching ? 8 : 0).padding(.bottom, 18)
-                    Divider()
-                }
-                content(results, width: proxy.size.width)
-                if selecting && !tight { batch(Set(results.map(\.id))) }
+        ShelfBrowser(results: results, kind: "notebook", newLabel: "New", filterLabel: "Filter notebooks",
+                     sortLabel: "Sort notebooks", searchPrompt: "Search notebooks…", searchLabel: "Search Study",
+                     filter: filter.rawValue, filtering: menu?.filtering == true,
+                     query: $query, searching: $searching, recent: $recent, list: $list,
+                     selecting: $selecting, selected: $selected, typing: $typing, create: create) {
+            menu = .filter(filter) { next in
+                menu = nil
+                filter = next
             }
-        }
+        } tile: { tile($0) } empty: {
+            let empty = topics.isEmpty
+            VStack(spacing: 16) {
+                Image(systemName: "square.grid.2x2").font(.system(size: 48))
+                Text(empty ? "No Study Notebooks" : "No Notebooks Found").font(.headline)
+                if empty { Button("New Notebook", action: create).buttonStyle(.borderedProminent) }
+            }.foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 210)
+        } batch: { batch(Set(results.map(\.id))) } tools: { tools() }
         .onChange(of: Catalog(documents: documents, database: database.map(ObjectIdentifier.init)), initial: true) { _, _ in
             lookup = NotebookCoverLookup(documents: documents, database: database)
         }
