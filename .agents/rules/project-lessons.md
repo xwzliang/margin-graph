@@ -3918,6 +3918,19 @@ against cyclic legacy parents. Use the same hierarchy when validating
 a move in the transaction. Keep the source shelf open for moves from
 a cover or a selection and navigate out when moving the open folder.
 
+### Keep shelf naming consistent through rotation
+
+Use the shared ShelfNameSheet for document and folder names. Capture
+the item or parent at presentation, keep a single draft and field, and
+select its initial value once. On iOS shorten vertical gaps when the
+keyboard leaves little room. Recreating the field or reselecting its
+contents during a size change can replace the draft on the next keystroke.
+
+XCTest can type into a focused field while the keyboard frame is outside
+the window. Check screenshots with the software keyboard visible and
+type through portrait and landscape. Verify the result
+by reopening after Cancel and checking the trimmed title after Return.
+
 ### Document shelf artwork and touch targets
 
 An adaptive grid column can be wider than the cover. Center the 148-point

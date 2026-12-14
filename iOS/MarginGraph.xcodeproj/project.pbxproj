@@ -20,6 +20,7 @@
 		307126FF3B144E2C90842079 /* TypographySettingsPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12AED1F7F07C487386702AA2 /* TypographySettingsPopoverView.swift */; };
 		5A7BEE4210A549F582BAD003 /* StudyDocumentManagementSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 824390149CA04723B27AE5F0 /* StudyDocumentManagementSheet.swift */; };
 		C7A00A3F8A4444A0899FBA5C /* MoveDocumentsToLibrarySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D7DF843CF9B4EEBAD8FD959 /* MoveDocumentsToLibrarySheet.swift */; };
+		45830DB858CE4AA4AE9F86A7 /* ShelfNameSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14A36137F380457B94872592 /* ShelfNameSheet.swift */; };
 		8386D814071A4BA394B19300 /* MediaExcerpt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FC5F34599C849F79CEA9969 /* MediaExcerpt.swift */; };
 		8386D814071A4BA394B19301 /* MediaTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FC5F34599C849F79CEA996A /* MediaTimeline.swift */; };
 		5AED34F586A046BE8C4A006A /* MediaDocumentHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73385741220C44CF9AA74CC5 /* MediaDocumentHelper.swift */; };
@@ -164,6 +165,7 @@
 		12AED1F7F07C487386702AA2 /* TypographySettingsPopoverView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TypographySettingsPopoverView.swift; path = ../Sources/MarginGraphCore/Views/TypographySettingsPopoverView.swift; sourceTree = "<group>"; };
 		824390149CA04723B27AE5F0 /* StudyDocumentManagementSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudyDocumentManagementSheet.swift; path = ../Sources/MarginGraphCore/Views/StudyDocumentManagementSheet.swift; sourceTree = "<group>"; };
 		2D7DF843CF9B4EEBAD8FD959 /* MoveDocumentsToLibrarySheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MoveDocumentsToLibrarySheet.swift; path = ../Sources/MarginGraphCore/Views/MoveDocumentsToLibrarySheet.swift; sourceTree = "<group>"; };
+		14A36137F380457B94872592 /* ShelfNameSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShelfNameSheet.swift; path = ../Sources/MarginGraphCore/Views/ShelfNameSheet.swift; sourceTree = "<group>"; };
 		2FC5F34599C849F79CEA9969 /* MediaExcerpt.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MediaExcerpt.swift; path = ../Sources/MarginGraphCore/Views/MediaExcerpt.swift; sourceTree = "<group>"; };
 		2FC5F34599C849F79CEA996A /* MediaTimeline.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MediaTimeline.swift; path = ../Sources/MarginGraphCore/Views/MediaTimeline.swift; sourceTree = "<group>"; };
 		73385741220C44CF9AA74CC5 /* MediaDocumentHelper.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MediaDocumentHelper.swift; path = ../Sources/MarginGraphCore/MediaDocumentHelper.swift; sourceTree = "<group>"; };
@@ -448,6 +450,7 @@
 				12AED1F7F07C487386702AA2 /* TypographySettingsPopoverView.swift */,
 				824390149CA04723B27AE5F0 /* StudyDocumentManagementSheet.swift */,
 				2D7DF843CF9B4EEBAD8FD959 /* MoveDocumentsToLibrarySheet.swift */,
+				14A36137F380457B94872592 /* ShelfNameSheet.swift */,
 				2FC5F34599C849F79CEA9969 /* MediaExcerpt.swift */,
 				2FC5F34599C849F79CEA996A /* MediaTimeline.swift */,
 				73385741220C44CF9AA74CC5 /* MediaDocumentHelper.swift */,
@@ -671,6 +674,7 @@
 				307126FF3B144E2C90842079 /* TypographySettingsPopoverView.swift in Sources */,
 				5A7BEE4210A549F582BAD003 /* StudyDocumentManagementSheet.swift in Sources */,
 				C7A00A3F8A4444A0899FBA5C /* MoveDocumentsToLibrarySheet.swift in Sources */,
+				45830DB858CE4AA4AE9F86A7 /* ShelfNameSheet.swift in Sources */,
 				8386D814071A4BA394B19300 /* MediaExcerpt.swift in Sources */,
 				8386D814071A4BA394B19301 /* MediaTimeline.swift in Sources */,
 				5AED34F586A046BE8C4A006A /* MediaDocumentHelper.swift in Sources */,

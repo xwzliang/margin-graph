@@ -340,8 +340,7 @@ struct Bookshelf: View {
   @State private var selectedFolders = Set<UUID>()
   @State private var selecting = false
   @State private var query = ""
-  @State private var naming: Naming?
-  @State private var name = ""
+  @State private var naming: ShelfNameRequest?
   @State private var removing: ShelfDeletion?
   let importBook: () -> Void
   @Binding var importedBook: UUID?
@@ -351,18 +350,6 @@ struct Bookshelf: View {
   let manageLibraries: () -> Void
   @State private var finding = false
   @State private var dropTargeted = false
-  private enum Naming {
-    case create
-    case folder(UUID)
-    case book(UUID)
-    var title: String {
-      switch self {
-      case .create: return "New folder"
-      case .folder: return "Rename folder"
-      case .book: return "Rename book"
-      }
-    }
-  }
   private func navigate(_ id: UUID?) {
     current = id
     query = ""
@@ -370,10 +357,11 @@ struct Bookshelf: View {
     selectedFolders.removeAll()
     selecting = false
   }
-  private func edit(_ action: Naming, _ value: String = "") {
-    name = value
-    naming = action
+  private func createFolder() {
+    let parent = store.folders.first { $0.id == current }
+    naming = .create(parent: parent, folderCount: store.folders.count)
   }
+
   private func change(_ action: (Database) throws -> Void) {
     store.run {
       guard let db = store.db else { return }
@@ -440,8 +428,8 @@ struct Bookshelf: View {
         studySelection = LibrarySelection(books: items.studyBooks(from: store.books, in: FolderTree(store.folders)))
       case .library: libraryMove = LibrarySelection(books: books)
       case .rename:
-        if let folder = folders.first { edit(.folder(folder.id), folder.name) }
-        else if let book = books.first { edit(.book(book.id), book.title) }
+        if let folder = folders.first { naming = .folder(folder) }
+        else if let book = books.first { naming = .document(book) }
       case .delete: removing = ShelfDeletion(books: books, folders: folders)
       case .highlights: importingHighlights = books.first
       case .export:
@@ -456,7 +444,7 @@ struct Bookshelf: View {
           else if selecting { toggleSelection() }
         }
       case .navigate(let id): navigate(id)
-      case .create: edit(.create)
+      case .create: createFolder()
       case .search: finding = true
       case .importBook: importBook()
       }
@@ -473,7 +461,7 @@ struct Bookshelf: View {
       store.exportPackage(.document(book.id)) { share = $0 }
     }
     Divider()
-    Button("Rename", systemImage: "pencil") { edit(.book(book.id), book.title) }
+    Button("Rename", systemImage: "pencil") { naming = .document(book) }
     Button("Add to Study…", systemImage: "book.fill") { studySelection = LibrarySelection(books: [book]) }
     Button("Move to…", systemImage: "folder") { present(.book(book.id), moving: true) }
     Button("Move to Library…", systemImage: "externaldrive") { libraryMove = LibrarySelection(books: [book]) }
@@ -627,7 +615,7 @@ struct Bookshelf: View {
     func row(path: ShelfPath, icons: Bool = false) -> some View {
       HStack(spacing: icons ? 6 : path == .compact ? 8 : 12) {
         headerButton(.importDocument, icons: icons, perform: importBook)
-        headerButton(.newFolder(nested: folder != nil), icons: icons) { edit(.create) }
+        headerButton(.newFolder(nested: folder != nil), icons: icons) { createFolder() }
         headerButton(.manageLibraries, icons: icons, perform: manageLibraries)
           .accessibilityIdentifier("shelf.manageLibraries")
         Spacer(minLength: 0)
@@ -835,24 +823,17 @@ struct Bookshelf: View {
         selecting = false
       }
     }
-    .alert(
-      naming?.title ?? "",
-      isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
-      presenting: naming
-    ) { action in
-      TextField("Name", text: $name)
-      Button("Save") {
-        let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    .fullScreenCover(item: $naming) { request in
+      ShelfNameSheet(request) { value in
         change { db in
-          switch action {
-          case .create: try db.insertFolder(DocumentFolder(parentId: current, name: value))
-          case .folder(let id): try db.renameFolder(id: id, newName: value)
-          case .book(let id): try db.renameDocument(id: id, newTitle: value)
+          switch request {
+          case .create(let parent, _): try db.insertFolder(DocumentFolder(parentId: parent?.id, name: value))
+          case .folder(let folder): try db.renameFolder(id: folder.id, newName: value)
+          case .document(let book): try db.renameDocument(id: book.id, newTitle: value)
           }
           query = ""
         }
-      }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      Button("Cancel", role: .cancel) {}
+      }
     }
     .alert(
       removing?.title ?? "",

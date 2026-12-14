@@ -1383,8 +1383,8 @@ extension MobileTests {
     capture("Rotated move destinations")
     panel.buttons["Back from Move to"].tap()
     panel.buttons["Rename…"].tap()
-    XCTAssertTrue(app.alerts.buttons["Cancel"].waitForExistence(timeout: 5))
-    app.alerts.buttons["Cancel"].tap()
+    XCTAssertTrue(app.textFields["Document Title"].waitForExistence(timeout: 5))
+    app.buttons["Cancel"].firstMatch.tap()
     device.orientation = phone ? .portrait : .landscapeLeft
     XCTAssertTrue(folderButton.waitForExistence(timeout: 5))
     let folderAnchor = folderButton.frame
@@ -1422,6 +1422,91 @@ extension MobileTests {
     XCTAssertTrue(book.waitForExistence(timeout: 5))
   }
 
+  func testShelfDocumentNamingKeepsDraftThroughRotation() {
+    checkDocumentNaming(largeText: false)
+  }
+
+  func testShelfDocumentNamingAtLargeText() {
+    checkDocumentNaming(largeText: true)
+  }
+
+  private func checkDocumentNaming(largeText: Bool) {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    if largeText {
+      app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+    }
+    app.launch()
+
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = (largeText ? "Large text " : "") + name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    let field = app.textFields["Document Title"].firstMatch
+    let cancel = app.buttons["Cancel"].firstMatch
+    let rename = app.buttons["Rename"].firstMatch
+    let original = app.buttons["book-Field notes"].firstMatch
+    func openEditor() {
+      XCTAssertTrue(original.waitForExistence(timeout: 10))
+      openShelfMenu("Actions for Field notes", in: app)
+      app.buttons["Rename…"].firstMatch.tap()
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      XCTAssertEqual(field.value as? String, "Field notes")
+      XCTAssertTrue(app.staticTexts["Rename Document"].exists)
+    }
+    func checkLayout() {
+      XCTAssertEqual(field.frame.width, min(320, app.frame.width - 64), accuracy: 1)
+      XCTAssertEqual(field.frame.midX, app.frame.midX, accuracy: 1)
+      XCTAssertEqual(cancel.frame.minX, field.frame.minX, accuracy: 1)
+      XCTAssertEqual(rename.frame.maxX, field.frame.maxX, accuracy: 1)
+      XCTAssertLessThan(cancel.frame.maxX, rename.frame.minX)
+      let keyboard = app.keyboards.firstMatch
+      for element in [field, cancel, rename] {
+        XCTAssertTrue(element.isHittable && app.frame.contains(element.frame), element.debugDescription)
+        if keyboard.exists && !keyboard.frame.isEmpty {
+          XCTAssertFalse(keyboard.frame.intersects(element.frame), element.debugDescription)
+        }
+      }
+    }
+
+    openEditor()
+    field.typeText("   ")
+    XCTAssertFalse(rename.isEnabled)
+    field.typeText("Discard")
+    checkLayout()
+    cancel.tap()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    openEditor()
+    field.typeText("  Field jour")
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+    checkLayout()
+    capture("Rename Document portrait")
+    device.orientation = .landscapeLeft
+    let settled = NSPredicate { _, _ in
+      app.frame.width > app.frame.height && field.isHittable && rename.isHittable
+        && abs(field.frame.midX - app.frame.midX) < 1
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                  timeout: 6), .completed)
+    field.typeText("nal  ")
+    XCTAssertEqual(field.value as? String, "  Field journal  ")
+    checkLayout()
+    capture("Rename Document landscape")
+    field.typeText("\n")
+    let renamed = app.buttons["book-Field journal"].firstMatch
+    XCTAssertTrue(renamed.waitForExistence(timeout: 8))
+    XCTAssertFalse(original.exists)
+    renamed.tap()
+    XCTAssertTrue(app.buttons["Document Options"].firstMatch.waitForExistence(timeout: 8))
+  }
+
   func testBookshelfFolders() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -1445,10 +1530,18 @@ extension MobileTests {
         tap("Folder actions")
         tap(app.navigationBars["Bookshelf"].exists ? "New Folder…" : "New Subfolder…")
       }
-      let field = app.textFields["Name"]
-      field.tap()
+      let field = app.textFields["Folder Name"]
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      XCTAssertEqual(field.value as? String, name == "Study" ? "Folder 1" : "Folder 2")
+      XCTAssertTrue(app.staticTexts[name == "Study" ? "New Folder" : "New Subfolder in \"Study\""].exists)
+      XCTAssertEqual(field.frame.width, 260, accuracy: 1)
       field.typeText(name)
-      tap("Save")
+      XCTAssertEqual(field.value as? String, name)
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name == "Study" ? "New Folder" : "New Subfolder"
+      shot.lifetime = .keepAlways
+      add(shot)
+      tap("Create")
     }
     // The shelf appears before the asynchronous sample import enables navigation.
     let sample = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
@@ -1476,10 +1569,16 @@ extension MobileTests {
     verifyFolder("Reading")
     tap("Folder actions")
     tap("Rename Folder…")
-    let field = app.textFields["Name"]
-    field.tap()
-    field.typeText(" list")
-    tap("Save")
+    let field = app.textFields["Folder Name"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "Reading")
+    XCTAssertTrue(app.staticTexts["Rename Folder"].exists)
+    field.typeText("Reading list")
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Rename Folder"
+    shot.lifetime = .keepAlways
+    add(shot)
+    tap("Rename")
     verifyFolder("Reading list")
     tap("Folder actions")
     tap("Move to…")
@@ -6142,10 +6241,10 @@ extension MobileTests {
     button("Done").tap()
     func create(_ action: String, _ name: String) {
       button(action).tap()
-      let field = app.textFields["Name"]
-      field.tap()
+      let field = app.textFields["Folder Name"]
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
       field.typeText(name)
-      button("Save").tap()
+      button("Create").tap()
       button("folder-" + name).tap()
       _ = button("current-" + name)
     }

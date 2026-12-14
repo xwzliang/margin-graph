@@ -73,14 +73,9 @@ public struct DocumentShelfView: View {
     @State private var hoveredBatchMoveItem: String? = nil
 
     // Folder & Document Sheets & Dialogs
-    @State private var isShowingCreateFolderSheet: Bool = false
-    @State private var newFolderName: String = ""
-    @State private var folderToRename: DocumentFolder? = nil
-    @State private var renameFolderName: String = ""
+    @State private var naming: ShelfNameRequest?
     @State private var folderToDelete: DocumentFolder? = nil
     @State private var documentToDelete: Document? = nil
-    @State private var documentToRename: Document? = nil
-    @State private var renameDocumentTitle: String = ""
     @FocusState private var isSearchFieldFocused: Bool
 
     public init(
@@ -460,8 +455,7 @@ public struct DocumentShelfView: View {
                                     },
                                     onDelete: { documentToDelete = doc },
                                     onRename: {
-                                        renameDocumentTitle = doc.title
-                                        documentToRename = doc
+                                        naming = .document(doc)
                                     },
                                     onAddToStudy: {
                                         selectedDocumentIDs = [doc.id]
@@ -545,14 +539,14 @@ public struct DocumentShelfView: View {
                 }
             }
         }
-        .sheet(isPresented: $isShowingCreateFolderSheet) {
-            createFolderSheet
-        }
-        .sheet(item: $folderToRename) { folder in
-            renameFolderSheet(folder: folder)
-        }
-        .sheet(item: $documentToRename) { doc in
-            renameDocumentSheet(document: doc)
+        .sheet(item: $naming) { request in
+            ShelfNameSheet(request) { value in
+                switch request {
+                case .create(let parent, _): onCreateFolder?(value, parent?.id)
+                case .folder(let folder): onRenameFolder?(folder.id, value)
+                case .document(let document): onRenameDocument?(document, value)
+                }
+            }
         }
         .sheet(isPresented: $isShowingAddToStudySheet) {
             let selectedDocs = documentsForStudySelection
@@ -630,8 +624,7 @@ public struct DocumentShelfView: View {
 
             // New Folder Button
             Button {
-                newFolderName = "Folder \(folders.count + 1)"
-                isShowingCreateFolderSheet = true
+                naming = .create(parent: currentFolder, folderCount: folders.count)
             } label: {
                 ShelfHeaderLabel(action: .newFolder(nested: currentFolderID != nil))
             }
@@ -715,8 +708,7 @@ public struct DocumentShelfView: View {
                             Divider()
                         }
                         Button("Rename Folder…") {
-                            renameFolderName = current.name
-                            folderToRename = current
+                            naming = .folder(current)
                         }
                         Divider()
                         Button("Delete Folder", role: .destructive) {
@@ -764,8 +756,7 @@ public struct DocumentShelfView: View {
                     }
                     Divider()
                     Button("+ New Folder…") {
-                        newFolderName = "Folder \(folders.count + 1)"
-                        isShowingCreateFolderSheet = true
+                        naming = .create(parent: currentFolder, folderCount: folders.count)
                     }
                 } label: {
                     HStack(spacing: 5) {
@@ -1065,8 +1056,7 @@ public struct DocumentShelfView: View {
                 }
             },
             onRename: {
-                renameFolderName = folder.name
-                folderToRename = folder
+                naming = .folder(folder)
             },
             onDelete: {
                 folderToDelete = folder
@@ -1107,8 +1097,7 @@ public struct DocumentShelfView: View {
             },
             onRename: {
                 shelfMenu = nil
-                renameDocumentTitle = document.title
-                documentToRename = document
+                naming = .document(document)
             },
             onDelete: {
                 shelfMenu = nil
@@ -1185,8 +1174,7 @@ public struct DocumentShelfView: View {
                 Button("Import Document / Media…", action: onImportDocument)
                     .buttonStyle(.borderedProminent)
                 Button("Create Folder") {
-                    newFolderName = "Folder \(folders.count + 1)"
-                    isShowingCreateFolderSheet = true
+                    naming = .create(parent: currentFolder, folderCount: folders.count)
                 }
                 .buttonStyle(.bordered)
             }
@@ -1209,8 +1197,7 @@ public struct DocumentShelfView: View {
                 .frame(maxWidth: 360)
             HStack(spacing: 12) {
                 Button("New Subfolder") {
-                    newFolderName = "Folder \(folders.count + 1)"
-                    isShowingCreateFolderSheet = true
+                    naming = .create(parent: currentFolder, folderCount: folders.count)
                 }
                 .buttonStyle(.borderedProminent)
                 Button("Import to Folder…", action: onImportDocument)
@@ -1222,107 +1209,6 @@ public struct DocumentShelfView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 300)
-    }
-
-    // MARK: - Sheets
-
-    private var createFolderSheet: some View {
-        VStack(spacing: 18) {
-            Text(currentFolderID == nil ? "New Folder" : "New Subfolder in \"\(currentFolder?.name ?? "")\"")
-                .font(.headline)
-
-            TextField("Folder Name", text: $newFolderName)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 260)
-
-            HStack(spacing: 12) {
-                Button("Cancel") {
-                    isShowingCreateFolderSheet = false
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Spacer()
-
-                Button("Create") {
-                    let trimmed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        onCreateFolder?(trimmed, currentFolderID)
-                    }
-                    isShowingCreateFolderSheet = false
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(newFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .frame(width: 260)
-        }
-        .padding(24)
-    }
-
-    private func renameFolderSheet(folder: DocumentFolder) -> some View {
-        VStack(spacing: 18) {
-            Text("Rename Folder")
-                .font(.headline)
-
-            TextField("Folder Name", text: $renameFolderName)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 260)
-
-            HStack(spacing: 12) {
-                Button("Cancel") {
-                    folderToRename = nil
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Spacer()
-
-                Button("Rename") {
-                    let trimmed = renameFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        onRenameFolder?(folder.id, trimmed)
-                    }
-                    folderToRename = nil
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(renameFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .frame(width: 260)
-        }
-        .padding(24)
-    }
-
-    private func renameDocumentSheet(document: Document) -> some View {
-        VStack(spacing: 18) {
-            Text("Rename Document")
-                .font(.headline)
-
-            TextField("Document Title", text: $renameDocumentTitle)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 320)
-
-            HStack(spacing: 12) {
-                Button("Cancel") {
-                    documentToRename = nil
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Spacer()
-
-                Button("Rename") {
-                    let trimmed = renameDocumentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        onRenameDocument?(document, trimmed)
-                    }
-                    documentToRename = nil
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(renameDocumentTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .frame(width: 320)
-        }
-        .padding(24)
     }
 }
 

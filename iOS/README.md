@@ -171,6 +171,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   rename, move or delete the current folder. Moving the open folder takes
   you to its new parent. Deleting a folder moves its contents up one level.
   Importing a duplicate keeps its location.
+- **New Folder** and **New Subfolder** suggest a numbered name. Type to
+  replace it or tap **Create** to accept it. Subfolder dialogs show the
+  parent folder. Use **Rename Folder…** or **Rename…** below a cover to
+  edit its name. The dialogs share the Mac layout and use shorter vertical
+  gaps above the keyboard in short windows. Rotating keeps the draft.
+  **Cancel** discards the edit. Return saves a nonblank name.
 - Drag one or more PDFs, ebooks, audio or video files from Files onto the
   **Document** shelf. The accent border marks the drop area. Open a folder
   first to import there. New books appear in that folder and duplicates

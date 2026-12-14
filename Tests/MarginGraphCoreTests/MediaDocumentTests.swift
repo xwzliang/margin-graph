@@ -325,6 +325,33 @@ final class MediaDocumentTests: XCTestCase {
         XCTAssertEqual(thumb.image.size, NSSize(width: 160, height: 90))
     }
 
+    func testShelfNameSheetUsesTheOriginalTargetAndMacDimensions() {
+        let root = ShelfNameRequest.create(parent: nil, folderCount: 0)
+        XCTAssertEqual(root.title, "New Folder")
+        XCTAssertEqual(root.initialName, "Folder 1")
+        XCTAssertEqual(root.action, "Create")
+        var parent = DocumentFolder(name: "Study")
+        let nested = ShelfNameRequest.create(parent: parent, folderCount: 3)
+        let folder = ShelfNameRequest.folder(parent)
+        parent.name = "Changed"
+        XCTAssertEqual(nested.title, "New Subfolder in \"Study\"")
+        XCTAssertEqual(nested.initialName, "Folder 4")
+        XCTAssertEqual(folder.title, "Rename Folder")
+        XCTAssertEqual(folder.initialName, "Study")
+        for request in [root, nested, folder] {
+            XCTAssertEqual(request.placeholder, "Folder Name")
+            XCTAssertEqual(request.fieldWidth, 260)
+        }
+        let book = Document(title: "Field notes", filePath: "book.pdf", md5: "notes", totalPages: 1)
+        let document = ShelfNameRequest.document(book)
+        XCTAssertEqual(document.title, "Rename Document")
+        XCTAssertEqual(document.initialName, book.title)
+        XCTAssertEqual(document.placeholder, "Document Title")
+        XCTAssertEqual(document.fieldWidth, 320)
+        XCTAssertEqual(document.action, "Rename")
+        XCTAssertEqual(folder.action, "Rename")
+    }
+
     func testDocumentFolderCRUDAndMoveDocuments() throws {
         let database = try Database(inMemory: true)
 
