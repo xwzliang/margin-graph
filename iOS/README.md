@@ -138,17 +138,24 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Open **Document** to see the Mac folder hierarchy, PDF covers and
   reading positions. Sort by title or recent opens. In wide windows use
   **Folder: All Documents** or the current folder name to jump to a folder.
-  When the path fits, tap any parent in it to go back. The header uses
-  icons when space is tight. Use the folder menu to create a subfolder,
-  import a book here, or rename, move or delete the current folder. Deleting a folder
-  moves its contents up one level. Importing a duplicate keeps its location.
+  When the path fits, tap any parent in it to go back. In compact windows
+  choose **Folder actions → Folders…** to browse the same hierarchy.
+  Use **Folder actions** to create a subfolder, import a book here, or
+  rename, move or delete the current folder. Moving the open folder takes
+  you to its new parent. Deleting a folder moves its contents up one level.
+  Importing a duplicate keeps its location.
 - Drag one or more PDFs, ebooks, audio or video files from Files onto the
   **Document** shelf. The accent border marks the drop area. Open a folder
   first to import there. New books appear in that folder and duplicates
   stay in their original folders. If a file cannot be read, the other files
   still import. Use **Import MarginNote 3…** for packages or backups.
-- Use the menu below a cover to rename or move a book. Use **Select** to
-  move books and folders together. Selecting a folder and its contents
+- Tap **…** below a book or folder, then **Move to…** for a list of
+  destinations. The checkmark shows the current location. In libraries
+  with more than four folders, **Find a folder** searches the full path.
+  The menu scrolls to fit short windows and keeps the current submenu
+  through rotation. Rows have at least 44 points of touch height on iOS.
+  Use **Select** to move books and folders together. Both single and batch
+  moves leave the source shelf open. Selecting a folder and its contents
   preserves the nested structure. **Select All** and **Deselect All** affect
   the current results and preserve selections hidden by a search. Choose
   **Search documents** in the root folder menu or **Folder actions**

@@ -1201,6 +1201,106 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testShelfCoverMenusAndDestinations() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    device.orientation = phone ? .portrait : .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleShelfFolders"]
+    app.launch()
+    let panel = app.scrollViews["shelf.actions"].firstMatch
+    let book = app.buttons["book-Field notes"]
+    let bookButton = app.buttons["Actions for Field notes"].firstMatch
+    let folderButton = app.buttons["Actions for folder ImportedDocuments"].firstMatch
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func check(_ names: [String], width: CGFloat, anchor: CGRect, name: String) {
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+      let frame = panel.frame
+      capture(name)
+      XCTAssertEqual(frame.width, width, accuracy: 1)
+      XCTAssertTrue(app.frame.insetBy(dx: 11, dy: 11).contains(frame), panel.debugDescription)
+      XCTAssertTrue(frame.minX <= anchor.midX && anchor.midX <= frame.maxX, "Anchor \(anchor), panel \(frame)")
+      // Point at the visible 16-point ellipsis within its 44-point button.
+      let edge = frame.midY < anchor.midY ? frame.maxY : frame.minY
+      XCTAssertEqual(abs(edge - anchor.midY), 18, accuracy: 2, "Anchor \(anchor), panel \(frame)")
+      var bottom = frame.minY
+      for label in names {
+        let item = panel.buttons[label].firstMatch
+        XCTAssertTrue(item.isHittable, label)
+        XCTAssertGreaterThanOrEqual(item.frame.height, 44, label)
+        XCTAssertTrue(frame.insetBy(dx: -1, dy: -1).contains(item.frame), label)
+        XCTAssertGreaterThanOrEqual(item.frame.minY, bottom - 1)
+        bottom = item.frame.maxY
+      }
+    }
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    let bookAnchor = bookButton.frame
+    bookButton.tap()
+    let export = "Export to MarginNote Package (.marginpkg)…"
+    check(["Add to Study…", "Move to…", "Move to Library…", "Rename…", "Import PDF Highlights…", export, "Delete"],
+          width: 220, anchor: bookAnchor, name: "Shelf document actions")
+    panel.buttons["Move to…"].tap()
+    let root = panel.buttons["All Documents (Root)"].firstMatch
+    XCTAssertTrue(root.waitForExistence(timeout: 5))
+    XCTAssertTrue(root.isSelected && !root.isEnabled)
+    capture("Shelf move destinations")
+    device.orientation = phone ? .landscapeLeft : .portrait
+    let settled = NSPredicate { _, _ in
+      (app.frame.width > app.frame.height) == phone && root.exists && root.isSelected
+        && app.frame.insetBy(dx: 11, dy: 11).contains(panel.frame)
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                  timeout: 6), .completed)
+    capture("Rotated move destinations")
+    panel.buttons["Back from Move to"].tap()
+    panel.buttons["Rename…"].tap()
+    XCTAssertTrue(app.alerts.buttons["Cancel"].waitForExistence(timeout: 5))
+    app.alerts.buttons["Cancel"].tap()
+    device.orientation = phone ? .portrait : .landscapeLeft
+    XCTAssertTrue(folderButton.waitForExistence(timeout: 5))
+    let folderAnchor = folderButton.frame
+    folderButton.tap()
+    check(["Add to Study…", "Move to…", "Rename Folder…", export, "Delete Folder"],
+          width: 210, anchor: folderAnchor, name: "Shelf folder actions")
+    XCTAssertFalse(panel.buttons["Add to Study…"].isEnabled)
+    panel.buttons["Move to…"].tap()
+    XCTAssertTrue(root.waitForExistence(timeout: 5))
+    XCTAssertFalse(panel.buttons["ImportedDocuments"].exists)
+    XCTAssertFalse(panel.buttons["ImportedDocuments / Archive"].exists)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.15)).tap()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    bookButton.tap()
+    panel.buttons["Move to…"].tap()
+    let field = panel.textFields["Find a folder"]
+    field.tap()
+    field.typeText("winter")
+    let winter = panel.buttons["ImportedDocuments / Archive / Winter"].firstMatch
+    XCTAssertTrue(winter.waitForExistence(timeout: 5))
+    XCTAssertTrue(winter.isHittable)
+    capture("Matching shelf destination")
+    winter.tap()
+    XCTAssertTrue(book.waitForNonExistence(timeout: 5))
+    app.buttons["folder-ImportedDocuments"].tap()
+    app.buttons["folder-Archive"].tap()
+    app.buttons["folder-Winter"].tap()
+    XCTAssertTrue(book.waitForExistence(timeout: 5))
+    bookButton.tap()
+    panel.buttons["Move to…"].tap()
+    XCTAssertTrue(winter.isSelected && !winter.isEnabled)
+    root.tap()
+    XCTAssertTrue(book.waitForNonExistence(timeout: 5))
+    for _ in 0..<3 { app.buttons["Up one level"].tap() }
+    XCTAssertTrue(book.waitForExistence(timeout: 5))
+  }
+
   func testBookshelfFolders() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -1222,7 +1322,7 @@ extension MobileTests {
         tap(app.buttons["current-Bookshelf"].exists ? "New Folder" : "New Subfolder")
       } else {
         tap("Folder actions")
-        tap("New folder")
+        tap(app.navigationBars["Bookshelf"].exists ? "New Folder…" : "New Subfolder…")
       }
       let field = app.textFields["Name"]
       field.tap()
@@ -1244,20 +1344,26 @@ extension MobileTests {
     tap("Select")
     tap("book-Field notes")
     openShelfMenu("Move to…", in: app)
-    tap("Move to Folder…")
+    XCTAssertFalse(app.buttons["All Documents (Root)"].isEnabled)
+    tap("Study / Reading")
+    // Like the Mac, a batch move leaves the source shelf open.
+    verifyFolder("Bookshelf")
+    XCTAssertFalse(app.buttons["book-Field notes"].exists)
+    if app.buttons["current-Bookshelf"].exists { tap("current-Bookshelf") }
+    else { tap("Folder actions"); tap("Folders…") }
     tap("Study / Reading")
     verifyFolder("Reading")
     tap("Folder actions")
-    tap("Rename folder")
+    tap("Rename Folder…")
     let field = app.textFields["Name"]
     field.tap()
     field.typeText(" list")
     tap("Save")
     verifyFolder("Reading list")
     tap("Folder actions")
-    tap("Move folder")
+    tap("Move to…")
     XCTAssertFalse(app.buttons["Study / Reading list"].exists)
-    tap("Bookshelf root")
+    tap("All Documents (Root)")
     openShelfMenu("Actions for folder Reading list", in: app)
     tap("Add to Study…")
     XCTAssertTrue(app.staticTexts["1 document selected"].waitForExistence(timeout: 6))
@@ -1265,7 +1371,7 @@ extension MobileTests {
     tap("folder-Reading list")
     verifyFolder("Reading list")
     tap("Folder actions")
-    tap("Delete folder")
+    tap("Delete Folder")
     tap("Delete")
     verifyFolder("Bookshelf")
     tap("book-Field notes")
@@ -1623,7 +1729,7 @@ extension MobileTests {
       XCTAssertTrue(action.waitForExistence(timeout: 6), app.debugDescription)
       XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(action.frame))
       if let shot {
-        let earlier = app.buttons[context ? "Open" : "Rename"].firstMatch
+        let earlier = app.buttons[context ? "Open" : "Rename…"].firstMatch
         XCTAssertLessThan(earlier.frame.midY, action.frame.minY)
         capture(shot)
       }
@@ -1667,7 +1773,7 @@ extension MobileTests {
     app.launch()
     XCTAssertTrue(app.buttons["book-Field recording"].waitForExistence(timeout: 12))
     openShelfMenu("Actions for Field recording", in: app)
-    XCTAssertTrue(app.buttons["Rename"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Rename…"].firstMatch.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["Import PDF Highlights…"].exists)
   }
 
@@ -6111,7 +6217,7 @@ extension MobileTests {
     checkLandscape()
     capture("Restored bookshelf")
     openShelfMenu("Actions for Field notes", in: app)
-    let rename = app.buttons["Rename"].firstMatch
+    let rename = app.buttons["Rename…"].firstMatch
     XCTAssertTrue(rename.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(rename.frame))
     capture("Landscape book actions")
@@ -6148,7 +6254,7 @@ extension MobileTests {
       XCTAssertGreaterThan(document.frame.minY, first.frame.maxY)
     }
     app.buttons["Actions for Companion"].firstMatch.tap()
-    let rename = app.buttons["Rename"].firstMatch
+    let rename = app.buttons["Rename…"].firstMatch
     XCTAssertTrue(rename.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(rename.frame))
     rename.tap()

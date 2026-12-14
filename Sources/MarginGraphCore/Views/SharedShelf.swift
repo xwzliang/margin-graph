@@ -1,10 +1,20 @@
 import SwiftUI
 
+struct ShelfMenuAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 public enum ShelfMenuLayout {
     public static let width: CGFloat = 335
     public static let sidebarInset = MarginNoteTheme.sidebarWidth + 6
     public static let bottomInset: CGFloat = 16
     static let listHeight: CGFloat = 220
+    static let documentWidth: CGFloat = 220
+    static let folderWidth: CGFloat = 210
 }
 
 public extension View {
@@ -21,12 +31,17 @@ struct ShelfMenuLabel: View {
     let icon: String
     let tint: Color
     let submenu: Bool
+    let textColor: Color
+    let multiline: Bool
 
-    init(title: String, icon: String, tint: Color = .primary, submenu: Bool = false) {
+    init(title: String, icon: String, tint: Color = .primary, submenu: Bool = false,
+         textColor: Color = .primary, multiline: Bool = false) {
         self.title = title
         self.icon = icon
         self.tint = tint
         self.submenu = submenu
+        self.textColor = textColor
+        self.multiline = multiline
     }
 
     @State private var hovered = false
@@ -44,9 +59,9 @@ struct ShelfMenuLabel: View {
                 .frame(width: 16)
             Text(verbatim: title)
                 .font(.system(size: size, weight: .medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(textColor)
                 #if os(macOS)
-                .lineLimit(1)
+                .lineLimit(multiline ? nil : 1)
                 #else
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -63,11 +78,73 @@ struct ShelfMenuLabel: View {
         #if os(iOS)
         .frame(minHeight: 44)
         #endif
-        .background(hovered ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+        .background(hovered ? (textColor == .red ? Color.red : .secondary).opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: title))
+    }
+}
+
+// Both shelves use the same rows, separators and order. A missing callback
+// hides an unsupported action, such as PDF import on a recording.
+struct ShelfItemActions: View {
+    let folder: Bool
+    let canStudy: Bool
+    let study: () -> Void
+    let move: () -> Void
+    let library: (() -> Void)?
+    let rename: () -> Void
+    let highlights: (() -> Void)?
+    let export: (() -> Void)?
+    let delete: () -> Void
+
+    private var divider: some View {
+        #if os(iOS)
+        // The 44-point touch rows already leave space around separators.
+        Divider()
+        #else
+        Divider().padding(.vertical, 2)
+        #endif
+    }
+
+    var body: some View {
+        Group {
+            Button(action: study) {
+                ShelfMenuLabel(title: "Add to Study…", icon: "book.fill",
+                               tint: canStudy ? .accentColor : .secondary, textColor: canStudy ? .primary : .secondary)
+            }.disabled(!canStudy)
+            divider
+            Button(action: move) {
+                ShelfMenuLabel(title: "Move to…", icon: "folder", submenu: true)
+            }
+            if let library {
+                Button(action: library) {
+                    ShelfMenuLabel(title: "Move to Library…", icon: "externaldrive")
+                }
+            }
+            if folder { divider }
+            Button(action: rename) {
+                ShelfMenuLabel(title: folder ? "Rename Folder…" : "Rename…", icon: "pencil")
+            }
+            divider
+            if let highlights {
+                Button(action: highlights) {
+                    ShelfMenuLabel(title: "Import PDF Highlights…", icon: "highlighter")
+                }
+                divider
+            }
+            if let export {
+                Button(action: export) {
+                    ShelfMenuLabel(title: "Export to MarginNote Package (.marginpkg)…", icon: "square.and.arrow.up",
+                                   multiline: true)
+                }
+                divider
+            }
+            Button(role: .destructive, action: delete) {
+                ShelfMenuLabel(title: folder ? "Delete Folder" : "Delete", icon: "trash", tint: .red, textColor: .red)
+            }
+        }.buttonStyle(.plain)
     }
 }
 

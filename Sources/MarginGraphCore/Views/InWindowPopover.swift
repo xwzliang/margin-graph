@@ -112,6 +112,7 @@ public struct InWindowPopoverContainer<Content: View>: View {
     public var containerHeight: CGFloat?
     public var popoverWidth: CGFloat
     public var onDismiss: () -> Void
+    private var shelfStyle: Bool
     public var content: () -> Content
 
     #if os(macOS)
@@ -124,6 +125,7 @@ public struct InWindowPopoverContainer<Content: View>: View {
         containerWidth: CGFloat,
         containerHeight: CGFloat? = nil,
         popoverWidth: CGFloat = 310,
+        shelfStyle: Bool = false,
         onDismiss: @escaping () -> Void,
         @ViewBuilder content: @escaping () -> Content
     ) {
@@ -132,6 +134,7 @@ public struct InWindowPopoverContainer<Content: View>: View {
         self.containerHeight = containerHeight
         self.popoverWidth = popoverWidth
         self.onDismiss = onDismiss
+        self.shelfStyle = shelfStyle
         self.content = content
     }
 
@@ -140,7 +143,9 @@ public struct InWindowPopoverContainer<Content: View>: View {
         let background = Color(NSColor.windowBackgroundColor)
         let border = Color(NSColor.separatorColor)
         #else
-        let background = Color(uiColor: .secondarySystemBackground)
+        let background = shelfStyle ? Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? .secondarySystemBackground : UIColor(white: 0.92, alpha: 1)
+        }) : Color(uiColor: .secondarySystemBackground)
         let border = Color(uiColor: .separator)
         #endif
         let margin: CGFloat = 12
@@ -173,9 +178,19 @@ public struct InWindowPopoverContainer<Content: View>: View {
         ZStack(alignment: .topLeading) {
             // Dismissal backdrop
             #if os(iOS)
-            Button(action: onDismiss) { Color.clear.contentShape(Rectangle()) }
-                .buttonStyle(.plain).accessibilityLabel("Dismiss")
-                .keyboardShortcut(".", modifiers: .command)
+            if shelfStyle {
+                // The shelf handles Escape in the window. A full-window button
+                // here can swallow a quick tap on a cover after dismissal.
+                Color.black.opacity(0.001).ignoresSafeArea()
+                    .onTapGesture(perform: onDismiss)
+                    .accessibilityLabel("Dismiss")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onDismiss() }
+            } else {
+                Button(action: onDismiss) { Color.clear.contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityLabel("Dismiss")
+                    .keyboardShortcut(".", modifiers: .command)
+            }
             #else
             Color.black.opacity(0.0001)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

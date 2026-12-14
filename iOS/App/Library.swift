@@ -223,6 +223,16 @@ struct MobileApp: App {
             load(try sampleEPUB(in: library.root))
             return
           }
+          if CommandLine.arguments.contains("-sampleShelfFolders") {
+            let parent = DocumentFolder(name: "ImportedDocuments")
+            let archive = DocumentFolder(parentId: parent.id, name: "Archive")
+            try fixture.insertFolder(parent)
+            try fixture.insertFolder(archive)
+            try fixture.insertFolder(DocumentFolder(parentId: parent.id, name: "Notes"))
+            for name in ["Spring", "Winter"] {
+              try fixture.insertFolder(DocumentFolder(parentId: archive.id, name: name))
+            }
+          }
           if CommandLine.arguments.contains("-dropIntoFolder") {
             try fixture.insertFolder(DocumentFolder(name: "Reading"))
           }
@@ -676,6 +686,14 @@ struct Shelf: View {
     let delivery = UUID()
   }
   @State private var showingLibraryMenu = false
+  @State private var shelfMenu: ShelfMenuRequest?
+  private var showingShelfMenu: Bool { showingLibraryMenu || shelfMenu != nil }
+
+  private func closeShelfMenu() {
+    showingLibraryMenu = false
+    shelfMenu = nil
+  }
+
   @State private var managingLibraries = false
   @State private var showingHelp = false
   @Environment(\.colorScheme) private var scheme
@@ -939,7 +957,7 @@ struct Shelf: View {
   @ViewBuilder private func section(wide: Bool, short: Bool) -> some View {
     switch tab {
     case .document:
-      Bookshelf(current: $folder, importBook: importDocument, importedBook: $importedBook, newPDFs: $newPDFs,
+      Bookshelf(current: $folder, shelfMenu: $shelfMenu, importBook: importDocument, importedBook: $importedBook, newPDFs: $newPDFs,
                 wide: wide, short: short, manageLibraries: { managingLibraries = true })
     case .study:
       NotebookShelf(query: $filter).navigationTitle("Study")
@@ -1120,7 +1138,12 @@ struct Shelf: View {
     }
     .disabled(managingLibraries)
     .allowsHitTesting(!managingLibraries)
-    .accessibilityHidden(managingLibraries || showingLibraryMenu)
+    .accessibilityHidden(managingLibraries || showingShelfMenu)
+    .overlayPreferenceValue(ShelfMenuAnchor.self) { anchor in
+      if let shelfMenu {
+        ShelfActionPanel(request: shelfMenu, anchor: anchor, close: closeShelfMenu)
+      }
+    }
     .overlay {
       if showingLibraryMenu {
         ShelfLibraryMenu(presented: $showingLibraryMenu, perform: libraryAction)
@@ -1150,7 +1173,7 @@ struct Shelf: View {
     }
     .onChange(of: store.library.id, initial: true) { old, current in
       if old != current {
-        showingLibraryMenu = false
+        closeShelfMenu()
         folder = nil
         newPDFs = nil
         cancelPackage()
@@ -1174,7 +1197,7 @@ struct Shelf: View {
       filter = ""
       path = NavigationPath([ImportedStudy(topic: topic)])
     })
-    .modifier(NotebookNavigation(createdTopic: $createdTopic, showingLibraryMenu: $showingLibraryMenu,
+    .modifier(NotebookNavigation(createdTopic: $createdTopic, dismissShelfMenu: showingShelfMenu ? closeShelfMenu : nil,
                                  managingLibraries: $managingLibraries,
                                  choosingDestination: $choosingDestination, mountedLibrary: mountedLibrary,
                                  folder: tab == .document ? folder : nil,

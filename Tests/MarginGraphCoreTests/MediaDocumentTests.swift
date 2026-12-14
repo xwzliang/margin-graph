@@ -586,6 +586,21 @@ final class MediaDocumentTests: XCTestCase {
         XCTAssertNil(folderMovedFolderID)
     }
 
+    @MainActor
+    func testFolderStudyActionCountsBooksInsteadOfSubfolders() {
+        var parent = DocumentFolder(name: "Parent")
+        let child = DocumentFolder(parentId: parent.id, name: "Child")
+        let other = Document(title: "Outside", filePath: "outside.pdf", md5: "A", totalPages: 1)
+        let empty = DocumentShelfView.studyDocuments(in: parent.id, folders: [parent, child], documents: [other])
+        XCTAssertTrue(empty.isEmpty)
+
+        var book = Document(title: "Inside", filePath: "inside.pdf", md5: "B", totalPages: 1)
+        book.folderId = child.id
+        parent.parentId = child.id // Legacy cycles must not duplicate the book or hang the menu.
+        let nested = DocumentShelfView.studyDocuments(in: parent.id, folders: [parent, child], documents: [other, book])
+        XCTAssertEqual(nested.map(\.id), [book.id])
+    }
+
     func testNestedFolderDatabaseOperationsAndHierarchy() throws {
         let database = try Database(inMemory: true)
 

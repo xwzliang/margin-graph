@@ -1787,6 +1787,16 @@ extension StudyTests {
     XCTAssertEqual(tree.orderedFolders.map(\.name), ["A", "Z", "Z2", "Z10", "B"])
     XCTAssertEqual(tree.title(child.id), "A / Z")
     XCTAssertEqual(tree.title(last.id), "B")
+    let root = Document(title: "Root", filePath: "root.pdf", md5: "A", totalPages: 1)
+    var nested = Document(title: "Nested", filePath: "nested.pdf", md5: "B", totalPages: 1)
+    nested.folderId = first.id
+    let books = [root, nested]
+    XCTAssertEqual(tree.counts(books: books), [first.id: 4])
+    let same = FolderTree.Items(bookIDs: [nested.id], folderIDs: [child.id])
+    XCTAssertEqual(same.locations(books: books, tree: tree), [first.id])
+    let mixed = FolderTree.Items.books([root.id, nested.id])
+    XCTAssertEqual(mixed.locations(books: books, tree: tree), [nil, first.id])
+    XCTAssertEqual(FolderTree.Items.folder(last.id).locations(books: books, tree: tree), [nil])
   }
 
   private func droppedFile(_ bytes: Data, named name: String, type: UTType = .pdf,

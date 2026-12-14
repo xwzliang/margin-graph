@@ -3862,3 +3862,20 @@ Register Escape while the card owns the window and restore file commands
 on dismissal. XCTest's typeKey(.escape) left the menu visible on the
 18.1 simulator. Sending Escape directly to Simulator closed it. Verify
 the registered action in a hosted UIKit window as for map selection.
+
+### Keep bookshelf actions anchored to the visible control
+
+The Mac folder popover lived in a separate window and disappeared from
+the shelf window capture. Present folder and book actions through the
+same in-window overlay. On mobile, attach the anchor to the 16-point
+ellipsis before adding its 44-point hit area. Anchoring to the outer
+frame and adding desktop separator padding pushed the seven-row menu
+over the ellipsis in iPad mini landscape. Allow long destination lists
+to scroll on the roomier side and remeasure after rotation and keyboard
+changes. Check both the arrow gap and the complete row frames.
+
+A folder's displayed count includes immediate subfolders. Determine
+Add to Study availability from the books reachable below it, guarding
+against cyclic legacy parents. Use the same hierarchy when validating
+a move in the transaction. Keep the source shelf open for moves from
+a cover or a selection and navigate out when moving the open folder.

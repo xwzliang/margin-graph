@@ -208,7 +208,7 @@ struct NotebookNavigation: ViewModifier {
   @State private var pickingDocuments = false
   @State private var pickerTarget: (library: UUID, folder: UUID?)?
   @Binding var createdTopic: UUID?
-  @Binding var showingLibraryMenu: Bool
+  let dismissShelfMenu: (() -> Void)?
   @Binding var managingLibraries: Bool
   @Binding var choosingDestination: Bool
   let mountedLibrary: UUID?
@@ -219,7 +219,7 @@ struct NotebookNavigation: ViewModifier {
 
   private var available: Bool {
     mountedLibrary == store.library.id && store.db != nil && !store.busy && store.error == nil
-      && !blocked && !showingLibraryMenu && !checkingAnnotations && !managingLibraries && !choosingDestination && !pickingDocuments
+      && !blocked && dismissShelfMenu == nil && !checkingAnnotations && !managingLibraries && !choosingDestination && !pickingDocuments
   }
 
   private var ready: UUID? {
@@ -263,7 +263,7 @@ struct NotebookNavigation: ViewModifier {
   // document's copy, conversion and highlight questions to finish.
   private var commands: some View {
     LibraryKeys(enabled: available && !suspended && pending.isEmpty && createdTopic == nil,
-                dismissMenu: showingLibraryMenu ? { showingLibraryMenu = false } : nil) { command in
+                dismissMenu: dismissShelfMenu) { command in
       switch command {
       case .open: showPicker()
       case .backup: choosingDestination = true

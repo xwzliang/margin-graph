@@ -45,6 +45,11 @@ struct FolderTree {
     }
   }
 
+  func counts(books: [Document]) -> [UUID: Int] {
+    let parents = books.compactMap(location) + folders.keys.compactMap(parent)
+    return Dictionary(parents.map { ($0, 1) }, uniquingKeysWith: +)
+  }
+
   func parent(_ id: UUID) -> UUID? { parents[id] }
   func location(_ book: Document) -> UUID? { book.folderId.flatMap { folders[$0]?.id } }
   func ancestors(_ id: UUID) -> [UUID] {
@@ -83,6 +88,12 @@ struct FolderTree {
         guard !bookIDs.contains(book.id), let folder = tree.location(book) else { return false }
         return !folderIDs.isDisjoint(with: tree.ancestors(folder))
       }
+    }
+
+    func locations(books: [Document], tree: FolderTree) -> Set<UUID?> {
+      var result = Set(folderIDs.map(tree.parent))
+      for book in books where bookIDs.contains(book.id) { result.insert(tree.location(book)) }
+      return result
     }
 
     func allows(_ destination: UUID?, in tree: FolderTree) -> Bool {
@@ -275,7 +286,7 @@ struct Bookshelf: View {
   @Binding var current: UUID?
   @State private var opened: UUID?
   @State private var share: SharedFile?
-  @State private var moving: FolderTree.Items?
+  @Binding var shelfMenu: ShelfMenuRequest?
   private struct LibrarySelection: Identifiable {
     let id = UUID()
     let books: [Document]
@@ -362,12 +373,6 @@ struct Bookshelf: View {
     }
   }
 
-  private func studyAction(enabled: Bool = true, books: @escaping () -> [Document]) -> some View {
-    Button("Add to Study…", systemImage: "book.fill") {
-      studySelection = LibrarySelection(books: books())
-    }.disabled(!enabled)
-  }
-
   private func open(_ book: Document) {
     store.run {
       openingStudy = false
@@ -375,39 +380,79 @@ struct Bookshelf: View {
     }
   }
 
-  @ViewBuilder private func bookActions(_ book: Document, context: Bool) -> some View {
-    let study = studyAction { [book] }
-    let move = Button("Move", systemImage: "folder") { moving = .books([book.id]) }
-    let library = Button("Move to Library…", systemImage: "externaldrive") {
-      libraryMove = LibrarySelection(books: [book])
+  private func present(_ target: ShelfMenuRequest.Target, moving: Bool = false) {
+    let items: FolderTree.Items
+    switch target {
+    case .book(let id): items = .books([id])
+    case .folder(let id): items = .folder(id)
+    case .selection: items = FolderTree.Items(bookIDs: selected, folderIDs: selectedFolders)
+    case .tools, .browse: items = current.map(FolderTree.Items.folder) ?? FolderTree.Items()
     }
-    let rename = Button("Rename", systemImage: "pencil") { edit(.book(book.id), book.title) }
-    if context {
-      Button("Open", systemImage: "book") { open(book) }
-      Divider()
-    } else {
-      study
-      move
-      library
-      rename
+    shelfMenu = ShelfMenuRequest(target: target, moving: moving, current: current, items: items) { action in
+      let books = store.books.filter { items.bookIDs.contains($0.id) }
+      let folders = store.folders.filter { items.folderIDs.contains($0.id) }
+      guard books.count == items.bookIDs.count, folders.count == items.folderIDs.count else {
+        store.error = "The shelf changed. Select the items again."
+        return
+      }
+      switch action {
+      case .study:
+        studySelection = LibrarySelection(books: items.studyBooks(from: store.books, in: FolderTree(store.folders)))
+      case .library: libraryMove = LibrarySelection(books: books)
+      case .rename:
+        if let folder = folders.first { edit(.folder(folder.id), folder.name) }
+        else if let book = books.first { edit(.book(book.id), book.title) }
+      case .delete: removing = ShelfDeletion(books: books, folders: folders)
+      case .highlights: importingHighlights = books.first
+      case .export:
+        if let folder = folders.first { store.exportPackage(.folder(folder.id)) { share = $0 } }
+        else if let book = books.first { store.exportPackage(.document(book.id)) { share = $0 } }
+      case .move(let destination):
+        store.run {
+          guard let db = store.db else { throw DatabaseError.open("Open a library first.") }
+          try items.move(to: destination, db: db)
+          try store.refresh()
+          if target == .tools { navigate(destination) }
+          else if selecting { toggleSelection() }
+        }
+      case .navigate(let id): navigate(id)
+      case .create: edit(.create)
+      case .search: finding = true
+      case .importBook: importBook()
+      }
     }
+  }
+
+  private func coverActions(_ target: ShelfMenuRequest.Target, title: String) -> some View {
+    let active = shelfMenu?.target == target
+    return Button { present(target) } label: {
+      Image(systemName: "ellipsis").font(.system(size: 10, weight: .bold))
+        .foregroundStyle(.secondary.opacity(0.75))
+        .frame(width: 22, height: 16)
+        .background(active ? Color.secondary.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 3))
+        .shelfAnchor(active)
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(title)
+  }
+
+  @ViewBuilder private func bookContext(_ book: Document) -> some View {
+    Button("Open", systemImage: "book") { open(book) }
+    Divider()
     if !book.isMedia {
       Button("Import PDF Highlights…", systemImage: "highlighter") { importingHighlights = book }
     }
     Button("Export to MarginNote Package (.marginpkg)…", systemImage: "square.and.arrow.up") {
       store.exportPackage(.document(book.id)) { share = $0 }
     }
-    if context {
-      Divider()
-      rename
-      study
-      move
-      library
-    }
     Divider()
-    Button("Delete", systemImage: "trash", role: .destructive) {
-      removing = ShelfDeletion(books: [book])
-    }
+    Button("Rename", systemImage: "pencil") { edit(.book(book.id), book.title) }
+    Button("Add to Study…", systemImage: "book.fill") { studySelection = LibrarySelection(books: [book]) }
+    Button("Move to…", systemImage: "folder") { present(.book(book.id), moving: true) }
+    Button("Move to Library…", systemImage: "externaldrive") { libraryMove = LibrarySelection(books: [book]) }
+    Divider()
+    Button("Delete", systemImage: "trash", role: .destructive) { removing = ShelfDeletion(books: [book]) }
   }
 
   private func finishStudySelection() {
@@ -443,12 +488,7 @@ struct Bookshelf: View {
       .foregroundStyle(books.isEmpty ? Color.secondary : Color.accentColor)
       .disabled(books.isEmpty)
       Divider().frame(height: 18)
-      Menu {
-        Button("Move to Folder…", systemImage: "folder") { moving = items }
-        Button("Move to Library…", systemImage: "externaldrive") {
-          libraryMove = LibrarySelection(books: books)
-        }.disabled(items.bookIDs.isEmpty || !items.folderIDs.isEmpty)
-      } label: {
+      Button { present(.selection) } label: {
         HStack(spacing: 5) {
           Image(systemName: "folder")
           if !compact { Text("Move to…").fixedSize() }
@@ -458,7 +498,8 @@ struct Bookshelf: View {
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-      }.fixedSize().menuOrder(.fixed).menuIndicator(.hidden).accessibilityLabel("Move to…").disabled(count == 0)
+      }.fixedSize().accessibilityLabel("Move to…").disabled(count == 0)
+        .shelfAnchor(shelfMenu?.target == .selection)
       Divider().frame(height: 18)
       Button(role: .destructive) {
         let documents = store.books.filter { items.bookIDs.contains($0.id) }
@@ -491,51 +532,15 @@ struct Bookshelf: View {
     .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
   }
 
-  @ViewBuilder private func folderActions(_ folder: DocumentFolder?) -> some View {
-    Button("Search documents", systemImage: "magnifyingglass") { finding = true }
-    if !wide {
-      Picker("Sort books", selection: $recent) {
-        Text("Title").tag(false)
-        Text("Recently opened").tag(true)
-      }
-    }
-    Button("New folder") { edit(.create) }
-    Button("Import PDF, ebook or media") { importBook() }
-    if let folder {
-      Button("Rename folder") { edit(.folder(folder.id), folder.name) }
-      Button("Move folder") { moving = .folder(folder.id) }
-      Button("Export Folder to MarginNote Package (.marginpkg)…") {
-        store.exportPackage(.folder(folder.id)) { share = $0 }
-      }
-      Button("Delete folder", role: .destructive) { removing = ShelfDeletion(folders: [folder]) }
-    }
-  }
-
-  private func actions(_ folder: DocumentFolder?) -> some View {
-    Menu {
-      folderActions(folder)
-    } label: {
+  private var actions: some View {
+    Button { present(.tools) } label: {
       if wide { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
       else { Label("Folder actions", systemImage: "ellipsis.circle") }
-    }.accessibilityLabel("Folder actions").menuOrder(.fixed)
+    }.accessibilityLabel("Folder actions").shelfAnchor(shelfMenu?.target == .tools)
   }
 
-  private func folderPicker(_ folder: DocumentFolder?, tree: FolderTree, counts: [UUID: Int]) -> some View {
-    Menu {
-      Button("All Documents (Root)", systemImage: folder == nil ? "checkmark" : "folder") { navigate(nil) }
-      ForEach(tree.orderedFolders) { item in
-        Button {
-          navigate(item.id)
-        } label: {
-          Text(tree.title(item.id))
-          Text("(\(counts[item.id, default: 0]))")
-        }
-      }
-      if folder == nil {
-        Divider()
-        folderActions(nil)
-      }
-    } label: {
+  private func folderPicker(_ folder: DocumentFolder?) -> some View {
+    Button { present(.browse) } label: {
       HStack(spacing: 5) {
         Image(systemName: folder == nil ? "folder" : "folder.fill")
           .font(.system(size: 12)).foregroundStyle(folder == nil ? Color.primary : .accentColor)
@@ -548,12 +553,12 @@ struct Bookshelf: View {
       .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
     }
     .accessibilityIdentifier("current-" + (folder?.name ?? "Bookshelf"))
-    .menuOrder(.fixed).menuIndicator(.hidden)
+    .shelfAnchor(shelfMenu?.target == .browse)
   }
 
   private enum ShelfPath { case full, compact, current }
 
-  private func folderPath(_ folder: DocumentFolder?, tree: FolderTree, counts: [UUID: Int], path: ShelfPath) -> some View {
+  private func folderPath(_ folder: DocumentFolder?, tree: FolderTree, path: ShelfPath) -> some View {
     HStack(spacing: path == .full ? 8 : 4) {
       if let folder {
         let parent = tree.parent(folder.id)
@@ -578,9 +583,9 @@ struct Bookshelf: View {
           Text("/").foregroundStyle(.secondary)
         }
       }
-      folderPicker(folder, tree: tree, counts: counts)
+      folderPicker(folder)
         .layoutPriority(1)
-      if folder != nil { actions(folder) }
+      if folder != nil { actions }
     }
   }
 
@@ -591,7 +596,7 @@ struct Bookshelf: View {
     }.accessibilityLabel(action.title)
   }
 
-  private func header(_ folder: DocumentFolder?, tree: FolderTree, counts: [UUID: Int],
+  private func header(_ folder: DocumentFolder?, tree: FolderTree,
                       allSelected: Bool, canSelect: Bool, toggleAll: @escaping () -> Void) -> some View {
     func row(path: ShelfPath, icons: Bool = false) -> some View {
       HStack(spacing: icons ? 6 : path == .compact ? 8 : 12) {
@@ -600,7 +605,7 @@ struct Bookshelf: View {
         headerButton(.manageLibraries, icons: icons, perform: manageLibraries)
           .accessibilityIdentifier("shelf.manageLibraries")
         Spacer(minLength: 0)
-        folderPath(folder, tree: tree, counts: counts, path: path)
+        folderPath(folder, tree: tree, path: path)
           .fixedSize(horizontal: !icons, vertical: true)
         Spacer(minLength: 0)
         Picker("Sort books", selection: $recent) {
@@ -629,10 +634,7 @@ struct Bookshelf: View {
   var body: some View {
     let tree = FolderTree(store.folders)
     let folder = current.flatMap { tree.folders[$0] }
-    let bookFolders = store.books.compactMap(tree.location)
-    let populated = Set(Set(bookFolders).flatMap(tree.ancestors))
-    let locations = bookFolders + store.folders.compactMap { tree.parent($0.id) }
-    let counts = Dictionary(locations.map { ($0, 1) }, uniquingKeysWith: +)
+    let counts = tree.counts(books: store.books)
     let total = selected.count + selectedFolders.count
     let searching = !query.isEmpty
     let folders = store.folders.filter {
@@ -660,7 +662,7 @@ struct Bookshelf: View {
     }
     VStack(spacing: 0) {
       if wide {
-        header(folder, tree: tree, counts: counts, allSelected: allSelected, canSelect: canSelect, toggleAll: toggleAll)
+        header(folder, tree: tree, allSelected: allSelected, canSelect: canSelect, toggleAll: toggleAll)
         Divider()
       }
       if finding {
@@ -691,20 +693,13 @@ struct Bookshelf: View {
             }.buttonStyle(.plain).accessibilityIdentifier("folder-" + child.name)
               .accessibilityAddTraits(selectedFolders.contains(child.id) ? .isSelected : [])
             if !selecting {
-              Menu {
-                studyAction(enabled: populated.contains(child.id)) {
-                  FolderTree.Items.folder(child.id).studyBooks(from: store.books, in: tree)
-                }
-                Button("Move") { moving = .folder(child.id) }
-                Button("Rename") { edit(.folder(child.id), child.name) }
-                Button("Export to MarginNote Package (.marginpkg)…") {
-                  store.exportPackage(.folder(child.id)) { share = $0 }
-                }
-                Button("Delete folder", role: .destructive) { removing = ShelfDeletion(folders: [child]) }
-              } label: {
-                Image(systemName: "ellipsis").frame(width: 44, height: 44)
-              }.accessibilityLabel("Actions for folder " + child.name)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+              HStack {
+                let count = counts[child.id, default: 0]
+                Text("\(count) \(count == 1 ? "item" : "items")")
+                  .font(.system(size: 9.5)).foregroundStyle(.secondary.opacity(0.75))
+                Spacer(minLength: 0)
+                coverActions(.folder(child.id), title: "Actions for folder " + child.name)
+              }
             }
           }
         }
@@ -723,7 +718,7 @@ struct Bookshelf: View {
             }.buttonStyle(.plain).accessibilityIdentifier("book-" + book.title)
               .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
               .contextMenu {
-                if !selecting { bookActions(book, context: true) }
+                if !selecting { bookContext(book) }
               }
               .menuOrder(.fixed)
             HStack {
@@ -736,11 +731,7 @@ struct Bookshelf: View {
               } else { Text(book.documentType.uppercased()) }
               Spacer(minLength: 0)
               if !selecting {
-                Menu {
-                  bookActions(book, context: false)
-                } label: {
-                  Image(systemName: "ellipsis").font(.body).frame(width: 44, height: 44)
-                }.accessibilityLabel("Actions for " + book.title).menuOrder(.fixed)
+                coverActions(.book(book.id), title: "Actions for " + book.title)
               }
             }.font(.caption).foregroundStyle(.secondary)
           }
@@ -777,7 +768,7 @@ struct Bookshelf: View {
       if !wide {
         Button(selecting ? "Done" : "Select", systemImage: selecting ? "checkmark.circle.fill" : "checkmark.circle",
                action: toggleSelection)
-        actions(folder)
+        actions
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -831,14 +822,6 @@ struct Bookshelf: View {
         selecting = false
       }
     }
-    .sheet(item: $moving) { items in
-      DestinationPicker(items: items) { target in
-        guard let db = store.db else { throw DatabaseError.open("Open a library first.") }
-        try items.move(to: target, db: db)
-        try store.refresh()
-        navigate(target)
-      }
-    }
     .alert(
       naming?.title ?? "",
       isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
@@ -877,41 +860,200 @@ struct Bookshelf: View {
   }
 }
 
-private struct DestinationPicker: View {
-  @EnvironmentObject var store: Store
-  @Environment(\.dismiss) private var dismiss
+struct ShelfMenuRequest {
+  enum Target: Equatable {
+    case book(UUID), folder(UUID), selection, browse, tools
+  }
+  enum Action {
+    case study, library, rename, delete, highlights, export
+    case move(UUID?), navigate(UUID?), search, create, importBook
+  }
+  let target: Target
+  let moving: Bool
+  let current: UUID?
   let items: FolderTree.Items
-  let move: (UUID?) throws -> Void
-  @State private var query = ""
-  @State private var error: String?
+  let perform: (Action) -> Void
+}
+
+private extension View {
+  func shelfAnchor(_ active: Bool) -> some View {
+    anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { active ? $0 : nil }
+  }
+}
+
+// Render above the entire shelf so outside taps on the sidebar, tab strip or
+// navigation bar only dismiss the card. Resolve the anchor after each resize.
+struct ShelfActionPanel: View {
+  @EnvironmentObject private var store: Store
+  @AppStorage("sortBooksByRecent") private var recent = true
+  let request: ShelfMenuRequest
+  let anchor: Anchor<CGRect>?
+  let close: () -> Void
+  private enum Page { case main, move, browse }
+  @State private var page = Page.main
+  @State private var filter = ""
+
   var body: some View {
     let tree = FolderTree(store.folders)
-    NavigationStack {
-      List {
-        Button("Bookshelf root") { choose(nil) }
-        ForEach(store.folders.filter { items.allows($0.id, in: tree) }) { folder in
-          let title = tree.title(folder.id)
-          if query.isEmpty || title.localizedCaseInsensitiveContains(query) {
-            Button(title) { choose(folder.id) }
+    GeometryReader { geometry in
+      let size = geometry.size
+      let wide = size.width >= Shelf.sidebarThreshold
+      // A compact navigation bar item may be hosted outside the SwiftUI
+      // hierarchy. Keep its fallback attached to the trailing header tools.
+      let fallback = CGRect(x: size.width - 96, y: 0, width: 44, height: 44)
+      let button = anchor.map { geometry[$0] } ?? fallback
+      // Keep the ellipsis visible when a list grows. In short landscape
+      // windows use the whole viewport so the keyboard leaves room to scroll.
+      let room = max(button.minY, size.height - button.maxY) - 22
+      let limit = max(0, size.height - 32)
+      InWindowPopoverContainer(anchorFrame: button, containerWidth: size.width, containerHeight: size.height,
+                               popoverWidth: width, shelfStyle: true, onDismiss: close) {
+        // The bubble reserves 12 points at either edge and 8 for its arrow.
+        MenuScroll(availableHeight: room >= 220 ? min(room, limit) : limit, identifier: "shelf.actions") {
+          VStack(alignment: .leading, spacing: 0) {
+            switch page {
+            case .main: main(tree, wide: wide)
+            case .move: destinations(tree, moving: true)
+            case .browse: destinations(tree, moving: false)
+            }
           }
+          .padding(6)
+          .buttonStyle(.plain)
         }
-      }
-      .navigationTitle("Move to")
-      .searchable(text: $query, prompt: "Find a folder")
-      .toolbar { Button("Cancel") { dismiss() } }
-      .alert(
-        "Could not move", isPresented: Binding(get: { error != nil }, set: { _ in error = nil })
-      ) {
-        Button("OK") {}
-      } message: {
-        Text(error ?? "")
+        .id(page)
       }
     }
   }
-  private func choose(_ target: UUID?) {
-    do {
-      try move(target)
-      dismiss()
-    } catch { self.error = error.localizedDescription }
+
+  private var width: CGFloat {
+    switch request.target {
+    case .folder: ShelfMenuLayout.folderWidth
+    case .browse, .tools: 260
+    default: ShelfMenuLayout.documentWidth
+    }
+  }
+
+  private var divider: some View { Divider().padding(.vertical, 2) }
+
+  private func choose(_ action: ShelfMenuRequest.Action) {
+    close()
+    request.perform(action)
+  }
+
+  private func row(_ title: String, _ icon: String, submenu: Bool = false,
+                   perform: @escaping () -> Void) -> some View {
+    Button(action: perform) { ShelfMenuLabel(title: title, icon: icon, submenu: submenu) }
+  }
+
+  @ViewBuilder private func main(_ tree: FolderTree, wide: Bool) -> some View {
+    if request.moving {
+      destinations(tree, moving: true)
+    } else {
+      primary(tree, wide: wide)
+    }
+  }
+
+  @ViewBuilder private func primary(_ tree: FolderTree, wide: Bool) -> some View {
+    switch request.target {
+    case .book(let id):
+      let book = store.books.first { $0.id == id }
+      ShelfItemActions(folder: false, canStudy: true, study: { choose(.study) },
+                       move: { page = .move }, library: { choose(.library) }, rename: { choose(.rename) },
+                       highlights: book?.isMedia == false ? { choose(.highlights) } : nil,
+                       export: { choose(.export) }, delete: { choose(.delete) })
+    case .folder:
+      let populated = !request.items.studyBooks(from: store.books, in: tree).isEmpty
+      ShelfItemActions(folder: true, canStudy: populated, study: { choose(.study) },
+                       move: { page = .move }, library: nil, rename: { choose(.rename) },
+                       highlights: nil, export: { choose(.export) }, delete: { choose(.delete) })
+    case .selection:
+      destinations(tree, moving: true)
+    case .browse:
+      destinations(tree, moving: false)
+    case .tools:
+      if request.current != nil {
+        row("Export Folder to MarginNote Package (.marginpkg)…", "square.and.arrow.up") { choose(.export) }
+        row("Rename Folder…", "pencil") { choose(.rename) }
+        row("Move to…", "folder", submenu: true) { page = .move }
+        Button(role: .destructive) { choose(.delete) } label: {
+          ShelfMenuLabel(title: "Delete Folder", icon: "trash", tint: .red, textColor: .red)
+        }
+        divider
+      }
+      row("Folders…", "folder", submenu: true) { page = .browse }
+      utilities
+      if !wide {
+        divider
+        row("Recently opened", recent ? "checkmark" : "clock") { recent = true; close() }
+        row("Title", recent ? "textformat" : "checkmark") { recent = false; close() }
+      }
+    }
+  }
+
+  @ViewBuilder private var utilities: some View {
+    row(request.current == nil ? "New Folder…" : "New Subfolder…", "folder.badge.plus") { choose(.create) }
+    row("Search documents", "magnifyingglass") { choose(.search) }
+    row("Import PDF, ebook or media", "square.and.arrow.down") { choose(.importBook) }
+  }
+
+  @ViewBuilder private func destinations(_ tree: FolderTree, moving: Bool) -> some View {
+    let folders = tree.orderedFolders
+    let current = moving ? request.items.locations(books: store.books, tree: tree) : [request.current]
+    let counts = moving ? [:] : tree.counts(books: store.books)
+    if page != .main {
+      row(moving ? "Move to" : "Folders", "chevron.left") {
+        filter = ""
+        page = .main
+      }.accessibilityLabel(moving ? "Back from Move to" : "Back from Folders")
+      divider
+    }
+    if folders.count > 4 {
+      TextField("Find a folder", text: $filter).textFieldStyle(.roundedBorder)
+        .autocorrectionDisabled().frame(minHeight: 44).padding(.horizontal, 6)
+    }
+    destination(nil, tree: tree, moving: moving, checked: current == [nil], count: nil)
+    if !folders.isEmpty { divider }
+    ForEach(folders) { item in
+      if (!moving || request.items.allows(item.id, in: tree))
+          && (filter.isEmpty || tree.title(item.id).localizedCaseInsensitiveContains(filter)) {
+        destination(item, tree: tree, moving: moving, checked: current == [item.id], count: counts[item.id, default: 0])
+      }
+    }
+    if request.target == .selection && !request.items.bookIDs.isEmpty && request.items.folderIDs.isEmpty {
+      divider
+      row("Move to Library…", "externaldrive") { choose(.library) }
+    }
+    if request.target == .browse && request.current == nil {
+      divider
+      utilities
+    }
+  }
+
+  private func destination(_ folder: DocumentFolder?, tree: FolderTree, moving: Bool, checked: Bool, count: Int?) -> some View {
+    let depth = folder.map { tree.ancestors($0.id).count - 1 } ?? 0
+    let title = folder.map { tree.title($0.id) } ?? "All Documents (Root)"
+    let disabled = moving && checked
+    return Button {
+      choose(moving ? .move(folder?.id) : .navigate(folder?.id))
+    } label: {
+      HStack(spacing: 8) {
+        Image(systemName: folder == nil ? "tray" : "folder")
+          .foregroundStyle(disabled ? .secondary : Color.accentColor).frame(width: 16)
+        Text(verbatim: filter.isEmpty ? (depth > 0 ? "↳ " : "") + (folder?.name ?? title) : title)
+          .padding(.leading, filter.isEmpty ? CGFloat(min(depth, 5)) * 8 : 0)
+          .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
+        Spacer(minLength: 0)
+        if !moving, let count {
+          Text("(\(count))").foregroundStyle(.secondary)
+        }
+        if checked { Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)) }
+      }
+      .font(.system(size: 12, weight: disabled ? .regular : .medium))
+      .foregroundStyle(disabled ? .secondary : .primary)
+      .padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
+    }
+    .accessibilityLabel(Text(verbatim: title))
+    .accessibilityAddTraits(checked ? .isSelected : [])
+    .disabled(disabled)
   }
 }
