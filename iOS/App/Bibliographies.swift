@@ -279,7 +279,7 @@ struct ReferenceShelf<Add: View>: View {
       if files.tabs.isEmpty, CommandLine.arguments.contains("-sampleBibliography") {
         Button("Open sample bibliography") {
           files.run {
-            let dir = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let dir = LibraryStorage.current.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             if CommandLine.arguments.contains("-manyBibliographies") {
               for number in 1...7 {

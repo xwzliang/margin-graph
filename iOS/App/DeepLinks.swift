@@ -249,7 +249,7 @@ struct NotebookNavigation: ViewModifier {
     #if DEBUG
     if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-sampleOpenDocuments") {
       store.run {
-        let original = URL.temporaryDirectory.appending(path: "Field notes.pdf")
+        let original = LibraryStorage.current.temporaryDirectory.appending(path: "Field notes.pdf")
         enqueue([original, try samplePDF(numbered: true)])
       }
       return

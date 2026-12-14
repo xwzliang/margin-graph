@@ -437,6 +437,48 @@ final class StudyTests: XCTestCase {
 
   private let library = Library(id: UUID())
 
+  #if DEBUG
+  func testIsolatedLaunchReclaimsOnlyPreviousFixtureLibraries() throws {
+    let manager = FileManager.default
+    let suite = "MarginGraph.Test." + UUID().uuidString
+    let normal = LibraryStorage()
+    XCTAssertFalse(normal.isolated)
+    XCTAssertEqual(normal.directory, .applicationSupportDirectory)
+    XCTAssertEqual(normal.temporaryDirectory, .temporaryDirectory)
+    XCTAssertTrue(normal.defaults === UserDefaults.standard)
+    let original = library.root.appending(path: "keep.pdf")
+    try Data("persistent".utf8).write(to: original)
+
+    let first = LibraryStorage(testParent: library.root, suite: suite)
+    defer { first.defaults.removePersistentDomain(forName: suite) }
+    try first.preparation.get()
+    XCTAssertTrue(first.isolated)
+    XCTAssertEqual(first.temporaryDirectory, first.directory)
+    let id = UUID().uuidString
+    let alias = "libraryAlias." + id
+    first.defaults.set("Archive", forKey: id)
+    first.defaults.set("Travel", forKey: alias)
+    XCTAssertNil(normal.defaults.string(forKey: id))
+    XCTAssertNil(normal.defaults.string(forKey: alias))
+    let files = ["Field recording.wav", "MarginGraph.sqlite", "Reading.bib"]
+    for name in files {
+      let subdirectory = first.directory.appending(path: UUID().uuidString)
+      try manager.createDirectory(at: subdirectory, withIntermediateDirectories: true)
+      try Data(name.utf8).write(to: subdirectory.appending(path: name))
+    }
+    // Another window in this process sees the same prepared files.
+    try first.preparation.get()
+    XCTAssertEqual(try manager.contentsOfDirectory(atPath: first.directory.path).count, files.count)
+    let next = LibraryStorage(testParent: library.root, suite: suite)
+    try next.preparation.get()
+    XCTAssertEqual(next.directory, first.directory)
+    XCTAssertTrue(try manager.contentsOfDirectory(atPath: next.directory.path).isEmpty)
+    XCTAssertNil(next.defaults.string(forKey: id))
+    XCTAssertNil(next.defaults.string(forKey: alias))
+    XCTAssertEqual(try Data(contentsOf: original), Data("persistent".utf8))
+  }
+  #endif
+
   @MainActor func testStartupDefaultSurvivesLibraryChangesAndFallsBackWhenMissing() throws {
     let suite = UUID().uuidString
     let settings = try XCTUnwrap(UserDefaults(suiteName: suite))

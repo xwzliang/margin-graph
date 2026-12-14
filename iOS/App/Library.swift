@@ -117,10 +117,10 @@ struct MobileApp: App {
   @Published var deletingShelfItems = false
   @Published var exportingPackage = false
   private let defaults: UserDefaults
-  private let isolated = CommandLine.arguments.contains("-isolatedStudyTest")
+  private let isolated = LibraryStorage.current.isolated
   @Published private(set) var defaultLibraryID: UUID?
 
-  init(defaults: UserDefaults = .standard) {
+  init(defaults: UserDefaults = LibraryStorage.current.defaults) {
     self.defaults = defaults
     guard !isolated else { return }
     func ids(_ key: String) -> [UUID] {
@@ -204,9 +204,10 @@ struct MobileApp: App {
 
   func start() {
     #if DEBUG
-      if CommandLine.arguments.contains("-isolatedStudyTest") {
+      if isolated {
         UIView.setAnimationsEnabled(false)
         run {
+          try LibraryStorage.current.preparation.get()
           let fixture = try Database(inMemory: true)
           db = fixture
           try FileManager.default.createDirectory(
@@ -645,7 +646,7 @@ struct MobileApp: App {
           try next.importMarginNote(url)
         }.value
         try activate(next, connection)
-        if !CommandLine.arguments.contains("-isolatedStudyTest") {
+        if !isolated {
           defaults.set(url.deletingPathExtension().lastPathComponent + " · " + next.id.uuidString.prefix(4),
                        forKey: next.id.uuidString)
         }
@@ -1163,7 +1164,7 @@ struct Shelf: View {
             switch kind {
             case "library":
               let lib = Library(id: UUID())
-              UserDefaults.standard.set(name, forKey: lib.id.uuidString)
+              LibraryStorage.current.defaults.set(name, forKey: lib.id.uuidString)
               store.open(lib)
             case "deck":
               if let deck = try store.db?.createDeck(title: name.trimmingCharacters(in: .whitespacesAndNewlines)) {

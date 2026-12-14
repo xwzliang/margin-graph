@@ -5,6 +5,54 @@ import SQLite3
 import SwiftUI
 import UniformTypeIdentifiers
 
+// The UI test app can be killed between launches, so teardown is not reliable.
+// Initialize once per process, including when another Study window opens.
+struct LibraryStorage {
+  static let current: LibraryStorage = {
+    #if DEBUG
+    if CommandLine.arguments.contains("-isolatedStudyTest") {
+      return LibraryStorage(testParent: .temporaryDirectory, suite: "MarginGraph.IsolatedStudyTests")
+    }
+    #endif
+    return LibraryStorage()
+  }()
+
+  let directory: URL
+  let defaults: UserDefaults
+  let isolated: Bool
+  let preparation: Result<Void, Error>
+
+  var temporaryDirectory: URL { isolated ? directory : .temporaryDirectory }
+
+  init() {
+    directory = .applicationSupportDirectory
+    defaults = .standard
+    isolated = false
+    preparation = .success(())
+  }
+
+  #if DEBUG
+  init(testParent: URL, suite: String) {
+    let scratch = testParent.appending(path: "MarginGraph-UITests")
+    directory = scratch
+    isolated = true
+    guard let preferences = UserDefaults(suiteName: suite) else {
+      defaults = .standard
+      preparation = .failure(DatabaseError.open("Cannot prepare isolated test preferences."))
+      return
+    }
+    defaults = preferences
+    preferences.removePersistentDomain(forName: suite)
+    preparation = Result {
+      let manager = FileManager.default
+      // Never infer that a UUID directory in Application Support is disposable.
+      if manager.fileExists(atPath: scratch.path) { try manager.removeItem(at: scratch) }
+      try manager.createDirectory(at: scratch, withIntermediateDirectories: true)
+    }
+  }
+  #endif
+}
+
 // Keep files keyed by stable document IDs. iOS may move the entire sandbox on update.
 struct Library: Identifiable {
   let id: UUID
@@ -12,7 +60,7 @@ struct Library: Identifiable {
 
   init(id: UUID) {
     self.id = id
-    root = URL.applicationSupportDirectory.appending(path: id.uuidString)
+    root = LibraryStorage.current.directory.appending(path: id.uuidString)
   }
 
   // A terminated import must not leave an unregistered permanent library.
@@ -27,13 +75,13 @@ struct Library: Identifiable {
     let ext = book.isMedia ? URL(fileURLWithPath: book.filePath).pathExtension : "pdf"
     return root.appending(path: book.id.uuidString).appendingPathExtension(ext)
   }
-  var originalName: String { UserDefaults.standard.string(forKey: id.uuidString) ?? "My library" }
+  var originalName: String { LibraryStorage.current.defaults.string(forKey: id.uuidString) ?? "My library" }
   var alias: String? {
-    get { UserDefaults.standard.string(forKey: "libraryAlias." + id.uuidString) }
+    get { LibraryStorage.current.defaults.string(forKey: "libraryAlias." + id.uuidString) }
     nonmutating set {
       let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-      UserDefaults.standard.set(trimmed?.isEmpty == false && trimmed != originalName ? trimmed : nil,
-                                forKey: "libraryAlias." + id.uuidString)
+      let value = trimmed?.isEmpty == false && trimmed != originalName ? trimmed : nil
+      LibraryStorage.current.defaults.set(value, forKey: "libraryAlias." + id.uuidString)
     }
   }
   var name: String { alias ?? originalName }
@@ -163,7 +211,7 @@ struct SharedFile: Identifiable {
   let id = UUID()
   let url: URL
   init(_ name: String, text: String? = nil) throws {
-    let dir = URL.temporaryDirectory.appending(path: id.uuidString)
+    let dir = LibraryStorage.current.temporaryDirectory.appending(path: id.uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     url = dir.appending(path: name)
     try text?.write(to: url, atomically: true, encoding: .utf8)
@@ -210,7 +258,7 @@ func sampleNotebookCovers(in library: Library, db: Database) throws {
 
 @MainActor
 func samplePDF(numbered: Bool = false) throws -> URL {
-  let url = URL.temporaryDirectory.appending(path: numbered ? "Numbered field notes.pdf" : "Field notes.pdf")
+  let url = LibraryStorage.current.temporaryDirectory.appending(path: numbered ? "Numbered field notes.pdf" : "Field notes.pdf")
   try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590)).writePDF(to: url) {
     context in
     for (index, (heading, body)) in [

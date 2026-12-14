@@ -1972,7 +1972,7 @@ struct Reader: View {
         reconnect = nil
         #if DEBUG
         if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-pickAnnotatedPDF") {
-          receiveDocument(Result { try annotatedSample(samplePDF(), in: URL.temporaryDirectory) })
+          receiveDocument(Result { try annotatedSample(samplePDF(), in: LibraryStorage.current.temporaryDirectory) })
           return
         }
         #endif

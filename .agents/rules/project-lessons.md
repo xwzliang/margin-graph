@@ -1427,6 +1427,14 @@ The study menu imports the file or directory selected in its open panel. Return 
   Info.plist lacks a bundle version. Keep both project and marketing versions
   set. Exercise installation and interaction on both phone and tablet using
   the shared Xcode scheme. Keep UI fixtures separate from the user's library.
+- **Trap** — An in-memory fixture database still leaves imported PDFs, media,
+  secondary libraries and catalog preferences on disk. For debug launches
+  with `-isolatedStudyTest`, route these through `LibraryStorage.current`.
+  Reset only the dedicated scratch directory and preferences suite once
+  per process, since the runner can terminate the app without teardown.
+  Opening a second window must preserve the current fixture. Never infer
+  ownership of old Application Support directories from UUIDs or missing
+  catalog entries.
 - **Trap** — SwiftUI can show both the title and symbol of a toolbar-style
   button in an ordinary HStack on iPhone. Use icon-only labels with accessible
   titles for compact navigation and check the rendered row. A passing tap

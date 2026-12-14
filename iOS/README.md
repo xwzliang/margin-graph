@@ -1048,8 +1048,13 @@ cards are not transferred by copying the database alone.
 
 Run `python3 scripts/test_mobile_library.py` for the Mac transfer helper.
 Run the scheme's tests on an iPhone and an iPad simulator before a device.
-The debug UI fixture uses an in-memory database and a generated two-page
-PDF. Animations are disabled only for that fixture. Hosted tests cover selective PDF
+The debug UI fixture (`-isolatedStudyTest`) starts with an in-memory database
+and a generated two-page PDF. It stores sample files and secondary libraries
+in `tmp/MarginGraph-UITests` and uses a separate suite for library preferences.
+The next isolated launch clears both, even if the previous test was interrupted.
+Other windows in the same process share the fixture. Normal launches keep
+their libraries in Application Support. Animations are disabled only for the
+fixture. Hosted tests cover selective PDF
 annotation import and export, replacement history, reconnecting sources, review scheduling, text exports,
 audio timestamps, image crops, on-device text recognition, portable folder transfers, deck membership and
 Anki export, folder moves and formatted notes. Normal launches open the persistent local library.

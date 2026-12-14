@@ -186,7 +186,7 @@ struct ShelfDropSample: UIViewRepresentable {
       do {
         let sample = try samplePDF(numbered: true)
         if CommandLine.arguments.contains("-markedBatch") {
-          let dir = URL.temporaryDirectory
+          let dir = LibraryStorage.current.temporaryDirectory
           let first = try annotatedSample(sample, in: dir)
           let second = try annotatedSample(sample, in: dir, consecutive: true, name: "Shoreline")
           return [item("Coast.pdf", first), item("Shoreline.pdf", second), item("Copy.pdf", first)]

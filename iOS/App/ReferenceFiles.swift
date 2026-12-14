@@ -183,7 +183,7 @@ struct ReferenceFiles: View {
         #if DEBUG
           if CommandLine.arguments.contains("-isolatedStudyTest") {
             Button("Preview sample bibliography") {
-              let file = FileManager.default.temporaryDirectory.appendingPathComponent(
+              let file = LibraryStorage.current.temporaryDirectory.appendingPathComponent(
                 UUID().uuidString + ".bib")
               do {
                 try Data("@book{\(citation.key),title={Earlier title},file={book.pdf}}".utf8).write(
