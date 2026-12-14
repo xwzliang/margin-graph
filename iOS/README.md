@@ -828,6 +828,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   Study schedule, notebook review and **Review due cards** in a deck show
   **No cards due** when caught up. Choose **Review all cards early** there
   to start a practice session.
+- On iPadOS 18 and later, review sheets use the Mac’s 680 × 560 point
+  layout where it fits. Earlier versions use the system sheet size.
+  On smaller screens or with larger text, scroll to see longer answers.
+  Grades wrap when the labels and intervals need extra space. Rotating
+  the device keeps the current card and whether its answer is visible.
 - Brackets and cloze markup hide answers. Reveal the answer to see tags,
   source details and the interval for each grade. **Jump to PDF** or **Jump to Media**
   leaves review and selects the card in its editable notebook at the saved

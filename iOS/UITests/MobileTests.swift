@@ -519,6 +519,87 @@ final class MobileTests: XCTestCase {
     playSavedExcerpt("00:05 - 00:35", in: app)
   }
 
+  private func checkReviewControls(_ app: XCUIApplication, answers: Bool) {
+    let scroll = app.scrollViews["Review session"].firstMatch
+    XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+    let frame = scroll.frame
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    if pad, #available(iOS 18, *) {
+      XCTAssertEqual(frame.width, 680, accuracy: 1)
+      XCTAssertEqual(frame.height, 560, accuracy: 1)
+    }
+    let gradeNames = ["Again", "Hard", "Good", "Easy"]
+    let controls = answers ? gradeNames + ["Jump to PDF", "Preview source"] : ["Show Answer"]
+    for name in ["Close"] + controls {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.isHittable, name)
+      XCTAssertTrue(frame.insetBy(dx: -1, dy: -1).contains(button.frame), name)
+      XCTAssertGreaterThanOrEqual(button.frame.width, 43.99, name)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 43.99, name)
+    }
+    if answers {
+      XCTAssertEqual(app.buttons["Jump to PDF"].frame.midX, frame.midX, accuracy: 1)
+      let grades = gradeNames.map { app.buttons[$0].frame }
+      for (left, right) in zip(grades, grades.dropFirst()) {
+        XCTAssertLessThanOrEqual(left.maxX, right.minX)
+        XCTAssertEqual(left.midY, right.midY, accuracy: 1)
+        if frame.width >= 436 { XCTAssertEqual(right.midX - left.midX, 112, accuracy: 1) }
+      }
+    }
+  }
+
+  func testReviewLargeTextAndRotation() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, previous = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview", "-sampleReviewShelf",
+                           "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+    app.launch()
+    let tab = app.buttons["library-Review"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 12))
+    tab.tap()
+    let practice = app.buttons["Practice"]
+    XCTAssertTrue(practice.waitForExistence(timeout: 8))
+    practice.tap()
+    let reveal = app.buttons["Show Answer"], scroll = app.scrollViews["Review session"].firstMatch
+    XCTAssertTrue(reveal.waitForExistence(timeout: 5))
+    if !reveal.isHittable { scroll.swipeUp() }
+    reveal.tap()
+    let grades = ["Again", "Hard", "Good", "Easy"].map { app.buttons[$0] }
+    XCTAssertTrue(grades[0].waitForExistence(timeout: 5))
+    func showGrades() {
+      for _ in 0..<4 {
+        if scroll.frame.contains(grades.last!.frame) && grades.last!.isHittable { break }
+        scroll.swipeUp()
+      }
+      for (index, button) in grades.enumerated() {
+        XCTAssertGreaterThanOrEqual(button.frame.height, 43.99)
+        XCTAssertGreaterThanOrEqual(button.frame.width, 43.99)
+        XCTAssertGreaterThanOrEqual(button.frame.minX, scroll.frame.minX)
+        XCTAssertLessThanOrEqual(button.frame.maxX, scroll.frame.maxX)
+        for other in grades.prefix(index) { XCTAssertFalse(button.frame.intersects(other.frame)) }
+      }
+      XCTAssertTrue(grades.last!.isHittable)
+      XCTAssertFalse(reveal.exists)
+    }
+    showGrades()
+    if !pad { XCTAssertGreaterThan(grades[3].frame.midY, grades[0].frame.midY) }
+    captureNotebookShelf("Accessible review grades")
+    device.orientation = pad ? .portrait : .landscapeLeft
+    let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      (app.frame.width > app.frame.height) != pad && scroll.exists && app.frame.contains(scroll.frame)
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 8), .completed)
+    showGrades()
+    XCTAssertEqual(grades[3].frame.midY, grades[0].frame.midY, accuracy: 1)
+    captureNotebookShelf("Rotated review grades")
+    grades[3].tap()
+    XCTAssertTrue(app.staticTexts["Review Complete"].waitForExistence(timeout: 5))
+  }
+
   func testReviewSourceAndUndo() {
     continueAfterFailure = false
     let device = XCUIDevice.shared, original = device.orientation
@@ -1124,11 +1205,13 @@ extension MobileTests {
     XCTAssertEqual(notebook.value as? String, "0 due, 1 card")
     deck.tap()
     XCTAssertTrue(answer.waitForExistence(timeout: 5))
+    checkReviewControls(app, answers: false)
     captureNotebookShelf("Shelf practice question")
     answer.tap()
     let good = app.buttons["Good"]
     XCTAssertTrue(good.waitForExistence(timeout: 5))
     XCTAssertEqual(good.value as? String, "6 days")
+    checkReviewControls(app, answers: true)
     captureNotebookShelf("Shelf practice answer")
     good.tap()
     app.buttons["Undo last grade"].tap()

@@ -317,6 +317,53 @@ struct ReviewLibrary: View {
   }
 }
 
+private struct ReviewProgressStyle: ProgressViewStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    GeometryReader { geometry in
+      let progress = configuration.fractionCompleted ?? 0
+      Capsule().fill(Color.primary.opacity(0.06))
+        .overlay(alignment: .leading) {
+          Capsule().fill(.tint)
+            .frame(width: min(geometry.size.width, max(geometry.size.height, geometry.size.width * progress)))
+        }
+    }.frame(height: 6)
+  }
+}
+
+// Match the visible Mac buttons while retaining the full touch area.
+// The schedule preview belongs to the same accessible button as its grade.
+private struct ReviewButtonStyle: ButtonStyle {
+  enum Kind { case standard, prominent, link }
+  static let blue = Color(red: 0.2, green: 0.39, blue: 1)
+  var kind: Kind = .standard
+  var interval: String?
+  @Environment(\.colorScheme) private var scheme
+  @ScaledMetric(relativeTo: .body) private var size: CGFloat = 13
+  @ScaledMetric(relativeTo: .caption) private var caption: CGFloat = 11
+
+  func makeBody(configuration: Configuration) -> some View {
+    let prominent = kind == .prominent
+    let large = prominent && interval == nil
+    let fill = scheme == .dark ? Color(white: 0.32) : .white
+    VStack(spacing: 3) {
+      configuration.label
+        .font(.system(size: size, weight: large ? .medium : .regular))
+        .foregroundStyle(prominent ? Color.white : kind == .link ? (scheme == .dark ? .blue : Self.blue) : .primary)
+        .padding(.horizontal, kind == .link ? 0 : 8)
+        .padding(.vertical, large ? 6 : 2)
+        .background(prominent ? Self.blue : kind == .link ? .clear : fill,
+                    in: RoundedRectangle(cornerRadius: large ? 6 : 5))
+        .shadow(color: kind == .standard ? .black.opacity(0.18) : .clear, radius: 1, y: 0.5)
+      if let interval {
+        Text(interval).font(.system(size: caption)).foregroundStyle(.secondary)
+      }
+    }
+    .frame(minWidth: 44, maxWidth: interval == nil ? nil : .infinity, minHeight: 44)
+    .contentShape(Rectangle())
+    .opacity(configuration.isPressed ? 0.65 : 1)
+  }
+}
+
 struct Review: View {
   let topic: UUID?
   let deck: UUID?
@@ -345,7 +392,8 @@ struct Review: View {
   @State private var error = ""
   @State private var early = false
   @State private var loadFailed = false
-  @Environment(\.dynamicTypeSize) private var typeSize
+  @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 13
+  @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 10
   @Environment(\.colorScheme) private var scheme
 
   private func loadCard(_ id: UUID?, db: Database) throws {
@@ -394,7 +442,7 @@ struct Review: View {
   @Environment(\.openReviewPassage) private var openPassage
 
   @ViewBuilder var sheetContent: some View {
-    let session = self.frame(idealWidth: 692, idealHeight: 600)
+    let session = self.frame(idealWidth: ReviewSessionLayout.sheet.width, idealHeight: ReviewSessionLayout.sheet.height)
     if #available(iOS 18, *) { session.presentationSizing(.fitted) }
     else { session }
   }
@@ -407,7 +455,8 @@ struct Review: View {
     ReviewCardFace(title: revealed ? ClozeParser.revealed(title) : ClozeParser.masked(title),
                    passage: revealed ? ClozeParser.revealed(prompt) : ClozeParser.masked(prompt)) {
       if let key = card.highlightPicHash, !key.isEmpty {
-        CardImage(key: key, limit: 190).frame(maxWidth: 520).clipShape(RoundedRectangle(cornerRadius: 8))
+        CardImage(key: key, limit: ReviewSessionLayout.picture.height)
+          .frame(maxWidth: ReviewSessionLayout.picture.width).clipShape(RoundedRectangle(cornerRadius: 8))
       }
     } answer: {
       if revealed {
@@ -415,22 +464,30 @@ struct Review: View {
           Group {
             if ClozeParser.revealed(card.notesText) == card.notesText { NotePreview(card: card) }
             else { Text(ClozeParser.revealed(NoteTextLinks.displayText(card.notesText))) }
-          }.foregroundStyle(.secondary).frame(maxWidth: 620, alignment: .leading)
+          }.font(.system(size: bodySize)).foregroundStyle(.secondary)
+            .frame(maxWidth: ReviewSessionLayout.contentWidth, alignment: .leading)
         }
         if !card.tags.isEmpty {
-          Text(card.tags.map { "#" + $0 }.joined(separator: "  ")).font(.caption).foregroundStyle(.secondary)
+          Text(card.tags.map { "#" + $0 }.joined(separator: "  ")).font(.system(size: captionSize)).foregroundStyle(.secondary)
         }
         let book = card.reviewSource(in: store.books)
         let notebook = store.topics.first { $0.id == card.topicId }?.title
         let location = [notebook == book?.title ? nil : notebook, book?.title,
                         card.startPage.map { "Page \($0 + 1)" },
                         card.videoStartTime.map { "At \($0.formatted()) seconds" }].compactMap { $0 }
-        if !location.isEmpty { Text(location.joined(separator: " · ")).font(.caption).foregroundStyle(.tertiary) }
+        if !location.isEmpty { Text(location.joined(separator: " · ")).font(.system(size: captionSize)).foregroundStyle(.tertiary) }
         if let book {
           ViewThatFits(in: .horizontal) {
+            if openPassage != nil {
+              // Reserve the preview's width on the left so Jump stays on axis.
+              HStack(spacing: 12) {
+                Text("Preview source").font(.system(size: bodySize)).hidden().accessibilityHidden(true)
+                sourceActions(card, book)
+              }.fixedSize(horizontal: true, vertical: false)
+            }
             HStack(spacing: 12) { sourceActions(card, book) }
             VStack(spacing: 8) { sourceActions(card, book) }
-          }
+          }.padding(.vertical, -10)
         }
       }
     }
@@ -441,51 +498,51 @@ struct Review: View {
       Button(book.isMedia ? "Jump to Media" : "Jump to PDF") {
         openPassage(card, book)
         dismiss()
-      }.buttonStyle(.bordered)
+      }.buttonStyle(ReviewButtonStyle())
     }
-    Button("Preview source") { source = book }.buttonStyle(.borderless)
+    Button("Preview source") { source = book }.buttonStyle(ReviewButtonStyle(kind: .link))
   }
 
-  private func grades(_ current: ReviewItem, width: CGFloat) -> some View {
-    let count = typeSize.isAccessibilitySize ? (width < 320 ? 1 : 2) : (width < 280 ? 2 : 4)
-    return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count), spacing: 12) {
+  private func grades(_ current: ReviewItem) -> some View {
+    ReviewGradeRow {
       ForEach(Array(ReviewGrade.allCases.enumerated()), id: \.element) { index, rating in
         let days = SRSEngine.calculate(item: current, quality: rating.rawValue).intervalDays
         let interval = days == 1 ? "1 day" : "\(days) days"
-        Button { grade(rating) } label: {
-          VStack(spacing: 2) {
-            Text(rating.title)
-            Text(interval).font(.caption)
-          }.frame(maxWidth: .infinity, minHeight: 36)
-        }.buttonStyle(.borderedProminent).accessibilityLabel(rating.title).accessibilityValue(interval)
+        Button(rating.title) { grade(rating) }
+          .buttonStyle(ReviewButtonStyle(kind: .prominent, interval: interval))
+          .accessibilityLabel(rating.title).accessibilityValue(interval)
           .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
       }
-    }.frame(maxWidth: 436)
-      .background {
-        Button("Grade good") { grade(.good) }.keyboardShortcut(.space, modifiers: [])
-          .frame(width: 0, height: 0).clipped().accessibilityHidden(true).allowsHitTesting(false)
-      }
+    }.background {
+      Button("Grade good") { grade(.good) }.keyboardShortcut(.space, modifiers: [])
+        .frame(width: 0, height: 0).clipped().accessibilityHidden(true).allowsHitTesting(false)
+    }
   }
 
-  @ViewBuilder private func session(width: CGFloat, height: CGFloat) -> some View {
+  @ViewBuilder private func session(height: CGFloat, desktop: Bool) -> some View {
     if let card {
-      VStack(spacing: 22) {
+      VStack(spacing: ReviewSessionLayout.spacing) {
         HStack {
-          Text("Card \(changes.count + 1) of \(queue.count)").font(.headline)
-          Spacer()
+          Text("Card \(changes.count + 1) of \(queue.count)").font(.system(size: bodySize, weight: .semibold))
+          Spacer(minLength: 4)
           if !changes.isEmpty { undoButton.labelStyle(.iconOnly) }
-          Button("Close") { dismiss() }.buttonStyle(.bordered).frame(minHeight: 44)
-        }
+          closeButton
+        }.padding(.bottom, -6)
         ProgressView(value: Double(changes.count), total: Double(max(1, queue.count)))
+          .progressViewStyle(ReviewProgressStyle())
         Spacer(minLength: 8)
-        face(card).textSelection(.enabled)
+        face(card).textSelection(.enabled).padding(.top, desktop ? 12 : 0)
         Spacer(minLength: 8)
-        if revealed, let current { grades(current, width: width) }
+        if revealed, let current { grades(current) }
         else {
-          Button("Show Answer") { revealed = true }.buttonStyle(.borderedProminent)
-            .controlSize(.large).keyboardShortcut(.space, modifiers: [])
+          Button("Show Answer") { revealed = true }.buttonStyle(ReviewButtonStyle(kind: .prominent))
+            .keyboardShortcut(.space, modifiers: [])
         }
-      }.frame(minHeight: height)
+      }
+      // Offset the larger touch bounds around the Mac header and action row.
+      .padding(.top, desktop ? ReviewSessionLayout.inset - 12 : 16)
+      .padding(.bottom, desktop ? (revealed ? 58 : 70) : 16)
+      .frame(minHeight: height)
     } else if changes.count < queue.count {
       ContentUnavailableView("Review interrupted", systemImage: "exclamationmark.circle",
         description: Text("Reopen Review to load the remaining cards. Saved grades are kept."))
@@ -509,7 +566,7 @@ struct Review: View {
           undoButton
         }
         if !schedule.ids.isEmpty { Button("Review all cards early") { early = true } }
-      }.frame(minHeight: height)
+      }.padding(.vertical, 16).frame(minHeight: height)
     } else {
       if loadFailed {
         ContentUnavailableView("Review unavailable", systemImage: "exclamationmark.circle",
@@ -521,22 +578,25 @@ struct Review: View {
 
   private var undoButton: some View {
     Button("Undo last grade", systemImage: "arrow.uturn.backward", action: undo)
+      .buttonStyle(ReviewButtonStyle(kind: .link))
   }
 
-  private var closeButton: some View { Button("Close") { dismiss() }.buttonStyle(.bordered) }
+  private var closeButton: some View { Button("Close") { dismiss() }.buttonStyle(ReviewButtonStyle()) }
 
   var body: some View {
     GeometryReader { geometry in
-      let inset: CGFloat = geometry.size.width >= 600 ? 36 : 16
-      let height = max(0, geometry.size.height - 2 * inset)
+      let desktop = geometry.size.width >= ReviewSessionLayout.sheet.width
+        && geometry.size.height >= ReviewSessionLayout.sheet.height
+      let inset = min(ReviewSessionLayout.inset, max(16, (geometry.size.width - ReviewSessionLayout.contentWidth) / 2))
       ScrollView {
         VStack(spacing: 16) {
-          session(width: geometry.size.width - 2 * inset, height: min(height, 560))
-        }.frame(maxWidth: 620).frame(maxWidth: .infinity, minHeight: height)
-          .padding(inset)
-      }.scrollBounceBehavior(.basedOnSize).id(card?.id)
-    }.background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.925))
-      .tint(Color(uiColor: .systemBlue))
+          session(height: min(geometry.size.height, ReviewSessionLayout.sheet.height), desktop: desktop)
+        }.frame(maxWidth: ReviewSessionLayout.contentWidth)
+          .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+          .padding(.horizontal, inset)
+      }.scrollBounceBehavior(.basedOnSize).accessibilityIdentifier("Review session").id(card?.id)
+    }.background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.915))
+      .tint(scheme == .dark ? Color(uiColor: .systemBlue) : ReviewButtonStyle.blue)
       .toolbar(.hidden, for: .navigationBar)
       .sheet(item: $source) { book in
         if let card { ReviewSource(book: book, card: card) }

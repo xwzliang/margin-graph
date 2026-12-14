@@ -2,6 +2,21 @@ import XCTest
 @testable import MarginGraphCore
 
 final class FlashcardReviewTests: XCTestCase {
+    func testReviewGradeLayoutMatchesDesktopAndWrapsByMeasuredLabel() {
+        XCTAssertEqual(ReviewSessionLayout.sheet, CGSize(width: 680, height: 560))
+        XCTAssertEqual(ReviewSessionLayout.contentWidth, 608)
+        XCTAssertEqual(ReviewSessionLayout.gradeRowWidth, 436)
+        XCTAssertEqual(ReviewSessionLayout.gradeWidth + ReviewSessionLayout.gradeSpacing, 112)
+        for label in stride(from: CGFloat(44), through: 180, by: 0.5) {
+            let four = label * 4 + 36
+            let two = label * 2 + 12
+            XCTAssertEqual(ReviewGradeRow.columns(width: four, label: label), 4)
+            XCTAssertEqual(ReviewGradeRow.columns(width: four - 0.5, label: label), 2)
+            XCTAssertEqual(ReviewGradeRow.columns(width: two, label: label), 2)
+            XCTAssertEqual(ReviewGradeRow.columns(width: two - 0.5, label: label), 1)
+        }
+    }
+
     func testShelfReviewUsesDueCardsThenFallsBackOnlyToItsOwnMembers() throws {
         let db = try Database(inMemory: true)
         let topic = Topic(title: "Field notes")

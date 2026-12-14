@@ -3966,3 +3966,18 @@ the card schedule. Check that undo restores the schedule and the visit
 at session start. Keep Study schedule, notebook review and the deck
 editor's due-only action on the scheduled path. Test both entry points
 with the same already-graded card.
+
+### Flashcard review layout and touch bounds
+
+Compare the Mac sheet and the iPad sheet at the same point scale.
+Cropping the iPad capture to the centered sheet makes the header,
+question, answer and grade centers easy to compare. Verify the sheet
+itself remains 680 × 560 through reveal, preview and return on a wide
+iPad. Allow the system sheet to adapt to narrower windows.
+
+Keep the compact grade label inside a larger touch target. The interval
+and the label belong to one button. Measure both at the current Dynamic
+Type size before choosing four, two or one columns. Rotate with an
+answer revealed and check that the row expands again when space returns.
+Keep the regular Mac button centers 112 points apart and check actual
+touch frames for overlap and clipping.

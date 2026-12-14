@@ -40,14 +40,14 @@ public struct FlashcardReviewView: View {
                 reviewView
             }
         }
-        .padding(36)
-        .frame(minWidth: 680, minHeight: 560)
+        .padding(ReviewSessionLayout.inset)
+        .frame(minWidth: ReviewSessionLayout.sheet.width, minHeight: ReviewSessionLayout.sheet.height)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var reviewView: some View {
         let card = cards[index]
-        return VStack(spacing: 22) {
+        return VStack(spacing: ReviewSessionLayout.spacing) {
             HStack {
                 Text("Card \(index + 1) of \(cards.count)")
                     .font(.headline)
@@ -63,7 +63,7 @@ public struct FlashcardReviewView: View {
                            ? ClozeParser.revealed(card.highlightText) : ClozeParser.masked(card.highlightText)) {
                 if let image = image(for: card) {
                     Image(nsImage: image).resizable().scaledToFit()
-                        .frame(maxWidth: 520, maxHeight: 190)
+                        .frame(maxWidth: ReviewSessionLayout.picture.width, maxHeight: ReviewSessionLayout.picture.height)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
             } answer: {
@@ -72,7 +72,7 @@ public struct FlashcardReviewView: View {
                         Text(card.notesText)
                             .font(.body)
                             .foregroundStyle(.secondary)
-                            .frame(maxWidth: 620, alignment: .leading)
+                            .frame(maxWidth: ReviewSessionLayout.contentWidth, alignment: .leading)
                     }
 
                     if !card.tags.isEmpty {
@@ -94,11 +94,12 @@ public struct FlashcardReviewView: View {
             Spacer()
 
             if showingAnswer {
-                HStack(spacing: 12) {
-                    gradeButton(.again, shortcut: "1")
-                    gradeButton(.hard, shortcut: "2")
-                    gradeButton(.good, shortcut: "3")
-                    gradeButton(.easy, shortcut: "4")
+                ReviewGradeRow {
+                    ForEach(Array(ReviewGrade.allCases.enumerated()), id: \.element) { index, rating in
+                        Button(rating.title) { grade(rating) }
+                            .buttonStyle(.borderedProminent)
+                            .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
+                    }
                 }
             } else {
                 Button("Show Answer") {
@@ -124,15 +125,6 @@ public struct FlashcardReviewView: View {
         ReviewCompletion(reviewed: reviewedCount, successful: successfulCount,
                          next: nextDueDates.min(), done: onDismiss)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func gradeButton(_ rating: ReviewGrade, shortcut: KeyEquivalent) -> some View {
-        Button(rating.title) {
-            grade(rating)
-        }
-        .buttonStyle(.borderedProminent)
-        .keyboardShortcut(shortcut, modifiers: [])
-        .frame(minWidth: 100)
     }
 
     private func grade(_ rating: ReviewGrade) {
