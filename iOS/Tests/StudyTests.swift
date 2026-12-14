@@ -1,6 +1,7 @@
 import AVFoundation
 import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 import XCTest
 
 @testable import MarginGraph
@@ -1685,6 +1686,72 @@ extension StudyTests {
     XCTAssertEqual(tree.orderedFolders.map(\.name), ["A", "Z", "Z2", "Z10", "B"])
     XCTAssertEqual(tree.title(child.id), "A / Z")
     XCTAssertEqual(tree.title(last.id), "B")
+  }
+
+  private func droppedFile(_ bytes: Data, named name: String, type: UTType = .pdf,
+                           delay: Double = 0) -> NSItemProvider {
+    let provider = NSItemProvider()
+    provider.suggestedName = name
+    provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { finish in
+      DispatchQueue.global().asyncAfter(deadline: .now() + delay) { finish(bytes, nil) }
+      return nil
+    }
+    return provider
+  }
+
+  @MainActor func testShelfDropOrdersFilesAndKeepsDuplicatesInTheirFolders() async throws {
+    let db = try Database(inMemory: true)
+    let folder = DocumentFolder(name: "Reading")
+    try db.insertFolder(folder)
+    let source = try samplePDF()
+    let prior = try await library.importSource(source, db: db)
+    let original = try Data(contentsOf: source)
+    let numbered = try Data(contentsOf: samplePDF(numbered: true))
+    let second = try Data(contentsOf: annotatedSample(source, in: library.root))
+    let batch = ShelfDrop([
+      droppedFile(numbered, named: "../Shoreline.pdf", delay: 0.2),
+      droppedFile(original, named: "Already here.pdf"),
+      droppedFile(Data("broken".utf8), named: "Broken.pdf"),
+      droppedFile(second, named: "Comments"),
+      droppedFile(numbered, named: "Copy.pdf")
+    ])
+    let report = await batch.apply(to: library, db: db, folder: folder.id, known: [prior.id])
+    XCTAssertEqual(report.failures.count, 1, report.message ?? "")
+    XCTAssertTrue(report.failures.first?.contains("Broken.pdf") == true)
+    let added = try report.added.map { try XCTUnwrap(db.getDocument(id: $0)) }
+    XCTAssertEqual(added.map(\.title), ["Shoreline", "Comments"])
+    XCTAssertEqual(added.map(\.folderId), [folder.id, folder.id])
+    XCTAssertEqual(try added.map { try Data(contentsOf: library.source($0)) }, [numbered, second])
+    XCTAssertEqual(report.existing, [prior.id, try XCTUnwrap(added.first).id])
+    XCTAssertNil(try db.getDocument(id: prior.id)?.folderId)
+    XCTAssertEqual(try db.allTopics().count, 3)
+    XCTAssertEqual(try db.allDocuments().count, 3)
+    XCTAssertEqual(try Data(contentsOf: source), original)
+  }
+
+  @MainActor func testShelfDropAcceptsFileURLsAndEbooksAndRejectsStaleDestinations() async throws {
+    let db = try Database(inMemory: true)
+    let url = try samplePDF()
+    let original = try Data(contentsOf: url)
+    let text = Data("Chapter I\n\nThe tide changed.".utf8)
+    let batch = ShelfDrop([NSItemProvider(object: url as NSURL),
+                           droppedFile(text, named: "Estuary.txt", type: .plainText)])
+    let report = await batch.apply(to: library, db: db, folder: nil, known: [])
+    XCTAssertNil(report.message, report.message ?? "")
+    let added = try report.added.map { try XCTUnwrap(db.getDocument(id: $0)) }
+    XCTAssertEqual(added.map(\.title), ["Field notes", "Estuary"])
+    XCTAssertEqual(try Data(contentsOf: url), original)
+    let ebook = try XCTUnwrap(added.last)
+    XCTAssertEqual(try Data(contentsOf: library.ebookSource(ebook)), text)
+    let before = try FileManager.default.contentsOfDirectory(atPath: library.root.path).sorted()
+    let invalid = ShelfDrop([droppedFile(try Data(contentsOf: samplePDF(numbered: true)), named: "Page.pdf"),
+                             NSItemProvider(object: library.root as NSURL),
+                             NSItemProvider(object: URL(string: "https://example.org/book.pdf")! as NSURL)])
+    let failure = await invalid.apply(to: library, db: db, folder: UUID(), known: Set(report.added))
+    XCTAssertEqual(failure.failures.count, 3)
+    XCTAssertTrue(failure.added.isEmpty)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.root.path).sorted(), before)
+    XCTAssertEqual(try db.allDocuments().count, 2)
   }
 
   @MainActor func testFoldersPreserveSourcesAndPreventCycles() async throws {

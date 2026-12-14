@@ -3632,3 +3632,18 @@ only values to the preview and writer. A skipped, already imported or
 deselected annotation breaks a run. Preserve comment order when removing
 duplicates. Test both merge representations, selection gaps, Cancel from
 both questions, edits, rescans and the migration from schema 16.
+
+### Keep provider files alive for bookshelf drops
+
+Start each item provider request inside the drop handler. A URL returned
+by a file representation is temporary and expires when the completion
+handler returns. Copy it to a unique staging file inside that callback.
+A provider offering only a file URL can refer to the original. Coordinate
+the read with security-scoped access and never move that original.
+
+Capture the active library and folder when the user drops the files.
+Consume staged copies in drop order even if providers finish in reverse.
+Feed them to the same importer as Files, one conversion at a time, and
+clean up on success, duplicates and failures. Test a delayed first item,
+a damaged file between valid ones, repeated content, and a real drag into
+an empty folder. Keep the hover border out of hit testing.

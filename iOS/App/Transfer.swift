@@ -72,6 +72,15 @@ struct Library: Identifiable {
     let staged = root.appending(path: UUID().uuidString).appendingPathExtension(FictionBookPublication.sourceExtension(url))
     try FileManager.default.copyItem(at: url, to: staged)
     defer { try? FileManager.default.removeItem(at: staged) }
+    return try await importStagedSource(staged, originalName: url.lastPathComponent, db: db,
+                                        replacing: replacing, topic: topic, folder: folder)
+  }
+
+  // The caller owns the temporary copy. A successful PDF or media import
+  // can move it directly into place without another full-size copy.
+  func importStagedSource(_ staged: URL, originalName: String, db: Database,
+                          replacing: Document? = nil, topic: UUID? = nil, folder: UUID? = nil) async throws -> Document {
+    let url = URL(fileURLWithPath: originalName)
     if let format = MobileBookFormat(url: url) {
       guard replacing == nil else { throw EPUBPublication.Invalid("Reconnect the exact rendered PDF to preserve page positions.") }
       let stem = url.deletingPathExtension()
@@ -98,9 +107,7 @@ struct Library: Identifiable {
       }
       count = pdf.pageCount
     }
-    let hash = Insecure.MD5.hash(data: try Data(contentsOf: staged, options: .mappedIfSafe)).map {
-      String(format: "%02x", $0)
-    }.joined()
+    let hash = try MobileEBook.hash(staged)
     let existing = try db.getDocumentByMD5(md5: hash)
     var book =
       replacing ?? existing

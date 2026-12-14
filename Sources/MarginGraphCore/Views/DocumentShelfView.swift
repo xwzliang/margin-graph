@@ -529,12 +529,7 @@ public struct DocumentShelfView: View {
             }
         }
         .background(MarginNoteTheme.shelfBackground)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.accentColor, lineWidth: isDropTargeted ? 3 : 0)
-                .padding(4)
-                .allowsHitTesting(false)
-        )
+        .overlay(ShelfDropOutline(targeted: isDropTargeted))
         .overlayPreferenceValue(ShelfMenuAnchor.self) { anchor in
             if let shelfMenu, let anchor {
                 GeometryReader { geometry in

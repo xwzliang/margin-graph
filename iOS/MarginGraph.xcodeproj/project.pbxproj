@@ -88,6 +88,7 @@
 		B2C5CDCBFEF3D4E76B868B80 /* MobileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11C8759A4CF5BA8211C38BF7 /* MobileTests.swift */; };
 		C321B16DBDFF6664149C1ECA /* SRSEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A35373D2C45664F47F5958 /* SRSEngine.swift */; };
 		C731B2610D069F55B3C2A610 /* Transfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA32A70EDAD2826830E1EEEA /* Transfer.swift */; };
+		D22F50F7A010D70BAEC70701 /* ShelfDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = D22F50F7A010D70BAEC70702 /* ShelfDrop.swift */; };
 		4BD18B3CF4054A948F47D8ED /* Bookshelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 143881E76BAB45CC96F23221 /* Bookshelf.swift */; };
 		D86DE1C1F185325F68FD7886 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 603A408AB9AC617C98E9B16C /* Library.swift */; };
 		DDBBA82A3510512B3B7DE5C2 /* NoteTextLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD8F3E23A4E943D7576AB02B /* NoteTextLinks.swift */; };
@@ -277,6 +278,7 @@
 		C85BCA972FA4E620F1698AFA /* Database+SRS.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "Database+SRS.swift"; path = "../Sources/MarginGraphCore/Database+SRS.swift"; sourceTree = "<group>"; };
 		CDFC9395388116AE29550833 /* MobileTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MobileTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA32A70EDAD2826830E1EEEA /* Transfer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Transfer.swift; path = App/Transfer.swift; sourceTree = "<group>"; };
+		D22F50F7A010D70BAEC70702 /* ShelfDrop.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShelfDrop.swift; path = App/ShelfDrop.swift; sourceTree = "<group>"; };
 		DAEEAAA111A6F2EA1849F17E /* MindMapLayers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MindMapLayers.swift; path = ../Sources/MarginGraphCore/MindMap/MindMapLayers.swift; sourceTree = "<group>"; };
 		FD8F3E23A4E943D7576AB02B /* NoteTextLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NoteTextLinks.swift; path = ../Sources/MarginGraphCore/DeepLink/NoteTextLinks.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -390,6 +392,7 @@
 				64C9120BBAB04017A8EB3218 /* PDFTextBox.swift */,
 				335FF5AA658D40BCBFCA4A47 /* MapLayers.swift */,
 				DA32A70EDAD2826830E1EEEA /* Transfer.swift */,
+				D22F50F7A010D70BAEC70702 /* ShelfDrop.swift */,
 			);
 			name = App;
 			sourceTree = "<group>";
@@ -712,6 +715,7 @@
 				64C9120BBAB04017A8EB3217 /* PDFTextBox.swift in Sources */,
 				5E602FE6076244D59D4DEDF1 /* MapLayers.swift in Sources */,
 				C731B2610D069F55B3C2A610 /* Transfer.swift in Sources */,
+				D22F50F7A010D70BAEC70701 /* ShelfDrop.swift in Sources */,
 				707178261AEE8293EAC5C384 /* OrgExporter.swift in Sources */,
 				83AAEB606801C65F3FE271F4 /* BibTeXLibrary.swift in Sources */,
 				E0142A17DC114AF98A479FBE /* MarginNoteTheme.swift in Sources */,

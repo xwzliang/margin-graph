@@ -115,6 +115,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   icons when space is tight. Use the folder menu to create a subfolder,
   import a book here, or rename, move or delete the current folder. Deleting a folder
   moves its contents up one level. Importing a duplicate keeps its location.
+- Drag one or more PDFs, ebooks, audio or video files from Files onto the
+  **Document** shelf. The accent border marks the drop area. Open a folder
+  first to import there. New books appear in that folder and duplicates
+  stay in their original folders. If a file cannot be read, the other files
+  still import. Use **Import MarginNote 3…** for packages or backups.
 - Use the menu below a cover to rename or move a book. Use **Select** to
   move books and folders together. Selecting a folder and its contents
   preserves the nested structure. **Select All** and **Deselect All** affect

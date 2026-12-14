@@ -18,6 +18,18 @@ public enum MainNavigationTab: String, CaseIterable, Identifiable {
     }
 }
 
+struct ShelfDropOutline: View {
+    let targeted: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 8)
+            .stroke(Color.accentColor, lineWidth: targeted ? 3 : 0)
+            .padding(4)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 struct ShelfFolderCover: View {
     let itemCount: Int
 

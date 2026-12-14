@@ -7480,6 +7480,48 @@ extension MobileTests {
     checkBookAppearance("-sampleEPUB", book: "Field notes", chapter: "Recall")
   }
 
+  func testDropDocumentOnBookshelf() { checkDocumentDrop(inFolder: false) }
+  func testDropDocumentIntoEmptyFolder() { checkDocumentDrop(inFolder: true) }
+
+  private func checkDocumentDrop(inFolder: Bool) {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let previous = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleDrop"]
+    if inFolder { app.launchArguments.append("-dropIntoFolder") }
+    app.launch()
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 15))
+    if inFolder {
+      app.buttons["folder-Reading"].tap()
+      XCTAssertTrue(app.staticTexts["No books here"].waitForExistence(timeout: 6))
+    }
+    let source = app.descendants(matching: .any)["drop-source"].firstMatch
+    XCTAssertTrue(source.waitForExistence(timeout: 6), app.debugDescription)
+    let start = source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let destination = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.48))
+    start.press(forDuration: 1.0, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 0.7)
+    let book = app.buttons["book-Shoreline"]
+    XCTAssertTrue(book.waitForExistence(timeout: 14), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(book.frame))
+    XCTAssertTrue(source.waitForNonExistence(timeout: 6))
+    XCTAssertEqual(app.buttons["book-Field notes"].exists, !inFolder)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = inFolder ? "Dropped into Reading" : "Dropped document"
+    shot.lifetime = .keepAlways
+    add(shot)
+    book.tap()
+    XCTAssertTrue(app.buttons["Document tab Shoreline"].waitForExistence(timeout: 10), app.debugDescription)
+    app.buttons["Back"].tap()
+    XCTAssertTrue(book.waitForExistence(timeout: 5))
+    device.orientation = pad ? .portrait : .landscapeLeft
+    XCTAssertTrue(book.waitForExistence(timeout: 5))
+    XCTAssertTrue(book.isHittable)
+  }
+
   func testShelfPresentsBookPicker() {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]

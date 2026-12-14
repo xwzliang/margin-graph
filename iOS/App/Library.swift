@@ -146,6 +146,9 @@ struct MobileApp: App {
             load(try sampleEPUB(in: library.root))
             return
           }
+          if CommandLine.arguments.contains("-dropIntoFolder") {
+            try fixture.insertFolder(DocumentFolder(name: "Reading"))
+          }
           let sample = try samplePDF(numbered: CommandLine.arguments.contains("-samplePageNumbers"))
           if CommandLine.arguments.contains("-sampleManyBookmarks") {
             try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590)).writePDF(to: sample) { context in
@@ -901,6 +904,12 @@ struct Shelf: View {
               Divider()
             }
             section(wide: wide, short: geometry.size.height < 500).frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if DEBUG
+            if CommandLine.arguments.contains("-isolatedStudyTest"), CommandLine.arguments.contains("-sampleDrop"),
+               !store.books.contains(where: { $0.title == "Shoreline" }) {
+              ShelfDropSample()
+            }
+            #endif
             if !wide { navigation(wide: false) }
           }
         }.toolbar(wide ? .hidden : .visible, for: .navigationBar)

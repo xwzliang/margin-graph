@@ -298,6 +298,7 @@ struct Bookshelf: View {
   let short: Bool
   let manageLibraries: () -> Void
   @State private var finding = false
+  @State private var dropTargeted = false
   private enum Naming {
     case create
     case folder(UUID)
@@ -760,6 +761,13 @@ struct Bookshelf: View {
     }
     .onAppear {
       store.run { if let db = store.db { store.books = try db.allDocuments() } }
+    }
+    .contentShape(Rectangle())
+    .overlay(ShelfDropOutline(targeted: dropTargeted))
+    .onDrop(of: ShelfDrop.types, isTargeted: $dropTargeted) { providers in
+      store.dropBooks(providers, folder: current) { id in
+        if !selecting { importedBook = id }
+      }
     }
     .navigationTitle(folder?.name ?? "Bookshelf")
     .navigationBarTitleDisplayMode(.inline)
