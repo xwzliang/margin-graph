@@ -3833,3 +3833,32 @@ catalog entry, files and alias. Exclude it from recents, startup and move
 destinations until restored. Open a valid fallback before hiding the
 active library. Test cancellation and failure as well as restoration by
 opening a card saved in the original library.
+
+### Bookshelf sidebar menu on mobile
+
+On the Mini, a native nested menu covered the sidebar and opened a second
+panel beside the first. Keep the shelf menu in one window overlay, with
+the page selection above the wide and compact branches. Resolve its
+position from the same usable width as the sidebar. Measure the scrolling
+content and constrain its height separately from the fixed card padding
+and back row. Keep the back row reachable even in very short windows.
+
+Disabling the entire navigation stack visibly fades the shelf. Block hit
+testing, accessibility and window shortcuts behind the menu instead.
+Check the actual scroll viewport and row bounds in both orientations,
+rotate with a submenu open, and exercise outside dismissal, import
+cancellation and library switching.
+
+On iOS 18.1 a full-window dismissal button swallowed the first quick
+notebook tap after Library Tools closed. The cover was hittable and the
+navigation path stayed empty. Changing the link to a button or keeping
+file commands active did not help. Both a UIKit control and the Mac's
+tap gesture passed the same immediate sequence. Keep the tap gesture
+and test it without a second tap or a delay. For comparison, the
+[SwiftUITouchHandling sample](https://github.com/steipete/SwiftUITouchHandling)
+illustrates why checking transparency alone cannot verify event delivery.
+
+Register Escape while the card owns the window and restore file commands
+on dismissal. XCTest's typeKey(.escape) left the menu visible on the
+18.1 simulator. Sending Escape directly to Simulator closed it. Verify
+the registered action in a hosted UIKit window as for map selection.

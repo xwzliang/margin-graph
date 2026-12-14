@@ -199,3 +199,180 @@ struct MobileLibraryManager<AddItems: View>: View {
     editing = nil
   }
 }
+
+/// The shelf owns one card. Submenus replace its contents, even when the
+/// sidebar moves to the navigation bar during rotation or window resizing.
+struct ShelfLibraryMenu: View {
+  enum Action {
+    case backup, manage, importDocument, help, create, importFolder, exportFolder, snapshot, shareDatabase
+    case open(Library), shareOriginal(URL)
+  }
+
+  private enum Page {
+    case main, libraries, transfers, originals
+  }
+
+  @EnvironmentObject private var store: Store
+  @Environment(\.colorScheme) private var scheme
+  @Binding var presented: Bool
+  let perform: (Action) -> Void
+  @State private var page = Page.main
+  @State private var originals: [URL] = []
+
+  var body: some View {
+    GeometryReader { bounds in
+      let wide = bounds.size.width >= Shelf.sidebarThreshold
+      let leading = wide ? ShelfMenuLayout.sidebarInset : 8
+      let top: CGFloat = wide ? 8 : 44
+      let bottom = wide ? ShelfMenuLayout.bottomInset : 8
+      let available = max(0, bounds.size.height - top - bottom)
+      ZStack(alignment: wide ? .bottomLeading : .topLeading) {
+        // A full-window SwiftUI button can swallow the next quick tap on
+        // a notebook cover after dismissal. Match the Mac tap surface.
+        Color.black.opacity(0.001)
+          .ignoresSafeArea()
+          .onTapGesture { presented = false }
+          .accessibilityLabel("Close library menu")
+          .accessibilityAddTraits(.isButton)
+          .accessibilityAction { presented = false }
+        VStack(spacing: 2) {
+          // Keep Back visible when scrolling a long history. In a very short
+          // window scroll the header with the rows so it cannot hide them.
+          let pinBack = page == .libraries && available >= 120
+          if pinBack {
+            back("Libraries")
+            divider
+          }
+          let room = max(0, available - (pinBack ? 65 : 12))
+          MenuScroll(availableHeight: pinBack ? min(room, ShelfMenuLayout.listHeight) : room,
+                     identifier: "shelf.libraryMenu") {
+            VStack(alignment: .leading, spacing: 2) {
+              switch page {
+              case .main: main
+              case .libraries:
+                if !pinBack {
+                  back("Libraries")
+                  divider
+                }
+                libraries
+              case .transfers: transfers
+              case .originals: packages
+              }
+            }
+          }
+        }
+        .padding(6)
+        .id(page)
+        .frame(width: min(ShelfMenuLayout.width, max(0, bounds.size.width - leading - 8)))
+        .shelfMenuBackground(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.92))
+        .accessibilityAction(.escape) { presented = false }
+        .padding(.leading, leading)
+        .padding(.top, top)
+        .padding(.bottom, bottom)
+      }
+      .buttonStyle(.plain)
+    }
+  }
+
+  private func choose(_ action: Action) {
+    presented = false
+    perform(action)
+  }
+
+  private func row(_ title: String, _ icon: String, tint: Color = .primary, submenu: Bool = false,
+                   action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      ShelfMenuLabel(title: title, icon: icon, tint: tint, submenu: submenu)
+    }
+  }
+
+  private var divider: some View { Divider().padding(.vertical, 2) }
+
+  @ViewBuilder private var main: some View {
+    row(LibraryCommand.backup.rawValue, "folder.badge.gearshape", tint: .accentColor) { choose(.backup) }
+    row("Libraries…", "books.vertical", submenu: true) { page = .libraries }
+      .accessibilityHint(RecentLibraries.title)
+    row(LibraryCommand.manage.rawValue, "gearshape") { choose(.manage) }
+    if let target = store.defaultLibrary, target.id != store.library.id {
+      row("Switch to Default Library", "house.fill", tint: .accentColor) { choose(.open(target)) }
+    }
+    divider
+    row("Import Document…", "square.and.arrow.down") { choose(.importDocument) }
+    row("Library Tools…", "wrench.and.screwdriver", submenu: true) {
+      originals = store.library.originalPackages
+      page = .transfers
+    }
+    divider
+    row("Help & Feedback", "questionmark.circle", tint: .secondary) { choose(.help) }
+  }
+
+  private func back(_ title: String, to target: Page = .main) -> some View {
+    Button { page = target } label: {
+      HStack(spacing: 6) {
+        Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold)).frame(width: 16)
+        Text(verbatim: title).font(.system(size: 12.5, weight: .semibold))
+        Spacer()
+      }
+      .padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
+    }.accessibilityLabel("Back from " + title)
+  }
+
+  @ViewBuilder private var libraries: some View {
+    let all = store.libraries
+    let recent = store.recentLibraries
+    let others = all.filter { item in !recent.contains { $0.id == item.id } }
+    ForEach(recent) { library($0, in: all) }
+    if !others.isEmpty {
+      Text("Other Libraries").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
+      ForEach(others) { library($0, in: all) }
+    }
+  }
+
+  private func library(_ item: Library, in all: [Library]) -> some View {
+    let current = item.id == store.library.id
+    let name = item.displayName(in: all)
+    return Button { choose(.open(item)) } label: {
+      HStack(spacing: 8) {
+        Image(systemName: item.id == all.first?.id ? "house.fill" : "externaldrive")
+          .foregroundStyle(current ? .secondary : Color.accentColor).frame(width: 16)
+        Text(verbatim: name).lineLimit(1).truncationMode(.middle)
+        Spacer(minLength: 0)
+        if item.id == store.defaultLibraryID {
+          Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.blue)
+        }
+        if current { Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)) }
+      }
+      .foregroundStyle(current ? .secondary : .primary)
+      .font(.system(size: 12, weight: current ? .regular : .medium))
+      .padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
+    }
+    .accessibilityLabel(Text(verbatim: name))
+    .accessibilityValue(item.id == store.defaultLibraryID ? "Default" : "")
+    .disabled(current)
+  }
+
+  @ViewBuilder private var transfers: some View {
+    back("Library Tools")
+    divider
+    row("New library", "plus") { choose(.create) }
+    if let first = originals.first {
+      row("Share original MarginNote file", "square.and.arrow.up", submenu: originals.count > 1) {
+        if originals.count == 1 { choose(.shareOriginal(first)) } else { page = .originals }
+      }
+    }
+    row("Import library folder", "folder") { choose(.importFolder) }
+    row("Export library with files", "folder.badge.plus") { choose(.exportFolder) }
+    row("Import SQLite snapshot", "square.and.arrow.down") { choose(.snapshot) }
+    row("Share database snapshot", "square.and.arrow.up") { choose(.shareDatabase) }
+  }
+
+  @ViewBuilder private var packages: some View {
+    back("Share original MarginNote file", to: .transfers)
+    divider
+    ForEach(originals, id: \.self) { original in
+      let parent = original.deletingLastPathComponent().lastPathComponent
+      let date = parent == "Original" ? "First import" : String(parent.prefix(19)).replacingOccurrences(of: "T", with: " ") + " UTC"
+      row(original.lastPathComponent + "\n" + date, "doc") { choose(.shareOriginal(original)) }
+    }
+  }
+}

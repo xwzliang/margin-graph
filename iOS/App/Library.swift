@@ -644,6 +644,7 @@ extension EnvironmentValues {
 }
 
 struct Shelf: View {
+  static let sidebarThreshold: CGFloat = 652
   let window: NotebookWindow?
   @State private var deliveredWindow = false
   @EnvironmentObject var store: Store
@@ -674,6 +675,7 @@ struct Shelf: View {
     let topic: UUID
     let delivery = UUID()
   }
+  @State private var showingLibraryMenu = false
   @State private var managingLibraries = false
   @State private var showingHelp = false
   @Environment(\.colorScheme) private var scheme
@@ -716,84 +718,39 @@ struct Shelf: View {
     }
   }
 
-  private func libraryItem(_ item: Library, in libraries: [Library]) -> some View {
-    let current = item.id == store.library.id
-    return Button {
-      store.open(item)
-    } label: {
-      Label(item.displayName(in: libraries),
-            systemImage: current ? "checkmark" : item.id == store.defaultLibraryID ? "star.fill" : "books.vertical")
+  private func libraryAction(_ action: ShelfLibraryMenu.Action) {
+    switch action {
+    case .backup: choosingDestination = true
+    case .manage: managingLibraries = true
+    case .open(let item): store.open(item)
+    case .importDocument: importDocument()
+    case .help: showingHelp = true
+    case .create: creating = "library"
+    case .shareOriginal(let url): shareOriginal(url)
+    case .importFolder: importLibrary(.importFolder)
+    case .exportFolder: importLibrary(.exportFolder)
+    case .snapshot: importLibrary(.snapshot)
+    case .shareDatabase:
+      store.run {
+        let file = try SharedFile("MarginGraph.sqlite")
+        try store.db?.writeSnapshot(to: file.url)
+        share = file
+      }
     }
-    .disabled(current)
   }
 
   private func libraries(sidebar: Bool) -> some View {
-    Menu {
-      Section("Libraries") {
-        marginNoteImport
-        if !store.libraries.isEmpty {
-          Menu(RecentLibraries.title, systemImage: "clock") {
-            let libraries = store.libraries
-            let recent = store.recentLibraries
-            let others = libraries.filter { item in !recent.contains { $0.id == item.id } }
-            ForEach(recent) { libraryItem($0, in: libraries) }
-            if !others.isEmpty {
-              Section("Other Libraries") {
-                ForEach(others) { libraryItem($0, in: libraries) }
-              }
-            }
-          }.menuOrder(.fixed)
-        }
-        Button(LibraryCommand.manage.rawValue, systemImage: "gearshape") { managingLibraries = true }
-        if let target = store.defaultLibrary, target.id != store.library.id {
-          Button("Switch to Default Library", systemImage: "house.fill") { store.open(target) }
-        }
-        if sidebar {
-          Button("Import Document…", systemImage: "square.and.arrow.down", action: importDocument)
-          Button("Help & Feedback", systemImage: "questionmark.circle") { showingHelp = true }
-        }
-      }
-      Section {
-        newLibrary
-        let originals = store.library.originalPackages
-        if originals.count == 1, let original = originals.first {
-          Button("Share original MarginNote file") { shareOriginal(original) }
-        } else if !originals.isEmpty {
-          Menu("Share original MarginNote file") {
-            ForEach(originals, id: \.self) { original in
-              let parent = original.deletingLastPathComponent().lastPathComponent
-              let label = parent == "Original" ? "First import" : String(parent.prefix(19)).replacingOccurrences(of: "T", with: " ") + " UTC"
-              Button {
-                shareOriginal(original)
-              } label: {
-                Text(verbatim: original.lastPathComponent)
-                Text(verbatim: label)
-              }
-            }
-          }
-        }
-        Button("Import library folder") { importLibrary(.importFolder) }
-        Button("Export library with files") {
-          selection = .exportFolder
-          picking = true
-        }
-        Button("Import SQLite snapshot") { importLibrary(.snapshot) }
-        Button("Share database snapshot") {
-          store.run {
-            let file = try SharedFile("MarginGraph.sqlite")
-            try store.db?.writeSnapshot(to: file.url)
-            share = file
-          }
-        }
-      }
-    } label: {
+    Button { showingLibraryMenu = true } label: {
       if sidebar {
         Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold))
+          .foregroundStyle(showingLibraryMenu ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
+          .frame(width: 36, height: 32)
+          .background(showingLibraryMenu ? Color.white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
           .frame(width: 44, height: 44).contentShape(Rectangle())
       } else {
         Label("Libraries", systemImage: "books.vertical")
       }
-    }.menuOrder(.fixed)
+    }
   }
 
   private func navigation(wide: Bool, short: Bool = false) -> some View {
@@ -1006,7 +963,7 @@ struct Shelf: View {
   var body: some View {
     NavigationStack(path: $path) {
       GeometryReader { geometry in
-        let wide = geometry.size.width >= 652
+        let wide = geometry.size.width >= Self.sidebarThreshold
         HStack(spacing: 0) {
           if wide && geometry.size.height >= 430 {
             navigation(wide: true)
@@ -1163,8 +1120,11 @@ struct Shelf: View {
     }
     .disabled(managingLibraries)
     .allowsHitTesting(!managingLibraries)
-    .accessibilityHidden(managingLibraries)
+    .accessibilityHidden(managingLibraries || showingLibraryMenu)
     .overlay {
+      if showingLibraryMenu {
+        ShelfLibraryMenu(presented: $showingLibraryMenu, perform: libraryAction)
+      }
       if managingLibraries {
         MobileLibraryManager(presented: $managingLibraries) {
           newLibrary
@@ -1190,6 +1150,7 @@ struct Shelf: View {
     }
     .onChange(of: store.library.id, initial: true) { old, current in
       if old != current {
+        showingLibraryMenu = false
         folder = nil
         newPDFs = nil
         cancelPackage()
@@ -1213,7 +1174,8 @@ struct Shelf: View {
       filter = ""
       path = NavigationPath([ImportedStudy(topic: topic)])
     })
-    .modifier(NotebookNavigation(createdTopic: $createdTopic, managingLibraries: $managingLibraries,
+    .modifier(NotebookNavigation(createdTopic: $createdTopic, showingLibraryMenu: $showingLibraryMenu,
+                                 managingLibraries: $managingLibraries,
                                  choosingDestination: $choosingDestination, mountedLibrary: mountedLibrary,
                                  folder: tab == .document ? folder : nil,
                                  blocked: picking || pickingPackage || pending != nil || newPDFs != nil,

@@ -1,5 +1,76 @@
 import SwiftUI
 
+public enum ShelfMenuLayout {
+    public static let width: CGFloat = 335
+    public static let sidebarInset = MarginNoteTheme.sidebarWidth + 6
+    public static let bottomInset: CGFloat = 16
+    static let listHeight: CGFloat = 220
+}
+
+public extension View {
+    func shelfMenuBackground(_ color: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        return background(shape.fill(color)
+            .shadow(color: .black.opacity(0.24), radius: 14, x: 2, y: 5))
+            .overlay(shape.stroke(Color.secondary.opacity(0.22), lineWidth: 0.5).allowsHitTesting(false))
+    }
+}
+
+struct ShelfMenuLabel: View {
+    let title: String
+    let icon: String
+    let tint: Color
+    let submenu: Bool
+
+    init(title: String, icon: String, tint: Color = .primary, submenu: Bool = false) {
+        self.title = title
+        self.icon = icon
+        self.tint = tint
+        self.submenu = submenu
+    }
+
+    @State private var hovered = false
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .footnote) private var size = 12.5
+    #else
+    private let size = 12.5
+    #endif
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 12))
+                .foregroundStyle(tint)
+                .frame(width: 16)
+            Text(verbatim: title)
+                .font(.system(size: size, weight: .medium))
+                .foregroundStyle(.primary)
+                #if os(macOS)
+                .lineLimit(1)
+                #else
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                #endif
+            Spacer(minLength: 0)
+            if submenu {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #endif
+        .background(hovered ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: title))
+    }
+}
+
 public enum RecentLibraries {
     public static let title = "Open Recent Library"
     public static let limit = 10

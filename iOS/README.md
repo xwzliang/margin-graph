@@ -69,13 +69,17 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Open **Manage Libraries…** on the wide Document shelf or choose
   **Libraries → Manage Libraries…** in a narrow window to see the active
   library, set a startup default, or open another library. The ellipsis at
-  the bottom of the sidebar opens the library menu, including transfers,
-  document import and help. **Rename Library**
+  the bottom of the sidebar opens the same menu beside the sidebar. On
+  narrow screens it opens below the Libraries button. The card uses the
+  Mac width when space permits, with 44-point touch targets. It scrolls
+  in short windows. Tap the back row to return from a submenu or tap
+  outside the card or press Escape to close it. **Library Tools…** groups library creation,
+  transfers and snapshots. **Rename Library**
   sets a local alias. Clear it and save to restore the original name. No
   files are renamed. **Set as Default** takes effect on the next launch.
   Choose **Switch to Default Library** to open it now, or **Use Last Opened**
   to resume opening the most recently used library at startup.
-  **Open Recent Library** in the library menu lists the last ten libraries
+  **Libraries…** in the menu lists the last ten libraries
   you opened, most recent first. Older entries appear under **Other Libraries**.
   Changing an alias updates the list without changing the order.
 - **Add Library…** creates a library or imports a copy from Files. In
@@ -165,7 +169,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   folder moves its remaining contents to the closest surviving parent.
   Source files are kept. This action cannot be undone.
 - Choose **Move to Library…** below a cover, or use **Select** and
-  **Move to…** for several books. Create a destination with **Libraries →
+  **Move to…** for several books. Create a destination with **Library Tools… →
   New library** first. Books arrive at the top level. The source shelf stays
   open. Switch libraries to see the moved books.
   PDFs, media, reachable mobile PDF versions, bookmarks, card images, deck
@@ -884,11 +888,11 @@ Check the missing-file count. Images available only
 inside a legacy database or archive are not extracted.
 
 Make the complete folder available in Files. Download cloud files first.
-On the mobile shelf, open **Libraries → Import library folder** and select
+On the mobile shelf, open **Library Tools… → Import library folder** and select
 the folder containing MarginGraph.sqlite, Sources and Media. Missing books
 can still be attached individually with **Locate source**.
 
-**Mobile to mobile** — Choose **Libraries → Export library with files**,
+**Mobile to mobile** — Choose **Library Tools… → Export library with files**,
 select a destination in Files, and import the resulting MarginGraph folder
 on the other device. The app reports unavailable files, including historical PDFs.
 
@@ -905,7 +909,8 @@ python3 scripts/mobile-library.py restore "/path/to/MarginGraph-export" "/path/t
 ### Import MarginNote 3 directly
 
 Choose **Share / Export → Import MarginNote 3…** in a notebook, or use
-the same action under **Add** or **Libraries** on the shelf.
+the same action under **Add** on the shelf. In the shelf library menu,
+choose **Open MarginNote Database or Backup…**.
 Choose **Current Library** or **New Library**, then select a trusted
 `.marginpkg`, a ZIP-based backup with one notes database,
 or a standalone `.marginnotes` or MarginNote `.sqlite` file in Files. The
@@ -931,7 +936,7 @@ supported videos and available card images are copied into mobile storage.
 Use **Locate source** for a missing book. A standalone database cannot grant
 access to other files named in its records.
 
-**Share original MarginNote file** returns the exact input, including native
+**Library Tools… → Share original MarginNote file** returns the exact input, including native
 metadata. If several files were imported, select the original from the
 submenu. Originals exclude subsequent edits. Use **Export library with files**
 to transfer edits and share the original separately if needed. Allow space
@@ -964,7 +969,7 @@ sqlite3 -readonly "/path/to/MarginGraph.sqlite" ".backup '/path/to/mobile-copy.s
 ```
 
 Make the snapshot available in Files. In the shelf's library menu, choose
-**Import SQLite snapshot**. This creates a separate local library. Open a
+**Library Tools… → Import SQLite snapshot**. This creates a separate local library. Open a
 notebook and use **Locate source** to attach the same edition of the PDF
 or the original media. Files are copied into the app sandbox. Allow space
 for the database and copies. Switch libraries from the same menu.

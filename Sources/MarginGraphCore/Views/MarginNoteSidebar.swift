@@ -325,7 +325,7 @@ public struct SidebarActionCardView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: ShelfMenuLayout.listHeight)
             } else {
                 // Item 1: Open MarginNote Database or Backup
                 Button {
@@ -334,24 +334,9 @@ public struct SidebarActionCardView: View {
                         onOpenMarginNoteBackup()
                     }
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "folder.badge.gearshape")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 16)
-                        Text("Open MarginNote Database or Backup…")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(hoveredItem == "open_mn" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                    .contentShape(Rectangle())
+                    ShelfMenuLabel(title: LibraryCommand.backup.rawValue, icon: "folder.badge.gearshape", tint: .accentColor)
                 }
                 .buttonStyle(.plain)
-                .onHover { hoveredItem = $0 ? "open_mn" : nil }
 
                 // Libraries Submenu (if any)
                 if !libraries.isEmpty || !recentBackupPaths.isEmpty {
@@ -360,26 +345,9 @@ public struct SidebarActionCardView: View {
                             showingRecentBackups = true
                         }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "books.vertical")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.primary)
-                                .frame(width: 16)
-                            Text("Libraries…")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(hoveredItem == "recent_libs" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                        .contentShape(Rectangle())
+                        ShelfMenuLabel(title: "Libraries…", icon: "books.vertical", submenu: true)
                     }
                     .buttonStyle(.plain)
-                    .onHover { hoveredItem = $0 ? "recent_libs" : nil }
                 }
 
                 // Manage Libraries Button
@@ -390,23 +358,9 @@ public struct SidebarActionCardView: View {
                             onManageLibraries()
                         }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.primary)
-                                .frame(width: 16)
-                            Text("Manage Libraries…")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(hoveredItem == "manage_libs" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                        .contentShape(Rectangle())
+                        ShelfMenuLabel(title: LibraryCommand.manage.rawValue, icon: "gearshape")
                     }
                     .buttonStyle(.plain)
-                    .onHover { hoveredItem = $0 ? "manage_libs" : nil }
                 }
 
                 // If currently viewing external database, option to switch back to default
@@ -417,23 +371,9 @@ public struct SidebarActionCardView: View {
                             onSwitchToDefaultDatabase?()
                         }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "house.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.accentColor)
-                                .frame(width: 16)
-                            Text("Switch to Default Library")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(hoveredItem == "switch_default" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                        .contentShape(Rectangle())
+                        ShelfMenuLabel(title: "Switch to Default Library", icon: "house.fill", tint: .accentColor)
                     }
                     .buttonStyle(.plain)
-                    .onHover { hoveredItem = $0 ? "switch_default" : nil }
                 }
 
                 Divider()
@@ -447,23 +387,9 @@ public struct SidebarActionCardView: View {
                             onImportDocument()
                         }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "square.and.arrow.down")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.primary)
-                                .frame(width: 16)
-                            Text("Import Document…")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(hoveredItem == "import_doc" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                        .contentShape(Rectangle())
+                        ShelfMenuLabel(title: "Import Document…", icon: "square.and.arrow.down")
                     }
                     .buttonStyle(.plain)
-                    .onHover { hoveredItem = $0 ? "import_doc" : nil }
                 }
 
                 // New Folder
@@ -474,23 +400,9 @@ public struct SidebarActionCardView: View {
                             onCreateFolder()
                         }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "folder.badge.plus")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.primary)
-                                .frame(width: 16)
-                            Text("New Folder…")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(hoveredItem == "new_folder" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                        .contentShape(Rectangle())
+                        ShelfMenuLabel(title: "New Folder…", icon: "folder.badge.plus")
                     }
                     .buttonStyle(.plain)
-                    .onHover { hoveredItem = $0 ? "new_folder" : nil }
                 }
 
                 if onImportDocument != nil || onCreateFolder != nil {
@@ -505,26 +417,12 @@ public struct SidebarActionCardView: View {
                         onHelp?()
                     }
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "questionmark.circle")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 16)
-                        Text("Help & Feedback")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.primary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(hoveredItem == "help" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                    .contentShape(Rectangle())
+                    ShelfMenuLabel(title: "Help & Feedback", icon: "questionmark.circle", tint: .secondary)
                 }
                 .buttonStyle(.plain)
-                .onHover { hoveredItem = $0 ? "help" : nil }
             }
         }
         .padding(6)
-        .frame(width: 335)
+        .frame(width: ShelfMenuLayout.width)
     }
 }

@@ -985,6 +985,7 @@ extension MobileTests {
       .firstMatch
     XCTAssertTrue(notebook.waitForExistence(timeout: 12))
     openShelfMenu("Libraries", in: app)
+    app.buttons["Library Tools…"].tap()
     for label in ["Import library folder", "Export library with files"] {
       let item = app.buttons[label]
       XCTAssertTrue(item.waitForExistence(timeout: 5))
@@ -5886,6 +5887,81 @@ extension MobileTests {
     _ = button("current-Read")
   }
 
+  func testShelfLibraryMenuResizesInPlace() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleLibraryMove"]
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.waitForExistence(timeout: 12))
+    let sidebar = app.buttons["library-Document"].frame
+    let cover = book.frame
+    let panel = app.scrollViews["shelf.libraryMenu"].firstMatch
+    func check(_ label: String, _ name: String, landscape: Bool) {
+      let item = app.buttons[label].firstMatch
+      let settled = NSPredicate { _, _ in
+        guard panel.exists, item.exists, item.isHittable,
+              (app.frame.width > app.frame.height) == landscape else { return false }
+        let frame = panel.frame
+        return frame.height >= 44 && frame.insetBy(dx: -1, dy: -1).contains(item.frame)
+          && app.frame.contains(frame)
+      }
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                    timeout: 6), .completed, panel.debugDescription)
+      XCTAssertGreaterThanOrEqual(item.frame.height, 44)
+      XCTAssertEqual(panel.frame.width + 12, min(335, app.frame.width - 16), accuracy: 1)
+      if landscape {
+        XCTAssertEqual(panel.frame.minX - 6, sidebar.maxX + 6, accuracy: 1)
+        XCTAssertLessThanOrEqual(panel.frame.maxY, app.frame.maxY - 15)
+      } else if app.frame.width < 652 {
+        XCTAssertEqual(panel.frame.minX - 6, app.frame.minX + 8, accuracy: 1)
+        XCTAssertLessThan(panel.frame.minY, app.frame.midY)
+      }
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    openShelfMenu("Library options", in: app)
+    check("Libraries…", "Shelf library actions", landscape: true)
+    XCTAssertFalse(book.isHittable)
+    app.buttons["Libraries…"].tap()
+    check("Archive", "Shelf libraries", landscape: true)
+    XCTAssertFalse(app.buttons["Library Tools…"].exists)
+    device.orientation = .portrait
+    check("Archive", "Portrait libraries", landscape: false)
+    app.buttons["Back from Libraries"].tap()
+    check("Library Tools…", "Portrait library actions", landscape: false)
+    app.buttons["Library Tools…"].tap()
+    check("Share database snapshot", "Portrait library tools", landscape: false)
+    device.orientation = .landscapeLeft
+    check("New library", "Landscape library tools", landscape: true)
+    app.buttons["Back from Library Tools"].tap()
+    app.buttons["Open MarginNote Database or Backup…"].tap()
+    XCTAssertTrue(app.alerts.buttons["Current Library"].waitForExistence(timeout: 5))
+    app.alerts.buttons["Cancel"].tap()
+    openShelfMenu("Library options", in: app)
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    // The phone menu covers the first book. On iPad an outside tap on
+    // the book must only dismiss the menu, without opening the reader.
+    let point = panel.frame.insetBy(dx: -6, dy: -6).intersects(cover)
+      ? CGVector(dx: 0.86, dy: 0.4)
+      : CGVector(dx: (cover.midX - app.frame.minX) / app.frame.width,
+                 dy: (cover.midY - app.frame.minY) / app.frame.height)
+    app.coordinate(withNormalizedOffset: point).tap()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(book.isHittable)
+    openShelfMenu("Library options", in: app)
+    app.buttons["Libraries…"].tap()
+    app.typeKey("l", modifierFlags: [.command, .shift])
+    XCTAssertTrue(app.buttons["Back from Libraries"].isHittable)
+    XCTAssertFalse(app.staticTexts["Manage Libraries"].exists)
+  }
+
   func testShelfSidebarImportAndHelp() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -5990,11 +6066,17 @@ extension MobileTests {
     capture("Landscape bookshelf")
     checkLandscape()
     openShelfMenu("Library options", in: app)
+    capture("Landscape library options")
+    let mainRows = ["Open MarginNote Database or Backup…", "Libraries…", "Manage Libraries…",
+                    "Import Document…", "Library Tools…", "Help & Feedback"]
+    let mainPositions = mainRows.map { app.buttons[$0].firstMatch.frame.midY }
+    for (first, next) in zip(mainPositions, mainPositions.dropFirst()) { XCTAssertLessThan(first, next) }
+    app.buttons["Library Tools…"].tap()
     let create = app.buttons["New library"].firstMatch
     XCTAssertTrue(create.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(create.frame))
-    capture("Landscape library options")
-    let rows = ["Import MarginNote 3…", "Manage Libraries…", "Import Document…", "Help & Feedback", "New library",
+    capture("Landscape library tools")
+    let rows = ["New library",
                 "Import library folder", "Export library with files",
                 "Import SQLite snapshot", "Share database snapshot"]
     let positions = rows.map { app.buttons[$0].firstMatch.frame.midY }
@@ -7048,6 +7130,7 @@ extension MobileTests {
       NSPredicate(format: "label CONTAINS 'Archive card'")).firstMatch.waitForExistence(timeout: 6), app.debugDescription)
     tap("Back")
     openShelfMenu("Libraries", in: app)
+    app.buttons["Library Tools…"].tap()
     XCTAssertTrue(app.buttons["Share original MarginNote file"].waitForExistence(timeout: 5))
   }
 }
@@ -7597,7 +7680,7 @@ extension MobileTests {
     func openMenu() { openShelfMenu(phone ? "Libraries" : "Library options", in: app) }
     func switchLibrary(from current: String, to next: String) {
       openMenu()
-      button("Open Recent Library").tap()
+      button("Libraries…").tap()
       let active = button(current)
       let target = button(next)
       XCTAssertFalse(active.isEnabled)
@@ -7672,8 +7755,8 @@ extension MobileTests {
     openShelfMenu(phone ? "Libraries" : "Library options", in: app)
     let manage = button("Manage Libraries…")
     XCTAssertTrue(manage.isHittable, manage.debugDescription)
-    let recent = button("Open Recent Library")
-    XCTAssertLessThan(button("Import MarginNote 3…").frame.midY, recent.frame.midY)
+    let recent = button("Libraries…")
+    XCTAssertLessThan(button("Open MarginNote Database or Backup…").frame.midY, recent.frame.midY)
     XCTAssertLessThan(recent.frame.midY, manage.frame.midY)
     capture("Registered libraries")
     manage.tap()
@@ -7716,7 +7799,7 @@ extension MobileTests {
     button("New library").tap()
     app.alerts.buttons["Cancel"].firstMatch.tap()
     openShelfMenu(phone ? "Libraries" : "Library options", in: app)
-    button("Open Recent Library").tap()
+    button("Libraries…").tap()
     _ = button("Archive projects")
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
     openShelfMenu(phone ? "Libraries" : "Library options", in: app)
@@ -7753,7 +7836,7 @@ extension MobileTests {
     }
     func libraries() {
       openShelfMenu(app.buttons["Library options"].exists ? "Library options" : "Libraries", in: app)
-      button("Open Recent Library").tap()
+      button("Libraries…").tap()
     }
     _ = button("book-Field notes")
     openShelfMenu("Actions for Field notes", in: app)

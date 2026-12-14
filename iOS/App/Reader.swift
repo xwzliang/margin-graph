@@ -294,8 +294,9 @@ struct OptionsAnchor: PreferenceKey {
   }
 }
 
-private struct ToolbarMenuScroll<Content: View>: View {
+struct MenuScroll<Content: View>: View {
   let availableHeight: CGFloat
+  let identifier: String
   @ViewBuilder let content: () -> Content
   @State private var height: CGFloat = 0
 
@@ -306,7 +307,7 @@ private struct ToolbarMenuScroll<Content: View>: View {
     }
     .scrollBounceBehavior(.basedOnSize)
     .frame(height: min(height, availableHeight))
-    .accessibilityIdentifier("notebook.actionPanel")
+    .accessibilityIdentifier(identifier)
     .accessibilityAddTraits(.isModal)
   }
 }
@@ -2410,7 +2411,7 @@ struct Reader: View {
         .keyboardShortcut(.cancelAction)
       InWindowPopoverContainer(anchorFrame: anchor, containerWidth: pane.width, containerHeight: pane.height,
                                popoverWidth: width, onDismiss: closeMenu) {
-        ToolbarMenuScroll(availableHeight: max(0, room - 24)) { toolbarMenuItems(layout) }
+        MenuScroll(availableHeight: max(0, room - 24), identifier: "notebook.actionPanel") { toolbarMenuItems(layout) }
           .id(paneMenu)
           .accessibilityAction(.escape, closeMenu)
       }

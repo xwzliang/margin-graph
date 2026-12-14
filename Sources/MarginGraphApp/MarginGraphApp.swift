@@ -4057,17 +4057,9 @@ struct MarginGraphApp: App {
                                     }
                                 }
                             )
-                            .background(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .fill(Color(NSColor.windowBackgroundColor))
-                                    .shadow(color: Color.black.opacity(0.24), radius: 14, x: 2, y: 5)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .stroke(Color.secondary.opacity(0.22), lineWidth: 0.5)
-                            )
-                            .padding(.leading, MarginNoteTheme.sidebarWidth + 6)
-                            .padding(.bottom, 16)
+                            .shelfMenuBackground(Color(NSColor.windowBackgroundColor))
+                            .padding(.leading, ShelfMenuLayout.sidebarInset)
+                            .padding(.bottom, ShelfMenuLayout.bottomInset)
 
                             Spacer()
                         }

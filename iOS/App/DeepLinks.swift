@@ -120,14 +120,23 @@ struct LibraryCommandsSuspended: PreferenceKey {
 // A zero-sized SwiftUI shortcut button can shadow the real Manage Libraries
 // action in the accessibility tree. Register directly on the receiving
 // window's controller without taking first responder from the current pane.
-private struct LibraryKeys: UIViewRepresentable {
+struct LibraryKeys: UIViewRepresentable {
   let enabled: Bool
+  let dismissMenu: (() -> Void)?
   let perform: (LibraryCommand) -> Void
 
   final class Host: UIView {
     static let active = NSMapTable<UIWindow, Host>.weakToWeakObjects()
     private weak var controller: UIViewController?
-    var action: ((LibraryCommand) -> Void)? { didSet { updateCommands() } }
+    var action: ((LibraryCommand) -> Void)?
+    var dismissMenu: (() -> Void)?
+    private var menuOpen = false
+    private lazy var escape: UIKeyCommand = {
+      let command = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [],
+                                 action: #selector(UIWindow.performLibraryCommand(_:)))
+      command.wantsPriorityOverSystemBehavior = true
+      return command
+    }()
     private lazy var commands = LibraryCommand.allCases.map { item in
       let key = item.shortcut
       var flags: UIKeyModifierFlags = .command
@@ -143,36 +152,49 @@ private struct LibraryKeys: UIViewRepresentable {
       updateCommands()
     }
 
-    private func updateCommands() {
-      let next = action == nil ? nil : window?.rootViewController
-      guard next !== controller else { return }
+    func updateCommands() {
+      let next = action == nil && dismissMenu == nil ? nil : window?.rootViewController
+      guard next !== controller || menuOpen != (dismissMenu != nil) else { return }
       if let controller {
-        commands.forEach(controller.removeKeyCommand)
+        (menuOpen ? [escape] : commands).forEach(controller.removeKeyCommand)
         if let prior = controller.viewIfLoaded?.window, Self.active.object(forKey: prior) === self {
           Self.active.removeObject(forKey: prior)
         }
       }
       controller = next
+      menuOpen = dismissMenu != nil
       if let next, let window {
         Self.active.setObject(self, forKey: window)
-        commands.forEach(next.addKeyCommand)
+        (menuOpen ? [escape] : commands).forEach(next.addKeyCommand)
       }
     }
   }
 
   func makeUIView(context: Context) -> Host { Host() }
-  func updateUIView(_ view: Host, context: Context) { view.action = enabled ? perform : nil }
-  static func dismantleUIView(_ view: Host, coordinator: ()) { view.action = nil }
+  func updateUIView(_ view: Host, context: Context) {
+    view.action = enabled ? perform : nil
+    view.dismissMenu = dismissMenu
+    view.updateCommands()
+  }
+  static func dismantleUIView(_ view: Host, coordinator: ()) {
+    view.action = nil
+    view.dismissMenu = nil
+    view.updateCommands()
+  }
 }
 
 private extension UIWindow {
   @objc func performLibraryCommand(_ command: UIKeyCommand) {
     guard let root = rootViewController, root.presentedViewController == nil, root.transitionCoordinator == nil,
-          let host = LibraryKeys.Host.active.object(forKey: self), host.window === self,
-          let item = LibraryCommand.allCases.first(where: {
-            String($0.shortcut.key.character) == command.input
-              && $0.shortcut.modifiers.contains(.shift) == command.modifierFlags.contains(.shift)
-          }) else { return }
+          let host = LibraryKeys.Host.active.object(forKey: self), host.window === self else { return }
+    if command.input == UIKeyCommand.inputEscape {
+      host.dismissMenu?()
+      return
+    }
+    guard let item = LibraryCommand.allCases.first(where: {
+      String($0.shortcut.key.character) == command.input
+        && $0.shortcut.modifiers.contains(.shift) == command.modifierFlags.contains(.shift)
+    }) else { return }
     host.action?(item)
   }
 }
@@ -186,6 +208,7 @@ struct NotebookNavigation: ViewModifier {
   @State private var pickingDocuments = false
   @State private var pickerTarget: (library: UUID, folder: UUID?)?
   @Binding var createdTopic: UUID?
+  @Binding var showingLibraryMenu: Bool
   @Binding var managingLibraries: Bool
   @Binding var choosingDestination: Bool
   let mountedLibrary: UUID?
@@ -196,7 +219,7 @@ struct NotebookNavigation: ViewModifier {
 
   private var available: Bool {
     mountedLibrary == store.library.id && store.db != nil && !store.busy && store.error == nil
-      && !blocked && !checkingAnnotations && !managingLibraries && !choosingDestination && !pickingDocuments
+      && !blocked && !showingLibraryMenu && !checkingAnnotations && !managingLibraries && !choosingDestination && !pickingDocuments
   }
 
   private var ready: UUID? {
@@ -239,7 +262,8 @@ struct NotebookNavigation: ViewModifier {
   // Reuse the Open In queue so each selection waits for the previous
   // document's copy, conversion and highlight questions to finish.
   private var commands: some View {
-    LibraryKeys(enabled: available && !suspended && pending.isEmpty && createdTopic == nil) { command in
+    LibraryKeys(enabled: available && !suspended && pending.isEmpty && createdTopic == nil,
+                dismissMenu: showingLibraryMenu ? { showingLibraryMenu = false } : nil) { command in
       switch command {
       case .open: showPicker()
       case .backup: choosingDestination = true

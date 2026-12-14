@@ -234,6 +234,43 @@ final class StudyTests: XCTestCase {
     checkAnchor(scale: 1.44 * 0.8)
   }
 
+  // XCTest's typeKey(.escape) can leave the iOS 18.1 simulator unchanged.
+  // Dispatch the registered command through UIKit with the menu open.
+  @MainActor func testWindowLibraryMenuOwnsEscapeUntilDismissed() throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let controller = UIViewController()
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    let host = LibraryKeys.Host()
+    var closed = false
+    host.action = { _ in XCTFail("File command while the menu was open") }
+    controller.view.addSubview(host)
+    func registered(_ input: String) -> UIKeyCommand? {
+      controller.keyCommands?.first { $0.input == input }
+    }
+    XCTAssertNotNil(registered("l"))
+    XCTAssertNil(registered(UIKeyCommand.inputEscape))
+    host.action = nil
+    host.dismissMenu = { closed = true }
+    host.updateCommands()
+    XCTAssertNil(registered("l"))
+    let escape = try XCTUnwrap(registered(UIKeyCommand.inputEscape))
+    XCTAssertTrue(escape.modifierFlags.isEmpty)
+    XCTAssertTrue(escape.wantsPriorityOverSystemBehavior)
+    XCTAssertTrue(UIApplication.shared.sendAction(try XCTUnwrap(escape.action), to: window, from: escape, for: nil))
+    XCTAssertTrue(closed)
+    host.dismissMenu = nil
+    host.action = { _ in }
+    host.updateCommands()
+    XCTAssertNotNil(registered("l"))
+    XCTAssertNil(registered(UIKeyCommand.inputEscape))
+    host.removeFromSuperview()
+    XCTAssertNil(registered("l"))
+  }
+
   @MainActor func testMapCommandsFollowTheActivePane() async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let previous = scene.keyWindow
