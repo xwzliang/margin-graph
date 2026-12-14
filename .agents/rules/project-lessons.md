@@ -1637,6 +1637,11 @@ the same whitespace normalization used on save.
 - The shared database skips schema setup when user_version is current. Add new tables to the upgrade path and advance the version. Test an existing in-memory schema as well as a fresh library.
 - Desktop reference links point to a bibliography path. A mobile Files selection may only grant temporary access. Save a self-contained notebook entry in SQLite, expand parsed macros and omit the old attachment field. Keep desktop reference links intact.
 - Parse catalogs, match identifiers and inspect a separate PDFDocument off the main actor. A local inspection must not trigger network lookup. Offer ISBN lookup separately and let the reader review the draft.
+- Notebook ISBN lookup must leave the active bibliography and selection
+  alone. Include the picker’s parsed entries and skip the same URL when
+  reading the open tabs. Counting one file twice turns a unique local hit
+  into an ambiguous match and can trigger an unnecessary online request.
+  Reserve keys from all sources while editing the portable copy.
 - Give editable multiline SwiftUI fields a stable accessibility identifier and label. An empty field found by placeholder can stop matching the same XCTest query as soon as it gains focus or receives text.
 
 ### Mobile study schedules

@@ -197,10 +197,11 @@ struct BibliographyFile: Sendable {
     try await open(url, replacing: id)
   }
 
-  private func catalog() async throws -> [(UUID, BibTeXEntry)] {
+  private func catalog(excluding selected: URL? = nil) async throws -> [(UUID, BibTeXEntry)] {
     try await Task.detached(priority: .userInitiated) { [tabs, urls] in
-      try tabs.flatMap { tab in
+      try tabs.flatMap { tab -> [(UUID, BibTeXEntry)] in
         let url = try tab.resolve(urls[tab.id])
+        if url.standardizedFileURL == selected?.standardizedFileURL { return [] }
         return try BibliographyFile.open(url).entries.map { (tab.id, $0) }
       }
     }.value
@@ -218,6 +219,17 @@ struct BibliographyFile: Sendable {
     let records = try await catalog()
     let entry = try await ISBNLookup.resolve(number, in: records.map { $0.1 })
     return try await review(entry, in: records)
+  }
+
+  // A notebook needs a portable copy. Keep the current tab and selection
+  // intact and count a file opened through both pickers only once.
+  func notebookCitation(isbn: String, selected: URL?, entries: [BibTeXEntry]) async throws -> MobileCitation.Editor {
+    guard let number = ISBN.canonical(isbn) else { throw ISBNLookup.LookupError.invalidISBN }
+    let other = try await catalog(excluding: selected)
+    try Task.checkCancellation()
+    let catalog = entries + other.map { $0.1 }
+    let entry = try await ISBNLookup.resolve(number, in: catalog)
+    return MobileCitation.Editor(entry, reservedKeys: Set(catalog.map(\.key)))
   }
 
   private func review(_ entry: BibTeXEntry, in records: [(UUID, BibTeXEntry)]) async throws -> BibTeXEntryDraft? {

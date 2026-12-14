@@ -904,7 +904,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   create an entry from the active document or open a bibliography in Files.
   The app reads PDF metadata and checks selected front and end pages locally,
   including text recognition for scanned pages. Review any suggested match.
-  **Look up ISBN** optionally sends the ISBN to Open Library.
+  Choose **From ISBN…** to review a detected number or enter another one.
+  **Look Up** checks the selected bibliography and open Reference tabs for
+  a unique match before contacting Open Library. Opening the same file in
+  both places counts it once. Save the draft to keep an independent copy
+  in the notebook. The bibliography files and current tab stay unchanged.
 - Choose **Add Entry…** to start from scratch. The Mac and mobile editors
   share the entry type, citation key and editable field rows. **Add Field**
   searches by name or description and accepts custom names. Rename a field

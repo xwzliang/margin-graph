@@ -7764,6 +7764,61 @@ extension MobileTests {
     XCTAssertTrue(button("Open PDF & Mind Map").isHittable)
   }
 
+  func testNotebookISBNFromOpenBibliography() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-manyBibliographies"]
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    device.orientation = .portrait
+    app.launch()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), name)
+      XCTAssertTrue(app.frame.contains(button.frame), name)
+      button.tap()
+    }
+    openStudy(app)
+    tap("library-Reference")
+    tap("Open sample bibliography")
+    XCTAssertTrue(app.buttons["reference-reading"].waitForExistence(timeout: 6))
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 8))
+    notebook.tap()
+    openNotebookActions(app)
+    tap("Choose BibTeX citation")
+    let fromISBN = app.buttons["From ISBN…"].firstMatch
+    XCTAssertTrue(fromISBN.waitForExistence(timeout: 8))
+    XCTAssertGreaterThan(fromISBN.frame.midY, app.buttons["Add Entry…"].firstMatch.frame.midY)
+    captureNotebookShelf("Notebook citation actions")
+    tap("From ISBN…")
+    let prompt = app.alerts["Look up a book by ISBN"].firstMatch
+    let number = prompt.textFields["ISBN-10 or ISBN-13"].firstMatch
+    XCTAssertTrue(number.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(prompt.frame))
+    captureNotebookShelf("Notebook ISBN lookup")
+    number.typeText("9780140328721")
+    tap("Look Up")
+    let key = app.textFields["Citation key"].firstMatch
+    XCTAssertTrue(key.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertEqual(key.value as? String, "coast1")
+    XCTAssertEqual(app.textFields["citation-field-title"].firstMatch.value as? String, "Coast 1")
+    captureNotebookShelf("Notebook ISBN review")
+    tap("Cancel")
+    XCTAssertTrue(fromISBN.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Edit citation"].exists)
+    tap("From ISBN…")
+    XCTAssertTrue(number.waitForExistence(timeout: 5))
+    number.typeText("9780140328721")
+    tap("Look Up")
+    XCTAssertTrue(key.waitForExistence(timeout: 6))
+    tap("Save Entry")
+    openNotebookActions(app)
+    XCTAssertTrue(app.buttons["Citation · coast1"].waitForExistence(timeout: 6))
+  }
+
   func testReferenceISBN() {
     continueAfterFailure = false
     let app = XCUIApplication()

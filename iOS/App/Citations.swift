@@ -33,15 +33,17 @@ enum MobileCitation {
     let originalKey: String?
     let draft: BibTeXEntryDraft
     let editing: Bool
+    private let reservedKeys: Set<String>
 
-    init(_ entry: BibTeXEntry? = nil, editing: Bool = false) {
+    init(_ entry: BibTeXEntry? = nil, editing: Bool = false, reservedKeys: Set<String> = []) {
       originalKey = entry?.key
       draft = entry.map(MobileCitation.editable) ?? BibTeXEntryDraft()
       self.editing = editing
+      self.reservedKeys = reservedKeys
     }
 
     func validate(_ value: BibTeXEntry, in entries: [BibTeXEntry]) throws {
-      if value.key != originalKey && entries.contains(where: { $0.key == value.key }) {
+      if value.key != originalKey && (reservedKeys.contains(value.key) || entries.contains(where: { $0.key == value.key })) {
         throw BibTeXError.duplicate(value.key)
       }
       guard value.fields["file"] == nil else {
@@ -71,6 +73,7 @@ enum MobileCitation {
 }
 
 struct CitationPicker: View {
+  @EnvironmentObject private var store: Store
   let notebook: LiteratureNotebook
   let reference: BibTeXEntry?
   let url: URL?
@@ -80,13 +83,15 @@ struct CitationPicker: View {
   @State private var picking = false
   @State private var loading = false
   @State private var entries: [BibTeXEntry] = []
+  @State private var bibliographyURL: URL?
   @State private var query = ""
   @State private var failure = ""
   @State private var metadata: ReferenceMetadata?
   @State private var match: BibTeXEntry?
   @State private var matchRequest = UUID()
   @State private var isbn = ""
-  @State private var lookup = false
+  @State private var askingISBN = false
+  @State private var lookup: String?
   @State private var draft: MobileCitation.Editor?
   @State private var share: SharedFile?
 
@@ -132,6 +137,10 @@ struct CitationPicker: View {
           Button(loading ? "Opening bibliography…" : "Open bibliography") { picking = true }
             .disabled(loading)
           Button("Add Entry…") { draft = .init() }
+          Button(lookup == nil ? "From ISBN…" : "Looking up book…") {
+            isbn = metadata?.fields["isbn"] ?? ""
+            askingISBN = true
+          }.disabled(loading)
           if let metadata {
             Button("Create citation from document") { generate(metadata) }
             if let match {
@@ -152,17 +161,6 @@ struct CitationPicker: View {
             "Review a copy for this notebook. Attachment paths are omitted. The original bibliography stays unchanged."
           )
         }
-        Section {
-          TextField("ISBN", text: $isbn).textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-          Button(lookup ? "Looking up book…" : "Look up ISBN") { lookup = true }
-            .disabled(lookup || ISBN.canonical(isbn) == nil)
-        } header: {
-          Text("Optional online lookup")
-        } footer: {
-          Text(
-            "Look up ISBN sends the book number to Open Library. Review the result before saving.")
-        }.disabled(lookup)
         ForEach(
           entries.filter { query.isEmpty || $0.source.localizedCaseInsensitiveContains(query) },
           id: \.source
@@ -173,7 +171,12 @@ struct CitationPicker: View {
             row(entry)
           }
         }
-      }.searchable(text: $query).navigationTitle("Citation").navigationBarTitleDisplayMode(.inline)
+      }.disabled(lookup != nil)
+        .isbnLookupAlert(isPresented: $askingISBN, isbn: $isbn) { number in
+          failure = ""
+          lookup = number
+        }
+        .searchable(text: $query).navigationTitle("Citation").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("Done") { dismiss() } }
         .navigationDestination(
           isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } })
@@ -196,6 +199,7 @@ struct CitationPicker: View {
               entries = try await Task.detached(priority: .userInitiated) {
                 try withFile(file) { try BibTeXLibrary.load(file).entries }
               }.value
+              bibliographyURL = file
               match = nil
               matchRequest = UUID()
               failure = entries.isEmpty ? "No entries found." : ""
@@ -210,7 +214,6 @@ struct CitationPicker: View {
           guard !Task.isCancelled else { return }
           metadata = details
           matchRequest = UUID()
-          if isbn.isEmpty { isbn = details.fields["isbn"] ?? "" }
         }
         .task(id: matchRequest) {
           guard let metadata, !entries.isEmpty else { return }
@@ -220,11 +223,12 @@ struct CitationPicker: View {
           if !Task.isCancelled { match = suggestion }
         }
         .task(id: lookup) {
-          guard lookup else { return }
-          defer { lookup = false }
+          guard let number = lookup else { return }
+          defer { lookup = nil }
           do {
-            let result = try await ISBNLookup.fetch(isbn)
-            if !Task.isCancelled { generate(result) }
+            let editor = try await store.bibliographies.notebookCitation(
+              isbn: number, selected: bibliographyURL, entries: entries)
+            if !Task.isCancelled { draft = editor }
           } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
     }

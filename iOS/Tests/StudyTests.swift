@@ -1248,6 +1248,46 @@ final class StudyTests: XCTestCase {
     XCTAssertEqual(ReferenceMetadata.match(details, in: [known]), known)
   }
 
+  @MainActor func testNotebookISBNUsesSelectedFileAndOpenTabsWithoutChangingThem() async throws {
+    let first = library.root.appendingPathComponent("Shelved.bib")
+    let second = library.root.appendingPathComponent("Selected.bib")
+    let source = Data("""
+      @string{press = "Test Press"}
+      @book{owned, title={Coast}, publisher=press, isbn={0-14-032872-6}, file={private.pdf}}
+      """.utf8)
+    try source.write(to: first)
+    let other = try BibTeXLibrary.entry("@book{selected, title={Other}, isbn={9781932907001}}")
+    try Data(other.source.utf8).write(to: second)
+    let files = Bibliographies(defaults: nil)
+    try await files.open(first)
+    files.selectedKey = "owned"
+    let selected = try await files.notebookCitation(isbn: "1-932907-00-9", selected: second, entries: [other])
+    XCTAssertEqual(selected.draft.key, "selected")
+    try await files.open(second)
+    files.selectedKey = "selected"
+    let active = files.active
+    let picked = try BibliographyFile.open(first)
+    for includeFirst in [false, true] {
+      let editor = try await files.notebookCitation(isbn: "9780140328721",
+        selected: includeFirst ? first : nil, entries: includeFirst ? picked.entries : [])
+      var draft = editor.draft
+      let copy = try draft.entry()
+      XCTAssertEqual(copy.key, "owned")
+      XCTAssertEqual(copy.fields["publisher"], "Test Press")
+      XCTAssertNil(copy.fields["file"])
+      XCTAssertNoThrow(try editor.validate(copy, in: []))
+      draft.key = "selected"
+      XCTAssertThrowsError(try editor.validate(draft.entry(), in: []))
+      draft.key = "independent"
+      XCTAssertNoThrow(try editor.validate(draft.entry(), in: []))
+      XCTAssertEqual(files.active, active)
+      XCTAssertEqual(files.selectedKey, "selected")
+      XCTAssertNil(files.message)
+    }
+    XCTAssertEqual(try Data(contentsOf: first), source)
+    XCTAssertEqual(try Data(contentsOf: second), Data(other.source.utf8))
+  }
+
   @MainActor func testNotebookCitation() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
