@@ -502,7 +502,7 @@ private struct BibliographyBrowser: View {
         }
       }
     }
-    .sheet(item: $literature) { LiteratureNoteSheet(entry: $0) }
+    .literatureNote(for: $literature)
     .sheet(item: $copying) { entry in NotebookCopyPicker(entry: entry) }
     .alert("Delete reference?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
            presenting: deletion) { entry in

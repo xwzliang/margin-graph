@@ -7918,6 +7918,123 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testLiteratureChoiceAndVideoTemplate() {
+    checkLiteratureChoice(largeText: false)
+  }
+
+  func testLiteratureChoiceAtLargeText() {
+    checkLiteratureChoice(largeText: true)
+  }
+
+  private func checkLiteratureChoice(largeText: Bool) {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    device.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-sampleLiterature"]
+    if largeText {
+      app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+    }
+    app.launch()
+    openStudy(app)
+    let heading = app.staticTexts["Open Literature Note"].firstMatch
+    let cancel = app.buttons["Cancel"].firstMatch
+    let book = app.buttons["Book / PDF Note"].firstMatch
+    let video = app.buttons["Video Note"].firstMatch
+    let editor = app.textViews["literature-text"].firstMatch
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label)
+      XCTAssertTrue(button.isHittable, button.debugDescription)
+      button.tap()
+    }
+    func checkLayout(_ orientation: String) {
+      XCTAssertTrue(heading.waitForExistence(timeout: 6), app.debugDescription)
+      let window = app.frame
+      let width = min(470, window.width - 16)
+      let left = window.midX - width / 2 + 20
+      XCTAssertEqual(heading.frame.minX, left, accuracy: 1)
+      XCTAssertEqual(cancel.frame.minX, left, accuracy: 1)
+      for button in [cancel, book, video] {
+        XCTAssertTrue(window.contains(button.frame) && button.isHittable, button.debugDescription)
+        XCTAssertGreaterThanOrEqual(button.frame.height, 43.5)
+        XCTAssertGreaterThanOrEqual(button.frame.minX, left - 1)
+        XCTAssertLessThanOrEqual(button.frame.maxX, window.maxX - left + 1)
+      }
+      for (first, second) in [(cancel, book), (book, video)] {
+        XCTAssertTrue(first.frame.maxX <= second.frame.minX || first.frame.maxY <= second.frame.minY)
+      }
+      if !largeText || width == 470 {
+        XCTAssertEqual(cancel.frame.midY, book.frame.midY, accuracy: 1)
+        XCTAssertEqual(book.frame.midY, video.frame.midY, accuracy: 1)
+        XCTAssertEqual(video.frame.maxX, window.maxX - left, accuracy: 1)
+      }
+      if !largeText { XCTAssertEqual(video.frame.midY - heading.frame.minY, 70, accuracy: 2) }
+      captureNotebookShelf((largeText ? "Large " : "") + "Literature choice " + orientation)
+    }
+    tap("library-Reference")
+    tap("Open sample bibliography")
+    tap("reference-reading")
+    tap("Open Literature Note…")
+    checkLayout("portrait")
+    device.orientation = .landscapeLeft
+    let rotated = NSPredicate { _, _ in
+      app.frame.width > app.frame.height && abs(heading.frame.minX - (app.frame.midX - 215)) < 1
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: rotated, object: app)],
+                                  timeout: 6), .completed)
+    checkLayout("landscape")
+    cancel.tap()
+    XCTAssertTrue(heading.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(editor.exists)
+    device.orientation = .portrait
+    tap("Open Literature Note…")
+    tap("Video Note")
+    XCTAssertTrue(editor.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue((editor.value as? String)?.contains(":reading:video:literature:") == true)
+    tap("Done")
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Open Literature Note…"].firstMatch.isHittable)
+  }
+
+  #if targetEnvironment(simulator)
+  func testLiteratureFolderPickerCancellation() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography"]
+    app.launch()
+    openStudy(app)
+    func tap(_ title: String) {
+      let button = app.buttons[title].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), title)
+      button.tap()
+    }
+    tap("library-Reference")
+    tap("Open sample bibliography")
+    tap("reference-reading")
+    tap("Open Literature Note…")
+    tap("Book / PDF Note")
+    // Files can hide Cancel in compact windows. The chooser's own Cancel
+    // can still appear in the hierarchy underneath the system sheet.
+    let files = app.navigationBars.containing(.button, identifier: "Open").firstMatch
+    XCTAssertTrue(files.waitForExistence(timeout: 8), app.debugDescription)
+    // In a split Files window, Cancel belongs to the sidebar navigation bar.
+    let cancel = app.navigationBars.buttons["Cancel"].firstMatch
+    if cancel.exists && cancel.isHittable { cancel.tap() }
+    else {
+      let start = files.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+      start.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+    }
+    XCTAssertTrue(files.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["Book / PDF Note"].firstMatch.isHittable)
+    XCTAssertFalse(app.textViews["literature-text"].exists)
+    tap("Cancel")
+    XCTAssertTrue(app.buttons["Open Literature Note…"].firstMatch.waitForExistence(timeout: 6))
+  }
+  #endif
+
   func testOpenLiteratureNote() {
     continueAfterFailure = false
     let app = XCUIApplication()

@@ -142,11 +142,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   copy any unsaved text, cancel, then **Reload** before trying again.
   **Copy to notebook…** saves an independent citation without attachment
   paths. Later file edits leave that copy unchanged.
-- In a bibliography entry, **Open Literature Note…** offers the same book/PDF
-  and video templates as the Mac. Choose **Literature Folder…** in Reference
+- In a bibliography entry, **Open Literature Note…** shows the Mac template
+  choices in a centered dialog. The buttons wrap when space is tight.
+  Choose **Literature Folder…** in Reference
   or pick a folder in Files on first use. Download its Org files first and
-  select the folder again if access expires. Choosing a template creates a
-  file immediately if no note matches the citation in `ROAM_REFS`.
+  select the folder again if access expires. Cancelling the folder picker
+  returns to the template choices. With a folder selected, **Book / PDF Note**
+  or **Video Note** creates a file if no note matches the citation in `ROAM_REFS`.
   Mobile opens an existing match unchanged, even after a rename, and edits
   it in the app. Keep the citation property when saving. If another editor
   changes the file, use **Share a copy** to preserve your draft before

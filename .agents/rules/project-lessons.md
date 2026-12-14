@@ -1904,6 +1904,16 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
 
 ### Opening Org literature notes from Files
 
+- Present the template prompt at its content height. In the Mac app a
+  one-line title gives a 470 × 120 pt sheet even though the minimum width
+  is 420 pt. Account for the invisible part of the iOS touch targets when
+  matching the visible button spacing. Keep the resolved note until the
+  prompt finishes dismissing, then open the editable sheet. Cancelling
+  Files must leave the prompt available without opening the editor.
+- In the iOS 18.1 folder picker the underlying prompt can still expose
+  Cancel to XCTest. Look for Cancel in the Files navigation bars, including
+  the separate sidebar on iPad. A compact iPhone may require dragging the
+  sheet down. Check that Files disappears and the template is tappable.
 - Bookmark the selected directory and resolve the citation through ROAM_REFS
   on each coordinated open and save. A timestamped filename can change.
   Stop for duplicate matches or hidden iCloud placeholders before creating

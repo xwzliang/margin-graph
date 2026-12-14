@@ -130,6 +130,23 @@ public struct ReferenceRow: View {
     }
 }
 
+#if os(iOS)
+private extension View {
+    func referencePanel() -> some View {
+        background {
+            RoundedRectangle(cornerRadius: 14).fill(Color(uiColor: .systemBackground))
+                .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
+        }
+    }
+
+    func referenceBackdrop(cancel: @escaping () -> Void) -> some View {
+        background(.black.opacity(0.3), ignoresSafeAreaEdges: .all)
+            .presentationBackground(.clear)
+            .accessibilityAction(.escape, cancel)
+    }
+}
+#endif
+
 public struct ReferenceNotebookPicker: View {
     let topics: [Topic]
     let cardCounts: [UUID: Int]
@@ -194,15 +211,10 @@ public struct ReferenceNotebookPicker: View {
             let height = min(size.height, max(0, bounds.size.height - 16))
             panel(height: height)
                 .frame(width: min(size.width, max(0, bounds.size.width - 16)), height: height)
-                .background {
-                    RoundedRectangle(cornerRadius: 14).fill(Color(uiColor: .systemBackground))
-                        .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
-                }
+                .referencePanel()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(.black.opacity(0.3), ignoresSafeAreaEdges: .all)
-        .presentationBackground(.clear)
-        .accessibilityAction(.escape) { dismiss() }
+        .referenceBackdrop { dismiss() }
         #else
         VStack(alignment: .leading, spacing: 12) {
             title
@@ -356,30 +368,72 @@ public struct LiteratureNoteChoice: View {
         self.choose = choose
     }
 
+    private static let inset: CGFloat = 20
+    private static let spacing: CGFloat = 14
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 13
+    #endif
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Open Literature Note").font(.headline)
-            Text(entry.title.isEmpty ? entry.key : entry.title)
-                .foregroundStyle(.secondary).lineLimit(2)
+        #if os(iOS)
+        GeometryReader { bounds in
+            ScrollView {
+                form
+                    .font(.system(size: textSize))
+                    .buttonStyle(ShelfButtonStyle())
+                    .frame(maxWidth: 470, alignment: .leading)
+                    .referencePanel()
+                    .padding(8)
+                    .frame(maxWidth: .infinity, minHeight: bounds.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollClipDisabled()
+        }
+        .referenceBackdrop(cancel: cancel)
+        #else
+        form.frame(minWidth: 420)
+        #endif
+    }
+
+    private var form: some View {
+        // Each iOS button extends 12 points above and below its visible bezel.
+        #if os(iOS)
+        let extra: CGFloat = 12
+        #else
+        let extra: CGFloat = 0
+        #endif
+        return VStack(alignment: .leading, spacing: Self.spacing - extra) {
+            VStack(alignment: .leading, spacing: Self.spacing) {
+                Text("Open Literature Note")
+                    #if os(iOS)
+                    .bold()
+                    #else
+                    .font(.headline)
+                    #endif
+                    .accessibilityAddTraits(.isHeader)
+                Text(entry.title.isEmpty ? entry.key : entry.title)
+                    .foregroundStyle(.secondary).lineLimit(2)
+            }
             ViewThatFits(in: .horizontal) {
-                HStack {
+                HStack(spacing: 8) {
                     cancelButton
                     Spacer()
                     choices
                 }
-                VStack(alignment: .leading) {
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 0) {
+                    cancelButton
+                    HStack(spacing: 8) { choices }
+                }
+                #endif
+                VStack(alignment: .leading, spacing: 0) {
                     cancelButton
                     choices
                 }
             }
         }
-        .padding(20)
-        #if os(macOS)
-        .frame(minWidth: 420)
-        #else
-        .buttonStyle(.bordered)
-        .controlSize(.large)
-        #endif
+        .padding([.horizontal, .top], Self.inset)
+        .padding(.bottom, Self.inset - extra)
     }
 
     private var cancelButton: some View {

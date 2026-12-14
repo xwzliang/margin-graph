@@ -1,9 +1,27 @@
 import Foundation
 import SQLite3
+import SwiftUI
 import XCTest
 @testable import MarginGraphCore
 
 final class ReferenceWorkflowTests: XCTestCase {
+    @MainActor
+    func testLiteratureNoteChoiceFitsDesktopSheetAndLimitsLongTitles() throws {
+        func height(for title: String) throws -> CGFloat {
+            let entry = try BibTeXLibrary.entry("@book{reading, title={\(title)}}")
+            let choice = LiteratureNoteChoice(entry: entry, cancel: { XCTFail("Unexpected dismissal") }) { _ in
+                XCTFail("Opening the prompt should not create a note")
+            }
+            let host = NSHostingView(rootView: choice.frame(width: 470))
+            return host.fittingSize.height
+        }
+        let short = try height(for: "Field notes")
+        XCTAssertEqual(short, 120, accuracy: 1)
+        let long = try height(for: String(repeating: "Field notes on reading ", count: 20))
+        XCTAssertGreaterThan(long, short)
+        XCTAssertLessThanOrEqual(long, short + 18)
+    }
+
     func testReferenceCountFollowsFilteredListSize() {
         XCTAssertEqual(ReferenceLayout.countLabel(0), "0 references")
         XCTAssertEqual(ReferenceLayout.countLabel(1), "1 reference")

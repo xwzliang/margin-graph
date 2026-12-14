@@ -3,7 +3,9 @@ import UniformTypeIdentifiers
 
 // Keep the folder grant alive only during coordinated operations. Re-find the
 // citation on save, since a sync client can rename a note or add a duplicate.
-struct LiteratureNote: Sendable {
+struct LiteratureNote: Sendable, Identifiable {
+  var id: URL { folder.appendingPathComponent(name) }
+
   let folder: URL
   let entry: BibTeXEntry
   let name: String
@@ -121,72 +123,64 @@ struct LiteratureFolderButton: View {
   }
 }
 
-struct LiteratureNoteSheet: View {
+private struct LiteratureNotePresentation: ViewModifier {
+  @Binding var entry: BibTeXEntry?
+  @State private var pendingNote: LiteratureNote?
+  @State private var editor: LiteratureNote?
+
+  func body(content: Content) -> some View {
+    content
+      .fullScreenCover(item: $entry, onDismiss: {
+        // Wait for the chooser to leave before presenting the editor sheet.
+        editor = pendingNote
+        pendingNote = nil
+      }) { citation in
+        LiteratureNotePrompt(entry: citation) { note in
+          pendingNote = note
+          entry = nil
+        }
+      }
+      .sheet(item: $editor) { LiteratureNoteEditor(note: $0) }
+  }
+}
+
+extension View {
+  func literatureNote(for entry: Binding<BibTeXEntry?>) -> some View {
+    modifier(LiteratureNotePresentation(entry: entry))
+  }
+
+  fileprivate func literatureProgress(busy: Bool, failure: Binding<String>) -> some View {
+    disabled(busy)
+      .overlay { if busy { ProgressView().padding().background(.regularMaterial) } }
+      .alert("Literature note", isPresented: Binding(get: { !failure.wrappedValue.isEmpty }, set: {
+        if !$0 { failure.wrappedValue = "" }
+      })) {
+        Button("OK", role: .cancel) {}
+      } message: { Text(failure.wrappedValue) }
+  }
+}
+
+private struct LiteratureNotePrompt: View {
   @EnvironmentObject private var folder: LiteratureFolder
   @Environment(\.dismiss) private var dismiss
   let entry: BibTeXEntry
+  let opened: (LiteratureNote) -> Void
   @State private var pending: OrgExporter.ReferenceKind?
   @State private var picking = false
   @State private var busy = false
   @State private var failure = ""
-  @State private var note: LiteratureNote?
-  @State private var draft = ""
-  @State private var discard = false
-  @State private var share: SharedFile?
-
-  private var changed: Bool { note.map { !$0.text.utf8.elementsEqual(draft.utf8) } ?? false }
 
   var body: some View {
-    Group {
-      if let note {
-        NavigationStack {
-          TextEditor(text: $draft)
-            .accessibilityIdentifier("literature-text")
-            .font(.system(.body, design: .monospaced))
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
-            .padding(.horizontal, 12)
-            .navigationTitle(note.name).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-              ToolbarItem(placement: .cancellationAction) {
-                Button(changed ? "Cancel" : "Done") {
-                  if changed { discard = true } else { dismiss() }
-                }
-              }
-              ToolbarItem(placement: .secondaryAction) {
-                Button("Share a copy") {
-                  do { share = try SharedFile(note.name, text: draft) }
-                  catch { failure = error.localizedDescription }
-                }
-              }
-              ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { save(note) }.disabled(!changed)
-              }
-            }
-        }
-      } else {
-        LiteratureNoteChoice(entry: entry, cancel: { dismiss() }) { kind in
-          if let url = folder.url { open(url, kind: kind) }
-          else { pending = kind; picking = true }
-        }
-      }
+    LiteratureNoteChoice(entry: entry, cancel: { if !busy { dismiss() } }) { kind in
+      if let url = folder.url { open(url, kind: kind) }
+      else { pending = kind; picking = true }
     }
-    .disabled(busy)
-    .overlay { if busy { ProgressView().padding().background(.regularMaterial) } }
-    .interactiveDismissDisabled(changed || busy)
-    .presentationDetents(note == nil ? [.medium, .large] : [.large])
+    .literatureProgress(busy: busy, failure: $failure)
     .referenceFilePicker(.folder, isPresented: $picking) { url in
       guard let pending else { return }
       Task { await folder.choose(url) }
       open(url, kind: pending)
     }
-    .sheet(item: $share) { ShareSheet(file: $0) }
-    .confirmationDialog("Discard unsaved changes?", isPresented: $discard, titleVisibility: .visible) {
-      Button("Discard changes", role: .destructive) { dismiss() }
-      Button("Keep editing", role: .cancel) {}
-    }
-    .alert("Literature note", isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })) {
-      Button("OK", role: .cancel) {}
-    } message: { Text(failure) }
   }
 
   private func open(_ url: URL, kind: OrgExporter.ReferenceKind) {
@@ -197,18 +191,68 @@ struct LiteratureNoteSheet: View {
         let loaded = try await Task.detached(priority: .userInitiated) { [entry] in
           try LiteratureNote.open(in: url, entry: entry, kind: kind)
         }.value
-        draft = loaded.text
-        note = loaded
+        opened(loaded)
       } catch { failure = error.localizedDescription }
     }
   }
+}
 
-  private func save(_ note: LiteratureNote) {
+private struct LiteratureNoteEditor: View {
+  @Environment(\.dismiss) private var dismiss
+  let note: LiteratureNote
+  @State private var draft: String
+  @State private var busy = false
+  @State private var failure = ""
+  @State private var discard = false
+  @State private var share: SharedFile?
+
+  init(note: LiteratureNote) {
+    self.note = note
+    _draft = State(initialValue: note.text)
+  }
+
+  private var changed: Bool { !note.text.utf8.elementsEqual(draft.utf8) }
+
+  var body: some View {
+    NavigationStack {
+      TextEditor(text: $draft)
+        .accessibilityIdentifier("literature-text")
+        .font(.system(.body, design: .monospaced))
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .padding(.horizontal, 12)
+        .navigationTitle(note.name).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button(changed ? "Cancel" : "Done") {
+              if changed { discard = true } else { dismiss() }
+            }
+          }
+          ToolbarItem(placement: .secondaryAction) {
+            Button("Share a copy") {
+              do { share = try SharedFile(note.name, text: draft) }
+              catch { failure = error.localizedDescription }
+            }
+          }
+          ToolbarItem(placement: .confirmationAction) {
+            Button("Save") { save() }.disabled(!changed)
+          }
+        }
+    }
+    .literatureProgress(busy: busy, failure: $failure)
+    .interactiveDismissDisabled(changed || busy)
+    .sheet(item: $share) { ShareSheet(file: $0) }
+    .confirmationDialog("Discard unsaved changes?", isPresented: $discard, titleVisibility: .visible) {
+      Button("Discard changes", role: .destructive) { dismiss() }
+      Button("Keep editing", role: .cancel) {}
+    }
+  }
+
+  private func save() {
     busy = true
     Task {
       defer { busy = false }
       do {
-        try await Task.detached(priority: .userInitiated) { [draft] in try note.save(draft) }.value
+        try await Task.detached(priority: .userInitiated) { [draft, note] in try note.save(draft) }.value
         dismiss()
       } catch { failure = error.localizedDescription }
     }
