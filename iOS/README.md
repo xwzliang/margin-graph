@@ -211,7 +211,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   split by document. Unassigned cards in shared notebooks stay behind, and
   links across libraries are removed. Original import archives and shared
   image files stay in the source. Missing files or conflicts stop the move.
-  The mobile picker uses a scrollable system sheet with touch-sized rows.
+  The Mac and iOS pickers share a 460-point panel and a 152-point destination
+  list. On iOS, the panel narrows to fit the window and rows have at least
+  44 points of touch height. In short windows the instructions and destinations
+  scroll together, keeping the title, Cancel and Move visible. Selecting a
+  different destination clears an earlier conflict. If an original must stay
+  behind, the summary lists the document, filename and reason.
 - Search the shelf for indexed card text or tags across notebooks. Tap a
   match to open the card in its notebook. Use **Show more cards** for more
   results. Search uses the same word and prefix index as the Mac.

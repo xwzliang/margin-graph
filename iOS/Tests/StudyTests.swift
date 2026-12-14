@@ -5533,6 +5533,27 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testMoveReportsTheDocumentAndReasonWhenTheOriginalMustStay() throws {
+    let source = Library(stagingIn: library.root.appending(path: "Original.marginbackup"))
+    let destination = Library(stagingIn: library.root)
+    for item in [source, destination] {
+      try FileManager.default.createDirectory(at: item.root, withIntermediateDirectories: true)
+    }
+    let db = try Database(inMemory: true), target = try Database(inMemory: true)
+    let book = Document(title: "Field notes", filePath: "Original.pdf", md5: "field", totalPages: 1)
+    try db.insertDocument(book)
+    let content = Data("source".utf8)
+    try content.write(to: source.source(book))
+    let retained = try source.move([book], db: db, to: destination, target: target)
+    XCTAssertEqual(retained.map(\.title), [book.title])
+    XCTAssertTrue(retained.first?.reason.contains("backup") == true)
+    XCTAssertTrue(retained.first?.reason.contains(source.source(book).lastPathComponent) == true)
+    XCTAssertTrue(try db.allDocuments().isEmpty)
+    XCTAssertEqual(try target.allDocuments().map(\.id), [book.id])
+    XCTAssertEqual(try Data(contentsOf: source.source(book)), content)
+    XCTAssertEqual(try Data(contentsOf: destination.source(book)), content)
+  }
+
   func testLibraryMoveRejectsMissingSourceAndStaleSelection() throws {
     let db = try Database(inMemory: true), target = try Database(inMemory: true)
     let other = Library(id: UUID())

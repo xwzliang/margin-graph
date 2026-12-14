@@ -2018,6 +2018,14 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
 
 ## Mobile moves between libraries
 
+- Keep the Move to Library picker and transfer state in the shared sheet.
+  On iOS, present it over the whole window so the sidebar cannot switch
+  libraries mid-move. Keep the title and footer outside the scrolling
+  region. When the 152-point list and description cannot fit together,
+  use one scroll view and reveal the selection or conflict after resizing.
+  Apply the panel shadow to the background shape alone. Check the last
+  row in landscape and verify that a conflict can be corrected or cancelled.
+
 - Resolve each source through the mobile library and store only its stable
   filename in the destination. A snapshot may contain an absolute Mac path.
   Carry both directions of reachable PDF history and remove transferred

@@ -8275,6 +8275,92 @@ extension MobileTests {
     _ = button("book-Field notes")
   }
 
+  func testMoveWithoutDestinationExplainsWhereToAddOne() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 10))
+    openShelfMenu("Actions for Field notes", in: app)
+    app.buttons["Move to Library…"].firstMatch.tap()
+    let hint = app.staticTexts["Add another library in Manage Libraries to move documents."].firstMatch
+    XCTAssertTrue(hint.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(hint.frame))
+    let move = app.buttons["Move"].firstMatch
+    XCTAssertTrue(move.exists && !move.isEnabled)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Move without destination"
+    shot.lifetime = .keepAlways
+    add(shot)
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 5))
+  }
+
+  func testMoveDestinationSurvivesConflictScrollingAndRotation() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleLibraryMove", "-manyMoveLibraries"]
+    app.launch()
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    func visible(_ name: String) -> XCUIElement {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), name)
+      XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(button.frame), name)
+      XCTAssertTrue(button.isHittable, name)
+      return button
+    }
+    _ = visible("book-Field notes")
+    openShelfMenu("Actions for Field notes", in: app)
+    visible("Move to Library…").tap()
+    let archive = visible("Archive")
+    let move = visible("Move")
+    let cancel = visible("Cancel")
+    XCTAssertFalse(move.isEnabled)
+    XCTAssertFalse(app.buttons["Reading"].exists)
+    XCTAssertEqual(archive.frame.width, min(460, app.frame.width - 16) - 48 - 20, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(archive.frame.height, 44)
+    XCTAssertEqual(archive.frame.midX, app.frame.midX, accuracy: 1)
+    XCTAssertLessThan(cancel.frame.maxX, move.frame.minX)
+    archive.tap()
+    XCTAssertTrue(archive.isSelected && move.isEnabled)
+    move.tap()
+    let conflict = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'already contains'")).firstMatch
+    XCTAssertTrue(conflict.waitForExistence(timeout: 8))
+    XCTAssertTrue(conflict.isHittable && archive.isSelected)
+    capture("Move destination conflict")
+    let last = app.buttons["Collection 8"].firstMatch
+    for _ in 0..<4 {
+      if last.isHittable { break }
+      let start = app.buttons["Collection 2"].firstMatch
+      if start.isHittable { start.swipeUp() }
+      else { app.buttons["Collection 6"].firstMatch.swipeUp() }
+    }
+    visible("Collection 8").tap()
+    XCTAssertFalse(conflict.exists)
+    XCTAssertTrue(last.isSelected && move.isEnabled && cancel.isHittable)
+    capture("Move destination selected")
+    device.orientation = .landscapeLeft
+    let settled = NSPredicate { _, _ in
+      app.frame.width > app.frame.height && last.isHittable && last.isSelected && move.isHittable && cancel.isHittable
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                  timeout: 8), .completed)
+    XCTAssertLessThanOrEqual(last.frame.maxY, move.frame.minY + 1)
+    XCTAssertTrue(app.staticTexts["Move to Library"].firstMatch.isHittable)
+    capture("Move destination rotated")
+    cancel.tap()
+    _ = visible("book-Field notes")
+  }
+
   func testMoveToLibraryAndBack() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -8300,6 +8386,10 @@ extension MobileTests {
     openShelfMenu("Move to…", in: app)
     button("Move to Library…").tap()
     button("Archive").tap()
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Move to Library"
+    shot.lifetime = .keepAlways
+    add(shot)
     button("Move").tap()
     XCTAssertTrue(button("Try a sample PDF").isHittable)
     libraries()

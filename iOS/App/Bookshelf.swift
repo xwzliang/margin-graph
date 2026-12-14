@@ -828,7 +828,7 @@ struct Bookshelf: View {
         studySelection = nil
       }
     }
-    .sheet(item: $libraryMove) { selection in
+    .fullScreenCover(item: $libraryMove) { selection in
       LibraryMoveSheet(books: selection.books) {
         selected.removeAll()
         selectedFolders.removeAll()

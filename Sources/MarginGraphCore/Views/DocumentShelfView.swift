@@ -534,7 +534,9 @@ public struct DocumentShelfView: View {
         }
         .sheet(item: $libraryMove) { request in
             if let onMoveToLibrary {
-                MoveDocumentsToLibrarySheet(documents: request.documents, libraries: moveLibraries) { library in
+                MoveDocumentsToLibrarySheet(documents: request.documents, libraries: moveLibraries, label: { library in
+                    Label(library.displayName, systemImage: library.isBuiltIn ? "house" : "externaldrive")
+                }) { library in
                     let ids = Set(request.documents.map(\.id))
                     let retained = try await onMoveToLibrary(ids, library)
                     selectedDocumentIDs.subtract(ids)

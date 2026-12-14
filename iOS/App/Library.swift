@@ -381,11 +381,20 @@ struct MobileApp: App {
             let other = Library(id: UUID())
             defaults.set("Archive", forKey: other.id.uuidString)
             try activate(other, other.open())
+            let many = CommandLine.arguments.contains("-manyMoveLibraries")
+            if many {
+              for number in 1...8 {
+                let item = Library(id: UUID())
+                defaults.set("Collection " + String(number), forKey: item.id.uuidString)
+                try activate(item, item.open())
+              }
+            }
             let source = Library(id: UUID())
             defaults.set("Reading", forKey: source.id.uuidString)
             let connection = try source.open()
             try activate(source, connection)
             load(sample) { book in
+              if many { try other.open().insertDocument(book) }
               guard let topic = try connection.allTopics().first else { return }
               try connection.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Travel notes", startPage: 0))
               try self.refresh()
