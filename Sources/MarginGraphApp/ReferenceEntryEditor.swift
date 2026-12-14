@@ -20,12 +20,25 @@ struct ReferenceEntryEditor: View {
         case addField
     }
 
-    private let nameWidth: CGFloat = 132
+    private struct Layout {
+        var short = false
+        var stacked = false
+        var nameWidth: CGFloat = 132
+        var inset: CGFloat = 20
+        func columns<Content: View>(spacing: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                 : AnyLayout(HStackLayout(alignment: .top, spacing: spacing))
+            return layout(content)
+        }
+    }
     #if os(iOS)
+    @ScaledMetric(relativeTo: .footnote) private var fieldSize: CGFloat = 13
     @State private var preview: BibTeXEntry?
+    private let rowSpacing: CGFloat = 0
     private let removeHeight: CGFloat = 44
     private let removeWidth: CGFloat = 44
     #else
+    private let rowSpacing: CGFloat = 9
     private let removeHeight: CGFloat = 22
     private let removeWidth: CGFloat = 28
     #endif
@@ -33,54 +46,67 @@ struct ReferenceEntryEditor: View {
     var body: some View {
         #if os(iOS)
         GeometryReader { space in
-            editor(short: space.size.height < 290 && space.size.width >= 500)
+            let width = min(space.size.width, 630)
+            let short = space.size.height < 310
+            let inset: CGFloat = short ? 6 : width < 420 ? 12 : 20
+            let available = max(0, width - 2 * inset - removeWidth - 20)
+            // Keep the Mac name column when a useful value column fits beside it.
+            // AnyLayout preserves the field and its focus as the columns stack.
+            let nameWidth = min(132, available * 0.4)
+            let layout = Layout(short: short, stacked: nameWidth < 6 * fieldSize ||
+                                available - nameWidth < 10 * fieldSize, nameWidth: nameWidth, inset: inset)
+            editor(layout)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .toolbar(.hidden, for: .navigationBar)
+        .background(.background)
         #else
-        editor(short: false)
+        editor(Layout())
         #endif
     }
 
-    private func editor(short: Bool) -> some View {
-        VStack(alignment: .leading, spacing: short ? 4 : 14) {
+    private func editor(_ layout: Layout) -> some View {
+        let short = layout.short
+        return VStack(alignment: .leading, spacing: short ? 4 : 14) {
+            if !short {
+                Text(isEditing ? "Edit Reference" : "Add Reference")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            }
             #if os(macOS)
-            Text(isEditing ? "Edit Reference" : "Add Reference")
-                .font(.headline)
-            header
+            header(layout)
             #endif
-            fieldList(short: short)
+            fieldList(layout)
             if let error {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.callout)
                     .foregroundStyle(.red)
             }
             Divider()
+            #if os(iOS)
+            ViewThatFits(in: .horizontal) {
+                footer(short: short).labelStyle(.titleOnly)
+                footer(short: short).labelStyle(.iconOnly)
+            }
+            #else
             HStack {
-                #if os(iOS)
-                if short { addButton }
-                Button("BibTeX preview") {
-                    do {
-                        preview = try draft.entry()
-                        error = nil
-                    } catch { self.error = error.localizedDescription }
-                }
-                #endif
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save Entry", action: saveDraft)
                     .keyboardShortcut(.defaultAction)
             }
+            #endif
         }
+        #if os(macOS)
         .textFieldStyle(.roundedBorder)
-        .padding(short ? 6 : 20)
+        #endif
+        .padding(layout.inset)
         #if os(iOS)
         .frame(maxWidth: 630)
-        .navigationTitle(isEditing ? "Edit Reference" : "Add Reference")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden()
+        .font(.footnote)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .buttonStyle(.bordered)
+        .buttonStyle(ShelfButtonStyle())
         .sheet(item: $preview) { entry in
             NavigationStack {
                 ScrollView {
@@ -108,13 +134,14 @@ struct ReferenceEntryEditor: View {
                         focus = .addField
                     }
                     .frame(maxWidth: short ? 610 : 470, maxHeight: 390)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 12))
+                    .background {
+                        RoundedRectangle(cornerRadius: 12).fill(.background).shadow(radius: 8, y: 3)
+                    }
                     .overlay {
                         RoundedRectangle(cornerRadius: 12)
                             .strokeBorder(Color.secondary.opacity(0.25))
                             .allowsHitTesting(false)
                     }
-                    .shadow(radius: 8, y: 3)
                     .padding(8)
                 }
             }
@@ -123,15 +150,37 @@ struct ReferenceEntryEditor: View {
         .interactiveDismissDisabled(busy || isChoosingField)
     }
 
-    private var header: some View {
+    #if os(iOS)
+    private func footer(short: Bool) -> some View {
+        HStack(spacing: 8) {
+            if short { addButton }
+            Button("BibTeX preview", systemImage: "doc.text.magnifyingglass") {
+                do {
+                    preview = try draft.entry()
+                    error = nil
+                } catch { self.error = error.localizedDescription }
+            }
+            Spacer(minLength: 0)
+            Button("Cancel", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save Entry", systemImage: "checkmark", action: saveDraft)
+                .buttonStyle(ShelfButtonStyle(kind: .prominent, compact: true))
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+    #endif
+
+    private func header(_ layout: Layout) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
+            layout.columns(spacing: 14) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Entry type").font(.caption.weight(.medium))
                     TextField("book", text: $draft.type)
                         .accessibilityLabel("Entry type")
+                        #if os(iOS)
+                        .referenceInput()
+                        #endif
                 }
-                .frame(width: nameWidth)
+                .frame(width: layout.stacked ? nil : layout.nameWidth)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Citation key").font(.caption.weight(.medium))
                     if isEditing && !notebookCopy {
@@ -140,41 +189,51 @@ struct ReferenceEntryEditor: View {
                             .textSelection(.enabled)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .padding(.vertical, 3)
+                            .frame(minHeight: removeHeight)
                             .accessibilityLabel("Citation key, \(draft.key)")
                     } else {
                         TextField("e.g. Snyder_2005_SaveTheCat", text: $draft.key)
                             .accessibilityLabel("Citation key")
+                            #if os(iOS)
+                            .referenceInput()
+                            #endif
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
-            HStack(spacing: 10) {
-                Text("Field").frame(width: nameWidth, alignment: .leading)
-                Text("Value")
-                Spacer()
+            if !layout.stacked {
+                HStack(spacing: 10) {
+                    Text("Field").frame(width: layout.nameWidth, alignment: .leading)
+                    Text("Value")
+                    Spacer()
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
             }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
         }
     }
 
-    private func fieldList(short: Bool) -> some View {
+    private func fieldList(_ layout: Layout) -> some View {
         ScrollViewReader { scroll in
             VStack(alignment: .leading, spacing: 10) {
                 ScrollView {
-                    VStack(spacing: 9) {
+                    VStack(spacing: rowSpacing) {
                         #if os(iOS)
-                        header
+                        header(layout).padding(.bottom, 6)
                         #endif
                         ForEach($draft.fields) { $field in
                             HStack(alignment: .top, spacing: 10) {
-                                TextField("Field name", text: $field.name)
-                                    .accessibilityLabel("Field name")
-                                    .focused($focus, equals: .fieldName(field.id))
-                                    .frame(width: nameWidth)
-                                valueEditor($field)
+                                layout.columns(spacing: 10) {
+                                    TextField("Field name", text: $field.name)
+                                        .accessibilityLabel("Field name")
+                                        .focused($focus, equals: .fieldName(field.id))
+                                        #if os(iOS)
+                                        .referenceInput()
+                                        #endif
+                                        .frame(width: layout.stacked ? nil : layout.nameWidth)
+                                    valueEditor($field)
+                                }
                                 Button {
                                     let id = field.id
                                     draft.fields.removeAll { $0.id == id }
@@ -191,17 +250,20 @@ struct ReferenceEntryEditor: View {
                             .id(field.id)
                         }
                     }
+                    #if os(macOS)
                     .padding(.trailing, 8)
+                    #endif
                     .padding(.vertical, 2)
                 }
                 #if os(iOS)
                 .scrollDismissesKeyboard(.interactively)
+                .accessibilityIdentifier("reference-fields")
                 #endif
                 .onChange(of: addedFieldID) { _, id in
                     if let id { scroll.scrollTo(id, anchor: .bottom) }
                 }
 
-                if !short {
+                if !layout.short {
                     addButton.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -239,6 +301,7 @@ struct ReferenceEntryEditor: View {
         return TextField("Optional", text: field.value, axis: .vertical)
             .lineLimit(1...5)
             .focused($focus, equals: .fieldValue(id))
+            .referenceInput()
             .accessibilityIdentifier("citation-field-" + label)
             .accessibilityLabel(label.isEmpty ? "Field value" : label + " value")
         #else
@@ -305,3 +368,21 @@ struct ReferenceEntryEditor: View {
         }
     }
 }
+
+#if os(iOS)
+private extension View {
+    // UIKit gives single-line and expanding fields different rounded border heights.
+    func referenceInput() -> some View {
+        textFieldStyle(.plain)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .frame(minHeight: 32)
+            .overlay {
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(Color.secondary.opacity(0.32))
+                    .allowsHitTesting(false)
+            }
+            .frame(minHeight: 44)
+    }
+}
+#endif

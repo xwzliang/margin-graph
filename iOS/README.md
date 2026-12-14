@@ -110,7 +110,9 @@ device builds. The Mac app still builds through Swift Package Manager.
 - In **Reference**, choose **Open Bibliography…** for one or more UTF-8
   `.bib` or `.bibtex` files, or **New Bibliography…** to create one in Files.
   Switch files with the tabs. When the tabs fill the row, swipe through them
-  beside **Close** and **Reload**. **Close** removes a tab and leaves the file
+  beside **Close** and **Reload**. The selected tab scrolls into view after a
+  resize or tab change. Long names shorten in the middle to keep the end of
+  the filename visible. **Close** removes a tab and leaves the file
   intact. The app remembers tabs and selected keys when the provider grants
   continuing access. Reopen a file in Files if access expires.
 - Search by title, author, key, type, year or ISBN. Wide windows show the
@@ -863,7 +865,9 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Choose **Add Entry…** to start from scratch. The Mac and mobile editors
   share the entry type, citation key and editable field rows. **Add Field**
   searches by name or description and accepts custom names. Rename a field
-  in the left column or remove it with the minus button. Check **BibTeX
+  on the left or remove it with the minus button. When space is tight or
+  text is large, each name moves above its value. Rotating the device keeps
+  your draft and field search. Check **BibTeX
   preview**, then choose **Save Entry** to keep a notebook copy for Org exports.
   The key remains editable on independent notebook copies.
   When the keyboard leaves little height in landscape, the picker moves

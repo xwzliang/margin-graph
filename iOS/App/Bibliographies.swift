@@ -254,6 +254,7 @@ struct ReferenceShelf<Add: View>: View {
 
   @Environment(\.colorScheme) private var scheme
   @FocusState private var searching: Bool
+  @ScaledMetric(relativeTo: .footnote) private var tabHeight: CGFloat = 26
 
   private var header: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -280,6 +281,13 @@ struct ReferenceShelf<Add: View>: View {
           files.run {
             let dir = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if CommandLine.arguments.contains("-manyBibliographies") {
+              for number in 1...7 {
+                let extra = dir.appendingPathComponent("Coastal research and field observations volume \(number).bib")
+                try Data("@book{coast\(number), title={Coast \(number)}}".utf8).write(to: extra)
+                try await files.open(extra)
+              }
+            }
             let url = dir.appendingPathComponent("Reading.bib")
             try Data("@book{reading, title={Field notes}, author={Study Author}, year={2024}, file={book.pdf}}\n".utf8).write(to: url)
             if CommandLine.arguments.contains("-sampleLiterature") {
@@ -292,32 +300,46 @@ struct ReferenceShelf<Add: View>: View {
       #endif
       if !files.tabs.isEmpty {
         ViewThatFits(in: .horizontal) {
-          HStack(spacing: 6) { tabs; tabActions }.fixedSize()
+          HStack(spacing: 6) { tabs(); tabActions.labelStyle(.titleOnly) }.fixedSize()
           HStack(spacing: 6) {
-            ScrollViewReader { proxy in
-              ScrollView(.horizontal) {
-                HStack(spacing: 6) { tabs }
-              }.scrollIndicators(.hidden)
-                .onChange(of: files.active, initial: true) { _, id in
-                  proxy.scrollTo(id, anchor: .center)
-                }
-            }
-            tabActions
+            GeometryReader { space in
+              ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                  HStack(spacing: 6) { tabs(maxWidth: space.size.width) }
+                    .frame(minHeight: space.size.height)
+                }.scrollIndicators(.hidden)
+                  .accessibilityIdentifier("bibliography-tabs")
+                  .onChange(of: files.active, initial: true) { _, _ in
+                    proxy.scrollTo(tabID(files.active), anchor: .center)
+                  }
+                  .onChange(of: space.size.width) { _, _ in
+                    proxy.scrollTo(tabID(files.active), anchor: .center)
+                  }
+              }
+            }.frame(height: max(44, tabHeight))
+            ViewThatFits(in: .horizontal) {
+              tabActions.labelStyle(.titleOnly).fixedSize()
+              tabActions.labelStyle(.iconOnly)
+            }.layoutPriority(1)
           }
         }.font(.footnote)
       }
     }.padding(.horizontal, 16).padding(.vertical, short ? 0 : 6)
   }
 
-  @ViewBuilder private var tabs: some View {
-    tab("Notebook citations", id: nil)
-    ForEach(files.tabs) { item in tab(item.name, id: item.id) }
+  private func tabID(_ id: UUID?) -> String { id?.uuidString ?? "notebook-citations" }
+
+  @ViewBuilder private func tabs(maxWidth: CGFloat? = nil) -> some View {
+    tab("Notebook citations", id: nil, maxWidth: maxWidth)
+    ForEach(files.tabs) { item in tab(item.name, id: item.id, maxWidth: maxWidth) }
   }
 
   @ViewBuilder private var tabActions: some View {
     if files.active != nil {
-      Button("Close") { files.run { try await files.close() } }.buttonStyle(ShelfButtonStyle())
-      Button("Reload") { files.run { try await files.select(files.active) } }.buttonStyle(ShelfButtonStyle())
+      HStack(spacing: 6) {
+        Button("Close", systemImage: "xmark") { files.run { try await files.close() } }
+        Button("Reload", systemImage: "arrow.clockwise") { files.run { try await files.select(files.active) } }
+      }.buttonStyle(ShelfButtonStyle())
     }
   }
 
@@ -382,11 +404,13 @@ struct ReferenceShelf<Add: View>: View {
     }
   }
 
-  private func tab(_ name: String, id: UUID?) -> some View {
+  private func tab(_ name: String, id: UUID?, maxWidth: CGFloat?) -> some View {
     Button { files.run { try await files.select(id) } } label: {
       ReferenceTabLabel(name: name, selected: files.active == id)
-        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityAddTraits(files.active == id ? .isSelected : []).id(id)
+        .lineLimit(1).truncationMode(.middle)
+        .frame(minWidth: 44, maxWidth: maxWidth.map { max(44, $0) }, minHeight: 44)
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityAddTraits(files.active == id ? .isSelected : []).id(tabID(id))
   }
 }
 

@@ -7210,6 +7210,97 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testReferenceEditorAndOverflowTabs() {
+    exerciseReferenceEditor(largeText: false)
+  }
+
+  func testReferenceEditorAccessibilityText() {
+    exerciseReferenceEditor(largeText: true)
+  }
+
+  private func exerciseReferenceEditor(largeText: Bool) {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, original = device.orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    device.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-manyBibliographies"]
+    if largeText {
+      app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+    }
+    app.launch()
+    openStudy(app)
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name)
+      XCTAssertTrue(item.isHittable && app.frame.insetBy(dx: -1, dy: -1).contains(item.frame), item.debugDescription)
+      return item
+    }
+    func record(_ name: String) {
+      captureNotebookShelf((largeText ? "Large " : "") + name)
+    }
+    func checkTab(_ name: String) {
+      let tab = button(name)
+      let strip = app.scrollViews["bibliography-tabs"].firstMatch
+      XCTAssertTrue(strip.frame.insetBy(dx: -1, dy: -1).contains(tab.frame), tab.debugDescription)
+      XCTAssertTrue(tab.isSelected)
+      XCTAssertLessThanOrEqual(tab.frame.maxX, button("Close").frame.minX)
+      XCTAssertGreaterThanOrEqual(button("Reload").frame.height, 43.9)
+    }
+    button("library-Reference").tap()
+    button("Open sample bibliography").tap()
+    button("reference-reading").tap()
+    checkTab("Reading.bib")
+    record("Bibliography tabs")
+    button("Edit…").tap()
+    let value = app.textFields["citation-field-title"].firstMatch
+    XCTAssertTrue(value.waitForExistence(timeout: 6))
+    let name = app.textFields["Field name"].firstMatch
+    XCTAssertTrue(app.staticTexts["Citation key, reading"].exists)
+    if largeText && UIDevice.current.userInterfaceIdiom == .phone {
+      XCTAssertGreaterThan(value.frame.minY, name.frame.minY)
+    } else if !largeText {
+      XCTAssertGreaterThan(value.frame.minX, name.frame.maxX)
+    }
+    for label in ["Add Field", "Cancel", "Save Entry", "BibTeX preview"] {
+      XCTAssertGreaterThanOrEqual(button(label).frame.height, 43.9)
+    }
+    record("Reference editor")
+    value.tap()
+    value.typeText(" revised")
+    let revised = value.value as? String
+    XCTAssertTrue(revised?.contains("revised") == true)
+    device.orientation = .landscapeLeft
+    XCTAssertEqual(value.value as? String, revised)
+    button("Add Field").tap()
+    let search = app.textFields["Search fields or enter a custom name"].firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 6))
+    search.tap()
+    search.typeText("location")
+    device.orientation = .portrait
+    XCTAssertEqual(search.value as? String, "location")
+    let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'location'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5) && row.isHittable)
+    record("Reference field picker")
+    button("confirm-reference-field").tap()
+    let added = app.textFields["citation-field-location"].firstMatch
+    XCTAssertTrue(added.waitForExistence(timeout: 6))
+    added.tap()
+    added.typeText("Shanghai")
+    button("Save Entry").tap()
+    let savedTitle = (revised ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    XCTAssertTrue(app.staticTexts[savedTitle].firstMatch.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Shanghai'")).firstMatch.exists)
+    device.orientation = .landscapeLeft
+    checkTab("Reading.bib")
+    device.orientation = .portrait
+    checkTab("Reading.bib")
+    button("Close").tap()
+    XCTAssertTrue(app.buttons["reference-coast7"].waitForExistence(timeout: 6))
+    checkTab("Coastal research and field observations volume 7.bib")
+    record("Long bibliography tab")
+  }
+
   func testReferenceSelectionDuringSearchAndRotation() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

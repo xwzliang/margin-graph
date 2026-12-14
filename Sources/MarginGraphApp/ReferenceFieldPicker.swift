@@ -26,6 +26,9 @@ struct ReferenceFieldPicker: View {
             if !short { Spacer() }
             Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
             Button("Add Field") { if let selected { add(selected) } }
+                #if os(iOS)
+                .buttonStyle(ShelfButtonStyle(kind: .prominent, compact: true))
+                #endif
                 .accessibilityIdentifier("confirm-reference-field")
                 .keyboardShortcut(.defaultAction)
                 .disabled(selected == nil)
@@ -88,7 +91,8 @@ struct ReferenceFieldPicker: View {
         #if os(iOS)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .buttonStyle(.bordered)
+        .font(.footnote)
+        .buttonStyle(ShelfButtonStyle())
         #else
         .defaultFocus($isSearchFocused, true, priority: .userInitiated)
         #endif

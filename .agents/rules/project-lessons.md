@@ -1833,6 +1833,16 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
 
 ### Shared reference editing
 
+- Keep each field's identity stable when its name moves above its value.
+  Use the available row width after reserving the remove button and scale
+  the minimum text widths with Dynamic Type. Single-line and expanding
+  UIKit text fields have different default border heights. Give both
+  the same inset and minimum height.
+- Test a long active bibliography name after rotation and closing the last
+  tab in an overflowing strip. The window can contain an offscreen tab's
+  accessibility frame even when the tab extends under an adjacent button.
+  Check the scroll view's bounds and the hit target.
+
 - Keep the editable draft and field picker in the same view hierarchy through rotation. On a landscape phone the keyboard can leave only 130 points for the editor. Measure the available space and move confirmation beside search so filtered rows stay tappable. Restore the full layout when the keyboard closes.
 - The editor and picker both expose Add Field. Use the picker confirmation identifier in UI tests and check an actual suggestion remains hittable after rotating with a query in progress.
 - Preserve the original source ranges and locked key for desktop bibliography edits. Independent notebook copies expand macros, allow key edits, and omit attachment paths. Validate renamed fields too, since renaming bypasses picker filtering.
