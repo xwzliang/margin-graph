@@ -469,7 +469,7 @@ public struct DocumentShelfView: View {
                                         isShowingAddToStudySheet = true
                                     },
                                     onExportMarginPkg: onExportDocumentMarginPkg.map { fn in { fn(doc) } },
-                                    onImportHighlights: onImportHighlights.map { fn in { fn(doc) } }
+                                    onImportHighlights: doc.isMedia ? nil : onImportHighlights.map { fn in { fn(doc) } }
                                 )
                             }
                         }
@@ -1118,7 +1118,7 @@ public struct DocumentShelfView: View {
                     action(document)
                 }
             },
-            onImportHighlights: onImportHighlights.map { action in
+            onImportHighlights: document.isMedia ? nil : onImportHighlights.map { action in
                 {
                     shelfMenu = nil
                     action(document)
@@ -1780,7 +1780,7 @@ public struct FolderCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             // Main clickable folder card (toggles select or opens folder)
             Button {
                 if isSelectionMode {
@@ -1794,43 +1794,19 @@ public struct FolderCardView: View {
                     ShelfFolderCover(itemCount: itemCount)
                         .shelfSelection(enabled: isSelectionMode, selected: isSelected, cornerRadius: 6)
 
-                    // Folder Name Below Card
-                    Text(folder.name)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
+                    ShelfTitle(title: folder.name, folder: true)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            // Subtitle / Indicator Row with "..." Action Popover Button
-            HStack {
+            ShelfFooter(active: isShowingActionPopover, label: "More actions for folder " + folder.name,
+                        action: { isShowingActionPopover.toggle() }) {
                 Text("\(itemCount) \(itemCount == 1 ? "item" : "items")")
-                    .font(.system(size: 9.5))
                     .foregroundStyle(.secondary.opacity(0.75))
-
-                Spacer()
-
-                Button {
-                    isShowingActionPopover.toggle()
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary.opacity(0.75))
-                        .frame(width: 22, height: 16)
-                        .background(isShowingActionPopover ? Color.secondary.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 3))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("More actions for folder " + folder.name)
-                .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { isShowingActionPopover ? $0 : nil }
             }
-            .padding(.horizontal, 4)
         }
-        .frame(width: 148)
+        .frame(width: ShelfLayout.coverWidth)
         .contextMenu {
             Button("Open Folder") { onOpen() }
             Divider()
@@ -1921,7 +1897,7 @@ public struct DocumentCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             // Main clickable book cover + title button
             Button {
                 if isSelectionMode {
@@ -1931,150 +1907,24 @@ public struct DocumentCardView: View {
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    // Book Cover Container
-                    ZStack(alignment: .topLeading) {
-                        // Same natural paper fill color for both PDF and Video
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(Color(red: 0.93, green: 0.91, blue: 0.86))
-                            .frame(height: 180)
-                            .shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
-
-                        // Cover thumbnail or preview preserving original ratio
-                        if let image = loadedThumbnail ?? coverThumbnailCache.object(forKey: document.filePath as NSString) {
-                            Image(nsImage: image)
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(maxWidth: .infinity, maxHeight: 180)
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                        } else {
-                            VStack(spacing: 8) {
-                                if docType == "video" {
-                                    Image(systemName: "film.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "audio" {
-                                    Image(systemName: "waveform.circle.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "comic" {
-                                    Image(systemName: "photo.stack.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "markdown" {
-                                    Image(systemName: "arrow.down.doc.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "text" {
-                                    Image(systemName: "doc.plaintext.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "docx" || docType == "odt" {
-                                    Image(systemName: "doc.text.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "latex" {
-                                    Image(systemName: "function")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "org" {
-                                    Image(systemName: "checklist")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "asciidoc" {
-                                    Image(systemName: "text.alignleft")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "rst" {
-                                    Image(systemName: "doc.plaintext.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "chm" {
-                                    Image(systemName: "questionmark.folder.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "djvu" {
-                                    Image(systemName: "doc.richtext.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "rtf" {
-                                    Image(systemName: "doc.richtext.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else if docType == "html" {
-                                    Image(systemName: "safari.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                } else {
-                                    Image(systemName: "book.closed.fill")
-                                        .font(.system(size: 38))
-                                        .foregroundStyle(.secondary.opacity(0.6))
-                                }
-
-                                Text(document.title)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(3)
-                                    .padding(.horizontal, 10)
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: 180)
-                        }
-
-                        DocumentFormatStyle(docType).badge
-
-                        // Top Right Note Card Count Badge: ONLY show if cardCount > 0
-                        if cardCount > 0 {
-                            HStack {
-                                Spacer()
-                                Text("\(cardCount)")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 3)
-                                    .background(MarginNoteTheme.badgeGray.opacity(0.85), in: RoundedRectangle(cornerRadius: 2))
-                                    .padding(5)
-                            }
-                        }
-                    }
-                    .shelfSelection(enabled: isSelectionMode, selected: isSelected, cornerRadius: 4)
-
-                    // Title Below Card
-                    Text(document.title)
-                        .font(.system(size: 11, weight: .regular))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
+                    let image = loadedThumbnail ?? coverThumbnailCache.object(forKey: document.filePath as NSString)
+                    ShelfDocumentCover(title: document.title, format: DocumentFormatStyle(docType),
+                                       cardCount: cardCount, thumbnail: image.map { Image(nsImage: $0) })
+                        .shelfSelection(enabled: isSelectionMode, selected: isSelected, cornerRadius: 4)
+                    ShelfTitle(title: document.title)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            // Bottom Row: Cloud icon & "..." Action Popover Button
-            HStack {
+            ShelfFooter(active: isShowingActions, label: "More actions for " + document.title,
+                        action: onShowActions) {
                 Image(systemName: "icloud.fill")
                     .font(.system(size: 9))
                     .foregroundStyle(.secondary.opacity(0.6))
-
-                Spacer()
-
-                Button {
-                    onShowActions()
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary.opacity(0.75))
-                        .frame(width: 22, height: 16)
-                        .background(isShowingActions ? Color.secondary.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 3))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("More actions for \(document.title)")
-                .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { isShowingActions ? $0 : nil }
             }
-            .padding(.horizontal, 4)
         }
-        .frame(width: 148)
+        .frame(width: ShelfLayout.coverWidth)
         .contextMenu {
             if !isSelectionMode {
                 Button("Open") { onOpen() }

@@ -1227,15 +1227,18 @@ extension MobileTests {
       capture(name)
       XCTAssertEqual(frame.width, width, accuracy: 1)
       XCTAssertTrue(app.frame.insetBy(dx: 11, dy: 11).contains(frame), panel.debugDescription)
-      XCTAssertTrue(frame.minX <= anchor.midX && anchor.midX <= frame.maxX, "Anchor \(anchor), panel \(frame)")
-      // Point at the visible 16-point ellipsis within its 44-point button.
-      let edge = frame.midY < anchor.midY ? frame.maxY : frame.minY
-      XCTAssertEqual(abs(edge - anchor.midY), 18, accuracy: 2, "Anchor \(anchor), panel \(frame)")
+      XCTAssertEqual(anchor.width, 44, accuracy: 1)
+      XCTAssertEqual(anchor.height, 44, accuracy: 1)
+      // The Mac ellipsis is 22 by 16, inset 4 from the right and 6 from the title.
+      let glyph = CGPoint(x: anchor.maxX - 15, y: anchor.minY + 14)
+      XCTAssertTrue(frame.minX <= glyph.x && glyph.x <= frame.maxX, "Anchor \(anchor), panel \(frame)")
+      let edge = frame.midY < glyph.y ? frame.maxY : frame.minY
+      XCTAssertEqual(abs(edge - glyph.y), 18, accuracy: 2, "Anchor \(anchor), panel \(frame)")
       var bottom = frame.minY
       for label in names {
         let item = panel.buttons[label].firstMatch
         XCTAssertTrue(item.isHittable, label)
-        XCTAssertGreaterThanOrEqual(item.frame.height, 44, label)
+        XCTAssertGreaterThanOrEqual(item.frame.height, 44 - 0.001, label)
         XCTAssertTrue(frame.insetBy(dx: -1, dy: -1).contains(item.frame), label)
         XCTAssertGreaterThanOrEqual(item.frame.minY, bottom - 1)
         bottom = item.frame.maxY
@@ -1243,6 +1246,17 @@ extension MobileTests {
     }
     XCTAssertTrue(book.waitForExistence(timeout: 12))
     let bookAnchor = bookButton.frame
+    let folder = app.buttons["folder-ImportedDocuments"]
+    XCTAssertEqual(book.frame.width, 148, accuracy: 1)
+    XCTAssertEqual(folder.frame.width, book.frame.width, accuracy: 1)
+    XCTAssertEqual(book.frame.height, 214, accuracy: 1)
+    XCTAssertEqual(folder.frame.maxY, book.frame.maxY, accuracy: 1)
+    XCTAssertEqual(bookAnchor.minY, book.frame.maxY, accuracy: 1)
+    XCTAssertEqual(bookAnchor.maxX, book.frame.maxX, accuracy: 1)
+    let progress = app.staticTexts["Page 1 of 2"].firstMatch
+    XCTAssertEqual(progress.frame.minX, book.frame.minX + 4, accuracy: 1)
+    XCTAssertLessThanOrEqual(progress.frame.maxX, bookAnchor.minX)
+    capture("Shelf book and folder")
     bookButton.tap()
     let export = "Export to MarginNote Package (.marginpkg)…"
     check(["Add to Study…", "Move to…", "Move to Library…", "Rename…", "Import PDF Highlights…", export, "Delete"],
@@ -5193,7 +5207,69 @@ extension MobileTests {
     playSavedExcerpt("00:00 - 00:05", in: app)
   }
 
-  private func openSampleVideo() throws -> XCUIApplication {
+  func testShelfVideoPosterAndSelection() throws {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = try launchVideoShelf()
+    let book = app.buttons["book-Color bars"]
+    func showsBars() -> Bool {
+      // CGImage pixels may still be in portrait order on a landscape
+      // device. Sample a central square to exclude badges in every rotation.
+      guard let source = book.screenshot().image.cgImage else { return false }
+      var pixels = [UInt8](repeating: 0, count: 32 * 32 * 4)
+      return pixels.withUnsafeMutableBytes { raw in
+        guard let context = CGContext(data: raw.baseAddress, width: 32, height: 32, bitsPerComponent: 8,
+                                      bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(source, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+        var saturated = 0
+        for y in 5..<27 {
+          for x in 5..<27 {
+            let i = (y * 32 + x) * 4
+            let r = raw[i], g = raw[i + 1], b = raw[i + 2]
+            if max(r, g, b) - min(r, g, b) > 80 { saturated += 1 }
+          }
+        }
+        return saturated >= 100
+      }
+    }
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in showsBars() }, object: app)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    capture("Shelf video poster")
+    let before = book.frame
+    app.buttons["Select"].firstMatch.tap()
+    book.tap()
+    XCTAssertTrue(book.isSelected)
+    XCTAssertEqual(book.frame.width, before.width, accuracy: 1)
+    XCTAssertEqual(book.frame.height, before.height, accuracy: 1)
+    XCTAssertTrue(showsBars())
+    capture("Selected shelf video")
+    device.orientation = pad ? .portrait : .landscapeLeft
+    let cancel = app.buttons["Cancel selection"].firstMatch
+    let settled = NSPredicate { _, _ in
+      (app.frame.height > app.frame.width) == pad && cancel.exists && cancel.isHittable
+        && app.frame.contains(cancel.frame)
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
+                                  timeout: 6), .completed)
+    XCTAssertTrue(book.isSelected)
+    XCTAssertTrue(showsBars())
+    capture("Rotated video selection")
+    cancel.tap()
+    XCTAssertFalse(book.isSelected)
+    XCTAssertTrue(app.buttons["Actions for Color bars"].firstMatch.isHittable)
+  }
+
+  private func launchVideoShelf() throws -> XCUIApplication {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleVideo"]
@@ -5202,6 +5278,12 @@ extension MobileTests {
     app.launch()
     let book = app.buttons["book-Color bars"]
     XCTAssertTrue(book.waitForExistence(timeout: 12))
+    return app
+  }
+
+  private func openSampleVideo() throws -> XCUIApplication {
+    let app = try launchVideoShelf()
+    let book = app.buttons["book-Color bars"]
     book.tap()
     let excerpt = app.buttons["Excerpt 30s"]
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: excerpt)

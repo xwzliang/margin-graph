@@ -135,8 +135,14 @@ device builds. The Mac app still builds through Swift Package Manager.
   its provider allows it. **Add PDF & Open Study** imports it on demand.
   Use **Locate PDF…** if access expires. Deleting the entry clears its local
   PDF bookmark and current library link, leaving the PDF and notebook intact.
-- Open **Document** to see the Mac folder hierarchy, PDF covers and
-  reading positions. Sort by title or recent opens. In wide windows use
+- Open **Document** to see the Mac folder hierarchy, covers and reading
+  positions. Videos show a poster frame when available. Audio and files
+  without a preview show their format icon and title. The badge at the top
+  right counts cards. Below paged documents, iOS uses the Mac cloud icon's
+  space for the saved page and a progress line. The library is stored locally.
+  The menu button extends into the gap below the title for easier tapping.
+  During selection the floating toolbar replaces individual cover actions.
+  Sort by title or recent opens. In wide windows use
   **Folder: All Documents** or the current folder name to jump to a folder.
   When the path fits, tap any parent in it to go back. In compact windows
   choose **Folder actions → Folders…** to browse the same hierarchy.

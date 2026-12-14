@@ -1,3 +1,4 @@
+import AVFoundation
 import PDFKit
 import SwiftUI
 
@@ -194,40 +195,97 @@ struct ShelfDeletion: Sendable {
   }
 }
 
-private actor Covers {
+actor Covers {
   static let shared = Covers()
   private let cache = NSCache<NSURL, UIImage>()
-  init() { cache.countLimit = 80 }
-  func image(_ url: URL) -> UIImage? {
+
+  init() {
+    cache.countLimit = 80
+    cache.totalCostLimit = 32 * 1024 * 1024
+  }
+
+  func image(_ url: URL, video: Bool) async -> UIImage? {
+    guard !Task.isCancelled else { return nil }
     if let image = cache.object(forKey: url as NSURL) { return image }
-    guard !Task.isCancelled, let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
-    let image = page.thumbnail(of: CGSize(width: 340, height: 420), for: .cropBox)
-    cache.setObject(image, forKey: url as NSURL)
+    let size = CGSize(width: 340, height: 420)
+    let image: UIImage
+    if video {
+      let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+      generator.appliesPreferredTrackTransform = true
+      generator.maximumSize = size
+      // Use the Mac's one-second poster where possible, including for
+      // variable-frame-rate footage. Very short clips may only have frame 0.
+      var poster: CGImage?
+      for time in [CMTime(seconds: 1, preferredTimescale: 600), .zero] {
+        guard !Task.isCancelled else { return nil }
+        if let frame = try? await generator.image(at: time) {
+          poster = frame.image
+          break
+        }
+      }
+      guard let poster else { return nil }
+      image = UIImage(cgImage: poster)
+    } else {
+      guard let pdf = PDFDocument(url: url), let page = pdf.page(at: 0) else { return nil }
+      let box: PDFDisplayBox = page.bounds(for: .cropBox).isEmpty ? .mediaBox : .cropBox
+      image = page.thumbnail(of: size, for: box)
+    }
+    guard !Task.isCancelled else { return nil }
+    if let bitmap = image.cgImage {
+      cache.setObject(image, forKey: url as NSURL, cost: bitmap.bytesPerRow * bitmap.height)
+    }
     return image
   }
 }
 
-struct ShelfTitle: View {
-  let title: String
-  @ScaledMetric(relativeTo: .caption) private var size: CGFloat = 11
+struct ShelfReadingPosition: Equatable {
+  let page: Int
+  let total: Int
+  var fraction: Double { Double(page) / Double(total) }
+
+  init?(_ book: Document) {
+    guard !book.isMedia, book.totalPages > 0 else { return nil }
+    total = book.totalPages
+    page = min(total - 1, max(0, book.lastPageIndex)) + 1
+  }
+}
+
+private struct ShelfBookDetail: View {
+  let book: Document
+  @ScaledMetric(relativeTo: .caption2) private var size: CGFloat = 9.5
+
   var body: some View {
-    Text(title).font(.system(size: size)).lineLimit(2).multilineTextAlignment(.center)
-      .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
+    if let position = ShelfReadingPosition(book) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text("Page \(position.page) of \(position.total)")
+          .font(.system(size: size)).monospacedDigit()
+          .foregroundStyle(.secondary)
+        GeometryReader { geometry in
+          Capsule().fill(Color.secondary.opacity(0.18))
+            .overlay(alignment: .leading) {
+              Capsule().fill(Color.accentColor).frame(width: geometry.size.width * position.fraction)
+            }
+        }.frame(height: 2).accessibilityHidden(true)
+      }
+    } else {
+      Text(book.documentType.uppercased()).foregroundStyle(.secondary)
+    }
   }
 }
 
 struct ShelfGrid<Content: View>: View {
   @Environment(\.colorScheme) private var scheme
   var topPadding = ShelfLayout.padding
+  var footerInset: CGFloat = 0
   @ViewBuilder let content: () -> Content
   var body: some View {
     GeometryReader { geometry in
       // Retain two full columns on compact phones when only the margins need to shrink.
       let margin = min(ShelfLayout.padding, max(8, (geometry.size.width - 320) / 2))
       ScrollView {
-        LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
+        LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing - footerInset) {
           content()
-        }.padding(.horizontal, margin).padding(.top, topPadding).padding(.bottom, ShelfLayout.padding)
+        }.padding(.horizontal, margin).padding(.top, topPadding).padding(.bottom, ShelfLayout.padding - footerInset)
       }
     }.background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
   }
@@ -237,46 +295,27 @@ struct ShelfCover: View {
   @EnvironmentObject private var store: Store
   let book: Document?
   var notebookCount: Int? = nil
-  @State private var cover: UIImage?
+  @State private var loaded: (url: URL, image: UIImage)?
+
   var body: some View {
-    let url = book.map { store.library.source($0) }
-    let icon = book?.documentType == "audio" ? "waveform.circle.fill"
-      : book?.isMedia == true ? "film.fill" : "book.closed.fill"
-    Group {
+    let source = book.flatMap { $0.documentType == "audio" ? nil : store.library.source($0) }
+    let thumbnail = loaded.flatMap { $0.url == source ? Image(uiImage: $0.image) : nil }
+    ZStack {
       if let notebookCount {
-        ShelfNotebookCover(thumbnail: cover.map { Image(uiImage: $0) }, cardCount: notebookCount)
-      } else {
-        RoundedRectangle(cornerRadius: 4).fill(MarginNoteTheme.canvasBackground)
-          .frame(height: 180)
-          .overlay {
-            if let cover {
-              Image(uiImage: cover).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 4))
-            } else {
-              Image(systemName: icon).font(.system(size: 38)).foregroundStyle(.gray)
-            }
-          }
-          .overlay(alignment: .topLeading) {
-            if let book {
-              DocumentFormatStyle(book.documentType).badge
-            }
-          }
-          .shadow(color: .black.opacity(0.12), radius: 4, y: 2).accessibilityHidden(true)
-          .overlay(alignment: .topTrailing) {
-            if let book, let count = store.documentCounts[book.md5], count > 0 {
-              Text(String(count)).font(.system(size: 9, weight: .semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 5).padding(.vertical, 3)
-                .background(MarginNoteTheme.badgeGray.opacity(0.85), in: RoundedRectangle(cornerRadius: 2))
-                .padding(5)
-            }
-          }
+        ShelfNotebookCover(thumbnail: thumbnail, cardCount: notebookCount)
+      } else if let book {
+        ShelfDocumentCover(title: book.title, format: DocumentFormatStyle(book.documentType),
+                           cardCount: store.documentCounts[book.md5, default: 0], thumbnail: thumbnail)
       }
-    }.accessibilityHidden(true)
-      .task(id: url) {
-        cover = nil
-        guard let url, book?.isMedia == false else { return }
-        let image = await Covers.shared.image(url)
-        if !Task.isCancelled { cover = image }
-      }
+    }
+    .accessibilityHidden(true)
+    .task(id: source) {
+      guard loaded?.url != source else { return }
+      loaded = nil
+      guard let source, let image = await Covers.shared.image(source, video: book?.documentType == "video"),
+            !Task.isCancelled else { return }
+      loaded = (source, image)
+    }
   }
 }
 
@@ -287,6 +326,7 @@ struct Bookshelf: View {
   @State private var opened: UUID?
   @State private var share: SharedFile?
   @Binding var shelfMenu: ShelfMenuRequest?
+  @Environment(\.colorScheme) private var scheme
   private struct LibrarySelection: Identifiable {
     let id = UUID()
     let books: [Document]
@@ -423,20 +463,6 @@ struct Bookshelf: View {
     }
   }
 
-  private func coverActions(_ target: ShelfMenuRequest.Target, title: String) -> some View {
-    let active = shelfMenu?.target == target
-    return Button { present(target) } label: {
-      Image(systemName: "ellipsis").font(.system(size: 10, weight: .bold))
-        .foregroundStyle(.secondary.opacity(0.75))
-        .frame(width: 22, height: 16)
-        .background(active ? Color.secondary.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 3))
-        .shelfAnchor(active)
-        .frame(width: 44, height: 44).contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(title)
-  }
-
   @ViewBuilder private func bookContext(_ book: Document) -> some View {
     Button("Open", systemImage: "book") { open(book) }
     Divider()
@@ -480,7 +506,7 @@ struct Bookshelf: View {
         studySelection = LibrarySelection(books: books)
       } label: {
         HStack(spacing: 5) {
-          Image(systemName: "book.fill")
+          Image(systemName: "book.fill").font(.system(size: 12))
           if !compact { Text("Add to Study…") }
         }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
       }
@@ -490,13 +516,13 @@ struct Bookshelf: View {
       Divider().frame(height: 18)
       Button { present(.selection) } label: {
         HStack(spacing: 5) {
-          Image(systemName: "folder")
+          Image(systemName: "folder").font(.system(size: 12))
           if !compact { Text("Move to…").fixedSize() }
           Image(systemName: "chevron.up").font(.system(size: 8, weight: .semibold))
         }
         .fixedSize()
         .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+        .background(Color.secondary.opacity(shelfMenu?.target == .selection ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 6))
         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
       }.fixedSize().accessibilityLabel("Move to…").disabled(count == 0)
         .shelfAnchor(shelfMenu?.target == .selection)
@@ -511,7 +537,7 @@ struct Bookshelf: View {
         removing = ShelfDeletion(books: documents, folders: folders, hidden: hidden, batch: true)
       } label: {
         HStack(spacing: 5) {
-          Image(systemName: "trash")
+          Image(systemName: "trash").font(.system(size: 12))
           if !compact { Text("Delete") }
         }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
       }.foregroundStyle(count == 0 ? Color.secondary : Color.red)
@@ -526,7 +552,7 @@ struct Bookshelf: View {
     }
     .buttonStyle(.plain).font(.system(size: 12.5, weight: .medium))
     .padding(.horizontal, compact ? 8 : 20)
-    .background(Color(uiColor: .secondarySystemBackground).opacity(0.96), in: shape)
+    .background((scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.98)).opacity(0.96), in: shape)
     .background(.ultraThinMaterial, in: shape)
     .overlay(shape.stroke(Color.black.opacity(0.1), lineWidth: 0.75).allowsHitTesting(false))
     .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
@@ -676,9 +702,9 @@ struct Bookshelf: View {
         Button("Up one level", systemImage: "arrow.up") { navigate(tree.parent(folder.id)) }
           .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal)
       }
-      ShelfGrid(topPadding: short && selecting ? 8 : ShelfLayout.padding) {
+      ShelfGrid(topPadding: short && selecting ? 8 : ShelfLayout.padding, footerInset: ShelfLayout.footerExtraHeight) {
         ForEach(folders) { child in
-          VStack(spacing: 4) {
+          VStack(spacing: 0) {
             Button {
               if selecting {
                 if !selectedFolders.insert(child.id).inserted { selectedFolders.remove(child.id) }
@@ -688,23 +714,19 @@ struct Bookshelf: View {
                 ShelfFolderCover(itemCount: counts[child.id, default: 0])
                   .environment(\.colorScheme, .light)
                   .shelfSelection(enabled: selecting, selected: selectedFolders.contains(child.id), cornerRadius: 6)
-                ShelfTitle(title: searching ? tree.title(child.id) : child.name)
+                ShelfTitle(title: searching ? tree.title(child.id) : child.name, folder: true)
               }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("folder-" + child.name)
               .accessibilityAddTraits(selectedFolders.contains(child.id) ? .isSelected : [])
-            if !selecting {
-              HStack {
-                let count = counts[child.id, default: 0]
-                Text("\(count) \(count == 1 ? "item" : "items")")
-                  .font(.system(size: 9.5)).foregroundStyle(.secondary.opacity(0.75))
-                Spacer(minLength: 0)
-                coverActions(.folder(child.id), title: "Actions for folder " + child.name)
-              }
+            ShelfFooter(active: shelfMenu?.target == .folder(child.id), label: "Actions for folder " + child.name,
+                        action: { present(.folder(child.id)) }, selecting: selecting) {
+              let count = counts[child.id, default: 0]
+              Text("\(count) \(count == 1 ? "item" : "items")").foregroundStyle(.secondary.opacity(0.75))
             }
-          }
+          }.frame(width: ShelfLayout.coverWidth)
         }
         ForEach(books) { book in
-          VStack(spacing: 4) {
+          VStack(spacing: 0) {
             Button {
               if selecting {
                 if !selected.insert(book.id).inserted { selected.remove(book.id) }
@@ -721,20 +743,11 @@ struct Bookshelf: View {
                 if !selecting { bookContext(book) }
               }
               .menuOrder(.fixed)
-            HStack {
-              if !book.isMedia && book.totalPages > 0 {
-                let page = min(book.totalPages, max(1, book.lastPageIndex + 1))
-                VStack(alignment: .leading, spacing: 3) {
-                  Text("Page \(page) of \(book.totalPages)")
-                  ProgressView(value: Double(page), total: Double(book.totalPages))
-                }
-              } else { Text(book.documentType.uppercased()) }
-              Spacer(minLength: 0)
-              if !selecting {
-                coverActions(.book(book.id), title: "Actions for " + book.title)
-              }
-            }.font(.caption).foregroundStyle(.secondary)
-          }
+            ShelfFooter(active: shelfMenu?.target == .book(book.id), label: "Actions for " + book.title,
+                        action: { present(.book(book.id)) }, selecting: selecting) {
+              ShelfBookDetail(book: book)
+            }
+          }.frame(width: ShelfLayout.coverWidth)
         }
       }.overlay {
         if books.isEmpty && folders.isEmpty {

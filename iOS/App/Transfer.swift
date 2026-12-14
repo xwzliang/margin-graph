@@ -153,10 +153,6 @@ struct Library: Identifiable {
   }
 }
 
-extension Document {
-  var isMedia: Bool { documentType == "video" || documentType == "audio" }
-}
-
 func withFile<T>(_ url: URL, _ action: () throws -> T) rethrows -> T {
   let scoped = url.startAccessingSecurityScopedResource()
   defer { if scoped { url.stopAccessingSecurityScopedResource() } }

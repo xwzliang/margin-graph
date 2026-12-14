@@ -208,6 +208,120 @@ struct ShelfDropOutline: View {
     }
 }
 
+struct ShelfTitle: View {
+    let title: String
+    var folder = false
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .caption) private var scale: CGFloat = 1
+    #else
+    private let scale: CGFloat = 1
+    #endif
+
+    var body: some View {
+        Text(verbatim: title)
+            .font(.system(size: (folder ? 11.5 : 11) * scale, weight: folder ? .medium : .regular))
+            .foregroundStyle(.primary)
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 28 * scale, alignment: .top)
+    }
+}
+
+struct ShelfDocumentCover: View {
+    let title: String
+    let format: DocumentFormatStyle
+    let cardCount: Int
+    let thumbnail: Image?
+
+    private var placeholder: String {
+        switch format.docType {
+        case "video": "film.fill"
+        case "audio": "waveform.circle.fill"
+        case "pdf", "": "book.closed.fill"
+        default: format.symbol
+        }
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4)
+            .fill(Color(red: 0.93, green: 0.91, blue: 0.86))
+            .frame(height: ShelfLayout.coverHeight)
+            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+            .overlay {
+                if let thumbnail {
+                    thumbnail.resizable().scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                } else {
+                    VStack(spacing: 8) {
+                        Image(systemName: placeholder)
+                            .font(.system(size: 38))
+                            .foregroundStyle(.secondary.opacity(0.6))
+                        Text(verbatim: title)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                            .padding(.horizontal, 10)
+                    }
+                    .environment(\.colorScheme, .light)
+                }
+            }
+            .overlay(alignment: .topLeading) { format.badge }
+            .overlay(alignment: .topTrailing) {
+                if cardCount > 0 {
+                    Text(String(cardCount))
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 3)
+                        .background(MarginNoteTheme.badgeGray.opacity(0.85), in: RoundedRectangle(cornerRadius: 2))
+                        .padding(5)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: format.docType.uppercased()))
+            .accessibilityValue(cardCount > 0 ? "\(cardCount) \(cardCount == 1 ? "card" : "cards")" : "")
+    }
+}
+
+// Keep the visible footer 6 points below the title. The extra mobile tap
+// area extends into the grid gap, without touching the title or next cover.
+struct ShelfFooter<Detail: View>: View {
+    let active: Bool
+    let label: String
+    let action: () -> Void
+    var selecting = false
+    @ViewBuilder let detail: () -> Detail
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            detail()
+                .font(.system(size: 9.5))
+                .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
+                .padding(.leading, 4)
+                .padding(.top, 6)
+            Button(action: action) {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary.opacity(0.75))
+                    .frame(width: 22, height: 16)
+                    .background(active ? Color.secondary.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 3))
+                    .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { active ? $0 : nil }
+                    .padding(.trailing, 4).padding(.top, 6)
+                    #if os(iOS)
+                    .frame(width: 44, height: 44, alignment: .topTrailing)
+                    #endif
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: label))
+            .opacity(selecting ? 0 : 1)
+            .allowsHitTesting(!selecting)
+            .accessibilityHidden(selecting)
+        }
+    }
+}
+
 struct ShelfFolderCover: View {
     let itemCount: Int
 
@@ -224,7 +338,7 @@ struct ShelfFolderCover: View {
                         endPoint: .bottom
                     )
                 )
-                .frame(height: 180)
+                .frame(height: ShelfLayout.coverHeight)
                 .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
 
             VStack(spacing: 12) {
@@ -536,9 +650,12 @@ struct ShelfHeaderLabel: View {
 }
 
 enum ShelfLayout {
+    static let coverWidth: CGFloat = 148
+    static let coverHeight: CGFloat = 180
+    static let footerExtraHeight: CGFloat = 44 - (6 + 16)
     static let padding: CGFloat = 28
     static let rowSpacing: CGFloat = 28
-    static let columns = [GridItem(.adaptive(minimum: 148, maximum: 170), spacing: 24)]
+    static let columns = [GridItem(.adaptive(minimum: coverWidth, maximum: 170), spacing: 24)]
 }
 
 struct ReviewDeckGrid<Tile: View>: View {

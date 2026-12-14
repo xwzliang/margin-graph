@@ -30,6 +30,7 @@ public struct Document: Codable, Hashable, Sendable, Identifiable {
     public var mindPanY: Double?
     public var mindZoomScale: Double?
     public var documentType: String
+    public var isMedia: Bool { documentType == "video" || documentType == "audio" }
     public var folderId: UUID?
 
     public init(

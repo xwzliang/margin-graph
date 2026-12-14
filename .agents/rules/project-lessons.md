@@ -3879,3 +3879,20 @@ Add to Study availability from the books reachable below it, guarding
 against cyclic legacy parents. Use the same hierarchy when validating
 a move in the transaction. Keep the source shelf open for moves from
 a cover or a selection and navigate out when moving the open folder.
+
+### Document shelf artwork and touch targets
+
+An adaptive grid column can be wider than the cover. Center the 148-point
+card in its column on both platforms. Give the mobile ellipsis its own
+44-point square below the title, with the visible glyph inset 4 points
+from the trailing edge and 6 from the top. Subtract the extra invisible
+height from the grid gap and bottom padding. Check the anchor against the
+glyph center. A measured 44-point row can round to 43.99999999999994.
+
+Keep the thumbnail task on a stable parent, tie the image to its actual
+source URL, and bound the decoded cache by byte cost. For video use the
+preferred track transform and try the start if the one-second frame fails.
+Only cache successful decodes. Check the actual color pattern on a video
+cover after selection and rotation. Wait for the new window orientation
+and a hittable toolbar before tapping. The simulator can report the new
+orientation while its screenshot still shows the previous layout.
