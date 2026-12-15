@@ -166,6 +166,9 @@ class TransferTests(unittest.TestCase):
             data = b"%PDF-1.7\nactive rendering"
             (converted / (digest + ".pdf")).write_bytes(data)
             (root / "fixed.PDF").write_bytes(data)
+            # Mac catalogs older binary Word files as docx too. Keep these PDF-only.
+            (root / "legacy.doc").write_bytes(b"legacy document")
+            (root / "fixed.source_path").write_text(str(root / "legacy.doc"))
             (root / "original.epub").write_bytes(b"raw ebook")
             (converted / ("c" * 32 + "_old.pdf")).write_bytes(data)
             (converted / ("d" * 32 + ".pdf")).write_bytes(b"not a PDF")
@@ -200,7 +203,8 @@ class TransferTests(unittest.TestCase):
     def test_book_round_trip_keeps_original_and_active_pagination(self):
         formats = [("epub", ".epub", ".epub"), ("markdown", ".Markdown", ".md"), ("text", ".TEXT", ".txt"),
                    ("html", ".HTML", ".html"), ("html", ".HTM", ".htm"), ("html", ".xhtml", ".xhtml"),
-                   ("html", ".webarchive", ".webarchive"), ("rtf", ".RTF", ".rtf"), ("comic", ".CBZ", ".cbz"), ("fb2", ".FB2", ".fb2"), ("fb2", ".fb2.zip", ".zfb2"), ("fb2", ".ZFB2", ".zfb2")]
+                   ("html", ".webarchive", ".webarchive"), ("rtf", ".RTF", ".rtf"), ("comic", ".CBZ", ".cbz"), ("docx", ".DOCX", ".docx"),
+                   ("fb2", ".FB2", ".fb2"), ("fb2", ".fb2.zip", ".zfb2"), ("fb2", ".ZFB2", ".zfb2")]
         for kind, ext, canonical in formats:
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -209,6 +213,9 @@ class TransferTests(unittest.TestCase):
                 if kind == "epub":
                     with zipfile.ZipFile(original, "w") as archive:
                         archive.writestr("META-INF/container.xml", "<container/>")
+                elif kind == "docx":
+                    fixture = Path(__file__).resolve().parents[1] / "iOS/Tests/Fixtures/Tide survey.docx"
+                    original.write_bytes(fixture.read_bytes())
                 elif canonical == ".zfb2":
                     with zipfile.ZipFile(original, "w") as archive:
                         archive.writestr("book.fb2", "<FictionBook/>")

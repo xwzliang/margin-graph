@@ -1020,7 +1020,9 @@ catalog PDF path and the active document-hash PDF in the adjacent Documents
 folder or the Mac app's Documents store. For a custom conversion directory,
 add `--documents "/path/to/Documents"`. Open unconverted books on Mac
 before packing a catalog so its existing page references have a PDF.
-For FictionBook, EPUB, Markdown and plain text the helper also carries the original when available.
+For FictionBook, EPUB, Markdown, plain text, HTML, Safari Web Archive,
+RTF, CBZ and Word (.docx), the helper also carries the original when
+available. Legacy Word (.doc) files travel as rendered PDFs only.
 If only the PDF arrived, import the matching original in Files to attach it by hash.
 Restoring on Mac keeps the active PDF and puts the original beside it without
 triggering automatic repagination. Independently rendered Mac and mobile

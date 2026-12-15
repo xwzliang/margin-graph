@@ -1544,6 +1544,13 @@ Documents/<md5>.pdf rendering. Preserve the catalog format and digest.
 A different layout variant can shift page anchors, and raw ebook bytes
 cannot be opened by PDFKit. Check the PDF header before copying a conversion.
 
+Check the Mac helper in both directions when a mobile reader supports
+a new source type. The iOS folder test kept the DOCX, but the Mac helper
+silently dropped it while copying the PDF. Exercise pack, restore and
+repack with the actual Word fixture and compare both files byte for byte.
+Mac uses the docx catalog type for legacy .doc files too. Keep those
+PDF-only so the mobile reader never offers to reflow a binary Word file.
+
 ### PDF card navigation on mobile
 
 Use valid desktop excerpt segment rectangles first, with legacy highlight

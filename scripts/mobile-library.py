@@ -195,7 +195,10 @@ def rendered_book(path, digest, directories):
 
 
 BOOK_SUFFIXES = {"epub": (".epub",), "markdown": (".md", ".markdown"), "text": (".txt", ".text"),
-                 "html": (".html", ".htm", ".xhtml", ".webarchive"), "rtf": (".rtf",), "comic": (".cbz",), "fb2": (".fb2", ".zfb2", ".fb2.zip")}
+                 "html": (".html", ".htm", ".xhtml", ".webarchive"), "rtf": (".rtf",),
+                 "comic": (".cbz",), "fb2": (".fb2", ".zfb2", ".fb2.zip"),
+                 # Mac also catalogs legacy .doc as docx. Only OOXML can reflow on mobile.
+                 "docx": (".docx",)}
 
 
 def book_original(catalog, rendered, kind):
