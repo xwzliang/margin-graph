@@ -7191,7 +7191,19 @@ extension MobileTests {
   }
 
   func testMapTapBlankPaperClearsSelection() {
+    checkMapDeselection(in: .portrait)
+  }
+
+  func testMapTapBlankPaperClearsSelectionInLandscape() {
+    checkMapDeselection(in: .landscapeLeft)
+  }
+
+  private func checkMapDeselection(in orientation: UIDeviceOrientation) {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
@@ -7206,16 +7218,25 @@ extension MobileTests {
     card.tap()
     XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
     XCTAssertTrue(card.isSelected)
-    captureNotebookShelf("Map selected")
+    let suffix = orientation.isLandscape ? " landscape" : ""
+    captureNotebookShelf("Map selected" + suffix)
 
-    let paper = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2))
+    // In landscape the floating action row can move above the card
+    // after a pan. Use the blank strip beside the layer picker.
+    let picker = app.buttons["Mind maps"].firstMatch.frame
+    let point = CGPoint(x: picker.minX - 32, y: picker.midY)
+    XCTAssertTrue(canvas.frame.contains(point))
+    XCTAssertFalse(card.frame.contains(point))
+    let paper = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y))
     paper.press(forDuration: 0.1, thenDragTo: paper.withOffset(CGVector(dx: 0, dy: 55)),
                 withVelocity: .slow, thenHoldForDuration: 0.4)
     XCTAssertTrue(card.isSelected)
     let before = card.frame
+    XCTAssertFalse(before.contains(point))
+    XCTAssertFalse(app.buttons["New sibling"].firstMatch.frame.contains(point))
     paper.tap()
     XCTAssertTrue(toolbar.waitForNonExistence(timeout: 3))
-    captureNotebookShelf("Map deselected")
+    captureNotebookShelf("Map deselected" + suffix)
     XCTAssertFalse(card.isSelected)
     XCTAssertEqual(card.frame.midX, before.midX, accuracy: 2)
     XCTAssertEqual(card.frame.midY, before.midY, accuracy: 2)

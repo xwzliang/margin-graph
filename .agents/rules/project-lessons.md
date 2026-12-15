@@ -2352,6 +2352,11 @@ pans and card taps still work. When selection becomes nil, avoid scrolling to
 the first card used as a keyboard navigation fallback. Check the card's
 accessibility selection trait as well as toolbar visibility after a paper tap.
 
+For the pan and deselect test, choose paper beside the layer picker.
+A percentage of the canvas can land on New Sibling after the action row
+flips above the selected card in a short landscape split. Check the tap
+against the current card and button frames after the pan.
+
 ## EPUB import and reading appearance
 
 - Share the XML reading order, typography controls and CSS across platforms.
