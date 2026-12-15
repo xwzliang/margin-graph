@@ -362,12 +362,16 @@ public enum PDFHighlightResolver {
         return sortInReadingOrder(result)
     }
 
-    static func lineRectsFromEndpoints(for card: NoteCard, in document: PDFDocument) -> [HighlightRect] {
+    static func selectionFromEndpoints(for card: NoteCard, in document: PDFDocument) -> PDFSelection? {
         guard let page = card.startPage, let start = card.startPos, let end = card.endPos,
               page != (card.endPage ?? page) || start != end,
-              start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite,
-              let selection = selection(in: document, startPage: page, startPoint: start,
-                                        endPage: card.endPage ?? page, endPoint: end) else { return [] }
+              start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite else { return nil }
+        return selection(in: document, startPage: page, startPoint: start,
+                         endPage: card.endPage ?? page, endPoint: end)
+    }
+
+    static func lineRectsFromEndpoints(for card: NoteCard, in document: PDFDocument) -> [HighlightRect] {
+        guard let selection = selectionFromEndpoints(for: card, in: document) else { return [] }
         return lineRects(from: selection, document: document)
     }
 

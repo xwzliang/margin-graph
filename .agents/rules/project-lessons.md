@@ -1563,9 +1563,17 @@ Keep whole-book matching for EPUB reflow separate because pagination
 can change there.
 
 Only recover a unique match on the recorded page. Respect invalid
-endpoints, explicit rectangles, images, media and separate passages.
+endpoints, explicit rectangles, media and separate passages.
 Use the same lines for display, taps, handles and merging. Leave the
 original PDF and database untouched until an edit, then check undo.
+
+An imported image can accompany a real PDF passage even without a crop.
+Verify the source PDF hash and the actual readable selection against the
+stored excerpt before offering taps or resize handles. Never infer a crop
+for import deduplication. Keep the original crop as a hit target when one
+exists. Leave whole-page OCR, ambiguous quotes and reflowed image links
+alone. Check the original package and an edited round trip. The exporter
+may fill an absent end page with the start page.
 
 Use valid desktop excerpt segment rectangles first, with legacy highlight
 rectangles as fallback. Build the page hit index alongside the annotations

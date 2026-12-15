@@ -1573,6 +1573,114 @@ final class StudyTests: XCTestCase {
 }
 
 extension StudyTests {
+  @MainActor func testNativeImageQuoteNavigationResizeAndUndo() async throws {
+    let input = try sampleMarginNote(in: library.root, extraPath: "Unknown/attachment.bin")
+    let source = Library(stagingIn: library.root)
+    let (db, _) = try await source.importMarginNote(input)
+    let book = try XCTUnwrap(db.allDocuments().first)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let card = try XCTUnwrap(db.cardsForTopic(id: topic.id).first { $0.title == "Archive card" })
+    let image = try XCTUnwrap(source.imageURL(XCTUnwrap(card.highlightPicHash)))
+    let bytes = try Data(contentsOf: image)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    pages.show(book, library: source, cards: [card], page: 0)
+    let pdf = try XCTUnwrap(pages.view.document)
+    let page = try XCTUnwrap(pdf.page(at: 1))
+    XCTAssertTrue(card.lines(in: pdf).isEmpty)
+    let lines = try XCTUnwrap(pages.resolvedTextLines[card.id])
+    let line = try XCTUnwrap(lines.first)
+    XCTAssertEqual(page.selection(for: line.bounds)?.string, "Active recall")
+    XCTAssertEqual(page.annotations.count, 1)
+    pages.reveal(card)
+    pages.view.layoutIfNeeded()
+    XCTAssertEqual(pages.page, 1)
+    let point = pages.view.convert(CGPoint(x: line.bounds.midX, y: line.bounds.midY), from: page)
+    XCTAssertEqual(pages.hits(at: point), [card.id])
+    XCTAssertEqual(try exportedBytes(.document(book.id), library: source, db: db), try Data(contentsOf: input))
+    let passage = try XCTUnwrap(HighlightPassage.passages(for: card, in: pdf, resolvedTextLines: lines).first)
+    let word = try XCTUnwrap(pdf.findString("Active", withOptions: []).first)
+    let edit = try XCTUnwrap(passage.edit(selection: word, in: pdf))
+    try edit.apply(in: db, forward: true)
+    let changed = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertEqual(changed.highlightText, "Active")
+    XCTAssertEqual(changed.highlightPicHash, card.highlightPicHash)
+    pages.mark([changed])
+    XCTAssertEqual(pages.resolvedTextLines[card.id], changed.highlightRects)
+    try edit.apply(in: db, forward: false)
+    var restored = try XCTUnwrap(db.getCard(id: card.id))
+    XCTAssertTrue(restored.highlightRects.isEmpty)
+    XCTAssertNil(restored.startPos)
+    XCTAssertNil(restored.endPage)
+    pages.mark([restored])
+    XCTAssertEqual(pages.resolvedTextLines[card.id], lines)
+    XCTAssertEqual(try Data(contentsOf: image), bytes)
+
+    restored.notesText = "Keep this change"
+    try db.updateCard(restored)
+    let package = try source.exportPackage(.document(book.id), db: db)
+    defer { try? FileManager.default.removeItem(at: package.url.deletingLastPathComponent()) }
+    let copy = Library(stagingIn: library.root)
+    let (reopened, _) = try await copy.importMarginNote(package.url)
+    let imported = try XCTUnwrap(reopened.getCard(id: card.id))
+    XCTAssertEqual(imported.notesText, restored.notesText)
+    XCTAssertEqual(imported.endPage, 1)
+    pages.show(try XCTUnwrap(reopened.allDocuments().first), library: copy, cards: [imported])
+    XCTAssertEqual(pages.resolvedTextLines[card.id], lines)
+  }
+
+  @MainActor func testImageQuoteRejectsAmbiguousOrUnrelatedText() async throws {
+    let db = try Database(inMemory: true)
+    let file = library.root.appending(path: "Captions.pdf")
+    try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 600)).writePDF(to: file) { ctx in
+      ctx.beginPage()
+      for (index, text) in ["Same caption", "Different", "Same caption"].enumerated() {
+        text.draw(at: CGPoint(x: 25, y: 55 + index * 50), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+      }
+    }
+    let book = try await library.importSource(file, db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    let card = NoteCard(topicId: topic.id, bookMD5: book.md5, highlightText: "Same caption",
+                        startPage: 0, highlightPicHash: try library.saveImage(sampleChart()))
+    pages.show(book, library: library, cards: [card])
+    let pdf = try XCTUnwrap(pages.view.document)
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let box = try XCTUnwrap(pdf.findString("Same caption", withOptions: []).last).bounds(for: page)
+    let tap = pages.view.convert(CGPoint(x: box.midX, y: box.midY), from: page)
+    XCTAssertTrue(page.annotations.isEmpty)
+    var endpoint = card
+    endpoint.startPos = CGPoint(x: box.minX + 1, y: box.midY)
+    endpoint.endPos = CGPoint(x: box.maxX - 1, y: box.midY)
+    pages.mark([endpoint])
+    XCTAssertEqual(pages.resolvedTextLines[card.id]?.first?.bounds, box)
+    XCTAssertEqual(pages.hits(at: tap), [card.id])
+    endpoint.highlightText = "Different"
+    pages.mark([endpoint])
+    XCTAssertTrue(pages.hits(at: tap).isEmpty)
+    let whole = try XCTUnwrap(page.selection(for: page.bounds(for: .cropBox)))
+    let fullText = PDFHighlightResolver.normalizeExcerptParagraphs(whole)
+    for text in ["Different", "different", "Corrected OCR", fullText, ""] {
+      var candidate = card
+      candidate.highlightText = text
+      pages.mark([candidate])
+      XCTAssertEqual(page.annotations.count, text == "Different" ? 1 : 0, text)
+      XCTAssertEqual(pages.resolvedTextLines[card.id] != nil, text == "Different", text)
+    }
+    let exclusions: [(inout NoteCard) -> Void] = [
+      { $0.startPos = .zero }, { $0.endPage = 1 }, { $0.videoStartTime = 1 },
+      { $0.bookMD5 = "other" }, { $0.excerptSegments = [ExcerptSegment(text: "Different")] },
+    ]
+    for exclude in exclusions {
+      var excluded = card
+      excluded.highlightText = "Different"
+      exclude(&excluded)
+      pages.mark([excluded])
+      XCTAssertTrue(page.annotations.isEmpty)
+    }
+  }
+
   @MainActor func testCapturedTextHandlesPreserveImageAndRestoreCrop() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
@@ -1777,7 +1885,7 @@ extension StudyTests {
       XCTAssertLessThan(pixel[1], 80, "rotation " + String(rotation))
       let mark = try XCTUnwrap(PDFCaptureRegion(page: page, from: blue.origin, to: CGPoint(x: blue.maxX, y: blue.maxY)))
       let annotated = try mark.excerpt(in: pages.view, book: book, topic: topic.id, library: library)
-      XCTAssertNil(HighlightPassage.imageTextLines(for: annotated, anchors: annotated.highlightRects, in: pages.view))
+      XCTAssertNil(HighlightPassage.imageTextLines(for: annotated, anchors: annotated.highlightRects, in: pages.view, book: book))
       let path = try XCTUnwrap(library.imageURL(XCTUnwrap(annotated.highlightPicHash)))
       let color = averageColor(try XCTUnwrap(UIImage(contentsOfFile: path.path)?.cgImage))
       XCTAssertGreaterThan(color[2], 180)
@@ -6935,6 +7043,7 @@ extension StudyTests {
     let reader = Pages()
     reader.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
     reader.show(book, library: copy, cards: cards, page: 0)
+    XCTAssertNil(reader.resolvedTextLines[card.id], "A rendered EPUB caption is only a page link")
     reader.reveal(passage)
     XCTAssertEqual(reader.page, pdf.pageCount - 1)
     XCTAssertTrue(reader.owners(of: passage.highlightRects).contains(passage.id))

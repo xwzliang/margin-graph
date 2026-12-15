@@ -4310,6 +4310,10 @@ extension MobileTests {
     checkSavedPDFHighlightActions("-samplePageQuote")
   }
 
+  func testImportedImageQuoteActions() {
+    checkSavedPDFHighlightActions("-sampleNativeRecovery")
+  }
+
   private func checkSavedPDFHighlightActions(_ fixture: String) {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -4319,18 +4323,25 @@ extension MobileTests {
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", fixture]
     app.launch()
+    let image = fixture == "-sampleNativeRecovery"
+    if image {
+      let folder = app.buttons["folder-Notebook"]
+      XCTAssertTrue(folder.waitForExistence(timeout: 12))
+      folder.tap()
+    }
     let book = app.buttons["book-Field notes"]
     XCTAssertTrue(book.wait(for: \.isHittable, toEqual: true, timeout: 15))
     book.tap()
     notebookDocumentAction("Adjust Highlight", in: app)
-    let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Legacy passage'")).firstMatch
+    let row = app.collectionViews.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", image ? "Archive card" : "Legacy passage")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 6))
     row.tap()
     let bar = app.scrollViews["Saved PDF highlight actions"]
     XCTAssertTrue(bar.waitForExistence(timeout: 6))
-    if fixture == "-samplePageQuote" {
+    if fixture == "-samplePageQuote" || image {
       let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-      shot.name = "Recovered page quote"
+      shot.name = image ? "Recovered image passage" : "Recovered page quote"
       shot.lifetime = .keepAlways
       add(shot)
     }
@@ -4357,6 +4368,18 @@ extension MobileTests {
     XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
     center.tap()
     XCTAssertTrue(bar.waitForExistence(timeout: 6))
+    if image {
+      let edit = bar.buttons["pdf-selection-Edit Card"]
+      for _ in 0..<4 {
+        if edit.exists && edit.isHittable && bar.frame.contains(edit.frame) { break }
+        bar.swipeLeft()
+      }
+      tapVisibleCenter(edit, in: app)
+      let preview = app.collectionViews["cardEditor.form"].images["Image excerpt"].firstMatch
+      XCTAssertTrue(preview.waitForExistence(timeout: 8))
+      XCTAssertTrue(app.frame.contains(preview.frame))
+      return
+    }
     bar.buttons["pdf-selection-As title"].tap()
     notebookDocumentAction("Cards on this page", in: app)
     let edited = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Active recall'")).firstMatch

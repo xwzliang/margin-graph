@@ -259,20 +259,24 @@ struct PDFSurface: UIViewRepresentable {
 }
 
 extension NoteCard {
-  // Only a single plain excerpt on a known page can stand in for missing
-  // geometry. Never reinterpret an invalid range, a caption or a timestamp.
-  private var quotePage: Int? {
+  // Only the reader can verify image text against the active PDF. Never
+  // treat a candidate as a saved crop or an already imported PDF mark.
+  private func quotePage(imageSource: Document? = nil) -> Int? {
     guard let startPage, endPage == nil || endPage == startPage,
           startPos == nil, endPos == nil, highlightRects.isEmpty, excerptSegments.isEmpty,
-          !highlightText.isEmpty, !(bookMD5 ?? "").isEmpty, (highlightPicHash ?? "").isEmpty,
+          !highlightText.isEmpty, !(bookMD5 ?? "").isEmpty,
           mediaType == "pdf", videoStartTime == nil, videoEndTime == nil else { return nil }
+    if !(highlightPicHash ?? "").isEmpty {
+      guard let imageSource, imageSource.documentType == "pdf", imageSource.md5 == bookMD5 else { return nil }
+    }
     return startPage
   }
 
-  static func resolvePageQuotes(_ cards: [NoteCard], in pdf: PDFDocument) -> [UUID: [HighlightRect]] {
+  static func resolvePageQuotes(_ cards: [NoteCard], in pdf: PDFDocument,
+                                imageSource: Document? = nil) -> [UUID: [HighlightRect]] {
     var groups: [Int: [NoteCard]] = [:]
     for card in cards {
-      if let index = card.quotePage { groups[index, default: []].append(card) }
+      if let index = card.quotePage(imageSource: imageSource) { groups[index, default: []].append(card) }
     }
     var result: [UUID: [HighlightRect]] = [:]
     for (index, group) in groups {
@@ -284,7 +288,7 @@ extension NoteCard {
   }
 
   func lines(in pdf: PDFDocument) -> [HighlightRect] {
-    if quotePage != nil { return Self.resolvePageQuotes([self], in: pdf)[id] ?? [] }
+    if quotePage() != nil { return Self.resolvePageQuotes([self], in: pdf)[id] ?? [] }
     func valid(_ r: HighlightRect) -> Bool {
       (0..<pdf.pageCount).contains(r.page) && r.width > 0 && r.height > 0
         && (r.x + r.width).isFinite && (r.y + r.height).isFinite && r.x.isFinite && r.y.isFinite
@@ -796,18 +800,21 @@ extension PDFView {
     guard let pdf = view.document, let book else { return }
     let matching = cards.filter { Database.bookHashesMatch($0.bookMD5 ?? "", book.md5) }
     sourceMarkup.update(matching, in: view)
-    resolvedTextLines = NoteCard.resolvePageQuotes(matching, in: pdf)
+    resolvedTextLines = NoteCard.resolvePageQuotes(matching, in: pdf, imageSource: book)
     for card in matching {
-      let lines = resolvedTextLines[card.id] ?? card.lines(in: pdf)
-      for r in lines { anchors[r.page, default: []].append((card.id, r.bounds, r.lassoPath)) }
+      var lines = resolvedTextLines[card.id] ?? card.lines(in: pdf)
       // Resolve once per annotation refresh, never during scrolling or
       // SwiftUI layout. Keep the full crop as the tap target until edited.
       var visible = lines
       if !(card.highlightPicHash ?? "").isEmpty {
-        let text = HighlightPassage.imageTextLines(for: card, anchors: lines, in: view)
+        let text = HighlightPassage.imageTextLines(for: card, anchors: lines, in: view, book: book)
+        // A case-folded search hit or nearby endpoint is only a candidate.
+        // Require the actual readable selection to reproduce the stored text.
+        if card.highlightRects.isEmpty && card.excerptSegments.isEmpty { lines = text ?? [] }
         resolvedTextLines[card.id] = text
         visible = text ?? PDFHighlightResolver.expandBlockRectsIfNeeded(lines, in: pdf)
       }
+      for r in lines { anchors[r.page, default: []].append((card.id, r.bounds, r.lassoPath)) }
       for r in visible {
         let a = r.lassoAnnotation() ?? PDFAnnotation(
           bounds: r.bounds, forType: .highlight,

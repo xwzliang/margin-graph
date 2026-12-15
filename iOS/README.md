@@ -380,10 +380,17 @@ device builds. The Mac app still builds through Swift Package Manager.
   passage. Adding another passage keeps the original anchored text.
 - When a transferred card has only an excerpt and a page number, the reader
   highlights the text if it matches once on that page. Repeated or missing
-  quotes keep their page link. The reader leaves image captions, timestamps
-  and multi-passage cards alone. Opening the notebook preserves the original
+  quotes keep their page link. The reader leaves timestamps and multi-passage
+  cards alone. Opening the notebook preserves the original
   PDF and card. Adjusting the highlight or merging another passage saves
   the recovered location with the edit.
+- An imported image card without a crop can also point to text in its
+  original PDF. The reader checks the saved selection endpoints, or looks
+  for a unique passage on the recorded page when endpoints are missing.
+  The selected text must match the card’s excerpt exactly. Whole-page scans,
+  corrected OCR that differs from the PDF, and image cards from reflowed
+  EPUBs keep their page links. Resizing a recovered highlight preserves
+  the card image.
 - Select text inside a PDF card highlight and choose **Document Options → More document actions → Emphasize** to
   add the Mac’s dotted blue underline. When highlights overlap, choose the card
   that should own it. Tap a dotted line to see **Research** and **Delete Emphasis**

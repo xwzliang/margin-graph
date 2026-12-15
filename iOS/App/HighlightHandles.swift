@@ -13,19 +13,27 @@ struct HighlightPassage: Identifiable, Equatable {
   /// lines. Only offer a destructive text edit if PDFKit can reproduce the
   /// stored wording, including the reader's printed page number filter.
   @MainActor static func imageTextLines(for card: NoteCard, anchors: [HighlightRect],
-                                        in view: NotebookPDFView) -> [HighlightRect]? {
+                                        in view: NotebookPDFView, book: Document) -> [HighlightRect]? {
     guard let pdf = view.document, !card.highlightText.isEmpty, card.excerptSegments.isEmpty,
-          card.videoStartTime == nil, card.mediaType != "video", !anchors.contains(where: { $0.lassoPoints != nil }),
-          let first = anchors.first, let last = anchors.last else { return nil }
+          card.videoStartTime == nil, card.videoEndTime == nil, card.mediaType == "pdf",
+          !anchors.contains(where: { $0.lassoPoints != nil }) else { return nil }
     let range: PDFSelection?
-    if anchors.count == 1 {
+    if card.highlightRects.isEmpty, card.startPos != nil || card.endPos != nil {
+      guard book.documentType == "pdf", book.md5 == card.bookMD5 else { return nil }
+      range = PDFHighlightResolver.selectionFromEndpoints(for: card, in: pdf)
+    } else if anchors.count == 1, let first = anchors.first {
       range = pdf.page(at: first.page)?.selection(for: first.bounds)
-    } else {
+    } else if let first = anchors.first, let last = anchors.last {
       range = PDFHighlightResolver.selection(in: pdf, startPage: first.page, startPoint: first.handlePoint(start: true),
                                              endPage: last.page, endPoint: last.handlePoint(start: false))
-    }
+    } else { return nil }
     guard let selection = view.readableSelection(range),
           PDFHighlightResolver.normalizeExcerptParagraphs(selection) == card.highlightText else { return nil }
+    // A whole-page OCR card is a page link. Even a perfect transcription
+    // must not intercept taps across every line of the page.
+    if card.highlightRects.isEmpty, card.startPos == nil, let page = selection.pages.first,
+       selection.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        == page.string?.trimmingCharacters(in: .whitespacesAndNewlines) { return nil }
     let lines = PDFHighlightResolver.lineRects(from: selection, document: pdf)
     return lines.isEmpty ? nil : PDFHighlightResolver.sortInReadingOrder(lines)
   }
