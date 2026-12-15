@@ -143,7 +143,7 @@ enum InkEdit: Sendable {
                 && abs(original.bounds.maxY - box.bounds.maxY) < 0.1
             }) else { throw DatabaseError.open("Could not verify saved text boxes. The current PDF is unchanged.") }
     }
-    return try PendingPDF(book: book, library: library, action: .replace, url: url).apply(db: db)
+    return try PendingPDF(book: book, library: library, annotatedPDF: url).apply(db: db)
   }
 }
 

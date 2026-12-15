@@ -2044,6 +2044,18 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   images to avoid uniform template tint. On iPad the underlying card form
   also exposes Highlight, so scope palette taps to the visible toolbar row.
 
+### PDF replacement and rendered ebook versions
+
+- **Trap** PDFKit also displays locally rendered ebooks. Offering an external
+  replacement there lets the visible edition diverge from the original book
+  used for typography and export. The ink writer also creates a version
+  using the replacement history, so a blanket restriction blocks saving
+  annotations. Keep a separate entry point for verified annotation output.
+- **Rule** Check the source document type on Mac and mobile for replacement.
+  Cover the main and secondary menus, the version sheet and the operation
+  itself. Allow restore and redo for saved ebook ink. Exercise a real PDF
+  replacement and an ebook restore independently.
+
 ### EPUBs in mobile MarginNote packages
 
 - **Trap** A mobile EPUB has a UUID-named original and a separate reading

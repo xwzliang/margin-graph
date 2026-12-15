@@ -31,6 +31,8 @@ public struct Document: Codable, Hashable, Sendable, Identifiable {
     public var mindZoomScale: Double?
     public var documentType: String
     public var isMedia: Bool { documentType == "video" || documentType == "audio" }
+    /// Replacing a rendered ebook PDF would leave it paired with an unrelated original.
+    public var supportsPDFReplacement: Bool { documentType == "pdf" }
     public var folderId: UUID?
 
     public init(

@@ -9636,7 +9636,15 @@ extension MobileTests {
     let appearance = app.buttons["Reading Appearance…"].firstMatch
     XCTAssertTrue(appearance.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(appearance.frame))
+    XCTAssertFalse(app.buttons["Replace PDF…"].exists)
     captureNotebookShelf("Packaged EPUB reader")
+    app.buttons["More document actions"].firstMatch.tap()
+    let back = app.buttons["Back to Document Options"].firstMatch
+    XCTAssertTrue(back.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(back.frame))
+    XCTAssertFalse(app.buttons["Replace PDF or restore version"].exists)
+    back.tap()
+    XCTAssertTrue(appearance.waitForExistence(timeout: 5))
     appearance.tap()
     XCTAssertTrue(app.buttons["Increase font size"].waitForExistence(timeout: 5))
   }
@@ -9841,6 +9849,7 @@ extension MobileTests {
     XCTAssertTrue(appearance.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(appearance.frame))
     if fixture == "-sampleEPUB" {
+      XCTAssertFalse(app.buttons["Replace PDF…"].exists)
       let shot = XCTAttachment(screenshot: app.screenshot())
       shot.name = "Book document options"
       shot.lifetime = .keepAlways

@@ -418,8 +418,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   across pages while drawing. Tap the cross to cancel or the checkmark to
   save. Discarding a draft also restores any saved strokes you erased.
 - **Save version** writes standard PDF ink and free-text annotations to a new local version shared
-  by all notebooks using that book. The original stays available through
-  **Replace PDF or restore version**. A new version clears the redo branch
+  by all notebooks using that book. Use **Document Options → Restore Previous PDF**
+  to return to the earlier version, including on a rendered ebook.
+  A new version clears the redo branch
   and needs space for another PDF. Rewriting a signed PDF can invalidate
   its signature. Encrypted PDFs and PDFs that prohibit comments are excluded.
 - Ink and text boxes travel with the PDF in folder transfers and **Share highlighted PDF**.
@@ -469,12 +470,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   When highlights overlap, choose a card from the list. **Document Options → More document actions → Cards on
   this page** also includes page notes and image excerpts. Opening a card
   from the map or outline brings its first highlighted line into view.
-- Use **Document Options → More document actions → Replace PDF or restore version** to switch the source in every
+- For a PDF, use **Document Options → Replace PDF…** to switch the source in every
   notebook that uses the book. Choose a PDF in Files, compare pages, and tap
   either preview to zoom. **Use this PDF** commits the change. Page count,
   crop bounds and rotation must match. Check text alignment yourself because
   reordered or reflowed text can still pass those checks. Cards, bookmarks
-  and reading positions keep their existing page coordinates.
+  and reading positions keep their existing page coordinates. Ebook editions
+  keep their original source, so **Replace PDF…** is unavailable for them.
 - The same screen can restore earlier versions and redo a restore. Choosing
   a new replacement clears redo. Stored copies consume space. Exporting a
   library folder carries the reachable history in **Versions** alongside

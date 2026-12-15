@@ -53,7 +53,19 @@ final class PendingPDF: Sendable {
   let name: String
   let count: Int
 
-  init(book: Document, library: Library, action: PDFRevision.Action, url input: URL) throws {
+  convenience init(book: Document, library: Library, action: PDFRevision.Action, url input: URL) throws {
+    guard action != .replace || book.supportsPDFReplacement else {
+      throw DatabaseError.open("Only an original PDF document can be replaced with another PDF.")
+    }
+    try self.init(book: book, library: library, action: action, candidateURL: input)
+  }
+
+  // Ink and text boxes create a new version of the same rendered pages.
+  convenience init(book: Document, library: Library, annotatedPDF: URL) throws {
+    try self.init(book: book, library: library, action: .replace, candidateURL: annotatedPDF)
+  }
+
+  private init(book: Document, library: Library, action: PDFRevision.Action, candidateURL input: URL) throws {
     guard !book.isMedia else { throw ReplacementError.unreadableOriginal }
     self.book = book
     self.library = library
@@ -114,7 +126,7 @@ final class PendingPDF: Sendable {
       let pages = after.pageCount
       return try db.transaction {
         guard var current = try db.getDocument(id: book.id), current.md5 == book.md5,
-          current.filePath == book.filePath
+          current.filePath == book.filePath, current.documentType == book.documentType
         else { throw ReplacementError.documentChanged }
         try PDFImport.reconcileMarks(from: before, to: after, hash: current.md5, db: db)
         try PDFRevision.switchVersion(
@@ -268,25 +280,27 @@ struct PDFVersions: View {
             Button("Back to versions") { self.candidate = nil }
           }
         } else {
-          Section {
-            Button("Choose replacement PDF") { picking = true }
-            #if DEBUG
-              if CommandLine.arguments.contains("-isolatedStudyTest") {
-                Button("Preview annotated sample") {
-                  do {
-                    let rounded = CommandLine.arguments.contains("-roundedReplacement")
-                    let sample = try annotatedSample(samplePDF(), in: library.root, consecutive: rounded)
-                    prepare(.replace, rounded ? try roundedSample(sample, in: library.root) : sample)
-                  } catch { self.error = error.localizedDescription }
+          if book.supportsPDFReplacement {
+            Section {
+              Button("Choose replacement PDF") { picking = true }
+              #if DEBUG
+                if CommandLine.arguments.contains("-isolatedStudyTest") {
+                  Button("Preview annotated sample") {
+                    do {
+                      let rounded = CommandLine.arguments.contains("-roundedReplacement")
+                      let sample = try annotatedSample(samplePDF(), in: library.root, consecutive: rounded)
+                      prepare(.replace, rounded ? try roundedSample(sample, in: library.root) : sample)
+                    } catch { self.error = error.localizedDescription }
+                  }
                 }
-              }
-            #endif
-          } header: {
-            Text(book.title)
-          } footer: {
-            Text(
-              "This changes the PDF in every notebook using this book. Choose a copy with the same pages and layout. Your cards, bookmarks and reading position stay attached."
-            )
+              #endif
+            } header: {
+              Text(book.title)
+            } footer: {
+              Text(
+                "This changes the PDF in every notebook using this book. Choose a copy with the same pages and layout. Your cards, bookmarks and reading position stay attached."
+              )
+            }
           }
           if previous != nil || next != nil {
             Section("Version history") {
@@ -323,7 +337,7 @@ struct PDFVersions: View {
         do {
           (previous, next) = try library.versions(book, db: db)
           switch initialAction {
-          case .replace: picking = true
+          case .replace: picking = book.supportsPDFReplacement
           case .restore: if let previous { prepare(.restore, library.root.appending(path: previous)) }
           case .redo: if let next { prepare(.redo, library.root.appending(path: next)) }
           case nil: break

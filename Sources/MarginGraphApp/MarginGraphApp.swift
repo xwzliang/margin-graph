@@ -1644,7 +1644,7 @@ final class AppModel: ObservableObject {
     }
 
     func chooseReplacementPDF() {
-        guard let document = activeDocument, document.documentType == "pdf",
+        guard let document = activeDocument, document.supportsPDFReplacement,
               pdfUpdateStatus == nil, let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
         let sourceDatabase = database
         let destination = importedDocumentsDirectory
@@ -3537,7 +3537,7 @@ struct StudyWorkspaceView: View {
     @ViewBuilder
     private var pdfPane: some View {
         if let manager = model.manager {
-            let onReplacePDF: (() -> Void)? = model.activeDocument?.documentType == "pdf"
+            let onReplacePDF: (() -> Void)? = model.activeDocument?.supportsPDFReplacement == true
                 ? { model.chooseReplacementPDF() }
                 : nil
             MarginNotePDFContainerView(

@@ -3706,10 +3706,28 @@ extension StudyTests {
     XCTAssertThrowsError(try redo.apply(db: copy))
   }
 
+  @MainActor func testRenderedEPUBKeepsInkHistoryWithoutPDFReplacement() async throws {
+    let db = try Database(inMemory: true)
+    let input = try sampleEPUB(in: library.root)
+    let book = try await library.importSource(input, db: db)
+    XCTAssertFalse(book.supportsPDFReplacement)
+    let original = library.source(book)
+    XCTAssertThrowsError(try PendingPDF(book: book, library: library, action: .replace, url: original))
+    let stroke = InkStroke(points: [CGPoint(x: 80, y: 100), CGPoint(x: 180, y: 200)],
+                           width: 3, color: .blue, marker: false)
+    let drawn = try InkEdit.save([.add(0, stroke)], book: book, library: library, db: db)
+    let restored = try PendingPDF(book: drawn, library: library, action: .restore, url: original).apply(db: db)
+    XCTAssertEqual(restored.filePath, book.filePath)
+    let redone = try PendingPDF(book: restored, library: library, action: .redo, url: library.source(drawn)).apply(db: db)
+    XCTAssertEqual(redone.filePath, drawn.filePath)
+    XCTAssertEqual(try Data(contentsOf: library.ebookSource(redone)), try Data(contentsOf: input))
+  }
+
   @MainActor func testRejectIncompatiblePDFVersions() async throws {
     let db = try Database(inMemory: true)
     let input = try samplePDF()
     let book = try await library.importSource(input, db: db)
+    XCTAssertTrue(book.supportsPDFReplacement)
     let pdf = try XCTUnwrap(PDFDocument(url: input))
     let file = library.root.appending(path: "wrong.pdf")
     let page = try XCTUnwrap(pdf.page(at: 1))

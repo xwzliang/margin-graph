@@ -2170,8 +2170,8 @@ struct Reader: View {
       row("Import PDF highlights") {
         importing = pages.book
       }
-      row("Replace PDF or restore version") {
-        if let book = pages.book { versions = VersionRequest(book: book) }
+      if let book = pages.book, book.supportsPDFReplacement {
+        row("Replace PDF or restore version") { versions = VersionRequest(book: book) }
       }
       row("Share highlighted PDF") { sharePDF(highlighted: pdf) }
     }
@@ -2367,7 +2367,7 @@ struct Reader: View {
         onSelectDisplayMode: { options = nil; pages.setDisplayMode($0) },
         onOpenReadingAppearance: openAppearance,
         onImportHighlights: { options = nil; importing = menu.book },
-        onReplacePDF: { openVersion(menu.book, .replace) },
+        onReplacePDF: menu.book.supportsPDFReplacement ? { openVersion(menu.book, .replace) } : nil,
         onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,
         onRedoPDFReplacement: menu.redo ? { openVersion(menu.book, .redo) } : nil,
         onMoreActions: { paneMenu = .documentActions },
