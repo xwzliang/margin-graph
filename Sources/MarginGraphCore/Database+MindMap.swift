@@ -144,6 +144,24 @@ extension Database {
         try transaction(immediate: true) { try writeMapMove(move) }
     }
 
+    @discardableResult
+    public func setMapPosition(_ point: CGPoint?, for card: NoteCard) throws -> MapMove? {
+        try transaction(immediate: true) {
+            guard let stored = try getCard(id: card.id), stored.topicId == card.topicId,
+                  stored.mindPos == card.mindPos else { throw Self.changedMap }
+            if let point, !(abs(point.x) <= 100_000 && abs(point.y) <= 100_000) {
+                throw DatabaseError.open("Move the card closer to the map origin.")
+            }
+            // A child layer may display a parent inferred from links. Only
+            // the stored placement belongs in the reversible change.
+            let before = MapPlacement(stored)
+            var after = before
+            after.position = point
+            return try commitMapMove(topic: stored.topicId, card: stored.id,
+                                     original: [stored.id: before], next: [stored.id: after])
+        }
+    }
+
     private func writeMapMove(_ move: MapMove) throws {
         // A later move of an untouched ancestor can make an undo cyclic.
         for (id, placement) in move.after where placement.parent != move.before[id]?.parent {
@@ -160,7 +178,7 @@ extension Database {
         // discard metadata that this version does not understand.
         try withStatement("""
             UPDATE cards SET group_note_id=?, mind_x=?, mind_y=?, map_order=?,
-                             is_folded=?, mind_links=?, updated_at=? WHERE id=?
+                             is_folded=?, mind_links=COALESCE(?, mind_links), updated_at=? WHERE id=?
             """) { statement in
             for (id, placement) in move.after {
                 guard let card = try getCard(id: id), card.topicId == move.topic,
@@ -174,8 +192,12 @@ extension Database {
                 bind(placement.position.map { Double($0.y) }, to: 3, in: statement)
                 bind(placement.order, to: 4, in: statement)
                 bind((keepFold ? card.isFolded : placement.folded) ? 1 : 0, to: 5, in: statement)
-                let links = try JSONEncoder().encode(placement.links.map(\.uuidString))
-                bind(String(decoding: links, as: UTF8.self), to: 6, in: statement)
+                if placement.links == expected.links {
+                    sqlite3_bind_null(statement, 6)
+                } else {
+                    let links = try JSONEncoder().encode(placement.links.map(\.uuidString))
+                    bind(String(decoding: links, as: UTF8.self), to: 6, in: statement)
+                }
                 bind(Date().timeIntervalSince1970, to: 7, in: statement)
                 bind(id.uuidString, to: 8, in: statement)
                 try requireDone(statement)

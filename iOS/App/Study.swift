@@ -168,27 +168,6 @@ extension Database {
     try deleteCard(id: card.id)
     return MapNoteDeletion(card: stored, neighbors: neighbors, links: Set(links), decks: decks)
   }
-
-  func setMapPosition(_ point: CGPoint?, for card: NoteCard) throws {
-    try transaction {
-      guard let current = try getCard(id: card.id), current.topicId == card.topicId,
-        current.mindPos == card.mindPos
-      else {
-        throw DatabaseError.open("The card moved or changed. Reopen the notebook and try again.")
-      }
-      if let point, !(abs(point.x) <= 100_000 && abs(point.y) <= 100_000) {
-        throw DatabaseError.open("Move the card closer to the map origin.")
-      }
-      try withStatement("UPDATE cards SET mind_x = ?, mind_y = ?, updated_at = ? WHERE id = ?") {
-        statement in
-        bind(point.map { Double($0.x) }, to: 1, in: statement)
-        bind(point.map { Double($0.y) }, to: 2, in: statement)
-        bind(Date().timeIntervalSince1970, to: 3, in: statement)
-        bind(card.id.uuidString, to: 4, in: statement)
-        try requireDone(statement)
-      }
-    }
-  }
 }
 
 struct MapEdits {
@@ -2053,7 +2032,7 @@ private struct ZoomCanvas<Content: View>: View {
             center(id ?? selection, proxy, geometry)
             if id == nil, titleViewportHeight == viewportSize.height { titleViewportHeight = nil }
           }
-          .onChange(of: history.revision) { revealFocus(focus, proxy, geometry) }
+          .onChange(of: history.revision) { revealFocus(arranging ? toolbarID : focus, proxy, geometry) }
           .task(id: searchJump) {
             guard let searchJump else { return }
             // ScrollViewReader resolves the anchor against the installed paper

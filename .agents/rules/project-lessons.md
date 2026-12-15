@@ -1597,6 +1597,16 @@ edit appeared and compare the reopened value with the edited field after
 the same whitespace normalization used on save.
 
 ### Mobile freeform map coordinates
+- A freeform drag or reset used to save coordinates without entering
+  notebook history. Undo could reverse an earlier text edit instead.
+  Record one MapMove on release, including resets to a nil position,
+  and skip no-ops. Build both placements from the stored card to avoid
+  persisting the parent projected by a child layer. Keep raw link data
+  intact when the move does not change it. Check the expected position
+  before applying history so another window's move wins a conflict.
+- A coordinate change should not open a source document. Refresh the
+  moved card and preserve the zoom. In Move cards, follow the active
+  move handle on undo and redo even after the user taps another card.
 - The shared tree uses saved positions for ordering and column hints. Keep
   its frames for automatic mode. In freeform mode use the displayed frames
   for both connector paths and card hit areas. Resolve overlapping imports

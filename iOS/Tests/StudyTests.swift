@@ -3662,6 +3662,43 @@ extension StudyTests {
     }
   }
 
+  func testFreeformHistoryOrdersTitleMoveAndResetAndProtectsLaterMoves() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Freeform history")
+    try db.insertTopic(topic)
+    let card = NoteCard(topicId: topic.id, title: "Initial")
+    try db.insertCard(card)
+    var history = MapHistory()
+    let title = MapTitleEdit(id: card.id, topic: topic.id, original: "Initial", replacement: "Edited")
+    try title.apply(in: db, forward: true)
+    history.record(title)
+    let point = CGPoint(x: 95, y: 135)
+    history.record(.position(try XCTUnwrap(db.setMapPosition(point, for: card))))
+    let moved = try XCTUnwrap(db.getCard(id: card.id))
+    history.record(.position(try XCTUnwrap(db.setMapPosition(nil, for: moved))))
+    XCTAssertTrue(history.changesPosition(redoing: false))
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), card.id)
+    XCTAssertEqual(try db.getCard(id: card.id)?.mindPos, point)
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), card.id)
+    XCTAssertNil(try db.getCard(id: card.id)?.mindPos)
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, "Edited")
+    XCTAssertFalse(history.changesPosition(redoing: false))
+    XCTAssertTrue(history.changesPosition(redoing: true))
+    XCTAssertEqual(try history.reverse(redoing: true, db: db), card.id)
+    let other = CGPoint(x: 5, y: 9)
+    let external = try XCTUnwrap(db.setMapPosition(other, for: moved))
+    let revision = history.revision
+    XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
+    XCTAssertThrowsError(try history.reverse(redoing: true, db: db))
+    XCTAssertEqual(history.revision, revision)
+    XCTAssertEqual(try db.getCard(id: card.id)?.mindPos, other)
+    try db.applyMapMove(external.reversed)
+    history.record(.position(try XCTUnwrap(db.setMapPosition(.zero, for: moved))))
+    XCTAssertNil(history.label(redoing: true))
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), card.id)
+    XCTAssertEqual(try db.getCard(id: card.id)?.mindPos, point)
+  }
+
   func testFreeformPositionsAndReset() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Map")

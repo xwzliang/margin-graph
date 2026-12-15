@@ -1489,14 +1489,9 @@ struct Reader: View {
       },
       move: { card, point in
         store.run {
-          try db.setMapPosition(point, for: card)
-          if let index = cards.firstIndex(where: { $0.id == card.id }),
-            let stored = try db.getCard(id: card.id) {
-            cards[index].mindPos = stored.mindPos
-            cards[index].updatedAt = stored.updatedAt
-            maps = MindMapLayers.Index(cards)
-            switchMap(layer)
-            publishNotebookChange()
+          if let move = try db.setMapPosition(point, for: card) {
+            mapHistory.record(.position(move))
+            try refreshPosition(card.id)
           }
         }
       },
@@ -1551,6 +1546,16 @@ struct Reader: View {
   }
 
   @AppStorage("freeformMap") private var freeformMapEnabled = false
+
+  // Moving a pin should leave the open passage and the map viewport alone.
+  private func refreshPosition(_ id: UUID) throws {
+    guard let index = cards.firstIndex(where: { $0.id == id }),
+          let stored = try db.getCard(id: id) else { return }
+    cards[index] = stored
+    maps = MindMapLayers.Index(cards)
+    switchMap(layer)
+    publishNotebookChange()
+  }
 
   private func moveOutlineCard(_ id: UUID, _ command: OutlineMove) {
     store.run {
@@ -2234,7 +2239,15 @@ struct Reader: View {
                     width: width, style: .history) {
       store.run {
         let restoring = mapHistory.selectsCard(redoing: redo)
+        let movingPin = mapHistory.changesPosition(redoing: redo)
         if let id = try mapHistory.reverse(redoing: redo, db: db) {
+          if movingPin {
+            try refreshPosition(id)
+            locate(id)
+            selected = id
+            mapActions.toolbarID = mapPosition.arranging ? id : nil
+            return
+          }
           try finishMove(id)
           if restoring, selected == id {
             focusMapCard(id)

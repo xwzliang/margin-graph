@@ -786,8 +786,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   current layer name) and choose **Use freeform layout** to show saved
   positions. Open it again and choose **Move cards**. Drag a card, then
   tap **Done** to resume panning. The card and its connectors follow
-  your finger. Each drop saves immediately. Tap a
-  positioned card and choose **Reset position** below the map to clear its coordinates.
+  your finger. Each drop saves immediately. Tap a positioned card and
+  choose **Reset position** below the map to clear its coordinates.
+  The top toolbar's **Undo** and **Redo** apply to each drag and reset,
+  even after you tap **Done**. You can also use **⌘Z** and **⇧⌘Z**.
+  These moves share the notebook's edit history until you close it.
   **Use tree layout** in the same menu keeps the saved positions. The app
   remembers the view across notebooks. Overlapping cards are spaced apart
   on screen. The Mac tree uses positions as layout hints, so spacing can differ.

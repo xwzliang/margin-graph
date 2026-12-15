@@ -182,6 +182,7 @@ struct MapHistory {
     case emphasis(PassageEmphasisEdit)
     case title(MapTitleEdit)
     case move(MapMove)
+    case position(MapMove)
     case creation(MapNoteCreation)
     case deletion(MapNoteDeletion)
     case editor(MapCardEdit)
@@ -190,6 +191,11 @@ struct MapHistory {
   private var undo: [Change] = []
   private var redo: [Change] = []
   private(set) var revision = 0
+
+  func changesPosition(redoing: Bool) -> Bool {
+    if case .position = redoing ? redo.last : undo.last { return true }
+    return false
+  }
 
   func selectsCard(redoing: Bool) -> Bool {
     switch redoing ? redo.last : undo.last {
@@ -208,7 +214,7 @@ struct MapHistory {
     case .editor(let edit): return (redoing ? "Redo " : "Undo ") + edit.name
     case .color: return redoing ? "Redo Change Color" : "Undo Change Color"
     case .creation: return passageLabel(redoing: redoing) ?? (redoing ? "Redo Create Note" : "Undo Create Note")
-    case .move: return redoing ? "Redo map move" : "Undo map move"
+    case .move, .position: return redoing ? "Redo map move" : "Undo map move"
     default: return nil
     }
   }
@@ -267,7 +273,7 @@ struct MapHistory {
     case .title(let edit):
       try edit.apply(in: db, forward: redoing)
       id = edit.id
-    case .move(let move):
+    case .move(let move), .position(let move):
       try db.applyMapMove(redoing ? move : move.reversed)
       id = move.card
     case .deletion(let deletion):

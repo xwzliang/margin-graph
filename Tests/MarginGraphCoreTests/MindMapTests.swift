@@ -1588,6 +1588,45 @@ extension MindMapTests {
         XCTAssertEqual(drop(600, 400), .root(CGPoint(x: 600, y: 400)))
     }
 
+    func testMapMoveFreeformUsesStoredPlacementAndPreservesConcurrentEdits() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Freeform")
+        try db.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id, title: "Original")
+        card.mapOrder = 7
+        card.mindPos = CGPoint(x: -65, y: 90)
+        try db.insertCard(card)
+        try db.execute("""
+            UPDATE cards SET mind_links='[ ]';
+            CREATE TRIGGER preserve_imported_links BEFORE UPDATE ON cards
+            WHEN old.mind_links IS NOT new.mind_links
+            BEGIN SELECT RAISE(ABORT, 'Unexpected link change'); END;
+            """)
+        var projected = card
+        projected.groupNoteId = UUID()
+        let end = CGPoint(x: 250, y: 125)
+        XCTAssertNil(try db.setMapPosition(card.mindPos, for: projected))
+        XCTAssertThrowsError(try db.setMapPosition(CGPoint(x: 100_001, y: 0), for: projected))
+        let move = try XCTUnwrap(db.setMapPosition(end, for: projected))
+        XCTAssertThrowsError(try db.setMapPosition(nil, for: projected))
+        try db.execute("UPDATE cards SET title='Edited elsewhere', is_folded=1;")
+        try db.applyMapMove(move.reversed)
+        let restored = try XCTUnwrap(db.getCard(id: card.id))
+        XCTAssertNil(restored.groupNoteId)
+        XCTAssertEqual(restored.mapOrder, card.mapOrder)
+        XCTAssertEqual(restored.mindPos, card.mindPos)
+        XCTAssertTrue(restored.isFolded)
+        XCTAssertEqual(restored.title, "Edited elsewhere")
+        try db.applyMapMove(move)
+        let moved = try XCTUnwrap(db.getCard(id: card.id))
+        XCTAssertEqual(moved.mindPos, end)
+        let reset = try XCTUnwrap(db.setMapPosition(nil, for: moved))
+        XCTAssertNil(try db.getCard(id: card.id)?.mindPos)
+        XCTAssertThrowsError(try db.applyMapMove(move.reversed))
+        try db.applyMapMove(reset.reversed)
+        XCTAssertEqual(try db.getCard(id: card.id)?.mindPos, end)
+    }
+
     func testMapMoveMigrationOrderingAndUndo() throws {
         let db = try Database(inMemory: true)
         let topic = Topic(title: "Order")
