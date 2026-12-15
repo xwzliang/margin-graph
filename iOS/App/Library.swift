@@ -1278,7 +1278,7 @@ struct Shelf: View {
     .sheet(item: $pending) { staged in
       NotebookConflicts(matches: staged.matches) { choices in finishImport(staged, choices: choices) }
     }
-    .fileImporter(isPresented: $pickingPackage, allowedContentTypes: [.data]) { result in
+    .fileImporter(isPresented: $pickingPackage, allowedContentTypes: IncomingDocument.marginNoteImportTypes) { result in
       store.run { openPackage(try result.get(), current: intoCurrent) }
     }
     .onChange(of: store.library.id, initial: true) { old, current in

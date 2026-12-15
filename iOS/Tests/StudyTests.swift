@@ -2107,7 +2107,14 @@ extension StudyTests {
                 "cbz", "fb2", "zfb2", "mov", "mp3", "marginpkg", "marginnotes", "marginbackup", "marginbackupall"] {
       let url = library.root.appending(path: "New book." + ext)
       XCTAssertEqual(IncomingDocument(url), ext.hasPrefix("margin") ? .marginNote : .book, ext)
-      let type = try XCTUnwrap(UTType(filenameExtension: ext.lowercased()), ext)
+      let type = try XCTUnwrap(UTType(filenameExtension: ext.lowercased(),
+                                      conformingTo: ext == "marginbackupall" ? .package : .data), ext)
+      if ext == "marginbackupall" {
+        XCTAssertEqual(type.identifier, "com.qreader.marginnote.marginbackupall")
+        XCTAssertTrue(IncomingDocument.marginNoteImportTypes.contains(type))
+        XCTAssertFalse(IncomingDocument.marginNoteImportTypes.contains(.folder))
+        XCTAssertFalse(IncomingDocument.openTypes.contains(.package))
+      }
       XCTAssertTrue(registered.compactMap { UTType($0) }.contains { type.conforms(to: $0) }, "\(ext) \(type)")
       XCTAssertTrue(IncomingDocument.openTypes.contains { type.conforms(to: $0) }, "Open Document: \(ext)")
     }
@@ -5889,6 +5896,57 @@ extension StudyTests {
     do { _ = try await next.importMarginNote(input); XCTFail("Expected package import to fail") } catch {}
     XCTAssertEqual(try Data(contentsOf: XCTUnwrap(next.originalPackage)), bytes)
     XCTAssertEqual(try Data(contentsOf: input), bytes)
+  }
+
+  @MainActor func testMarginNoteBackupDirectoryAndZippedDelivery() async throws {
+    let fm = FileManager.default
+    let input = try sampleMarginNote(in: library.root, extraPath: "Other/attachment.bin")
+    let folder = library.root.appending(path: "Full Backup.marginbackupall", directoryHint: .isDirectory)
+    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+    let files = try Library.unpack(input, into: folder)
+    let zip = library.root.appending(path: "Compressed.marginbackupall")
+    try fm.copyItem(at: input, to: zip)
+    for source in [folder, zip] {
+      let next = Library(id: UUID())
+      defer { try? fm.removeItem(at: next.root) }
+      let (db, missing) = try await next.importMarginNote(source)
+      XCTAssertEqual(missing, 0)
+      let topic = try XCTUnwrap(db.allTopics().first)
+      XCTAssertEqual(try db.cardsForTopic(id: topic.id).count, 2)
+      let book = try XCTUnwrap(db.allDocuments().first)
+      XCTAssertEqual(PDFDocument(url: next.source(book))?.pageCount, 2)
+      let original = try XCTUnwrap(next.originalPackage)
+      if source == zip {
+        XCTAssertEqual(try Data(contentsOf: original), try Data(contentsOf: input))
+      } else {
+        XCTAssertEqual(original.lastPathComponent, "Full Backup.marginbackupall.zip")
+        let check = next.root.appending(path: "Check")
+        try fm.createDirectory(at: check, withIntermediateDirectories: false)
+        XCTAssertEqual(try Library.unpack(original, into: check).count, files.count)
+        for path in ["Notebook/Notes.marginnotes", "Notebook/Field notes.pdf", "Notebook/files/picture.png",
+                     "Other/attachment.bin"] {
+          XCTAssertEqual(try Data(contentsOf: folder.appending(path: path)), try Data(contentsOf: check.appending(path: path)))
+        }
+      }
+    }
+  }
+
+  @MainActor func testBackupDirectoryRejectsLinksAndUnrelatedFolders() async throws {
+    let fm = FileManager.default
+    let input = try sampleMarginNote(in: library.root)
+    for name in ["Other.marginpkg", "Unsafe.marginbackupall"] {
+      let folder = library.root.appending(path: name, directoryHint: .isDirectory)
+      try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+      _ = try Library.unpack(input, into: folder)
+      if name == "Unsafe.marginbackupall" {
+        try fm.createSymbolicLink(at: folder.appending(path: "Notebook/link"), withDestinationURL: input)
+      }
+      let next = Library(id: UUID())
+      defer { try? fm.removeItem(at: next.root) }
+      do { _ = try await next.importMarginNote(folder); XCTFail("Expected to reject " + name) } catch {}
+      XCTAssertFalse(fm.fileExists(atPath: next.root.path))
+      XCTAssertTrue(fm.fileExists(atPath: input.path))
+    }
   }
 
   private func exportedBytes(_ selection: PackageSelection, library: Library, db: Database) throws -> Data {

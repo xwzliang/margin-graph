@@ -71,8 +71,8 @@
     </dict>
     <dict>
       <key>UTTypeIdentifier</key><string>com.qreader.marginnote.marginbackupall</string>
-      <key>UTTypeDescription</key><string>MarginNote Backup</string>
-      <key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array>
+      <key>UTTypeDescription</key><string>MarginNote Backup Package</string>
+      <key>UTTypeConformsTo</key><array><string>com.apple.package</string></array>
       <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><string>marginbackupall</string></dict>
     </dict>
     <dict>

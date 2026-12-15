@@ -4,8 +4,12 @@ import UniformTypeIdentifiers
 enum IncomingDocument {
   case book, marginNote
 
-  static let openTypes = MobileEBook.importTypes + ["marginpkg", "marginnotes", "marginbackup", "marginbackupall"]
-    .compactMap { UTType(filenameExtension: $0) }
+  // MarginNote declares .marginbackupall as a package, outside public.data.
+  // Ask for the specific type so Files can select it without allowing every folder.
+  private static let backupPackages = [UTType(filenameExtension: "marginbackupall", conformingTo: .item)].compactMap { $0 }
+  static let marginNoteImportTypes = [UTType.data] + backupPackages
+  static let openTypes = MobileEBook.importTypes + ["marginpkg", "marginnotes", "marginbackup"]
+    .compactMap { UTType(filenameExtension: $0) } + backupPackages
 
   init?(_ url: URL) {
     guard url.isFileURL else { return nil }

@@ -9909,15 +9909,25 @@ extension MobileTests {
   }
 
   @MainActor func testOpenInPackageChoice() throws {
+    try checkPackageChoice(directory: false)
+  }
+
+  @MainActor func testOpenInBackupDirectoryChoice() throws {
+    try checkPackageChoice(directory: true)
+  }
+
+  @MainActor private func checkPackageChoice(directory: Bool) throws {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
     XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 15))
-    let file = URL.temporaryDirectory.appending(path: "Incoming.marginpkg")
+    let file = URL.temporaryDirectory.appending(path: directory ? "Incoming.marginbackupall" : "Incoming.marginpkg")
     defer { try? FileManager.default.removeItem(at: file) }
+    if directory { try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true) }
+    let payload = directory ? file.appending(path: "MarginNotes.sqlite") : file
     let original = Data("Invalid package. Cancel before reading.".utf8)
-    try original.write(to: file)
+    try original.write(to: payload)
     sendFile(file, to: app)
     let choice = app.alerts["Import MarginNote 3"]
     XCTAssertTrue(choice.waitForExistence(timeout: 10), app.debugDescription)
@@ -9927,7 +9937,7 @@ extension MobileTests {
     choice.buttons["Cancel"].tap()
     XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
     XCTAssertTrue(app.buttons["book-Field notes"].isHittable)
-    XCTAssertEqual(try Data(contentsOf: file), original)
+    XCTAssertEqual(try Data(contentsOf: payload), original)
   }
 
   @MainActor func testExternalNotebookLinks() {

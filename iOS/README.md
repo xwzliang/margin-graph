@@ -1122,9 +1122,11 @@ Choose **Share / Export → Import MarginNote 3…** in a notebook, or use
 the same action under **Add** on the shelf. In the shelf library menu,
 choose **Open MarginNote Database or Backup…**.
 Choose **Current Library** or **New Library**, then select a trusted
-`.marginpkg`, a ZIP-based backup with one notes database,
-or a standalone `.marginnotes` or MarginNote `.sqlite` file in Files. The
-first Xcode build resolves ZIPFoundation 0.9.20. Imports run locally.
+`.marginpkg`, a `.marginbackupall` folder package, a ZIP-based backup
+or a standalone `.marginnotes` or MarginNote `.sqlite` file in Files.
+Select the whole package, including the nested books and attachments.
+Each backup must contain one notes database. The first Xcode build
+resolves ZIPFoundation 0.9.20. Imports run locally.
 
 **Current Library** adds new notebooks and checks each existing match by
 ID first, then by title. Review the local and incoming card counts and
@@ -1164,12 +1166,13 @@ Existing image files, your edits and the originals stay untouched.
 Recovery can fail if an image was never imported, the original is missing
 or the system converts it to different PNG bytes.
 
-**Library Tools… → Share original MarginNote file** returns the exact input, including native
-metadata. If several files were imported, select the original from the
+**Library Tools… → Share original MarginNote file** returns an imported
+file byte for byte. For a folder package, it returns a `.marginbackupall.zip`
+snapshot of the files and their relative paths. Use **Import MarginNote 3…**
+to open that ZIP on another device. If several files were imported, select the original from the
 submenu. Originals exclude subsequent edits. Use **Export library with files**
 and **Include original imports** to transfer both together. Allow space
-for the retained input, unpacked contents and working database. Use the Mac
-for directory backups.
+for the retained input, unpacked contents and working database.
 
 ### Export edits to MarginNote 3
 

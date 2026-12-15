@@ -4078,6 +4078,20 @@ scan. Skipping a slow scan must discard its late result while preserving
 the source and its annotations. Test skipping one marked file and accepting
 the next in a drop containing duplicate bytes.
 
+### Distinguish MarginNote backup packages from ZIP files
+
+MarginNote 3 exports com.qreader.marginnote.marginbackupall as a
+com.apple.package. On a system with that declaration, looking up its
+extension with the default public.data constraint produces a dynamic
+identifier. Resolve the specific package for the Files picker and Open In,
+and test with the owner's declaration even on a clean simulator.
+
+A provider can deliver a directory or an archive. Keep the coordinated
+read open while snapshotting a directory, reject links, preserve nested
+file paths and check the retained ZIP against the original bytes. Continue
+to copy existing archives unchanged. Only accept a directory for the
+specific backup extension. Keep ordinary folders out of the document picker.
+
 ### Exercise Open In from another app and clean up only Inbox copies
 
 XCUIApplication.open launched MarginGraph with a runner file URL on the

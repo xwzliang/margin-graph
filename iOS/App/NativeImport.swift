@@ -90,8 +90,7 @@ extension Library {
     try fm.createDirectory(at: root, withIntermediateDirectories: false)
     do {
       try fm.createDirectory(at: originals, withIntermediateDirectories: false)
-      let original = originals.appending(path: input.lastPathComponent)
-      try Self.copyIncomingFile(input, to: original)
+      let original = try retainMarginNote(input)
       let staging = root.appending(path: "Unpacked")
       try fm.createDirectory(at: staging, withIntermediateDirectories: false)
       defer { try? fm.removeItem(at: staging) }
@@ -160,6 +159,52 @@ extension Library {
     } catch {
       try? fm.removeItem(at: root)
       throw error
+    }
+  }
+
+  // Files can deliver the same backup as a package directory or a ZIP file.
+  // Keep a portable snapshot so recovery, merge and transfer can use the
+  // existing single-file path after access to the provider has ended.
+  private func retainMarginNote(_ input: URL) throws -> URL {
+    let original = originals.appending(path: input.lastPathComponent)
+    defer { IncomingDocument.discardInboxCopy(input) }
+    return try ReferenceUpdate.coordinated(input, writing: false) { source in
+      guard input.pathExtension.lowercased() == "marginbackupall",
+            try source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+        try Self.copyFile(source, to: original)
+        return original
+      }
+      try Self.checkOriginalDirectory(source)
+      let snapshot = original.appendingPathExtension("zip")
+      let archive = try Archive(url: snapshot, accessMode: .create)
+      let capacity = try originals.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+      // Reserve space for the retained copy and its unpacked working files.
+      var remaining = max(0, (capacity ?? 512_000_000) - 64_000_000) / 2
+      var count = 0
+      func append(_ directory: URL, path: [String]) throws {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
+        for child in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) {
+          try Task.checkCancellation()
+          let info = try child.resourceValues(forKeys: keys)
+          let name = child.lastPathComponent
+          guard info.isSymbolicLink != true, !name.contains("\\"), path.count < 64 else {
+            throw DatabaseError.open("Unsafe path in the backup.")
+          }
+          let parts = path + [name]
+          if info.isDirectory == true {
+            try append(child, path: parts)
+          } else {
+            guard info.isRegularFile == true, let size = info.fileSize, size <= remaining, count < 100_000 else {
+              throw DatabaseError.open("The backup is too large or contains an unsupported file.")
+            }
+            try archive.addEntry(with: parts.joined(separator: "/"), fileURL: child)
+            remaining -= size
+            count += 1
+          }
+        }
+      }
+      try append(source, path: [])
+      return snapshot
     }
   }
 
