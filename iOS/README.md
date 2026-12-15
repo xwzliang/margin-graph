@@ -1092,7 +1092,20 @@ These exports include cards for the selected books and unanchored notes from
 their notebooks. To include every linked book in a notebook, use the same
 command under **Share / Export → More export options**. Choose **Save to Files** in the share sheet.
 
-The new package includes current PDFs or supported videos, highlights,
+When you export a **single book** imported from a one-book `.marginpkg`,
+Mobile can return the exact original bytes, including native settings
+and attachments. It verifies the saved original, source file, notebook
+contents, cards and links. Reading, panning and zooming preserve this
+option. Eligible Mac library transfers can use their retained package
+too. Mobile keeps a small verification record for new imports alongside
+the catalog. It stores the original only once on the device.
+
+Mobile rebuilds the package for edited content, hidden page numbers,
+merged imports, folder or notebook exports, and older mobile imports
+without a verification record. If you need an older original regardless
+of edits, use **Library Tools… → Share original MarginNote file**.
+
+A rebuilt package includes current PDFs or supported videos, highlights,
 card images, map branches, tags and matching formatted comments. Relink
 missing sources before exporting. Colors use the nearest available native
 palette entry. Keep a full library export for review history, decks, reference

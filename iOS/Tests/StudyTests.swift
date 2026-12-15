@@ -5453,6 +5453,138 @@ extension StudyTests {
     XCTAssertEqual(try Data(contentsOf: input), bytes)
   }
 
+  private func exportedBytes(_ selection: PackageSelection, library: Library, db: Database) throws -> Data {
+    let file = try library.exportPackage(selection, db: db)
+    defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+    return try Data(contentsOf: file.url)
+  }
+
+  @MainActor func testExactPackageSurvivesReopenAndReadingButNotEdits() throws {
+    let input = try sampleMarginNote(in: library.root, extraPath: "Unknown/field.bin")
+    let original = try Data(contentsOf: input)
+    let target = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: target.root) }
+    _ = try target.importMarginNote(input)
+    let db = try target.open()
+    let book = try XCTUnwrap(db.allDocuments().first)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let cards = try db.cardsForTopic(id: topic.id)
+    let card = try XCTUnwrap(cards.first { $0.title == "Archive card" })
+    func exported() throws -> Data { try exportedBytes(.document(book.id), library: target, db: db) }
+    XCTAssertEqual(try exported(), original)
+    try db.updateDocumentLastVisited(id: book.id)
+    try db.updateTopicMindMapPosition(id: topic.id, panX: 91, panY: 23, zoomScale: 1.3)
+    try db.updateTopicLastDocument(id: topic.id, md5: book.md5)
+    XCTAssertEqual(try exported(), original)
+    XCTAssertNotEqual(try exportedBytes(.notebook(topic.id), library: target, db: db), original)
+    if let folder = book.folderId {
+      XCTAssertNotEqual(try exportedBytes(.folder(folder), library: target, db: db), original)
+    }
+    let link = CardLink(topicId: topic.id, sourceCardId: card.id,
+                        targetCardId: try XCTUnwrap(cards.first { $0.id != card.id }).id, label: "Local")
+    try db.insertLink(link)
+    XCTAssertNotEqual(try exported(), original)
+    try db.deleteLink(id: link.id)
+    XCTAssertEqual(try exported(), original)
+    var edited = card
+    edited.notesText = "Keep this local edit"
+    try db.updateCard(edited)
+    let changed = try target.exportPackage(.document(book.id), db: db)
+    defer { try? FileManager.default.removeItem(at: changed.url.deletingLastPathComponent()) }
+    XCTAssertNotEqual(try Data(contentsOf: changed.url), original)
+    let copy = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: copy.root) }
+    let (reopened, _) = try copy.importMarginNote(changed.url)
+    XCTAssertEqual(try reopened.getCard(id: card.id)?.notesText, edited.notesText)
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(target.originalPackage)), original)
+  }
+
+  @MainActor func testExactPackageVerifiesArchiveSourceAndExportOptions() throws {
+    let db = try Database(inMemory: true)
+    let input = try sampleMarginNote(in: library.root, extraPath: "unknown.native")
+    let original = try Data(contentsOf: input)
+    _ = try PendingMarginNote(input, into: library, db: db).apply(db: db, choices: [:])
+    let book = try XCTUnwrap(db.allDocuments().first)
+    let archive = try XCTUnwrap(library.originalPackage)
+    let source = library.source(book)
+    let pdf = try Data(contentsOf: source)
+    func exported() throws -> Data { try exportedBytes(.document(book.id), library: library, db: db) }
+    XCTAssertEqual(try exported(), original)
+    let setting = PDFPageNumberPreferences.key(for: book.md5)
+    let old = UserDefaults.standard.object(forKey: setting)
+    defer { UserDefaults.standard.set(old, forKey: setting) }
+    UserDefaults.standard.set(true, forKey: setting)
+    XCTAssertNotEqual(try exported(), original)
+    UserDefaults.standard.set(false, forKey: setting)
+    try (pdf + Data("\n%changed".utf8)).write(to: source, options: .atomic)
+    XCTAssertNotEqual(try exported(), original)
+    try pdf.write(to: source, options: .atomic)
+    XCTAssertEqual(try exported(), original)
+    let other = try Data(contentsOf: sampleMarginNote(in: library.root, extraPath: "other.native"))
+    try other.write(to: archive, options: .atomic)
+    let rebuilt = try exported()
+    XCTAssertNotEqual(rebuilt, other)
+    XCTAssertNotEqual(rebuilt, original)
+    try FileManager.default.removeItem(at: archive)
+    XCTAssertNotEqual(try exported(), original)
+  }
+
+  @MainActor func testExactPackageRejectsMergeAndAdditionalNotebook() throws {
+    let db = try Database(inMemory: true)
+    let input = try sampleMarginNote(in: library.root)
+    let original = try Data(contentsOf: input)
+    let existing = Topic(title: "Archive notebook")
+    try db.insertTopic(existing)
+    let merge = try PendingMarginNote(input, into: library, db: db)
+    let id = try XCTUnwrap(merge.matches.first?.id)
+    _ = try merge.apply(db: db, choices: [id: .merge])
+    let book = try XCTUnwrap(db.allDocuments().first)
+    func exported() throws -> Data { try exportedBytes(.document(book.id), library: library, db: db) }
+    XCTAssertNotEqual(try exported(), original)
+    let replace = try PendingMarginNote(input, into: library, db: db)
+    _ = try replace.apply(db: db, choices: [id: .replace])
+    XCTAssertEqual(try exported(), original)
+    let extra = Topic(title: "More notes")
+    try db.insertTopic(extra)
+    try db.insertCard(NoteCard(topicId: extra.id, bookMD5: book.md5 + "-other", title: "Different book"))
+    XCTAssertEqual(try exported(), original)
+    try db.insertCard(NoteCard(topicId: extra.id, bookMD5: book.md5, title: "Another notebook"))
+    XCTAssertNotEqual(try exported(), original)
+  }
+
+  @MainActor func testExactPackageStreamsMacSnapshotAndRejectsStaleState() throws {
+    let input = try sampleMarginNote(in: library.root, extraPath: "Unknown/preserved")
+    let original = try Data(contentsOf: input)
+    let target = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: target.root) }
+    let (db, _) = try target.importMarginNote(input)
+    let book = try XCTUnwrap(db.allDocuments().first)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let snapshot = try ImportedPackageStore.snapshot(document: book, topicIDs: [topic.id], database: db,
+      fileHash: ImportedPackageStore.fileHash(target.source(book)))
+    func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+    try db.execute("""
+      DROP TABLE mobile_package_exports;
+      INSERT INTO imported_packages VALUES('book','["\(topic.id)"]',X'\(hex(snapshot))',X'\(hex(original))');
+      """)
+    try FileManager.default.removeItem(at: target.originals)
+    func exported() throws -> Data { try exportedBytes(.document(book.id), library: target, db: db) }
+    XCTAssertEqual(try exported(), original)
+    try db.execute("UPDATE imported_packages SET archive = X'010203'")
+    XCTAssertNotEqual(try exported(), original)
+    var otherPDF = try Data(contentsOf: target.source(book))
+    otherPDF[otherPDF.count - 1] ^= 1
+    let otherURL = library.root.appending(path: "Different.pdf")
+    try otherPDF.write(to: otherURL)
+    let different = try Data(contentsOf: sampleMarginNote(in: library.root, document: otherURL))
+    try db.execute("UPDATE imported_packages SET archive = X'\(hex(different))'")
+    XCTAssertNotEqual(try exported(), different)
+    try db.execute("UPDATE imported_packages SET archive = X'\(hex(original))'")
+    XCTAssertEqual(try exported(), original)
+    try db.renameDocument(id: book.id, newTitle: "Renamed book")
+    XCTAssertNotEqual(try exported(), original)
+  }
+
   @MainActor func testNativePackageRejectsTraversalAndAmbiguousDatabases() throws {
     for path in ["../escape", "/absolute", "duplicate.sqlite", "Notebook/Field notes.pdf"] {
       let input = try sampleMarginNote(in: library.root, extraPath: path)

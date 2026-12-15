@@ -8536,17 +8536,27 @@ extension MobileTests {
 }
 
 extension MobileTests {
-  func testExportMarginNote() {
+  func testExportMarginNote() { checkDocumentPackage(original: false) }
+  func testExactDocumentPackage() { checkDocumentPackage(original: true) }
+
+  private func checkDocumentPackage(original: Bool) {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launchArguments = ["-isolatedStudyTest", original ? "-sampleNativeRecovery" : "-sampleReview"]
     app.launch()
+    if original {
+      let folder = app.buttons["folder-Notebook"]
+      XCTAssertTrue(folder.waitForExistence(timeout: 10))
+      folder.tap()
+    }
     openShelfMenu("Actions for Field notes", in: app)
     let export = app.buttons["Export to MarginNote Package (.marginpkg)…"].firstMatch
     XCTAssertTrue(export.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(export.frame))
+    if original { captureNotebookShelf("Original document export") }
     export.tap()
     assertSaveToFilesAvailable(in: app)
+    if original { captureNotebookShelf("Original document share") }
   }
 }
 

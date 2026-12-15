@@ -2044,6 +2044,20 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   images to avoid uniform template tint. On iPad the underlying card form
   also exposes Highlight, so scope palette taps to the visible toolbar row.
 
+### Exact document exports from mobile libraries
+
+- **Trap** Rebuilding a native ZIP drops unknown fields and attachments.
+  Reusing one solely because a book ID matches can discard a newer edit
+  or include a second book. An anchored card can introduce a notebook
+  even when the notebook's book list omits the document.
+- **Rule** Compare the canonical Mac snapshot, including inferred topics,
+  with the stored import state. Verify the source and original file with
+  streaming hashes. Keep the verification record with the import and
+  use the existing original on disk. For Mac transfers, stream the SQLite
+  archive and verify the bundled source. Rebuild when the export changes
+  scope or hides page numbers. Test byte equality after reading and reopen,
+  then reimport an edited export and check its actual text.
+
 ### Verifying images from native mobile imports
 
 - **Trap** Native import converts an image to PNG and replaces its

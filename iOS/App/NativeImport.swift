@@ -45,10 +45,13 @@ extension Library {
   var originalPackage: URL? { originalPackages.first }
 
   func importMarginNote(_ input: URL) throws -> (Database, Int) {
-    let (result, missing) = try stageMarginNote(input)
+    let (result, missing, origin) = try stageMarginNote(input)
     do {
       let db = try open()
       try MarginNoteImporter.insertIntoNewLibrary(result, database: db)
+      if let origin, let original = originalPackage {
+        try origin.record(result, original: original, db: db)
+      }
       return (db, missing)
     } catch {
       try? FileManager.default.removeItem(at: root)
@@ -57,7 +60,7 @@ extension Library {
   }
 
   // Only a newly created directory belongs to this operation on failure.
-  func stageMarginNote(_ input: URL) throws -> (MarginNoteImportResult, Int) {
+  func stageMarginNote(_ input: URL) throws -> (MarginNoteImportResult, Int, NativePackageOrigin?) {
     let fm = FileManager.default
     try fm.createDirectory(at: root, withIntermediateDirectories: false)
     do {
@@ -104,7 +107,13 @@ extension Library {
       }
       let missing = Set(result.cards.compactMap(\.bookMD5) + result.topics.flatMap(\.bookMD5List)).union(hashes).subtracting(available)
       let images = Set(result.cards.compactMap(\.highlightPicHash)).filter { !$0.isEmpty && imageURL($0) == nil }
-      return (result, missing.count + images.count)
+      // Hash large files in staging, before holding the live catalog's write lock.
+      var origin: NativePackageOrigin?
+      if original.pathExtension.lowercased() == "marginpkg", documents.count == 1,
+         available.count == 1, let book = result.documents.first(where: { available.contains($0.md5) }) {
+        origin = try NativePackageOrigin(book: book, source: source(book), original: original)
+      }
+      return (result, missing.count + images.count, origin)
     } catch {
       try? fm.removeItem(at: root)
       throw error
@@ -184,15 +193,17 @@ final class PendingMarginNote: Identifiable {
   let matches: [Match]
   private let staging: Library
   private let parsed: MarginNoteImportResult
+  private let origin: NativePackageOrigin?
 
   init(_ url: URL, into target: Library, db: Database) throws {
     let staging = Library(stagingIn: .temporaryDirectory)
-    let (parsed, _) = try staging.stageMarginNote(url)
+    let (parsed, _, origin) = try staging.stageMarginNote(url)
     do {
       matches = try Self.match(parsed, db: db)
       self.staging = staging
       self.target = target
       self.parsed = parsed
+      self.origin = origin
     } catch {
       try? FileManager.default.removeItem(at: staging.root)
       throw error
@@ -324,12 +335,16 @@ final class PendingMarginNote: Identifiable {
       let directory = target.originals.appending(path: stamp + "_" + UUID().uuidString)
       try fm.createDirectory(at: directory, withIntermediateDirectories: true)
       installed.append(directory)
-      try install(original, directory.appending(path: original.lastPathComponent))
+      let installedOriginal = directory.appending(path: original.lastPathComponent)
+      try install(original, installedOriginal)
 
       let decisions = result.topics.map { ($0, matched[$0.id], choices[$0.id] ?? .replace) }
       let applied = try MarginNoteImporter.applyDecisions(
         decisions, result: result, database: db, distinctBooks: Set(result.documents.map(\.md5)),
         bundledBooks: bundled)
+      if let origin, !decisions.contains(where: { $0.2 == .merge }) {
+        try origin.record(applied, original: installedOriginal, db: db)
+      }
       let available = Set(try db.allDocuments().filter { fm.fileExists(atPath: target.source($0).path) }.map(\.md5))
       let required = Set(result.topics.flatMap(\.bookMD5List) + result.cards.compactMap(\.bookMD5) + result.documents.map(\.md5))
       let images = Set(result.cards.compactMap(\.highlightPicHash)).filter { !$0.isEmpty && target.imageURL($0) == nil }
@@ -341,7 +356,8 @@ final class PendingMarginNote: Identifiable {
 }
 
 #if DEBUG
-@MainActor func sampleMarginNote(in folder: URL, extraPath: String? = nil, picture: Data? = nil) throws -> URL {
+@MainActor func sampleMarginNote(in folder: URL, extraPath: String? = nil, picture: Data? = nil,
+                                 document: URL? = nil) throws -> URL {
   let db = try Database(inMemory: true)
   try db.execute("""
     CREATE TABLE ZTOPIC(ZTOPICID, ZTITLE);
@@ -361,7 +377,7 @@ final class PendingMarginNote: Identifiable {
   let package = dir.appending(path: "Sample.marginpkg")
   let archive = try Archive(url: package, accessMode: .create)
   try archive.addEntry(with: "Notebook/Notes.marginnotes", fileURL: notes, compressionMethod: .deflate)
-  let pdf = try samplePDF()
+  let pdf = try document ?? samplePDF()
   try archive.addEntry(with: "Notebook/Field notes.pdf", fileURL: pdf)
   let image = dir.appending(path: "picture.png")
   guard let png = picture ?? UIImage(systemName: "book")?.pngData() else { throw DatabaseError.open("Missing sample image.") }

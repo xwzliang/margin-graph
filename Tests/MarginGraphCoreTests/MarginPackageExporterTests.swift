@@ -236,6 +236,17 @@ final class MarginPackageExporterTests: XCTestCase {
         let output = tempDir.appendingPathComponent("reexport.marginpkg")
         try MarginPackageExporter.exportDocument(document: retainedDocument, database: importedDB, mediaStorage: media, destinationURL: output)
         XCTAssertEqual(try Data(contentsOf: original), try Data(contentsOf: output))
+        let inferred = Topic(title: "Anchored notes")
+        try importedDB.insertTopic(inferred)
+        let anchor = NoteCard(topicId: inferred.id, bookMD5: retainedDocument.md5, title: "New anchor")
+        try importedDB.insertCard(anchor)
+        XCTAssertNil(try ImportedPackageStore.originalArchive(document: retainedDocument, database: importedDB))
+        try MarginPackageExporter.exportDocument(document: retainedDocument, database: importedDB, mediaStorage: media, destinationURL: output)
+        let expanded = try MarginNoteImporter(url: output, documentsDestinationDirectory: tempDir.appendingPathComponent("anchored")).read()
+        XCTAssertTrue(expanded.cards.contains { $0.id == anchor.id })
+        try importedDB.deleteTopic(id: inferred.id)
+        XCTAssertEqual(try ImportedPackageStore.originalArchive(document: retainedDocument, database: importedDB),
+                       try Data(contentsOf: original))
         var edited = try XCTUnwrap(importedDB.getCard(id: card.id))
         edited.notesText = "A new edit must not be lost"
         try importedDB.updateCard(edited)

@@ -2,10 +2,27 @@ import Foundation
 import CryptoKit
 import SQLite3
 
+extension Database {
+    // Export uses exact document identities. Reader lookups also accept
+    // prefix matches, which can include unrelated notebooks in a package.
+    func exportTopicIDs(for hash: String) throws -> Set<UUID> {
+        try withStatement("SELECT DISTINCT topic_id FROM cards WHERE book_md5 = ?") { statement in
+            bind(hash, to: 1, in: statement)
+            var ids = Set<UUID>()
+            var status = sqlite3_step(statement)
+            while status == SQLITE_ROW {
+                if let id = text(statement, 0).flatMap(UUID.init(uuidString:)) { ids.insert(id) }
+                status = sqlite3_step(statement)
+            }
+            guard status == SQLITE_DONE else { throw DatabaseError.sqlite("Cannot list document notebooks") }
+            return ids
+        }
+    }
+}
+
 /// Retains native fields that are not represented by MarginGraph's editing model.
 /// The original ZIP is returned only while the imported notebook is unchanged.
 enum ImportedPackageStore {
-    #if os(macOS)
     private struct Snapshot: Codable {
         var documentMD5: String
         var documentTitle: String
@@ -20,8 +37,6 @@ enum ImportedPackageStore {
         var tagCommentsCaptured: Bool?
     }
 
-    #endif
-
     private enum TagRecovery {
         case assignmentsAndComments, comments, complete
 
@@ -30,13 +45,31 @@ enum ImportedPackageStore {
         }
     }
 
-    #if os(macOS)
+    static func fileHash(_ url: URL) throws -> String {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let chunk = try file.read(upToCount: 256 * 1024), !chunk.isEmpty {
+            try Task.checkCancellation()
+            hash.update(data: chunk)
+        }
+        return hash.finalize().description
+    }
+
+    static func snapshot(document: Document, topicIDs: [UUID], database: Database, fileHash: String) throws -> Data {
+        try snapshot(document: document, topicIDs: topicIDs, database: database,
+                     fileHash: fileHash, tagRecovery: .complete)
+    }
+
     private static func snapshot(document: Document, topicIDs: [UUID], database: Database,
-                                 originalComments: [UUID: [RichNoteComment]] = [:],
+                                 fileHash: String, originalComments: [UUID: [RichNoteComment]] = [:],
                                  originalTags: [UUID: MarginNoteTags.Assignment] = [:],
-                                 tagRecovery: TagRecovery = .complete) throws -> Data {
+                                 tagRecovery: TagRecovery) throws -> Data {
+        // A card can point at a document even when the notebook's book
+        // list has not been updated. Include that notebook in edit checks.
+        let linked = Set(topicIDs).union(try database.exportTopicIDs(for: document.md5))
         let topics = try database.allTopics().filter {
-            topicIDs.contains($0.id) || $0.bookMD5List.contains(document.md5)
+            linked.contains($0.id) || $0.bookMD5List.contains(document.md5)
         }.sorted { $0.id.uuidString < $1.id.uuidString }
         var cards = try topics.flatMap { try database.cardsForTopic(id: $0.id) }
             .sorted { $0.id.uuidString < $1.id.uuidString }
@@ -48,12 +81,9 @@ enum ImportedPackageStore {
         let groups = try database.legacyMergedNoteGroups(in: cards)
         _ = MarginNoteMergedNotes.combine(cards: &cards, links: &links, groups: groups)
         MarginNoteHierarchy.restore(cards: &cards, links: &links)
-        let source = MediaDocumentHelper.resolveSourceURL(for: URL(fileURLWithPath: document.filePath))
-            ?? URL(fileURLWithPath: document.filePath)
-        let fileData = try Data(contentsOf: source, options: .mappedIfSafe)
         let state = Snapshot(documentMD5: document.md5, documentTitle: document.title,
                              documentType: document.documentType,
-                             fileHash: SHA256.hash(data: fileData).description,
+                             fileHash: fileHash,
                              topics: topics.map {
             var topic = $0
             topic.bookMD5List.sort()
@@ -97,6 +127,12 @@ enum ImportedPackageStore {
         return try encoder.encode(state)
     }
 
+    #if os(macOS)
+    private static func sourceHash(_ document: Document) throws -> String {
+        let url = URL(fileURLWithPath: document.filePath)
+        return try fileHash(MediaDocumentHelper.resolveSourceURL(for: url) ?? url)
+    }
+
     static func retain(url: URL, result: MarginNoteImportResult, database: Database) throws {
         guard url.pathExtension.lowercased() == "marginpkg" else { return }
         let topicIDs = result.topics.map(\.id)
@@ -110,7 +146,10 @@ enum ImportedPackageStore {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         for importedDocument in result.documents {
             guard let document = try database.getDocumentByMD5(md5: importedDocument.md5) else { continue }
-            let state = try snapshot(document: document, topicIDs: topicIDs, database: database)
+            guard try database.exportTopicIDs(for: document.md5).isSubset(of: topicIDs),
+                  try !database.allTopics().contains(where: { $0.bookMD5List.contains(document.md5) && !topicIDs.contains($0.id) })
+            else { continue }
+            let state = try snapshot(document: document, topicIDs: topicIDs, database: database, fileHash: sourceHash(document))
             try database.withStatement("INSERT OR REPLACE INTO imported_packages(document_md5, topic_ids, snapshot, archive) VALUES (?, ?, ?, ?)") { stmt in
                 database.bind(document.md5, to: 1, in: stmt)
                 database.bind(idsText, to: 2, in: stmt)
@@ -209,7 +248,6 @@ enum ImportedPackageStore {
         }
     }
 
-    #if os(macOS)
     private static func remainingTagRecovery(md5: String, database: Database) throws -> TagRecovery {
         try database.withStatement("""
             SELECT EXISTS (SELECT 1 FROM imported_tag_assignment_recovery WHERE document_md5 = ?1),
@@ -222,31 +260,47 @@ enum ImportedPackageStore {
         }
     }
 
-    static func originalArchive(document: Document, database: Database) throws -> Data? {
-        let stored: (String, Data, Data)? = try database.withStatement("SELECT topic_ids, snapshot, archive FROM imported_packages WHERE document_md5 = ?") { stmt in
+    // Callers on mobile can stream the matching row straight to Files.
+    // Compare the snapshot first, without materializing a potentially huge ZIP.
+    static func matchingArchive(document: Document, database: Database,
+                                sourceHash: (Document) throws -> String) throws -> (row: Int64, fileHash: String)? {
+        let stored: (String, Data, Int64)? = try database.withStatement("SELECT topic_ids, snapshot, rowid FROM imported_packages WHERE document_md5 = ?") { stmt in
             database.bind(document.md5, to: 1, in: stmt)
             guard sqlite3_step(stmt) == SQLITE_ROW,
                   let ids = sqlite3_column_text(stmt, 0),
-                  let state = sqlite3_column_blob(stmt, 1),
-                  let archive = sqlite3_column_blob(stmt, 2) else { return nil }
+                  let state = sqlite3_column_blob(stmt, 1) else { return nil }
             return (String(cString: ids),
                     Data(bytes: state, count: Int(sqlite3_column_bytes(stmt, 1))),
-                    Data(bytes: archive, count: Int(sqlite3_column_bytes(stmt, 2))))
+                    sqlite3_column_int64(stmt, 2))
         }
-        guard let (ids, state, archive) = stored else { return nil }
+        guard let (ids, state, row) = stored else { return nil }
         let topicIDs = try JSONDecoder().decode([UUID].self, from: Data(ids.utf8))
         let baseline = try JSONDecoder().decode(Snapshot.self, from: state)
         let metadata = baseline.richCommentsCaptured == true && baseline.tagCommentsCaptured == true
             ? MarginNoteImporter.ArchivedNoteMetadata()
-            : ((try? MarginNoteImporter.archivedNoteMetadata(in: archive)) ?? MarginNoteImporter.ArchivedNoteMetadata())
+            : ((try? MarginNoteImporter.archivedNoteMetadata { try database.copyRetainedArchive(row: row, to: $0) })
+               ?? MarginNoteImporter.ArchivedNoteMetadata())
         let originalComments = baseline.richCommentsCaptured == true ? [:] : metadata.richComments
         let tagRecovery: TagRecovery = metadata.tags.isEmpty ? .complete : try remainingTagRecovery(md5: document.md5, database: database)
         guard let storedDocument = try database.getDocumentByMD5(md5: document.md5),
               let current = try? snapshot(document: storedDocument, topicIDs: topicIDs, database: database,
+                                          fileHash: sourceHash(storedDocument),
                                           originalComments: originalComments, originalTags: metadata.tags, tagRecovery: tagRecovery),
               current == (try canonicalSnapshot(baseline, originalComments: originalComments,
                                                 originalTags: metadata.tags)) else { return nil }
-        return archive
+        return (row, baseline.fileHash)
+    }
+
+    #if os(macOS)
+    static func originalArchive(document: Document, database: Database) throws -> Data? {
+        try database.withStatement("SELECT archive FROM imported_packages WHERE rowid = ? AND document_md5 = ?") { stmt in
+            guard let match = try matchingArchive(document: document, database: database, sourceHash: sourceHash)
+            else { return nil }
+            sqlite3_bind_int64(stmt, 1, match.row)
+            database.bind(document.md5, to: 2, in: stmt)
+            guard sqlite3_step(stmt) == SQLITE_ROW, let archive = sqlite3_column_blob(stmt, 0) else { return nil }
+            return Data(bytes: archive, count: Int(sqlite3_column_bytes(stmt, 0)))
+        }
     }
     #endif
 }

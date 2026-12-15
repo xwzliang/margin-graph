@@ -113,8 +113,8 @@ public enum MarginPackageExporter {
             return
         }
 
-        let allTopics = (try? database.allTopics()) ?? []
-        let topics = allTopics.filter { $0.bookMD5List.contains(document.md5) }
+        let inferred = try database.exportTopicIDs(for: document.md5)
+        let topics = try database.allTopics().filter { $0.bookMD5List.contains(document.md5) || inferred.contains($0.id) }
         let targetTopics: [Topic]
         if !topics.isEmpty {
             targetTopics = topics
@@ -122,8 +122,8 @@ public enum MarginPackageExporter {
             targetTopics = [Topic(id: UUID(), title: document.title, bookMD5List: [document.md5])]
         }
 
-        let allCards = targetTopics.flatMap { (try? database.cardsForTopic(id: $0.id)) ?? [] }
-        let matchingCards = allCards.filter { $0.bookMD5 == document.md5 || ($0.bookMD5 == nil && targetTopics.count == 1) }
+        let allCards = try targetTopics.flatMap { try database.cardsForTopic(id: $0.id) }
+        let matchingCards = allCards.filter { $0.bookMD5 == document.md5 || $0.bookMD5 == nil }
 
         try exportPackage(
             baseName: document.title,
