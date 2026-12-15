@@ -695,6 +695,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   the toolbar closed. If you zoom out or use larger accessibility controls,
   the row moves below the map whenever the buttons need more room. It returns
   to the card when they fit again.
+  When a tall card leaves just one row above it, the layers icon beside
+  the toolbar opens the same map list, including **Main MindMap**. The
+  map name returns when the toolbar has room or you clear the selection.
   Tap the pencil or tap the selected card again to edit. Tap empty space to hide
   the toolbar. With both panes visible, selection also jumps to the source.
   In Outline, the pencil edits a selection in split view and a tap opens
@@ -906,8 +909,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   `margin-graph://note/<UUID>` formats as the Mac app.
 - Open the matching library before following a link. A link contains an
   identifier only. It does not transfer the notebook or grant access.
-  Card links select the card on its map and temporarily reveal folded
-  ancestors. Finish any open editor first. The latest waiting link opens
+  Card links select the card on its map, show its toolbar and action row,
+  and temporarily reveal folded ancestors. Tap blank paper to clear the
+  selection. Finish any open editor first. The latest waiting link opens
   when you dismiss the sheet.
 - Emphasized passages in MindMap cards use the Mac’s heavier type and dotted
   blue underline. Tap a linked label to browse its notebook in a separate

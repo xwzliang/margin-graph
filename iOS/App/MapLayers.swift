@@ -112,6 +112,7 @@ enum LayerSheet: Identifiable {
 }
 
 struct MapLayerMenu: View {
+  let compact: Bool
   let anchors: [NoteCard]
   let current: UUID?
   let canCreate: Bool
@@ -132,7 +133,7 @@ struct MapLayerMenu: View {
         }
         VStack(spacing: 0) {
           HStack(spacing: 0) {
-            if current != nil {
+            if current != nil && !compact {
               Button { expanded = false; choose(nil) } label: {
                 Image(systemName: "arrow.up.left").frame(width: 44, height: 44).contentShape(Rectangle())
               }.accessibilityLabel("Main map")
@@ -140,14 +141,21 @@ struct MapLayerMenu: View {
             Button {
               if canExpand { expanded.toggle() } else { present(.manage) }
             } label: {
-              MapLayerLabel(title: anchors.first { $0.id == current }?.title ?? MapLayerLabel.mainTitle)
-                .frame(minHeight: 44).contentShape(Rectangle())
+              if compact {
+                Image(systemName: "square.3.layers.3d")
+                  .frame(width: MapCornerLayout.target, height: MapCornerLayout.target)
+                  .contentShape(Rectangle())
+              } else {
+                MapLayerLabel(title: anchors.first { $0.id == current }?.title ?? MapLayerLabel.mainTitle)
+                  .frame(minHeight: 44).contentShape(Rectangle())
+              }
             }
             .accessibilityLabel("Mind maps")
             .accessibilityValue(anchors.first { $0.id == current }?.title ?? "Main map")
-            if current != nil { Color.clear.frame(width: 44, height: 1).accessibilityHidden(true) }
+            if current != nil && !compact { Color.clear.frame(width: 44, height: 1).accessibilityHidden(true) }
           }
-          .padding(.horizontal, 8)
+          .padding(.horizontal, MapCornerLayout.layerPadding)
+          .frame(maxWidth: .infinity, alignment: compact ? .leading : .center)
           if expanded && canExpand {
             ViewThatFits(in: .vertical) {
               rows.fixedSize(horizontal: false, vertical: true)

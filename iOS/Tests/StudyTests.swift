@@ -3325,6 +3325,28 @@ extension StudyTests {
     }
   }
 
+  func testTallImageSharesTopRowWithLayerPickerOnlyInShortSplit() {
+    for width: CGFloat in [320, 393, 430, 566] {
+      for height: CGFloat in [328, 640] {
+        let pane = CGSize(width: width, height: height)
+        let card = CGRect(x: width / 2 - 110, y: height / 2 - 105, width: 220, height: 210)
+        let actions = MapActionFrames(card: card, pane: pane, top: MapCornerLayout.toolbarTop,
+                                      showToolbar: true, editing: false)
+        let corners = MapCornerLayout(viewport: pane, zoomWidth: 120.5, modeCount: 2, preference: nil)
+        XCTAssertFalse(actions.toolbar.intersects(card))
+        XCTAssertFalse(actions.toolbar.intersects(corners.zoomFrame))
+        XCTAssertFalse(actions.toolbar.intersects(corners.modeFrame))
+        XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(actions.toolbar))
+        if height < 400 {
+          XCTAssertEqual(actions.toolbar.minY, MapCornerLayout.layerInset)
+          XCTAssertGreaterThanOrEqual(actions.toolbar.minX, MapCornerLayout.besideLayer)
+        } else {
+          XCTAssertEqual(actions.toolbar.origin, MapCardToolbar.origin(card: card, pane: pane, top: MapCornerLayout.toolbarTop))
+        }
+      }
+    }
+  }
+
   func testMapCornersPreserveTheCenterAndRestoreTheWideLayout() {
     func corners(_ width: CGFloat, _ height: CGFloat, modes: Int = 2, expanded: Bool? = nil) -> MapCornerLayout {
       MapCornerLayout(viewport: CGSize(width: width, height: height), zoomWidth: 176.5,

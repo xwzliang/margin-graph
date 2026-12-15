@@ -4493,10 +4493,28 @@ the zoom buttons and the layer picker. Panning and clearing a selection
 must preserve the new viewport. A temporary overview collapse must not
 overwrite an explicit close.
 
-A deep link can select a card without showing its action row. Use the
-highlighted surface for overview collisions even then. Key its measured
-height by both card and dock state so search cannot align to an older,
-shorter preview. The first card is a navigation fallback, never an implied
+External note links and Open in Main MindMap select the target with
+its action row and floating toolbar, as a Mac card click does. Set their
+owner after locating the layer, since switching layers clears the old
+controls. A Review jump can still select without actions. A PDF tap
+keeps the card row with the floating toolbar on the PDF side. Test each
+route separately, including a repeated link into a folded child map.
+On a Review jump to a saved PDF highlight, measure the union of the
+card button and dock to check vertical centering. XCTest reports the
+dock separately, so using only the body shifts the midpoint by 22 pt
+at 100% zoom.
+
+Use the highlighted surface for overview collisions even when the
+action row is hidden. Key its measured height by both card and dock
+state so search cannot align to an older, shorter preview.
+
+Check a tall image at 100% zoom in a stacked phone split. When only
+one row fits above the card, reserve a layer button beside the toolbar
+and measure the same toolbar for overview collisions. Pass only the
+compact state to the layer overlay. Keep the scroll offset out of the
+reader and let the full map name return as space increases.
+
+The first card is a navigation fallback, never an implied
 selection. Observing the fallback instead of the optional selection missed
 the transition from no selection to the first card. At 100% zoom the
 iPad showed only half that card after a PDF jump. Verify the full surface

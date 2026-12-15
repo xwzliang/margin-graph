@@ -1258,10 +1258,12 @@ struct Reader: View {
 
   private func focusLink(_ card: NoteCard, sourceDocument: Document? = nil) {
     focusMapCard(card.id)
+    // Locate the layer first. Switching maps clears the old card's controls.
+    // A note link selects on the map, whereas Review opens the source.
+    mapSearch.close()
+    mapActions.toolbarID = sourceDocument == nil && !MindMapLayers.isAnchor(card) ? card.id : nil
     linkedPassage = sourceDocument?.isMedia == true ? nil : PassageJump(card: card.id, sourceDocument: sourceDocument?.id)
     if let sourceDocument {
-      mapActions.toolbarID = nil
-      mapSearch.close()
       if pages.book?.id != sourceDocument.id { show(sourceDocument, page: card.startPage) }
       revealSource += 1
     }
@@ -1275,8 +1277,6 @@ struct Reader: View {
         destination = (route, onMap)
       } else if let target = cards.first(where: { $0.id == route.cardID }) {
         if onMap {
-          mapActions.toolbarID = nil
-          mapSearch.close()
           focusLink(target)
         } else { select(target) }
       } else { throw DatabaseError.open("The linked card is hidden in this notebook.") }
@@ -1324,8 +1324,8 @@ struct Reader: View {
     }
   }
 
-  private var mapHeader: some View {
-    MapLayerMenu(anchors: maps.anchors, current: layer, canCreate: cards.count > maps.anchors.count,
+  private func mapHeader(compact: Bool) -> some View {
+    MapLayerMenu(compact: compact, anchors: maps.anchors, current: layer, canCreate: cards.count > maps.anchors.count,
                  choose: chooseMapLayer, present: { layerSheet = $0 }, freeform: freeformMapEnabled,
                  toggleLayout: {
                    mapPosition.arranging = false
@@ -1552,9 +1552,9 @@ struct Reader: View {
       .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
         if map { mapSearch.canvasHeight = $0 }
       }
-      .overlay(alignment: .top) {
+      .overlayPreferenceValue(MapToolbarBesideLayer.self) { compact in
         if map && !mapPosition.hidesCardControls(in: mapSearch) && !mapSearch.hidesLayer {
-          mapHeader.padding(.top, MapCornerLayout.layerInset)
+          mapHeader(compact: compact).padding(.top, MapCornerLayout.layerInset)
         }
       }
       .onChange(of: mapSearch.jump) {

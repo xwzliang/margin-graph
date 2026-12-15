@@ -1510,6 +1510,8 @@ struct MapCornerLayout {
   static let layerInset: CGFloat = 2
   static let target = MapControlMetrics.touchHeight
   static let toolbarTop = layerInset + target + 2
+  static let layerPadding: CGFloat = 8
+  static let besideLayer = layerPadding + target + gap
   // Layer, toolbar, one line of card content, dock and their clearances.
   static let searchHeight = toolbarTop + MapCardToolbar.height + 8 + 28 + target + 12
   static let searchStart = toolbarTop + MapCardToolbar.height + 8 + 1
@@ -1626,13 +1628,21 @@ struct MapActionFrames {
       toolbar = .null
       return
     }
-    let size = MapCardToolbar.size(in: pane)
+    var size = MapCardToolbar.size(in: pane)
     var origin = MapCardToolbar.origin(card: card, pane: pane, top: top)
     // In a short split the usual eight-point gap can be the only
     // reason the bar flipped below the card and covered the zoom row.
-    if origin.y >= card.maxY, origin.y + size.height > pane.height - MapCornerLayout.zoomInset - MapCornerLayout.target,
-       card.minY >= top + size.height + 2 {
-      origin.y = top
+    if origin.y >= card.maxY, origin.y + size.height > pane.height - MapCornerLayout.zoomInset - MapCornerLayout.target {
+      if card.minY >= top + size.height + 2 {
+        origin.y = top
+      } else if top == MapCornerLayout.toolbarTop, card.minY >= MapCornerLayout.layerInset + size.height + 2,
+                pane.width >= MapCornerLayout.besideLayer + MapCornerLayout.target + 12 {
+        // A tall image in a stacked split can leave only one row above it.
+        // Share that row with the layer picker instead of covering Zoom.
+        size.width = min(size.width, pane.width - MapCornerLayout.besideLayer - 12)
+        origin.x = max(MapCornerLayout.besideLayer, origin.x)
+        origin.y = MapCornerLayout.layerInset
+      }
     }
     let frame = CGRect(origin: origin, size: size)
     toolbar = editing && card.intersects(frame) ? .null : frame
@@ -1699,6 +1709,13 @@ private struct MobileOverview: View {
 }
 
 // Only the floating controls follow scroll updates. Card layout stays in canvas points.
+struct MapToolbarBesideLayer: PreferenceKey {
+  static let defaultValue = false
+  static func reduce(value: inout Bool, nextValue: () -> Bool) {
+    value = value || nextValue()
+  }
+}
+
 private struct FloatingCardActions: View {
   let target: MapActionTarget
   let color: Int
@@ -1711,6 +1728,7 @@ private struct FloatingCardActions: View {
     if !bar.isNull {
       MapCardToolbar(color: color, availableWidth: bar.width, perform: perform)
         .offset(x: bar.minX, y: bar.minY)
+        .preference(key: MapToolbarBesideLayer.self, value: bar.minY < target.top)
     }
   }
 }
@@ -1982,7 +2000,7 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   private var actionTarget: MapActionTarget? {
-    // A link or PDF tap can highlight a card without opening its actions.
+    // A Review jump can highlight a card without opening its actions.
     // Protect the measured selection, never the fallback navigation focus.
     guard let id = actionRowID ?? selection, var frame = frames[id] else { return nil }
     let docked = actionRowID != nil && detachedRowID == nil

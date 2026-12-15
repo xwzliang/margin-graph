@@ -471,7 +471,12 @@ final class MobileTests: XCTestCase {
     tap("library-Review")
     tap("Practice")
     jump()
-    if pad { assertMapCardCentered("Active recall", in: app) }
+    if pad {
+      let dock = app.buttons["Card row Add Comment"].firstMatch
+      XCTAssertTrue(dock.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertFalse(app.buttons["Edit selected card"].exists)
+      assertMapCardCentered("Active recall", in: app, dock: dock)
+    }
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Review passage in notebook"
     shot.lifetime = .keepAlways
@@ -4379,6 +4384,24 @@ extension MobileTests {
     XCTAssertTrue(overview.waitForExistence(timeout: 4))
     XCTAssertEqual(card.frame.midY, before.midY, accuracy: 2)
     XCTAssertEqual(card.frame.midX, before.midX, accuracy: 2)
+
+    // The same image selected on the map also needs its floating toolbar.
+    card.tap()
+    checkLinkedCardActions(in: app, capture: "Image card actions in split")
+    let controls = app.buttons["New sibling"].firstMatch.frame.union(app.buttons["Delete note"].firstMatch.frame)
+    for name in ["Mind maps", "map.mode.select", "Zoom out", "Fit map"] {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.isHittable, name)
+      XCTAssertFalse(controls.intersects(button.frame), "\(name) \(button.frame) under toolbar \(controls)")
+    }
+    let picker = app.buttons["Mind maps"].firstMatch
+    picker.tap()
+    let choices = app.descendants(matching: .any)["Map layer choices"].firstMatch
+    XCTAssertTrue(choices.waitForExistence(timeout: 4))
+    XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(choices.frame))
+    captureNotebookShelf("Image card layer choices")
+    picker.tap()
+    XCTAssertTrue(choices.waitForNonExistence(timeout: 4))
   }
 
   private func checkSavedPDFHighlightActions(_ fixture: String) {
@@ -6945,6 +6968,19 @@ extension MobileTests {
 
 
 extension MobileTests {
+  private func checkLinkedCardActions(in app: XCUIApplication, capture: String) {
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let edit = app.buttons["Edit selected card"].firstMatch
+    let comment = app.buttons["Card row Add Comment"].firstMatch
+    let ready = NSPredicate { _, _ in
+      canvas.exists && edit.exists && comment.exists && edit.isHittable && comment.isHittable
+        && canvas.frame.insetBy(dx: -1, dy: -1).contains(edit.frame) && app.frame.contains(comment.frame)
+    }
+    let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: app)], timeout: 6)
+    captureNotebookShelf(capture)
+    XCTAssertEqual(result, .completed, app.debugDescription)
+  }
+
   func testInlineMapPassageLinks() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -7006,12 +7042,14 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Center Linked Note"].exists)
     XCTAssertTrue(button("Next session").isSelected)
     XCTAssertFalse(app.navigationBars["Edit Card"].exists)
+    checkLinkedCardActions(in: app, capture: "Linked notebook actions")
     button("Back").tap()
     XCTAssertFalse(app.buttons["Review prompt"].exists)
     tapFirstBodyLine(source)
     button("Open in Main MindMap").tap()
     XCTAssertTrue(button("Review prompt").isSelected)
     XCTAssertFalse(app.buttons["Center Linked Note"].exists)
+    checkLinkedCardActions(in: app, capture: "Linked card actions")
   }
 
   func testCardCopyActions() {
@@ -9972,10 +10010,10 @@ extension MobileTests {
                   "Linked card \(passage.frame) outside map \(canvas.frame)")
     XCTAssertTrue(button("Main map").isHittable)
     XCTAssertFalse(app.navigationBars["Edit Card"].exists)
+    checkLinkedCardActions(in: app, capture: "External link actions")
     if !app.buttons["Document Options"].exists { notebookSetting("Show document", in: app) }
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 6))
-    button("Linked passage").tap()
-    openSelectedEditor(app)
+    button("Edit selected card").tap()
     let title = app.textViews["Title"]
     title.tap()
     title.typeText(" draft")
@@ -9990,6 +10028,7 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Linked passage"].exists)
     deliver(alias)
     XCTAssertTrue(button("Linked passage").isSelected)
+    checkLinkedCardActions(in: app, capture: "Alias link actions")
     openNotebookActions(app)
     let copy = button("Copy Deep Link")
     XCTAssertTrue(app.frame.contains(copy.frame))
@@ -10316,13 +10355,15 @@ extension MobileTests {
 }
 
 
-private func assertMapCardCentered(_ title: String, in app: XCUIApplication) {
+private func assertMapCardCentered(_ title: String, in app: XCUIApplication, dock: XCUIElement? = nil) {
   let card = app.buttons[title].firstMatch
   let canvas = app.scrollViews["Mind map canvas"].firstMatch
   XCTAssertTrue(canvas.waitForExistence(timeout: 5))
   XCTAssertEqual(card.frame.midX, canvas.frame.midX, accuracy: 4)
-  // The tree centers the layout frame, including clearance below the visible card.
-  XCTAssertEqual(card.frame.midY, canvas.frame.midY, accuracy: 8)
+  // The dock is a separate accessibility element inside the selected card.
+  let surface = dock.map { card.frame.union($0.frame) } ?? card.frame
+  XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(surface))
+  XCTAssertEqual(surface.midY, canvas.frame.midY, accuracy: 8)
 }
 
 // A pane swap changes the window coordinates of controls hosted in scroll
