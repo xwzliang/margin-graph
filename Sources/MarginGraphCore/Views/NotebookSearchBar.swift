@@ -55,6 +55,7 @@ struct NotebookSearchBar<Field: View, Scope: View, ListButton: View>: View {
     var finding = false
     let step: (Int) -> Void
     let close: () -> Void
+    let focusInput: (() -> Void)?
     let field: Field
     let scope: Scope
     let list: ListButton
@@ -81,6 +82,18 @@ struct NotebookSearchBar<Field: View, Scope: View, ListButton: View>: View {
                     .foregroundStyle(.secondary).accessibilityHidden(true)
                 field.font(.system(size: 12)).frame(maxWidth: .infinity, minHeight: target)
             }
+            #if os(iOS)
+            // The native text field is only as tall as its text. Let the
+            // rest of the entry focus it without covering the caret or
+            // extending the target over the neighboring toolbar buttons.
+            .background {
+                if let focusInput {
+                    Color.clear.contentShape(Rectangle()).onTapGesture(perform: focusInput)
+                        .padding(.leading, -SearchBarLayout.inset)
+                        .accessibilityHidden(true)
+                }
+            }
+            #endif
             // Keep four layout slots even when the PDF has no scope button.
             HStack(spacing: 0) { scope }
             HStack(spacing: SearchBarLayout.spacing) {
@@ -127,8 +140,9 @@ struct NotebookSearchBar<Field: View, Scope: View, ListButton: View>: View {
 
 extension NotebookSearchBar where Scope == EmptyView, ListButton == EmptyView {
     init(pdfQuery: String, index: Int, count: Int, finding: Bool = false,
-         step: @escaping (Int) -> Void, close: @escaping () -> Void, @ViewBuilder field: () -> Field) {
+         step: @escaping (Int) -> Void, close: @escaping () -> Void,
+         focusInput: (() -> Void)? = nil, @ViewBuilder field: () -> Field) {
         self.init(pane: .pdf, query: pdfQuery, index: index, count: count, finding: finding,
-                  step: step, close: close, field: field(), scope: EmptyView(), list: EmptyView())
+                  step: step, close: close, focusInput: focusInput, field: field(), scope: EmptyView(), list: EmptyView())
     }
 }

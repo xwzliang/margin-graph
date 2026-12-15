@@ -2425,6 +2425,65 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Edit selected card"].firstMatch.isHittable)
   }
 
+  func testMapSearchTypingAcrossRotation() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapSearch", "-stackNotebookPanes", "NO"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    app.buttons["Search MindMap"].firstMatch.tap()
+    let bar = app.descendants(matching: .any)["map.find.bar"].firstMatch
+    let field = app.textFields["map.find.query"].firstMatch
+    let scope = app.buttons["Search Scope"].firstMatch
+    let count = app.staticTexts["map.find.count"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("re")
+    XCTAssertTrue(count.waitForExistence(timeout: 5))
+    func changeScope(_ name: String, thenRotateTo orientation: UIDeviceOrientation) {
+      tapVisibleCenter(scope, in: app)
+      let choice = app.buttons[name].firstMatch
+      XCTAssertTrue(choice.waitForExistence(timeout: 5))
+      tapVisibleCenter(choice, in: app)
+      XCTAssertTrue(choice.waitForNonExistence(timeout: 4))
+      rotate(app, to: orientation, showing: field)
+      XCTAssertEqual(count.label, "1 of 1")
+      XCTAssertEqual(scope.value as? String, name == "Content Only" ? "Content" : "Title")
+    }
+    changeScope("Content Only", thenRotateTo: .landscapeLeft)
+    field.tap()
+    field.typeText("c")
+    XCTAssertEqual(field.value as? String, "rec")
+    rotate(app, to: .portrait, showing: field)
+    field.typeText("a")
+    XCTAssertEqual(field.value as? String, "reca")
+    captureNotebookShelf("Map search typing after rotation")
+
+    changeScope("Title Only", thenRotateTo: .landscapeLeft)
+    let top = CGPoint(x: field.frame.midX, y: bar.frame.minY + 4)
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: top.x - app.frame.minX, dy: top.y - app.frame.minY)).tap()
+    field.typeText("l")
+    XCTAssertEqual(field.value as? String, "recal")
+    changeScope("Content Only", thenRotateTo: .portrait)
+    bar.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 20, dy: 22)).tap()
+    field.typeText("l")
+    XCTAssertEqual(field.value as? String, "recall")
+    rotate(app, to: .landscapeLeft, showing: field)
+    field.typeText("x")
+    XCTAssertTrue(app.staticTexts["No matches"].waitForExistence(timeout: 5))
+    field.typeText(XCUIKeyboardKey.delete.rawValue)
+    XCTAssertTrue(count.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "recall")
+    captureNotebookShelf("Map search active in landscape")
+    tapVisibleCenter(app.buttons["Close Search"].firstMatch, in: app)
+    XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+  }
+
   func testFindInMindMap() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -2500,8 +2559,8 @@ extension MobileTests {
     centered.name = "MindMap content match"
     centered.lifetime = .keepAlways
     add(centered)
-    XCUIDevice.shared.orientation = .landscapeLeft
     defer { XCUIDevice.shared.orientation = .portrait }
+    rotate(app, to: .landscapeLeft, showing: field)
     count("1 of 1")
     XCTAssertEqual(field.value as? String, "recall")
     field.tap()
@@ -11023,7 +11082,11 @@ extension MobileTests {
     field.typeText("\n")
     check("2 of 2", page: "2 / 2")
     XCTAssertTrue(app.scrollViews["PDF selection actions"].waitForExistence(timeout: 5))
-    field.tap()
+    // Submission dismissed the keyboard. Tap below the text near the
+    // lower edge of the same search row to resume editing.
+    let bar = app.descendants(matching: .any)["pdf.find.bar"].firstMatch
+    bar.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: field.frame.midX - bar.frame.minX, dy: 40)).tap()
     field.typeText("xyz")
     XCTAssertTrue(app.staticTexts["No matches"].waitForExistence(timeout: 5))
     XCTAssertFalse(previous.exists)

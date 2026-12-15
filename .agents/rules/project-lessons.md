@@ -3728,6 +3728,20 @@ saved top edge separate from the page of the selected match.
 
 ### Share notebook Find geometry without losing the active field
 
+An iPad simulator trace showed a center tap aimed at y = 90 arriving at
+y = 109 while rotation was still moving the window. The 16-point field
+occupied y = 82 through 98 within a 44-point row. Wait for the rotated
+window and a hittable field using the shared rotate helper. Test continued
+typing without another tap and refocusing after a scope change separately.
+[UIKit reports rotation as a size transition](https://developer.apple.com/documentation/uikit/uiviewcontroller).
+
+A larger frame alone leaves the field's padding inactive. Put a focus
+action behind the query and magnifier, ending at the next control.
+Leave the native text field in front for caret placement. With the
+rotation wait unchanged, the original bars missed both a tap four
+points below the MindMap row's top and a tap four points above the PDF
+row's bottom. Verify both edges and the icon after dismissing the keyboard.
+
 Keep one search field mounted as the count changes. Measure the navigation
 controls using the rendered counter. Reserve a gap for a scope picker
 only on the map. The PDF version has no picker or results menu. Test long

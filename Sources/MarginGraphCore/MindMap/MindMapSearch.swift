@@ -154,13 +154,14 @@ public struct MindMapSearchControls<Field: View>: View {
     let toggle: (MindMapSearchPanel) -> Void
     let step: (Int) -> Void
     let close: () -> Void
+    let focusInput: (() -> Void)?
     let field: Field
     private let accent = MarginNoteTheme.Toolbar.selection
     private let target = SearchBarLayout.target
 
     public init(query: String, scope: MindMapSearchScope, index: Int, count: Int, panel: MindMapSearchPanel?,
                 toggle: @escaping (MindMapSearchPanel) -> Void, step: @escaping (Int) -> Void,
-                close: @escaping () -> Void, @ViewBuilder field: () -> Field) {
+                close: @escaping () -> Void, focusInput: (() -> Void)? = nil, @ViewBuilder field: () -> Field) {
         self.query = query
         self.scope = scope
         self.index = index
@@ -169,12 +170,13 @@ public struct MindMapSearchControls<Field: View>: View {
         self.toggle = toggle
         self.step = step
         self.close = close
+        self.focusInput = focusInput
         self.field = field()
     }
 
     public var body: some View {
         NotebookSearchBar(pane: .map, query: query, index: index, count: count, step: step, close: close,
-                          field: field, scope: scopeButton, list: listButton)
+                          focusInput: focusInput, field: field, scope: scopeButton, list: listButton)
     }
 
     private var scopeButton: some View {

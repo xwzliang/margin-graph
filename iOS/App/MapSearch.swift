@@ -60,7 +60,7 @@ struct MapSearchBar: View {
                           }, step: {
                             if search.previewOnly { focused = false }
                             search.step($0, in: matches)
-                          }, close: search.close) {
+                          }, close: search.close, focusInput: { focused = true }) {
       TextField("Search notes by title or content…", text: $search.input)
         .accessibilityIdentifier("map.find.query")
         .autocorrectionDisabled().textInputAutocapitalization(.never)

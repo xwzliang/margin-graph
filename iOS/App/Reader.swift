@@ -2661,7 +2661,8 @@ struct Reader: View {
 
   private var findBar: some View {
     NotebookSearchBar(pdfQuery: pages.query, index: pages.matchIndex, count: pages.matchCount,
-                      finding: pages.finding, step: { pages.stepMatch(forward: $0 > 0) }, close: closeFind) {
+                      finding: pages.finding, step: { pages.stepMatch(forward: $0 > 0) },
+                      close: closeFind, focusInput: { findingText = true }) {
       TextField("Search in document…", text: $pages.query)
         .accessibilityLabel("Find in PDF").autocorrectionDisabled().textInputAutocapitalization(.never)
         .focused($findingText).submitLabel(.next).onSubmit {

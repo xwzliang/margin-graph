@@ -300,6 +300,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   the document tabs and shares the Mac search layout. On iOS each button
   has a 44-point touch target. If a long counter would crowd the field,
   navigation moves to a second row until more space is available.
+  In PDF Find and MindMap search, tap the magnifying glass beside your
+  query or the space above or below the text to resume typing.
   Return advances and dismisses the keyboard so you can excerpt the
   selected match. Switching PDF tabs keeps the query and searches the
   new document. If it has fewer matches, Find selects its last match.
