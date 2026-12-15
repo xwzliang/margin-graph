@@ -221,7 +221,7 @@ struct Study: View {
   var freeform = false
   @Binding var zoom: CGFloat
   @Binding var overviewExpanded: Bool?
-  @Binding var query: String
+  @Binding var outlineFilter: OutlineFilter
   @State private var drag = MapDrag()
   @State private var freeformDrag = FreeformDrag()
   private var arranging: Bool { position.arranging }
@@ -233,8 +233,6 @@ struct Study: View {
 
   var body: some View {
     let searching = map && search.presented && !search.query.isEmpty
-    let rows = Branch.rows(cards, expanded: !map && !query.isEmpty, revealing: matchIDs)
-    let parents = Set(cards.compactMap(\.groupNoteId))
     if !map && cards.isEmpty {
       ContentUnavailableView {
         Label("No cards yet", systemImage: "rectangle.stack")
@@ -252,6 +250,8 @@ struct Study: View {
         }
       }
     } else if map {
+      let rows = Branch.rows(cards, expanded: false, revealing: matchIDs)
+      let parents = Set(cards.compactMap(\.groupNoteId))
       let visibleCards = rows.map(\.card)
       let cardWidth = TreeLayoutConfiguration().nodeSize.width
       let metrics = MapControlMetrics(largeTargets: typeSize.isAccessibilitySize || voiceOver || switchControl || assistiveTouch)
@@ -407,33 +407,26 @@ struct Study: View {
           assistiveTouch = UIAccessibility.isAssistiveTouchRunning
         }
     } else {
-      VStack {
-        TextField("Search cards and tags", text: $query).textFieldStyle(.roundedBorder).padding(
-          .horizontal)
-        List(
-          rows.filter {
-            query.isEmpty || $0.card.searchableText.localizedCaseInsensitiveContains(query)
-          }
-        ) { row in
-          outlineNode(row.card, branch: parents.contains(row.id)).padding(
-            .leading, CGFloat(min(row.depth, 6)) * 14)
+      OutlinePane(filter: $outlineFilter, fieldID: "Search cards and tags") {
+        ForEach(outlineFilter.rows(in: cards), id: \.card.id) { row in
+          outlineNode(row)
+            .padding(.horizontal, 8)
             .contextMenu {
               MapCardCopyActions(card: row.card)
               CopyDeepLink(url: row.card.deepLinkURL)
             }
-            .listRowBackground(selected == row.id ? Color.accentColor.opacity(0.12) : Color.clear)
-        }.listStyle(.plain)
+            .background(selected == row.card.id ? Color(red: 0.18, green: 0.65, blue: 0.65).opacity(0.18) : Color.clear)
+        }
       }
     }
   }
-  private func outlineNode(_ card: NoteCard, branch: Bool) -> some View {
-    HStack(spacing: 5) {
-      if branch {
-        Button { fold(card) } label: {
-          Image(systemName: card.isFolded ? "chevron.right" : "chevron.down")
-            .frame(width: 44, height: 44).contentShape(Rectangle())
-        }.accessibilityLabel(card.isFolded ? "Expand" : "Collapse")
-      }
+  @ScaledMetric private var outlineTitleSize: CGFloat = 12
+  @ScaledMetric private var outlineSubtitleSize: CGFloat = 10
+
+  private func outlineNode(_ row: OutlineRowModel) -> some View {
+    let card = row.card
+    return HStack(spacing: 5) {
+      OutlineRowMarker(row: row) { fold(card) }
       Button {
         select(card)
       } label: {
@@ -442,12 +435,13 @@ struct Study: View {
           if card.heading == card.notesText, !(card.richComments ?? []).isEmpty {
             NotePreview(card: card, compact: true).lineLimit(3)
           } else {
-            Text(NoteTextLinks.displayText(card.heading)).font(.headline).lineLimit(2)
+            Text(NoteTextLinks.displayText(card.heading))
+              .font(.system(size: outlineTitleSize, weight: selected == card.id ? .semibold : .regular)).lineLimit(2)
           }
-          if card.highlightPicHash != nil, !card.highlightText.isEmpty,
-            card.highlightText != card.heading
-          {
-            Text(NoteTextLinks.displayText(card.highlightText)).font(.subheadline).lineLimit(3)
+          if !card.highlightText.isEmpty, card.highlightText != card.heading {
+            Text(NoteTextLinks.displayText(card.highlightText))
+              .font(.system(size: outlineSubtitleSize)).foregroundStyle(.secondary)
+              .lineLimit(card.highlightPicHash == nil ? 1 : 3)
           }
           if !card.notesText.isEmpty && card.notesText != card.heading {
             NotePreview(card: card, compact: true).font(.caption).lineLimit(3)
@@ -456,7 +450,8 @@ struct Study: View {
           if !card.tags.isEmpty {
             Text(card.tags.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
           }
-        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }.padding(.vertical, 5).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          .contentShape(Rectangle())
       }.accessibilityLabel(NoteTextLinks.displayText(card.heading))
         .accessibilityAddTraits(selected == card.id ? .isSelected : [])
         .accessibilityActions {

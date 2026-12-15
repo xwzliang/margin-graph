@@ -537,6 +537,7 @@ struct MobileApp: App {
               child.groupNoteId = root.id
               child.notesText = "Use active recall"
               child.tags = ["memory"]
+              child.colorIndex = 15
               child.mindPos = CGPoint(x: 1400, y: 900)
               try fixture.insertCard(child)
               try fixture.insertCard(NoteCard(topicId: topic.id, title: "Other topic"))

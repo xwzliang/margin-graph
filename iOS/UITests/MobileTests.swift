@@ -10279,6 +10279,64 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testOutlineFiltersFollowNotebookLayout() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = tablet ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapSearch"]
+    app.launch()
+    let book = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 8))
+    book.tap()
+    chooseStudyMode("Outline", in: app)
+    let field = app.textFields["Search cards and tags"].firstMatch
+    let filter = app.buttons["Filter outline by color"].firstMatch
+    let match = app.buttons["Practice"].firstMatch
+    XCTAssertFalse(match.exists)
+    field.tap()
+    field.typeText("#memory\n")
+    XCTAssertTrue(match.waitForExistence(timeout: 5))
+    let parent = app.buttons["Recall plan"].firstMatch
+    XCTAssertTrue(parent.exists)
+    XCTAssertEqual(match.frame.minX - parent.frame.minX, 14, accuracy: 1,
+                   "Child \(match.frame), parent \(parent.frame)")
+    XCTAssertFalse(app.buttons["Other topic"].exists)
+    func choose(_ name: String, capture: String? = nil) {
+      XCTAssertTrue(filter.waitForExistence(timeout: 5))
+      XCTAssertGreaterThanOrEqual(filter.frame.width, 44)
+      tapVisibleCenter(filter, in: app)
+      let target = app.buttons[name].firstMatch
+      XCTAssertTrue(target.waitForExistence(timeout: 5))
+      XCTAssertTrue(target.isHittable && app.frame.contains(target.frame))
+      XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+      XCTAssertLessThanOrEqual(target.frame.maxX, filter.frame.maxX + 1)
+      if let capture { captureNotebookShelf(capture) }
+      tapVisibleCenter(target, in: app)
+      XCTAssertTrue(target.waitForNonExistence(timeout: 5))
+    }
+    choose("Filter Yellow", capture: "Outline palette")
+    XCTAssertTrue(match.waitForNonExistence(timeout: 5))
+    choose("Filter Ochre")
+    XCTAssertTrue(match.waitForExistence(timeout: 5))
+    captureNotebookShelf("Filtered Outline")
+    notebookSetting("Three View (3-View)", in: app)
+    if !tablet { tapVisibleCenter(app.buttons["Toggle Outline"].firstMatch, in: app) }
+    let sidebar = app.textFields["Search notes or #tag"].firstMatch
+    XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+    XCTAssertEqual(sidebar.value as? String, "#memory")
+    XCTAssertEqual(filter.value as? String, "Ochre")
+    choose("All Colors", capture: "Sidebar palette")
+    XCTAssertEqual(filter.value as? String, "All Colors")
+    sidebar.tap()
+    sidebar.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7) + "\n")
+    XCTAssertTrue(app.buttons["Expand"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertFalse(match.exists)
+  }
+
   func testThreeViewAdaptsAndRestoresOutline() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

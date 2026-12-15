@@ -2247,6 +2247,21 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   one page at a time. Preserve each image’s dimensions, resolution and
   orientation so scans and landscape spreads retain their shape.
 
+### Filtering an Outline across notebook layouts
+
+Keep one OutlineFilter in the notebook window for the regular list and
+Three View sidebar. Use the normalized OutlineHierarchy to find matches and
+their ancestor paths. Expand the paths in the result traversal only. Passing
+a card with a changed fold flag into the editor can save that temporary state.
+Exercise a tagged child of a folded branch with an extended color, switch
+between both outlines, and verify that clearing the filters restores the fold.
+
+A SwiftUI List exposed a leaf's single button as the entire cell, while
+the parent exposed a separate title and fold button. The regular Outline
+and Three View use the same lazy stack and reserve the fold control width
+even on leaves. Measure the 14-point difference between title buttons
+and check a screenshot with the same parent and child on each platform.
+
 ### MindMap selection on blank paper
 
 The floating toolbar and the selected card have different lifetimes. A tap on

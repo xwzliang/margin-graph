@@ -542,7 +542,7 @@ struct LinkedMapPreview: View {
             matchIDs: [], search: focus, select: { show($0.id) }, toolbarID: .constant(nil),
             edits: nil, fold: { card in
               if let index = cards.firstIndex(where: { $0.id == card.id }) { cards[index].isFolded.toggle() }
-            }, zoom: $zoom, overviewExpanded: $overview, query: .constant(""))
+            }, zoom: $zoom, overviewExpanded: $overview, outlineFilter: .constant(OutlineFilter()))
         .background { MapPaper(position: position) }
         .environment(\.openURL, OpenURLAction { url in
           guard case let .openCard(id) = DeepLinkHandler.parse(url) else { return .discarded }

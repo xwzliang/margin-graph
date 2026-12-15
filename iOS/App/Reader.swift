@@ -1020,8 +1020,7 @@ struct Reader: View {
   @State private var mapPosition = MapScrollPosition()
   @State private var mapZoom: CGFloat = 1
   @State private var overviewExpanded: Bool?
-  @State private var outlineQuery = ""
-  @State private var sidebarFilter = OutlineFilter()
+  @State private var outlineFilter = OutlineFilter()
   @StateObject private var mapSearch = MapSearch()
   @State private var mapHistory = MapHistory()
   @State private var passageID: UUID?
@@ -1501,7 +1500,7 @@ struct Reader: View {
           try db.updateCard(c)
           try refresh()
         }
-      }, freeform: freeformMapEnabled, zoom: $mapZoom, overviewExpanded: $overviewExpanded, query: $outlineQuery
+      }, freeform: freeformMapEnabled, zoom: $mapZoom, overviewExpanded: $overviewExpanded, outlineFilter: $outlineFilter
     ).id(map ? layer : nil)
       .environment(\.openURL, OpenURLAction { url in
         guard map, case let .openCard(id) = DeepLinkHandler.parse(url) else { return .systemAction }
@@ -1531,7 +1530,7 @@ struct Reader: View {
   }
 
   private var outlineSidebar: some View {
-    OutlineSidebarView(cards: visibleMapCards, selectedCardID: selected, filter: $sidebarFilter, onSelect: { card in
+    OutlineSidebarView(cards: visibleMapCards, selectedCardID: selected, filter: $outlineFilter, onSelect: { card in
       mapActions.toolbarID = card.id
       selected = card.id
       reveal(card)

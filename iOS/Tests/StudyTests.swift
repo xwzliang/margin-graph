@@ -192,7 +192,7 @@ final class StudyTests: XCTestCase {
       var body: some View {
         Study(position: position, cards: [card], links: [], map: true, selected: .constant(card.id), matchIDs: [],
               search: MapSearch(), select: { _ in }, toolbarID: .constant(nil), edits: nil, fold: { _ in },
-              zoom: $zoom, overviewExpanded: .constant(false), query: .constant(""))
+              zoom: $zoom, overviewExpanded: .constant(false), outlineFilter: .constant(OutlineFilter()))
       }
     }
     final class ScrollEvent: UIEvent {

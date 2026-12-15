@@ -4,6 +4,49 @@ import SwiftUI
 @testable import MarginGraphCore
 
 final class MindMapTests: XCTestCase {
+    func testOutlineFilterRevealsMatchesWithoutChangingStoredFolds() {
+        let topic = UUID()
+        let root = NoteCard(topicId: topic, title: "Branch", isFolded: true)
+        let inner = NoteCard(topicId: topic, title: "Parent", groupNoteId: root.id, isFolded: true)
+        let match = NoteCard(topicId: topic, title: "Practice", groupNoteId: inner.id,
+                             colorIndex: 15, tags: ["Memory"], excerptSegments: [ExcerptSegment(text: "Second excerpt")])
+        let unrelated = NoteCard(topicId: topic, title: "#memory", colorIndex: 15)
+        let sibling = NoteCard(topicId: topic, groupNoteId: inner.id, tags: ["memory"])
+        let cards = [match, sibling, root, inner, unrelated]
+        var filter = OutlineFilter()
+        filter.query = "  #mem  "
+        filter.color = 15
+        let rows = filter.rows(in: cards)
+        XCTAssertEqual(rows.map(\.card.id), [root.id, inner.id, match.id])
+        XCTAssertEqual(rows.map(\.depth), [0, 1, 2])
+        XCTAssertEqual(rows.map(\.requiredForSearch), [true, true, false])
+        XCTAssertTrue(rows[0].card.isFolded)
+        filter.query = "second EXCERPT"
+        XCTAssertEqual(filter.rows(in: cards).last?.card.id, match.id)
+        filter.color = 1
+        XCTAssertTrue(filter.rows(in: cards).isEmpty)
+        filter.color = nil
+        filter.query = "  "
+        XCTAssertEqual(Set(filter.rows(in: cards).map(\.card.id)), [root.id, unrelated.id])
+    }
+
+    func testOutlineFilterUsesNormalizedParentsAndColorAcrossBranches() {
+        let topic = UUID()
+        var root = NoteCard(topicId: topic, title: "Ideas", colorIndex: 7)
+        let child = NoteCard(topicId: topic, title: "Practice", groupNoteId: root.id)
+        let orphan = NoteCard(topicId: topic, groupNoteId: UUID(), colorIndex: 7)
+        var filter = OutlineFilter()
+        filter.query = "Ideas"
+        XCTAssertEqual(filter.rows(in: [child, root]).map(\.card.id), [root.id, child.id])
+        filter.query = ""
+        filter.color = 7
+        XCTAssertEqual(Set(filter.rows(in: [child, root, orphan]).map(\.card.id)), [root.id, orphan.id])
+        root.groupNoteId = child.id
+        let cycle = filter.rows(in: [root, child, root])
+        XCTAssertEqual(cycle.last?.card.id, root.id)
+        XCTAssertEqual(cycle.count, Set(cycle.map(\.card.id)).count)
+    }
+
     func testMapSelectionTogglesSweepsAndCopiesInMapOrder() {
         let topic = UUID()
         let first = NoteCard(topicId: topic, title: "A", highlightText: "First")

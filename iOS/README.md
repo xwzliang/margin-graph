@@ -555,6 +555,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   toggles the outline. In a narrow Three View it switches between the
   map and the same searchable outline that appears beside a wide map.
   Notebooks without a document offer MindMap Only and the outline.
+- In **Outline**, enter a word to find it in titles, passages, comments
+  or tags. Start with **#** to search just the tags. Tap the filter beside
+  search to limit results to one of the 16 card colors. **All Colors**
+  removes the color filter and keeps your search. The list and Three View
+  sidebar share both filters. Matching cards appear under their parents,
+  even inside folded branches. Clearing the filters restores the folds.
 - On iPads that support multiple windows, choose **Notebook Settings →
   More notebook actions → Open in New Window** to open the same notebook
   and document at the current PDF page. Each window can navigate and undo
