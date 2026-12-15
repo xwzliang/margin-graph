@@ -2444,6 +2444,23 @@ extension MobileTests {
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.typeText("re")
     XCTAssertTrue(count.waitForExistence(timeout: 5))
+    func checkMatch() {
+      let card = app.buttons["Practice"].firstMatch
+      let layer = app.buttons["Mind maps"].firstMatch
+      let edit = app.buttons["Edit selected card"].firstMatch
+      let comment = app.buttons["Card row Add Comment"].firstMatch
+      let canvas = app.scrollViews["Mind map canvas"].firstMatch
+      XCTAssertTrue(card.waitForExistence(timeout: 5))
+      XCTAssertTrue(canvas.frame.intersects(card.frame))
+      if layer.exists { XCTAssertFalse(layer.frame.intersects(card.frame), "Layer picker covers the match") }
+      if edit.exists {
+        XCTAssertTrue(edit.isHittable && comment.isHittable)
+        XCTAssertFalse(edit.frame.intersects(comment.frame), "Toolbar covers the card row")
+        XCTAssertFalse(edit.frame.intersects(card.frame), "Toolbar covers the match")
+      } else {
+        XCTAssertFalse(layer.exists || comment.exists)
+      }
+    }
     func changeScope(_ name: String, thenRotateTo orientation: UIDeviceOrientation) {
       tapVisibleCenter(scope, in: app)
       let choice = app.buttons[name].firstMatch
@@ -2462,6 +2479,7 @@ extension MobileTests {
     field.typeText("a")
     XCTAssertEqual(field.value as? String, "reca")
     captureNotebookShelf("Map search typing after rotation")
+    checkMatch()
 
     changeScope("Title Only", thenRotateTo: .landscapeLeft)
     let top = CGPoint(x: field.frame.midX, y: bar.frame.minY + 4)
@@ -2480,8 +2498,15 @@ extension MobileTests {
     XCTAssertTrue(count.waitForExistence(timeout: 5))
     XCTAssertEqual(field.value as? String, "recall")
     captureNotebookShelf("Map search active in landscape")
+    checkMatch()
+    tapVisibleCenter(app.buttons["Next Match"].firstMatch, in: app)
+    XCTAssertTrue(app.buttons["Edit selected card"].firstMatch.waitForExistence(timeout: 5))
+    captureNotebookShelf("Map search controls restored")
+    checkMatch()
     tapVisibleCenter(app.buttons["Close Search"].firstMatch, in: app)
     XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Mind maps"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Zoom in"].firstMatch.isHittable)
   }
 
   func testFindInMindMap() {

@@ -3728,6 +3728,19 @@ saved top edge separate from the page of the selected match.
 
 ### Share notebook Find geometry without losing the active field
 
+On the Mini, a landscape keyboard left room for a single-line result
+but the layer picker and floating toolbar covered a longer result and
+its action row. Compare the full pane height with the zoomed match,
+including the dock even when preview temporarily hides it. Measuring
+only the visible dock makes a borderline fit alternate on each layout.
+Reserve a detached row at its own scale. Wait for the scroll view's
+height to match the new viewport before centering a rotated search.
+Check both typing and returning to the card actions with a match arrow.
+In a 241-point landscape pane, the toolbar still overlapped the dock
+after keyboard dismissal. When only the card and actions fit, reclaim
+the layer picker's top inset for both centering and toolbar placement.
+Restore the other controls when the selection clears or space returns.
+
 An iPad simulator trace showed a center tap aimed at y = 90 arriving at
 y = 109 while rotation was still moving the window. The 16-point field
 occupied y = 82 through 98 within a 44-point row. Wait for the rotated

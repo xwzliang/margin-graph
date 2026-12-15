@@ -11,11 +11,19 @@ import SwiftUI
   var panel: MindMapSearchPanel?
   var current: UUID?
   var jump = 0
-  var shortCanvas = false
-  var previewOnly: Bool { presented && shortCanvas }
+  var canvasHeight: CGFloat = .infinity
+  var typing = false
+  var matchHeight: CGFloat = 0
+  var shortCanvas: Bool { canvasHeight < MapCornerLayout.searchHeight }
+  var compactMatch: Bool {
+    presented && current != nil && matchHeight > 0 && canvasHeight < MapCornerLayout.searchHeight(for: matchHeight)
+  }
+  var previewOnly: Bool { presented && (shortCanvas || (typing && compactMatch)) }
+  var hidesLayer: Bool { compactMatch && canvasHeight < MapCornerLayout.searchStart + matchHeight + 12 }
 
   func close() {
     presented = false
+    typing = false
     input = ""
     query = ""
     current = nil
@@ -74,6 +82,8 @@ struct MapSearchBar: View {
     }
     .onKeyPress(.escape) { search.close(); return .handled }
     .onAppear { focused = true }
+    .onChange(of: focused) { search.typing = $1 }
+    .onDisappear { search.typing = false }
     .task(id: search.input) {
       let value = search.input.trimmingCharacters(in: .whitespacesAndNewlines)
       if !value.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }

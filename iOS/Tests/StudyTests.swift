@@ -3561,18 +3561,44 @@ extension StudyTests {
     XCTAssertNil(try db.getCard(id: invalid.id))
   }
 
+  func testSearchPreviewAccountsForTheZoomedMatchWhileTyping() {
+    let search = MapSearch()
+    search.presented = true
+    search.choose(UUID())
+    search.matchHeight = 142
+    search.canvasHeight = 241
+    XCTAssertFalse(search.previewOnly)
+    XCTAssertTrue(search.hidesLayer)
+    let anchor = MapCornerLayout.searchAlignment(height: search.canvasHeight, cardHeight: search.matchHeight)
+    let top = search.canvasHeight * anchor.y - search.matchHeight / 2
+    XCTAssertGreaterThanOrEqual(top, MapCornerLayout.compactStart - 0.01)
+    XCTAssertLessThanOrEqual(top + search.matchHeight, search.canvasHeight - 12)
+    search.typing = true
+    XCTAssertTrue(search.previewOnly)
+    search.canvasHeight = MapCornerLayout.searchHeight(for: 142)
+    XCTAssertFalse(search.previewOnly)
+    XCTAssertFalse(search.compactMatch)
+    XCTAssertFalse(search.hidesLayer)
+    search.matchHeight += 1
+    XCTAssertTrue(search.previewOnly)
+    search.choose(nil)
+    XCTAssertFalse(search.previewOnly)
+    search.close()
+    XCTAssertFalse(search.typing)
+  }
+
   func testPDFSearchPreviewUsesTheShortCanvasOnlyWhileFocused() {
     let position = MapScrollPosition()
     let search = MapSearch()
     position.findingPDFText = true
     XCTAssertFalse(position.previewsSearch(search))
-    search.shortCanvas = true
+    search.canvasHeight = 100
     XCTAssertTrue(position.previewsSearch(search))
     XCTAssertTrue(position.hidesCardControls(in: search))
     XCTAssertFalse(search.presented)
-    search.shortCanvas = false
+    search.canvasHeight = 500
     XCTAssertFalse(position.hidesCardControls(in: search))
-    search.shortCanvas = true
+    search.canvasHeight = 100
     position.findingPDFText = false
     XCTAssertFalse(position.previewsSearch(search))
     XCTAssertFalse(position.hidesCardControls(in: search))
@@ -3585,16 +3611,16 @@ extension StudyTests {
     position.titleCard = draft
     position.editorHeight = 150
     XCTAssertFalse(position.hidesCardControls(in: search))
-    search.shortCanvas = true
+    search.canvasHeight = 100
     XCTAssertTrue(position.hidesCardControls(in: search))
     XCTAssertEqual(position.titleCard?.id, draft.id)
-    search.shortCanvas = false
+    search.canvasHeight = 500
     XCTAssertFalse(position.hidesCardControls(in: search))
     XCTAssertEqual(position.editorHeight, 150)
     position.titleCard = NoteCard(topicId: draft.topicId, title: "Sibling")
     XCTAssertEqual(position.editorHeight, 0)
     position.titleCard = nil
-    search.shortCanvas = true
+    search.canvasHeight = 100
     XCTAssertFalse(position.hidesCardControls(in: search))
     search.presented = true
     XCTAssertTrue(position.hidesCardControls(in: search))

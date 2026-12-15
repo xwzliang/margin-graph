@@ -271,6 +271,14 @@ struct Study: View {
       let searchJump = search.current.flatMap { id in
         id == selection ? MapSearchJump(id: id, revision: search.jump, docked: dockID == id) : nil
       }
+      // Measure the same fully expanded selection even in preview. Using
+      // the reduced card without its dock would make the controls oscillate.
+      let dockScale = fitsDock ? zoom : 1
+      let matchHeight = searchJump.flatMap { jump in
+        layout.frames[jump.id].map { frame in
+          frame.height * zoom + (jump.docked ? 0 : MapCardDock.height(scale: dockScale) * dockScale)
+        }
+      } ?? 0
       let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
       let perform: (UUID, MapCardAction) -> Void = { id, action in
         // Persist the field before the action reads the card or inserts
@@ -406,6 +414,7 @@ struct Study: View {
           }
         }
       }.id(viewportMemory.map(ObjectIdentifier.init))
+        .onChange(of: matchHeight, initial: true) { search.matchHeight = $1 }
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.assistiveTouchStatusDidChangeNotification)) { _ in
           assistiveTouch = UIAccessibility.isAssistiveTouchRunning
         }
@@ -1516,11 +1525,17 @@ struct MapCornerLayout {
   static let toolbarTop = layerInset + target + 2
   // Layer, toolbar, one line of card content, dock and their clearances.
   static let searchHeight = toolbarTop + MapCardToolbar.height + 8 + 28 + target + 12
+  static let searchStart = toolbarTop + MapCardToolbar.height + 8 + 1
+  static let compactStart = layerInset + MapCardToolbar.height + 8 + 1
+
+  static func searchHeight(for cardHeight: CGFloat) -> CGFloat {
+    searchStart + cardHeight + zoomInset + target + 1
+  }
 
   // Keep the bar above the match when centering would send it down onto
   // the zoom controls. Allow one point for scroll offset rounding.
   static func searchAlignment(height: CGFloat, cardHeight: CGFloat) -> UnitPoint {
-    let start = toolbarTop + MapCardToolbar.height + 8 + 1
+    let start = searchStart + cardHeight + 12 <= height ? searchStart : compactStart
     guard start + cardHeight + 12 <= height else { return .center }
     return UnitPoint(x: 0.5, y: max(0.5, (start + cardHeight / 2) / height))
   }
@@ -1611,6 +1626,7 @@ private struct MobileOverview: View {
 // Only the floating controls follow scroll updates. Card layout stays in canvas points.
 private struct FloatingCardActions: View {
   let card: CGRect
+  let top: CGFloat
   let editing: Bool
   let color: Int
   let geometry: MapScrollGeometry
@@ -1624,7 +1640,6 @@ private struct FloatingCardActions: View {
     let screen = CGRect(x: position.origin.x + card.minX * scale,
                         y: position.origin.y + card.minY * scale,
                         width: card.width * scale, height: height * scale)
-    let top = MapCornerLayout.toolbarTop
     if pane.width >= 68, pane.height >= top + MapCardToolbar.height + 12,
        screen.intersects(CGRect(origin: .zero, size: pane)) {
       let origin = MapCardToolbar.origin(card: screen, pane: pane, top: top)
@@ -1849,7 +1864,8 @@ private struct ZoomCanvas<Content: View>: View {
   // The keyboard can reduce a split map to a short strip. Allow room on
   // either side of the title for the two corner controls and their insets.
   private func showsCanvasControls(lift: CGFloat = 0) -> Bool {
-    !position.previewsSearch(search) && (editingTitleID == nil || viewportSize.height >= 2 * (lift + OverviewProjection.size.height + 32) + 44)
+    !position.previewsSearch(search) && !search.compactMatch &&
+      (editingTitleID == nil || viewportSize.height >= 2 * (lift + OverviewProjection.size.height + 32) + 44)
   }
 
   private var minimumZoom: CGFloat {
@@ -2053,7 +2069,8 @@ private struct ZoomCanvas<Content: View>: View {
             switch resizeTarget {
             case .opening, .fit:
               await paperProbe.waitForHeight(viewportSize.height)
-            default: break
+            default:
+              if searchJump != nil { await paperProbe.waitForHeight(viewportSize.height) }
             }
             await Task.yield()
             guard !Task.isCancelled else { return }
@@ -2200,7 +2217,8 @@ private struct ZoomCanvas<Content: View>: View {
           let id = toolbarID, let frame = frames[id],
           let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card)
         {
-          FloatingCardActions(card: frame, editing: editingTitleID == id, color: card.colorIndex, geometry: geometry,
+          FloatingCardActions(card: frame, top: search.hidesLayer ? MapCornerLayout.layerInset : MapCornerLayout.toolbarTop,
+                              editing: editingTitleID == id, color: card.colorIndex, geometry: geometry,
                               position: position) { action(id, $0) }
             .id(id)
         }

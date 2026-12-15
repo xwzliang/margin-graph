@@ -730,10 +730,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   crowd the field, match navigation moves below it. Widen the pane to
   return to one row without losing the query or current match. The scope
   and results panels stay inside the map pane and scroll when space is tight.
-  Each matching note you jump to has its usual card actions. The layer
-  picker stays available during search. If the keyboard leaves only a
-  short strip of map, the strip previews the match. Tap a match arrow,
-  choose a result or dismiss the keyboard to bring back the controls.
+  Each matching note you jump to has its usual card actions. If the
+  keyboard leaves too little room for the match at your current zoom,
+  the map temporarily hides the layer picker and floating controls
+  so you can read the card. Tap a match arrow, choose a result or
+  dismiss the keyboard to bring back card actions. In a short landscape
+  pane, close search or rotate to portrait to restore the layer picker
+  and zoom controls.
 - **Drag** pans the map and lets you open individual cards. Choose
   **Select** to tap several cards or drag a rectangle across them.
   Tap a selected card to remove it or tap blank paper to clear the group.

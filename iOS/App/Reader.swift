@@ -1519,11 +1519,11 @@ struct Reader: View {
       })
       // Measure the entire pane below search, including any detached dock.
       // Measuring just the scroll view could make the dock toggle itself.
-      .onGeometryChange(for: Bool.self) { $0.size.height < MapCornerLayout.searchHeight } action: {
-        if map { mapSearch.shortCanvas = $0 }
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+        if map { mapSearch.canvasHeight = $0 }
       }
       .overlay(alignment: .top) {
-        if map && !mapPosition.hidesCardControls(in: mapSearch) {
+        if map && !mapPosition.hidesCardControls(in: mapSearch) && !mapSearch.hidesLayer {
           mapHeader.padding(.top, MapCornerLayout.layerInset)
         }
       }
