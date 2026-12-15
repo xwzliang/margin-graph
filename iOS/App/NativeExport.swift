@@ -4,7 +4,8 @@ import ZIPFoundation
 extension MediaStorage {
   func loadImage(hash: String) -> Data? {
     guard let url = library.imageURL(hash) else { return nil }
-    return try? Data(contentsOf: url)
+    guard let bytes = try? Data(contentsOf: url) else { return nil }
+    return Self.extractImageData(from: bytes) ?? bytes
   }
 }
 
@@ -103,6 +104,7 @@ extension Library {
       }
       content.books[index].filePath = url.path
     }
+    try recoverImages(for: content.cards, db: db)
     let date = DateFormatter()
     date.locale = Locale(identifier: "en_US_POSIX")
     date.dateFormat = "yyyy-MM-dd-HH-mm-ss"

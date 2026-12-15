@@ -432,7 +432,7 @@ struct Study: View {
         select(card)
       } label: {
         VStack(alignment: .leading, spacing: 3) {
-          CardImage(key: card.highlightPicHash, limit: 100)
+          CardImage(key: card.highlightPicHash, topicID: card.topicId, limit: 100)
           if card.heading == card.notesText, !(card.richComments ?? []).isEmpty {
             NotePreview(card: card, compact: true).lineLimit(3)
           } else {
@@ -549,7 +549,7 @@ struct MapCardLabel: View {
               .foregroundStyle(Color(white: 0.32)).lineSpacing(2)
           }
           if image {
-            CardImage(key: card.highlightPicHash, limit: 120)
+            CardImage(key: card.highlightPicHash, topicID: card.topicId, limit: 120)
               .clipShape(RoundedRectangle(cornerRadius: 3))
           }
           if !card.tags.isEmpty { MapCardTags(card: card) }
@@ -804,15 +804,10 @@ struct Editor: View {
     return VStack(spacing: 4) {
       HStack {
         NavigationLink {
-          if let url = store.library.imageURL(key) {
-            ImageTextReview(source: .saved(url), existing: card.highlightText, savingImage: false) {
-              card.highlightText = $0
-              appliedRecognition = true
-              addingExcerpt = false
-            }
-          } else {
-            ContentUnavailableView("Image unavailable", systemImage: "photo",
-              description: Text("Import a library folder that includes this card’s image."))
+          CardImageTextReview(key: key, topicID: card.topicId, existing: card.highlightText) {
+            card.highlightText = $0
+            appliedRecognition = true
+            addingExcerpt = false
           }
         } label: {
           Label("Recognize text", systemImage: "text.viewfinder").frame(minHeight: 44)
@@ -827,7 +822,7 @@ struct Editor: View {
         }
       }
       .buttonStyle(.borderless).font(.subheadline)
-      CardImage(key: key, limit: 520, displayLimit: hasText && !expandedImage ? 120 : nil)
+      CardImage(key: key, topicID: card.topicId, limit: 520, displayLimit: hasText && !expandedImage ? 120 : nil)
     }
   }
 
@@ -2295,11 +2290,13 @@ private struct ZoomCanvas<Content: View>: View {
 struct CardImage: View {
   @EnvironmentObject var store: Store
   let key: String?
+  let topicID: UUID
   let limit: CGFloat
   // Expanding a scan changes its layout without triggering another decode.
   var displayLimit: CGFloat? = nil
   private struct Request: Equatable {
     let libraryID: UUID
+    let topicID: UUID
     let key: String
     let pixels: Int
   }
@@ -2316,7 +2313,7 @@ struct CardImage: View {
   var body: some View {
     if let key, !key.isEmpty {
       let library = store.library
-      let request = Request(libraryID: library.id, key: key, pixels: Int(limit * 3))
+      let request = Request(libraryID: library.id, topicID: topicID, key: key, pixels: Int(limit * 3))
       // Group forwards task to its changing child. In a Form, replacing
       // the placeholder with the image can then restart the load forever.
       VStack(spacing: 0) {
@@ -2332,11 +2329,11 @@ struct CardImage: View {
         }
       }
       .task(id: request) {
-        guard preview?.request != request else { return }
+        guard preview?.request != request || preview?.image == nil else { return }
+        let url = await CardImageRecovery.shared.resolve(key, in: topicID, library: library, db: store.db)
+        guard !Task.isCancelled else { return }
         let image = await Task.detached(priority: .utility) { () -> UIImage? in
-          guard let url = library.imageURL(key),
-            let cg = try? ExcerptImage.saved(url).pixels(limit: request.pixels)
-          else { return nil }
+          guard let url, let cg = try? ExcerptImage.saved(url).pixels(limit: request.pixels) else { return nil }
           return UIImage(cgImage: cg)
         }.value
         guard !Task.isCancelled else { return }

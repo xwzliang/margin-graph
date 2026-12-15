@@ -1006,6 +1006,13 @@ embedded in the copied database or retained package. This works even
 after tag recovery has finished. It preserves the current card and any
 newer loose image. A snapshot alone cannot read a separate Mac backup.
 
+If the library is already on your iPhone or iPad, open the notebook to
+restore missing previews from its saved data. The map, outline, card
+editor, review and text recognition share this recovery work. You can
+also move a document or export a notebook before opening its cards.
+Older images stored in binary property lists display without changing
+the original files. If recovery fails, reopening the card tries again.
+
 Check the folder transfer's missing-file count. Recovery needs the exact
 image key, a matching book or notebook for retained packages, and one
 notes database per package. Embedded and wrapped images larger than

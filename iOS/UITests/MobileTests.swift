@@ -8418,10 +8418,14 @@ extension MobileTests {
 }
 
 extension MobileTests {
-  func testLegacySnapshot() {
+  func testLegacySnapshot() { checkLegacyCard(existing: false) }
+  func testExistingLibraryRecoversCardPreview() { checkLegacyCard(existing: true) }
+
+  private func checkLegacyCard(existing: Bool) {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleLegacySnapshot"]
+    if existing { app.launchArguments.append("-existingLibrary") }
     app.launch()
     openStudy(app)
     let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Legacy notebook'")).firstMatch
@@ -8434,7 +8438,18 @@ extension MobileTests {
     let image = form.images["Image excerpt"].firstMatch
     XCTAssertTrue(image.waitForExistence(timeout: 8))
     XCTAssertFalse(form.staticTexts["Image unavailable"].exists)
-    captureNotebookShelf("Recovered archive image")
+    if existing {
+      let initial = image.frame
+      XCTAssertGreaterThan(initial.height, 80)
+      let end = Date().addingTimeInterval(2)
+      repeat {
+        XCTAssertFalse(form.staticTexts["Image unavailable"].exists)
+        XCTAssertEqual(image.frame, initial)
+      } while Date() < end
+      captureNotebookShelf("Recovered existing image")
+    } else {
+      captureNotebookShelf("Recovered archive image")
+    }
     tapCardEditorButton("Formatted notes", in: app)
     let note = app.textViews["Note text"]
     XCTAssertTrue(note.waitForExistence(timeout: 5))

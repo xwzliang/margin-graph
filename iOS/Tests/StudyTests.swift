@@ -5610,6 +5610,158 @@ extension StudyTests {
     XCTAssertEqual(Set(Branch.rows(cards, expanded: false).map(\.id)), [root.id, other.id])
   }
 
+  private func existingImageLibrary() throws -> (Database, NoteCard, String) {
+    try Library.copyFile(sampleLegacySnapshot(in: library), to: library.database)
+    let db = try library.open()
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let card = try XCTUnwrap(db.notebookGraph(id: topic.id).cards.first)
+    let key = try XCTUnwrap(card.highlightPicHash)
+    XCTAssertNil(library.imageURL(key))
+    return (db, card, key)
+  }
+
+  func testExistingLibraryReadSnapshotAllowsConcurrentEdits() throws {
+    let (db, card, _) = try existingImageLibrary()
+    var edited = card
+    edited.title = "New title"
+    try db.withReadSnapshot { reader in
+      XCTAssertFalse(reader === db)
+      XCTAssertEqual(try reader.getCard(id: card.id), card)
+      XCTAssertThrowsError(try reader.updateCard(edited))
+      try db.updateCard(edited)
+      XCTAssertEqual(try reader.getCard(id: card.id), card)
+    }
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, edited.title)
+  }
+
+  func testExistingLibraryRecoversOnceAndKeepsNewerImages() async throws {
+    let (db, card, key) = try existingImageLibrary()
+    let other = Topic(title: "Another notebook")
+    try db.insertTopic(other)
+    let unrelated = NoteCard(topicId: other.id, title: "Unrelated", highlightPicHash: "other")
+    try db.insertCard(unrelated)
+    let bytes = try XCTUnwrap(UIImage(systemName: "book")?.pngData())
+    let hex = bytes.map { String(format: "%02x", $0) }.joined()
+    try db.execute("CREATE TABLE ZMEDIA(ZMD5 TEXT,ZDATA BLOB); INSERT INTO ZMEDIA VALUES ('other',X'\(hex)'),('same',X'\(hex)')")
+    try db.insertCard(NoteCard(topicId: card.topicId, title: "Same notebook", highlightPicHash: "same"))
+    let library = self.library
+    let results = await withTaskGroup(of: URL?.self) { group in
+      for _ in 0..<8 {
+        group.addTask { await CardImageRecovery.shared.resolve(key, in: card.topicId, library: library, db: db) }
+      }
+      var urls: [URL] = []
+      for await result in group { if let result { urls.append(result) } }
+      return urls
+    }
+    XCTAssertEqual(results.count, 8)
+    XCTAssertEqual(Set(results).count, 1)
+    let url = try XCTUnwrap(results.first)
+    let recovered = try Data(contentsOf: url)
+    XCTAssertEqual(SHA256.hash(data: recovered).map { String(format: "%02x", $0) }.joined() + ".png", key)
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(library.imageURL("same"))), bytes)
+    XCTAssertNil(library.imageURL("other"))
+    XCTAssertEqual(try db.getCard(id: card.id), card)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.media.path).sorted(), [key, "same"].sorted())
+    try bytes.write(to: url, options: .atomic)
+    try db.execute("UPDATE imported_packages SET archive = X'00'")
+    let reopened = try library.open()
+    let file = await CardImageRecovery.shared.resolve(key, in: card.topicId, library: library, db: reopened)
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(file)), bytes)
+  }
+
+  func testExistingLibraryImageFailureRetriesAndStaysInItsLibrary() async throws {
+    let (db, card, key) = try existingImageLibrary()
+    let other = Library(id: UUID())
+    let resolver = CardImageRecovery.shared
+    let foreign = await resolver.resolve(key, in: card.topicId, library: other, db: db)
+    XCTAssertNil(foreign)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: other.root.path))
+    try db.execute("CREATE TEMP TABLE saved AS SELECT archive FROM imported_packages; UPDATE imported_packages SET archive = X'01'")
+    let failed = await resolver.resolve(key, in: card.topicId, library: library, db: db)
+    XCTAssertNil(failed)
+    try db.execute("UPDATE imported_packages SET archive = (SELECT archive FROM saved)")
+    let retried = await resolver.resolve(key, in: card.topicId, library: library, db: db)
+    XCTAssertNotNil(retried)
+    XCTAssertEqual(try db.getCard(id: card.id), card)
+  }
+
+  func testExistingLibraryExportAndMoveBeforeOpeningAnyPreviews() throws {
+    let (db, card, key) = try existingImageLibrary()
+    let package = try library.exportPackage(.notebook(card.topicId), db: db)
+    defer { try? FileManager.default.removeItem(at: package.url.deletingLastPathComponent()) }
+    let url = try XCTUnwrap(library.imageURL(key))
+    let original = try Data(contentsOf: url)
+    try FileManager.default.removeItem(at: url)
+    let book = Document(title: "Recording", filePath: "Recording.m4a", md5: "book", totalPages: 0, documentType: "audio")
+    try db.insertDocument(book)
+    try Data("recording".utf8).write(to: library.source(book))
+    var notebook = try XCTUnwrap(db.getTopic(id: card.topicId))
+    notebook.bookMD5List = [book.md5]
+    try db.updateTopic(notebook)
+    var linked = card
+    linked.bookMD5 = book.md5
+    try db.updateCard(linked)
+    let destination = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: destination.root) }
+    let target = try destination.open()
+    XCTAssertTrue(try library.move([book], db: db, to: destination, target: target).isEmpty)
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(destination.imageURL(key))), original)
+    XCTAssertEqual(try target.getCard(id: card.id)?.highlightPicHash, key)
+  }
+
+  func testExistingWrapperRendersWithoutReplacingOriginal() throws {
+    let png = try XCTUnwrap(UIImage(systemName: "book")?.pngData())
+    let wrapper = try PropertyListSerialization.data(fromPropertyList: ["$objects": ["$null", png]], format: .binary, options: 0)
+    let key = try library.saveImage(wrapper)
+    let url = try XCTUnwrap(library.imageURL(key))
+    XCTAssertGreaterThan(try ExcerptImage.saved(url).pixels(limit: 120).width, 0)
+    XCTAssertEqual(MediaStorage(library: library).loadImage(hash: key), png)
+    XCTAssertEqual(try Data(contentsOf: url), wrapper)
+  }
+
+  @MainActor func testWindowExistingCardRestoresVisibleImage() async throws {
+    let (db, card, key) = try existingImageLibrary()
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let store = Store(bibliographies: Bibliographies(defaults: nil))
+    store.library = library
+    store.db = db
+    let view = MapCardLabel(card: card).frame(width: 260).background(Color.white)
+      .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.gray.opacity(0.1)).environmentObject(store)
+    window.rootViewController = UIHostingController(rootView: view)
+    window.makeKeyAndVisible()
+    let box = CGRect(x: window.bounds.midX - 140, y: window.bounds.midY - 160, width: 280, height: 320)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let renderer = UIGraphicsImageRenderer(size: box.size, format: format)
+    let rgb = try XCTUnwrap(CGContext(data: nil, width: 280, height: 320, bitsPerComponent: 8, bytesPerRow: 1120,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    func capture() throws -> (UIImage, Int) {
+      let image = renderer.image { _ in window.drawHierarchy(in: window.bounds.offsetBy(dx: -box.minX, dy: -box.minY), afterScreenUpdates: true) }
+      rgb.draw(try XCTUnwrap(image.cgImage), in: CGRect(origin: .zero, size: box.size))
+      let pixels = try XCTUnwrap(rgb.data).assumingMemoryBound(to: UInt8.self)
+      var teal = 0
+      for offset in stride(from: 0, to: 280 * 320 * 4, by: 4) {
+        if pixels[offset] < 100 && pixels[offset + 1] > 140 && pixels[offset + 2] > 165 { teal += 1 }
+      }
+      return (image, teal)
+    }
+    for _ in 0..<50 {
+      try await Task.sleep(for: .milliseconds(100))
+      if library.imageURL(key) != nil, try capture().1 > 8000 { break }
+    }
+    let (image, count) = try capture()
+    XCTAssertGreaterThan(count, 8000)
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertEqual(try capture().1, count, accuracy: 50)
+    let shot = XCTAttachment(image: image)
+    shot.name = "Recovered notebook card"
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
   func testLegacySnapshotRecovery() throws {
     let snapshot = try sampleLegacySnapshot(in: library)
     let original = try Data(contentsOf: snapshot)

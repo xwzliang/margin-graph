@@ -64,6 +64,7 @@ extension Library {
           try install(input, destination.root.appending(path: name))
         }
       }
+      try recoverImages(for: cards, db: db)
       for key in Set(cards.compactMap(\.highlightPicHash)) where !key.isEmpty {
         guard let input = imageURL(key) else {
           throw DatabaseError.open("A card image is missing. Restore the image before moving its document.")

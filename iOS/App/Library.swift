@@ -216,7 +216,12 @@ struct MobileApp: App {
           if CommandLine.arguments.contains("-emptyShelf") { try refresh(); return }
           if CommandLine.arguments.contains("-sampleLegacySnapshot") {
             let snapshot = try sampleLegacySnapshot(in: library)
-            try activate(library, library.open(copy: snapshot))
+            if CommandLine.arguments.contains("-existingLibrary") {
+              try Library.copyFile(snapshot, to: library.database)
+              try activate(library, library.open())
+            } else {
+              try activate(library, library.open(copy: snapshot))
+            }
             return
           }
           if let flag = CommandLine.arguments.first(where: { ["-sampleMarkdown", "-sampleTextBook"].contains($0) }) {

@@ -105,6 +105,25 @@ public final class Database: @unchecked Sendable {
         try self.init(path: url.path)
     }
 
+    // Background archive reads must not take the reader's connection lock
+    // for the duration of a large ZIP extraction or initialize a new catalog.
+    private init(readOnlyPath: String) throws {
+        path = readOnlyPath
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+            let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "Cannot read library"
+            sqlite3_close(db)
+            db = nil
+            throw DatabaseError.open(message)
+        }
+        sqlite3_exec(db, "PRAGMA trusted_schema=OFF", nil, nil, nil)
+    }
+
+    func withReadSnapshot<T>(_ read: (Database) throws -> T) throws -> T {
+        if isInMemory { return try read(self) }
+        let reader = try Database(readOnlyPath: path)
+        return try reader.transaction { try read(reader) }
+    }
+
     public init(path: String? = nil) throws {
         let resolvedPath: String
         if let path {

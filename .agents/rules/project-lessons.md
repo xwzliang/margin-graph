@@ -2044,6 +2044,11 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   images to avoid uniform template tint. On iPad the underlying card form
   also exposes Highlight, so scope palette taps to the visible toolbar row.
 
+### Restoring previews in an existing notebook
+
+- **Trap** An installed library can have completed metadata recovery and still have card images only in a retained archive. Repairing at import misses that library. Repeated thumbnail requests can also unpack the same large book while the user edits a card.
+- **Rule** Share active recovery by library and notebook. Read a consistent snapshot on a separate read-only connection, publish complete files without replacing an existing image, and retry missing images on a later open. Check export and move before any preview has loaded. Verify a real rendered image stays visible as well as checking that its file exists.
+
 ### Recovering card images during transfer
 
 - Keep the card's current image key. Copy loose images first and unwrap

@@ -421,7 +421,7 @@ struct Review: View {
     ReviewCardFace(title: revealed ? ClozeParser.revealed(title) : ClozeParser.masked(title),
                    passage: revealed ? ClozeParser.revealed(prompt) : ClozeParser.masked(prompt)) {
       if let key = card.highlightPicHash, !key.isEmpty {
-        CardImage(key: key, limit: ReviewSessionLayout.picture.height)
+        CardImage(key: key, topicID: card.topicId, limit: ReviewSessionLayout.picture.height)
           .frame(maxWidth: ReviewSessionLayout.picture.width).clipShape(RoundedRectangle(cornerRadius: 8))
       }
     } answer: {

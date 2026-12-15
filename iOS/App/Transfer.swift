@@ -379,27 +379,61 @@ extension Library {
     return missing + (try transferImages(db: db, from: exporting ? media : images, to: exporting ? images : media))
   }
 
-  private func transferImages(db: Database, from input: URL?, to output: URL) throws -> Int {
+  // A repair only fills holes. Transfers also copy the available images.
+  private enum ImageSelection {
+    case transfer
+    case notebook(UUID)
+    case cards([NoteCard])
+  }
+
+  func recoverImages(for cards: [NoteCard], db: Database) throws {
+    _ = try transferImages(db: db, from: nil, to: media, selection: .cards(cards))
+  }
+
+  fileprivate func recoverImages(in topic: UUID, db: Database) throws {
+    try db.withReadSnapshot { reader in
+      _ = try transferImages(db: reader, from: nil, to: media, selection: .notebook(topic))
+    }
+  }
+
+  private func transferImages(db: Database, from input: URL?, to output: URL,
+                              selection: ImageSelection = .transfer) throws -> Int {
     let fm = FileManager.default
     var pending = Set<String>()
     var byBook = [String: Set<String>]()
     var byTopic = [UUID: Set<String>]()
-    try db.withStatement("""
-      SELECT DISTINCT highlight_pic_hash, book_md5, topic_id FROM cards WHERE highlight_pic_hash != ''
-      """) { statement in
-      var status = sqlite3_step(statement)
-      while status == SQLITE_ROW {
-        defer { status = sqlite3_step(statement) }
-        guard let key = db.text(statement, 0) else { continue }
-        pending.insert(key)
-        guard !Self.imageNames(key).isEmpty, key.utf8.count == sqlite3_column_bytes(statement, 0) else { continue }
-        if let book = db.text(statement, 1) {
-          byBook[book, default: []].insert(key)
-        } else if let topic = db.text(statement, 2).flatMap(UUID.init(uuidString:)) {
-          byTopic[topic, default: []].insert(key)
-        }
+    func include(_ key: String, book: String?, topic: UUID?) {
+      guard !key.isEmpty else { return }
+      switch selection {
+      case .transfer: break
+      case .notebook, .cards: guard imageURL(key) == nil else { return }
       }
-      guard status == SQLITE_DONE else { throw DatabaseError.sqlite("Could not list card images.") }
+      pending.insert(key)
+      guard !Self.imageNames(key).isEmpty else { return }
+      if let book {
+        byBook[book, default: []].insert(key)
+      } else if let topic {
+        byTopic[topic, default: []].insert(key)
+      }
+    }
+    if case .cards(let cards) = selection {
+      for card in cards {
+        if let key = card.highlightPicHash { include(key, book: card.bookMD5, topic: card.topicId) }
+      }
+    } else {
+      var sql = "SELECT DISTINCT highlight_pic_hash, book_md5, topic_id FROM cards WHERE highlight_pic_hash != ''"
+      if case .notebook = selection { sql += " AND topic_id = ?" }
+      try db.withStatement(sql) { statement in
+        if case .notebook(let topic) = selection { db.bind(topic.uuidString, to: 1, in: statement) }
+        var status = sqlite3_step(statement)
+        while status == SQLITE_ROW {
+          defer { status = sqlite3_step(statement) }
+          try Task.checkCancellation()
+          guard let key = db.text(statement, 0), key.utf8.count == sqlite3_column_bytes(statement, 0) else { continue }
+          include(key, book: db.text(statement, 1), topic: db.text(statement, 2).flatMap(UUID.init(uuidString:)))
+        }
+        guard status == SQLITE_DONE else { throw DatabaseError.sqlite("Could not list card images.") }
+      }
     }
     guard !pending.isEmpty else { return 0 }
     try fm.createDirectory(at: output, withIntermediateDirectories: true)
@@ -414,7 +448,15 @@ extension Library {
               kCGImageSourceThumbnailMaxPixelSize: 32
             ] as CFDictionary) != nil else { return }
       let file = output.appendingPathComponent(key)
-      if !fm.fileExists(atPath: file.path) { try bytes.write(to: file, options: .withoutOverwriting) }
+      // Publish the complete image in one rename. A concurrent reader or
+      // library move must never see a partially written PNG.
+      let temporary = output.appendingPathComponent(UUID().uuidString + ".partial")
+      defer { try? fm.removeItem(at: temporary) }
+      try bytes.write(to: temporary, options: .withoutOverwriting)
+      if !Self.imageNames(key).contains(where: { fm.fileExists(atPath: output.appendingPathComponent($0).path) }) {
+        do { try fm.moveItem(at: temporary, to: file) }
+        catch CocoaError.fileWriteFileExists { /* Another window finished first. */ }
+      }
       pending.remove(key)
     }
     if let input {
@@ -557,5 +599,36 @@ extension Library {
 extension Database {
   func writeSnapshot(to url: URL) throws {
     try execute("VACUUM INTO '\(url.path.replacingOccurrences(of:"'",with:"''"))'")
+  }
+}
+
+// Thumbnails, the editor and OCR can ask for the same notebook at once.
+// Share the in-flight work but never cache a failed recovery across opens.
+actor CardImageRecovery {
+  static let shared = CardImageRecovery()
+
+  private struct Request: Hashable {
+    let root: URL
+    let topic: UUID
+  }
+  private var tasks: [Request: Task<Void, Never>] = [:]
+
+  func resolve(_ key: String, in topic: UUID, library: Library, db: Database?) async -> URL? {
+    if let file = library.imageURL(key) { return file }
+    guard !Task.isCancelled, !Library.imageNames(key).isEmpty, let db,
+          db.isInMemory || db.path == library.database.path else { return nil }
+    let request = Request(root: library.root, topic: topic)
+    if let task = tasks[request] {
+      await task.value
+    } else {
+      let task = Task.detached(priority: .utility) {
+        // Missing or damaged media must leave the rest of the card usable.
+        do { try library.recoverImages(in: topic, db: db) } catch { return }
+      }
+      tasks[request] = task
+      await task.value
+      tasks[request] = nil
+    }
+    return library.imageURL(key)
   }
 }

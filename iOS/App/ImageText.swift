@@ -12,7 +12,19 @@ enum ExcerptImage: Sendable {
     let source: CGImageSource?
     switch self {
     case .crop(let data): source = CGImageSourceCreateWithData(data as CFData, nil)
-    case .saved(let url): source = CGImageSourceCreateWithURL(url as CFURL, nil)
+    case .saved(let url):
+      if let direct = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(direct) > 0 {
+        source = direct
+      } else {
+        // Old transfer folders can contain a binary plist at the exact
+        // image filename. Decode it in place and preserve the original.
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        guard let size, size <= Library.maxRecoveredImageBytes,
+              let bytes = MediaStorage.extractImageData(from: try Data(contentsOf: url)) else {
+          throw DatabaseError.open("This image could not be opened.")
+        }
+        source = CGImageSourceCreateWithData(bytes as CFData, nil)
+      }
     }
     guard let source, CGImageSourceGetCount(source) > 0,
       let image = CGImageSourceCreateThumbnailAtIndex(
@@ -71,6 +83,33 @@ actor ImageText {
     let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if clean.isEmpty || clean == old.trimmingCharacters(in: .whitespacesAndNewlines) { return old }
     return replace || old.isEmpty ? clean : old + "\n\n" + clean
+  }
+}
+
+// The user may open recognition while the editor thumbnail is still loading.
+struct CardImageTextReview: View {
+  let key: String
+  let topicID: UUID
+  let existing: String
+  let apply: (String) throws -> Void
+  @EnvironmentObject private var store: Store
+  @State private var file: URL?
+  @State private var finished = false
+
+  var body: some View {
+    if let file {
+      ImageTextReview(source: .saved(file), existing: existing, savingImage: false, apply: apply)
+    } else if finished {
+      ContentUnavailableView("Image unavailable", systemImage: "photo",
+        description: Text("Import a library folder that includes this card’s image."))
+    } else {
+      ProgressView("Loading image").task {
+        let url = await CardImageRecovery.shared.resolve(key, in: topicID, library: store.library, db: store.db)
+        guard !Task.isCancelled else { return }
+        file = url
+        finished = true
+      }
+    }
   }
 }
 
