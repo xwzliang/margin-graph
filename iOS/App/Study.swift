@@ -2119,6 +2119,7 @@ private struct ZoomCanvas<Content: View>: View {
               state?.factor = value.magnification
             }.onEnded { zoom = min(3, max(minimumZoom, zoom * $0.magnification)) })
           .onChange(of: pinch) { old, new in
+            if old == nil, new != nil { openingFit = nil }
             // Also restore the anchor if the system cancels the gesture.
             if let gesture = new ?? old {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: gesture.point, at: gesture.location))
@@ -2255,7 +2256,9 @@ private struct ZoomCanvas<Content: View>: View {
                 case .origin(let point):
                   proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point, at: .topLeading))
                 case .opening:
-                  fitMap(.opening)
+                  // The user can zoom while the new pane size is settling.
+                  // Only refit if the opening viewport is still in effect.
+                  if openingFit != nil { fitMap(.opening) }
                 case .fit(let point):
                   proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
                 }
@@ -2420,6 +2423,7 @@ private struct ZoomCanvas<Content: View>: View {
   private func scrollZoom(_ delta: CGFloat, from paper: CGPoint, at pointer: CGPoint,
                           state: UIGestureRecognizer.State) {
     if wheelFactor == nil {
+      openingFit = nil
       wheelAnchor = WheelAnchor(canvas: CGPoint(x: paper.x / zoom, y: paper.y / zoom), pointer: pointer)
     }
     let current = zoom * (wheelFactor ?? 1)
@@ -2495,6 +2499,7 @@ private struct ZoomCanvas<Content: View>: View {
 
   private func zoomControls(_ geometry: MapScrollGeometry) -> some View {
     func change(_ target: CGFloat) {
+      openingFit = nil
       let next = min(3, max(minimumZoom, target))
       guard next != zoom else { return }
       // A registered keyboard shortcut can outlive the render that supplied its action.

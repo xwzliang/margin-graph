@@ -3015,6 +3015,20 @@ consecutive zoom steps in each direction. SwiftUI can retain the action
 from shortcut registration, so read the current zoom binding and viewport
 inside the action to keep each step centered at the current scale.
 
+### Keep manual MindMap zoom during a pane resize
+
+Collapsing the document can schedule a fresh opening fit while the map
+waits for its scroll view to resize. Reset Zoom can take effect before
+that task resumes. Invalidate the opening fit when a button, shortcut,
+pinch or modified wheel gesture takes control. Recheck the fit after
+the wait so an old resize cannot undo the new scale.
+
+On a sparse map, reset from 60% to 100% immediately after collapsing
+the document. Check the card width and zoom before pointer scrolling,
+after scrolling and on restoring the split. To isolate timing, temporarily
+slow the resize in the test fixture and confirm the reset falls inside
+the wait. Remove the delay before running the normal suite.
+
 ### Pointer scrolling on the mobile MindMap
 
 Use a scroll-only pan recognizer on the map’s own scroll view. Read the

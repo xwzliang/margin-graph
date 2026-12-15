@@ -2606,6 +2606,7 @@ extension MobileTests {
   }
 
   func testMapPointerPan() throws {
+    continueAfterFailure = false
     try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "XCTest supports pointer events on iPad.")
     #if !targetEnvironment(simulator) && compiler(<6.1)
     if #available(iOS 26, *) {
@@ -2624,7 +2625,9 @@ extension MobileTests {
     if app.buttons["Collapse document"].isHittable { app.buttons["Collapse document"].tap() }
     let percentage = app.buttons["Map zoom percentage"]
     percentage.tap()
+    XCTAssertEqual(percentage.label, "100%", "After reset")
     setMapLayout(freeform: true, in: app)
+    XCTAssertEqual(percentage.label, "100%", "After changing layout")
     let overview = app.descendants(matching: .any).matching(identifier: "Map overview").element
     overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     let card = app.buttons["Middle"]
@@ -2634,6 +2637,8 @@ extension MobileTests {
     // Move the pointer onto blank paper after the touch-based menu and overview taps.
     pointer.hover()
     let before = card.frame
+    XCTAssertEqual(before.width, 220, accuracy: 2)
+    XCTAssertEqual(percentage.label, "100%", "Before pointer scrolling")
     pointer.scroll(byDeltaX: 0, deltaY: 80)
     let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       abs(card.frame.midY - before.midY) > 4
@@ -2641,6 +2646,42 @@ extension MobileTests {
     XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 4), .completed,
                    "Before: \(before), after: \(card.frame)")
     XCTAssertEqual(percentage.label, "100%")
+  }
+
+  func testMapActualSizeSurvivesPaneCollapse() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleOverview", "-freeformMap", "YES",
+                           "-stackNotebookPanes", "NO", "-notebookWidthFraction", "0.5", "-documentRight", "YES"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
+    XCTAssertTrue(divider.waitForExistence(timeout: 5))
+    let percent = app.buttons["Map zoom percentage"]
+    XCTAssertEqual(percent.label, "60%")
+    // Reset immediately, while the expanded map is still being laid out.
+    app.buttons["Collapse document"].tap()
+    percent.tap()
+    XCTAssertTrue(divider.waitForNonExistence(timeout: 5))
+    let overview = app.descendants(matching: .any)["Map overview"].firstMatch
+    XCTAssertTrue(overview.waitForExistence(timeout: 5))
+    overview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let card = app.buttons["Middle"]
+    XCTAssertTrue(card.isHittable)
+    XCTAssertEqual(percent.label, "100%")
+    XCTAssertEqual(card.frame.width, 220, accuracy: 2)
+    captureNotebookShelf("Actual size after expanding the map")
+    openNotebookActions(app)
+    app.buttons["Show document"].tap()
+    XCTAssertTrue(divider.waitForExistence(timeout: 5))
+    XCTAssertEqual(percent.label, "100%")
+    tapVisibleCenter(app.buttons["Fit map"], in: app)
+    XCTAssertNotEqual(percent.label, "100%")
   }
 
   func testOpeningMindMapClearsLandscapeControls() {
