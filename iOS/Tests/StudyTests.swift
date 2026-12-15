@@ -6209,24 +6209,45 @@ extension StudyTests {
     let renderer = UIGraphicsImageRenderer(size: box.size, format: format)
     let rgb = try XCTUnwrap(CGContext(data: nil, width: 280, height: 320, bitsPerComponent: 8, bytesPerRow: 1120,
       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    func capture() throws -> (UIImage, Int) {
+    func capture() throws -> (UIImage, Set<Int>) {
       let image = renderer.image { _ in window.drawHierarchy(in: window.bounds.offsetBy(dx: -box.minX, dy: -box.minY), afterScreenUpdates: true) }
       rgb.draw(try XCTUnwrap(image.cgImage), in: CGRect(origin: .zero, size: box.size))
       let pixels = try XCTUnwrap(rgb.data).assumingMemoryBound(to: UInt8.self)
-      var teal = 0
+      var teal = Set<Int>()
       for offset in stride(from: 0, to: 280 * 320 * 4, by: 4) {
-        if pixels[offset] < 100 && pixels[offset + 1] > 140 && pixels[offset + 2] > 165 { teal += 1 }
+        if pixels[offset] < 100 && pixels[offset + 1] > 140 && pixels[offset + 2] > 165 {
+          teal.insert(offset / 4)
+        }
       }
       return (image, teal)
     }
+    // The system can settle a centered image one pixel higher or lower.
+    // Compare the shape in both directions so a shift, lost bar or blank
+    // preview fails even if the overall number of teal pixels is similar.
+    func matches(_ first: Set<Int>, _ second: Set<Int>) -> Bool {
+      first.subtracting(second).allSatisfy { pixel in
+        (-1...1).contains { dy in
+          (-1...1).contains { dx in
+            (0..<280).contains(pixel % 280 + dx) && second.contains(pixel + dy * 280 + dx)
+          }
+        }
+      }
+    }
     for _ in 0..<50 {
       try await Task.sleep(for: .milliseconds(100))
-      if library.imageURL(key) != nil, try capture().1 > 8000 { break }
+      if library.imageURL(key) != nil, try capture().1.count > 8000 { break }
     }
-    let (image, count) = try capture()
-    XCTAssertGreaterThan(count, 8000)
-    try await Task.sleep(for: .milliseconds(500))
-    XCTAssertEqual(try capture().1, count, accuracy: 50)
+    let (image, initial) = try capture()
+    XCTAssertGreaterThan(initial.count, 8000)
+    for sample in 1...5 {
+      try await Task.sleep(for: .milliseconds(100))
+      let (current, mask) = try capture()
+      guard matches(initial, mask), matches(mask, initial) else {
+        add(XCTAttachment(image: current))
+        XCTFail("Recovered image changed at sample \(sample), from \(initial.count) to \(mask.count) teal pixels")
+        break
+      }
+    }
     let shot = XCTAttachment(image: image)
     shot.name = name
     shot.lifetime = .keepAlways

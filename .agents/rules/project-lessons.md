@@ -2124,6 +2124,10 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
 
 - **Trap** An installed library can have completed metadata recovery and still have card images only in a retained archive. Repairing at import misses that library. Repeated thumbnail requests can also unpack the same large book while the user edits a card.
 - **Rule** Share active recovery by library and notebook. Read a consistent snapshot on a separate read-only connection, publish complete files without replacing an existing image, and retry missing images on a later open. Check export and move before any preview has loaded. Verify a real rendered image stays visible as well as checking that its file exists.
+  A recovered card on iPad settled one pixel lower between snapshots.
+  The teal total changed by 71 pixels even though every changed pixel
+  was on a one-pixel edge. Compare the masks in both directions across
+  several samples so a disappearing or displaced preview still fails.
 
 ### Recovering card images during transfer
 
