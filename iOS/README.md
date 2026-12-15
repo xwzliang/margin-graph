@@ -1068,6 +1068,15 @@ supported videos and available card images are copied into mobile storage.
 Use **Locate source** for a missing book. A standalone database cannot grant
 access to other files named in its records.
 
+If a copied image goes missing, opening its card, moving its book or
+exporting the library can restore it from an original kept on this device.
+Mobile matches the original note ID and checks the PNG against the
+SHA-256 stored on the current card. It can use embedded images and files
+inside the ZIP. It skips other revisions if their image bytes differ.
+Existing image files, your edits and the originals stay untouched.
+Recovery can fail if an image was never imported, the original is missing
+or the system converts it to different PNG bytes.
+
 **Library Tools… → Share original MarginNote file** returns the exact input, including native
 metadata. If several files were imported, select the original from the
 submenu. Originals exclude subsequent edits. Use **Export library with files**

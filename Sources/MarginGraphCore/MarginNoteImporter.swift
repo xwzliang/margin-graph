@@ -200,7 +200,7 @@ public final class MarginNoteImporter {
         var topicToBookMD5s: [String: Set<String>] = [:]
         var noteMaxPages: [String: Int] = [:]
         for row in noteRows {
-            let key = first(row, ["ZNOTEID", "ZUUID", "ZIDENTIFIER", "Z_PK"]) ?? UUID().uuidString
+            let key = first(row, Self.noteIDColumns) ?? UUID().uuidString
             noteKeyMap[key] = stableUUID(key)
             if let topicKey = first(row, ["ZTOPICID", "ZTOPIC", "ZTOPIC_PK"]),
                let bookMD5 = first(row, ["ZBOOKMD5", "ZMD5"]) {
@@ -497,7 +497,7 @@ public final class MarginNoteImporter {
         })
 
         for row in noteRows {
-            let key = first(row, ["ZNOTEID", "ZUUID", "ZIDENTIFIER", "Z_PK"]) ?? UUID().uuidString
+            let key = first(row, Self.noteIDColumns) ?? UUID().uuidString
             let cardId = noteKeyMap[key] ?? stableUUID(key)
             let entries = Self.noteEntries(first(row, ["ZNOTES"]))
             if groupIDs.contains(cardId) {
@@ -536,7 +536,7 @@ public final class MarginNoteImporter {
             }
             if colorIndex < 0 { colorIndex = 0 }
 
-            let highlightPicRaw = first(row, ["ZHIGHLIGHT_PIC", "ZHIGHLIGHTPIC", "ZHIGHLIGHT_PHOTO", "ZPIC"])
+            let highlightPicRaw = first(row, Self.pictureColumns)
             let picInfo = parseHighlightPic(highlightPicRaw)
 
             var picHash = (first(row, ["ZHIGHLIGHTPICHASH"]) ?? picInfo.paintMD5).flatMap(importImage)
@@ -916,7 +916,35 @@ public final class MarginNoteImporter {
         return applied
     }
 
+    private static let noteIDColumns = ["ZNOTEID", "ZUUID", "ZIDENTIFIER", "Z_PK"]
+    private static let pictureColumns = ["ZHIGHLIGHT_PIC", "ZHIGHLIGHTPIC", "ZHIGHLIGHT_PHOTO", "ZPIC"]
+
+    // Imported media can have a different name on disk. Use the same note
+    // identity and paint metadata as import, without loading books or comments.
+    func originalImageKeys(in db: OpaquePointer, for cards: [UUID: String]) throws -> [String: Set<String>] {
+        let schema = try Self.rows(in: db, table: "pragma_table_info('ZBOOKNOTE')", columns: "name")
+        let names = Set(schema.compactMap { first($0, ["NAME"])?.uppercased() })
+        let columns = (Self.noteIDColumns + ["ZHIGHLIGHTPICHASH"] + Self.pictureColumns).filter(names.contains)
+        guard !columns.isEmpty else { return [:] }
+        var images = [String: Set<String>]()
+        try Self.forEachRow(in: db, table: "ZBOOKNOTE", columns: columns.joined(separator: ",")) { row in
+            try Task.checkCancellation()
+            guard let id = first(row, Self.noteIDColumns), let expected = cards[stableUUID(id)],
+                  let key = first(row, ["ZHIGHLIGHTPICHASH"]) ?? parseHighlightPic(first(row, Self.pictureColumns)).paintMD5
+            else { return }
+            images[key, default: []].insert(expected)
+        }
+        return images
+    }
+
     private static func rows(in db: OpaquePointer, table: String, columns: String = "*") throws -> [[String: String?]] {
+        var result: [[String: String?]] = []
+        try forEachRow(in: db, table: table, columns: columns) { result.append($0) }
+        return result
+    }
+
+    private static func forEachRow(in db: OpaquePointer, table: String, columns: String,
+                                   _ visit: ([String: String?]) throws -> Void) throws {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT \(columns) FROM \(table)", -1, &statement, nil) == SQLITE_OK,
               let statement else {
@@ -924,7 +952,6 @@ public final class MarginNoteImporter {
         }
         defer { sqlite3_finalize(statement) }
 
-        var result: [[String: String?]] = []
         var status = sqlite3_step(statement)
         while status == SQLITE_ROW {
             var row: [String: String?] = [:]
@@ -944,11 +971,10 @@ public final class MarginNoteImporter {
                     row[name] = String(sqlite3_column_double(statement, index))
                 }
             }
-            result.append(row)
+            try visit(row)
             status = sqlite3_step(statement)
         }
         guard status == SQLITE_DONE else { throw DatabaseError.sqlite(String(cString: sqlite3_errmsg(db))) }
-        return result
     }
 
     private func rows(in db: OpaquePointer, table: String) throws -> [[String: String?]] {

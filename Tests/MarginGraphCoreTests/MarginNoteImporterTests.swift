@@ -4,6 +4,27 @@ import AppKit
 @testable import MarginGraphCore
 
 final class MarginNoteImporterTests: XCTestCase {
+    func testOriginalImageKeysFollowNativeIDsAndPicturePrecedence() throws {
+        let db = try Database(inMemory: true)
+        let a = UUID(), b = UUID(), c = UUID()
+        let paint = try PropertyListSerialization.data(fromPropertyList: ["paint": "shared"],
+                                                       format: .binary, options: 0)
+        let hex = paint.map { String(format: "%02x", $0) }.joined()
+        try db.execute("""
+            CREATE TABLE ZBOOKNOTE(ZNOTEID, ZUUID, ZHIGHLIGHTPICHASH, ZHIGHLIGHT_PIC, ZNOTES);
+            INSERT INTO ZBOOKNOTE VALUES('\(a)', '\(b)', 'explicit', 'paint:ignored', NULL),
+                                        (NULL, '\(b)', NULL, X'\(hex)', NULL),
+                                        ('\(c)', NULL, '', 'paint:shared', NULL),
+                                        ('\(UUID())', NULL, 'unrelated', NULL, NULL);
+            """)
+        let importer = MarginNoteImporter(url: .temporaryDirectory)
+        try db.withStatement("SELECT 1") { statement in
+            let source = try XCTUnwrap(sqlite3_db_handle(statement))
+            let keys = try importer.originalImageKeys(in: source, for: [a: "one", b: "two", c: "three"])
+            XCTAssertEqual(keys, ["explicit": ["one"], "shared": ["two", "three"]])
+        }
+    }
+
     func testRestoredMediaPrecedesBackupAndResetsOnLibraryChange() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

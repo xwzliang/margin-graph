@@ -6,8 +6,12 @@ import ZIPFoundation
 public struct MediaStorage {
   let library: Library
 
+  static func importedPNG(_ data: Data) -> Data? {
+    UIImage(data: extractImageData(from: data) ?? data)?.pngData()
+  }
+
   func saveImportedImage(_ data: Data) throws -> String {
-    guard let png = UIImage(data: Self.extractImageData(from: data) ?? data)?.pngData() else {
+    guard let png = Self.importedPNG(data) else {
       throw DatabaseError.open("Unreadable MarginNote image.")
     }
     return try library.saveImage(png)
@@ -158,6 +162,9 @@ extension Library {
       remaining -= Int(written)
       if sidecar { sidecars.append(output) } else { files.append(output) }
     }
+    // An empty extension set requests only the images identified by a
+    // previously extracted notes database. Never extract the book again.
+    if singleFileExtensions?.isEmpty == true { return sidecars }
     return files.isEmpty ? [] : files + sidecars
   }
 }
@@ -334,7 +341,7 @@ final class PendingMarginNote: Identifiable {
 }
 
 #if DEBUG
-@MainActor func sampleMarginNote(in folder: URL, extraPath: String? = nil) throws -> URL {
+@MainActor func sampleMarginNote(in folder: URL, extraPath: String? = nil, picture: Data? = nil) throws -> URL {
   let db = try Database(inMemory: true)
   try db.execute("""
     CREATE TABLE ZTOPIC(ZTOPICID, ZTITLE);
@@ -357,11 +364,34 @@ final class PendingMarginNote: Identifiable {
   let pdf = try samplePDF()
   try archive.addEntry(with: "Notebook/Field notes.pdf", fileURL: pdf)
   let image = dir.appending(path: "picture.png")
-  guard let png = UIImage(systemName: "book")?.pngData() else { throw DatabaseError.open("Missing sample image.") }
+  guard let png = picture ?? UIImage(systemName: "book")?.pngData() else { throw DatabaseError.open("Missing sample image.") }
   try png.write(to: image)
   try archive.addEntry(with: "Notebook/files/picture.png", fileURL: image)
   if let extraPath { try archive.addEntry(with: extraPath, fileURL: image) }
   return package
+}
+
+func sampleChart() -> Data {
+  UIGraphicsImageRenderer(size: CGSize(width: 200, height: 80)).pngData { context in
+    UIColor.systemTeal.setFill()
+    context.fill(CGRect(x: 0, y: 0, width: 200, height: 80))
+    for column in 0..<5 {
+      UIColor.white.setFill()
+      context.fill(CGRect(x: 20 + 34 * column, y: 55 - 10 * column, width: 22, height: 12 + 10 * column))
+    }
+  }
+}
+
+@MainActor func sampleNativeRecovery(in library: Library, db: Database) throws -> NoteCard {
+  let input = try sampleMarginNote(in: library.root, picture: sampleChart())
+  let pending = try PendingMarginNote(input, into: library, db: db)
+  let (topic, _) = try pending.apply(db: db, choices: [:])
+  guard let topic, let card = try db.cardsForTopic(id: topic).first(where: { $0.title == "Archive card" }),
+        let key = card.highlightPicHash, let file = library.imageURL(key) else {
+    throw DatabaseError.open("Missing sample package image.")
+  }
+  try FileManager.default.removeItem(at: file)
+  return card
 }
 
 // Model an older Mac snapshot whose retained package is the only copy of
@@ -374,15 +404,7 @@ func sampleLegacySnapshot(in library: Library) throws -> URL {
   card.richComments = try FormattedNote.encode(NSAttributedString(
     string: "Original", attributes: [.font: UIFont.boldSystemFont(ofSize: 17)]))
   card.tags = ["archived"]
-  let picture = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 80)).pngData { context in
-    UIColor.systemTeal.setFill()
-    context.fill(CGRect(x: 0, y: 0, width: 200, height: 80))
-    for column in 0..<5 {
-      UIColor.white.setFill()
-      context.fill(CGRect(x: 20 + 34 * column, y: 55 - 10 * column, width: 22, height: 12 + 10 * column))
-    }
-  }
-  card.highlightPicHash = try library.saveImage(picture)
+  card.highlightPicHash = try library.saveImage(sampleChart())
   try db.insertCard(card)
   let file = try library.exportPackage(.notebook(topic.id), db: db)
   defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }

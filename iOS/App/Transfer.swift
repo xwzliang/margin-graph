@@ -308,8 +308,12 @@ extension Library {
     }
   }
 
+  private static func imageKey(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() + ".png"
+  }
+
   func saveImage(_ data: Data) throws -> String {
-    let name = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() + ".png"
+    let name = Self.imageKey(data)
     try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
     try data.write(to: media.appendingPathComponent(name), options: .atomic)
     return name
@@ -402,7 +406,8 @@ extension Library {
     var pending = Set<String>()
     var byBook = [String: Set<String>]()
     var byTopic = [UUID: Set<String>]()
-    func include(_ key: String, book: String?, topic: UUID?) {
+    var originalsByCard = [UUID: String]()
+    func include(_ key: String, book: String?, topic: UUID?, card: UUID?) {
       guard !key.isEmpty else { return }
       switch selection {
       case .transfer: break
@@ -410,6 +415,9 @@ extension Library {
       }
       pending.insert(key)
       guard !Self.imageNames(key).isEmpty else { return }
+      if let card, key.utf8.count == 68, key.hasSuffix(".png"), key.prefix(64).allSatisfy(\.isHexDigit) {
+        originalsByCard[card] = key
+      }
       if let book {
         byBook[book, default: []].insert(key)
       } else if let topic {
@@ -418,10 +426,10 @@ extension Library {
     }
     if case .cards(let cards) = selection {
       for card in cards {
-        if let key = card.highlightPicHash { include(key, book: card.bookMD5, topic: card.topicId) }
+        if let key = card.highlightPicHash { include(key, book: card.bookMD5, topic: card.topicId, card: card.id) }
       }
     } else {
-      var sql = "SELECT DISTINCT highlight_pic_hash, book_md5, topic_id FROM cards WHERE highlight_pic_hash != ''"
+      var sql = "SELECT highlight_pic_hash, book_md5, topic_id, id FROM cards WHERE highlight_pic_hash != ''"
       if case .notebook = selection { sql += " AND topic_id = ?" }
       try db.withStatement(sql) { statement in
         if case .notebook(let topic) = selection { db.bind(topic.uuidString, to: 1, in: statement) }
@@ -430,7 +438,8 @@ extension Library {
           defer { status = sqlite3_step(statement) }
           try Task.checkCancellation()
           guard let key = db.text(statement, 0), key.utf8.count == sqlite3_column_bytes(statement, 0) else { continue }
-          include(key, book: db.text(statement, 1), topic: db.text(statement, 2).flatMap(UUID.init(uuidString:)))
+          include(key, book: db.text(statement, 1), topic: db.text(statement, 2).flatMap(UUID.init(uuidString:)),
+                  card: db.text(statement, 3).flatMap(UUID.init(uuidString:)))
         }
         guard status == SQLITE_DONE else { throw DatabaseError.sqlite("Could not list card images.") }
       }
@@ -526,7 +535,87 @@ extension Library {
       }
       guard status == SQLITE_DONE else { throw DatabaseError.sqlite("Could not list retained packages.") }
     }
+    guard !pending.isEmpty else { return 0 }
+    var needed = originalsByCard.filter { pending.contains($0.value) }
+    guard !needed.isEmpty else { return pending.count }
+    for package in originalPackages.reversed() {
+      try Task.checkCancellation()
+      do {
+        try recoverOriginalImages(package, cards: needed, save: save)
+      } catch {
+        // A damaged later import must not hide an older intact copy.
+        try Task.checkCancellation()
+      }
+      needed = needed.filter { pending.contains($0.value) }
+      if needed.isEmpty { break }
+    }
     return pending.count
+  }
+
+  // Native imports keep the untouched input under Original and name local
+  // images by the SHA-256 of the converted PNG. Card IDs and native filenames
+  // alone cannot distinguish two revisions of the same notebook.
+  private func recoverOriginalImages(_ package: URL, cards: [UUID: String],
+                                     save: (Data, String) throws -> Void) throws {
+    let fm = FileManager.default
+    let base = root.resolvingSymlinksInPath().appending(path: "Original")
+    let file = package.resolvingSymlinksInPath()
+    guard file.path.hasPrefix(base.path + "/") else { return }
+    try Self.checkRegularFile(package)
+    let staging = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? fm.removeItem(at: staging) }
+    let types: Set<String> = ["sqlite", "marginnotes"]
+    let zipped = !types.contains(package.pathExtension.lowercased())
+    let notes: URL
+    if zipped {
+      try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+      guard let file = try Self.unpack(package, into: staging, singleFileExtensions: types).first else { return }
+      notes = file
+    } else {
+      notes = package
+    }
+    var source: OpaquePointer?
+    defer { sqlite3_close(source) }
+    guard sqlite3_open_v2(notes.absoluteString + "?immutable=1", &source, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,
+          let source else { return }
+    sqlite3_exec(source, "PRAGMA trusted_schema=OFF", nil, nil, nil)
+    sqlite3_limit(source, SQLITE_LIMIT_LENGTH, Int32(Self.maxRecoveredImageBytes))
+    let importer = MarginNoteImporter(url: package)
+    var keys = try importer.originalImageKeys(in: source, for: cards)
+    func verify(_ raw: Data, _ key: String) throws {
+      guard let expected = keys[key] else { return }
+      let data = MediaStorage.extractImageData(from: raw) ?? raw
+      var bytes = data
+      var name = Self.imageKey(bytes)
+      if !expected.contains(name) {
+        // Bound the decoded allocation as well as the compressed input.
+        guard let image = CGImageSourceCreateWithData(data as CFData, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int, width > 0,
+              let height = info[kCGImagePropertyPixelHeight] as? Int, height > 0,
+              width <= Self.maxRecoveredImageBytes / 4 / height,
+              let png = MediaStorage.importedPNG(data), png.count <= Self.maxRecoveredImageBytes else { return }
+        bytes = png
+        name = Self.imageKey(png)
+      }
+      guard expected.contains(name) else { return }
+      try save(bytes, name)
+      keys[key]?.remove(name)
+      if keys[key]?.isEmpty == true { keys[key] = nil }
+    }
+    guard !keys.isEmpty else { return }
+    try Self.readEmbeddedImages(source, keys: Set(keys.keys), save: verify)
+    guard zipped, !keys.isEmpty else { return }
+    let names = Set(keys.keys.flatMap(Self.imageNames))
+    let files = try Self.unpack(package, into: staging, singleFileExtensions: [], additionalImages: names)
+    let byName = Dictionary(grouping: files, by: \.lastPathComponent)
+    for key in Array(keys.keys) {
+      for file in Self.imageNames(key).flatMap({ byName[$0] ?? [] }) {
+        try Task.checkCancellation()
+        try autoreleasepool { try verify(Data(contentsOf: file), key) }
+        if keys[key] == nil { break }
+      }
+    }
   }
 
   static let maxRecoveredImageBytes = 64 * 1024 * 1024

@@ -2044,6 +2044,17 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   images to avoid uniform template tint. On iPad the underlying card form
   also exposes Highlight, so scope palette taps to the visible toolbar row.
 
+### Verifying images from native mobile imports
+
+- **Trap** Native import converts an image to PNG and replaces its
+  source key with a SHA-256 filename. Two revisions can share a source
+  note ID and image name while containing different pictures.
+- **Rule** Use the importer's note identity and picture field precedence
+  to find candidates. Check the current card's digest against the bytes
+  or the original PNG conversion. Skip mismatches and continue to older
+  originals. Read only the notes database and referenced images. Test
+  both a packaged sidecar and an embedded photo in a standalone database.
+
 ### Restoring previews in an existing notebook
 
 - **Trap** An installed library can have completed metadata recovery and still have card images only in a retained archive. Repairing at import misses that library. Repeated thumbnail requests can also unpack the same large book while the user edits a card.

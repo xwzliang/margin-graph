@@ -5519,10 +5519,100 @@ extension StudyTests {
     XCTAssertEqual(cards.first { $0.title == "Linked card" }?.groupNoteId, edited.id)
     XCTAssertNotNil(copy.imageURL(try XCTUnwrap(edited.highlightPicHash)))
     XCTAssertEqual(try Data(contentsOf: XCTUnwrap(source.originalPackage)), try Data(contentsOf: input))
-    try FileManager.default.removeItem(at: XCTUnwrap(source.imageURL(XCTUnwrap(card.highlightPicHash))))
+    let picture = try XCTUnwrap(source.imageURL(XCTUnwrap(card.highlightPicHash)))
+    let expected = try Data(contentsOf: picture)
+    try FileManager.default.removeItem(at: picture)
+    let repaired = try source.exportPackage(.document(book.id), db: db)
+    defer { try? FileManager.default.removeItem(at: repaired.url.deletingLastPathComponent()) }
+    XCTAssertEqual(try Data(contentsOf: picture), expected)
+    XCTAssertEqual(try db.getCard(id: card.id)?.notesText, card.notesText)
+    try FileManager.default.removeItem(at: picture)
+    try FileManager.default.removeItem(at: XCTUnwrap(source.originalPackage))
     XCTAssertThrowsError(try source.exportPackage(.document(book.id), db: db))
+    try expected.write(to: picture)
     try FileManager.default.removeItem(at: source.source(book))
     XCTAssertThrowsError(try source.exportPackage(.document(book.id), db: db))
+  }
+
+  @MainActor func testNativeOriginalVerifiesReencodedImageAndPreservesEdits() async throws {
+    let db = try Database(inMemory: true)
+    var card = try sampleNativeRecovery(in: library, db: db)
+    let key = try XCTUnwrap(card.highlightPicHash)
+    let original = try XCTUnwrap(library.originalPackage)
+    let untouched = try Data(contentsOf: original)
+    let alternate = try sampleMarginNote(in: library.root)
+    // Same source note, book and filename, different picture.
+    try Data(contentsOf: alternate).write(to: original)
+    let resolver = CardImageRecovery.shared
+    let wrong = await resolver.resolve(key, in: card.topicId, library: library, db: db)
+    XCTAssertNil(wrong)
+    try untouched.write(to: original)
+    let replacement = String(repeating: "a", count: 64) + ".png"
+    card.highlightPicHash = replacement
+    try db.updateCard(card)
+    let replaced = await resolver.resolve(replacement, in: card.topicId, library: library, db: db)
+    XCTAssertNil(replaced)
+    XCTAssertNil(library.imageURL(key))
+    card.highlightPicHash = key
+    card.notesText = "Locally edited"
+    try db.updateCard(card)
+    let damaged = library.originals.appending(path: "zzz.marginpkg")
+    try Data([1, 2, 3]).write(to: damaged)
+    let recovered = await resolver.resolve(key, in: card.topicId, library: library, db: db)
+    let png = try Data(contentsOf: XCTUnwrap(recovered))
+    XCTAssertEqual(SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined() + ".png", key)
+    XCTAssertEqual(try Data(contentsOf: original), untouched)
+    XCTAssertEqual(try db.getCard(id: card.id)?.notesText, "Locally edited")
+  }
+
+  @MainActor func testNativeOriginalRequiresMatchingNoteAndLocalPackage() throws {
+    let db = try Database(inMemory: true)
+    let card = try sampleNativeRecovery(in: library, db: db)
+    let key = try XCTUnwrap(card.highlightPicHash)
+    let unrelated = NoteCard(topicId: card.topicId, title: card.title, highlightPicHash: key)
+    try library.recoverImages(for: [unrelated], db: db)
+    XCTAssertNil(library.imageURL(key))
+    let original = try XCTUnwrap(library.originalPackage)
+    let moved = library.root.appending(path: "Other.marginpkg")
+    try FileManager.default.moveItem(at: original, to: moved)
+    try FileManager.default.createSymbolicLink(at: original, withDestinationURL: moved)
+    try library.recoverImages(for: [card], db: db)
+    XCTAssertNil(library.imageURL(key))
+    try FileManager.default.removeItem(at: original)
+    try FileManager.default.moveItem(at: moved, to: original)
+    try library.recoverImages(for: [card], db: db)
+    XCTAssertNotNil(library.imageURL(key))
+  }
+
+  @MainActor func testNativeStandaloneWrappedJPEGAndPaintInFolderTransfer() throws {
+    let db = try Database(inMemory: true)
+    let jpeg = try XCTUnwrap(UIImage(data: sampleChart())?.jpegData(compressionQuality: 0.85))
+    let wrapper = try PropertyListSerialization.data(fromPropertyList: ["$objects": ["$null", jpeg]], format: .binary, options: 0)
+    let hex = wrapper.map { String(format: "%02x", $0) }.joined()
+    try db.execute("""
+      CREATE TABLE ZBOOKNOTE(ZUUID,ZNOTETITLE,ZPIC);
+      INSERT INTO ZBOOKNOTE VALUES('non-uuid','Photo','paint:scan');
+      CREATE TABLE ZMEDIA(ZMD5 TEXT,ZDATA BLOB);
+      INSERT INTO ZMEDIA VALUES('scan',X'\(hex)');
+      """)
+    let input = library.root.appending(path: "Notes #1.marginnotes")
+    try db.writeSnapshot(to: input)
+    let copy = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: copy.root) }
+    let (active, _) = try copy.importMarginNote(input)
+    let topic = try XCTUnwrap(active.allTopics().first)
+    let card = try XCTUnwrap(active.cardsForTopic(id: topic.id).first)
+    let key = try XCTUnwrap(card.highlightPicHash)
+    let file = try XCTUnwrap(copy.imageURL(key))
+    let expected = try Data(contentsOf: file)
+    XCTAssertNotEqual(expected, jpeg)
+    try FileManager.default.removeItem(at: file)
+    let (folder, missing) = try copy.exportFolder(db: active, into: library.root)
+    XCTAssertEqual(missing, 0)
+    XCTAssertEqual(try Data(contentsOf: folder.appending(path: "Media/" + key)), expected)
+    XCTAssertNil(copy.imageURL(key))
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(copy.originalPackage)), try Data(contentsOf: input))
+    XCTAssertEqual(copy.originalPackages.count, 1)
   }
 
   func testSearchSelectionLeavesRoomForLayerToolbarAndDock() {
@@ -5721,6 +5811,16 @@ extension StudyTests {
 
   @MainActor func testWindowExistingCardRestoresVisibleImage() async throws {
     let (db, card, key) = try existingImageLibrary()
+    try await checkRestoredCard(db, card, key, name: "Recovered notebook card")
+  }
+
+  @MainActor func testWindowNativeOriginalRestoresVisibleImage() async throws {
+    let db = try Database(inMemory: true)
+    let card = try sampleNativeRecovery(in: library, db: db)
+    try await checkRestoredCard(db, card, XCTUnwrap(card.highlightPicHash), name: "Recovered native card")
+  }
+
+  @MainActor private func checkRestoredCard(_ db: Database, _ card: NoteCard, _ key: String, name: String) async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let previous = scene.keyWindow
     let window = UIWindow(windowScene: scene)
@@ -5757,7 +5857,7 @@ extension StudyTests {
     try await Task.sleep(for: .milliseconds(500))
     XCTAssertEqual(try capture().1, count, accuracy: 50)
     let shot = XCTAttachment(image: image)
-    shot.name = "Recovered notebook card"
+    shot.name = name
     shot.lifetime = .keepAlways
     add(shot)
   }

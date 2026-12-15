@@ -8418,6 +8418,31 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testNativeOriginalRecoversCardPreview() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleNativeRecovery"]
+    app.launch()
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Archive notebook'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 10))
+    notebook.tap()
+    chooseStudyMode("Outline", in: app)
+    let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Archive card'")).firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 8))
+    card.tap()
+    openSelectedEditor(app)
+    let form = app.collectionViews["cardEditor.form"].firstMatch
+    let image = form.images["Image excerpt"].firstMatch
+    XCTAssertTrue(image.waitForExistence(timeout: 8))
+    let initial = image.frame
+    XCTAssertGreaterThan(initial.height, 60)
+    XCTAssertTrue(app.frame.contains(initial))
+    captureNotebookShelf("Recovered native image")
+    XCTAssertEqual(image.frame, initial)
+    XCTAssertFalse(form.staticTexts["Image unavailable"].exists)
+  }
+
   func testLegacySnapshot() { checkLegacyCard(existing: false) }
   func testExistingLibraryRecoversCardPreview() { checkLegacyCard(existing: true) }
 

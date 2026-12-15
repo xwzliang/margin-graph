@@ -214,6 +214,11 @@ struct MobileApp: App {
           try FileManager.default.createDirectory(
             at: library.root, withIntermediateDirectories: true)
           if CommandLine.arguments.contains("-emptyShelf") { try refresh(); return }
+          if CommandLine.arguments.contains("-sampleNativeRecovery") {
+            _ = try sampleNativeRecovery(in: library, db: fixture)
+            try refresh()
+            return
+          }
           if CommandLine.arguments.contains("-sampleLegacySnapshot") {
             let snapshot = try sampleLegacySnapshot(in: library)
             if CommandLine.arguments.contains("-existingLibrary") {
