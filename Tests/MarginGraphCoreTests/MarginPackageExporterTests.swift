@@ -373,6 +373,27 @@ final class MarginPackageExporterTests: XCTestCase {
         }
     }
 
+    func testRestoredCatalogDistinguishesStorageFromBackupFolders() throws {
+        let files = FileManager.default
+        let folder = tempDir.appendingPathComponent("Study 1.2", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let catalog = folder.appendingPathComponent("MarginGraph.sqlite")
+        try Data().write(to: catalog)
+        XCTAssertNil(LibraryManager.restoredCatalog(in: folder))
+        for name in ["Sources", "Media"] {
+            try files.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: false)
+        }
+        XCTAssertEqual(LibraryManager.restoredCatalog(in: folder), catalog)
+        for name in ["MarginNotes.sqlite", "MarginNotes.marginnotes"] {
+            let native = folder.appendingPathComponent(name)
+            try Data().write(to: native)
+            XCTAssertNil(LibraryManager.restoredCatalog(in: folder))
+            try files.removeItem(at: native)
+        }
+        try files.removeItem(at: catalog)
+        XCTAssertNil(LibraryManager.restoredCatalog(in: folder))
+    }
+
     @MainActor
     func testLibraryManagerOperations() {
         let lm = LibraryManager()

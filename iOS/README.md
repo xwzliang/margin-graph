@@ -1089,9 +1089,9 @@ is missing or has changed, copy the complete folder again.
 
 **Mobile to Mac** — Copy the exported folder to the Mac and restore it to a
 new permanent location. The helper updates paths in the new database for
-the included books. Keep the restored directory in place and open its
-MarginGraph.sqlite through Manage Libraries. Missing sources retain their
-previous paths and may need relinking.
+the included books. Keep the restored directory in place and open it or its
+MarginGraph.sqlite through Manage Libraries. The Mac keeps the shelf folders
+from mobile. Missing sources retain their previous paths and may need relinking.
 
 ```sh
 python3 scripts/mobile-library.py restore "/path/to/MarginGraph-export" "/path/to/Restored study"

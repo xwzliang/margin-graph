@@ -940,6 +940,7 @@ final class AppModel: ObservableObject {
         let sqliteURL: URL
 
         let companionURL: URL?
+        var isRestoredLibrary = false
         if isDir.boolValue {
             // Check if this directory is actually a sidecar working folder with a companion .marginbackupall
             let companion1 = url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + ".marginbackupall")
@@ -968,7 +969,10 @@ final class AppModel: ObservableObject {
                 backupDir = url
                 let cand1 = url.appendingPathComponent("MarginNotes.sqlite")
                 let cand2 = url.appendingPathComponent("MarginNotes.marginnotes")
-                if fileManager.fileExists(atPath: cand1.path) {
+                if let catalog = LibraryManager.restoredCatalog(in: url) {
+                    isRestoredLibrary = true
+                    sqliteURL = catalog
+                } else if fileManager.fileExists(atPath: cand1.path) {
                     sqliteURL = cand1
                 } else if fileManager.fileExists(atPath: cand2.path) {
                     sqliteURL = cand2
@@ -1047,7 +1051,7 @@ final class AppModel: ObservableObject {
 
         // Resolve sidecar working folder next to backup file (named after alias or backup bundle)
         let sidecarFolderURL: URL
-        if isDir.boolValue && url.pathExtension.isEmpty && companionURL != nil {
+        if isRestoredLibrary || (isDir.boolValue && url.pathExtension.isEmpty && companionURL != nil) {
             sidecarFolderURL = url
         } else {
             sidecarFolderURL = LibraryManager.resolveSidecarFolderURL(for: backupDir, alias: alias)
@@ -1096,7 +1100,7 @@ final class AppModel: ObservableObject {
                     newDb = try Database(url: targetDbURL)
                 } catch {
                     // Fallback to local cache if opening sidecar on external/network volume fails
-                    if targetDbURL != legacyCacheDbURL && fileManager.fileExists(atPath: legacyCacheDbURL.path) {
+                    if !isRestoredLibrary && targetDbURL != legacyCacheDbURL && fileManager.fileExists(atPath: legacyCacheDbURL.path) {
                         print("Warning: failed to open sidecar database at \(targetDbURL.path): \(error). Falling back to local cache.")
                         actualDbURL = legacyCacheDbURL
                         newDb = try Database(url: legacyCacheDbURL)
@@ -1123,6 +1127,10 @@ final class AppModel: ObservableObject {
 
                 // Dismiss opening modal immediately so the UI is active and responsive without delay
                 isOpeningDatabase = false
+
+                // Opening a restored folder must preserve the same catalog as
+                // opening its SQLite file, including books awaiting relinking.
+                if isRestoredLibrary { return }
 
                 // Asynchronously sync any new documents in the background without blocking the UI
                 Task.detached(priority: .utility) { [weak self] in

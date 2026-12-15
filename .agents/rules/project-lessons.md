@@ -2130,6 +2130,17 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   scope or hides page numbers. Test byte equality after reading and reopen,
   then reimport an edited export and check its actual text.
 
+### Opening a restored library on Mac
+
+- A restored folder contains MarginGraph.sqlite, Sources and Media. Its
+  catalog owns the shelf hierarchy. Running native backup discovery here
+  moves every book under Sources and can remove missing documents with
+  their cards. Open that working catalog in place even for a dotted folder
+  name or an alias. Keep native backup and companion handling separate.
+- Test the folder as well as the database file. Wait for any background
+  scan, reopen the library and compare folder IDs and card counts. Include
+  a missing source alongside an available PDF.
+
 ### Transferring native mobile originals
 
 - A mobile package receipt only identifies an original. The SQLite snapshot

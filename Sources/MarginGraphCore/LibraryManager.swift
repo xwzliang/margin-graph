@@ -286,6 +286,22 @@ public final class LibraryManager: ObservableObject {
         libraries.first(where: { $0.id == id })
     }
 
+    /// A mobile restore already has a working catalog. UUID filenames in
+    /// Sources describe storage, not the user's shelf hierarchy.
+    public nonisolated static func restoredCatalog(in directory: URL) -> URL? {
+        let files = FileManager.default
+        let catalog = directory.appendingPathComponent("MarginGraph.sqlite")
+        guard (try? catalog.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+              !files.fileExists(atPath: directory.appendingPathComponent("MarginNotes.sqlite").path),
+              !files.fileExists(atPath: directory.appendingPathComponent("MarginNotes.marginnotes").path)
+        else { return nil }
+        for name in ["Sources", "Media"] {
+            let child = directory.appendingPathComponent(name)
+            guard (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { return nil }
+        }
+        return catalog
+    }
+
     /// Resolves the sidecar working folder location next to a backup file/package.
     /// Uses the alias if present, otherwise uses the backup's filename without extension.
     public nonisolated static func resolveSidecarFolderURL(for backupURL: URL, alias: String?) -> URL {
