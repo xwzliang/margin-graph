@@ -287,6 +287,10 @@ struct Study: View {
         keys.select()
         edits?.beginTitle(card)
       }
+      let activate: (NoteCard) -> Void = { card in
+        if toolbarID == card.id { keys.abandon() } else { keys.select() }
+        select(card)
+      }
       ZoomCanvas(
         memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil,
         controlMetrics: metrics, actionRowID: actions, detachedRowID: fitsDock ? nil : actions,
@@ -310,7 +314,7 @@ struct Study: View {
         width: width, height: height, selection: selection, search: search, searchJump: searchJump,
         zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: freeform, toolbarID: $toolbarID, action: perform, position: position,
-        resetPosition: { edits?.move($0, nil) },
+        resetPosition: { edits?.move($0, nil) }, activate: activate,
         deselect: {
           position.titleCard = nil
           toolbarID = nil
@@ -330,10 +334,7 @@ struct Study: View {
               let editing = original != nil
               let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
               let startTitle = { editTitle(row.card) }
-              let selectCard = {
-                if toolbarID == row.id { keys.abandon() } else { keys.select() }
-                select(row.card)
-              }
+              let selectCard = { activate(row.card) }
               let label = MapCardLabel(card: row.card, editing: original?.title,
                 finish: { value in
                   if let original {
@@ -409,13 +410,12 @@ struct Study: View {
           assistiveTouch = UIAccessibility.isAssistiveTouchRunning
         }
     } else {
-      OutlinePane(filter: $outlineFilter, fieldID: "Search cards and tags") {
-        ForEach(outlineFilter.rows(in: cards, layer: edits?.layer), id: \.card.id) { row in
-          outlineNode(row)
-            .padding(.horizontal, 8)
-            .contextMenu { outlineMenu(row) }
-            .background(selected == row.card.id ? Color(red: 0.18, green: 0.65, blue: 0.65).opacity(0.18) : Color.clear)
-        }
+      OutlinePane(filter: $outlineFilter, fieldID: "Search cards and tags",
+                  rows: outlineFilter.rows(in: cards, layer: edits?.layer), selectedCardID: selected) { row in
+        outlineNode(row)
+          .padding(.horizontal, 8)
+          .contextMenu { outlineMenu(row) }
+          .background(selected == row.card.id ? Color(red: 0.18, green: 0.65, blue: 0.65).opacity(0.18) : Color.clear)
       }
     }
   }
@@ -1807,6 +1807,7 @@ private struct ZoomCanvas<Content: View>: View {
   let action: (UUID, MapCardAction) -> Void
   let position: MapScrollPosition
   let resetPosition: (NoteCard) -> Void
+  let activate: (NoteCard) -> Void
   let deselect: () -> Void
   let newNote: (CGPoint, CGPoint) -> Void
   @ViewBuilder let content: (CGFloat) -> Content
@@ -1886,7 +1887,7 @@ private struct ZoomCanvas<Content: View>: View {
               MapPaperOrigin(probe: paperProbe, cardAt: { point in
                 guard menu == nil, editingTitleID == nil, !arranging, !position.selecting else { return nil }
                 let canvas = CGPoint(x: point.x / scale, y: point.y / scale)
-                return cards.last { frames[$0.id]?.contains(canvas) == true }?.id
+                return card(at: canvas)?.id
               }, openCard: { id, point in
                 menu = MenuTarget(point: CGPoint(x: point.x / scale, y: point.y / scale), cardID: id)
               }) { delta, point, pointer, state in
@@ -1912,9 +1913,16 @@ private struct ZoomCanvas<Content: View>: View {
                 else { MapPaperMenuGesture { menu = MenuTarget(point: geometry.canvasPoint($0)) } }
               }
               .contentShape(Rectangle())
-              .onTapGesture(perform: deselect)
+              .onTapGesture { location in
+                // At low zoom SwiftUI can deliver a tap inside a short
+                // card to the paper. Check the unscaled layout first.
+                if let hit = card(at: geometry.canvasPoint(location)) {
+                  if !arranging, editingTitleID == nil, !position.selecting { activate(hit) }
+                } else { deselect() }
+              }
               .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
                 let point = geometry.canvasPoint(tap.location)
+                guard card(at: point) == nil else { return }
                 newNote(point, viewportPoint(point, scale: scale))
               })
               .accessibilityHidden(true)
@@ -2212,6 +2220,11 @@ private struct ZoomCanvas<Content: View>: View {
       MapKeyRoute(focus: keyboard, enabled: acceptsKeyboardCommands, action: keyAction)
     }
     .onChange(of: scale, initial: true) { _, value in position.scale = value }
+  }
+
+  private func card(at point: CGPoint) -> NoteCard? {
+    guard bounds.contains(point) else { return nil }
+    return cards.last { frames[$0.id]?.contains(point) == true }
   }
 
   private func viewportPoint(_ point: CGPoint, scale: CGFloat) -> CGPoint {

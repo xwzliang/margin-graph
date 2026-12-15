@@ -133,7 +133,9 @@ struct OutlineRowModel {
 struct OutlinePane<Content: View>: View {
     @Binding var filter: OutlineFilter
     var fieldID = "Search notes or #tag"
-    @ViewBuilder var content: () -> Content
+    let rows: [OutlineRowModel]
+    let selectedCardID: UUID?
+    @ViewBuilder var content: (OutlineRowModel) -> Content
     @Environment(\.colorScheme) private var scheme
     @State private var showingColors = false
     @FocusState private var searching: Bool
@@ -195,9 +197,19 @@ struct OutlinePane<Content: View>: View {
             .background(Color(white: scheme == .dark ? 0.13 : 0.97))
             .overlay(alignment: .bottom) { Rectangle().fill(MarginNoteTheme.separatorColor).frame(height: 0.5) }
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) { content() }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        ForEach(rows, id: \.card.id) { row in content(row) }
+                    }
                     .padding(.vertical, 4)
+                }
+                // A compact Outline can first appear after the selection.
+                // Scroll only as far as necessary and leave hidden rows alone.
+                .onChange(of: selectedCardID, initial: true) { _, id in
+                    guard let id, rows.contains(where: { $0.card.id == id }) else { return }
+                    proxy.scrollTo(id)
+                }
             }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityHidden(showingColors)
@@ -291,17 +303,15 @@ public struct OutlineSidebarView: View {
     }
 
     public var body: some View {
-        OutlinePane(filter: filter) {
-            ForEach(filter.wrappedValue.rows(in: cards), id: \.card.id) { row in
-                OutlineRow(
-                    row: row,
-                    isSelected: selectedCardID == row.card.id,
-                    onSelect: { onSelect(row.card) },
-                    onToggleFold: { onToggleFold(row.card.id, !row.card.isFolded) }
-                )
-                .contextMenu {
-                    OutlineRowMenu(row: row, onMove: onMove, onDelete: onDelete)
-                }
+        OutlinePane(filter: filter, rows: filter.wrappedValue.rows(in: cards), selectedCardID: selectedCardID) { row in
+            OutlineRow(
+                row: row,
+                isSelected: selectedCardID == row.card.id,
+                onSelect: { onSelect(row.card) },
+                onToggleFold: { onToggleFold(row.card.id, !row.card.isFolded) }
+            )
+            .contextMenu {
+                OutlineRowMenu(row: row, onMove: onMove, onDelete: onDelete)
             }
         }
         .frame(minWidth: 220)

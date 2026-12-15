@@ -2247,6 +2247,22 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   one page at a time. Preserve each image’s dimensions, resolution and
   orientation so scans and landscape spreads retain their shape.
 
+### Following a MindMap selection in the Outline
+
+A selected row may be outside the lazy stack's visible area. Use the
+card ID for the row and scroll to it on selection and on first display
+of the compact Outline. Leave the anchor unspecified so an already visible
+row stays in place. Ignore a cleared selection or a row excluded by the
+current folds or filters. Check both scroll directions and inspect the
+row's selection trait, hit testing, and frame inside the pane.
+
+On iPadOS 18.1 a tap at the center of a title-only card at 32% zoom
+could reach the blank-paper gesture. The converted touch lay within
+the card frame even when the native background view rejected it.
+Resolve the paper touch in canvas coordinates before deselecting or
+creating a note. Use the same activation path as the card. Test a tap
+between adjacent rows as well as taps on the cards themselves.
+
 ### Selecting a filtered Outline result
 
 The source PDF can jump to the correct page while the selected card has

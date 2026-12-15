@@ -526,6 +526,18 @@ struct MobileApp: App {
               }
               try self.refresh()
             }
+          } else if CommandLine.arguments.contains("-sampleLongOutline") {
+            load(sample) { book in
+              guard let topic = try fixture.allTopics().first else { return }
+              for index in 0..<45 {
+                let point = CGPoint(x: index % 5 * 260, y: index / 5 * 116)
+                var card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Observation \(index + 1)",
+                                    mindPos: point, startPage: index % 2)
+                card.mapOrder = index
+                try fixture.insertCard(card)
+              }
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleMapSearch") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }

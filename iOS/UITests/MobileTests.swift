@@ -10286,6 +10286,64 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testOutlineFollowsMapSelection() throws {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = tablet ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleLongOutline"]
+    app.launch()
+    let book = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 8))
+    book.tap()
+    chooseStudyMode("Map", in: app)
+    setMapLayout(freeform: true, in: app)
+    notebookSetting("Three View (3-View)", in: app)
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let toggle = app.buttons["Toggle Outline"].firstMatch
+    let field = app.textFields["Search notes or #tag"].firstMatch
+    func select(_ number: Int) throws -> XCUIElement {
+      XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+      tapVisibleCenter(app.buttons["Fit map"].firstMatch, in: app)
+      let title = "Observation \(number)"
+      let card = canvas.buttons[title].firstMatch
+      XCTAssertTrue(card.waitForExistence(timeout: 5))
+      tapVisibleCenter(card, in: app)
+      XCTAssertTrue(app.buttons["Edit selected card"].firstMatch.waitForExistence(timeout: 5))
+      XCTAssertTrue(card.isSelected)
+      if !tablet { tapVisibleCenter(toggle, in: app) }
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      captureNotebookShelf("Outline follows \(number)")
+      let row = try XCTUnwrap(app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", title)).allElementsBoundByIndex
+        .first { $0.isHittable && $0.frame.midX < field.frame.maxX && $0.isSelected })
+      XCTAssertGreaterThanOrEqual(row.frame.minY, field.frame.maxY)
+      XCTAssertLessThanOrEqual(row.frame.maxY, app.frame.maxY)
+      return row
+    }
+    let row = try select(38)
+    let rowY = row.frame.midY
+    if !tablet { tapVisibleCenter(toggle, in: app) }
+    XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+    let selected = canvas.buttons["Observation 38"].firstMatch
+    let below = canvas.buttons["Observation 43"].firstMatch
+    let gap = CGPoint(x: selected.frame.midX, y: (selected.frame.maxY + below.frame.minY) / 2)
+    XCTAssertTrue(canvas.frame.contains(gap))
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: gap.x - app.frame.minX, dy: gap.y - app.frame.minY)).tap()
+    XCTAssertTrue(app.buttons["Edit selected card"].firstMatch.waitForNonExistence(timeout: 3))
+    XCTAssertFalse(selected.isSelected)
+    if tablet {
+      XCTAssertTrue(row.isHittable)
+      XCTAssertFalse(row.isSelected)
+      XCTAssertEqual(row.frame.midY, rowY, accuracy: 2)
+    }
+    _ = try select(8)
+  }
+
   func testOutlineJumpToFoldedMapCard() throws {
     continueAfterFailure = false
     let device = XCUIDevice.shared
