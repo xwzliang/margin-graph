@@ -1064,9 +1064,16 @@ notebook opens in the reader. Use Libraries to switch between libraries.
 
 Mobile reads the same cards, hierarchy, links,
 tags, formatted comments and review data as the Mac importer. Bundled PDFs,
-supported videos and available card images are copied into mobile storage.
+EPUBs, supported videos and available card images are copied into mobile storage.
 Use **Locate source** for a missing book. A standalone database cannot grant
 access to other files named in its records.
+
+For an EPUB, Mobile keeps the original and renders a local edition for
+reading. Use **Reading Appearance…** to change the typography. Importing
+the same EPUB into the current library keeps its existing pagination.
+EPUB text ranges and PDF page coordinates cannot be exchanged reliably.
+Cards keep their excerpt text, but may have no location to jump to.
+PDF highlights in the same notebook keep their page locations.
 
 If a copied image goes missing, opening its card, moving its book or
 exporting the library can restore it from an original kept on this device.
@@ -1105,13 +1112,17 @@ merged imports, folder or notebook exports, and older mobile imports
 without a verification record. If you need an older original regardless
 of edits, use **Library Tools… → Share original MarginNote file**.
 
-A rebuilt package includes current PDFs or supported videos, highlights,
+A rebuilt package includes current PDFs, original EPUBs or supported videos, highlights,
 card images, map branches, tags and matching formatted comments. Relink
 missing sources before exporting. Colors use the nearest available native
 palette entry. Keep a full library export for review history, decks, reference
 links, PDF revision history and other MarginGraph data. The original file
 remains available separately. Reopening generated files in MarginGraph is
 tested. Compatibility with the MarginNote app still needs direct verification.
+
+An EPUB export requires the original book. The package omits the locally
+rendered PDF and its page coordinates. Keep a full library export to
+preserve the exact layout and page selections.
 
 ### Transfer only the database
 

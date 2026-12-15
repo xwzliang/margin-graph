@@ -237,7 +237,8 @@ public final class MarginNoteImporter {
         for row in rawBookRows {
             let rawKey = first(row, ["ZBOOKID", "ZUUID", "ZIDENTIFIER", "Z_PK"]) ?? UUID().uuidString
             let rawTitle = first(row, ["ZTITLE", "ZNAME", "ZFILE"]) ?? "Untitled Document"
-            let cleanTitle = rawTitle.hasSuffix(".pdf") ? String(rawTitle.dropLast(4)) : rawTitle
+            let cleanTitle = ["pdf", "epub"].contains((rawTitle as NSString).pathExtension.lowercased())
+                ? (rawTitle as NSString).deletingPathExtension : rawTitle
             var filePath = first(row, ["ZFILEPATH", "ZPATH", "ZLOCALPATH"]) ?? ""
             let rawOriginalPath = filePath
             let fileName = first(row, ["ZFILE", "ZPATH"]) ?? ""

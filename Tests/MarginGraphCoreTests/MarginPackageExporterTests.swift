@@ -195,6 +195,14 @@ final class MarginPackageExporterTests: XCTestCase {
         try source.path.write(to: cached.deletingPathExtension().appendingPathExtension("source_path"), atomically: true, encoding: .utf8)
         let doc = Document(title: "A Proper Book Name", filePath: cached.path, md5: "abcdef", totalPages: 1, documentType: "epub")
         try db.insertDocument(doc)
+        let topic = Topic(title: "Selections", bookMD5List: [doc.md5])
+        try db.insertTopic(topic)
+        let rect = HighlightRect(page: 0, x: 10, y: 20, width: 40, height: 12)
+        let segments = ["First", "Second"].map { ExcerptSegment(text: $0, rects: [rect]) }
+        let card = NoteCard(topicId: topic.id, bookMD5: doc.md5, highlightText: "First and Second",
+                            startPage: 0, endPage: 0, startPos: .zero, endPos: CGPoint(x: 50, y: 32),
+                            highlightRects: [rect], emphasisRects: [rect], excerptSegments: segments)
+        try db.insertCard(card)
         let package = tempDir.appendingPathComponent("ebook.marginpkg")
         try MarginPackageExporter.exportDocument(document: doc, database: db, mediaStorage: media, destinationURL: package)
         let unpacked = tempDir.appendingPathComponent("ebook_unpacked")
@@ -205,6 +213,26 @@ final class MarginPackageExporterTests: XCTestCase {
         unzip.waitUntilExit()
         XCTAssertEqual(try Data(contentsOf: unpacked.appendingPathComponent("A Proper Book Name.epub")), originalData)
         XCTAssertFalse(FileManager.default.fileExists(atPath: unpacked.appendingPathComponent("abcdef.pdf").path))
+        let entries = try FileManager.default.contentsOfDirectory(at: unpacked, includingPropertiesForKeys: nil)
+        XCTAssertFalse(entries.contains { $0.pathExtension == "pdf" })
+        let notes = try XCTUnwrap(entries.first { $0.pathExtension == "marginnotes" })
+        var nativeDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(notes.path, &nativeDB, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        defer { sqlite3_close(nativeDB) }
+        var statement: OpaquePointer?
+        let query = """
+            SELECT ZHIGHLIGHT_TEXT, ZSTARTPAGE, ZENDPAGE, ZSTARTPOS, ZENDPOS, ZHIGHLIGHTS
+            FROM ZBOOKNOTE WHERE ZNOTEID = '\(card.id.uuidString)'
+            """
+        XCTAssertEqual(sqlite3_prepare_v2(nativeDB, query, -1, &statement, nil), SQLITE_OK)
+        defer { sqlite3_finalize(statement) }
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        XCTAssertEqual(String(cString: try XCTUnwrap(sqlite3_column_text(statement, 0))), card.highlightText)
+        for column: Int32 in [1, 2, 5] { XCTAssertEqual(sqlite3_column_type(statement, column), SQLITE_NULL) }
+        for column: Int32 in [3, 4] {
+            XCTAssertEqual(String(cString: try XCTUnwrap(sqlite3_column_text(statement, column))), "")
+        }
+        XCTAssertEqual(try db.getCard(id: card.id)?.excerptSegments, segments)
         try FileManager.default.removeItem(at: source)
         XCTAssertThrowsError(try MarginPackageExporter.exportDocument(document: doc, database: db, mediaStorage: media, destinationURL: tempDir.appendingPathComponent("missing.marginpkg")))
     }

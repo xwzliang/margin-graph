@@ -260,10 +260,14 @@ public enum MarginPackageExporter {
             let doc = documents[index]
             let currentURL = URL(fileURLWithPath: doc.filePath)
             let sourceURL: URL
-            #if os(macOS)
             if doc.documentType == "epub", currentURL.pathExtension.lowercased() != "epub" {
-                guard let original = MediaDocumentHelper.resolveSourceURL(for: currentURL),
-                      original.pathExtension.lowercased() == "epub" else {
+                #if os(macOS)
+                let original = MediaDocumentHelper.resolveSourceURL(for: currentURL)
+                #else
+                let original: URL? = mediaStorage.library.ebookSource(doc)
+                #endif
+                guard let original, original.pathExtension.lowercased() == "epub",
+                      (try? original.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
                     throw MarginPackageExportError.documentNotFound("Original EPUB for " + doc.title)
                 }
                 sourceURL = original
@@ -271,9 +275,6 @@ public enum MarginPackageExporter {
             } else {
                 sourceURL = currentURL
             }
-            #else
-            sourceURL = currentURL
-            #endif
             guard fileManager.fileExists(atPath: sourceURL.path) else {
                 throw MarginPackageExportError.documentNotFound(sourceURL.path)
             }
@@ -327,11 +328,7 @@ public enum MarginPackageExporter {
             if let hash = card.bookMD5, convertedEPUBHashes.contains(hash) {
                 // Cached PDF page coordinates cannot identify EPUB text ranges.
                 // Retain the excerpt and notebook, without bogus PDF anchors.
-                card.startPage = nil
-                card.endPage = nil
-                card.startPos = nil
-                card.endPos = nil
-                card.highlightRects = []
+                card.removePageAnchorsForReflow()
             }
             return card
         }

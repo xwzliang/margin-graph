@@ -536,7 +536,15 @@ extension Library {
 
   func importEBook(_ input: URL, format: MobileBookFormat, title: String, db: Database, topic: UUID?, folder: UUID?) async throws -> Document {
     let hash = try MobileEBook.hash(input)
-    if let existing = try db.getDocumentByMD5(md5: hash) {
+    var match = try db.getDocumentByMD5(md5: hash)
+    // Native packages use a sampled hash. Verify the entire original before reusing that identity.
+    if match == nil, format == .epub,
+       let native = try db.getDocumentByMD5(md5: MarginPackageExporter.nativeBookHash(url: input)),
+       native.documentType == "epub",
+       FileManager.default.contentsEqual(atPath: input.path, andPath: ebookSource(native).path) {
+      match = native
+    }
+    if let existing = match {
       // A Mac transfer may already contain the exact pagination used by
       // its highlights. Reattach the original without regenerating pages.
       guard FileManager.default.fileExists(atPath: source(existing).path) else {

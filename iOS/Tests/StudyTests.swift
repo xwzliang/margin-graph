@@ -853,7 +853,7 @@ final class StudyTests: XCTestCase {
       try? FileManager.default.removeItem(at: copy.root)
       try? FileManager.default.removeItem(at: archive.url.deletingLastPathComponent())
     }
-    let (restored, missing) = try copy.importMarginNote(archive.url)
+    let (restored, missing) = try await copy.importMarginNote(archive.url)
     XCTAssertEqual(missing, 0)
     let exported = try XCTUnwrap(restored.allDocuments().first)
     let text = try XCTUnwrap(PDFDocument(url: copy.source(exported))?.string)
@@ -3668,7 +3668,7 @@ extension StudyTests {
       try? FileManager.default.removeItem(at: native.url.deletingLastPathComponent())
       try? FileManager.default.removeItem(at: imported.root)
     }
-    let (nativeDB, missingNative) = try imported.importMarginNote(native.url)
+    let (nativeDB, missingNative) = try await imported.importMarginNote(native.url)
     XCTAssertEqual(missingNative, 0)
     let active = try XCTUnwrap(nativeDB.allDocuments().first)
     XCTAssertEqual(try Data(contentsOf: imported.source(active)), revised)
@@ -5426,12 +5426,12 @@ extension StudyTests {
 }
 
 extension StudyTests {
-  @MainActor func testNativePackageKeepsSourceCardsImagesAndReview() throws {
+  @MainActor func testNativePackageKeepsSourceCardsImagesAndReview() async throws {
     let input = try sampleMarginNote(in: library.root)
     let bytes = try Data(contentsOf: input)
     let next = Library(id: UUID())
     defer { try? FileManager.default.removeItem(at: next.root) }
-    let (_, missing) = try next.importMarginNote(input)
+    let (_, missing) = try await next.importMarginNote(input)
     XCTAssertEqual(missing, 0)
     let db = try next.open()
     let topic = try XCTUnwrap(db.allTopics().first)
@@ -5448,7 +5448,7 @@ extension StudyTests {
     XCTAssertTrue(try db.linksForTopic(id: topic.id).isEmpty)
     let image = try XCTUnwrap(next.imageURL(XCTUnwrap(card.highlightPicHash)))
     XCTAssertNotNil(UIImage(contentsOfFile: image.path))
-    XCTAssertThrowsError(try next.importMarginNote(input))
+    do { _ = try await next.importMarginNote(input); XCTFail("Expected package import to fail") } catch {}
     XCTAssertEqual(try Data(contentsOf: XCTUnwrap(next.originalPackage)), bytes)
     XCTAssertEqual(try Data(contentsOf: input), bytes)
   }
@@ -5459,12 +5459,12 @@ extension StudyTests {
     return try Data(contentsOf: file.url)
   }
 
-  @MainActor func testExactPackageSurvivesReopenAndReadingButNotEdits() throws {
+  @MainActor func testExactPackageSurvivesReopenAndReadingButNotEdits() async throws {
     let input = try sampleMarginNote(in: library.root, extraPath: "Unknown/field.bin")
     let original = try Data(contentsOf: input)
     let target = Library(id: UUID())
     defer { try? FileManager.default.removeItem(at: target.root) }
-    _ = try target.importMarginNote(input)
+    _ = try await target.importMarginNote(input)
     let db = try target.open()
     let book = try XCTUnwrap(db.allDocuments().first)
     let topic = try XCTUnwrap(db.allTopics().first)
@@ -5494,16 +5494,16 @@ extension StudyTests {
     XCTAssertNotEqual(try Data(contentsOf: changed.url), original)
     let copy = Library(id: UUID())
     defer { try? FileManager.default.removeItem(at: copy.root) }
-    let (reopened, _) = try copy.importMarginNote(changed.url)
+    let (reopened, _) = try await copy.importMarginNote(changed.url)
     XCTAssertEqual(try reopened.getCard(id: card.id)?.notesText, edited.notesText)
     XCTAssertEqual(try Data(contentsOf: XCTUnwrap(target.originalPackage)), original)
   }
 
-  @MainActor func testExactPackageVerifiesArchiveSourceAndExportOptions() throws {
+  @MainActor func testExactPackageVerifiesArchiveSourceAndExportOptions() async throws {
     let db = try Database(inMemory: true)
     let input = try sampleMarginNote(in: library.root, extraPath: "unknown.native")
     let original = try Data(contentsOf: input)
-    _ = try PendingMarginNote(input, into: library, db: db).apply(db: db, choices: [:])
+    _ = try await PendingMarginNote(input, into: library, db: db).apply(db: db, choices: [:])
     let book = try XCTUnwrap(db.allDocuments().first)
     let archive = try XCTUnwrap(library.originalPackage)
     let source = library.source(book)
@@ -5529,19 +5529,19 @@ extension StudyTests {
     XCTAssertNotEqual(try exported(), original)
   }
 
-  @MainActor func testExactPackageRejectsMergeAndAdditionalNotebook() throws {
+  @MainActor func testExactPackageRejectsMergeAndAdditionalNotebook() async throws {
     let db = try Database(inMemory: true)
     let input = try sampleMarginNote(in: library.root)
     let original = try Data(contentsOf: input)
     let existing = Topic(title: "Archive notebook")
     try db.insertTopic(existing)
-    let merge = try PendingMarginNote(input, into: library, db: db)
+    let merge = try await PendingMarginNote(input, into: library, db: db)
     let id = try XCTUnwrap(merge.matches.first?.id)
     _ = try merge.apply(db: db, choices: [id: .merge])
     let book = try XCTUnwrap(db.allDocuments().first)
     func exported() throws -> Data { try exportedBytes(.document(book.id), library: library, db: db) }
     XCTAssertNotEqual(try exported(), original)
-    let replace = try PendingMarginNote(input, into: library, db: db)
+    let replace = try await PendingMarginNote(input, into: library, db: db)
     _ = try replace.apply(db: db, choices: [id: .replace])
     XCTAssertEqual(try exported(), original)
     let extra = Topic(title: "More notes")
@@ -5552,12 +5552,12 @@ extension StudyTests {
     XCTAssertNotEqual(try exported(), original)
   }
 
-  @MainActor func testExactPackageStreamsMacSnapshotAndRejectsStaleState() throws {
+  @MainActor func testExactPackageStreamsMacSnapshotAndRejectsStaleState() async throws {
     let input = try sampleMarginNote(in: library.root, extraPath: "Unknown/preserved")
     let original = try Data(contentsOf: input)
     let target = Library(id: UUID())
     defer { try? FileManager.default.removeItem(at: target.root) }
-    let (db, _) = try target.importMarginNote(input)
+    let (db, _) = try await target.importMarginNote(input)
     let book = try XCTUnwrap(db.allDocuments().first)
     let topic = try XCTUnwrap(db.allTopics().first)
     let snapshot = try ImportedPackageStore.snapshot(document: book, topicIDs: [topic.id], database: db,
@@ -5585,32 +5585,32 @@ extension StudyTests {
     XCTAssertNotEqual(try exported(), original)
   }
 
-  @MainActor func testNativePackageRejectsTraversalAndAmbiguousDatabases() throws {
+  @MainActor func testNativePackageRejectsTraversalAndAmbiguousDatabases() async throws {
     for path in ["../escape", "/absolute", "duplicate.sqlite", "Notebook/Field notes.pdf"] {
       let input = try sampleMarginNote(in: library.root, extraPath: path)
       let next = Library(id: UUID())
-      XCTAssertThrowsError(try next.importMarginNote(input))
+      do { _ = try await next.importMarginNote(input); XCTFail("Expected package import to fail") } catch {}
       XCTAssertFalse(FileManager.default.fileExists(atPath: next.root.path))
     }
   }
 
-  @MainActor func testNativePackageRejectsCorruptDocument() throws {
+  @MainActor func testNativePackageRejectsCorruptDocument() async throws {
     let package = try sampleMarginNote(in: library.root)
     var bytes = try Data(contentsOf: package)
     let pdf = try XCTUnwrap(bytes.range(of: Data("%PDF-".utf8)))
     bytes[pdf.lowerBound] ^= 1
     try bytes.write(to: package)
     let next = Library(id: UUID())
-    XCTAssertThrowsError(try next.importMarginNote(package))
+    do { _ = try await next.importMarginNote(package); XCTFail("Expected package import to fail") } catch {}
     XCTAssertFalse(FileManager.default.fileExists(atPath: next.root.path))
   }
 
-  @MainActor func testNativeNotesIgnoreExternalPathsAndKeepRelinkableBook() throws {
+  @MainActor func testNativeNotesIgnoreExternalPathsAndKeepRelinkableBook() async throws {
     let package = try sampleMarginNote(in: library.root)
     let notes = package.deletingLastPathComponent().appending(path: "Notes.marginnotes")
     let next = Library(id: UUID())
     defer { try? FileManager.default.removeItem(at: next.root) }
-    let (db, missing) = try next.importMarginNote(notes)
+    let (db, missing) = try await next.importMarginNote(notes)
     XCTAssertEqual(missing, 2)
     let book = try XCTUnwrap(db.allDocuments().first)
     XCTAssertFalse(FileManager.default.fileExists(atPath: next.source(book).path))
@@ -5620,13 +5620,13 @@ extension StudyTests {
 }
 
 extension StudyTests {
-  @MainActor func testEditedPackage() throws {
+  @MainActor func testEditedPackage() async throws {
     let input = try sampleMarginNote(in: library.root)
     let source = Library(id: UUID()), copy = Library(id: UUID())
     defer {
       for item in [source, copy] { try? FileManager.default.removeItem(at: item.root) }
     }
-    let (db, _) = try source.importMarginNote(input)
+    let (db, _) = try await source.importMarginNote(input)
     let topic = try XCTUnwrap(db.allTopics().first)
     let book = try XCTUnwrap(db.allDocuments().first)
     var card = try XCTUnwrap(db.cardsForTopic(id: topic.id).first { $0.title == "Archive card" })
@@ -5638,7 +5638,7 @@ extension StudyTests {
     try db.updateCard(card)
     let file = try source.exportPackage(.notebook(topic.id), db: db)
     defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
-    let (restored, missing) = try copy.importMarginNote(file.url)
+    let (restored, missing) = try await copy.importMarginNote(file.url)
     XCTAssertEqual(missing, 0)
     let cards = try restored.cardsForTopic(id: topic.id)
     XCTAssertEqual(cards.count, 2)
@@ -5668,7 +5668,7 @@ extension StudyTests {
 
   @MainActor func testNativeOriginalVerifiesReencodedImageAndPreservesEdits() async throws {
     let db = try Database(inMemory: true)
-    var card = try sampleNativeRecovery(in: library, db: db)
+    var card = try await sampleNativeRecovery(in: library, db: db)
     let key = try XCTUnwrap(card.highlightPicHash)
     let original = try XCTUnwrap(library.originalPackage)
     let untouched = try Data(contentsOf: original)
@@ -5697,9 +5697,9 @@ extension StudyTests {
     XCTAssertEqual(try db.getCard(id: card.id)?.notesText, "Locally edited")
   }
 
-  @MainActor func testNativeOriginalRequiresMatchingNoteAndLocalPackage() throws {
+  @MainActor func testNativeOriginalRequiresMatchingNoteAndLocalPackage() async throws {
     let db = try Database(inMemory: true)
-    let card = try sampleNativeRecovery(in: library, db: db)
+    let card = try await sampleNativeRecovery(in: library, db: db)
     let key = try XCTUnwrap(card.highlightPicHash)
     let unrelated = NoteCard(topicId: card.topicId, title: card.title, highlightPicHash: key)
     try library.recoverImages(for: [unrelated], db: db)
@@ -5716,7 +5716,7 @@ extension StudyTests {
     XCTAssertNotNil(library.imageURL(key))
   }
 
-  @MainActor func testNativeStandaloneWrappedJPEGAndPaintInFolderTransfer() throws {
+  @MainActor func testNativeStandaloneWrappedJPEGAndPaintInFolderTransfer() async throws {
     let db = try Database(inMemory: true)
     let jpeg = try XCTUnwrap(UIImage(data: sampleChart())?.jpegData(compressionQuality: 0.85))
     let wrapper = try PropertyListSerialization.data(fromPropertyList: ["$objects": ["$null", jpeg]], format: .binary, options: 0)
@@ -5731,7 +5731,7 @@ extension StudyTests {
     try db.writeSnapshot(to: input)
     let copy = Library(id: UUID())
     defer { try? FileManager.default.removeItem(at: copy.root) }
-    let (active, _) = try copy.importMarginNote(input)
+    let (active, _) = try await copy.importMarginNote(input)
     let topic = try XCTUnwrap(active.allTopics().first)
     let card = try XCTUnwrap(active.cardsForTopic(id: topic.id).first)
     let key = try XCTUnwrap(card.highlightPicHash)
@@ -5948,7 +5948,7 @@ extension StudyTests {
 
   @MainActor func testWindowNativeOriginalRestoresVisibleImage() async throws {
     let db = try Database(inMemory: true)
-    let card = try sampleNativeRecovery(in: library, db: db)
+    let card = try await sampleNativeRecovery(in: library, db: db)
     try await checkRestoredCard(db, card, XCTUnwrap(card.highlightPicHash), name: "Recovered native card")
   }
 
@@ -6123,7 +6123,7 @@ extension StudyTests {
     XCTAssertEqual(recovered.richComments?.first?.text, "Original")
   }
 
-  func testNotesOnlyPackage() throws {
+  func testNotesOnlyPackage() async throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Ideas")
     try db.insertTopic(topic)
@@ -6135,13 +6135,13 @@ extension StudyTests {
       try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent())
       try? FileManager.default.removeItem(at: copy.root)
     }
-    let (restored, missing) = try copy.importMarginNote(file.url)
+    let (restored, missing) = try await copy.importMarginNote(file.url)
     XCTAssertEqual(missing, 0)
     XCTAssertTrue(try restored.allDocuments().isEmpty)
     XCTAssertEqual(try restored.cardsForTopic(id: topic.id).map(\.id), [card.id])
   }
 
-  @MainActor func testFolderPackage() throws {
+  @MainActor func testFolderPackage() async throws {
     let db = try Database(inMemory: true)
     let root = DocumentFolder(name: "..")
     let child = DocumentFolder(parentId: root.id, name: "One/Two")
@@ -6166,7 +6166,7 @@ extension StudyTests {
       try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent())
       try? FileManager.default.removeItem(at: copy.root)
     }
-    let (restored, missing) = try copy.importMarginNote(file.url)
+    let (restored, missing) = try await copy.importMarginNote(file.url)
     XCTAssertEqual(missing, 0)
     XCTAssertEqual(Set(try restored.allDocuments().map(\.title)), ["a", "b"])
     XCTAssertTrue(try restored.allFolders().contains { $0.name == "One_Two" })
@@ -6178,13 +6178,13 @@ extension StudyTests {
       try? FileManager.default.removeItem(at: again.url.deletingLastPathComponent())
       try? FileManager.default.removeItem(at: reopened.root)
     }
-    let (twice, _) = try reopened.importMarginNote(again.url)
+    let (twice, _) = try await reopened.importMarginNote(again.url)
     XCTAssertEqual(try twice.cardsForTopic(id: topic.id).count, 4)
   }
 }
 
 extension StudyTests {
-  @MainActor func testMergeAndReplaceNativeNotebook() throws {
+  @MainActor func testMergeAndReplaceNativeNotebook() async throws {
     let input = try sampleMarginNote(in: library.root)
     let db = try Database(inMemory: true)
     let existing = Topic(title: "  ARCHIVE notebook ")
@@ -6194,7 +6194,7 @@ extension StudyTests {
     let other = NoteCard(topicId: unrelated.id, title: "Unrelated")
     for card in [local, other] { try db.insertCard(card) }
 
-    let pending = try PendingMarginNote(input, into: library, db: db)
+    let pending = try await PendingMarginNote(input, into: library, db: db)
     let match = try XCTUnwrap(pending.matches.first)
     XCTAssertEqual(match.existing.id, existing.id)
     XCTAssertThrowsError(try pending.apply(db: db, choices: [:]))
@@ -6213,7 +6213,7 @@ extension StudyTests {
     let book = try XCTUnwrap(db.allDocuments().first)
     XCTAssertEqual(PDFDocument(url: library.source(book))?.pageCount, 2)
     try db.renameDocument(id: book.id, newTitle: "Local title")
-    let next = try PendingMarginNote(input, into: library, db: db)
+    let next = try await PendingMarginNote(input, into: library, db: db)
     let replaced = try next.apply(db: db, choices: [match.id: .replace])
     XCTAssertEqual(replaced.0, match.id)
     XCTAssertNil(try db.getCard(id: local.id))
@@ -6227,14 +6227,14 @@ extension StudyTests {
     }
   }
 
-  @MainActor func testCurrentImportRollsBackFilesAndCatalog() throws {
+  @MainActor func testCurrentImportRollsBackFilesAndCatalog() async throws {
     let input = try sampleMarginNote(in: library.root)
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Archive notebook")
     try db.insertTopic(topic)
     let card = NoteCard(topicId: topic.id, title: "Keep me")
     try db.insertCard(card)
-    let pending = try PendingMarginNote(input, into: library, db: db)
+    let pending = try await PendingMarginNote(input, into: library, db: db)
     let match = try XCTUnwrap(pending.matches.first)
     try db.execute("CREATE TRIGGER fail_import BEFORE INSERT ON cards BEGIN SELECT RAISE(ABORT, 'test rollback'); END")
     XCTAssertThrowsError(try pending.apply(db: db, choices: [match.id: .replace])) { error in
@@ -6265,7 +6265,7 @@ extension StudyTests {
     var renamed = topic
     renamed.title = "Renamed locally"
     try db.updateTopic(renamed)
-    let incoming = try PendingMarginNote(file.url, into: library, db: db)
+    let incoming = try await PendingMarginNote(file.url, into: library, db: db)
     XCTAssertEqual(incoming.matches.first?.existing.id, topic.id)
     let (_, missing) = try incoming.apply(db: db, choices: [topic.id: .merge])
     XCTAssertEqual(missing, 0)
@@ -6277,7 +6277,7 @@ extension StudyTests {
     var moved = card
     moved.topicId = other.id
     try db.updateCard(moved)
-    let collision = try PendingMarginNote(file.url, into: library, db: db)
+    let collision = try await PendingMarginNote(file.url, into: library, db: db)
     XCTAssertThrowsError(try collision.apply(db: db, choices: [topic.id: .merge]))
     XCTAssertEqual(try db.getCard(id: card.id)?.topicId, other.id)
     XCTAssertEqual(library.originalPackages.count, 1)
@@ -6310,7 +6310,7 @@ extension StudyTests {
       try db.insertTopic(topic)
       try db.insertCard(NoteCard(topicId: topic.id, title: "Local"))
     }
-    let pending = try PendingMarginNote(input.url, into: target, db: db)
+    let pending = try await PendingMarginNote(input.url, into: target, db: db)
     XCTAssertEqual(pending.matches.count, 2)
     XCTAssertThrowsError(try pending.apply(db: db, choices: [first.id: .replace, second.id: .cancel]))
     XCTAssertEqual(try db.cardsForTopic(id: old.id).map(\.title), ["Local"])
@@ -6324,14 +6324,14 @@ extension StudyTests {
     XCTAssertEqual(try db.allDocuments().count, 1)
   }
 
-  @MainActor func testCurrentImportKeepsDifferentSameTitleSource() throws {
+  @MainActor func testCurrentImportKeepsDifferentSameTitleSource() async throws {
     let input = try sampleMarginNote(in: library.root)
     let db = try Database(inMemory: true)
     let book = Document(title: "Field notes", filePath: "local.pdf", md5: "local", totalPages: 2)
     try db.insertDocument(book)
     let bytes = try Data(contentsOf: annotatedSample(samplePDF(), in: library.root))
     try bytes.write(to: library.source(book))
-    let staged = try PendingMarginNote(input, into: library, db: db)
+    let staged = try await PendingMarginNote(input, into: library, db: db)
     XCTAssertTrue(staged.matches.isEmpty)
     let (opened, missing) = try staged.apply(db: db, choices: [:])
     XCTAssertNotNil(opened)
@@ -6479,6 +6479,110 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testEPUBPackageRoundTripAndOriginalIdentity() async throws {
+    let input = try sampleEPUB(in: library.root)
+    let archive = try sampleMarginNote(in: library.root, document: input)
+    let copy = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: copy.root) }
+    let (db, missing) = try await copy.importMarginNote(archive)
+    XCTAssertEqual(missing, 0)
+    let book = try XCTUnwrap(db.allDocuments().first)
+    XCTAssertEqual(book.title, "Field notes")
+    XCTAssertEqual(book.documentType, "epub")
+    XCTAssertTrue(copy.canReflow(book))
+    let pdf = try XCTUnwrap(PDFDocument(url: copy.source(book)))
+    XCTAssertEqual(book.totalPages, pdf.pageCount)
+    XCTAssertTrue(pdf.string?.contains("Active recall") == true)
+    XCTAssertEqual(try Data(contentsOf: copy.ebookSource(book)), try Data(contentsOf: input))
+    let topic = try XCTUnwrap(db.allTopics().first)
+    var card = try XCTUnwrap(db.cardsForTopic(id: topic.id).first { $0.title == "Archive card" })
+    XCTAssertNil(card.startPage)
+    XCTAssertEqual(card.highlightText, "Active recall")
+    XCTAssertEqual(try exportedBytes(.document(book.id), library: copy, db: db), try Data(contentsOf: archive))
+
+    card.notesText = "Updated while reading"
+    try db.updateCard(card)
+    let edited = try copy.exportPackage(.document(book.id), db: db)
+    defer { try? FileManager.default.removeItem(at: edited.url.deletingLastPathComponent()) }
+    let unpacked = library.root.appending(path: "Extracted")
+    try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
+    let files = try Library.unpack(edited.url, into: unpacked)
+    XCTAssertFalse(files.contains { $0.pathExtension == "pdf" })
+    let source = try XCTUnwrap(files.first { $0.lastPathComponent == "Field notes.epub" })
+    XCTAssertEqual(try Data(contentsOf: source), try Data(contentsOf: input))
+
+    let local = try Database(inMemory: true)
+    let pending = try await PendingMarginNote(edited.url, into: library, db: local)
+    XCTAssertEqual(try pending.apply(db: local, choices: [:]).1, 0)
+    let installed = try XCTUnwrap(local.allDocuments().first)
+    XCTAssertEqual(try local.getCard(id: card.id)?.notesText, card.notesText)
+    XCTAssertTrue(library.canReflow(installed))
+    XCTAssertNotNil(PDFDocument(url: library.source(installed)))
+    let same = try await library.importSource(input, db: local)
+    XCTAssertEqual(same.id, installed.id)
+    XCTAssertEqual(try local.allDocuments().count, 1)
+    try FileManager.default.removeItem(at: library.ebookSource(installed))
+    XCTAssertThrowsError(try library.exportPackage(.document(installed.id), db: local)) { error in
+      XCTAssertTrue(error.localizedDescription.contains("Original EPUB"), error.localizedDescription)
+    }
+  }
+
+  @MainActor func testEPUBPackageKeepsPDFAnchorsAndLocalEdition() async throws {
+    let db = try Database(inMemory: true)
+    let input = try sampleEPUB(in: library.root)
+    let epub = try await library.importSource(input, db: db)
+    let pdf = Document(title: "Paper", filePath: "", md5: "paper", totalPages: 2)
+    try db.insertDocument(pdf)
+    try Library.copyFile(samplePDF(), to: library.source(pdf))
+    let topic = Topic(title: "Both", bookMD5List: [epub.md5, pdf.md5])
+    try db.insertTopic(topic)
+    let rect = HighlightRect(page: 1, x: 40, y: 80, width: 30, height: 10)
+    let segments = ["First", "Second"].map { ExcerptSegment(text: $0, rects: [rect]) }
+    func excerpt(_ book: Document) -> NoteCard {
+      NoteCard(topicId: topic.id, bookMD5: book.md5, title: book.title, highlightText: "First and Second",
+               startPage: 1, endPage: 1, highlightRects: [rect], excerptSegments: segments)
+    }
+    let a = excerpt(epub), b = excerpt(pdf)
+    try db.insertCard(a)
+    try db.insertCard(b)
+    let file = try library.exportPackage(.notebook(topic.id), db: db)
+    let copy = Library(id: UUID())
+    defer {
+      try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent())
+      try? FileManager.default.removeItem(at: copy.root)
+    }
+    XCTAssertEqual(try db.getCard(id: a.id)?.excerptSegments, segments)
+    let local = try copy.open()
+    let existing = try await copy.importSource(input, db: local)
+    let pages = try Data(contentsOf: copy.source(existing))
+    let pending = try await PendingMarginNote(file.url, into: copy, db: local)
+    XCTAssertEqual(try pending.apply(db: local, choices: [:]).1, 0)
+    XCTAssertEqual(try local.allDocuments().count, 2)
+    XCTAssertEqual(try Data(contentsOf: copy.source(existing)), pages)
+    let ebookCard = try XCTUnwrap(local.getCard(id: a.id))
+    XCTAssertEqual(ebookCard.bookMD5, existing.md5)
+    XCTAssertEqual(ebookCard.highlightText, a.highlightText)
+    XCTAssertNil(ebookCard.startPage)
+    XCTAssertTrue(ebookCard.excerptSegments.isEmpty)
+    XCTAssertTrue(ebookCard.highlightRects.isEmpty)
+    let paperCard = try XCTUnwrap(local.getCard(id: b.id))
+    XCTAssertEqual(paperCard.startPage, b.startPage)
+    XCTAssertFalse(paperCard.highlightRects.isEmpty)
+  }
+
+  @MainActor func testEPUBPackageRejectsBrokenSourceAndRemovesStaging() async throws {
+    let input = library.root.appending(path: "Broken.epub")
+    try Data("bad archive".utf8).write(to: input)
+    let archive = try sampleMarginNote(in: library.root, document: input)
+    let copy = Library(id: UUID())
+    defer { try? FileManager.default.removeItem(at: copy.root) }
+    do { _ = try await copy.importMarginNote(archive); XCTFail("Expected invalid EPUB rejection") } catch {
+      XCTAssertTrue(error.localizedDescription.contains("EPUB"), error.localizedDescription)
+    }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: copy.root.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: archive.path))
+  }
+
   func testNativeEPUBPaginationAndTypography() async throws {
     let input = try sampleEPUB(in: library.root)
     func render(_ options: TypographyOptions) async throws -> PDFDocument {

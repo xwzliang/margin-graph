@@ -214,9 +214,19 @@ struct MobileApp: App {
           try FileManager.default.createDirectory(
             at: library.root, withIntermediateDirectories: true)
           if CommandLine.arguments.contains("-emptyShelf") { try refresh(); return }
-          if CommandLine.arguments.contains("-sampleNativeRecovery") {
-            _ = try sampleNativeRecovery(in: library, db: fixture)
-            try refresh()
+          if CommandLine.arguments.contains("-sampleNativeRecovery") || CommandLine.arguments.contains("-samplePackagedEPUB") {
+            Task {
+              do {
+                if CommandLine.arguments.contains("-samplePackagedEPUB") {
+                  let package = try sampleMarginNote(in: library.root, document: sampleEPUB(in: library.root))
+                  let pending = try await PendingMarginNote(package, into: library, db: fixture)
+                  _ = try pending.apply(db: fixture, choices: [:])
+                } else {
+                  _ = try await sampleNativeRecovery(in: library, db: fixture)
+                }
+                try refresh()
+              } catch { self.error = error.localizedDescription }
+            }
             return
           }
           if CommandLine.arguments.contains("-sampleLegacySnapshot") {
@@ -664,7 +674,7 @@ struct MobileApp: App {
       defer { busy = false }
       do {
         let (connection, missing) = try await Task.detached(priority: .userInitiated) {
-          try next.importMarginNote(url)
+          try await next.importMarginNote(url)
         }.value
         try activate(next, connection)
         if !isolated {
@@ -990,7 +1000,7 @@ struct Shelf: View {
     Task {
       do {
         let staged = try await Task.detached(priority: .userInitiated) {
-          try PendingMarginNote(url, into: target, db: db)
+          try await PendingMarginNote(url, into: target, db: db)
         }.value
         store.busy = false
         if staged.matches.isEmpty { finishImport(staged, choices: [:]) }

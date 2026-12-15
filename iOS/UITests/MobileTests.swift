@@ -8538,11 +8538,13 @@ extension MobileTests {
 extension MobileTests {
   func testExportMarginNote() { checkDocumentPackage(original: false) }
   func testExactDocumentPackage() { checkDocumentPackage(original: true) }
+  func testEPUBDocumentPackage() { checkDocumentPackage(original: true, epub: true) }
 
-  private func checkDocumentPackage(original: Bool) {
+  private func checkDocumentPackage(original: Bool, epub: Bool = false) {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", original ? "-sampleNativeRecovery" : "-sampleReview"]
+    let fixture = epub ? "-samplePackagedEPUB" : (original ? "-sampleNativeRecovery" : "-sampleReview")
+    app.launchArguments = ["-isolatedStudyTest", fixture]
     app.launch()
     if original {
       let folder = app.buttons["folder-Notebook"]
@@ -8553,10 +8555,10 @@ extension MobileTests {
     let export = app.buttons["Export to MarginNote Package (.marginpkg)…"].firstMatch
     XCTAssertTrue(export.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(export.frame))
-    if original { captureNotebookShelf("Original document export") }
+    if original { captureNotebookShelf(epub ? "EPUB document export" : "Original document export") }
     export.tap()
     assertSaveToFilesAvailable(in: app)
-    if original { captureNotebookShelf("Original document share") }
+    if original { captureNotebookShelf(epub ? "EPUB document share" : "Original document share") }
   }
 }
 
@@ -9616,6 +9618,29 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testPackagedEPUBReader() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-samplePackagedEPUB"]
+    app.launch()
+    let folder = app.buttons["folder-Notebook"]
+    XCTAssertTrue(folder.waitForExistence(timeout: 20))
+    folder.tap()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.waitForExistence(timeout: 5))
+    book.tap()
+    let options = app.buttons["Document Options"].firstMatch
+    if !options.exists { notebookSetting("Document Only (1-View)", in: app) }
+    XCTAssertTrue(options.waitForExistence(timeout: 5))
+    options.tap()
+    let appearance = app.buttons["Reading Appearance…"].firstMatch
+    XCTAssertTrue(appearance.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(appearance.frame))
+    captureNotebookShelf("Packaged EPUB reader")
+    appearance.tap()
+    XCTAssertTrue(app.buttons["Increase font size"].waitForExistence(timeout: 5))
+  }
+
   func testNativeEPUBAppearance() {
     checkBookAppearance("-sampleEPUB", book: "Field notes", chapter: "Recall")
   }

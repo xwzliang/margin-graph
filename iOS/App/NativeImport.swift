@@ -1,4 +1,5 @@
 import AVFoundation
+import PDFKit
 import UIKit
 import ZIPFoundation
 
@@ -44,8 +45,13 @@ extension Library {
 
   var originalPackage: URL? { originalPackages.first }
 
-  func importMarginNote(_ input: URL) throws -> (Database, Int) {
-    let (result, missing, origin) = try stageMarginNote(input)
+  // Use the bytes a native package carries, independent of local typography.
+  func nativeSource(_ book: Document) -> URL {
+    book.documentType == "epub" ? ebookSource(book) : source(book)
+  }
+
+  func importMarginNote(_ input: URL) async throws -> (Database, Int) {
+    let (result, missing, origin) = try await stageMarginNote(input)
     do {
       let db = try open()
       try MarginNoteImporter.insertIntoNewLibrary(result, database: db)
@@ -60,7 +66,7 @@ extension Library {
   }
 
   // Only a newly created directory belongs to this operation on failure.
-  func stageMarginNote(_ input: URL) throws -> (MarginNoteImportResult, Int, NativePackageOrigin?) {
+  func stageMarginNote(_ input: URL) async throws -> (MarginNoteImportResult, Int, NativePackageOrigin?) {
     let fm = FileManager.default
     try fm.createDirectory(at: root, withIntermediateDirectories: false)
     do {
@@ -80,7 +86,7 @@ extension Library {
       }
       let notes = files.filter { ["sqlite", "marginnotes"].contains($0.pathExtension.lowercased()) }
       guard notes.count == 1 else { throw DatabaseError.open("Choose a package with one MarginNote database.") }
-      let documents = files.filter { ["pdf", "mp4", "mov", "m4v"].contains($0.pathExtension.lowercased()) }
+      let documents = files.filter { ["pdf", "epub", "mp4", "mov", "m4v"].contains($0.pathExtension.lowercased()) }
       let importer = MarginNoteImporter(url: original, documentsDestinationDirectory: staging,
                                         mediaStorage: MediaStorage(library: self))
       var result = try importer.readDatabase(from: notes[0], extractedDocuments: documents)
@@ -89,6 +95,7 @@ extension Library {
       }
       var hashes = Set<String>()
       var available = Set<String>()
+      var reflowed = Set<String>()
       var used = Set<String>()
       for i in result.documents.indices {
         let book = result.documents[i]
@@ -100,10 +107,27 @@ extension Library {
           throw DatabaseError.open("Several books refer to the same packaged file.")
         }
         if fm.fileExists(atPath: book.filePath) {
-          try fm.moveItem(at: URL(fileURLWithPath: book.filePath), to: destination)
+          let original = nativeSource(book)
+          try fm.moveItem(at: URL(fileURLWithPath: book.filePath), to: original)
+          if book.documentType == "epub" {
+            try Task.checkCancellation()
+            let options = TypographyPreferences.shared.options(forDocumentMD5: book.md5)
+            _ = try await MobileEBook.convert(original, to: destination, title: book.title, options: options)
+            try Task.checkCancellation()
+            guard let count = PDFDocument(url: destination)?.pageCount, count > 0 else {
+              throw DatabaseError.open("Empty ebook PDF.")
+            }
+            result.documents[i].totalPages = count
+            reflowed.insert(book.md5)
+          }
           available.insert(book.md5)
         }
         result.documents[i].filePath = destination.lastPathComponent
+      }
+      for i in result.cards.indices {
+        if let hash = result.cards[i].bookMD5, reflowed.contains(hash) {
+          result.cards[i].removePageAnchorsForReflow()
+        }
       }
       let missing = Set(result.cards.compactMap(\.bookMD5) + result.topics.flatMap(\.bookMD5List)).union(hashes).subtracting(available)
       let images = Set(result.cards.compactMap(\.highlightPicHash)).filter { !$0.isEmpty && imageURL($0) == nil }
@@ -111,7 +135,7 @@ extension Library {
       var origin: NativePackageOrigin?
       if original.pathExtension.lowercased() == "marginpkg", documents.count == 1,
          available.count == 1, let book = result.documents.first(where: { available.contains($0.md5) }) {
-        origin = try NativePackageOrigin(book: book, source: source(book), original: original)
+        origin = try NativePackageOrigin(book: book, source: nativeSource(book), original: original)
       }
       return (result, missing.count + images.count, origin)
     } catch {
@@ -195,9 +219,9 @@ final class PendingMarginNote: Identifiable {
   private let parsed: MarginNoteImportResult
   private let origin: NativePackageOrigin?
 
-  init(_ url: URL, into target: Library, db: Database) throws {
+  init(_ url: URL, into target: Library, db: Database) async throws {
     let staging = Library(stagingIn: .temporaryDirectory)
-    let (parsed, _, origin) = try staging.stageMarginNote(url)
+    let (parsed, _, origin) = try await staging.stageMarginNote(url)
     do {
       matches = try Self.match(parsed, db: db)
       self.staging = staging
@@ -283,22 +307,22 @@ final class PendingMarginNote: Identifiable {
       let books = try db.allDocuments()
       let byHash = Dictionary(books.map { ($0.md5, $0) }, uniquingKeysWith: { first, _ in first })
       let bySize = Dictionary(grouping: books) { book in
-        try? target.source(book).resourceValues(forKeys: [.fileSizeKey]).fileSize
+        try? target.nativeSource(book).resourceValues(forKeys: [.fileSizeKey]).fileSize
       }
       var hashes = [String: String]()
       var bundled = Set<String>()
       var used = Set<UUID>()
       for index in result.documents.indices {
         let incoming = result.documents[index]
-        let input = staging.source(incoming)
+        let input = staging.nativeSource(incoming)
         let present = fm.fileExists(atPath: input.path)
         var existing = byHash[incoming.md5]
-        // Locally imported PDFs use a different hash from native packages.
+        // Locally imported documents use a different hash from native packages.
         // Reuse a local identity only when the complete active source matches.
         if existing == nil, present {
           let size = try input.resourceValues(forKeys: [.fileSizeKey]).fileSize
           let identical = (bySize[size] ?? []).filter {
-            $0.isMedia == incoming.isMedia && fm.contentsEqual(atPath: input.path, andPath: target.source($0).path)
+            $0.isMedia == incoming.isMedia && fm.contentsEqual(atPath: input.path, andPath: target.nativeSource($0).path)
           }
           // Multiple local copies may belong to independent notebooks.
           if identical.count == 1 { existing = identical[0] }
@@ -308,11 +332,17 @@ final class PendingMarginNote: Identifiable {
           book.id = UUID()
           book.filePath = target.source(book).lastPathComponent
         }
-        guard used.insert(book.id).inserted, book.isMedia == incoming.isMedia else {
+        guard used.insert(book.id).inserted, book.isMedia == incoming.isMedia,
+              (book.documentType == "epub") == (incoming.documentType == "epub") else {
           throw DatabaseError.open("Ambiguous document identities. Import into a new library.")
         }
         if present {
-          try install(input, target.source(book))
+          try install(input, target.nativeSource(book))
+          // A local edition can have its own typography and anchored annotations.
+          if book.documentType == "epub", !fm.fileExists(atPath: target.source(book).path) {
+            try install(staging.source(incoming), target.source(book))
+            book.totalPages = incoming.totalPages
+          }
           bundled.insert(book.md5)
         }
         hashes[incoming.md5] = book.md5
@@ -358,12 +388,13 @@ final class PendingMarginNote: Identifiable {
 #if DEBUG
 @MainActor func sampleMarginNote(in folder: URL, extraPath: String? = nil, picture: Data? = nil,
                                  document: URL? = nil) throws -> URL {
+  let filename = document?.pathExtension.lowercased() == "epub" ? "Field notes.epub" : "Field notes.pdf"
   let db = try Database(inMemory: true)
   try db.execute("""
     CREATE TABLE ZTOPIC(ZTOPICID, ZTITLE);
     INSERT INTO ZTOPIC VALUES('topic','Archive notebook');
     CREATE TABLE ZBOOKCONFIG(ZFILE, ZMD5LONG, ZFILEPATH);
-    INSERT INTO ZBOOKCONFIG VALUES('Field notes.pdf','book','/unavailable/source.pdf');
+    INSERT INTO ZBOOKCONFIG VALUES('\(filename)','book','/unavailable/source.pdf');
     CREATE TABLE ZBOOKNOTE(ZNOTEID,ZTOPICID,ZBOOKMD5,ZNOTETITLE,ZHIGHLIGHT_TEXT,ZSTARTPAGE,ZMINDLINKS,ZHIGHLIGHTPICHASH);
     INSERT INTO ZBOOKNOTE VALUES('one','topic','book','Archive card','Active recall',2,'two','picture');
     INSERT INTO ZBOOKNOTE VALUES('two','topic','book','Linked card','Field notes',1,NULL,NULL);
@@ -377,8 +408,8 @@ final class PendingMarginNote: Identifiable {
   let package = dir.appending(path: "Sample.marginpkg")
   let archive = try Archive(url: package, accessMode: .create)
   try archive.addEntry(with: "Notebook/Notes.marginnotes", fileURL: notes, compressionMethod: .deflate)
-  let pdf = try document ?? samplePDF()
-  try archive.addEntry(with: "Notebook/Field notes.pdf", fileURL: pdf)
+  let source = try document ?? samplePDF()
+  try archive.addEntry(with: "Notebook/" + filename, fileURL: source)
   let image = dir.appending(path: "picture.png")
   guard let png = picture ?? UIImage(systemName: "book")?.pngData() else { throw DatabaseError.open("Missing sample image.") }
   try png.write(to: image)
@@ -398,9 +429,9 @@ func sampleChart() -> Data {
   }
 }
 
-@MainActor func sampleNativeRecovery(in library: Library, db: Database) throws -> NoteCard {
+@MainActor func sampleNativeRecovery(in library: Library, db: Database) async throws -> NoteCard {
   let input = try sampleMarginNote(in: library.root, picture: sampleChart())
-  let pending = try PendingMarginNote(input, into: library, db: db)
+  let pending = try await PendingMarginNote(input, into: library, db: db)
   let (topic, _) = try pending.apply(db: db, choices: [:])
   guard let topic, let card = try db.cardsForTopic(id: topic).first(where: { $0.title == "Archive card" }),
         let key = card.highlightPicHash, let file = library.imageURL(key) else {

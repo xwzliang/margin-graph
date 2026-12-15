@@ -103,7 +103,7 @@ struct NativePackageOrigin {
       guard let original = library.originalPackages.first(where: { Array($0.pathComponents.suffix(2)) == record.path }),
             original.resolvingSymlinksInPath().path.hasPrefix(base.path + "/") else { return false }
       let current = try ImportedPackageStore.snapshot(document: book, topicIDs: record.topicIDs, database: db,
-        fileHash: ImportedPackageStore.fileHash(library.source(book)))
+        fileHash: ImportedPackageStore.fileHash(library.nativeSource(book)))
       guard SHA256.hash(data: current).description == record.snapshotHash else { return false }
       try Library.copyFile(original, to: output)
       return try ImportedPackageStore.fileHash(output) == record.archiveHash
@@ -112,7 +112,7 @@ struct NativePackageOrigin {
     // Mac snapshots keep the original as a SQLite blob. Read it in chunks
     // from the same transaction that verified the notebook.
     guard let match = try ImportedPackageStore.matchingArchive(document: book, database: db, sourceHash: {
-      try ImportedPackageStore.fileHash(library.source($0))
+      try ImportedPackageStore.fileHash(library.nativeSource($0))
     }) else { return false }
     try db.copyRetainedArchive(row: match.row, to: output)
     // A legacy Mac snapshot has no ZIP digest. Verify the bundled source
@@ -123,7 +123,7 @@ struct NativePackageOrigin {
     for entry in archive where entry.type == .file {
       try Task.checkCancellation()
       switch (entry.path as NSString).pathExtension.lowercased() {
-      case "pdf", "mov", "mp4", "m4v":
+      case "pdf", "epub", "mov", "mp4", "m4v":
         guard document == nil else { return false }
         document = entry
       case "sqlite", "marginnotes": notes += 1
@@ -131,7 +131,7 @@ struct NativePackageOrigin {
       }
     }
     guard let document, notes == 1,
-          let size = try library.source(book).resourceValues(forKeys: [.fileSizeKey]).fileSize,
+          let size = try library.nativeSource(book).resourceValues(forKeys: [.fileSizeKey]).fileSize,
           document.uncompressedSize == UInt64(size) else { return false }
     var hash = SHA256()
     var remaining = size

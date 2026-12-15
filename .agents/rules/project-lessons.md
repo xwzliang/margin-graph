@@ -2044,6 +2044,19 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   images to avoid uniform template tint. On iPad the underlying card form
   also exposes Highlight, so scope palette taps to the visible toolbar row.
 
+### EPUBs in mobile MarginNote packages
+
+- **Trap** A mobile EPUB has a UUID-named original and a separate reading
+  PDF. Comparing the PDF can duplicate an existing book after reflow.
+  Clearing only highlight rectangles still lets multi-selection cards
+  serialize PDF coordinates through their excerpt segments.
+- **Rule** Stage the original and render the reading PDF before taking
+  the catalog write lock. Verify the original for package reuse and
+  document matching. Keep an existing edition when importing the same
+  EPUB. Strip layout-specific anchors on the EPUB card copies only.
+  Inspect the exported SQLite highlight columns independently of import,
+  and check a mixed notebook for preserved PDF selections.
+
 ### Exact document exports from mobile libraries
 
 - **Trap** Rebuilding a native ZIP drops unknown fields and attachments.

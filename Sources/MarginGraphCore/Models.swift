@@ -377,6 +377,20 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
         self.updatedAt = updatedAt
     }
 
+    /// EPUB ranges and page coordinates from a particular PDF layout aren't interchangeable.
+    mutating func removePageAnchorsForReflow() {
+        if highlightText.isEmpty {
+            highlightText = excerptSegments.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        startPage = nil
+        endPage = nil
+        startPos = nil
+        endPos = nil
+        highlightRects = []
+        emphasisRects = []
+        excerptSegments = []
+    }
+
     public var effectiveSegments: [ExcerptSegment] {
         if !excerptSegments.isEmpty {
             return excerptSegments
