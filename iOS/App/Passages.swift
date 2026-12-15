@@ -45,10 +45,9 @@ enum SelectionUse: String, CaseIterable {
       result.notesText += (result.notesText.isEmpty ? "" : "\n\n") + text
     case .passage:
       // Keep the old passage when an edit adds the first stored rectangles.
-      if result.highlightRects.isEmpty, result.excerptSegments.allSatisfy({ $0.rects.isEmpty }),
-        result.startPos != nil, result.endPos != nil {
+      if result.highlightRects.isEmpty, result.excerptSegments.allSatisfy({ $0.rects.isEmpty }) {
         let lines = pdf.map { result.lines(in: $0) } ?? []
-        guard !lines.isEmpty else {
+        if lines.isEmpty, result.startPos != nil, result.endPos != nil {
           throw DatabaseError.open("The original passage could not be located in this PDF.")
         }
         result.highlightRects = lines

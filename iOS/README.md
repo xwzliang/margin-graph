@@ -378,6 +378,12 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Imported cards that store only the start and end of a PDF selection regain
   their highlights when the source opens. Selecting the card jumps to the
   passage. Adding another passage keeps the original anchored text.
+- When a transferred card has only an excerpt and a page number, the reader
+  highlights the text if it matches once on that page. Repeated or missing
+  quotes keep their page link. The reader leaves image captions, timestamps
+  and multi-passage cards alone. Opening the notebook preserves the original
+  PDF and card. Adjusting the highlight or merging another passage saves
+  the recovered location with the edit.
 - Select text inside a PDF card highlight and choose **Document Options → More document actions → Emphasize** to
   add the Mac’s dotted blue underline. When highlights overlap, choose the card
   that should own it. Tap a dotted line to see **Research** and **Delete Emphasis**

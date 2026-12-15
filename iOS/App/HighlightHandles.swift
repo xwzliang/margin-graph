@@ -30,15 +30,15 @@ struct HighlightPassage: Identifiable, Equatable {
     return lines.isEmpty ? nil : PDFHighlightResolver.sortInReadingOrder(lines)
   }
 
-  static func passages(for card: NoteCard, in pdf: PDFDocument, imageTextLines: [HighlightRect]? = nil) -> [Self] {
+  static func passages(for card: NoteCard, in pdf: PDFDocument, resolvedTextLines: [HighlightRect]? = nil) -> [Self] {
     guard card.videoStartTime == nil, card.mediaType != "video" else { return [] }
     if !(card.highlightPicHash ?? "").isEmpty {
-      guard let imageTextLines, !imageTextLines.isEmpty else { return [] }
-      return [Self(card: card, id: card.id, lines: imageTextLines)]
+      guard let resolvedTextLines, !resolvedTextLines.isEmpty else { return [] }
+      return [Self(card: card, id: card.id, lines: resolvedTextLines)]
     }
     let parts = card.excerptSegments
     if parts.count < 2 {
-      let lines = PDFHighlightResolver.sortInReadingOrder(card.lines(in: pdf))
+      let lines = PDFHighlightResolver.sortInReadingOrder(resolvedTextLines ?? card.lines(in: pdf))
       return lines.isEmpty ? [] : [Self(card: card, id: parts.first?.id ?? card.id, lines: lines)]
     }
     return parts.compactMap { part in

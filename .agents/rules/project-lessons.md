@@ -1553,6 +1553,20 @@ PDF-only so the mobile reader never offers to reflow a binary Word file.
 
 ### PDF card navigation on mobile
 
+A transferred PDF can have a book ID, page number and excerpt with no
+coordinates. Compare the Mac and mobile readers on the same transferred
+PDF. A visible map card and a working page jump can hide a missing mark.
+Group these quotes by recorded page and reuse the normalized PDF text
+and UTF-16 offsets for each group. Keep unresolved results during the
+annotation refresh. A layout update must never trigger a new book scan.
+Keep whole-book matching for EPUB reflow separate because pagination
+can change there.
+
+Only recover a unique match on the recorded page. Respect invalid
+endpoints, explicit rectangles, images, media and separate passages.
+Use the same lines for display, taps, handles and merging. Leave the
+original PDF and database untouched until an edit, then check undo.
+
 Use valid desktop excerpt segment rectangles first, with legacy highlight
 rectangles as fallback. Build the page hit index alongside the annotations
 and clear both together. Convert taps through PDFView into page coordinates

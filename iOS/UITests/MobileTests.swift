@@ -4303,21 +4303,37 @@ extension MobileTests {
   }
 
   func testSavedPDFHighlightActions() {
+    checkSavedPDFHighlightActions("-sampleEndpointPassage")
+  }
+
+  func testSavedPageQuoteActions() {
+    checkSavedPDFHighlightActions("-samplePageQuote")
+  }
+
+  private func checkSavedPDFHighlightActions(_ fixture: String) {
     continueAfterFailure = false
     let device = XCUIDevice.shared
     let original = device.orientation
     device.orientation = .landscapeLeft
     defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-sampleEndpointPassage"]
+    app.launchArguments = ["-isolatedStudyTest", fixture]
     app.launch()
-    app.buttons["book-Field notes"].tap()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.wait(for: \.isHittable, toEqual: true, timeout: 15))
+    book.tap()
     notebookDocumentAction("Adjust Highlight", in: app)
     let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Legacy passage'")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 6))
     row.tap()
     let bar = app.scrollViews["Saved PDF highlight actions"]
     XCTAssertTrue(bar.waitForExistence(timeout: 6))
+    if fixture == "-samplePageQuote" {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = "Recovered page quote"
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
     let start = app.descendants(matching: .any)["Start of highlight"].firstMatch.frame
     let end = app.descendants(matching: .any)["End of highlight"].firstMatch.frame
     let center = app.coordinate(withNormalizedOffset: .zero).withOffset(

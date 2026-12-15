@@ -612,7 +612,8 @@ struct MobileApp: App {
               }
               try self.refresh()
             }
-          } else if CommandLine.arguments.contains("-sampleReview") || CommandLine.arguments.contains("-sampleEndpointPassage") {
+          } else if CommandLine.arguments.contains("-sampleReview") || CommandLine.arguments.contains("-sampleEndpointPassage")
+            || CommandLine.arguments.contains("-samplePageQuote") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }
               let pages = Pages()
@@ -620,7 +621,10 @@ struct MobileApp: App {
               let selection = pages.view.document?.findString("Active recall", withOptions: []).first
               pages.view.setCurrentSelection(selection, animate: false)
               var card = try pages.excerpt(topic: topic.id)
-              if CommandLine.arguments.contains("-sampleEndpointPassage"), let line = card.highlightRects.first {
+              if CommandLine.arguments.contains("-samplePageQuote") {
+                card.title = "Legacy passage"
+                card.highlightRects = []
+              } else if CommandLine.arguments.contains("-sampleEndpointPassage"), let line = card.highlightRects.first {
                 card.title = "Legacy passage"
                 card.startPos = CGPoint(x: line.bounds.minX + 1, y: line.bounds.midY)
                 card.endPos = CGPoint(x: line.bounds.maxX - 1, y: line.bounds.midY)

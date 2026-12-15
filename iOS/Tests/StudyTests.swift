@@ -1589,7 +1589,7 @@ extension StudyTests {
     try db.insertCard(card)
     func passage(_ item: NoteCard) -> HighlightPassage? {
       pages.mark([item])
-      return HighlightPassage.passages(for: item, in: pdf, imageTextLines: pages.imageTextLines[item.id]).first
+      return HighlightPassage.passages(for: item, in: pdf, resolvedTextLines: pages.resolvedTextLines[item.id]).first
     }
     let original = try XCTUnwrap(passage(card))
     XCTAssertGreaterThan(original.lines.count, 1)
@@ -1625,7 +1625,7 @@ extension StudyTests {
     XCTAssertNil(passage(corrected))
     corrected.highlightText = ""
     XCTAssertNil(passage(corrected))
-    XCTAssertNil(pages.imageTextLines[card.id])
+    XCTAssertNil(pages.resolvedTextLines[card.id])
   }
 
   private func averageColor(_ image: CGImage) -> [UInt8] {
@@ -1687,7 +1687,7 @@ extension StudyTests {
       XCTAssertLessThan(color[1], 50)
       XCTAssertEqual(try pixel(outside)[3], 0)
       pages.mark([saved])
-      XCTAssertNil(pages.imageTextLines[saved.id])
+      XCTAssertNil(pages.resolvedTextLines[saved.id])
       XCTAssertEqual(pages.hits(at: pages.view.convert(inside, from: page)), [saved.id])
       XCTAssertTrue(pages.hits(at: pages.view.convert(outside, from: page)).isEmpty)
     }
@@ -4286,6 +4286,75 @@ extension StudyTests {
     XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
     card.highlightPicHash = "scan"
     XCTAssertTrue(HighlightPassage.passages(for: card, in: pdf).isEmpty)
+  }
+
+  @MainActor func testTransferredPageQuoteHighlightAndEdits() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let original = try Data(contentsOf: library.source(book))
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let card = NoteCard(topicId: topic.id, bookMD5: book.md5, highlightText: "Active recall",
+                        notesText: "Keep these notes", startPage: 1)
+    try db.insertCard(card)
+    let (folder, missing) = try library.exportFolder(db: db, into: library.root)
+    XCTAssertEqual(missing, 0)
+    let restored = Library(stagingIn: library.root)
+    let (copy, unavailable) = try restored.importFolder(folder)
+    XCTAssertEqual(unavailable, 0)
+    let imported = try XCTUnwrap(copy.getCard(id: card.id))
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    let wrongPage = NoteCard(topicId: topic.id, bookMD5: book.md5, highlightText: card.highlightText, startPage: 0)
+    let otherBook = NoteCard(topicId: topic.id, bookMD5: "other", highlightText: card.highlightText, startPage: 1)
+    pages.show(book, library: restored, cards: [imported, wrongPage, otherBook])
+    let pdf = try XCTUnwrap(pages.view.document)
+    let page = try XCTUnwrap(pdf.page(at: 1))
+    let lines = try XCTUnwrap(pages.resolvedTextLines[card.id])
+    let line = try XCTUnwrap(lines.first)
+    XCTAssertEqual(lines, imported.lines(in: pdf))
+    XCTAssertEqual(page.selection(for: line.bounds)?.string, card.highlightText)
+    XCTAssertEqual(page.annotations.count, 1)
+    XCTAssertEqual(pages.resolvedTextLines[wrongPage.id], [])
+    XCTAssertNil(pages.resolvedTextLines[otherBook.id])
+    XCTAssertTrue(try XCTUnwrap(copy.getCard(id: card.id)).highlightRects.isEmpty)
+    pages.reveal(imported)
+    pages.view.layoutIfNeeded()
+    let point = pages.view.convert(CGPoint(x: line.bounds.midX, y: line.bounds.midY), from: page)
+    XCTAssertEqual(pages.hits(at: point), [card.id])
+    XCTAssertEqual(pages.owners(of: lines), [card.id])
+
+    let passage = try XCTUnwrap(HighlightPassage.passages(for: imported, in: pdf, resolvedTextLines: lines).first)
+    let word = try XCTUnwrap(pdf.findString("Active", withOptions: []).first)
+    let resize = try XCTUnwrap(passage.edit(selection: word, in: pdf))
+    try resize.apply(in: copy, forward: true)
+    XCTAssertEqual(try copy.getCard(id: card.id)?.highlightText, "Active")
+    try resize.apply(in: copy, forward: false)
+    XCTAssertEqual(try copy.getCard(id: card.id)?.highlightRects, [])
+    let more = try XCTUnwrap(pdf.findString("Review", withOptions: []).first)
+    pages.view.setCurrentSelection(more, animate: false)
+    let draft = try SelectionUse.passage.draft(imported, selection: pages.excerpt(topic: topic.id), books: [book], pdf: pdf)
+    XCTAssertEqual(draft.excerptSegments.map(\.text), ["Active recall", "Review"])
+    XCTAssertEqual(draft.excerptSegments.first?.rects, lines)
+    XCTAssertEqual(draft.notesText, card.notesText)
+    XCTAssertEqual(try Data(contentsOf: restored.source(book)), original)
+
+    var changed = imported
+    changed.highlightText = "Different wording"
+    pages.mark([changed])
+    XCTAssertEqual(pages.resolvedTextLines[card.id], [])
+    XCTAssertTrue(pages.hits(at: point).isEmpty)
+    XCTAssertTrue(page.annotations.isEmpty)
+    let exclusions: [(inout NoteCard) -> Void] = [
+      { $0.highlightPicHash = "image" },
+      { $0.mediaType = "audio" }, { $0.videoStartTime = 2 }, { $0.startPage = nil },
+      { $0.startPos = .zero }, { $0.endPage = 0 }, { $0.bookMD5 = nil },
+      { $0.excerptSegments = [ExcerptSegment(text: "Original wording")] },
+    ]
+    for mutate in exclusions {
+      var excluded = imported
+      mutate(&excluded)
+      XCTAssertTrue(excluded.lines(in: pdf).isEmpty)
+    }
   }
 
   @MainActor func testEndpointOnlyImportedPassage() async throws {

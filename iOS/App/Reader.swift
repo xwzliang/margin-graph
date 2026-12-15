@@ -259,7 +259,32 @@ struct PDFSurface: UIViewRepresentable {
 }
 
 extension NoteCard {
+  // Only a single plain excerpt on a known page can stand in for missing
+  // geometry. Never reinterpret an invalid range, a caption or a timestamp.
+  private var quotePage: Int? {
+    guard let startPage, endPage == nil || endPage == startPage,
+          startPos == nil, endPos == nil, highlightRects.isEmpty, excerptSegments.isEmpty,
+          !highlightText.isEmpty, !(bookMD5 ?? "").isEmpty, (highlightPicHash ?? "").isEmpty,
+          mediaType == "pdf", videoStartTime == nil, videoEndTime == nil else { return nil }
+    return startPage
+  }
+
+  static func resolvePageQuotes(_ cards: [NoteCard], in pdf: PDFDocument) -> [UUID: [HighlightRect]] {
+    var groups: [Int: [NoteCard]] = [:]
+    for card in cards {
+      if let index = card.quotePage { groups[index, default: []].append(card) }
+    }
+    var result: [UUID: [HighlightRect]] = [:]
+    for (index, group) in groups {
+      let matches = try? PDFHighlightResolver.uniquePassages(Set(group.map(\.highlightText)), in: pdf, onPage: index)
+      // Keep misses too, so a SwiftUI update never triggers a second search.
+      for card in group { result[card.id] = matches?[card.highlightText] ?? [] }
+    }
+    return result
+  }
+
   func lines(in pdf: PDFDocument) -> [HighlightRect] {
+    if quotePage != nil { return Self.resolvePageQuotes([self], in: pdf)[id] ?? [] }
     func valid(_ r: HighlightRect) -> Bool {
       (0..<pdf.pageCount).contains(r.page) && r.width > 0 && r.height > 0
         && (r.x + r.width).isFinite && (r.y + r.height).isFinite && r.x.isFinite && r.y.isFinite
@@ -513,7 +538,7 @@ extension PDFView {
   private var acceptsMatches = false
   private var findReady = false
   private var anchors: [Int: [(id: UUID, bounds: CGRect, path: CGPath?)]] = [:]
-  private(set) var imageTextLines: [UUID: [HighlightRect]] = [:]
+  private(set) var resolvedTextLines: [UUID: [HighlightRect]] = [:]
   private(set) var emphasisAnchors: [Int: [(id: UUID, line: HighlightRect)]] = [:]
   private var marks: [PDFAnnotation] = []
   private let sourceMarkup = PDFImport.SourceMarkup()
@@ -766,20 +791,21 @@ extension PDFView {
     for a in marks { a.page?.removeAnnotation(a) }
     marks = []
     anchors.removeAll()
-    imageTextLines.removeAll()
+    resolvedTextLines.removeAll()
     emphasisAnchors.removeAll()
     guard let pdf = view.document, let book else { return }
     let matching = cards.filter { Database.bookHashesMatch($0.bookMD5 ?? "", book.md5) }
     sourceMarkup.update(matching, in: view)
+    resolvedTextLines = NoteCard.resolvePageQuotes(matching, in: pdf)
     for card in matching {
-      let lines = card.lines(in: pdf)
+      let lines = resolvedTextLines[card.id] ?? card.lines(in: pdf)
       for r in lines { anchors[r.page, default: []].append((card.id, r.bounds, r.lassoPath)) }
       // Resolve once per annotation refresh, never during scrolling or
       // SwiftUI layout. Keep the full crop as the tap target until edited.
       var visible = lines
       if !(card.highlightPicHash ?? "").isEmpty {
         let text = HighlightPassage.imageTextLines(for: card, anchors: lines, in: view)
-        imageTextLines[card.id] = text
+        resolvedTextLines[card.id] = text
         visible = text ?? PDFHighlightResolver.expandBlockRectsIfNeeded(lines, in: pdf)
       }
       for r in visible {
@@ -868,7 +894,7 @@ extension PDFView {
 
   func reveal(_ card: NoteCard, at target: HighlightRect? = nil) {
     guard let pdf = view.document else { return }
-    let lines = imageTextLines[card.id] ?? card.lines(in: pdf)
+    let lines = resolvedTextLines[card.id] ?? card.lines(in: pdf)
     if let line = target.flatMap({ lines.contains($0) ? $0 : nil }) ?? lines.first,
       let page = pdf.page(at: line.page) {
       let origin = historyPosition
@@ -2964,7 +2990,7 @@ struct Reader: View {
   private func editablePassages(_ card: NoteCard) -> [HighlightPassage] {
     guard let book = pages.book, highlightSource(card)?.id == book.id,
           let pdf = pages.view.document else { return [] }
-    return HighlightPassage.passages(for: card, in: pdf, imageTextLines: pages.imageTextLines[card.id])
+    return HighlightPassage.passages(for: card, in: pdf, resolvedTextLines: pages.resolvedTextLines[card.id])
   }
 
   private var activeHighlight: HighlightPassage? {
@@ -3005,7 +3031,7 @@ struct Reader: View {
       guard PassageMarks(card) == PassageMarks(edit.card) else { return nil }
       return SavedPDFHighlight(card: card, segment: nil, lines: edit.selection, emphasis: edit)
     }
-    let anchors = pages.imageTextLines[id] ?? card.lines(in: pdf)
+    let anchors = pages.resolvedTextLines[id] ?? card.lines(in: pdf)
     let part = card.excerptSegments.first { $0.id == passageID } ?? card.excerptSegments.first { !$0.rects.isEmpty }
     let lines = part.map { passage in anchors.filter(Set(passage.rects).contains) } ?? anchors
     let resolved = lines.isEmpty && card.excerptSegments.count <= 1 ? anchors : lines

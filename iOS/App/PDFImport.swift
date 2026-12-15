@@ -327,10 +327,11 @@ actor PDFImport {
     var known = Set<Mark>()
     var imported = Set<String>()
     var notes = [Int: Set<String>]()
-    for card in cards
-    where card.topicId == topic && Database.bookHashesMatch(card.bookMD5 ?? "", hash) {
+    let matching = cards.filter { $0.topicId == topic && Database.bookHashesMatch($0.bookMD5 ?? "", hash) }
+    let quotes = NoteCard.resolvePageQuotes(matching, in: pdf)
+    for card in matching {
       imported.formUnion(card.importedPDFMarks ?? [])
-      let lines = Set(card.lines(in: pdf))
+      let lines = Set(quotes[card.id] ?? card.lines(in: pdf))
       if lines.isEmpty, let page = card.startPage {
         notes[page, default: []].insert(
           card.notesText.trimmingCharacters(in: .whitespacesAndNewlines))

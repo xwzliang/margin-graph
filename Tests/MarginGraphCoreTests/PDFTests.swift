@@ -272,6 +272,25 @@ final class PDFTests: XCTestCase {
         }
     }
 
+    func testUniquePassagesWithinRecordedPage() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeMultiPageSyntheticPDF(at: url)
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        let quote = "TEXT  \nhere"
+        let matches = try PDFHighlightResolver.uniquePassages(
+            [quote, "Page Two", "Page One", "text here Page Two", "continu"], in: pdf, onPage: 1)
+        XCTAssertEqual(Set(matches.keys), [quote, "Page Two"])
+        let line = try XCTUnwrap(matches[quote]?.first)
+        XCTAssertEqual(line.page, 1)
+        let page = try XCTUnwrap(pdf.page(at: 1))
+        let rect = CGRect(x: line.x, y: line.y, width: line.width, height: line.height)
+        XCTAssertEqual(page.selection(for: rect)?.string, "text here")
+        for bad in [-1, 2, Int.max] {
+            XCTAssertTrue(try PDFHighlightResolver.uniquePassages([quote], in: pdf, onPage: bad).isEmpty)
+        }
+    }
+
     func testUniqueReflowedPassagesRejectOverlappingAndRepeatedMatches() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -279,6 +298,8 @@ final class PDFTests: XCTestCase {
         let pdf = try XCTUnwrap(PDFDocument(url: url))
         let matches = try PDFHighlightResolver.uniquePassages(["go go", "One phrase", "only once"], in: pdf)
         XCTAssertEqual(Set(matches.keys), ["only once"])
+        let scoped = try PDFHighlightResolver.uniquePassages(["go go", "One phrase", "only once"], in: pdf, onPage: 0)
+        XCTAssertEqual(scoped, matches)
     }
 
     func testMultiPageSelectionAcrossPages() throws {

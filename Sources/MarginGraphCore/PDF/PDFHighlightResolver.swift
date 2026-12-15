@@ -42,18 +42,29 @@ extension HighlightRect {
 public enum PDFHighlightResolver {
     /// Find excerpts in one particular pagination. A page number from a different
     /// edition cannot disambiguate repeated wording, even on the same page.
-    static func uniquePassages(_ excerpts: Set<String>, in document: PDFDocument) throws -> [String: [HighlightRect]] {
+    static func uniquePassages(_ excerpts: Set<String>, in document: PDFDocument,
+                               onPage pageIndex: Int? = nil) throws -> [String: [HighlightRect]] {
         let quotes = excerpts.filter { $0.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains) }
         guard !quotes.isEmpty else { return [:] }
 
+        // A transferred PDF can retain its page anchors even when the card
+        // has no coordinates. Index that page just once for all its quotes.
+        var indices = 0..<document.pageCount
+        if let pageIndex {
+            guard indices.contains(pageIndex) else { return [:] }
+            indices = pageIndex..<(pageIndex + 1)
+        }
+        var indexedPage: PassageText?
         // Keep one searchable copy of the text. Only reconstruct the UTF-16
         // offsets PDFKit needs for pages that actually contain a unique hit.
         var text = ""
         var pages: [(index: Int, range: NSRange)] = []
-        for index in 0..<document.pageCount {
+        for index in indices {
             try Task.checkCancellation()
             let content = autoreleasepool { document.page(at: index)?.string ?? "" }
-            let page = PassageText(content, mapOffsets: false).text
+            let parsed = PassageText(content, mapOffsets: pageIndex != nil)
+            if pageIndex != nil { indexedPage = parsed }
+            let page = parsed.text
             if page.isEmpty { continue }
             let separator = PassageText.needsSpace(text.last, page.first)
             if separator { text.append(" ") }
@@ -78,8 +89,9 @@ public enum PDFHighlightResolver {
             for (index, range) in pages where NSIntersectionRange(hit, range).length > 0 {
                 let overlap = NSIntersectionRange(hit, range)
                 let local = NSRange(location: overlap.location - range.location, length: overlap.length)
-                guard let page = document.page(at: index), let raw = page.string,
-                      let selection = PassageText(raw, mapOffsets: true).selection(local, on: page) else {
+                guard let page = document.page(at: index),
+                      let parsed = indexedPage ?? page.string.map({ PassageText($0, mapOffsets: true) }),
+                      let selection = parsed.selection(local, on: page) else {
                     lines.removeAll()
                     break
                 }
