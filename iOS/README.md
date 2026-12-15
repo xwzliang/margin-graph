@@ -547,9 +547,11 @@ device builds. The Mac app still builds through Swift Package Manager.
   opens the source passage. Drag the middle of the outline divider to resize
   it, or double-tap to restore 240 points. The sidebar fits when the usable
   width reaches 902 points. Narrowing the window hides it and widening the
-  window restores its filter and width. Use **Toggle Outline** to see the
-  outline on a phone. **Split View (2-View)**, **MindMap Only** and
-  **Document Only (1-View)** are available in the same menu.
+  window restores its filter and width. On a phone, use **Toggle Outline**
+  to see the outline. Choosing a result returns to the map. Tap the same
+  row again to recenter the card after panning. **Split View (2-View)**,
+  **MindMap Only** and **Document Only (1-View)** are available in the
+  same menu.
   With a hardware keyboard, press **⌘1** for Document Only, **⌘2** for
   Split View, **⌘3** for Three View or **⌘4** for MindMap Only. **⌥⌘O**
   toggles the outline. In a narrow Three View it switches between the
@@ -560,7 +562,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   search to limit results to one of the 16 card colors. **All Colors**
   removes the color filter and keeps your search. The list and Three View
   sidebar share both filters. Matching cards appear under their parents,
-  even inside folded branches. Clearing the filters restores the folds.
+  even inside folded branches. Selecting a result temporarily opens its
+  path on the map. Tapping blank paper deselects the card without closing
+  the path. Changing or clearing the filter restores the saved folds.
 - Long-press an **Outline** card to indent it under the previous sibling,
   outdent it after its parent, move it before the previous sibling or move
   it to the end of its sibling group. Undo and Redo in the top toolbar

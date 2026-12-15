@@ -1829,6 +1829,7 @@ private struct ZoomCanvas<Content: View>: View {
     case fit(CGPoint)
   }
   @State private var resizeTarget: ResizeTarget?
+  @State private var foldedReturn: UUID?
   @State private var openingFit: MobileMapFit?
   @State private var viewportSize = CGSize.zero
   @State private var titleViewportHeight: CGFloat?
@@ -1896,6 +1897,8 @@ private struct ZoomCanvas<Content: View>: View {
               MapViewportLocation(origin: $0.frame(in: .named(scrollSpace)).origin, scale: scale, inset: layoutInset)
             } action: { location in
               position.origin = location.paperOrigin(inset: layoutInset)
+              if foldedReturn != nil, let scroll = paperProbe.view?.enclosingScroll,
+                 scroll.isDragging || scroll.isDecelerating { foldedReturn = nil }
               if viewportReady, resizeTarget == nil, !frames.isEmpty { memory?.record(location) }
             }
             .frame(minWidth: viewportSize.width, minHeight: viewportSize.height, alignment: .topLeading)
@@ -1962,11 +1965,18 @@ private struct ZoomCanvas<Content: View>: View {
             guard size.width > 0, size.height > 0 else { return }
             if viewportReady, resizeTarget == nil {
               let visible = geometry.visible(origin: position.origin)
-              if selection == nil, !search.presented, openingFit?.stillCentered(in: visible, zoom: scale) == true {
+              // The keyboard can close before the scroll offset from
+              // folding the branch reaches SwiftUI. Use the requested
+              // frame for this resize unless the user has since panned.
+              if let foldedReturn, let rect = frames[foldedReturn],
+                 size.height > viewportSize.height, size.width == viewportSize.width {
+                resizeTarget = .fit(CGPoint(x: rect.midX, y: rect.midY))
+              } else if selection == nil, !search.presented, openingFit?.stillCentered(in: visible, zoom: scale) == true {
                 resizeTarget = .opening
               } else {
                 resizeTarget = .origin(visible.origin)
               }
+              foldedReturn = nil
             }
             // An explicit close survives resizing. A temporary expansion in
             // a crowded pane returns to automatic placement on the next resize.
@@ -2008,8 +2018,11 @@ private struct ZoomCanvas<Content: View>: View {
             position.placement = nil
           }
           .onChange(of: position.focusRequest) {
-            center(focus, proxy, geometry)
-            if viewportReady { position.requestedCard = nil }
+            foldedReturn = position.requestedCard.flatMap { id in
+              cards.contains { $0.id == id && $0.isFolded } ? id : nil
+            }
+            center(position.requestedCard ?? focus, proxy, geometry)
+            if viewportReady, resizeTarget == nil { position.requestedCard = nil }
           }
           .onChange(of: editingTitleID) { _, id in
             if id != nil { titleViewportHeight = viewportSize.height }
@@ -2029,8 +2042,10 @@ private struct ZoomCanvas<Content: View>: View {
           // its upper-left canvas point after the new scroll area is installed.
           .task(id: viewportSize) {
             guard viewportSize.width > 0, viewportSize.height > 0 else { return }
-            if case .opening = resizeTarget {
+            switch resizeTarget {
+            case .opening, .fit:
               await paperProbe.waitForHeight(viewportSize.height)
+            default: break
             }
             await Task.yield()
             guard !Task.isCancelled else { return }

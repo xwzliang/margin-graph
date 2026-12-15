@@ -1,6 +1,30 @@
 import Foundation
 
 enum OutlineHierarchy {
+    /// Follow the same repaired edges used by both the tree and the outline.
+    static func foldedAncestors(of target: UUID, in cards: [NoteCard]) -> Set<UUID> {
+        guard cards.contains(where: \.isFolded) else { return [] }
+        var parents: [UUID: UUID] = [:]
+        for (parent, children) in group(cards) {
+            guard let parent else { continue }
+            for child in children { parents[child.id] = parent }
+        }
+        var ancestors = Set<UUID>()
+        var cursor = target
+        while let parent = parents[cursor], ancestors.insert(parent).inserted { cursor = parent }
+        return Set(cards.lazy.filter { $0.isFolded && ancestors.contains($0.id) }.map(\.id))
+    }
+
+    static func expanding(_ parents: Set<UUID>, in cards: [NoteCard]) -> [NoteCard] {
+        guard !parents.isEmpty else { return cards }
+        return cards.map { card in
+            guard parents.contains(card.id) else { return card }
+            var displayed = card
+            displayed.isFolded = false
+            return displayed
+        }
+    }
+
     static func group(_ cards: [NoteCard]) -> [UUID?: [NoteCard]] {
         var ids = Set<UUID>()
         let ordered = cards.filter { ids.insert($0.id).inserted }.sorted(by: cardOrder)

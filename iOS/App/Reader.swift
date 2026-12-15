@@ -1194,6 +1194,7 @@ struct Reader: View {
       mapActions.toolbarID = nil
       mapSearch.close()
       revealedParents.removeAll()
+      outlineFilter.closeMapPath()
     }
     layer = next
     displayed = maps.cards(in: next)
@@ -1206,13 +1207,14 @@ struct Reader: View {
 
   // Links and timeline ranges can target a folded card. Temporarily
   // reveal its projected ancestors and refocus even on repeated visits.
-  private func focusMapCard(_ id: UUID) {
+  private func focusMapCard(_ id: UUID, fromOutline: Bool = false) {
     locate(id)
-    let folded = displayed.filter(\.isFolded).map(\.id)
-    revealedParents = []
-    if !folded.isEmpty {
-      revealedParents = Set(Branch.rows(displayed, expanded: false, revealing: [id])
-        .filter(\.requiredForSearch).map(\.id)).intersection(folded)
+    if fromOutline {
+      revealedParents.removeAll()
+      outlineFilter.revealOnMap(id, in: displayed)
+    } else {
+      outlineFilter.closeMapPath()
+      revealedParents = OutlineHierarchy.foldedAncestors(of: id, in: displayed)
     }
     selected = id
     mapPosition.requestedCard = id
@@ -1247,13 +1249,18 @@ struct Reader: View {
   }
 
   private var visibleMapCards: [NoteCard] {
-    guard !revealedParents.isEmpty else { return displayed }
-    return displayed.map { original in
-      guard revealedParents.contains(original.id) else { return original }
-      var card = original
-      card.isFolded = false
-      return card
-    }
+    OutlineHierarchy.expanding(revealedParents.union(outlineFilter.expandedOnMap), in: displayed)
+  }
+
+  private func selectOutlineCard(_ card: NoteCard, showActions: Bool) {
+    mapSearch.close()
+    focusMapCard(card.id, fromOutline: true)
+    mapActions.toolbarID = showActions && !MindMapLayers.isAnchor(card) ? card.id : nil
+    reveal(card)
+  }
+
+  private func closeTemporaryFold(_ id: UUID) -> Bool {
+    outlineFilter.collapseOnMap(id) || revealedParents.remove(id) != nil
   }
 
   private func finishMove(_ id: UUID) throws {
@@ -1420,14 +1427,14 @@ struct Reader: View {
       VStack(spacing: 0) {
         studyTools(layout).id(layout.swapRevision)
         if layout.viewMode == .three && !map {
-          outlineSidebar
+          outlineSidebar { layout.choose("Map") }
         } else {
           studyContent(map: map, split: split, matches: map ? matches : [])
         }
       }.background { if map { MapPaper(position: mapPosition) } }
         .disabled(ink != nil).allowsHitTesting(ink == nil).accessibilityHidden(ink != nil)
         .mindMapSearchPane()
-    } sidebar: { outlineSidebar.disabled(ink != nil).allowsHitTesting(ink == nil) }
+    } sidebar: { outlineSidebar().disabled(ink != nil).allowsHitTesting(ink == nil) }
     .onChange(of: findingText, initial: true) { mapPosition.findingPDFText = findingText }
     .mindMapSearchPanel(filter.panel, scope: $filter.scope, matches: matches,
                         query: filter.query, current: filter.current,
@@ -1444,14 +1451,17 @@ struct Reader: View {
       select: { projected in
         // Layout can infer a parent. Only the notebook card may enter the editor.
         guard let card = cards.first(where: { $0.id == projected.id }) else { return }
-        if map && MindMapLayers.isAnchor(card) { switchMap(card.id) }
-        else if map || split {
-          if map && mapActions.toolbarID == card.id { editing = card; return }
+        if !map {
+          selectOutlineCard(card, showActions: false)
+          if !split { editing = card }
+        } else if MindMapLayers.isAnchor(card) { switchMap(card.id) }
+        else {
+          if mapActions.toolbarID == card.id { editing = card; return }
           selected = card.id
-          mapActions.toolbarID = map ? card.id : nil
+          mapActions.toolbarID = card.id
           locate(card.id)
           reveal(card)
-        } else { select(card) }
+        }
       },
       toolbarID: $mapActions.toolbarID, rowID: mapActions.rowID, edits: MapEdits(navigate: { card in
         selected = card.id
@@ -1492,7 +1502,7 @@ struct Reader: View {
       },
       dropBranch: applyBranchMove, layer: layer, moveOutline: moveOutlineCard, history: mapHistory),
       fold: { card in
-        if map, revealedParents.remove(card.id) != nil { return }
+        if map, closeTemporaryFold(card.id) { return }
         revealedParents.remove(card.id)
         store.run {
           guard var c = try db.getCard(id: card.id) else { return }
@@ -1529,13 +1539,12 @@ struct Reader: View {
       }
   }
 
-  private var outlineSidebar: some View {
+  private func outlineSidebar(showMap: @escaping () -> Void = {}) -> some View {
     OutlineSidebarView(cards: visibleMapCards, selectedCardID: selected, filter: $outlineFilter, onSelect: { card in
-      mapActions.toolbarID = card.id
-      selected = card.id
-      reveal(card)
+      selectOutlineCard(card, showActions: true)
+      showMap()
     }, onToggleFold: { id, folded in
-      if revealedParents.remove(id) != nil && folded { return }
+      if folded, closeTemporaryFold(id) { return }
       store.run { try db.setCardFolded(id: id, folded: folded); try refresh() }
     }, onMove: moveOutlineCard, onDelete: { id in mapAction(id, .delete) })
     .accessibilityElement(children: .contain).accessibilityIdentifier("notebook.outline")
@@ -1596,6 +1605,16 @@ struct Reader: View {
     }
     .onChange(of: pages.book?.filePath) { jump = false; pdfToolbarID = nil; closeMenu() }
     .onChange(of: mode) { closeMenu() }
+    .onChange(of: outlineFilter.expandedOnMap) { previous, expanded in
+      guard expanded.isEmpty, !previous.isEmpty, !mapSearch.presented else { return }
+      // In compact Three View the map is unmounted while the filter changes.
+      // Queue the same return to the folded branch for either layout.
+      let visible = Branch.rows(visibleMapCards, expanded: false)
+      if let selected, visible.contains(where: { $0.id == selected }) { return }
+      guard let parent = visible.first(where: { $0.card.isFolded && previous.contains($0.id) }) else { return }
+      mapPosition.requestedCard = parent.id
+      mapPosition.focusRequest += 1
+    }
     .onChange(of: pdfToolbarID) { if pdfToolbarID == nil { tappedEmphasis = nil } }
     .onChange(of: mapActions.toolbarID) { if mapActions.toolbarID != nil { pdfToolbarID = nil } }
     .onChange(of: selected) { _, id in

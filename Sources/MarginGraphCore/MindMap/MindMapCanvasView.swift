@@ -32,6 +32,7 @@ public struct MindMapCanvasView: View {
     public var searchScope: MindMapSearchScope
     public var currentSearchMatchID: UUID?
     public var isSearchActive: Bool
+    private let expandedOnMap: Set<UUID>
 
     @State private var linkEditorCard: NoteCard?
     @State private var viewport = CanvasViewport()
@@ -96,8 +97,10 @@ public struct MindMapCanvasView: View {
         searchQuery: String = "",
         searchScope: MindMapSearchScope = .all,
         currentSearchMatchID: UUID? = nil,
-        isSearchActive: Bool = false
+        isSearchActive: Bool = false,
+        expandedOnMap: Set<UUID> = []
     ) {
+        self.expandedOnMap = expandedOnMap
         self.onOpenNoteLink = onOpenNoteLink
         self.onSaveNoteLinks = onSaveNoteLinks
         self.cards = cards
@@ -140,10 +143,27 @@ public struct MindMapCanvasView: View {
         GeometryReader { proxy in
             let layout = layoutResult
             let frames = displayFrames(layout: layout)
+            // Capture before any change handler consumes the binding. A saved
+            // pan can arrive in the very update that requested a new center.
+            let requestedCenter = cardIDToCenter
             let visibleCards = layerCards.filter { layout.visibleCardIDs.contains($0.id) }
 
             canvasZStack(proxy: proxy, layout: layout, frames: frames, visibleCards: visibleCards)
                 .coordinateSpace(name: "MindMapCanvas")
+                .onChange(of: expandedOnMap) { previous, expanded in
+                    rebuildCanvasCache()
+                    if let id = cardIDToCenter, let frame = layoutResult.frames[id] {
+                        viewport.center(on: frame)
+                        cardIDToCenter = nil
+                    } else if expanded.isEmpty, cardIDToCenter == nil,
+                              selectedCardID.map({ !layoutResult.visibleCardIDs.contains($0) }) ?? true,
+                              let id = previous.first(where: { layoutResult.visibleCardIDs.contains($0) }),
+                              let frame = layoutResult.frames[id] {
+                        // The child just disappeared. Return to the one visible
+                        // folded ancestor, even if the selection was cleared.
+                        viewport.center(on: frame)
+                    }
+                }
                 .onChange(of: cards) { _, newCards in
                     let oldFrames = layoutResult.frames
                     rebuildCanvasCache()
@@ -222,7 +242,7 @@ public struct MindMapCanvasView: View {
                 }
                 .onChange(of: cardIDToCenter) { _, newID in
                     guard let newID else { return }
-                    if let frame = frames[newID] {
+                    if let frame = layoutResult.frames[newID] {
                         withAnimation(.easeInOut(duration: 0.25)) {
                             viewport.center(on: frame)
                         }
@@ -245,7 +265,7 @@ public struct MindMapCanvasView: View {
                     }
                 }
                 .onChange(of: initialPanOffset) { _, newPan in
-                    if let newPan, let newZoom = initialZoomScale {
+                    if requestedCenter == nil, let newPan, let newZoom = initialZoomScale {
                         viewport.panOffset = newPan
                         viewport.zoomScale = newZoom
                         hasInitialFitted = true
@@ -278,7 +298,12 @@ public struct MindMapCanvasView: View {
                         let layer = MindMapLayers.layer(for: newID, cards: cards)
                         if layer != selectedMapLayerID { selectMapLayer(layer) }
                     }
-                    if let newID, let frame = frames[newID] {
+                    if let newID, let frame = layoutResult.frames[newID] {
+                        if cardIDToCenter == newID {
+                            viewport.center(on: frame)
+                            cardIDToCenter = nil
+                            return
+                        }
                         let screenOrigin = viewport.canvasToScreen(CGPoint(x: frame.minX, y: frame.minY))
                         let screenRect = CGRect(origin: screenOrigin, size: CGSize(width: frame.width * viewport.zoomScale, height: frame.height * viewport.zoomScale))
                         let viewRect = CGRect(origin: .zero, size: viewport.viewportSize)
@@ -643,7 +668,7 @@ public struct MindMapCanvasView: View {
     @ViewBuilder
     private func branchFoldButton(card: NoteCard, frame: CGRect) -> some View {
         let accentColor = MarginNoteTheme.cardColors(for: card.colorIndex).accent
-        let isFolded = card.isFolded
+        let isFolded = card.isFolded && !expandedOnMap.contains(card.id)
         let hitSize: CGFloat = max(26.0, 15 * viewport.zoomScale + 10)
         let screenCenter = viewport.canvasToScreen(MindMapBranchGeometry.foldCenter(frame))
 
@@ -714,10 +739,13 @@ public struct MindMapCanvasView: View {
     private func rebuildCanvasCache() {
         layerCards = MindMapLayers.cards(in: selectedMapLayerID, all: cards)
         cardIndex = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
-        parentIDs = Set(cards.compactMap(\.groupNoteId))
+        parentIDs = Set(layerCards.compactMap(\.groupNoteId))
         cachedTextLinks = NoteTextLinks.connections(in: layerCards)
-        layoutResult = TreeLayout.layout(cards: layerCards)
-        branchGeometry = MindMapBranchGeometry.build(cards: layerCards, frames: layoutResult.frames, visible: layoutResult.visibleCardIDs)
+        // Only layout and connectors receive temporary fold flags. Editors and
+        // drag transactions still read the original cards in this layer.
+        let displayed = OutlineHierarchy.expanding(expandedOnMap, in: layerCards)
+        layoutResult = TreeLayout.layout(cards: displayed)
+        branchGeometry = MindMapBranchGeometry.build(cards: displayed, frames: layoutResult.frames, visible: layoutResult.visibleCardIDs)
         contentBounds = layoutResult.frames.values.reduce(CGRect.null) { $0.union($1) }
         rebuildReferenceCache()
     }

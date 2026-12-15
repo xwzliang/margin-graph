@@ -4,6 +4,52 @@ import SwiftUI
 @testable import MarginGraphCore
 
 final class MindMapTests: XCTestCase {
+    func testOutlineJumpOnlyOpensTheSelectedPathUntilFilterChanges() throws {
+        let topic = UUID()
+        let root = NoteCard(topicId: topic, title: "Root", isFolded: true)
+        let inner = NoteCard(topicId: topic, title: "Ideas", groupNoteId: root.id, isFolded: true)
+        let match = NoteCard(topicId: topic, title: "Practice", groupNoteId: inner.id, tags: ["memory"])
+        let other = NoteCard(topicId: topic, title: "Other", isFolded: true)
+        let another = NoteCard(topicId: topic, title: "Other hit", groupNoteId: other.id, tags: ["memory"])
+        let cards = [root, inner, match, other, another]
+        var filter = OutlineFilter()
+        filter.query = "#memory"
+        XCTAssertEqual(filter.rows(in: cards).count, 5)
+        XCTAssertTrue(filter.expandedOnMap.isEmpty)
+        filter.revealOnMap(match.id, in: cards)
+        XCTAssertEqual(filter.expandedOnMap, [root.id, inner.id])
+        let visible = OutlineHierarchy.expanding(filter.expandedOnMap, in: cards)
+        let layout = TreeLayout.layout(cards: visible)
+        XCTAssertTrue(layout.visibleCardIDs.contains(match.id))
+        XCTAssertFalse(layout.visibleCardIDs.contains(another.id))
+        XCTAssertTrue(root.isFolded && inner.isFolded && other.isFolded)
+        XCTAssertTrue(filter.collapseOnMap(inner.id))
+        XCTAssertEqual(filter.expandedOnMap, [root.id])
+        XCTAssertFalse(filter.collapseOnMap(other.id))
+        filter.revealOnMap(another.id, in: cards)
+        XCTAssertEqual(filter.expandedOnMap, [other.id])
+        filter.color = 0
+        XCTAssertTrue(filter.expandedOnMap.isEmpty)
+        filter.revealOnMap(match.id, in: cards)
+        filter.query = ""
+        XCTAssertTrue(filter.expandedOnMap.isEmpty)
+        XCTAssertFalse(TreeLayout.layout(cards: cards).visibleCardIDs.contains(match.id))
+    }
+
+    func testOutlineJumpUsesProjectedParentsFromImportedMap() {
+        let topic = UUID()
+        let child = NoteCard(topicId: topic, title: "Imported")
+        let root = NoteCard(topicId: topic, title: "Parent", mindLinks: [child.id], isFolded: true)
+        let anchor = NoteCard(topicId: topic, title: "Child Map Notes", mindLinks: [root.id])
+        let index = MindMapLayers.Index([anchor, root, child])
+        var filter = OutlineFilter()
+        filter.revealOnMap(child.id, in: index.cards(in: index.layer(for: child.id)))
+        XCTAssertEqual(filter.expandedOnMap, [root.id])
+        filter.closeMapPath()
+        XCTAssertTrue(filter.expandedOnMap.isEmpty)
+        XCTAssertNil(child.groupNoteId)
+    }
+
     func testOutlineBranchTargetsRespectFiltersAndLayers() throws {
         let topic = UUID()
         let first = NoteCard(topicId: topic, title: "Visible A", mindPos: .zero)

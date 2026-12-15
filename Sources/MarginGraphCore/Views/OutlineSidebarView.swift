@@ -6,9 +6,26 @@ import UIKit
 #endif
 
 public struct OutlineFilter {
-    public var query = ""
-    public var color: Int?
+    public var query = "" {
+        didSet { if query != oldValue { expandedOnMap.removeAll() } }
+    }
+    public var color: Int? {
+        didSet { if color != oldValue { expandedOnMap.removeAll() } }
+    }
+    public private(set) var expandedOnMap = Set<UUID>()
     public init() {}
+
+    // Searching alone leaves the map untouched. Choosing a row temporarily
+    // opens its path in the owning map, which may include inferred parents.
+    public mutating func revealOnMap(_ id: UUID, in layer: [NoteCard]) {
+        expandedOnMap = OutlineHierarchy.foldedAncestors(of: id, in: layer)
+    }
+
+    public mutating func closeMapPath() { expandedOnMap.removeAll() }
+
+    public mutating func collapseOnMap(_ id: UUID) -> Bool {
+        expandedOnMap.remove(id) != nil
+    }
 
     func rows(in cards: [NoteCard], layer: UUID? = nil) -> [OutlineRowModel] {
         let groups = OutlineHierarchy.group(cards)

@@ -2247,6 +2247,34 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   one page at a time. Preserve each image’s dimensions, resolution and
   orientation so scans and landscape spreads retain their shape.
 
+### Selecting a filtered Outline result
+
+The source PDF can jump to the correct page while the selected card has
+no frame in the map. Resolve its folded ancestors in the owning layer,
+including inferred child-map parents. Apply temporary fold flags only
+to layout. Keep the original cards for editing and persistence.
+
+A repeated row tap must request focus again even when the selected ID
+is unchanged. Queue the request when compact Three View replaces the
+map with the Outline. Deselecting on paper keeps the path and viewport.
+When the filter closes that path, bring its remaining visible parent
+back into view without selecting it or displacing another visible target.
+Check both the card's position and selection after panning to a distant
+child, then check the parent after clearing the filter.
+
+On iPad the Outline keyboard can still be visible when the parent
+returns. Restoring the old top-left corner during keyboard dismissal
+can put the card underneath the layer picker. Scroll position updates
+can also lag the resize. Carry the folded card's ID through the height
+increase unless the user pans, wait for the scroll height to match,
+and check both axes after the keyboard closes.
+
+On Mac, a debounced saved pan can arrive with a repeated selection
+and overwrite its new center. Capture the pending center before SwiftUI
+change handlers consume the binding, and give it priority over pan
+restoration. Check a rapid pan followed immediately by another click
+on the same row in both scroll directions.
+
 ### Moving cards from the Outline
 
 A search can expose a child whose folded map branch has no canvas frames.

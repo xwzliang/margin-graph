@@ -10286,6 +10286,76 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testOutlineJumpToFoldedMapCard() throws {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = tablet ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapSearch"]
+    app.launch()
+    let book = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 8))
+    book.tap()
+    chooseStudyMode("Map", in: app)
+    setMapLayout(freeform: true, in: app)
+    notebookSetting("Three View (3-View)", in: app)
+    let toggle = app.buttons["Toggle Outline"].firstMatch
+    let field = app.textFields["Search notes or #tag"].firstMatch
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let target = canvas.buttons["Practice"].firstMatch
+    if !tablet { tapVisibleCenter(toggle, in: app) }
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("#memory\n")
+    func chooseResult() throws {
+      let row = try XCTUnwrap(app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@", "Practice")).allElementsBoundByIndex
+        .first { $0.isHittable && $0.frame.midX < field.frame.maxX })
+      tapVisibleCenter(row, in: app)
+      XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+      XCTAssertTrue(target.waitForExistence(timeout: 5))
+      XCTAssertTrue(target.isSelected && target.isHittable, target.debugDescription)
+      XCTAssertEqual(target.frame.midX, canvas.frame.midX, accuracy: 4)
+      XCTAssertTrue(canvas.frame.contains(CGPoint(x: target.frame.midX, y: target.frame.midY)))
+    }
+    XCTAssertFalse(target.exists)
+    try chooseResult()
+    if tablet { XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5)) }
+    captureNotebookShelf("Outline jump to folded card")
+
+    let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.25))
+    start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 90, dy: 0)),
+                withVelocity: .slow, thenHoldForDuration: 0.4)
+    XCTAssertGreaterThan(abs(target.frame.midX - canvas.frame.midX), 25)
+    if !tablet { tapVisibleCenter(toggle, in: app) }
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "#memory")
+    try chooseResult()
+    let before = target.frame
+    start.tap()
+    XCTAssertFalse(target.isSelected)
+    XCTAssertTrue(target.isHittable)
+    XCTAssertEqual(target.frame.midX, before.midX, accuracy: 3)
+    XCTAssertEqual(target.frame.minY, before.minY, accuracy: 3)
+    if !tablet { tapVisibleCenter(toggle, in: app) }
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7) + "\n")
+    XCTAssertTrue(app.buttons["Expand"].firstMatch.waitForExistence(timeout: 5))
+    if !tablet { tapVisibleCenter(toggle, in: app) }
+    XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+    XCTAssertFalse(target.exists)
+    let parent = canvas.buttons["Recall plan"].firstMatch
+    XCTAssertTrue(parent.isHittable)
+    XCTAssertEqual(parent.frame.midX, canvas.frame.midX, accuracy: 4)
+    XCTAssertEqual(parent.frame.midY, canvas.frame.midY, accuracy: 4)
+    XCTAssertFalse(parent.isSelected)
+    captureNotebookShelf("Outline return to folded parent")
+  }
+
   func testOutlineBranchActions() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

@@ -2991,6 +2991,7 @@ struct StudyWorkspaceView: View {
     @State private var liveDividerX: CGFloat? = nil
     @State private var commitDebounceTask: Task<Void, Never>? = nil
     @State private var outlineWidth: CGFloat = 240
+    @State private var outlineFilter = OutlineFilter()
     @State private var dragStartOutlineWidth: CGFloat? = nil
     @State private var bibliographyDocument: Document?
     @State private var mapSearchPanel: MindMapSearchPanel?
@@ -3164,6 +3165,7 @@ struct StudyWorkspaceView: View {
             .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: model.selectedTopicID) { outlineFilter = OutlineFilter() }
         .sheet(item: $model.linkedMindMapCard) { card in
             LinkedMindMapPreview(model: model, destination: card)
         }
@@ -3462,7 +3464,10 @@ struct StudyWorkspaceView: View {
                     if let card { model.select(card: card) } else { model.deselect() }
                 },
                 onDropBranch: model.dropBranch,
-                onToggleFold: model.toggleFold,
+                onToggleFold: { id, folded in
+                    if folded, outlineFilter.collapseOnMap(id) { return }
+                    model.toggleFold(cardID: id, folded: folded)
+                },
                 onChangeColor: { cardID, colorIdx in
                     model.changeCardColor(cardID: cardID, colorIndex: colorIdx)
                 },
@@ -3492,7 +3497,8 @@ struct StudyWorkspaceView: View {
                 searchQuery: model.mindMapSearchQuery,
                 searchScope: model.mindMapSearchScope,
                 currentSearchMatchID: model.matchingMindMapCards.indices.contains(model.currentMindMapMatchIndex) ? model.matchingMindMapCards[model.currentMindMapMatchIndex].id : nil,
-                isSearchActive: model.isMindMapSearchPresented
+                isSearchActive: model.isMindMapSearchPresented,
+                expandedOnMap: outlineFilter.expandedOnMap
             )
         }
         .mindMapSearchPanel(mapSearchPanel, scope: $model.mindMapSearchScope,
@@ -3510,7 +3516,17 @@ struct StudyWorkspaceView: View {
         OutlineSidebarView(
             cards: model.mindMapCards,
             selectedCardID: model.selectedCardID,
-            onSelect: model.select,
+            filter: $outlineFilter,
+            onSelect: { card in
+                if model.mindMapCards.contains(where: \.isFolded) {
+                    let maps = MindMapLayers.Index(model.mindMapCards)
+                    outlineFilter.revealOnMap(card.id, in: maps.cards(in: maps.layer(for: card.id)))
+                } else {
+                    outlineFilter.closeMapPath()
+                }
+                model.select(card: card)
+                model.cardIDToCenter = card.id
+            },
             onToggleFold: model.toggleFold,
             onMove: model.moveOutlineCard,
             onDelete: model.delete
