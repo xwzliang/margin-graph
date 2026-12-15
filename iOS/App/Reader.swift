@@ -366,6 +366,7 @@ private struct PageCards: Identifiable {
   let pageNumbers = PDFPageNumberFilter()
   var hidesPageNumbers = false
   var pendingReadingOffset: PDFDestination?
+  fileprivate var didRestorePage: ((Int) -> Void)?
 
   // A tall pane can fit the whole document. PDFKit then clamps the scroll
   // offset and may pick a different current page. Retain the requested
@@ -409,7 +410,8 @@ private struct PageCards: Identifiable {
   }
 
   func restoreReadingOffsetIfReady() {
-    guard let destination = pendingReadingOffset, destination.page?.document === document,
+    guard let destination = pendingReadingOffset, let edge = destination.page,
+          let document, edge.document === document,
           superview != nil, !bounds.isEmpty else { return }
     beginNavigation()
     isRestoringPosition = true
@@ -417,7 +419,22 @@ private struct PageCards: Identifiable {
     layoutIfNeeded()
     go(to: destination)
     layoutIfNeeded()
-    rememberAnchor(destination, page: destination.page)
+    // On iPadOS, currentPage can still point to the previous page's tail
+    // even when the next page occupies the center of the restored pane.
+    // A tall pane may clamp the scroll before reaching the requested
+    // point. Keep that point's page so shrinking can restore it later.
+    let aligned = abs(convert(destination.point, from: edge).y - bounds.minY) < 1
+    let center = CGPoint(x: bounds.midX, y: bounds.midY)
+    let active = aligned ? (page(for: center, nearest: false) ?? currentPage ?? edge) : edge
+    rememberAnchor(destination, page: active)
+    guard active !== edge else { return }
+    // First open can restore during layout. Ignore a delayed update after
+    // navigation, a scroll, or another tab replacing this document.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.preservedAnchor?.destination === destination,
+            self.document === document, active.document === document else { return }
+      self.didRestorePage?(document.index(for: active))
+    }
   }
 
   fileprivate func positionForSaving() -> (index: Int, offset: CGFloat)? {
@@ -577,6 +594,7 @@ extension PDFView {
   }
 
   init() {
+    view.didRestorePage = { [weak self] index in self?.page = index }
     view.autoScales = true
     view.displayMode = .singlePageContinuous
     view.displayDirection = .vertical

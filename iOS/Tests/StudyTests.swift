@@ -5335,6 +5335,69 @@ extension StudyTests {
     XCTAssertEqual(history.offset, before.offset, accuracy: 2)
   }
 
+  @MainActor func testTabRestoresActivePageAndVisibleTailOfPreviousPage() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let other = try await library.importSource(samplePDF(numbered: true), db: db)
+    let pages = Pages()
+    let view = pages.view
+    let host = ReaderPDFHost(view)
+    host.frame = CGRect(x: 0, y: 0, width: 375, height: 350)
+    host.layoutIfNeeded()
+    pages.show(book, library: library, cards: [])
+    pages.go(1)
+    view.layoutIfNeeded()
+    let scroll = try XCTUnwrap(view.documentView?.enclosingScroll)
+    scroll.contentOffset.y -= 48
+    view.layoutIfNeeded()
+    let edge = try XCTUnwrap(view.visibleReadingPosition())
+    XCTAssertEqual(edge.index, 0)
+    XCTAssertEqual(pages.page, 1)
+    pages.schedulePositionSave { _, _, _ in }
+    pages.flushPosition { md5, index, offset in
+      do { try db.updateDocumentPosition(md5: md5, pageIndex: index, pageOffsetY: offset) }
+      catch { XCTFail(error.localizedDescription) }
+    }
+    var saved = try XCTUnwrap(db.getDocument(id: book.id))
+    XCTAssertEqual(saved.lastPageIndex, 0)
+    XCTAssertEqual(saved.lastPageOffsetY, edge.offset, accuracy: 2)
+    // Drain the main-queue callback that publishes the active page after layout.
+    func finishLayout() async {
+      await withCheckedContinuation { continuation in
+        DispatchQueue.main.async { continuation.resume() }
+      }
+    }
+    let reopened = Pages()
+    reopened.show(saved, library: library, cards: [])
+    let newHost = ReaderPDFHost(reopened.view)
+    newHost.frame = host.frame
+    newHost.layoutIfNeeded()
+    await finishLayout()
+    XCTAssertEqual(reopened.page, 1)
+    for _ in 0..<2 {
+      pages.show(other, library: library, cards: [])
+      XCTAssertEqual(view.document?.pageCount, 2)
+      XCTAssertEqual(pages.page, 0)
+      pages.show(saved, library: library, cards: [])
+      await finishLayout()
+      XCTAssertEqual(pages.page, 1)
+      XCTAssertTrue(view.readingPage === view.document?.page(at: 1))
+      let actual = try XCTUnwrap(view.visibleReadingPosition())
+      XCTAssertEqual(actual.index, edge.index)
+      XCTAssertEqual(actual.offset, edge.offset, accuracy: 2)
+    }
+    pages.show(saved, library: library, cards: [])
+    pages.go(0)
+    await finishLayout()
+    XCTAssertEqual(pages.page, 0)
+    pages.show(other, library: library, cards: [])
+    saved.lastPageOffsetY = 75
+    pages.show(saved, library: library, cards: [])
+    await finishLayout()
+    XCTAssertEqual(pages.page, 0)
+    XCTAssertEqual(try XCTUnwrap(view.visibleReadingPosition()).offset, 75, accuracy: 2)
+  }
+
   @MainActor func testResizePreservesOnlyAnOnscreenPassage() throws {
     let view = NotebookPDFView()
     let host = ReaderPDFHost(view)
@@ -7711,7 +7774,7 @@ extension StudyTests {
   @MainActor func testPDFHistoryRestoresSamePageAfterReopeningATab() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
-    let other = Document(title: "Other", filePath: book.filePath, md5: "other", totalPages: 2)
+    let other = try await library.importSource(samplePDF(numbered: true), db: db)
     let pages = Pages()
     let view = pages.view
     let host = ReaderPDFHost(view)
@@ -7743,7 +7806,7 @@ extension StudyTests {
   @MainActor func testPDFHistoryIsScopedToDocument() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)
-    let other = Document(title: "Other", filePath: book.filePath, md5: "second", totalPages: 2)
+    let other = try await library.importSource(samplePDF(numbered: true), db: db)
     let pages = Pages()
     pages.show(book, library: library, cards: [], page: 0)
     pages.go(1)

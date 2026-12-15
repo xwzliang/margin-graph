@@ -7770,9 +7770,12 @@ extension MobileTests {
       return y
     }
     let first = passage("Active recall")
+    let originalTab = app.buttons["Document tab Field notes"]
+    XCTAssertEqual(originalTab.value as? String, "2 / 2")
     let second = passage("Companion passage", afterSwitchTo: "Companion")
     for _ in 0..<2 {
       XCTAssertEqual(passage("Active recall", afterSwitchTo: "Field notes"), first, accuracy: 3)
+      XCTAssertEqual(originalTab.value as? String, "2 / 2")
       XCTAssertEqual(passage("Companion passage", afterSwitchTo: "Companion"), second, accuracy: 3)
     }
     XCTAssertEqual(passage("Active recall", afterSwitchTo: "Field notes"), first, accuracy: 3)
@@ -11781,6 +11784,7 @@ extension MobileTests {
     tab.tap()
     XCTAssertEqual(tab.value as? String, position)
     XCTAssertTrue(app.buttons["Remove bookmark"].exists)
+    captureNotebookShelf("Original reading position after Save Copy")
   }
 }
 

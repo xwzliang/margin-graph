@@ -3202,6 +3202,21 @@ Exercise short and tall PDFs in the same host. At a page break the
 center can lie on the next page. Check the page and offset at the top
 and compare the heading position over repeated tab switches.
 
+### Preserve the active page when returning to a continuous PDF tab
+
+After Reading Appearance → Save Copy on a phone, the original tab can
+return to exactly the same text while its badge and bookmark target move
+back one page. The saved top edge may still show the end of that page.
+On the Mini running iPadOS 26.5.2, PDFKit’s currentPage still reported
+page one after restoring the exact offset while the center of the pane
+was on page two. Use page(for:nearest:) at the viewport center once the
+requested point reaches the top. If a tall pane clamps the scroll, keep
+the requested page so shrinking restores its offset.
+During first layout, defer publication of the active page and discard
+it if the user has already scrolled, navigated or switched documents.
+Test a fresh open and repeated switches between two imported PDFs. A new
+Document with the first file’s path has no PDF under its own ID.
+
 ### Keep Single Page navigation when switching mobile tabs
 
 Continuous Scroll can save the end of the previous page above the
