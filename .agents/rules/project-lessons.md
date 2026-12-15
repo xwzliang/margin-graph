@@ -4391,3 +4391,21 @@ preview separate so moving it never triggers a map layout.
 Check both pane orders with a parent and child on the lower row,
 then drag the child and undo. A hittable card center alone can miss
 a covered title or a blocked insertion edge.
+
+### Selected card actions next to the overview
+
+A tree frame includes space for connectors and estimates text height.
+In a landscape phone split this overestimated the selected surface by
+about 16 points. Measure the rendered card with its dock before the tree
+frame is applied. Project that surface and the floating toolbar into the
+same viewport as the overview. Keep the tree layout independent of this
+measurement, and keep scroll observations inside the overlays.
+For search, keep the full slot for deciding whether to show a preview,
+then use the measured surface when aligning the result after typing.
+Otherwise the match can move under the toolbar as the keyboard closes.
+
+Exercise both tree and freeform selection explicitly. The layout choice
+can survive a test launch. Check the Link and Branch Style hit regions,
+the zoom buttons and the layer picker. Panning and clearing a selection
+must preserve the new viewport. A temporary overview collapse must not
+overwrite an explicit close.

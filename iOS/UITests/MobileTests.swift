@@ -7195,17 +7195,22 @@ extension MobileTests {
   }
 
   func testMapTapBlankPaperClearsSelectionInLandscape() {
-    checkMapDeselection(in: .landscapeLeft)
+    checkMapDeselection(in: .landscapeLeft, freeform: true)
   }
 
-  private func checkMapDeselection(in orientation: UIDeviceOrientation) {
+  func testMapTreeSelectionKeepsCornerControlsAccessible() {
+    checkMapDeselection(in: .landscapeLeft, freeform: false)
+  }
+
+  private func checkMapDeselection(in orientation: UIDeviceOrientation, freeform: Bool = false) {
     continueAfterFailure = false
     let device = XCUIDevice.shared
     let original = device.orientation
     device.orientation = orientation
     defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview", "-freeformMap", freeform ? "YES" : "NO",
+                           "-stackNotebookPanes", "NO", "-notebookWidthFraction", "0.5"]
     app.launch()
     let book = app.buttons["book-Field notes"].firstMatch
     XCTAssertTrue(book.waitForExistence(timeout: 8))
@@ -7218,13 +7223,30 @@ extension MobileTests {
     card.tap()
     XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
     XCTAssertTrue(card.isSelected)
-    let suffix = orientation.isLandscape ? " landscape" : ""
+    let suffix = orientation.isLandscape ? (freeform ? " landscape" : " tree landscape") : ""
     captureNotebookShelf("Map selected" + suffix)
+    let overview = app.descendants(matching: .any)["Map overview"].firstMatch
+    let reopen = app.buttons["Show Overview Window"].firstMatch
+    let zoom = app.buttons["Zoom out"].firstMatch.frame.union(app.buttons["Fit map"].firstMatch.frame)
+    let panel = overview.exists ? overview : reopen
+    XCTAssertTrue(panel.exists && panel.isHittable)
+    XCTAssertTrue(canvas.frame.contains(panel.frame))
+    let layer = app.buttons["Mind maps"].firstMatch.frame
+    for name in ["New sibling", "Edit selected card", "Delete note", "Card row Add Comment", "Card row Link", "Card row Branch Style"] {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.isHittable, name)
+      XCTAssertTrue(canvas.frame.contains(item.frame), name)
+      XCTAssertFalse(layer.intersects(item.frame), name)
+      XCTAssertFalse(panel.frame.intersects(item.frame), "\(name) \(item.frame) behind \(panel.frame)")
+      XCTAssertFalse(zoom.intersects(item.frame), "\(name) \(item.frame) behind zoom \(zoom)")
+    }
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertTrue(overview.exists)
+    }
 
     // In landscape the floating action row can move above the card
     // after a pan. Use the blank strip beside the layer picker.
-    let picker = app.buttons["Mind maps"].firstMatch.frame
-    let point = CGPoint(x: picker.minX - 32, y: picker.midY)
+    let point = CGPoint(x: layer.minX - 32, y: layer.midY)
     XCTAssertTrue(canvas.frame.contains(point))
     XCTAssertFalse(card.frame.contains(point))
     let paper = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y))
@@ -7238,11 +7260,21 @@ extension MobileTests {
     XCTAssertTrue(toolbar.waitForNonExistence(timeout: 3))
     captureNotebookShelf("Map deselected" + suffix)
     XCTAssertFalse(card.isSelected)
+    XCTAssertTrue(overview.waitForExistence(timeout: 4))
     XCTAssertEqual(card.frame.midX, before.midX, accuracy: 2)
     XCTAssertEqual(card.frame.midY, before.midY, accuracy: 2)
     card.tap()
     XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
     XCTAssertTrue(card.isSelected)
+    if orientation.isLandscape && !freeform {
+      if reopen.exists { reopen.tap() }
+      XCTAssertTrue(overview.waitForExistence(timeout: 4))
+      XCTAssertTrue(card.isSelected)
+      tapVisibleCenter(app.buttons["Hide Overview Window"], in: app)
+      paper.tap()
+      XCTAssertTrue(toolbar.waitForNonExistence(timeout: 3))
+      XCTAssertTrue(reopen.waitForExistence(timeout: 4), "An explicit close survives deselection")
+    }
   }
 
   func testMapCardActions() {

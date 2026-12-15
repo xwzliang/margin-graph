@@ -358,6 +358,11 @@ struct Study: View {
                     label.modifier(selection)
                     MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
                   }.mapCardSurface(border: tint.border, selected: highlighted)
+                    .background {
+                      GeometryReader { surface in
+                        Color.clear.preference(key: MapDockedHeight.self, value: [row.id: surface.size.height])
+                      }
+                    }
                 } else { surface.modifier(selection) }
               }
               .overlay {
@@ -1518,6 +1523,18 @@ struct MapCornerLayout {
     guard start + cardHeight + 12 <= height else { return .center }
     return UnitPoint(x: 0.5, y: max(0.5, (start + cardHeight / 2) / height))
   }
+
+  // If a centered selection would push its toolbar down onto Zoom,
+  // use the strip below the layer picker. Allow for pixel rounding.
+  static func selectionAlignment(height: CGFloat, cardHeight: CGFloat) -> UnitPoint {
+    let bottom = height - MapControlMetrics.leading - target
+    let centeredTop = (height - cardHeight) / 2
+    guard height > 0, centeredTop < searchStart,
+          centeredTop + cardHeight + 8 + MapCardToolbar.height + gap > bottom else { return .center }
+    let start = min(searchStart, bottom - cardHeight - 2)
+    guard start >= toolbarTop + MapCardToolbar.height + 3 else { return .center }
+    return UnitPoint(x: 0.5, y: (start + cardHeight / 2) / height)
+  }
   static let modePadding = (target - MapControlMetrics.modeDiameter) / 2
   static let groupGap = MapControlMetrics.groupSpacing - modePadding
   static let modeLift = (MapControlMetrics.modeDiameter - MapControlMetrics.zoomHeight) / 2
@@ -1580,53 +1597,113 @@ private struct MobileMapScrollbars: View {
   }
 }
 
+// A tree slot includes connector clearance and estimated text metrics.
+// Measure only the active surface, without changing the tree's frames.
+private struct MapDockedHeight: PreferenceKey {
+  static var defaultValue: [UUID: CGFloat] { [:] }
+  static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
+    value.merge(nextValue()) { _, height in height }
+  }
+}
+
+// Resolve only the selected card in viewport coordinates. The floating
+// toolbar and overview must agree even during a pinch or a title edit.
+struct MapActionFrames {
+  let card: CGRect
+  let toolbar: CGRect
+
+  init(card: CGRect, pane: CGSize, top: CGFloat, showToolbar: Bool, editing: Bool) {
+    self.card = card
+    guard showToolbar, pane.width >= 68, pane.height >= top + MapCardToolbar.height + 12,
+          card.intersects(CGRect(origin: .zero, size: pane)) else {
+      toolbar = .null
+      return
+    }
+    let size = MapCardToolbar.size(in: pane)
+    var origin = MapCardToolbar.origin(card: card, pane: pane, top: top)
+    // In a short split the usual eight-point gap can be the only
+    // reason the bar flipped below the card and covered the zoom row.
+    if origin.y >= card.maxY, origin.y + size.height > pane.height - MapCornerLayout.zoomInset - MapCornerLayout.target,
+       card.minY >= top + size.height + 2 {
+      origin.y = top
+    }
+    let frame = CGRect(origin: origin, size: size)
+    toolbar = editing && card.intersects(frame) ? .null : frame
+  }
+
+  func covers(_ frame: CGRect) -> Bool {
+    frame.intersects(card) || frame.intersects(toolbar)
+  }
+}
+
+private struct MapActionTarget {
+  let id: UUID
+  let frame: CGRect
+  let top: CGFloat
+  let showToolbar: Bool
+  let editing: Bool
+
+  func projected(_ geometry: MapScrollGeometry, _ position: MapScrollPosition) -> MapActionFrames {
+    let scale = geometry.scale
+    let height = editing ? max(frame.height, position.editorHeight) : frame.height
+    let card = CGRect(x: position.origin.x + frame.minX * scale, y: position.origin.y + frame.minY * scale,
+                      width: frame.width * scale, height: height * scale)
+    return MapActionFrames(card: card, pane: geometry.viewport, top: top, showToolbar: showToolbar, editing: editing)
+  }
+}
+
 private struct MobileOverview: View {
   let cards: [NoteCard]
   let frames: [UUID: CGRect]
   let bounds: CGRect
   let geometry: MapScrollGeometry
   let position: MapScrollPosition
-  let expanded: Bool
+  let corners: MapCornerLayout
+  let target: MapActionTarget?
   let setExpanded: (Bool) -> Void
   let center: (CGPoint) -> Void
+  @State private var explicitlyOpened = false
 
   var body: some View {
-    if expanded {
+    let actions = target?.projected(geometry, position)
+    let covered = corners.overviewFrame.map { actions?.covers($0) == true } ?? false
+    if corners.expanded && (!covered || explicitlyOpened) {
       MapOverview(cards: cards, frames: frames, bounds: bounds,
                   visible: geometry.visible(origin: position.origin), center: center) {
+        explicitlyOpened = false
         setExpanded(false)
       }
+      .padding(.bottom, corners.lift)
     } else {
-      ShowOverviewButton { setExpanded(true) }
+      // Do not change the saved preference when making room for a
+      // selection. The user can still open the panel explicitly.
+      let size = MapCornerLayout.target
+      let inset = MapControlMetrics.leading
+      let button = CGRect(x: geometry.viewport.width - inset - size, y: geometry.viewport.height - inset - size,
+                          width: size, height: size)
+      if actions?.covers(button) != true {
+        ShowOverviewButton {
+          explicitlyOpened = true
+          setExpanded(true)
+        }
+      }
     }
   }
 }
 
 // Only the floating controls follow scroll updates. Card layout stays in canvas points.
 private struct FloatingCardActions: View {
-  let card: CGRect
-  let top: CGFloat
-  let editing: Bool
+  let target: MapActionTarget
   let color: Int
   let geometry: MapScrollGeometry
   let position: MapScrollPosition
   let perform: (MapCardAction) -> Void
 
   var body: some View {
-    let pane = geometry.viewport
-    let scale = geometry.scale
-    let height = editing ? max(card.height, position.editorHeight) : card.height
-    let screen = CGRect(x: position.origin.x + card.minX * scale,
-                        y: position.origin.y + card.minY * scale,
-                        width: card.width * scale, height: height * scale)
-    if pane.width >= 68, pane.height >= top + MapCardToolbar.height + 12,
-       screen.intersects(CGRect(origin: .zero, size: pane)) {
-      let origin = MapCardToolbar.origin(card: screen, pane: pane, top: top)
-      let size = MapCardToolbar.size(in: pane)
-      if !editing || !screen.intersects(CGRect(origin: origin, size: size)) {
-        MapCardToolbar(color: color, availableWidth: size.width, perform: perform)
-          .offset(x: origin.x, y: origin.y)
-      }
+    let bar = target.projected(geometry, position).toolbar
+    if !bar.isNull {
+      MapCardToolbar(color: color, availableWidth: bar.width, perform: perform)
+        .offset(x: bar.minX, y: bar.minY)
     }
   }
 }
@@ -1855,6 +1932,7 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var resizeTarget: ResizeTarget?
   @State private var foldedReturn: UUID?
   @State private var openingFit: MobileMapFit?
+  @State private var dockedHeight: [UUID: CGFloat] = [:]
   @Environment(\.mapGripFrame) private var gripFrame
   @State private var viewportOrigin = CGPoint.zero
   @State private var viewportSize = CGSize.zero
@@ -1896,11 +1974,28 @@ private struct ZoomCanvas<Content: View>: View {
                     modeCount: browsing ? 0 : 2, preference: overviewExpanded)
   }
 
+  private var actionTarget: MapActionTarget? {
+    guard let id = actionRowID, var frame = frames[id] else { return nil }
+    if let measured = dockedHeight[id], detachedRowID == nil { frame.size.height = measured }
+    return MapActionTarget(id: id, frame: frame,
+                           top: search.hidesLayer ? MapCornerLayout.layerInset : MapCornerLayout.toolbarTop,
+                           showToolbar: menu == nil && toolbarID == id, editing: editingTitleID == id)
+  }
+
+  // The compact search preview reserves the full slot to keep it
+  // stable. Once the dock appears, align the actual surface instead.
+  private var readySearchJump: MapSearchJump? {
+    guard let jump = searchJump else { return nil }
+    if jump.docked, editingTitleID == nil, dockedHeight[jump.id] == nil { return nil }
+    return jump
+  }
+
   var body: some View {
     let scale = min(3, max(minimumZoom, zoom * (pinch?.factor ?? wheelFactor ?? 1)))
     let geometry = MapScrollGeometry(content: CGSize(width: width, height: height),
                                      viewport: viewportSize, scale: scale)
     let corners = cornerLayout
+    let target = actionTarget
     ScrollViewReader { proxy in
       VStack(spacing: 0) {
         GeometryReader { viewport in
@@ -2049,6 +2144,28 @@ private struct ZoomCanvas<Content: View>: View {
             // when a tap on blank paper clears the selection.
             if selection != nil, id != search.current { revealFocus(id, proxy, geometry) }
           }
+          .onPreferenceChange(MapDockedHeight.self) { heights in
+            let previous = dockedHeight
+            dockedHeight = heights
+            // Only move a freeform view when the toolbar would cover
+            // the controls. Keep its horizontal position and leave a
+            // new note at the point where the user placed it.
+            guard let id = selection, id == toolbarID, previous[id] == nil,
+                  position.placement == nil, id != search.current,
+                  let height = heights[id], let frame = frames[id] else { return }
+            let alignment = MapCornerLayout.selectionAlignment(height: geometry.viewport.height,
+                                                               cardHeight: height * geometry.scale)
+            if alignment != .center {
+              let visible = geometry.visible(origin: position.origin)
+              if freeform {
+                let top = (frame.minY - visible.minY) * scale
+                guard top < MapCornerLayout.searchStart, top + height * scale + 8 + MapCardToolbar.height > corners.zoomFrame.minY
+                else { return }
+              }
+              let point = CGPoint(x: freeform ? visible.midX : frame.midX, y: frame.minY + height / 2)
+              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point, at: alignment))
+            }
+          }
           .task(id: position.placement) {
             guard let placement = position.placement else { return }
             await Task.yield()
@@ -2071,8 +2188,8 @@ private struct ZoomCanvas<Content: View>: View {
             if id == nil, titleViewportHeight == viewportSize.height { titleViewportHeight = nil }
           }
           .onChange(of: history.revision) { revealFocus(arranging ? toolbarID : focus, proxy, geometry) }
-          .task(id: searchJump) {
-            guard let searchJump else { return }
+          .task(id: readySearchJump) {
+            guard let searchJump = readySearchJump else { return }
             // ScrollViewReader resolves the anchor against the installed paper
             // size. A newly unfolded card and its dock can change that size.
             await Task.yield()
@@ -2169,11 +2286,12 @@ private struct ZoomCanvas<Content: View>: View {
         .overlay(alignment: .bottomTrailing) {
           if !cards.isEmpty && corners.fits && showsCanvasControls(lift: corners.lift) {
             MobileOverview(cards: cards, frames: frames, bounds: bounds, geometry: geometry,
-                           position: position, expanded: corners.expanded, setExpanded: { overviewExpanded = $0 }) { point in
+                           position: position, corners: corners, target: target, setExpanded: { overviewExpanded = $0 }) { point in
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point))
             }
+            .id(target?.id)
             .padding(.trailing, MapControlMetrics.leading)
-            .padding(.bottom, MapControlMetrics.leading + corners.lift)
+            .padding(.bottom, MapControlMetrics.leading)
           }
         }
         .overlay(alignment: .topLeading) {
@@ -2230,14 +2348,12 @@ private struct ZoomCanvas<Content: View>: View {
       // indicator. Keep its native bounds aligned with the measured viewport.
       .padding(.bottom, 1 / displayScale)
       .overlay(alignment: .topLeading) {
-        if menu == nil, !position.hidesCardControls(in: search), !arranging,
-          let id = toolbarID, let frame = frames[id],
-          let card = cards.first(where: { $0.id == id }), !MindMapLayers.isAnchor(card)
+        if let target, target.showToolbar,
+          let card = cards.first(where: { $0.id == target.id }), !MindMapLayers.isAnchor(card)
         {
-          FloatingCardActions(card: frame, top: search.hidesLayer ? MapCornerLayout.layerInset : MapCornerLayout.toolbarTop,
-                              editing: editingTitleID == id, color: card.colorIndex, geometry: geometry,
-                              position: position) { action(id, $0) }
-            .id(id)
+          FloatingCardActions(target: target, color: card.colorIndex, geometry: geometry,
+                              position: position) { action(target.id, $0) }
+            .id(target.id)
         }
       }
     }
@@ -2296,10 +2412,12 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   private func center(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {
-    guard let id, let rect = frames[id] else { return }
+    guard let id, var rect = frames[id] else { return }
+    let alignMatch = id == search.current && id == toolbarID && !search.previewOnly
+    if alignMatch, detachedRowID == nil, let measured = dockedHeight[id] { rect.size.height = measured }
     let headerFocus = editingTitleID == id && rect.height * geometry.scale > geometry.viewport.height
     let center = CGPoint(x: rect.midX, y: headerFocus ? rect.minY + 14 : rect.midY)
-    let alignment = id == search.current && id == toolbarID && !search.previewOnly
+    let alignment = alignMatch
       ? MapCornerLayout.searchAlignment(height: geometry.viewport.height, cardHeight: rect.height * geometry.scale)
       : UnitPoint.center
     proxy.scrollTo("Map origin", anchor: geometry.anchor(center: center, at: alignment))
