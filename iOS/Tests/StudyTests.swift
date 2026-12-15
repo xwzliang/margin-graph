@@ -5943,6 +5943,31 @@ extension StudyTests {
     XCTAssertEqual(try Data(contentsOf: edited.originals.appending(path: input.lastPathComponent)), original)
   }
 
+  func testOriginalImportsThroughAliasedLibraryRoot() throws {
+    let fm = FileManager.default
+    let storage = library.root.appending(path: "Private/Storage")
+    try fm.createDirectory(at: storage, withIntermediateDirectories: true)
+    // Model /var and /private/var. Foundation can enumerate children
+    // under the resolved prefix even when the library URL uses the alias.
+    let alias = library.root.appending(path: "Storage")
+    try fm.createSymbolicLink(at: alias, withDestinationURL: storage)
+    let source = Library(stagingIn: alias)
+    let nested = source.originals.appending(path: "Later")
+    try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+    let name = "Notes #1.marginnotes"
+    try Data([1]).write(to: source.originals.appending(path: name))
+    try Data([2]).write(to: nested.appending(path: name))
+    let db = try Database(inMemory: true)
+    let (folder, _) = try source.exportFolder(db: db, into: library.root, includeOriginals: true)
+    struct Entry: Decodable { let path: [String] }
+    let entries = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: folder.appending(path: "Originals.json")))
+    XCTAssertEqual(entries.map(\.path), [["Later", name], [name]])
+    let copy = Library(stagingIn: library.root)
+    _ = try copy.importFolder(folder)
+    XCTAssertEqual(try Data(contentsOf: copy.originals.appending(path: name)), Data([1]))
+    XCTAssertEqual(try Data(contentsOf: copy.originals.appending(path: "Later/" + name)), Data([2]))
+  }
+
   func testOriginalImportRejectsCorruptionAndLinks() throws {
     let db = try Database(inMemory: true)
     let fm = FileManager.default

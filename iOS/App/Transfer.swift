@@ -683,8 +683,7 @@ extension Library {
     try Self.checkOriginalDirectory(originals)
     let destination = folder.appending(path: "Original")
     let entries = try listedOriginals().map { file in
-      let path = Array(file.pathComponents.dropFirst(originals.pathComponents.count))
-      return try Self.copyOriginal(path, from: originals, to: destination)
+      try Self.copyOriginal(file.path, from: originals, to: destination)
     }
     guard !entries.isEmpty else { throw DatabaseError.open("No original imports are available.") }
     let data = try JSONEncoder().encode(entries)

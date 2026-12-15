@@ -34,21 +34,28 @@ extension Library {
   // Older libraries store a single input directly in Original. Each additional
   // import gets its own directory so identical filenames never overwrite it.
   var originalPackages: [URL] {
-    (try? listedOriginals()) ?? []
+    (try? listedOriginals().map(\.url)) ?? []
   }
 
-  func listedOriginals() throws -> [URL] {
+  func listedOriginals() throws -> [(url: URL, path: [String])] {
     func children(_ directory: URL) throws -> [URL] {
       try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
                                                  options: .skipsHiddenFiles)
     }
-    return try children(originals).flatMap { url in
+    // Foundation can list /var children under /private/var. Record each
+    // name at its actual depth instead of subtracting absolute URL prefixes.
+    var files: [(url: URL, path: [String])] = []
+    for url in try children(originals) {
       if url.hasDirectoryPath {
         try Self.checkOriginalDirectory(url)
-        return try children(url)
+        for file in try children(url) {
+          files.append((file, [url.lastPathComponent, file.lastPathComponent]))
+        }
+      } else {
+        files.append((url, [url.lastPathComponent]))
       }
-      return [url]
-    }.sorted { $0.path < $1.path }
+    }
+    return files.sorted { $0.url.path < $1.url.path }
   }
 
   var originalPackage: URL? { originalPackages.first }

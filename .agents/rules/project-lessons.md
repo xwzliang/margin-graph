@@ -2162,6 +2162,16 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   through the Mac helper with and without originals. Verify unchanged
   package bytes separately from the edited notebook and check rollback
   after a corrupt or missing input.
+- Record the filename and optional import directory while enumerating.
+  Foundation can list a child using a resolved path even if the parent
+  came from an alias such as /var. Subtracting the parent component count
+  can add Original twice or lose the filename. Exercise a library behind
+  a shorter alias and verify the manifest and bytes of both copies.
+  Keep rejecting symbolic links within the original imports.
+- A temporary test library and a device's Application Support directory
+  can have different path prefixes. Exercise the transfer in both places.
+  Running every hosted test with the UI isolation flag also disables
+  testing the normal library preferences across launches.
 
 ### Verifying images from native mobile imports
 
