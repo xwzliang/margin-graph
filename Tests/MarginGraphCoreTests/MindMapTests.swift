@@ -4,6 +4,70 @@ import SwiftUI
 @testable import MarginGraphCore
 
 final class MindMapTests: XCTestCase {
+    func testOutlineBranchTargetsRespectFiltersAndLayers() throws {
+        let topic = UUID()
+        let first = NoteCard(topicId: topic, title: "Visible A", mindPos: .zero)
+        let middle = NoteCard(topicId: topic, title: "B", mindPos: CGPoint(x: 0, y: 20))
+        let last = NoteCard(topicId: topic, title: "Visible C", mindPos: CGPoint(x: 0, y: 40))
+        let cards = [last, middle, first]
+        var filter = OutlineFilter()
+        let rows = filter.rows(in: cards)
+        XCTAssertEqual(rows.map(\.previousID), [nil, first.id, middle.id])
+        XCTAssertEqual(rows.map(\.canMoveToEnd), [true, true, false])
+        filter.query = "Visible"
+        XCTAssertEqual(filter.rows(in: cards).map(\.previousID), [nil, nil])
+        filter.query = ""
+        let anchor = NoteCard(topicId: topic, title: "Child Map A", mindLinks: [middle.id])
+        let notebook = cards + [anchor]
+        let scoped = filter.rows(in: notebook)
+        XCTAssertTrue(scoped.allSatisfy { $0.previousID == nil })
+        XCTAssertFalse(try XCTUnwrap(scoped.first { $0.card.id == middle.id }).canMoveToEnd)
+    }
+
+    func testOutlineBranchIndentKeepsTitleOnlyRootVisibleAndRestoresFold() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Outline")
+        try db.insertTopic(topic)
+        let parent = NoteCard(topicId: topic.id, title: "Recall plan", mindPos: .zero, isFolded: true)
+        let child = NoteCard(topicId: topic.id, title: "Practice", groupNoteId: parent.id)
+        let other = NoteCard(topicId: topic.id, title: "Other topic")
+        let original = [parent, child, other]
+        for card in original { try db.insertCard(card) }
+        let move = try XCTUnwrap(db.moveOutlineBranch(other.id, .indent(parent.id), layer: nil, snapshot: original))
+        func rows() throws -> [OutlineRowModel] {
+            let stored = try db.cardsForTopic(id: topic.id)
+            return OutlineFilter().rows(in: NoteCard.filterMarginNoteDocumentRootCard(from: stored))
+        }
+        XCTAssertEqual(try rows().map(\.depth), [0, 1, 1])
+        XCTAssertEqual(try rows().first?.card.id, parent.id)
+        try db.applyMapMove(move.reversed)
+        XCTAssertEqual(try rows().map(\.card.id), [parent.id, other.id])
+        XCTAssertTrue(try XCTUnwrap(db.getCard(id: parent.id)).isFolded)
+        XCTAssertNil(try db.getCard(id: parent.id)?.mapOrder)
+    }
+
+    func testOutlineBranchMovesInsideImportedFoldAndUndo() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Outline")
+        try db.insertTopic(topic)
+        let child = NoteCard(topicId: topic.id, title: "Nested")
+        let parent = NoteCard(topicId: topic.id, title: "Imported", mindLinks: [child.id], isFolded: true)
+        let anchor = NoteCard(topicId: topic.id, title: "Child Map Notes", mindLinks: [parent.id])
+        let cards = [parent, child, anchor]
+        for card in cards { try db.insertCard(card) }
+        let projected = MindMapLayers.cards(in: anchor.id, all: cards)
+        var filter = OutlineFilter()
+        filter.query = "Nested"
+        XCTAssertTrue(try XCTUnwrap(filter.rows(in: projected).last).canOutdent)
+        let move = try XCTUnwrap(db.moveOutlineBranch(child.id, .outdent, layer: anchor.id, snapshot: cards))
+        XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [parent.id, child.id])
+        XCTAssertEqual(try db.getCard(id: parent.id)?.mindLinks, [child.id])
+        XCTAssertEqual(try db.getCard(id: parent.id)?.isFolded, true)
+        try db.applyMapMove(move.reversed)
+        XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [parent.id])
+        XCTAssertNil(try db.getCard(id: child.id)?.groupNoteId)
+    }
+
     func testOutlineFilterRevealsMatchesWithoutChangingStoredFolds() {
         let topic = UUID()
         let root = NoteCard(topicId: topic, title: "Branch", isFolded: true)

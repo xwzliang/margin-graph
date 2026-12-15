@@ -561,6 +561,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   removes the color filter and keeps your search. The list and Three View
   sidebar share both filters. Matching cards appear under their parents,
   even inside folded branches. Clearing the filters restores the folds.
+- Long-press an **Outline** card to indent it under the previous sibling,
+  outdent it after its parent, move it before the previous sibling or move
+  it to the end of its sibling group. Undo and Redo in the top toolbar
+  also apply to these moves. Commands that need a hidden sibling or would
+  cross child maps are omitted. Use the Three View sidebar to work with
+  parent relationships inferred from a child map's imported links.
+  **Delete** asks for confirmation and keeps the card's children.
 - On iPads that support multiple windows, choose **Notebook Settings →
   More notebook actions → Open in New Window** to open the same notebook
   and document at the current PDF page. Each window can navigate and undo

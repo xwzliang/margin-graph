@@ -128,6 +128,13 @@ public struct MapMove: Sendable {
     public var reversed: MapMove { MapMove(topic: topic, card: card, before: after, after: before) }
 }
 
+public enum OutlineMove: Equatable, Sendable {
+    case indent(UUID)
+    case outdent
+    case before(UUID)
+    case end
+}
+
 extension Database {
     private static var changedMap: DatabaseError {
         .open("The map changed. Reopen the notebook before moving cards.")
@@ -188,9 +195,22 @@ extension Database {
 
     public func moveBranch(_ id: UUID, to drop: MapDrop, layer: UUID?, snapshot: [NoteCard],
                            frames: [UUID: CGRect]) throws -> MapMove? {
+        try moveBranch(id, destination: .canvas(drop, frames), layer: layer, snapshot: snapshot)
+    }
+
+    public func moveOutlineBranch(_ id: UUID, _ move: OutlineMove, layer: UUID?, snapshot: [NoteCard]) throws -> MapMove? {
+        try moveBranch(id, destination: .outline(move), layer: layer, snapshot: snapshot)
+    }
+
+    private enum BranchDestination {
+        case canvas(MapDrop, [UUID: CGRect])
+        case outline(OutlineMove)
+    }
+
+    private func moveBranch(_ id: UUID, destination: BranchDestination, layer: UUID?,
+                            snapshot: [NoteCard]) throws -> MapMove? {
         try transaction(immediate: true) {
-            guard let topic = snapshot.first(where: { $0.id == id })?.topicId,
-                  let frame = frames[id] else { throw Self.changedMap }
+            guard let topic = snapshot.first(where: { $0.id == id })?.topicId else { throw Self.changedMap }
             let stored = try cardsForTopic(id: topic)
             let visible = NoteCard.filterMarginNoteDocumentRootCard(from: stored)
             func placements(_ cards: [NoteCard]) -> [UUID: MapPlacement] {
@@ -209,26 +229,57 @@ extension Database {
                 }
             }
             guard let source = rows.first(where: { $0.id == id }) else { throw Self.changedMap }
-            let blocked = MindMapDragTargets(draggedID: id, cards: rows, frames: frames,
-                                             visible: Set(frames.keys)).excludedIDs
             var next = original
             var parent: UUID?
-            var rootPoint: CGPoint?
+            var rootPlacement: (point: CGPoint, width: CGFloat, frames: [UUID: CGRect])?
             var sibling: (UUID, Bool)?
-            switch drop {
-            case .child(let target):
-                guard !blocked.contains(target), frames[target] != nil,
-                      rows.contains(where: { $0.id == target }) else { return nil }
-                parent = target
-                next[target]?.folded = false
-            case .beside(let target, let after):
-                guard !blocked.contains(target), let r = frames[target],
-                      let neighbor = rows.first(where: { $0.id == target }) else { return nil }
-                parent = neighbor.groupNoteId
-                sibling = (target, after)
-                if parent == nil { rootPoint = CGPoint(x: r.midX, y: after ? r.maxY : r.minY) }
-            case .root(let point):
-                rootPoint = point
+            switch destination {
+            case .canvas(let drop, let frames):
+                guard let frame = frames[id] else { throw Self.changedMap }
+                let blocked = MindMapDragTargets(draggedID: id, cards: rows, frames: frames,
+                                                 visible: Set(frames.keys)).excludedIDs
+                switch drop {
+                case .child(let target):
+                    guard !blocked.contains(target), frames[target] != nil,
+                          rows.contains(where: { $0.id == target }) else { return nil }
+                    parent = target
+                    next[target]?.folded = false
+                case .beside(let target, let after):
+                    guard !blocked.contains(target), let r = frames[target],
+                          let neighbor = rows.first(where: { $0.id == target }) else { return nil }
+                    parent = neighbor.groupNoteId
+                    sibling = (target, after)
+                    if parent == nil {
+                        rootPlacement = (CGPoint(x: r.midX, y: after ? r.maxY : r.minY), frame.width, frames)
+                    }
+                case .root(let point):
+                    rootPlacement = (point, frame.width, frames)
+                }
+            case .outline(let move):
+                // Filtered rows can sit inside a folded map branch with no canvas frames.
+                // Resolve the command entirely in the normalized sibling order.
+                guard !MindMapLayers.isAnchor(source), let peers = groups[source.groupNoteId],
+                      let index = peers.firstIndex(where: { $0.id == id }) else { return nil }
+                parent = source.groupNoteId
+                switch move {
+                case .indent(let previous), .before(let previous):
+                    guard index > 0, peers[index - 1].id == previous,
+                          !MindMapLayers.isAnchor(peers[index - 1]) else { return nil }
+                    if case .indent = move {
+                        parent = previous
+                        next[previous]?.folded = false
+                    } else {
+                        sibling = (previous, false)
+                    }
+                case .outdent:
+                    guard let above = rows.first(where: { $0.id == source.groupNoteId }),
+                          !MindMapLayers.isAnchor(above) else { return nil }
+                    parent = above.groupNoteId
+                    sibling = (above.id, true)
+                case .end:
+                    guard let last = peers.last, last.id != id else { return nil }
+                    sibling = (last.id, true)
+                }
             }
 
             if parent != source.groupNoteId {
@@ -246,16 +297,18 @@ extension Database {
                 }
             }
 
-            if let point = rootPoint {
-                let updates = MindMapDragTargets.rootPositions(moving: source, center: point,
-                    width: frame.width, cards: rows, frames: frames)
+            if let placement = rootPlacement {
+                let updates = MindMapDragTargets.rootPositions(moving: source, center: placement.point,
+                    width: placement.width, cards: rows, frames: placement.frames)
                 for update in updates { next[update.id]?.position = update.position }
                 let ordered = updates.sorted {
                     $0.position.x == $1.position.x ? $0.position.y < $1.position.y : $0.position.x < $1.position.x
                 }
                 for (rank, row) in ordered.enumerated() { next[row.id]?.order = rank }
             } else if let (target, after) = sibling {
-                var ids = (groups[parent] ?? []).sorted(by: TreeLayout.cardOrder).map(\.id).filter { $0 != id }
+                var peers = groups[parent] ?? []
+                if case .canvas = destination { peers.sort(by: TreeLayout.cardOrder) }
+                var ids = peers.map(\.id).filter { $0 != id }
                 guard let index = ids.firstIndex(of: target) else { throw Self.changedMap }
                 ids.insert(id, at: index + (after ? 1 : 0))
                 for (rank, child) in ids.enumerated() { next[child]?.order = rank }

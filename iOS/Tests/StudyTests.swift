@@ -3467,6 +3467,37 @@ extension StudyTests {
     XCTAssertEqual(try db.getCard(id: card.id)?.title, "Another editor")
   }
 
+  func testOutlineBranchMoves() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Field notes")
+    try db.insertTopic(topic)
+    let root = NoteCard(topicId: topic.id, title: "Folded", mindPos: .zero, isFolded: true)
+    let child = NoteCard(topicId: topic.id, title: "Match", groupNoteId: root.id)
+    let other = NoteCard(topicId: topic.id, title: "Sibling", mindPos: CGPoint(x: 4, y: 90))
+    let anchor = NoteCard(topicId: topic.id, title: "Child Map Notes", mindLinks: [root.id, other.id])
+    let outside = NoteCard(topicId: topic.id, title: "Outside")
+    for card in [root, child, other, anchor, outside] { try db.insertCard(card) }
+    func snapshot() throws -> [NoteCard] { try db.cardsForTopic(id: topic.id) }
+    let original = try snapshot()
+    var history = MapHistory()
+    let move = try XCTUnwrap(db.moveOutlineBranch(child.id, .outdent, layer: anchor.id, snapshot: original))
+    history.record(move)
+    XCTAssertNil(try db.getCard(id: child.id)?.groupNoteId)
+    XCTAssertEqual(try db.getCard(id: root.id)?.isFolded, true)
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [root.id, other.id, child.id])
+    XCTAssertNil(try db.getCard(id: outside.id)?.mapOrder)
+    XCTAssertThrowsError(try db.moveOutlineBranch(other.id, .before(root.id), layer: anchor.id, snapshot: original))
+    XCTAssertEqual(try history.reverse(redoing: false, db: db), child.id)
+    XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, root.id)
+    XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, anchor.mindLinks)
+    XCTAssertEqual(try history.reverse(redoing: true, db: db), child.id)
+    let reorder = try XCTUnwrap(db.moveOutlineBranch(root.id, .end, layer: anchor.id, snapshot: snapshot()))
+    XCTAssertEqual(try db.getCard(id: other.id)?.mindPos, other.mindPos)
+    XCTAssertEqual(try db.getCard(id: root.id)?.mapOrder, 2)
+    try db.applyMapMove(reorder.reversed)
+    XCTAssertNil(try db.moveOutlineBranch(other.id, .indent(outside.id), layer: anchor.id, snapshot: snapshot()))
+  }
+
   func testBranchInsertionAndUndoInsideChildMap() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Field notes")

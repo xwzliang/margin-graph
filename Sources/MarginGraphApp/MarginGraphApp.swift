@@ -2443,22 +2443,16 @@ final class AppModel: ObservableObject {
         reloadStudySet()
     }
 
-    func indent(cardID: UUID, under siblingID: UUID) {
-        guard let oldCard = try? database.getCard(id: cardID) else { return }
-        try? database.indentCard(id: cardID, under: siblingID)
-        guard let newCard = try? database.getCard(id: cardID) else { return }
-        registerCardUndo(oldCard: oldCard, newCard: newCard, actionName: "Indent Note")
-        reloadStudySet()
-        objectWillChange.send()
-    }
-
-    func outdent(cardID: UUID) {
-        guard let oldCard = try? database.getCard(id: cardID) else { return }
-        try? database.outdentCard(id: cardID)
-        guard let newCard = try? database.getCard(id: cardID) else { return }
-        registerCardUndo(oldCard: oldCard, newCard: newCard, actionName: "Outdent Note")
-        reloadStudySet()
-        objectWillChange.send()
+    func moveOutlineCard(_ id: UUID, _ command: OutlineMove) {
+        do {
+            let layer = MindMapLayers.layer(for: id, cards: mindMapCards)
+            guard let move = try database.moveOutlineBranch(id, command, layer: layer,
+                                                            snapshot: mindMapCards) else { return }
+            registerMapUndo(move.reversed)
+            cardIDToCenter = id
+            reloadStudySet()
+            select(cardID: id)
+        } catch { NSAlert(error: error).runModal() }
     }
 
     func delete(cardID: UUID) {
@@ -2638,15 +2632,6 @@ final class AppModel: ObservableObject {
         if card.title == title { return }
         card.title = title
         updateCard(card)
-    }
-
-    func reorder(cardID: UUID, before siblingID: UUID?) {
-        do {
-            guard let move = try database.reorderCard(id: cardID, before: siblingID) else { return }
-            registerMapUndo(move.reversed)
-            reloadStudySet()
-            objectWillChange.send()
-        } catch { NSAlert(error: error).runModal() }
     }
 
     func importMarginNote() {
@@ -3527,10 +3512,8 @@ struct StudyWorkspaceView: View {
             selectedCardID: model.selectedCardID,
             onSelect: model.select,
             onToggleFold: model.toggleFold,
-            onIndent: model.indent,
-            onOutdent: model.outdent,
-            onDelete: model.delete,
-            onReorderBefore: model.reorder
+            onMove: model.moveOutlineCard,
+            onDelete: model.delete
         )
     }
 

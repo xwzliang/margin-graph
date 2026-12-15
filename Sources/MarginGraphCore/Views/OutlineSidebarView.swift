@@ -10,7 +10,7 @@ public struct OutlineFilter {
     public var color: Int?
     public init() {}
 
-    func rows(in cards: [NoteCard]) -> [OutlineRowModel] {
+    func rows(in cards: [NoteCard], layer: UUID? = nil) -> [OutlineRowModel] {
         let groups = OutlineHierarchy.group(cards)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtering = !term.isEmpty || color != nil
@@ -56,6 +56,49 @@ public struct OutlineFilter {
                 for child in children.reversed() { pending.append((child, depth + 1, showBranch)) }
             }
         }
+        // Keep commands tied to the adjacent displayed sibling. Filtering out
+        // a row must never cause an indent under an invisible parent.
+        let indices = Dictionary(uniqueKeysWithValues: result.indices.map { (result[$0].card.id, $0) })
+        for (parent, peers) in groups {
+            guard let last = peers.last else { continue }
+            for (offset, card) in peers.enumerated() {
+                guard let index = indices[card.id], !MindMapLayers.isAnchor(card) else { continue }
+                if let parent, let above = indices[parent] {
+                    result[index].canOutdent = !MindMapLayers.isAnchor(result[above].card)
+                }
+                if offset > 0, indices[peers[offset - 1].id] != nil,
+                   !MindMapLayers.isAnchor(peers[offset - 1]) {
+                    result[index].previousID = peers[offset - 1].id
+                }
+                result[index].canMoveToEnd = card.id != last.id && indices[last.id] != nil
+            }
+        }
+        if !result.isEmpty, cards.contains(where: MindMapLayers.isAnchor) {
+            let notebook = MindMapLayers.Index(cards)
+            // Only offer moves that agree with the owning map's projection.
+            // A linked card can belong to multiple maps. Prefer the active one.
+            var remaining = indices
+            func restrictMoves(to owner: UUID?) {
+                for (parent, peers) in OutlineHierarchy.group(notebook.cards(in: owner)) {
+                    guard let last = peers.last else { continue }
+                    for (offset, card) in peers.enumerated() {
+                        guard let index = remaining.removeValue(forKey: card.id),
+                              !MindMapLayers.isAnchor(card) else { continue }
+                        let sameParent = parent == result[index].card.groupNoteId
+                        if !sameParent { result[index].canOutdent = false }
+                        if !sameParent || offset == 0 || peers[offset - 1].id != result[index].previousID {
+                            result[index].previousID = nil
+                        }
+                        result[index].canMoveToEnd = sameParent && card.id != last.id && indices[last.id] != nil
+                    }
+                }
+            }
+            if let layer { restrictMoves(to: layer) }
+            for anchor in notebook.anchors where anchor.id != layer && !remaining.isEmpty {
+                restrictMoves(to: anchor.id)
+            }
+            if !remaining.isEmpty { restrictMoves(to: nil) }
+        }
         return result
     }
 }
@@ -65,6 +108,9 @@ struct OutlineRowModel {
     var depth: Int
     var hasChildren: Bool
     var requiredForSearch: Bool
+    var previousID: UUID?
+    var canOutdent = false
+    var canMoveToEnd = false
 }
 
 struct OutlinePane<Content: View>: View {
@@ -202,10 +248,8 @@ public struct OutlineSidebarView: View {
     public var selectedCardID: UUID?
     public var onSelect: (NoteCard) -> Void
     public var onToggleFold: (UUID, Bool) -> Void
-    public var onIndent: (UUID, UUID) -> Void
-    public var onOutdent: (UUID) -> Void
+    public var onMove: (UUID, OutlineMove) -> Void
     public var onDelete: (UUID) -> Void
-    public var onReorderBefore: (UUID, UUID?) -> Void
 
     @State private var localFilter = OutlineFilter()
     private var suppliedFilter: Binding<OutlineFilter>?
@@ -217,20 +261,16 @@ public struct OutlineSidebarView: View {
         filter: Binding<OutlineFilter>? = nil,
         onSelect: @escaping (NoteCard) -> Void,
         onToggleFold: @escaping (UUID, Bool) -> Void,
-        onIndent: @escaping (UUID, UUID) -> Void,
-        onOutdent: @escaping (UUID) -> Void,
-        onDelete: @escaping (UUID) -> Void,
-        onReorderBefore: @escaping (UUID, UUID?) -> Void
+        onMove: @escaping (UUID, OutlineMove) -> Void,
+        onDelete: @escaping (UUID) -> Void
     ) {
         self.suppliedFilter = filter
         self.cards = cards
         self.selectedCardID = selectedCardID
         self.onSelect = onSelect
         self.onToggleFold = onToggleFold
-        self.onIndent = onIndent
-        self.onOutdent = onOutdent
+        self.onMove = onMove
         self.onDelete = onDelete
-        self.onReorderBefore = onReorderBefore
     }
 
     public var body: some View {
@@ -243,63 +283,51 @@ public struct OutlineSidebarView: View {
                     onToggleFold: { onToggleFold(row.card.id, !row.card.isFolded) }
                 )
                 .contextMenu {
-                    if let previous = previousSibling(of: row.card) {
-                        Button("Indent under Previous") {
-                            onIndent(row.card.id, previous.id)
-                        }
-                        .keyboardShortcut(.tab, modifiers: [])
-                    }
-
-                    if row.card.groupNoteId != nil {
-                        Button("Outdent") {
-                            onOutdent(row.card.id)
-                        }
-                        .keyboardShortcut(.tab, modifiers: [.shift])
-                    }
-
-                    Divider()
-
-                    Button("Move Before Previous") {
-                        if let previous = previousSibling(of: row.card) {
-                            onReorderBefore(row.card.id, previous.id)
-                        }
-                    }
-
-                    Button("Move to End") {
-                        onReorderBefore(row.card.id, nil)
-                    }
-
-                    Button("Copy Deep Link") {
-                        #if os(macOS)
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(row.card.deepLinkURL.absoluteString, forType: .string)
-                        #else
-                        UIPasteboard.general.string = row.card.deepLinkURL.absoluteString
-                        #endif
-                    }
-
-                    Divider()
-
-                    Button("Delete", role: .destructive) {
-                        onDelete(row.card.id)
-                    }
+                    OutlineRowMenu(row: row, onMove: onMove, onDelete: onDelete)
                 }
             }
         }
         .frame(minWidth: 220)
     }
+}
 
-    private func previousSibling(of card: NoteCard) -> NoteCard? {
-        let siblings = cards
-            .filter { $0.groupNoteId == card.groupNoteId }
-            .sorted(by: OutlineHierarchy.cardOrder)
+struct OutlineRowMenu: View {
+    let row: OutlineRowModel
+    let onMove: ((UUID, OutlineMove) -> Void)?
+    let onDelete: ((UUID) -> Void)?
 
-        guard let index = siblings.firstIndex(where: { $0.id == card.id }),
-              index > 0 else {
-            return nil
+    var body: some View {
+        let id = row.card.id
+        if let onMove {
+            if let previous = row.previousID {
+                Button("Indent under Previous") { onMove(id, .indent(previous)) }
+                    .keyboardShortcut(.tab, modifiers: [])
+            }
+            if row.canOutdent {
+                Button("Outdent") { onMove(id, .outdent) }
+                    .keyboardShortcut(.tab, modifiers: [.shift])
+            }
+            Divider()
+            if let previous = row.previousID {
+                Button("Move Before Previous") { onMove(id, .before(previous)) }
+            }
+            if row.canMoveToEnd {
+                Button("Move to End") { onMove(id, .end) }
+            }
         }
-
-        return siblings[index - 1]
+        #if os(macOS)
+        Button("Copy Deep Link") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(row.card.deepLinkURL.absoluteString, forType: .string)
+        }
+        #else
+        MapCardCopyActions(card: row.card)
+        CopyDeepLink(url: row.card.deepLinkURL)
+        #endif
+        if let onDelete, !MindMapLayers.isAnchor(row.card) {
+            Divider()
+            Button("Delete", role: .destructive) { onDelete(id) }
+        }
     }
 }
 

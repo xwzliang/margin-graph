@@ -1490,7 +1490,7 @@ struct Reader: View {
           }
         }
       },
-      dropBranch: applyBranchMove, history: mapHistory),
+      dropBranch: applyBranchMove, layer: layer, moveOutline: moveOutlineCard, history: mapHistory),
       fold: { card in
         if map, revealedParents.remove(card.id) != nil { return }
         revealedParents.remove(card.id)
@@ -1537,27 +1537,20 @@ struct Reader: View {
     }, onToggleFold: { id, folded in
       if revealedParents.remove(id) != nil && folded { return }
       store.run { try db.setCardFolded(id: id, folded: folded); try refresh() }
-    }, onIndent: { id, parent in moveOutlineCard(id, to: .child(parent)) },
-    onOutdent: { id in
-      guard let parent = visibleMapCards.first(where: { $0.id == id })?.groupNoteId else { return }
-      moveOutlineCard(id, to: .beside(parent, after: true))
-    }, onDelete: { id in mapAction(id, .delete) }, onReorderBefore: { id, sibling in
-      store.run {
-        if let move = try db.reorderCard(id: id, before: sibling) {
-          mapHistory.record(move)
-          try finishMove(id)
-        }
-      }
-    })
+    }, onMove: moveOutlineCard, onDelete: { id in mapAction(id, .delete) })
     .accessibilityElement(children: .contain).accessibilityIdentifier("notebook.outline")
   }
 
   @AppStorage("freeformMap") private var freeformMapEnabled = false
 
-  private func moveOutlineCard(_ id: UUID, to drop: MapDrop) {
-    let rows = Branch.rows(visibleMapCards, expanded: true)
-    let frames = MobileMapLayout(rows.map(\.card), freeform: freeformMapEnabled).tree.frames
-    applyBranchMove(id, drop: drop, frames: frames)
+  private func moveOutlineCard(_ id: UUID, _ command: OutlineMove) {
+    store.run {
+      let owner = maps.layer(for: id, preferring: layer)
+      if let move = try db.moveOutlineBranch(id, command, layer: owner, snapshot: cards) {
+        mapHistory.record(move)
+        try finishMove(id)
+      }
+    }
   }
 
   private func applyBranchMove(_ id: UUID, drop: MapDrop, frames: [UUID: CGRect]) {

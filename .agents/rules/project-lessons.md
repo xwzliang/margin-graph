@@ -2247,6 +2247,22 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   one page at a time. Preserve each image’s dimensions, resolution and
   orientation so scans and landscape spreads retain their shape.
 
+### Moving cards from the Outline
+
+A search can expose a child whose folded map branch has no canvas frames.
+Resolve Outline commands against normalized siblings in the owning layer.
+Check that the previous sibling is visible and agrees with the notebook
+order before offering indent or reorder. Keep canvas packing exclusive to
+dragging. Share the snapshot check, parent and anchor updates, fold changes
+and undo transaction. Exercise a filtered imported child, a stale snapshot,
+and undo after indenting under a folded parent.
+
+On Mac the old one-card indent made a genuine title-only parent disappear
+when it adopted the last root. The legacy document wrapper filter saw a
+single ancestor of every note. Use the shared branch transaction on both
+platforms so the explicit root rank survives reload and is undone with the
+move. Check the visible rows after applying the wrapper filter.
+
 ### Filtering an Outline across notebook layouts
 
 Keep one OutlineFilter in the notebook window for the regular list and
@@ -2932,6 +2948,11 @@ Exercise these boundaries by editing an actual table cell and reopening
 the card to check the surrounding cells.
 
 ### Card editor keyboard shortcuts and nested sheets
+
+On iPad with the hardware keyboard bar showing, a long press in a
+focused, empty title can leave just the caret and no Paste menu. For
+copy checks, attach the simulated keyboard and send Command-V into the
+focused title. Compare the resulting text with the expected value.
 
 Keep one registration for the two editor shortcuts. The card owns the
 optional formatting draft, and both toolbars dispatch to the active

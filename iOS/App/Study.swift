@@ -200,6 +200,8 @@ struct MapEdits {
   let newNote: (CGPoint, CGPoint) -> Void
   let move: (NoteCard, CGPoint?) -> Void
   let dropBranch: (UUID, MapDrop, [UUID: CGRect]) -> Void
+  let layer: UUID?
+  let moveOutline: (UUID, OutlineMove) -> Void
   let history: MapHistory
 }
 
@@ -408,13 +410,10 @@ struct Study: View {
         }
     } else {
       OutlinePane(filter: $outlineFilter, fieldID: "Search cards and tags") {
-        ForEach(outlineFilter.rows(in: cards), id: \.card.id) { row in
+        ForEach(outlineFilter.rows(in: cards, layer: edits?.layer), id: \.card.id) { row in
           outlineNode(row)
             .padding(.horizontal, 8)
-            .contextMenu {
-              MapCardCopyActions(card: row.card)
-              CopyDeepLink(url: row.card.deepLinkURL)
-            }
+            .contextMenu { outlineMenu(row) }
             .background(selected == row.card.id ? Color(red: 0.18, green: 0.65, blue: 0.65).opacity(0.18) : Color.clear)
         }
       }
@@ -422,6 +421,11 @@ struct Study: View {
   }
   @ScaledMetric private var outlineTitleSize: CGFloat = 12
   @ScaledMetric private var outlineSubtitleSize: CGFloat = 10
+
+  private func outlineMenu(_ row: OutlineRowModel) -> some View {
+    OutlineRowMenu(row: row, onMove: edits?.moveOutline,
+                   onDelete: edits.map { edit in { edit.action($0, .delete) } })
+  }
 
   private func outlineNode(_ row: OutlineRowModel) -> some View {
     let card = row.card
@@ -454,10 +458,7 @@ struct Study: View {
           .contentShape(Rectangle())
       }.accessibilityLabel(NoteTextLinks.displayText(card.heading))
         .accessibilityAddTraits(selected == card.id ? .isSelected : [])
-        .accessibilityActions {
-          MapCardCopyActions(card: card)
-          CopyDeepLink(url: card.deepLinkURL)
-        }
+        .accessibilityActions { outlineMenu(row) }
     }.buttonStyle(.plain)
   }
 }

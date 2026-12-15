@@ -6811,10 +6811,17 @@ extension MobileTests {
       let title = app.textViews["Title"]
       XCTAssertTrue(title.waitForExistence(timeout: 5))
       title.tap()
-      title.press(forDuration: 1)
-      let paste = app.descendants(matching: .any).matching(identifier: "Paste").firstMatch
-      XCTAssertTrue(paste.waitForExistence(timeout: 5), app.debugDescription)
-      paste.tap()
+      if UIDevice.current.userInterfaceIdiom == .pad {
+        // With the hardware keyboard bar visible, a long press on an empty
+        // iPad text view can leave only the caret. Paste into the focused field.
+        app.typeKey(.command, modifierFlags: [])
+        app.typeKey("v", modifierFlags: .command)
+      } else {
+        title.press(forDuration: 1)
+        let paste = app.descendants(matching: .any).matching(identifier: "Paste").firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), app.debugDescription)
+        paste.tap()
+      }
       XCTAssertEqual(title.value as? String, expected)
       tap("Cancel")
     }
@@ -10279,6 +10286,61 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testOutlineBranchActions() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapSearch"]
+    app.launch()
+    func button(_ label: String) -> XCUIElement { app.buttons[label].firstMatch }
+    func tap(_ label: String) {
+      let action = button(label)
+      XCTAssertTrue(action.waitForExistence(timeout: 6), label)
+      XCTAssertTrue(action.isHittable && app.frame.contains(action.frame), "\(label) \(action.frame)")
+      action.tap()
+    }
+    tap("book-Field notes")
+    chooseStudyMode("Outline", in: app)
+    let parent = button("Recall plan"), other = button("Other topic"), child = button("Practice")
+    XCTAssertTrue(other.waitForExistence(timeout: 5))
+    XCTAssertFalse(child.exists)
+    other.press(forDuration: 1)
+    XCTAssertTrue(button("Move Before Previous").waitForExistence(timeout: 5))
+    for name in ["Indent under Previous", "Move Before Previous", "Copy Deep Link", "Delete"] {
+      XCTAssertTrue(button(name).isHittable && app.frame.contains(button(name).frame), name)
+    }
+    captureNotebookShelf("Outline branch actions")
+    tap("Indent under Previous")
+    XCTAssertTrue(child.waitForExistence(timeout: 5))
+    XCTAssertEqual(other.frame.minX - parent.frame.minX, 14, accuracy: 1)
+    captureNotebookShelf("Indented Outline")
+    tap("Undo")
+    XCTAssertTrue(child.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(other.frame.minX, parent.frame.minX, accuracy: 1)
+    tap("Redo")
+    XCTAssertTrue(child.waitForExistence(timeout: 5))
+    other.press(forDuration: 1)
+    tap("Outdent")
+    XCTAssertEqual(other.frame.minX, parent.frame.minX, accuracy: 1)
+    other.press(forDuration: 1)
+    tap("Move Before Previous")
+    XCTAssertLessThan(other.frame.minY, parent.frame.minY)
+    other.press(forDuration: 1)
+    tap("Move to End")
+    XCTAssertGreaterThan(other.frame.minY, child.frame.minY)
+    other.press(forDuration: 1)
+    tap("Delete")
+    let confirmation = app.alerts.buttons["Delete card"].firstMatch
+    XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+    confirmation.tap()
+    XCTAssertTrue(other.waitForNonExistence(timeout: 5))
+    tap("Undo")
+    XCTAssertTrue(other.waitForExistence(timeout: 5))
+  }
+
   func testOutlineFiltersFollowNotebookLayout() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
