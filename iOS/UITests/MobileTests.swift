@@ -7320,10 +7320,18 @@ extension MobileTests {
   }
 
   func testInlineMapTitle() {
+    checkInlineMapTitle(in: .portrait)
+  }
+
+  func testInlineMapTitleInLandscape() {
+    checkInlineMapTitle(in: .landscapeLeft)
+  }
+
+  private func checkInlineMapTitle(in orientation: UIDeviceOrientation) {
     continueAfterFailure = false
     let device = XCUIDevice.shared
     let original = device.orientation
-    if UIDevice.current.userInterfaceIdiom == .pad { device.orientation = .landscapeLeft }
+    device.orientation = orientation
     defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
@@ -7341,9 +7349,15 @@ extension MobileTests {
       let field = app.descendants(matching: .any).matching(identifier: "Card title").firstMatch
       XCTAssertTrue(field.waitForExistence(timeout: 6), app.debugDescription)
       let canvas = app.scrollViews["Mind map canvas"]
-      let visible = NSPredicate { _, _ in canvas.frame.contains(field.frame) && field.isHittable }
+      let save = button("Save card title")
+      let visible = NSPredicate { _, _ in
+        canvas.frame.contains(field.frame) && field.frame.maxY <= save.frame.minY && field.isEnabled
+      }
       XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visible, object: app)],
                                     timeout: 5), .completed, "Title \(field.frame) in canvas \(canvas.frame)")
+      // In landscape AX can return no hit point above the keyboard even
+      // when the text input has focus. Exercise the visible field directly.
+      tapVisibleCenter(field, in: app)
       XCTAssertFalse(app.navigationBars["Edit Card"].exists)
       return field
     }
@@ -7351,13 +7365,14 @@ extension MobileTests {
     let saved = "Practice title"
     field.typeText(saved)
     XCTAssertEqual(field.value as? String, saved, "The excerpt should stay in the card body.")
-    let shot = XCTAttachment(screenshot: app.screenshot())
+    XCTAssertTrue(app.scrollViews["Mind map canvas"].frame.contains(field.frame))
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Inline card title"
     shot.lifetime = .keepAlways
     add(shot)
     let done = button("Save card title")
-    XCTAssertTrue(app.frame.contains(done.frame) && done.isHittable)
-    done.tap()
+    XCTAssertTrue(done.isEnabled)
+    tapVisibleCenter(done, in: app)
     let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: button(saved))
     XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 5), .completed)
     button("Undo").tap()
@@ -7368,8 +7383,8 @@ extension MobileTests {
     let reopened = edit(saved)
     reopened.typeText(" discard")
     let cancel = button("Cancel card title")
-    XCTAssertTrue(app.frame.contains(cancel.frame) && cancel.isHittable)
-    cancel.tap()
+    XCTAssertTrue(cancel.isEnabled)
+    tapVisibleCenter(cancel, in: app)
     XCTAssertTrue(button(saved).isHittable)
     XCTAssertTrue(button("Card row Link").isHittable)
     XCTAssertTrue(button("Edit selected card").isHittable)

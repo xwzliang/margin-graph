@@ -2235,7 +2235,11 @@ private struct ZoomCanvas<Content: View>: View {
             case .opening, .fit:
               await paperProbe.waitForHeight(viewportSize.height)
             default:
-              if searchJump != nil { await paperProbe.waitForHeight(viewportSize.height) }
+              // The keyboard and the inline editor's accessory bar can
+              // resize the pane before the scroll view adopts its height.
+              if searchJump != nil || titleViewportHeight != nil {
+                await paperProbe.waitForHeight(viewportSize.height)
+              }
             }
             await Task.yield()
             guard !Task.isCancelled else { return }

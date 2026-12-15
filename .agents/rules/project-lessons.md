@@ -3015,6 +3015,19 @@ consecutive zoom steps in each direction. SwiftUI can retain the action
 from shortcut registration, so read the current zoom binding and viewport
 inside the action to keep each step centered at the current scale.
 
+### Center the inline title after the keyboard resizes the map
+
+On a landscape iPhone the keyboard and its accessory bar left about
+86 points of paper. SwiftUI received the new viewport before the
+underlying scroll view resized. Centering immediately put the title at
+y = 144, below the visible bottom at y = 130. Wait for the scroll view
+to adopt the pane height before resolving the title anchor, including
+when closing the keyboard. Keep the wait cancellable on further resizes.
+
+Exercise an empty title with the software keyboard in both orientations.
+Check the field against the visible canvas and the top of the keyboard
+accessory, type into it, save, undo, redo and cancel a second edit.
+
 ### Keep manual MindMap zoom during a pane resize
 
 Collapsing the document can schedule a fresh opening fit while the map
