@@ -4314,6 +4314,73 @@ extension MobileTests {
     checkSavedPDFHighlightActions("-sampleNativeRecovery")
   }
 
+  func testPDFImageSelectionKeepsOverviewClear() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleNativeRecovery", "-freeformMap", "NO",
+                           "-stackNotebookPanes", "NO", "-notebookHeightFraction", "0.5"]
+    app.launch()
+    let folder = app.buttons["folder-Notebook"]
+    XCTAssertTrue(folder.waitForExistence(timeout: 12))
+    folder.tap()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    book.tap()
+    chooseStudyMode("Map", in: app)
+    if !app.buttons["Document Options"].exists { notebookSetting("Show document", in: app) }
+    XCTAssertTrue(app.buttons["Document Options"].waitForExistence(timeout: 5))
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    let overview = app.descendants(matching: .any)["Map overview"].firstMatch
+    let show = app.buttons["Show Overview Window"].firstMatch
+    XCTAssertTrue(overview.waitForExistence(timeout: 6))
+    let expanded = overview.frame
+    app.buttons["Map zoom percentage"].firstMatch.tap()
+    notebookDocumentAction("Adjust Highlight", in: app)
+    let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Archive card'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 6))
+    row.tap()
+    let card = canvas.buttons["Archive card"].firstMatch
+    XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 6))
+    XCTAssertTrue(canvas.frame.insetBy(dx: -1, dy: -1).contains(card.frame),
+                  "PDF selection \(card.frame) outside map \(canvas.frame)")
+    XCTAssertFalse(app.buttons["Edit selected card"].exists)
+    let link = app.buttons["Card row Link"].firstMatch
+    XCTAssertTrue(link.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.scrollViews["Saved PDF highlight actions"].exists)
+    func surface() -> CGRect { card.frame.union(link.frame) }
+    let layer = app.buttons["Mind maps"].firstMatch.frame
+    let paper = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: layer.minX - 32, dy: layer.midY))
+    // The paper has half a viewport of scroll margin. In a tall pane
+    // this short branch cannot reach the corner, even at the scroll limit.
+    let stacked = app.descendants(matching: .any)["divider.stacked"].firstMatch.exists
+    if stacked && !expanded.intersects(surface()) {
+      XCTAssertTrue(overview.exists)
+      let delta = CGVector(dx: max(0, expanded.minX + 32 - surface().maxX),
+                           dy: expanded.minY + 22 - surface().maxY)
+      paper.press(forDuration: 0.1, thenDragTo: paper.withOffset(delta),
+                  withVelocity: .slow, thenHoldForDuration: 0.4)
+    }
+    let before = card.frame
+    XCTAssertEqual(expanded.intersects(surface()), stacked, "Card \(surface()), overview \(expanded)")
+    let panel = stacked ? show : overview
+    XCTAssertTrue(panel.waitForExistence(timeout: 4))
+    XCTAssertTrue(canvas.frame.contains(panel.frame))
+    XCTAssertFalse(panel.frame.intersects(surface()))
+    XCTAssertTrue(link.isHittable && canvas.frame.contains(link.frame))
+    XCTAssertTrue(card.isSelected)
+    captureNotebookShelf("Image selected from PDF")
+    paper.tap()
+    XCTAssertTrue(card.wait(for: \.isSelected, toEqual: false, timeout: 4))
+    XCTAssertFalse(link.exists)
+    XCTAssertTrue(overview.waitForExistence(timeout: 4))
+    XCTAssertEqual(card.frame.midY, before.midY, accuracy: 2)
+    XCTAssertEqual(card.frame.midX, before.midX, accuracy: 2)
+  }
+
   private func checkSavedPDFHighlightActions(_ fixture: String) {
     continueAfterFailure = false
     let device = XCUIDevice.shared

@@ -1105,11 +1105,13 @@ struct Reader: View {
   @State private var tappedEmphasis: PassageEmphasisEdit?
   @State private var pdfToolbarID: UUID?
   @State private var deletingPassage: SavedPDFHighlight?
-  // Saving an excerpt selects its action row without opening a new
-  // floating toolbar. Tapping a range or card explicitly opens both.
+  // PDF selections and new media excerpts show the card row without
+  // a second floating toolbar. Tapping a map card opens both.
   private struct MapActions {
     var rowID: UUID?
     private var showsToolbar = false
+    init(rowID: UUID? = nil) { self.rowID = rowID }
+
     var toolbarID: UUID? {
       get { showsToolbar ? rowID : nil }
       set {
@@ -1815,7 +1817,6 @@ struct Reader: View {
             choosingHighlight = false
             showSaved(passage.card)
             passageID = passage.id
-            locate(passage.card.id)
             pages.reveal(passage.card, at: passage.lines.first)
             revealSource += 1
           } label: {
@@ -3010,9 +3011,10 @@ struct Reader: View {
   private func showSaved(_ card: NoteCard, hit: (page: Int, point: CGPoint)? = nil) {
     tappedEmphasis = nil
     pages.view.clearSelection()
-    mapActions.toolbarID = nil
-    selected = card.id
-    locate(card.id)
+    // PDF jumps must also reveal a folded card or the first card, which
+    // is already the map's navigation fallback even without a selection.
+    focusMapCard(card.id)
+    mapActions = MapActions(rowID: card.id)
     passageID = hit.flatMap { hit in
       let tolerance = 5 / max(pages.view.scaleFactor, 0.01)
       for inset in [CGFloat.zero, -tolerance] {

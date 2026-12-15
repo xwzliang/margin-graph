@@ -4468,3 +4468,23 @@ can survive a test launch. Check the Link and Branch Style hit regions,
 the zoom buttons and the layer picker. Panning and clearing a selection
 must preserve the new viewport. A temporary overview collapse must not
 overwrite an explicit close.
+
+A deep link can select a card without showing its action row. Use the
+highlighted surface for overview collisions even then. Key its measured
+height by both card and dock state so search cannot align to an older,
+shorter preview. The first card is a navigation fallback, never an implied
+selection. Observing the fallback instead of the optional selection missed
+the transition from no selection to the first card. At 100% zoom the
+iPad showed only half that card after a PDF jump. Verify the full surface
+is inside the pane as well as clear of the overview. Check the same
+imported image in a stacked phone split and a wide tablet split.
+Revealing a PDF that is already on screen should leave both panes visible.
+Test an explicit split separately from map-only mode.
+
+Use an explicit focus request for saved PDF jumps, including repeated
+visits. A blanket recenter on selection moved the toolbar over Zoom after
+a direct tap in a short landscape split. Like the Mac, show the card row
+under the note while the floating controls stay with the PDF. Check both
+the selected image and its row against the overview. A short branch in a
+tall pane cannot reach the overview even at the end of the scroll range,
+so verify that the full panel stays open there.

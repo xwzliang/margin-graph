@@ -769,9 +769,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   Otherwise, tap the map icon to open it. Very small panes hide the icon
   until the overview fits again. Closing it with × keeps it closed on resize.
   When a selected card or its toolbar needs the corner, the overview
-  temporarily shrinks to the map icon. Tap the icon to use the overview
+  temporarily shrinks to the map icon. This also works when following a
+  card link or choosing a PDF highlight. Tap the icon to use the overview
   immediately, or tap blank paper to clear the selection. If the card
   also covers the icon, pan the card away to reveal it.
+- Choosing a saved PDF highlight reveals its card and the row of actions
+  beneath it. The floating toolbar stays with the PDF passage. If you
+  already have the document and map stacked, both panes stay open.
 - The lower-left zoom controls use the Mac's 120.5 × 26 point capsule.
   Their touch areas are 44 points tall. Accessibility text sizes,
   VoiceOver, Switch Control and AssistiveTouch also expand each button

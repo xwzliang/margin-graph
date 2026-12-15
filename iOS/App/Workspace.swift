@@ -521,6 +521,9 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         if value != "Read" { lastStudy = value }
       }
       .onChange(of: revealSource) { _, _ in
+        // A stacked split already shows the source. Keep its selected
+        // card and viewport visible just as in the side-by-side layout.
+        guard !both else { return }
         if canSplit && wide { visible.wrappedValue = true } else { mode = "Read" }
       }
     }

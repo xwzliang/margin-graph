@@ -358,12 +358,15 @@ struct Study: View {
                     label.modifier(selection)
                     MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
                   }.mapCardSurface(border: tint.border, selected: highlighted)
-                    .background {
-                      GeometryReader { surface in
-                        Color.clear.preference(key: MapDockedHeight.self, value: [row.id: surface.size.height])
-                      }
-                    }
                 } else { surface.modifier(selection) }
+              }
+              .background {
+                if highlighted && !editing && !arranging {
+                  GeometryReader { surface in
+                    let key = dockID == row.id ? MapSurface.docked(row.id) : .plain(row.id)
+                    Color.clear.preference(key: MapSurfaceHeight.self, value: [key: surface.size.height])
+                  }
+                }
               }
               .overlay {
                 if matchIDs.contains(row.id) {
@@ -1599,9 +1602,13 @@ private struct MobileMapScrollbars: View {
 
 // A tree slot includes connector clearance and estimated text metrics.
 // Measure only the active surface, without changing the tree's frames.
-private struct MapDockedHeight: PreferenceKey {
-  static var defaultValue: [UUID: CGFloat] { [:] }
-  static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
+private enum MapSurface: Hashable {
+  case plain(UUID), docked(UUID)
+}
+
+private struct MapSurfaceHeight: PreferenceKey {
+  static var defaultValue: [MapSurface: CGFloat] { [:] }
+  static func reduce(value: inout [MapSurface: CGFloat], nextValue: () -> [MapSurface: CGFloat]) {
     value.merge(nextValue()) { _, height in height }
   }
 }
@@ -1932,7 +1939,7 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var resizeTarget: ResizeTarget?
   @State private var foldedReturn: UUID?
   @State private var openingFit: MobileMapFit?
-  @State private var dockedHeight: [UUID: CGFloat] = [:]
+  @State private var surfaceHeight: [MapSurface: CGFloat] = [:]
   @Environment(\.mapGripFrame) private var gripFrame
   @State private var viewportOrigin = CGPoint.zero
   @State private var viewportSize = CGSize.zero
@@ -1975,18 +1982,23 @@ private struct ZoomCanvas<Content: View>: View {
   }
 
   private var actionTarget: MapActionTarget? {
-    guard let id = actionRowID, var frame = frames[id] else { return nil }
-    if let measured = dockedHeight[id], detachedRowID == nil { frame.size.height = measured }
+    // A link or PDF tap can highlight a card without opening its actions.
+    // Protect the measured selection, never the fallback navigation focus.
+    guard let id = actionRowID ?? selection, var frame = frames[id] else { return nil }
+    let docked = actionRowID != nil && detachedRowID == nil
+    if let measured = surfaceHeight[docked ? .docked(id) : .plain(id)] {
+      frame.size.height = measured
+    } else if actionRowID == nil { return nil }
     return MapActionTarget(id: id, frame: frame,
                            top: search.hidesLayer ? MapCornerLayout.layerInset : MapCornerLayout.toolbarTop,
-                           showToolbar: menu == nil && toolbarID == id, editing: editingTitleID == id)
+                           showToolbar: actionRowID != nil && menu == nil && toolbarID == id, editing: editingTitleID == id)
   }
 
   // The compact search preview reserves the full slot to keep it
   // stable. Once the dock appears, align the actual surface instead.
   private var readySearchJump: MapSearchJump? {
     guard let jump = searchJump else { return nil }
-    if jump.docked, editingTitleID == nil, dockedHeight[jump.id] == nil { return nil }
+    if jump.docked, editingTitleID == nil, surfaceHeight[.docked(jump.id)] == nil { return nil }
     return jump
   }
 
@@ -2144,15 +2156,15 @@ private struct ZoomCanvas<Content: View>: View {
             // when a tap on blank paper clears the selection.
             if selection != nil, id != search.current { revealFocus(id, proxy, geometry) }
           }
-          .onPreferenceChange(MapDockedHeight.self) { heights in
-            let previous = dockedHeight
-            dockedHeight = heights
+          .onPreferenceChange(MapSurfaceHeight.self) { heights in
+            let previous = surfaceHeight
+            surfaceHeight = heights
             // Only move a freeform view when the toolbar would cover
             // the controls. Keep its horizontal position and leave a
             // new note at the point where the user placed it.
-            guard let id = selection, id == toolbarID, previous[id] == nil,
+            guard let id = selection, id == toolbarID, previous[.docked(id)] == nil,
                   position.placement == nil, id != search.current,
-                  let height = heights[id], let frame = frames[id] else { return }
+                  let height = heights[.docked(id)], let frame = frames[id] else { return }
             let alignment = MapCornerLayout.selectionAlignment(height: geometry.viewport.height,
                                                                cardHeight: height * geometry.scale)
             if alignment != .center {
@@ -2414,7 +2426,7 @@ private struct ZoomCanvas<Content: View>: View {
   private func center(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {
     guard let id, var rect = frames[id] else { return }
     let alignMatch = id == search.current && id == toolbarID && !search.previewOnly
-    if alignMatch, detachedRowID == nil, let measured = dockedHeight[id] { rect.size.height = measured }
+    if alignMatch, detachedRowID == nil, let measured = surfaceHeight[.docked(id)] { rect.size.height = measured }
     let headerFocus = editingTitleID == id && rect.height * geometry.scale > geometry.viewport.height
     let center = CGPoint(x: rect.midX, y: headerFocus ? rect.minY + 14 : rect.midY)
     let alignment = alignMatch
