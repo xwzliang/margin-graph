@@ -4370,3 +4370,16 @@ Type size before choosing four, two or one columns. Rotate with an
 answer revealed and check that the row expands again when space returns.
 Keep the regular Mac button centers 112 points apart and check actual
 touch frames for overlap and clipping.
+
+### Fitting branches next to the notebook divider
+
+In landscape, fitting a branch above the overview can move its parent
+under the divider. Check individual projected cards both before and
+after the corner adjustment. Preserve the Mac fit when the handle is
+over empty paper. Use the full collapse and resize hit area in canvas
+coordinates, including the tab and toolbar offsets. Keep the drag
+preview separate so moving it never triggers a map layout.
+
+Check both pane orders with a parent and child on the lower row,
+then drag the child and undo. A hittable card center alone can miss
+a covered title or a blocked insertion edge.

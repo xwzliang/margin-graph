@@ -1691,7 +1691,8 @@ struct MobileMapFit {
                max(1, viewport.height - inset) / bounds.height)
   }
 
-  init(nodes: [CGRect], viewport: CGSize, purpose: Purpose, corners: MapCornerLayout? = nil) {
+  init(nodes: [CGRect], viewport: CGSize, purpose: Purpose, corners: MapCornerLayout? = nil,
+       grip: CGRect = .null) {
     var map = CanvasViewport(viewportSize: viewport)
     map.zoomToFit(nodes: nodes)
     scale = map.zoomScale
@@ -1719,12 +1720,17 @@ struct MobileMapFit {
     let gap = MapCornerLayout.gap
     let controls = [corners.overviewFrame, corners.modeFrame, corners.zoomFrame]
       .compactMap { $0 }.filter { !$0.isEmpty }.map { $0.insetBy(dx: -gap, dy: -gap) }
-    guard nodes.contains(where: { card in
-      let rect = CGRect(x: viewport.width / 2 + (card.minX - center.x) * scale,
-                        y: viewport.height / 2 + (card.minY - center.y) * scale,
-                        width: card.width * scale, height: card.height * scale)
-      return controls.contains(where: { $0.intersects(rect) })
-    }) else { return }
+    let handle = grip.isEmpty ? CGRect.null : grip.insetBy(dx: -gap, dy: -gap)
+    func overlaps(_ obstacles: [CGRect], scale: CGFloat, center: CGPoint) -> Bool {
+      nodes.contains { card in
+        let rect = CGRect(x: viewport.width / 2 + (card.minX - center.x) * scale,
+                          y: viewport.height / 2 + (card.minY - center.y) * scale,
+                          width: card.width * scale, height: card.height * scale)
+        return obstacles.contains { $0.intersects(rect) }
+      }
+    }
+    let hitsCorner = overlaps(controls, scale: scale, center: center)
+    guard hitsCorner || (!handle.isEmpty && overlaps([handle], scale: scale, center: center)) else { return }
 
     // Moving the bottom card above the overview can push the first drop
     // target under the layer button or into drag autoscroll. Leave the
@@ -1738,9 +1744,13 @@ struct MobileMapFit {
     let trailing = corners.overviewFrame.map { $0.minX - gap } ?? (viewport.width - edge)
     let beside = CGRect(x: leading, y: top, width: trailing - leading,
                         height: corners.zoomFrame.minY - gap - top)
-    let above = CGRect(x: inset, y: top, width: viewport.width - edge - inset,
+    // If only the grip is in the way, a vertical pan can keep the
+    // original zoom and both horizontal margins on a short branch.
+    let rightInset = hitsCorner ? edge : inset
+    let above = CGRect(x: inset, y: top, width: viewport.width - rightInset - inset,
                        height: (controls.map(\.minY).min() ?? viewport.height) - top)
-    func placed(in area: CGRect) -> (scale: CGFloat, center: CGPoint, distance: CGFloat) {
+    typealias Placement = (scale: CGFloat, center: CGPoint, distance: CGFloat)
+    func placed(in area: CGRect) -> Placement {
       guard area.size.width > 0, area.size.height > 0 else { return (0, center, 0) }
       let next = min(scale, area.width / bounds.width, area.height / bounds.height)
       let x = (bounds.midX - center.x) * next + viewport.width / 2
@@ -1752,10 +1762,29 @@ struct MobileMapFit {
       let point = CGPoint(x: center.x - dx / next, y: center.y - dy / next)
       return (next, point, hypot(dx, dy))
     }
-    // Keep the largest reading scale, then prefer the shorter pan.
-    let left = placed(in: beside)
-    let up = placed(in: above)
-    let best = left.scale > up.scale || (left.scale == up.scale && left.distance < up.distance) ? left : up
+    // Fitting around the overview can itself move a card under the
+    // divider. Try the remaining strips only when a card would hit it.
+    var best: Placement = (0, center, 0)
+    func consider(_ candidate: Placement) {
+      if candidate.scale > best.scale || (candidate.scale == best.scale && candidate.distance < best.distance) {
+        best = candidate
+      }
+    }
+    for area in [above, beside] {
+      let candidate = placed(in: area)
+      guard candidate.scale > 0 else { continue }
+      guard area.intersects(handle), overlaps([handle], scale: candidate.scale, center: candidate.center) else {
+        consider(candidate)
+        continue
+      }
+      let strips: [(CGRectEdge, CGFloat)] = [
+        (.minXEdge, handle.minX - area.minX), (.maxXEdge, area.maxX - handle.maxX),
+        (.minYEdge, handle.minY - area.minY), (.maxYEdge, area.maxY - handle.maxY)
+      ]
+      for (edge, distance) in strips where distance > 0 {
+        consider(placed(in: area.divided(atDistance: distance, from: edge).slice))
+      }
+    }
     guard best.scale > 0 else { return }
     scale = best.scale
     center = best.center
@@ -1826,6 +1855,8 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var resizeTarget: ResizeTarget?
   @State private var foldedReturn: UUID?
   @State private var openingFit: MobileMapFit?
+  @Environment(\.mapGripFrame) private var gripFrame
+  @State private var viewportOrigin = CGPoint.zero
   @State private var viewportSize = CGSize.zero
   @State private var titleViewportHeight: CGFloat?
   @State private var fitRequest = 0
@@ -1967,6 +1998,9 @@ private struct ZoomCanvas<Content: View>: View {
             if let gesture = new ?? old {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: gesture.point, at: gesture.location))
             }
+          }
+          .onChange(of: viewport.frame(in: .global).origin, initial: true) { _, origin in
+            viewportOrigin = origin
           }
           .onChange(of: viewport.size, initial: true) { _, size in
             guard size.width > 0, size.height > 0 else { return }
@@ -2293,8 +2327,10 @@ private struct ZoomCanvas<Content: View>: View {
 
   private func fitMap(_ purpose: MobileMapFit.Purpose) {
     let corners = cornerLayout
+    let viewport = CGRect(origin: viewportOrigin, size: viewportSize)
+    let grip = viewport.intersection(gripFrame).offsetBy(dx: -viewport.minX, dy: -viewport.minY)
     let fit = MobileMapFit(nodes: cards.compactMap { frames[$0.id] }, viewport: viewportSize, purpose: purpose,
-                           corners: showsCanvasControls(lift: corners.lift) ? corners : nil)
+                           corners: showsCanvasControls(lift: corners.lift) ? corners : nil, grip: grip)
     position.fitRequested = false
     zoomCenter = nil
     openingFit = purpose == .opening ? fit : nil

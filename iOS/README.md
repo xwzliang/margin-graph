@@ -713,10 +713,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   the current pane size. Like the Mac, it can enlarge a small map up to
   150% and aligns maps with more than 15 cards to the upper left. If the
   Mac zoom would leave cards outside the pane, Fit zooms out farther and
-  centers the whole map. If an edge card would sit under the overview
-  or its reopen button, Fit leaves room for dragging below the layer
-  button and around the lower controls. It keeps the largest zoom that
-  fits. Tap the percentage to return to 100%. An untouched opening view
+  centers the whole map. Fit keeps cards clear of the split handle,
+  the Restore Split View button and the lower map controls. If a control
+  sits over empty space between branches, the map keeps its zoom and
+  position. Tap the percentage to return to 100%. An untouched opening view
   adapts when you show the document. Once you pan or zoom, resizing
   preserves your place on the map.
 - Tap the magnifying glass in **Map** or press Command-F to search the

@@ -9242,6 +9242,26 @@ extension MobileTests {
     XCTAssertFalse(button("Undo").isEnabled)
     XCTAssertGreaterThan(button("Practice").frame.midX, button("Observe").frame.midX)
     captureNotebookShelf("Branch rejected descendant \(orientation.isLandscape ? "landscape" : "portrait")")
+    if orientation.isLandscape {
+      let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
+      let canvas = app.scrollViews["Mind map canvas"].firstMatch
+      let originallyLeft = canvas.frame.midX < divider.frame.midX
+      for left in [originallyLeft, !originallyLeft] {
+        // The two 44-point collapse targets extend past the center button.
+        let handle = CGRect(x: divider.frame.midX - 50, y: divider.frame.midY - 22, width: 100, height: 44)
+        for title in ["Review", "Observe", "Practice"] {
+          let card = button(title).frame
+          XCTAssertFalse(card.intersects(handle), "\(title) \(card) under divider \(handle)")
+          XCTAssertTrue(canvas.frame.contains(card), title)
+        }
+        captureNotebookShelf(left ? "Fitted map left" : "Fitted map right")
+        notebookSetting("Swap panes", in: app)
+        let moved = NSPredicate { _, _ in (canvas.frame.midX < divider.frame.midX) != left }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moved, object: app)], timeout: 5),
+                       .completed)
+        button("Fit map").tap()
+      }
+    }
     drag("Practice", onto: "Review", edge: 0.97)
     button("Fit map").tap()
     XCTAssertEqual(button("Practice").frame.midX, button("Review").frame.midX, accuracy: 12)

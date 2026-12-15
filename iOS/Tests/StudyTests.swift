@@ -3055,6 +3055,54 @@ extension StudyTests {
     XCTAssertNil(Branch.visibleFocus(UUID(), in: cards, visible: [other.id]))
   }
 
+  func testMapFitPansSingleRowAboveDividerAtMacScale() {
+    let pane = CGSize(width: 367, height: 328)
+    let corners = MapCornerLayout(viewport: pane, zoomWidth: 120.5, modeCount: 2, preference: nil)
+    let row = [CGRect(x: 40, y: 40, width: 220, height: 62), CGRect(x: 340, y: 40, width: 220, height: 62)]
+    let regular = MobileMapFit(nodes: row, viewport: pane, purpose: .fit)
+    for x in [0, pane.width - NotebookDivider.reach] {
+      let grip = CGRect(x: x, y: 162, width: NotebookDivider.reach, height: NotebookDivider.touchSize)
+      let fit = MobileMapFit(nodes: row, viewport: pane, purpose: .fit, corners: corners, grip: grip)
+      XCTAssertEqual(fit.scale, regular.scale)
+      XCTAssertEqual(fit.center.x, regular.center.x, accuracy: 0.001)
+      let bottom = pane.height / 2 + (row[0].maxY - fit.center.y) * fit.scale
+      XCTAssertLessThanOrEqual(bottom, grip.minY - MapCornerLayout.gap + 0.001)
+    }
+  }
+
+  func testMapFitClearsTheSplitHandleAfterAvoidingTheOverview() {
+    let pane = CGSize(width: 367, height: 328)
+    let corners = MapCornerLayout(viewport: pane, zoomWidth: 120.5, modeCount: 2, preference: true)
+    let nodes = [CGRect(x: 40, y: 40, width: 220, height: 62),
+                 CGRect(x: 40, y: 166, width: 220, height: 62),
+                 CGRect(x: 340, y: 166, width: 220, height: 62)]
+    func project(_ card: CGRect, _ fit: MobileMapFit) -> CGRect {
+      CGRect(x: pane.width / 2 + (card.minX - fit.center.x) * fit.scale,
+             y: pane.height / 2 + (card.minY - fit.center.y) * fit.scale,
+             width: card.width * fit.scale, height: card.height * fit.scale)
+    }
+    let original = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit, corners: corners)
+    let leading = CGRect(x: 0, y: 162, width: NotebookDivider.reach, height: NotebookDivider.touchSize)
+    XCTAssertTrue(project(nodes[1], original).intersects(leading))
+    for grip in [leading, leading.offsetBy(dx: pane.width - leading.width, dy: 0),
+                 CGRect(x: 0, y: 162, width: 44, height: 44)] {
+      let fit = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit, corners: corners, grip: grip)
+      XCTAssertGreaterThan(fit.scale, 0.45)
+      for card in nodes {
+        let rect = project(card, fit)
+        XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(rect))
+        for control in [grip, corners.modeFrame, corners.zoomFrame, corners.overviewFrame].compactMap({ $0 }) {
+          XCTAssertFalse(rect.intersects(control), "\(rect) under \(control)")
+        }
+      }
+    }
+    // The top branch has no child. Empty paper to its right needs no clearance.
+    let gap = CGRect(x: pane.width - 50, y: project(nodes[0], original).minY, width: 50, height: 44)
+    let clear = MobileMapFit(nodes: nodes, viewport: pane, purpose: .fit, corners: corners, grip: gap)
+    XCTAssertEqual(clear.scale, original.scale)
+    XCTAssertEqual(clear.center, original.center)
+  }
+
   func testLandscapeFitKeepsBranchDropEdgesClearOfTheLayerButton() throws {
     let pane = CGSize(width: 566, height: 626)
     let corners = MapCornerLayout(viewport: pane, zoomWidth: 120.5, modeCount: 2, preference: nil)

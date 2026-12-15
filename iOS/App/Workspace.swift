@@ -2,6 +2,7 @@ import SwiftUI
 
 extension EnvironmentValues {
   @Entry var mapScrollbarClearance = MapScrollbars.Clearance()
+  @Entry var mapGripFrame = CGRect.null
   @Entry var pdfGrip: PDFPaneGrip? = nil
 }
 
@@ -114,6 +115,7 @@ extension NotebookDivider {
 private struct PaneHandle: View {
   let split: PaneSplit
   let tabs: Anchor<CGPoint>?
+  @Binding var gripFrame: CGRect
   @Binding var fraction: Double
   let hideDocument: () -> Void
   let hideCards: () -> Void
@@ -200,8 +202,14 @@ private struct PaneHandle: View {
             .allowsHitTesting(false)
         }
         if let y {
-          grip.offset(x: x - NotebookDivider.reach + (across ? preview : 0),
-                      y: y - NotebookDivider.touchSize / 2 + (across ? 0 : preview))
+          // Measure the settled hit area. Only the inner preview moves
+          // while dragging, so neither pane observes the live translation.
+          grip.offset(x: across ? preview : 0, y: across ? 0 : preview)
+            .frame(width: 2 * NotebookDivider.reach, height: NotebookDivider.touchSize)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gripFrame = $0 }
+            .offset(x: x - NotebookDivider.reach, y: y - NotebookDivider.touchSize / 2)
+        } else {
+          Color.clear.allowsHitTesting(false).onAppear { gripFrame = .null }
         }
       }
     }
@@ -211,6 +219,7 @@ private struct PaneHandle: View {
 private struct PaneRestore: View {
   let leading: Bool
   let tabs: Anchor<CGPoint>?
+  @Binding var gripFrame: CGRect
   let restore: () -> Void
 
   var body: some View {
@@ -227,7 +236,10 @@ private struct PaneRestore: View {
         .simultaneousGesture(DragGesture(minimumDistance: 8).onEnded { value in
           if (leading ? value.translation.width : -value.translation.width) >= 8 { restore() }
         })
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gripFrame = $0 }
         .offset(x: leading ? 0 : proxy.size.width - size, y: y - size / 2)
+      } else {
+        Color.clear.allowsHitTesting(false).onAppear { gripFrame = .null }
       }
     }
   }
@@ -361,6 +373,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   @ViewBuilder let sidebar: () -> Sidebar
   @State private var outlineWidth = 240.0
   @State private var compactOutline = false
+  @State private var gripFrame = CGRect.null
   @AppStorage("documentRight") private var documentRight = true
   @AppStorage("documentBelow") private var documentBelow = false
   @State private var swapRevision = 0
@@ -459,13 +472,14 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
             cards(!showOutline, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
               .transformAnchorPreference(key: OptionsAnchor.self, value: .bounds) { $0[.studyPane] = $1 }
               .environment(\.mapScrollbarClearance, clearance)
+              .environment(\.mapGripFrame, both || showRestore ? gripFrame : .null)
               .clipped().contentShape(Rectangle())
           }
         }
         .overlayPreferenceValue(DocumentTabBottom.self) { tabs in
           if both {
             PaneHandle(
-              split: split, tabs: tabs, fraction: fraction,
+              split: split, tabs: tabs, gripFrame: $gripFrame, fraction: fraction,
               hideDocument: {
                 findingText.wrappedValue = false
                 if three { mode = showOutline ? "Outline" : "Map" }
@@ -478,7 +492,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
             ).id(across).id(swapRevision)
               .allowsHitTesting(!drawing).accessibilityHidden(drawing)
           } else if showRestore {
-            PaneRestore(leading: reading == split.reversed, tabs: tabs) {
+            PaneRestore(leading: reading == split.reversed, tabs: tabs, gripFrame: $gripFrame) {
               visible.wrappedValue = true
               if reading { mode = lastStudy }
             }
