@@ -6514,8 +6514,27 @@ extension StudyTests {
     XCTAssertEqual(try Data(contentsOf: copy.ebookSource(book)), try Data(contentsOf: input))
     let topic = try XCTUnwrap(db.allTopics().first)
     var card = try XCTUnwrap(db.cardsForTopic(id: topic.id).first { $0.title == "Archive card" })
-    XCTAssertNil(card.startPage)
+    XCTAssertEqual(card.startPage, pdf.pageCount - 1)
+    XCTAssertTrue(card.highlightRects.isEmpty)
     XCTAssertEqual(card.highlightText, "Active recall")
+    let cards = try db.cardsForTopic(id: topic.id)
+    let passage = try XCTUnwrap(cards.first { $0.title == "Linked card" })
+    XCTAssertEqual(passage.startPage, pdf.pageCount - 1)
+    XCTAssertEqual(passage.endPage, passage.startPage)
+    XCTAssertFalse(passage.highlightRects.isEmpty)
+    let repeated = try XCTUnwrap(cards.first { $0.title == "Repeated phrase" })
+    XCTAssertNil(repeated.startPage)
+    XCTAssertTrue(repeated.highlightRects.isEmpty)
+    let reader = Pages()
+    reader.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    reader.show(book, library: copy, cards: cards, page: 0)
+    reader.reveal(passage)
+    XCTAssertEqual(reader.page, pdf.pageCount - 1)
+    XCTAssertTrue(reader.owners(of: passage.highlightRects).contains(passage.id))
+    XCTAssertEqual(Set(reader.cardsOnPage(reader.page, cards: cards).map(\.id)), [card.id, passage.id])
+    reader.go(0)
+    reader.reveal(repeated)
+    XCTAssertEqual(reader.page, 0)
     XCTAssertEqual(try exportedBytes(.document(book.id), library: copy, db: db), try Data(contentsOf: archive))
 
     card.notesText = "Updated while reading"
@@ -6534,6 +6553,7 @@ extension StudyTests {
     XCTAssertEqual(try pending.apply(db: local, choices: [:]).1, 0)
     let installed = try XCTUnwrap(local.allDocuments().first)
     XCTAssertEqual(try local.getCard(id: card.id)?.notesText, card.notesText)
+    XCTAssertEqual(try local.getCard(id: passage.id)?.startPage, installed.totalPages - 1)
     XCTAssertTrue(library.canReflow(installed))
     XCTAssertNotNil(PDFDocument(url: library.source(installed)))
     let same = try await library.importSource(input, db: local)
@@ -6543,6 +6563,32 @@ extension StudyTests {
     XCTAssertThrowsError(try library.exportPackage(.document(installed.id), db: local)) { error in
       XCTAssertTrue(error.localizedDescription.contains("Original EPUB"), error.localizedDescription)
     }
+  }
+
+  @MainActor func testEPUBPackageUsesExistingPaginationAndRejectsStaleMatches() async throws {
+    let db = try Database(inMemory: true)
+    let input = try sampleEPUB(in: library.root)
+    let package = try sampleMarginNote(in: library.root, document: input)
+    let book = try await library.importSource(input, db: db)
+    let pending = try await PendingMarginNote(package, into: library, db: db)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    let options = TypographyOptions(fontSize: 25, lineSpacing: 2, fontStyle: .monospace)
+    let edition = try await library.reflow(book, options: options, separate: false, topic: topic.id, db: db)
+    XCTAssertGreaterThan(edition.totalPages, book.totalPages)
+    XCTAssertThrowsError(try pending.apply(db: db, choices: [:])) { error in
+      XCTAssertTrue(error.localizedDescription.contains("layout changed"), error.localizedDescription)
+    }
+    XCTAssertTrue(try db.cardsForDocument(md5: edition.md5).isEmpty)
+    XCTAssertNil(library.originalPackage)
+    let current = try await PendingMarginNote(package, into: library, db: db)
+    let (id, missing) = try current.apply(db: db, choices: [:])
+    XCTAssertEqual(missing, 0)
+    let cards = try db.cardsForTopic(id: XCTUnwrap(id))
+    let passage = try XCTUnwrap(cards.first { $0.title == "Linked card" })
+    XCTAssertEqual(passage.bookMD5, edition.md5)
+    XCTAssertEqual(passage.startPage, edition.totalPages - 1)
+    XCTAssertEqual(passage.highlightRects.first?.page, edition.totalPages - 1)
+    XCTAssertEqual(try db.allDocuments().count, 1)
   }
 
   @MainActor func testEPUBPackageKeepsPDFAnchorsAndLocalEdition() async throws {

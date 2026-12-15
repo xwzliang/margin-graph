@@ -9652,6 +9652,25 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testPackagedEPUBPassage() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-samplePackagedEPUB"]
+    app.launch()
+    openStudy(app)
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Archive notebook'")).firstMatch
+    XCTAssertTrue(notebook.waitForExistence(timeout: 15))
+    notebook.tap()
+    chooseStudyMode("Outline", in: app)
+    let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Linked card'")).firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 8))
+    card.tap()
+    openSelectedEditor(app)
+    tapCardEditorButton("Save and read page 4", in: app)
+    XCTAssertTrue(pdfTab(at: "4 / 4", in: app).waitForExistence(timeout: 8))
+    captureNotebookShelf("Recovered EPUB passage")
+  }
+
   func testPackagedEPUBReader() {
     continueAfterFailure = false
     let app = XCUIApplication()

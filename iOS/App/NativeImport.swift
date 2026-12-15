@@ -51,8 +51,12 @@ extension Library {
   }
 
   func importMarginNote(_ input: URL) async throws -> (Database, Int) {
-    let (result, missing, origin) = try await stageMarginNote(input)
+    let (staged, missing, origin) = try await stageMarginNote(input)
+    var result = staged
     do {
+      for book in result.documents where book.documentType == "epub" {
+        try result.locateExcerpts(in: source(book), for: book.md5)
+      }
       let db = try open()
       try MarginNoteImporter.insertIntoNewLibrary(result, database: db)
       if let origin, let original = originalPackage {
@@ -202,6 +206,51 @@ extension Library {
   }
 }
 
+private extension MarginNoteImportResult {
+  mutating func locateExcerpts(in url: URL, for hash: String) throws {
+    let indices = cards.indices.filter {
+      cards[$0].bookMD5 == hash && !cards[$0].highlightText.isEmpty && cards[$0].videoStartTime == nil
+    }
+    guard !indices.isEmpty, let pdf = PDFDocument(url: url) else { return }
+    let matches = try PDFHighlightResolver.uniquePassages(Set(indices.map { cards[$0].highlightText }), in: pdf)
+    for index in indices {
+      guard let lines = matches[cards[index].highlightText], let first = lines.first, let last = lines.last else { continue }
+      cards[index].startPage = first.page
+      cards[index].endPage = last.page
+      // A caption or OCR excerpt can identify the page, but it cannot
+      // reconstruct an image crop or safely expose text editing handles.
+      if (cards[index].highlightPicHash ?? "").isEmpty {
+        cards[index].highlightRects = lines
+      }
+    }
+  }
+}
+
+private struct NativeBooks {
+  let library: Library
+  let byHash: [String: Document]
+  let bySize: [Int?: [Document]]
+
+  init(_ books: [Document], in library: Library) {
+    self.library = library
+    byHash = Dictionary(books.map { ($0.md5, $0) }, uniquingKeysWith: { first, _ in first })
+    bySize = Dictionary(grouping: books) { book in
+      try? library.nativeSource(book).resourceValues(forKeys: [.fileSizeKey]).fileSize
+    }
+  }
+
+  func match(_ incoming: Document, source: URL) throws -> Document? {
+    if let match = byHash[incoming.md5] { return match }
+    guard FileManager.default.fileExists(atPath: source.path) else { return nil }
+    // Direct imports use a different hash. Reuse only one byte-identical edition.
+    let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize
+    let identical = (bySize[size] ?? []).filter {
+      $0.isMedia == incoming.isMedia && FileManager.default.contentsEqual(atPath: source.path, andPath: library.nativeSource($0).path)
+    }
+    return identical.count == 1 ? identical[0] : nil
+  }
+}
+
 // A pending import owns a fresh staging directory until the last prompt closes.
 // The live library is untouched during parsing, conflict review and cancellation.
 final class PendingMarginNote: Identifiable {
@@ -218,12 +267,42 @@ final class PendingMarginNote: Identifiable {
   private let staging: Library
   private let parsed: MarginNoteImportResult
   private let origin: NativePackageOrigin?
+  private let editions: [String: Edition]
+
+  private struct Edition: Equatable {
+    let url: URL
+    let file: UInt64
+    let modified: Date?
+
+    init(_ url: URL) throws {
+      self.url = url
+      let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+      file = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+      modified = attributes[.modificationDate] as? Date
+    }
+  }
 
   init(_ url: URL, into target: Library, db: Database) async throws {
     let staging = Library(stagingIn: .temporaryDirectory)
-    let (parsed, _, origin) = try await staging.stageMarginNote(url)
+    let (staged, _, origin) = try await staging.stageMarginNote(url)
+    var parsed = staged
     do {
       matches = try Self.match(parsed, db: db)
+      // Resolve against the pages that will actually be read. Do PDFKit
+      // extraction before the live catalog's write transaction.
+      var editions: [String: Edition] = [:]
+      let epubs = parsed.documents.filter { $0.documentType == "epub" }
+      if !epubs.isEmpty {
+        let books = NativeBooks(try db.allDocuments(), in: target)
+        for book in epubs {
+          let existing = try books.match(book, source: staging.nativeSource(book))
+          let local = existing.map { target.source($0) }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+          let pages = local ?? staging.source(book)
+          editions[book.md5] = try Edition(pages)
+          try parsed.locateExcerpts(in: pages, for: book.md5)
+        }
+      }
+      self.editions = editions
       self.staging = staging
       self.target = target
       self.parsed = parsed
@@ -305,10 +384,7 @@ final class PendingMarginNote: Identifiable {
       let folderIDs = Set(try db.allFolders().map(\.id))
       result.folders.removeAll { folderIDs.contains($0.id) }
       let books = try db.allDocuments()
-      let byHash = Dictionary(books.map { ($0.md5, $0) }, uniquingKeysWith: { first, _ in first })
-      let bySize = Dictionary(grouping: books) { book in
-        try? target.nativeSource(book).resourceValues(forKeys: [.fileSizeKey]).fileSize
-      }
+      let sources = NativeBooks(books, in: target)
       var hashes = [String: String]()
       var bundled = Set<String>()
       var used = Set<UUID>()
@@ -316,17 +392,7 @@ final class PendingMarginNote: Identifiable {
         let incoming = result.documents[index]
         let input = staging.nativeSource(incoming)
         let present = fm.fileExists(atPath: input.path)
-        var existing = byHash[incoming.md5]
-        // Locally imported documents use a different hash from native packages.
-        // Reuse a local identity only when the complete active source matches.
-        if existing == nil, present {
-          let size = try input.resourceValues(forKeys: [.fileSizeKey]).fileSize
-          let identical = (bySize[size] ?? []).filter {
-            $0.isMedia == incoming.isMedia && fm.contentsEqual(atPath: input.path, andPath: target.nativeSource($0).path)
-          }
-          // Multiple local copies may belong to independent notebooks.
-          if identical.count == 1 { existing = identical[0] }
-        }
+        let existing = try sources.match(incoming, source: input)
         var book = existing ?? incoming
         if existing == nil, books.contains(where: { $0.id == book.id }) {
           book.id = UUID()
@@ -339,9 +405,17 @@ final class PendingMarginNote: Identifiable {
         if present {
           try install(input, target.nativeSource(book))
           // A local edition can have its own typography and anchored annotations.
-          if book.documentType == "epub", !fm.fileExists(atPath: target.source(book).path) {
-            try install(staging.source(incoming), target.source(book))
-            book.totalPages = incoming.totalPages
+          if book.documentType == "epub" {
+            let local = target.source(book)
+            let installing = !fm.fileExists(atPath: local.path)
+            let pages = installing ? staging.source(incoming) : local
+            guard try Edition(pages) == editions[incoming.md5] else {
+              throw DatabaseError.open("The ebook layout changed. Start the import again.")
+            }
+            if installing {
+              try install(pages, local)
+              book.totalPages = incoming.totalPages
+            }
           }
           bundled.insert(book.md5)
         }
@@ -401,6 +475,12 @@ final class PendingMarginNote: Identifiable {
     CREATE TABLE ZACTIVITY(ZACTION,ZNOTEID,ZINFO);
     INSERT INTO ZACTIVITY VALUES('Review','one','{"reps":3}');
     """)
+  if document?.pathExtension.lowercased() == "epub" {
+    try db.execute("""
+      UPDATE ZBOOKNOTE SET ZHIGHLIGHT_TEXT='Active recall' WHERE ZNOTEID='two';
+      INSERT INTO ZBOOKNOTE VALUES('three','topic','book','Repeated phrase','Record the evidence',2,NULL,NULL);
+      """)
+  }
   let dir = folder.appending(path: UUID().uuidString)
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
   let notes = dir.appending(path: "Notes.marginnotes")

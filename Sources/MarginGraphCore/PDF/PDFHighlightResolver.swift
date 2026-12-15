@@ -1,5 +1,9 @@
 import PDFKit
 
+private extension Character {
+    var isIdeograph: Bool { unicodeScalars.first?.properties.isIdeographic == true }
+}
+
 extension HighlightRect {
     var lassoPath: CGPath? {
         guard let points = lassoPoints, (3...4096).contains(points.count) else { return nil }
@@ -36,6 +40,105 @@ extension HighlightRect {
 }
 
 public enum PDFHighlightResolver {
+    /// Find excerpts in one particular pagination. A page number from a different
+    /// edition cannot disambiguate repeated wording, even on the same page.
+    static func uniquePassages(_ excerpts: Set<String>, in document: PDFDocument) throws -> [String: [HighlightRect]] {
+        let quotes = excerpts.filter { $0.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains) }
+        guard !quotes.isEmpty else { return [:] }
+
+        // Keep one searchable copy of the text. Only reconstruct the UTF-16
+        // offsets PDFKit needs for pages that actually contain a unique hit.
+        var text = ""
+        var pages: [(index: Int, range: NSRange)] = []
+        for index in 0..<document.pageCount {
+            try Task.checkCancellation()
+            let content = autoreleasepool { document.page(at: index)?.string ?? "" }
+            let page = PassageText(content, mapOffsets: false).text
+            if page.isEmpty { continue }
+            let separator = PassageText.needsSpace(text.last, page.first)
+            if separator { text.append(" ") }
+            let start = (pages.last.map { NSMaxRange($0.range) } ?? 0) + (separator ? 1 : 0)
+            text.append(page)
+            pages.append((index, NSRange(location: start, length: page.utf16.count)))
+        }
+
+        let searchable = text as NSString
+        var results: [String: [HighlightRect]] = [:]
+        for quote in quotes {
+            try Task.checkCancellation()
+            let needle = PassageText(quote, mapOffsets: false).text
+            guard !needle.isEmpty else { continue }
+            let hit = searchable.range(of: needle, options: .literal)
+            guard hit.location != NSNotFound,
+                  hit == searchable.range(of: needle, options: [.literal, .backwards]),
+                  let bounds = Range(hit, in: text),
+                  !PassageText.splitsWord(at: bounds.lowerBound, in: text),
+                  !PassageText.splitsWord(at: bounds.upperBound, in: text) else { continue }
+            var lines: [HighlightRect] = []
+            for (index, range) in pages where NSIntersectionRange(hit, range).length > 0 {
+                let overlap = NSIntersectionRange(hit, range)
+                let local = NSRange(location: overlap.location - range.location, length: overlap.length)
+                guard let page = document.page(at: index), let raw = page.string,
+                      let selection = PassageText(raw, mapOffsets: true).selection(local, on: page) else {
+                    lines.removeAll()
+                    break
+                }
+                let rects = lineRects(from: selection, document: document)
+                guard !rects.isEmpty else { lines.removeAll(); break }
+                lines.append(contentsOf: rects)
+            }
+            if !lines.isEmpty { results[quote] = lines }
+        }
+        return results
+    }
+
+    private struct PassageText {
+        var text = ""
+        var offsets: [Int] = []
+
+        // PDFKit inserts line breaks even between adjacent Chinese characters.
+        static func needsSpace(_ left: Character?, _ right: Character?) -> Bool {
+            guard let left, let right else { return false }
+            return !(left.isIdeograph && right.isIdeograph)
+        }
+
+        static func splitsWord(at index: String.Index, in string: String) -> Bool {
+            guard index > string.startIndex, index < string.endIndex else { return false }
+            let a = string[string.index(before: index)], b = string[index]
+            return !a.isIdeograph && !b.isIdeograph && (a.isLetter || a.isNumber) && (b.isLetter || b.isNumber)
+        }
+
+        init(_ raw: String, mapOffsets: Bool) {
+            var offset = 0
+            var space: Int?
+            for character in raw {
+                defer { offset += character.utf16.count }
+                if character.isWhitespace { space = space ?? offset; continue }
+                if character == "\u{00AD}" { continue }
+                if let space, Self.needsSpace(text.last, character) {
+                    text.append(" ")
+                    if mapOffsets { offsets.append(space) }
+                }
+                space = nil
+                let folded = character.lowercased()
+                text.append(folded)
+                if mapOffsets { offsets.append(contentsOf: repeatElement(offset, count: folded.utf16.count)) }
+            }
+            if mapOffsets { offsets.append(space ?? offset) }
+        }
+
+        func selection(_ range: NSRange, on page: PDFPage) -> PDFSelection? {
+            guard NSMaxRange(range) < offsets.count else { return nil }
+            let start = offsets[range.location], end = offsets[NSMaxRange(range)]
+            guard start < end, end <= page.numberOfCharacters,
+                  let selection = page.selection(for: NSRange(location: start, length: end - start)),
+                  let actual = selection.string,
+                  PassageText(actual, mapOffsets: false).text == (text as NSString).substring(with: range)
+            else { return nil }
+            return selection
+        }
+    }
+
     static func handleDimensions(for lineHeight: CGFloat) -> (stemWidth: CGFloat, stemHeight: CGFloat, knobRadius: CGFloat, knobSize: CGFloat) {
         let ratio: CGFloat = 1.2
         let rawHeight = lineHeight > 0 ? min(lineHeight, 28.0) : 14.0

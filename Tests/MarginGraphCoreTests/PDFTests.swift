@@ -254,6 +254,33 @@ final class PDFTests: XCTestCase {
         annot.draw(with: .cropBox, in: context)
     }
 
+    func testUniqueReflowedPassagesVerifySelectionsAcrossPages() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeMultiPageSyntheticPDF(at: url)
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        let across = "synthetic   text here\nPage TWO continuation"
+        let matches = try PDFHighlightResolver.uniquePassages(
+            [across, "Page One", "text here", "continu", "not present", "  ", "…"], in: pdf)
+        XCTAssertEqual(Set(matches.keys), [across, "Page One"])
+        XCTAssertEqual(matches[across]?.map(\.page), [0, 1])
+        XCTAssertEqual(matches["Page One"]?.map(\.page), [0])
+        for line in try XCTUnwrap(matches[across]) {
+            let page = try XCTUnwrap(pdf.page(at: line.page))
+            let selection = page.selection(for: CGRect(x: line.x, y: line.y, width: line.width, height: line.height))
+            XCTAssertTrue(selection?.string?.contains(line.page == 0 ? "synthetic" : "continuation") == true)
+        }
+    }
+
+    func testUniqueReflowedPassagesRejectOverlappingAndRepeatedMatches() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeMultiLineSyntheticPDF(at: url, lines: ["go go go", "One phrase", "ONE PHRASE", "Only once"])
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        let matches = try PDFHighlightResolver.uniquePassages(["go go", "One phrase", "only once"], in: pdf)
+        XCTAssertEqual(Set(matches.keys), ["only once"])
+    }
+
     func testMultiPageSelectionAcrossPages() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("MarginGraph-multipage-\(UUID().uuidString).pdf")

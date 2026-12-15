@@ -1073,9 +1073,11 @@ access to other files named in its records.
 For an EPUB, Mobile keeps the original and renders a local edition for
 reading. Use **Reading Appearance…** to change the typography. Importing
 the same EPUB into the current library keeps its existing pagination.
-EPUB text ranges and PDF page coordinates cannot be exchanged reliably.
-Cards keep their excerpt text, but may have no location to jump to.
-PDF highlights in the same notebook keep their page locations.
+On import, Mobile searches that edition for each EPUB excerpt. A unique
+match lets you jump from a card to its passage, even across a page break.
+For image cards, matching text identifies a page only. Repeated or missing
+quotes stay readable on their cards without a guessed jump location.
+PDF highlights in the same notebook keep their original page locations.
 
 If a copied image goes missing, opening its card, moving its book or
 exporting the library can restore it from an original kept on this device.

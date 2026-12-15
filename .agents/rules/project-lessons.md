@@ -2056,6 +2056,18 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   itself. Allow restore and redo for saved ebook ink. Exercise a real PDF
   replacement and an ebook restore independently.
 
+### Restoring passages on locally rendered EPUB pages
+
+- **Trap** Native page numbers can point at unrelated material after
+  conversion. Even two renderings of the same EPUB may have different
+  pagination. A matching image caption does not describe the crop.
+- **Rule** Find unique excerpts in the edition that the library will keep,
+  before taking a write lock. Check PDFKit's selected text against the
+  quote with layout whitespace normalized. Omit ambiguous anchors and
+  limit image matches to page navigation. Recheck the active file before
+  publishing a pending merge. Test a different local font size, repeated
+  phrases, a cross-page passage and a layout change during confirmation.
+
 ### EPUBs in mobile MarginNote packages
 
 - **Trap** A mobile EPUB has a UUID-named original and a separate reading
