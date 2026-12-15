@@ -3,6 +3,18 @@ import PDFKit
 import XCTest
 
 final class MobileTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    // A failed assertion with continueAfterFailure = false can bypass Swift
+    // defer. Don't leave the next test in the failed test's rotated layout.
+    let prior = XCUIDevice.shared.orientation
+    let original = prior.isValidInterfaceOrientation ? prior : .portrait
+    addTeardownBlock {
+      let device = XCUIDevice.shared
+      if device.orientation != original { device.orientation = original }
+    }
+  }
+
   func testNotebookCitation() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -696,8 +708,7 @@ final class MobileTests: XCTestCase {
     dismissBookmarks(app)
     notebookDocumentAction("Next page", in: app)
     tap("Find")
-    let field = app.textFields["Find in PDF"]
-    field.tap()
+    let field = pdfFindField(in: app)
     field.typeText("Active recall\n")
     tapSelectionAction("Excerpt", in: app)
     tap("Save")
@@ -2516,6 +2527,8 @@ extension MobileTests {
 
   func testFindInMindMap() {
     continueAfterFailure = false
+    // Check centering in portrait, then rotate with the search still open.
+    XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleMapSearch"]
     app.launch()
@@ -2577,19 +2590,15 @@ extension MobileTests {
       let dock = app.buttons["Card row Add Comment"].firstMatch
       XCTAssertTrue(dock.isHittable)
       let selected = practice.frame.union(dock.frame)
-      // The tree centers the layout slot. This fixture has 8 pt of connector
-      // clearance and a 20 pt tag allocation for a 14 pt badge. At high
-      // zoom the 27 pt row can also be taller than its button hit targets.
-      let scale = practice.frame.width / 220
-      let slotHeight = practice.frame.height + (8 + 20 - 14) * scale + max(27 * scale, 44)
-      XCTAssertEqual(practice.frame.minY + slotHeight / 2, canvas.frame.midY, accuracy: 3)
+      // Search centers the rendered card and action row together. Tree
+      // spacing for connectors and tags is outside the visible selection.
+      XCTAssertEqual(selected.midY, canvas.frame.midY, accuracy: 3)
       XCTAssertTrue(canvas.frame.contains(selected))
     }
     let centered = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     centered.name = "MindMap content match"
     centered.lifetime = .keepAlways
     add(centered)
-    defer { XCUIDevice.shared.orientation = .portrait }
     rotate(app, to: .landscapeLeft, showing: field)
     count("1 of 1")
     XCTAssertEqual(field.value as? String, "recall")
@@ -2936,7 +2945,16 @@ extension MobileTests {
   }
 
   func testDeleteFromCardEditor() {
+    checkDeleteFromCardEditor(in: .portrait)
+  }
+
+  func testDeleteFromCardEditorInLandscape() {
+    checkDeleteFromCardEditor(in: .landscapeLeft)
+  }
+
+  private func checkDeleteFromCardEditor(in orientation: UIDeviceOrientation) {
     continueAfterFailure = false
+    XCUIDevice.shared.orientation = orientation
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
@@ -4260,8 +4278,7 @@ extension MobileTests {
     }
     tap("book-Field notes")
     tap("Find")
-    let find = app.textFields["Find in PDF"]
-    find.tap()
+    let find = pdfFindField(in: app)
     find.typeText("Active\n")
     let bar = app.scrollViews["PDF selection actions"].firstMatch
     let title = app.buttons["pdf-selection-As title"].firstMatch
@@ -4588,8 +4605,7 @@ extension MobileTests {
     }
     tap("book-Field notes")
     tap("Find")
-    let search = app.textFields["Find in PDF"]
-    search.tap()
+    let search = pdfFindField(in: app)
     search.typeText("Active\n")
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     notebookDocumentAction("Emphasize", in: app)
@@ -4625,8 +4641,7 @@ extension MobileTests {
     XCTAssertTrue(book.waitForExistence(timeout: 12))
     book.tap()
     tap("Find")
-    let search = app.textFields["Find in PDF"]
-    search.tap()
+    let search = pdfFindField(in: app)
     search.typeText("Field notes\n")
     tapSelectionAction("Excerpt", in: app)
     app.textViews["Title"].tap()
@@ -4737,8 +4752,7 @@ extension MobileTests {
     XCTAssertTrue(book.waitForExistence(timeout: 12))
     book.tap()
     tap("Find")
-    let search = app.textFields["Find in PDF"]
-    search.tap()
+    let search = pdfFindField(in: app)
     search.typeText("Field notes\n")
     tapSelectionAction("Excerpt", in: app)
     app.textViews["Title"].tap()
@@ -6324,7 +6338,9 @@ private func tapCardEditorButton(_ label: String, in app: XCUIApplication,
       let origin = app.coordinate(withNormalizedOffset: .zero)
       // Stay in the form margin. Drags inside Add tag or a text editor can
       // be consumed by the field before the form scrolls.
-      let gutter = bounds.minX + 8
+      // On a landscape phone the form extends under the sensor housing.
+      // Stay just outside the inset cells, inside the scrollable safe area.
+      let gutter = max(bounds.minX + 8, form.cells.firstMatch.frame.minX - 8)
       let start = origin.withOffset(CGVector(dx: gutter, dy: visible.midY + (down ? -shift : shift)))
       let end = origin.withOffset(CGVector(dx: gutter, dy: visible.midY + (down ? shift : -shift)))
       start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
@@ -7001,7 +7017,13 @@ extension MobileTests {
     XCTAssertTrue(rename.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.contains(rename.frame))
     rename.tap()
-    app.buttons["Cancel"].firstMatch.tap()
+    let title = app.textFields["Document Title"].firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 5))
+    XCTAssertEqual(title.value as? String, "Companion")
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    tapVisibleCenter(cancel, in: app)
+    XCTAssertTrue(title.waitForNonExistence(timeout: 5))
     second.tap()
     XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
   }
@@ -10122,8 +10144,7 @@ extension MobileTests {
     checkLinkedCardActions(in: app, capture: "Alias link actions")
     openNotebookActions(app)
     let copy = button("Copy Deep Link")
-    XCTAssertTrue(app.frame.contains(copy.frame))
-    copy.tap()
+    tapNotebookRow(copy, in: app)
     // Copy leaves the settings panel open. Dismiss it at the toolbar before fitting.
     if copy.exists { tapVisibleCenter(button("Notebook Settings"), in: app) }
     tapVisibleCenter(button("Fit map"), in: app)
@@ -10517,6 +10538,23 @@ private func notebookSetting(_ label: String, in app: XCUIApplication) {
   let item = app.buttons[label].firstMatch
   if !item.exists { app.buttons["More notebook actions"].firstMatch.tap() }
   XCTAssertTrue(item.waitForExistence(timeout: 5))
+  tapNotebookRow(item, in: app)
+}
+
+private func tapNotebookRow(_ item: XCUIElement, in app: XCUIApplication) {
+  let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+  XCTAssertTrue(app.frame.contains(panel.frame))
+  // A short landscape panel exposes offscreen rows in the accessibility
+  // tree. Scroll inside the menu before tapping the actual row center.
+  for _ in 0..<4 {
+    let bounds = panel.frame, row = item.frame
+    if bounds.contains(row) { break }
+    let start = panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: row.midY > bounds.midY ? 0.75 : 0.25))
+    let distance = min(bounds.height / 2, max(-bounds.height / 2, row.midY - bounds.midY))
+    start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
+                withVelocity: .slow, thenHoldForDuration: 0.3)
+  }
+  XCTAssertTrue(panel.frame.contains(item.frame))
   tapVisibleCenter(item, in: app)
 }
 
@@ -11238,9 +11276,7 @@ extension MobileTests {
     XCTAssertTrue(divider.waitForExistence(timeout: 6))
     let x = divider.frame.midX
     app.buttons["Find"].tap()
-    let field = app.textFields["Find in PDF"]
-    XCTAssertTrue(field.waitForExistence(timeout: 5))
-    field.tap()
+    let field = pdfFindField(in: app)
     field.typeText("notes")
     XCTAssertTrue(app.staticTexts["pdf.find.count"].waitForExistence(timeout: 5))
     let tab = app.buttons["Document tab Field notes"]
@@ -11281,16 +11317,14 @@ extension MobileTests {
     opening.lifetime = .keepAlways
     add(opening)
     app.buttons["Find"].tap()
-    let field = app.textFields["Find in PDF"]
-    XCTAssertTrue(field.waitForExistence(timeout: 5))
-    field.tap()
+    let field = pdfFindField(in: app)
     field.typeText("notes")
     let bar = app.descendants(matching: .any)["pdf.find.bar"].firstMatch
     let count = bar.staticTexts["pdf.find.count"].firstMatch
     let previous = bar.buttons["Previous Match"].firstMatch
     let next = bar.buttons["Next Match"].firstMatch
     let close = bar.buttons["Close PDF Find"].firstMatch
-    func check(_ value: String, _ name: String) {
+    func check(_ value: String, _ name: String, typing: Bool = false) {
       let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", value), object: count)
       XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed)
       let frame = bar.frame
@@ -11303,7 +11337,8 @@ extension MobileTests {
       XCTAssertLessThanOrEqual(field.frame.maxX, count.frame.minX + 1)
       var edge = count.frame.maxX
       for item in [previous, next, close] {
-        XCTAssertTrue(item.isHittable)
+        XCTAssertTrue(item.isEnabled)
+        if !typing { XCTAssertTrue(item.isHittable) }
         XCTAssertTrue(frame.insetBy(dx: -1, dy: -1).contains(item.frame))
         XCTAssertGreaterThanOrEqual(item.frame.minX, edge - 1)
         XCTAssertEqual(item.frame.width, 44, accuracy: 1)
@@ -11315,7 +11350,13 @@ extension MobileTests {
       shot.lifetime = .keepAlways
       add(shot)
     }
-    check("1 of 2", "PDF Find typing")
+    check("1 of 2", "PDF Find typing", typing: true)
+    // Use real taps while the landscape keyboard is up. AX can report
+    // no hit point for the visible buttons until it disappears.
+    tapVisibleCenter(previous, in: app)
+    check("2 of 2", "PDF Find previous while typing", typing: true)
+    tapVisibleCenter(next, in: app)
+    check("1 of 2", "PDF Find next while typing", typing: true)
     let layer = app.buttons["Mind maps"].firstMatch
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
     let drag = app.buttons["map.mode.drag"]
@@ -11408,9 +11449,7 @@ extension MobileTests {
     companion.tap()
     XCTAssertTrue(app.otherElements["Companion passage"].firstMatch.waitForExistence(timeout: 5))
     app.buttons["Find"].tap()
-    let field = app.textFields["Find in PDF"]
-    XCTAssertTrue(field.waitForExistence(timeout: 5))
-    field.tap()
+    let field = pdfFindField(in: app)
     field.typeText("Observation 30")
     let count = app.staticTexts["pdf.find.count"]
     let match = app.otherElements["Observation 30"].firstMatch
@@ -11433,13 +11472,13 @@ extension MobileTests {
     if !keepingFindOpen { tapVisibleCenter(app.buttons["Close PDF Find"], in: app) }
     let y = match.frame.midY
     capture("Found passage")
-    app.buttons["Document tab Field notes"].tap()
+    tapVisibleCenter(app.buttons["Document tab Field notes"], in: app)
     if keepingFindOpen {
       XCTAssertTrue(app.staticTexts["No matches"].waitForExistence(timeout: 5))
       XCTAssertEqual(field.value as? String, "Observation 30")
       capture("Find across tabs")
     }
-    companion.tap()
+    tapVisibleCenter(companion, in: app)
     if keepingFindOpen {
       checkMatch()
       capture("Find on return")
@@ -11471,9 +11510,7 @@ extension MobileTests {
     app.launch()
     app.buttons["book-Field notes"].tap()
     app.buttons["Find"].tap()
-    let field = app.textFields["Find in PDF"]
-    XCTAssertTrue(field.waitForExistence(timeout: 5))
-    field.tap()
+    let field = pdfFindField(in: app)
     field.typeText("notes")
     let count = app.staticTexts["pdf.find.count"]
     func check(_ value: String, page: String) {
@@ -11519,6 +11556,17 @@ extension MobileTests {
     XCTAssertFalse(count.exists)
     XCTAssertFalse(app.staticTexts["No matches"].exists)
   }
+}
+
+// Find focuses the field when the bar appears. Asking XCTest to tap it
+// again can trigger a scroll-to-visible on an already focused text field
+// in the short landscape split. Type directly and verify the results.
+private func pdfFindField(in app: XCUIApplication, file: StaticString = #filePath,
+                          line: UInt = #line) -> XCUIElement {
+  let field = app.textFields["Find in PDF"]
+  XCTAssertTrue(field.waitForExistence(timeout: 5), file: file, line: line)
+  XCTAssertTrue(app.frame.contains(field.frame), file: file, line: line)
+  return field
 }
 
 private func dismissBookmarks(_ app: XCUIApplication) {
@@ -11627,6 +11675,7 @@ extension MobileTests {
     XCTAssertTrue(app.frame.contains(panel.frame))
     panel.buttons["Delete All Bookmarks"].tap()
     XCTAssertTrue(app.staticTexts["No Bookmarks in this document"].waitForExistence(timeout: 5))
+    app.typeKey(.command, modifierFlags: [])
     app.typeKey(".", modifierFlags: .command)
     XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
     XCTAssertTrue(app.buttons["Add bookmark"].exists)

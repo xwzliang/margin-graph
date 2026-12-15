@@ -3028,6 +3028,26 @@ Exercise an empty title with the software keyboard in both orientations.
 Check the field against the visible canvas and the top of the keyboard
 accessory, type into it, save, undo, redo and cancel a second edit.
 
+### Keep mobile UI tests independent across rotations
+
+A failed assertion with continueAfterFailure disabled can bypass the
+test's deferred orientation reset. A failed landscape Find test left
+the rest of a full phone run in landscape. Restore the starting
+orientation in XCTest teardown as well. Explicitly choose the starting
+orientation for tests that depend on a transition.
+
+The landscape form can extend under the sensor housing. Scroll the
+gutter just outside a visible cell instead of the screen edge. Scroll
+long notebook menus inside their measured bounds before tapping a row.
+Wait for the rename field to appear and disappear around Cancel.
+
+With the landscape keyboard open, XCTest can request an impossible
+scroll-to-visible on a focused field or report visible controls as
+unhittable. Type into the focused Find field, tap the measured button
+centers and verify the resulting match count, tab and passage. Check
+MindMap search centering against the visible card and dock together,
+excluding the layout's connector and tag allowances.
+
 ### Keep manual MindMap zoom during a pane resize
 
 Collapsing the document can schedule a fresh opening fit while the map
