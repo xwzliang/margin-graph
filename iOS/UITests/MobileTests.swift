@@ -9214,10 +9214,22 @@ extension MobileTests {
     button("Fit map").tap()
     XCTAssertLessThan(button("Review").frame.midY, button("Observe").frame.midY)
     XCTAssertGreaterThan(button("Practice").frame.midX, button("Observe").frame.midX)
+    // A drop on our own descendant must not fall through to a paper
+    // move, create an undo entry, or interfere with the next valid lift.
+    XCTAssertFalse(button("Undo").isEnabled)
+    drag("Observe", onto: "Practice")
+    XCTAssertFalse(button("Undo").isEnabled)
+    XCTAssertGreaterThan(button("Practice").frame.midX, button("Observe").frame.midX)
+    captureNotebookShelf("Branch rejected descendant \(orientation.isLandscape ? "landscape" : "portrait")")
     drag("Practice", onto: "Review", edge: 0.97)
     button("Fit map").tap()
     XCTAssertEqual(button("Practice").frame.midX, button("Review").frame.midX, accuracy: 12)
     XCTAssertLessThan(button("Practice").frame.midY, button("Observe").frame.midY)
+    captureNotebookShelf("Branch moved after rejection \(orientation.isLandscape ? "landscape" : "portrait")")
+    button("Undo").tap()
+    button("Fit map").tap()
+    XCTAssertFalse(button("Undo").isEnabled)
+    XCTAssertGreaterThan(button("Practice").frame.midX, button("Observe").frame.midX)
   }
 }
 

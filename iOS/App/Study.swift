@@ -1856,6 +1856,10 @@ private struct ZoomCanvas<Content: View>: View {
     !browsing && editingTitleID == nil && !search.presented && !arranging && !position.selecting && menu == nil
   }
 
+  private var acceptsBranchDrops: Bool {
+    !browsing && !freeform && !position.selecting && editingTitleID == nil
+  }
+
   private var cornerLayout: MapCornerLayout {
     MapCornerLayout(viewport: viewportSize, zoomWidth: controlMetrics.zoomWidth,
                     modeCount: browsing ? 0 : 2, preference: overviewExpanded)
@@ -1923,7 +1927,7 @@ private struct ZoomCanvas<Content: View>: View {
               .accessibilityHidden(true)
             }
             .overlay { MapDropMarker(drag: drag, frames: frames, geometry: geometry) }
-            .onDrop(of: freeform || browsing ? [] : [MapDrag.type],
+            .onDrop(of: acceptsBranchDrops ? [MapDrag.type] : [],
                     delegate: MapDropDelegate(drag: drag, frames: frames, geometry: geometry, commit: commit))
             .id("Map origin")
           }
@@ -2203,7 +2207,12 @@ private struct ZoomCanvas<Content: View>: View {
         }
       }
     }
+    // Hit testing uses the resting frames captured at lift. A fold, layout
+    // change or a different map can invalidate those before a drop arrives.
+    .onChange(of: frames) { drag.cancel() }
+    .onChange(of: acceptsBranchDrops) { if !acceptsBranchDrops { drag.cancel() } }
     .onDisappear {
+      drag.cancel()
       memory?.flush()
       position.selecting = false
       if arranging { endArrangement() }

@@ -299,40 +299,50 @@ struct MapHistory {
 
 // The system owns the drag preview, edge scrolling and cancellation. Only the
 // marker observes pointer movement. Never rebuild the tree on a hover update.
-@Observable final class MapDrag {
+@MainActor @Observable final class MapDrag {
   static let type = UTType(exportedAs: "com.broliang.MarginGraph.map-branch")
-  private var token = Data()
-  private var source: UUID?
-  private var targets: MindMapDragTargets?
+  private struct Session {
+    let key: Data
+    let source: UUID
+    let targets: MindMapDragTargets
+  }
+  @ObservationIgnored private var session: Session?
   var marker: MapDrop?
 
   func begin(_ id: UUID, cards: [NoteCard], frames: [UUID: CGRect]) -> NSItemProvider {
     let key = Data(UUID().uuidString.utf8)
-    token = key
-    source = id
-    targets = MindMapDragTargets(draggedID: id, cards: cards, frames: frames, visible: Set(frames.keys))
+    let targets = MindMapDragTargets(draggedID: id, cards: cards, frames: frames, visible: Set(frames.keys))
+    session = Session(key: key, source: id, targets: targets)
     marker = nil
     let provider = NSItemProvider()
     provider.registerDataRepresentation(forTypeIdentifier: Self.type.identifier, visibility: .ownProcess) {
       completion in
-      completion(key, nil)
+      Task { @MainActor in completion(key, nil) }
       return nil
     }
     return provider
   }
 
   func destination(_ point: CGPoint, frames: [UUID: CGRect], scale: CGFloat) -> MapDrop? {
-    targets?.drop(at: point, frames: frames, scale: scale)
+    session?.targets.drop(at: point, frames: frames, scale: scale)
   }
 
-  func finish(_ provider: NSItemProvider, drop: MapDrop, commit: @escaping (UUID, MapDrop) -> Void) -> Bool {
-    guard let source else { return false }
-    let key = token
-    self.source = nil
-    targets = nil
-    provider.loadDataRepresentation(forTypeIdentifier: Self.type.identifier) { data, _ in
-      guard data == key else { return }
-      DispatchQueue.main.async { commit(source, drop) }
+  func cancel() {
+    session = nil
+    marker = nil
+  }
+
+  func finish(_ provider: NSItemProvider, drop: MapDrop, commit: @escaping @MainActor (UUID, MapDrop) -> Void) -> Bool {
+    guard let key = session?.key, provider.hasItemConformingToTypeIdentifier(Self.type.identifier) else { return false }
+    provider.loadDataRepresentation(forTypeIdentifier: Self.type.identifier) { [weak self] data, error in
+      guard error == nil, data == key else { return }
+      // A different window can offer the same type. Consume only our own
+      // lift, once, while its original map is still accepting the drop.
+      Task { @MainActor in
+        guard let self, let current = self.session, current.key == key else { return }
+        self.cancel()
+        commit(current.source, drop)
+      }
     }
     return true
   }

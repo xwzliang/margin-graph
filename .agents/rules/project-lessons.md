@@ -2173,6 +2173,17 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
 
 ### Moving branches across Mac and mobile
 
+- Two iPad windows can offer the same branch type. Clearing the local
+  source before loading the provider let a foreign item consume the
+  pending move. A late completion could also commit a superseded drag.
+  Both failures reproduced with real item providers on the iPhone
+  simulator. Compare the returned token and the active lift on the
+  main actor, then consume the matching session before calling commit.
+  Deliver the provider's completion on the main actor too.
+- A pointer can leave the map and reenter it. Clear just the marker on
+  exit. Discard the session when its canvas disappears, its resting
+  frames change or the map stops accepting drops. Test an invalid parent
+  drop followed by a valid reorder and a single Undo in both orientations.
 - Resolve the final drop against resting frames. Reject the dragged branch
   and its descendants before considering empty paper. Convert the mobile
   drop point through the canvas scale once. Keep hover state in a separate

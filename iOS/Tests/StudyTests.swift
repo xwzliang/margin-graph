@@ -3662,6 +3662,81 @@ extension StudyTests {
     }
   }
 
+  @MainActor func testMapDragRejectsForeignProviderWithoutConsumingOwnMove() async {
+    let topic = UUID()
+    let a = NoteCard(topicId: topic, title: "A")
+    let b = NoteCard(topicId: topic, title: "B")
+    let cards = [a, b]
+    let frames = TreeLayout.layout(cards: cards).frames
+    let drag = MapDrag(), other = MapDrag()
+    let mine = drag.begin(a.id, cards: cards, frames: frames)
+    let foreign = other.begin(a.id, cards: cards, frames: frames)
+    let committed = expectation(description: "Only the originating window's card moved")
+    let drop = MapDrop.child(b.id)
+    _ = drag.finish(foreign, drop: drop) { _, _ in XCTFail("Accepted a drag from another window") }
+    XCTAssertTrue(drag.finish(mine, drop: drop) { id, result in
+      XCTAssertEqual(id, a.id)
+      XCTAssertEqual(result, drop)
+      committed.fulfill()
+    })
+    await fulfillment(of: [committed], timeout: 2)
+    XCTAssertFalse(drag.finish(mine, drop: drop) { _, _ in XCTFail("Replayed a drop") })
+  }
+
+  @MainActor func testMapDragSupersededBeforeProviderReturns() async {
+    let topic = UUID()
+    let a = NoteCard(topicId: topic, title: "A")
+    let b = NoteCard(topicId: topic, title: "B")
+    let cards = [a, b]
+    let frames = TreeLayout.layout(cards: cards).frames
+    let drag = MapDrag()
+    let first = drag.begin(a.id, cards: cards, frames: frames)
+    let stale = expectation(description: "Superseded drop")
+    stale.isInverted = true
+    let current = expectation(description: "Current drop")
+    XCTAssertTrue(drag.finish(first, drop: .child(b.id)) { _, _ in stale.fulfill() })
+    // Both lifts occur on the main actor before it can deliver either result.
+    let second = drag.begin(b.id, cards: cards, frames: frames)
+    XCTAssertTrue(drag.finish(second, drop: .beside(a.id, after: false)) { id, result in
+      XCTAssertEqual(id, b.id)
+      XCTAssertEqual(result, .beside(a.id, after: false))
+      current.fulfill()
+    })
+    await fulfillment(of: [current], timeout: 2)
+    await fulfillment(of: [stale], timeout: 0.15)
+  }
+
+  @MainActor func testMapDragCancellationAndDuplicateDelivery() async throws {
+    let topic = UUID()
+    let a = NoteCard(topicId: topic, title: "A")
+    let b = NoteCard(topicId: topic, title: "B")
+    let cards = [a, b]
+    let frames = TreeLayout.layout(cards: cards).frames
+    let target = try XCTUnwrap(frames[b.id])
+    let point = CGPoint(x: target.midX, y: target.midY)
+    let drag = MapDrag()
+    let old = drag.begin(a.id, cards: cards, frames: frames)
+    drag.marker = drag.destination(point, frames: frames, scale: 1)
+    XCTAssertEqual(drag.marker, .child(b.id))
+    let cancelled = expectation(description: "Cancelled drop")
+    cancelled.isInverted = true
+    XCTAssertTrue(drag.finish(old, drop: .child(b.id)) { _, _ in cancelled.fulfill() })
+    drag.cancel()
+    XCTAssertNil(drag.marker)
+    XCTAssertNil(drag.destination(point, frames: frames, scale: 1))
+    XCTAssertFalse(drag.finish(old, drop: .child(b.id)) { _, _ in cancelled.fulfill() })
+    await fulfillment(of: [cancelled], timeout: 0.15)
+
+    let valid = drag.begin(a.id, cards: cards, frames: frames)
+    let moved = expectation(description: "Only one drop enters history")
+    moved.assertForOverFulfill = true
+    for _ in 0..<2 {
+      _ = drag.finish(valid, drop: .child(b.id)) { _, _ in moved.fulfill() }
+    }
+    await fulfillment(of: [moved], timeout: 2)
+    XCTAssertNil(drag.destination(point, frames: frames, scale: 1))
+  }
+
   func testFreeformHistoryOrdersTitleMoveAndResetAndProtectsLaterMoves() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Freeform history")

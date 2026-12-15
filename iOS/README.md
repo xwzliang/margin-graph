@@ -775,6 +775,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   inserts the branch before or after that card. Drop on empty paper to
   return to the top level. Dropping beyond the last column starts a new
   column. The map opens the destination branch and follows the moved card.
+  Keep the drag in the same map window. Dropping a branch onto itself
+  or one of its children leaves the map and undo history unchanged.
+  If you switch maps or the card layout changes during a drag, lift the
+  card again before moving it.
   The curved arrows undo and redo moves while the notebook stays open.
   VoiceOver offers move up, move down, indent and outdent where applicable.
   Manual order takes precedence over source pages in the affected group.
