@@ -34,12 +34,20 @@ extension Library {
   // Older libraries store a single input directly in Original. Each additional
   // import gets its own directory so identical filenames never overwrite it.
   var originalPackages: [URL] {
-    func children(_ directory: URL) -> [URL] {
-      (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
-                                                   options: .skipsHiddenFiles)) ?? []
+    (try? listedOriginals()) ?? []
+  }
+
+  func listedOriginals() throws -> [URL] {
+    func children(_ directory: URL) throws -> [URL] {
+      try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
+                                                 options: .skipsHiddenFiles)
     }
-    return children(originals).flatMap { url in
-      url.hasDirectoryPath ? children(url) : [url]
+    return try children(originals).flatMap { url in
+      if url.hasDirectoryPath {
+        try Self.checkOriginalDirectory(url)
+        return try children(url)
+      }
+      return [url]
     }.sorted { $0.path < $1.path }
   }
 

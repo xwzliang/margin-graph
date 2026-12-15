@@ -4,6 +4,7 @@
 import argparse
 from contextlib import closing, contextmanager
 from pathlib import Path
+import hashlib
 import json
 import plistlib
 import re
@@ -287,7 +288,38 @@ def copy_history(copy, history, source, output, identifier, digest, raw, active,
     return missing
 
 
-def transfer(source, output, *, restore=False, media=(), documents=()):
+def copy_originals(root, output):
+    """Carry only the mobile imports listed in the transfer, never sibling files."""
+    index = root / "Originals.json"
+    originals = root / "Original"
+    if not regular(index) or index.stat().st_size > 4 * 1024 * 1024:
+        raise ValueError("Expected a mobile Originals.json file")
+    manifest = index.read_bytes()
+    entries = json.loads(manifest)
+    if not isinstance(entries, list) or not entries or originals.is_symlink() or not originals.is_dir():
+        raise ValueError("Invalid original import list or directory")
+    for entry in entries:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        if not isinstance(path, list) or len(path) not in (1, 2) or any(
+                not isinstance(p, str) or not p or p.startswith(".") or "/" in p or "\\" in p or "\x00" in p
+                for p in path):
+            raise ValueError("Invalid original import name")
+        source = originals.joinpath(*path)
+        if source.parent.is_symlink() or not regular(source):
+            raise ValueError("Invalid original import file")
+        target = (output / "Original").joinpath(*path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256()
+        with source.open("rb") as src, target.open("xb") as dest:
+            while chunk := src.read(1024 * 1024):
+                digest.update(chunk)
+                dest.write(chunk)
+        if digest.hexdigest() != entry.get("sha256"):
+            raise ValueError("Original MarginNote file has changed")
+    (output / "Originals.json").write_bytes(manifest)
+
+
+def transfer(source, output, *, restore=False, media=(), documents=(), include_originals=False):
     source = source.resolve(strict=True)
     output = output.absolute()
     database = source / "MarginGraph.sqlite" if restore else source
@@ -320,6 +352,8 @@ def transfer(source, output, *, restore=False, media=(), documents=()):
     try:
         (output / "Sources").mkdir()
         (output / "Media").mkdir()
+        if include_originals or (restore and (source / "Originals.json").exists()):
+            copy_originals(database.parent, output)
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as original, \
                 closing(sqlite3.connect(output / "MarginGraph.sqlite")) as copy:
             original.backup(copy)
@@ -406,10 +440,12 @@ if __name__ == "__main__":
                         help="Card image directory or MarginNote database when packing, repeat as needed")
     parser.add_argument("--documents", action="append", type=Path, default=[],
                         help="Additional Mac converted PDF directory when packing, repeat as needed")
+    parser.add_argument("--include-originals", action="store_true",
+                        help="Repack original mobile imports listed in Originals.json, including older private notes")
     args = parser.parse_args()
     try:
         missing = transfer(args.source, args.output, restore=args.action == "restore",
-                           media=args.media, documents=args.documents)
+                           media=args.media, documents=args.documents, include_originals=args.include_originals)
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))
     print(f"Created {args.output}. Unavailable sources or images: {missing}")

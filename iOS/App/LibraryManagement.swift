@@ -259,12 +259,13 @@ struct LibraryAliasLayout: Layout {
 /// sidebar moves to the navigation bar during rotation or window resizing.
 struct ShelfLibraryMenu: View {
   enum Action {
-    case backup, manage, importDocument, help, create, importFolder, exportFolder, snapshot, shareDatabase
+    case backup, manage, importDocument, help, create, importFolder, snapshot, shareDatabase
+    case exportFolder(includeOriginals: Bool)
     case open(Library), shareOriginal(URL)
   }
 
   private enum Page {
-    case main, libraries, transfers, originals
+    case main, libraries, transfers, originals, export
   }
 
   @EnvironmentObject private var store: Store
@@ -312,6 +313,7 @@ struct ShelfLibraryMenu: View {
                 libraries
               case .transfers: transfers
               case .originals: packages
+              case .export: exportOptions
               }
             }
           }
@@ -416,9 +418,21 @@ struct ShelfLibraryMenu: View {
       }
     }
     row("Import library folder", "folder") { choose(.importFolder) }
-    row("Export library with files", "folder.badge.plus") { choose(.exportFolder) }
+    row("Export library with files", "folder.badge.plus", submenu: !originals.isEmpty) {
+      if originals.isEmpty { choose(.exportFolder(includeOriginals: false)) } else { page = .export }
+    }
     row("Import SQLite snapshot", "square.and.arrow.down") { choose(.snapshot) }
     row("Share database snapshot", "square.and.arrow.up") { choose(.shareDatabase) }
+  }
+
+  @ViewBuilder private var exportOptions: some View {
+    back("Export library with files", to: .transfers)
+    divider
+    row("Without original imports", "folder") { choose(.exportFolder(includeOriginals: false)) }
+    row("Include original imports", "archivebox") { choose(.exportFolder(includeOriginals: true)) }
+    Text("Both include your edits. Original MarginNote files can also contain deleted notes and private attachments.")
+      .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      .padding(.horizontal, 10).padding(.vertical, 6)
   }
 
   @ViewBuilder private var packages: some View {

@@ -2130,6 +2130,20 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   scope or hides page numbers. Test byte equality after reading and reopen,
   then reimport an edited export and check its actual text.
 
+### Transferring native mobile originals
+
+- A mobile package receipt only identifies an original. The SQLite snapshot
+  cannot recreate unknown attachments from that receipt. Keep the direct
+  Original/name layout and later import directories distinct even when two
+  archives have the same name. Offer an explicit choice because originals
+  can contain private or deleted material.
+- Copy only indexed, regular files, verify their streaming SHA-256 hashes
+  and reject links and path components that leave the import directory.
+  Install the originals before resolving missing images. Test a round trip
+  through the Mac helper with and without originals. Verify unchanged
+  package bytes separately from the edited notebook and check rollback
+  after a corrupt or missing input.
+
 ### Verifying images from native mobile imports
 
 - **Trap** Native import converts an image to PNG and replaces its

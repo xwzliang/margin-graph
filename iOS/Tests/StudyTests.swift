@@ -5789,6 +5789,80 @@ extension StudyTests {
     return try Data(contentsOf: file.url)
   }
 
+  @MainActor func testOriginalImportsTravelOnlyWhenSelected() async throws {
+    let input = try sampleMarginNote(in: library.root, extraPath: "Unknown/attachment.bin")
+    let original = try Data(contentsOf: input)
+    let source = Library(stagingIn: library.root)
+    let (db, _) = try await source.importMarginNote(input)
+    let book = try XCTUnwrap(db.allDocuments().first)
+    let topic = try XCTUnwrap(db.allTopics().first)
+    var card = try XCTUnwrap(db.cardsForTopic(id: topic.id).first { $0.title == "Archive card" })
+    let key = try XCTUnwrap(card.highlightPicHash)
+    let image = try Data(contentsOf: XCTUnwrap(source.imageURL(key)))
+    let fm = FileManager.default
+    // A later import can have the same filename and a different payload.
+    let later = source.originals.appending(path: "2026-10-01T00:00:00.000Z_" + UUID().uuidString)
+    try fm.createDirectory(at: later, withIntermediateDirectories: false)
+    let other = try Data(contentsOf: sampleMarginNote(in: library.root, extraPath: "Other/attachment.bin"))
+    try other.write(to: later.appending(path: input.lastPathComponent))
+    let (ordinary, _) = try source.exportFolder(db: db, into: library.root)
+    XCTAssertFalse(fm.fileExists(atPath: ordinary.appending(path: "Original").path))
+    XCTAssertFalse(fm.fileExists(atPath: ordinary.appending(path: "Originals.json").path))
+    let plain = Library(stagingIn: library.root)
+    _ = try plain.importFolder(ordinary)
+    XCTAssertTrue(plain.originalPackages.isEmpty)
+
+    let (folder, missing) = try source.exportFolder(db: db, into: library.root, includeOriginals: true)
+    XCTAssertEqual(missing, 0)
+    try fm.removeItem(at: folder.appending(path: "Media/" + key))
+    try Data([1]).write(to: folder.appending(path: "Original/unlisted.zip"))
+    let destination = Library(stagingIn: library.root)
+    let (restored, unavailable) = try destination.importFolder(folder)
+    XCTAssertEqual(unavailable, 0)
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(destination.imageURL(key))), image)
+    XCTAssertEqual(destination.originalPackages.count, 2)
+    XCTAssertEqual(try Data(contentsOf: destination.originals.appending(path: input.lastPathComponent)), original)
+    XCTAssertEqual(try Data(contentsOf: destination.originals.appending(path: later.lastPathComponent)
+      .appending(path: input.lastPathComponent)), other)
+    XCTAssertEqual(try exportedBytes(.document(book.id), library: destination, db: restored), original)
+    card.notesText = "Keep this edit"
+    try restored.updateCard(card)
+    let (again, _) = try destination.exportFolder(db: restored, into: library.root, includeOriginals: true)
+    let edited = Library(stagingIn: library.root)
+    let (final, _) = try edited.importFolder(again)
+    XCTAssertEqual(try final.getCard(id: card.id)?.notesText, card.notesText)
+    XCTAssertNotEqual(try exportedBytes(.document(book.id), library: edited, db: final), original)
+    XCTAssertEqual(try Data(contentsOf: edited.originals.appending(path: input.lastPathComponent)), original)
+  }
+
+  func testOriginalImportRejectsCorruptionAndLinks() throws {
+    let db = try Database(inMemory: true)
+    let fm = FileManager.default
+    try fm.createDirectory(at: library.originals, withIntermediateDirectories: true)
+    let file = library.originals.appending(path: "Notes #1.marginnotes")
+    try Data([1, 2]).write(to: file)
+    let (folder, _) = try library.exportFolder(db: db, into: library.root, includeOriginals: true)
+    let archive = folder.appending(path: "Original/Notes #1.marginnotes")
+    let destination = Library(stagingIn: library.root)
+    func reject() {
+      XCTAssertThrowsError(try destination.importFolder(folder))
+      XCTAssertFalse(fm.fileExists(atPath: destination.root.path))
+    }
+    try Data([3, 4]).write(to: archive)
+    reject()
+    try fm.removeItem(at: archive)
+    reject()
+    try fm.createSymbolicLink(at: archive, withDestinationURL: file)
+    reject()
+    let index = folder.appending(path: "Originals.json")
+    let digest = SHA256.hash(data: Data([1, 2])).map { String(format: "%02x", $0) }.joined()
+    for path in [["..", "Notes #1.marginnotes"], ["file/name"], ["/tmp"], ["a", "b", "c"]] {
+      try JSONSerialization.data(withJSONObject: [["path": path, "sha256": digest]]).write(to: index)
+      reject()
+    }
+    XCTAssertEqual(try Data(contentsOf: file), Data([1, 2]))
+  }
+
   @MainActor func testExactPackageSurvivesReopenAndReadingButNotEdits() async throws {
     let input = try sampleMarginNote(in: library.root, extraPath: "Unknown/field.bin")
     let original = try Data(contentsOf: input)

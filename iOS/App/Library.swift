@@ -704,7 +704,7 @@ struct MobileApp: App {
     }
   }
 
-  func transfer(_ folder: URL, exporting: Bool) {
+  func transfer(_ folder: URL, exporting: Bool, includeOriginals: Bool = false) {
     guard let db, !busy else { return }
     let current = library
     busy = true
@@ -715,7 +715,7 @@ struct MobileApp: App {
         let message: String
         if exporting {
           let result = try await Task.detached {
-            try withFile(folder) { try current.exportFolder(db: db, into: folder) }
+            try withFile(folder) { try current.exportFolder(db: db, into: folder, includeOriginals: includeOriginals) }
           }.value
           missing = result.1
           message = "Saved " + result.0.lastPathComponent + "."
@@ -785,8 +785,8 @@ struct Shelf: View {
   @State private var deliveredWindow = false
   @EnvironmentObject var store: Store
   @State private var picking = false
-  private enum Selection {
-    case source, shelfBook, snapshot, importFolder, exportFolder
+  private enum Selection: Equatable {
+    case source, shelfBook, snapshot, importFolder, exportFolder(UUID, includeOriginals: Bool)
     var types: [UTType] {
       switch self {
       case .source, .shelfBook: return MobileEBook.importTypes
@@ -876,7 +876,7 @@ struct Shelf: View {
     case .create: creating = "library"
     case .shareOriginal(let url): shareOriginal(url)
     case .importFolder: importLibrary(.importFolder)
-    case .exportFolder: importLibrary(.exportFolder)
+    case .exportFolder(let originals): importLibrary(.exportFolder(store.library.id, includeOriginals: originals))
     case .snapshot: importLibrary(.snapshot)
     case .shareDatabase:
       store.run {
@@ -1200,8 +1200,10 @@ struct Shelf: View {
               }
             }
           case .snapshot: store.load(url, snapshot: true)
-          case .importFolder, .exportFolder:
-            store.transfer(url, exporting: selection == .exportFolder)
+          case .importFolder: store.transfer(url, exporting: false)
+          case .exportFolder(let id, let originals):
+            guard id == store.library.id else { throw DatabaseError.open("The active library changed. Choose Export again.") }
+            store.transfer(url, exporting: true, includeOriginals: originals)
           }
         }
       }

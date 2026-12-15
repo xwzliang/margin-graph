@@ -1075,6 +1075,18 @@ can still be attached individually with **Locate source**.
 select a destination in Files, and import the resulting MarginGraph folder
 on the other device. The app reports unavailable files, including historical PDFs.
 
+If you imported MarginNote files on mobile, choose **Without original imports**
+for the working library or **Include original imports** to keep the original
+inputs too. Both choices keep current edits, books and card images. The
+second can also include older private notes, deleted content and attachments
+from every import. Allow additional space for those complete files.
+This choice applies only to separate mobile imports. Archives already
+embedded in the database travel with either option.
+
+Keep the **Original** directory and **Originals.json** together when included.
+Import verifies each listed file before opening the library. If a listed file
+is missing or has changed, copy the complete folder again.
+
 **Mobile to Mac** — Copy the exported folder to the Mac and restore it to a
 new permanent location. The helper updates paths in the new database for
 the included books. Keep the restored directory in place and open its
@@ -1083,6 +1095,14 @@ previous paths and may need relinking.
 
 ```sh
 python3 scripts/mobile-library.py restore "/path/to/MarginGraph-export" "/path/to/Restored study"
+```
+
+Restore keeps any included original imports alongside the Mac library.
+To take them back to mobile, explicitly include them when packing the restored
+library. The helper copies only the files listed in Originals.json.
+
+```sh
+python3 scripts/mobile-library.py pack "/path/to/Restored study/MarginGraph.sqlite" "/path/to/Full copy" --include-originals
 ```
 
 ### Import MarginNote 3 directly
@@ -1136,7 +1156,7 @@ or the system converts it to different PNG bytes.
 **Library Tools… → Share original MarginNote file** returns the exact input, including native
 metadata. If several files were imported, select the original from the
 submenu. Originals exclude subsequent edits. Use **Export library with files**
-to transfer edits and share the original separately if needed. Allow space
+and **Include original imports** to transfer both together. Allow space
 for the retained input, unpacked contents and working database. Use the Mac
 for directory backups.
 

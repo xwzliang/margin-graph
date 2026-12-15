@@ -8757,6 +8757,40 @@ extension MobileTests {
     app.buttons["Library Tools…"].tap()
     XCTAssertTrue(app.buttons["Share original MarginNote file"].waitForExistence(timeout: 5))
   }
+
+  func testOriginalImportChoicesStayInsideShelf() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    device.orientation = .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleNativeRecovery"]
+    app.launch()
+    XCTAssertTrue(app.buttons["folder-Notebook"].waitForExistence(timeout: 12))
+    openStudy(app)
+    openShelfMenu("Libraries", in: app)
+    app.buttons["Library Tools…"].tap()
+    app.buttons["Export library with files"].tap()
+    let panel = app.scrollViews["shelf.libraryMenu"].firstMatch
+    for landscape in [false, true] {
+      if landscape { device.orientation = .landscapeLeft }
+      for label in ["Back from Export library with files", "Without original imports", "Include original imports"] {
+        let button = app.buttons[label].firstMatch
+        let visible = NSPredicate { _, _ in
+          guard button.exists, button.isHittable, panel.exists else { return false }
+          return (app.frame.width > app.frame.height) == landscape && app.frame.contains(panel.frame)
+            && panel.frame.insetBy(dx: -1, dy: -1).contains(button.frame) && button.frame.height >= 44
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visible, object: app)],
+                                      timeout: 6), .completed, label)
+      }
+      captureNotebookShelf(landscape ? "Original imports landscape" : "Original imports portrait")
+    }
+    app.buttons["Back from Export library with files"].tap()
+    XCTAssertTrue(app.buttons["Export library with files"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Include original imports"].exists)
+  }
 }
 
 extension MobileTests {

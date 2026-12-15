@@ -649,7 +649,68 @@ extension Library {
     }
   }
 
-  func exportFolder(db: Database, into parent: URL) throws -> (URL, Int) {
+  // Native import receipts refer to Original/name or Original/import-id/name.
+  // Preserve both layouts, including repeated filenames. Never copy an entire
+  // folder from Files or treat an absolute path in a database as an input.
+  private struct OriginalFile: Codable {
+    let path: [String]
+    let sha256: String
+  }
+
+  static func checkOriginalDirectory(_ directory: URL) throws {
+    let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+    guard values.isDirectory == true, values.isSymbolicLink != true else {
+      throw DatabaseError.open("Invalid original import directory.")
+    }
+  }
+
+  private static func copyOriginal(_ path: [String], from input: URL, to output: URL) throws -> OriginalFile {
+    try Task.checkCancellation()
+    guard (1...2).contains(path.count), path.allSatisfy({
+      !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("/") && !$0.contains("\\") && !$0.contains("\0")
+    }), let name = path.last else { throw DatabaseError.open("Invalid original import name.") }
+    let source = path.count == 2 ? input.appendingPathComponent(path[0], isDirectory: true) : input
+    let target = path.count == 2 ? output.appendingPathComponent(path[0], isDirectory: true) : output
+    if path.count == 2 { try checkOriginalDirectory(source) }
+    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+    let file = target.appendingPathComponent(name)
+    try copyFile(source.appendingPathComponent(name), to: file)
+    let hash = try ImportedPackageStore.fileDigest(file).map { String(format: "%02x", $0) }.joined()
+    return OriginalFile(path: path, sha256: hash)
+  }
+
+  private func exportOriginals(to folder: URL) throws {
+    try Self.checkOriginalDirectory(originals)
+    let destination = folder.appending(path: "Original")
+    let entries = try listedOriginals().map { file in
+      let path = Array(file.pathComponents.dropFirst(originals.pathComponents.count))
+      return try Self.copyOriginal(path, from: originals, to: destination)
+    }
+    guard !entries.isEmpty else { throw DatabaseError.open("No original imports are available.") }
+    let data = try JSONEncoder().encode(entries)
+    guard data.count <= 4 * 1024 * 1024 else { throw DatabaseError.open("Too many original imports.") }
+    try data.write(to: folder.appending(path: "Originals.json"))
+  }
+
+  private func importOriginals(from folder: URL) throws {
+    let index = folder.appending(path: "Originals.json")
+    guard FileManager.default.fileExists(atPath: index.path) else { return }
+    try Self.checkRegularFile(index)
+    guard let size = try index.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 4 * 1024 * 1024 else {
+      throw DatabaseError.open("Invalid original import list.")
+    }
+    let entries = try JSONDecoder().decode([OriginalFile].self, from: Data(contentsOf: index))
+    let source = folder.appending(path: "Original")
+    try Self.checkOriginalDirectory(source)
+    for entry in entries {
+      let copy = try Self.copyOriginal(entry.path, from: source, to: originals)
+      guard copy.sha256 == entry.sha256 else {
+        throw DatabaseError.open("An original MarginNote file has changed. Copy the complete library folder again.")
+      }
+    }
+  }
+
+  func exportFolder(db: Database, into parent: URL, includeOriginals: Bool = false) throws -> (URL, Int) {
     let fm = FileManager.default
     let name = "MarginGraph-" + UUID().uuidString.prefix(8)
     let staging = parent.appending(path: name + ".partial", directoryHint: .isDirectory)
@@ -663,6 +724,7 @@ extension Library {
       try Self.copyFile(snapshot.url, to: staging.appending(path: "MarginGraph.sqlite"))
       // Resolve the active PDF and its history from the exact exported snapshot.
       let missing = try transferAssets(db: Database(url: snapshot.url), folder: staging, exporting: true)
+      if includeOriginals { try exportOriginals(to: staging) }
       try fm.moveItem(at: staging, to: output)
       return (output, missing)
     } catch {
@@ -677,6 +739,7 @@ extension Library {
     try fm.createDirectory(at: root, withIntermediateDirectories: false)
     do {
       let db = try openDatabase(copy: folder.appending(path: "MarginGraph.sqlite"))
+      try importOriginals(from: folder)
       return (db, try transferAssets(db: db, folder: folder, exporting: false))
     } catch {
       try? fm.removeItem(at: root)

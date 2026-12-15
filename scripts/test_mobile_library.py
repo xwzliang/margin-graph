@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import json
 import plistlib
@@ -13,6 +14,51 @@ transfer = runpy.run_path(str(Path(__file__).with_name("mobile-library.py")))["t
 
 
 class TransferTests(unittest.TestCase):
+    def test_original_mobile_imports_round_trip_only_when_requested(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "mobile"
+            originals = folder / "Original"
+            (originals / "later").mkdir(parents=True)
+            with sqlite3.connect(folder / "MarginGraph.sqlite") as db:
+                db.executescript("""
+                    CREATE TABLE documents(id TEXT, file_path TEXT, document_type TEXT, md5 TEXT);
+                    CREATE TABLE cards(highlight_pic_hash TEXT);
+                """)
+            db.close()
+            files = {"Notes #1.marginpkg": b"old" * 500000, "later/Notes #1.marginpkg": b"new"}
+            entries = []
+            for name, payload in files.items():
+                (originals / name).write_bytes(payload)
+                entries.append(dict(path=name.split("/"), sha256=hashlib.sha256(payload).hexdigest()))
+            (originals / "unlisted.zip").write_bytes(b"private")
+            index = folder / "Originals.json"
+            index.write_text(json.dumps(entries))
+            restored = root / "restored"
+            self.assertEqual(transfer(folder, restored, restore=True), 0)
+            self.assertEqual(transfer(restored / "MarginGraph.sqlite", root / "ordinary"), 0)
+            self.assertFalse((root / "ordinary/Original").exists())
+            self.assertFalse((root / "ordinary/Originals.json").exists())
+            self.assertEqual(transfer(restored / "MarginGraph.sqlite", root / "full", include_originals=True), 0)
+            for base in [restored, root / "full"]:
+                self.assertFalse((base / "Original/unlisted.zip").exists())
+                self.assertEqual((base / "Originals.json").read_bytes(), index.read_bytes())
+                for name, payload in files.items():
+                    self.assertEqual((base / "Original" / name).read_bytes(), payload)
+
+            def reject():
+                with self.assertRaises((ValueError, OSError)):
+                    transfer(folder, root / "bad", restore=True)
+                self.assertFalse((root / "bad").exists())
+
+            (originals / "linked").symlink_to(originals / "later")
+            for path in [["..", "Notes #1.marginpkg"], ["linked", "Notes #1.marginpkg"], ["/tmp"], ["a/b"]]:
+                index.write_text(json.dumps([dict(entries[1], path=path)]))
+                reject()
+            index.write_text(json.dumps(entries))
+            (originals / "later/Notes #1.marginpkg").write_bytes(b"bad")
+            reject()
+
     def test_embedded_images_in_backup_and_retained_package(self):
         png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
         wrapped = plistlib.dumps({"$objects": ["$null", b"not a picture", png]}, fmt=plistlib.FMT_BINARY)

@@ -46,6 +46,10 @@ enum ImportedPackageStore {
     }
 
     static func fileHash(_ url: URL) throws -> String {
+        try fileDigest(url).description
+    }
+
+    static func fileDigest(_ url: URL) throws -> SHA256.Digest {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         var hash = SHA256()
@@ -53,7 +57,7 @@ enum ImportedPackageStore {
             try Task.checkCancellation()
             hash.update(data: chunk)
         }
-        return hash.finalize().description
+        return hash.finalize()
     }
 
     static func snapshot(document: Document, topicIDs: [UUID], database: Database, fileHash: String) throws -> Data {
