@@ -1338,6 +1338,10 @@ The study menu imports the file or directory selected in its open panel. Return 
   independent of that task. Check the tab, action and row insets from the
   pane edge because a native list cell can include the row padding in its
   accessibility frame.
+- **Reference header height**: A wide, short window puts Literature Folder
+  in the file action row, leaving two rows above the detail pane. A taller
+  window uses three. Check the available height as well as the width when
+  verifying the restored selection beside the search field.
 - **Reference selection during search**: Resolve the detail by citation key
   against the active file. Filter only the list. On Mac, searching down to zero
   results leaves the selected entry and Study actions open. Exercise that state

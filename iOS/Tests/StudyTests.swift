@@ -5459,7 +5459,11 @@ extension StudyTests {
         .map { $0.convert($0.bounds, to: window) }
       let detail = try XCTUnwrap(panes.first { $0.minX > window.bounds.width * 0.4 && $0.height > 100 })
       let search = field.convert(field.bounds, to: window)
-      XCTAssertGreaterThanOrEqual(detail.minY, window.safeAreaInsets.top + 3 * 44 - 1)
+      // The landscape phone shares Literature Folder with the file
+      // actions. Taller windows put it in its own 44-point row.
+      let short = window.bounds.inset(by: window.safeAreaInsets).height < 500
+      let headerRows: CGFloat = short ? 2 : 3
+      XCTAssertGreaterThanOrEqual(detail.minY, window.safeAreaInsets.top + headerRows * 44 - 1)
       XCTAssertLessThanOrEqual(detail.minY, search.midY)
       XCTAssertGreaterThanOrEqual(detail.minX, search.maxX)
     }
