@@ -210,7 +210,7 @@ struct Study: View {
   let cards: [NoteCard]
   let links: [CardLink]
   let map: Bool
-  let selected: UUID?
+  @Binding var selected: UUID?
   let matchIDs: Set<UUID>
   let search: MapSearch
   let select: (NoteCard) -> Void
@@ -308,7 +308,13 @@ struct Study: View {
         width: width, height: height, selection: selection, search: search, searchJump: searchJump,
         zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: freeform, toolbarID: $toolbarID, action: perform, position: position,
-        resetPosition: { edits?.move($0, nil) }, clearTitle: { position.titleCard = nil; if edits != nil { keys.select() } },
+        resetPosition: { edits?.move($0, nil) },
+        deselect: {
+          position.titleCard = nil
+          toolbarID = nil
+          selected = nil
+          if edits != nil { keys.select() }
+        },
         newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
       ) {
         scale in
@@ -1805,7 +1811,7 @@ private struct ZoomCanvas<Content: View>: View {
   let action: (UUID, MapCardAction) -> Void
   let position: MapScrollPosition
   let resetPosition: (NoteCard) -> Void
-  let clearTitle: () -> Void
+  let deselect: () -> Void
   let newNote: (CGPoint, CGPoint) -> Void
   @ViewBuilder let content: (CGFloat) -> Content
   @Environment(\.displayScale) private var displayScale
@@ -1907,7 +1913,7 @@ private struct ZoomCanvas<Content: View>: View {
                 else { MapPaperMenuGesture { menu = MenuTarget(point: geometry.canvasPoint($0)) } }
               }
               .contentShape(Rectangle())
-              .onTapGesture { clearTitle(); toolbarID = nil }
+              .onTapGesture(perform: deselect)
               .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
                 let point = geometry.canvasPoint(tap.location)
                 newNote(point, viewportPoint(point, scale: scale))
@@ -1992,7 +1998,9 @@ private struct ZoomCanvas<Content: View>: View {
           // scaled anchor when a hidden result folds away and focus returns.
           .onChange(of: freeform) { center(search.current ?? focus, proxy, geometry) }
           .onChange(of: focus) { _, id in
-            if id != search.current { revealFocus(id, proxy, geometry) }
+            // The first card is a fallback for navigation, not a new target
+            // when a tap on blank paper clears the selection.
+            if selection != nil, id != search.current { revealFocus(id, proxy, geometry) }
           }
           .task(id: position.placement) {
             guard let placement = position.placement else { return }
@@ -2009,7 +2017,7 @@ private struct ZoomCanvas<Content: View>: View {
           }
           .onChange(of: editingTitleID) { _, id in
             if id != nil { titleViewportHeight = viewportSize.height }
-            center(id ?? focus, proxy, geometry)
+            center(id ?? selection, proxy, geometry)
             if id == nil, titleViewportHeight == viewportSize.height { titleViewportHeight = nil }
           }
           .onChange(of: history.revision) { revealFocus(focus, proxy, geometry) }

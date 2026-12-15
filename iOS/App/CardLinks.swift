@@ -538,7 +538,7 @@ struct LinkedMapPreview: View {
         }.accessibilityLabel("Center Linked Note")
       }.padding(.horizontal, 12)
       Divider()
-      Study(position: position, cards: cards, links: ReferenceLinkGeometry.displayed(explicit: links, text: textLinks, selected: selected), map: true, selected: selected,
+      Study(position: position, cards: cards, links: ReferenceLinkGeometry.displayed(explicit: links, text: textLinks, selected: selected), map: true, selected: $selected,
             matchIDs: [], search: focus, select: { show($0.id) }, toolbarID: .constant(nil),
             edits: nil, fold: { card in
               if let index = cards.firstIndex(where: { $0.id == card.id }) { cards[index].isFolded.toggle() }

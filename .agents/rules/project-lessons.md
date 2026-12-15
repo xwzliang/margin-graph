@@ -2235,6 +2235,15 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   one page at a time. Preserve each image’s dimensions, resolution and
   orientation so scans and landscape spreads retain their shape.
 
+### MindMap selection on blank paper
+
+The floating toolbar and the selected card have different lifetimes. A tap on
+blank paper must clear both the toolbar and the notebook's selection, including
+in a linked notebook with no toolbar. Keep the gesture on the background so
+pans and card taps still work. When selection becomes nil, avoid scrolling to
+the first card used as a keyboard navigation fallback. Check the card's
+accessibility selection trait as well as toolbar visibility after a paper tap.
+
 ## EPUB import and reading appearance
 
 - Share the XML reading order, typography controls and CSS across platforms.

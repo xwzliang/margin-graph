@@ -7069,6 +7069,40 @@ extension MobileTests {
     XCTAssertTrue(button("Edit selected card").isHittable)
   }
 
+  func testMapTapBlankPaperClearsSelection() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
+    app.launch()
+    let book = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 8))
+    book.tap()
+    chooseStudyMode("Map", in: app)
+    let card = app.buttons["Active recall"].firstMatch
+    let toolbar = app.buttons["Edit selected card"].firstMatch
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 6))
+    card.tap()
+    XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
+    XCTAssertTrue(card.isSelected)
+    captureNotebookShelf("Map selected")
+
+    let paper = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2))
+    paper.press(forDuration: 0.1, thenDragTo: paper.withOffset(CGVector(dx: 0, dy: 55)),
+                withVelocity: .slow, thenHoldForDuration: 0.4)
+    XCTAssertTrue(card.isSelected)
+    let before = card.frame
+    paper.tap()
+    XCTAssertTrue(toolbar.waitForNonExistence(timeout: 3))
+    captureNotebookShelf("Map deselected")
+    XCTAssertFalse(card.isSelected)
+    XCTAssertEqual(card.frame.midX, before.midX, accuracy: 2)
+    XCTAssertEqual(card.frame.midY, before.midY, accuracy: 2)
+    card.tap()
+    XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
+    XCTAssertTrue(card.isSelected)
+  }
+
   func testMapCardActions() {
     continueAfterFailure = false
     let app = XCUIApplication()

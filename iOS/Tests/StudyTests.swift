@@ -190,7 +190,7 @@ final class StudyTests: XCTestCase {
       let card: NoteCard
       @State private var zoom: CGFloat = 1
       var body: some View {
-        Study(position: position, cards: [card], links: [], map: true, selected: card.id, matchIDs: [],
+        Study(position: position, cards: [card], links: [], map: true, selected: .constant(card.id), matchIDs: [],
               search: MapSearch(), select: { _ in }, toolbarID: .constant(nil), edits: nil, fold: { _ in },
               zoom: $zoom, overviewExpanded: .constant(false), query: .constant(""))
       }
