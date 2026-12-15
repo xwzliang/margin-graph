@@ -11463,7 +11463,9 @@ extension MobileTests {
     app.launchArguments = ["-isolatedStudyTest", "-sampleWord"]
     app.launchEnvironment["MG_TEST_DOCX"] = try Data(contentsOf: source).base64EncodedString()
     app.launch()
-    app.buttons["book-Tide survey"].tap()
+    let book = app.buttons["book-Tide survey"]
+    XCTAssertTrue(book.wait(for: \.isHittable, toEqual: true, timeout: 20))
+    book.tap()
     let toolbar = app.descendants(matching: .any)["document.toolbar"].firstMatch
     let anchor = app.buttons["Table of contents"].firstMatch
     let panel = app.descendants(matching: .any)["pdf.contents"].firstMatch
@@ -11472,6 +11474,7 @@ extension MobileTests {
       tapVisibleCenter(anchor, in: app)
       XCTAssertTrue(panel.waitForExistence(timeout: 5))
     }
+    XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
     let bounds = toolbar.frame
     open()
     let first = panel.buttons["Tide survey"]

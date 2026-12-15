@@ -4286,6 +4286,11 @@ disappears before tapping a book behind the dialog.
 
 ### Document shelf artwork and touch targets
 
+The Word sample imports asynchronously. A successful UI test launch
+can still show a disabled shelf with “Copying…” while the document
+renders. Wait for the book to become hittable before opening it, then
+wait for the document toolbar before measuring the contents panel.
+
 An adaptive grid column can be wider than the cover. Center the 148-point
 card in its column on both platforms. Give the mobile ellipsis its own
 44-point square below the title, with the visible glyph inset 4 points
