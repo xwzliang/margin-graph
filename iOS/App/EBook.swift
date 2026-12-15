@@ -491,8 +491,14 @@ extension TypographyOptions {
 }
 
 extension MobileEBook {
-  static let importTypes: [UTType] = [.pdf, .epub, .movie, .audio, .plainText, .rtf, .html, .webArchive, .zip]
-    + ["md", "markdown", "text", "fb2", "zfb2", "cbz", "xhtml", "docx"].compactMap { UTType(filenameExtension: $0) }
+  static let importTypes: [UTType] = {
+    var types: [UTType] = [.pdf, .epub, .movie, .audio, .plainText, .rtf, .html, .webArchive, .zip]
+      + ["md", "markdown", "text", "fb2", "zfb2", "cbz", "xhtml", "docx"].compactMap { UTType(filenameExtension: $0) }
+    // Some devices declare FictionBook as public.content only. Keep both
+    // that identifier and the file type returned by the public.data lookup.
+    if let fb2 = UTType("org.fictionbook.fb2"), !types.contains(fb2) { types.append(fb2) }
+    return types
+  }()
 
   static func hash(_ url: URL) throws -> String {
     let file = try FileHandle(forReadingFrom: url)

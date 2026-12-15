@@ -9874,6 +9874,38 @@ extension MobileTests {
     XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
   }
 
+  @MainActor func testOpenInFictionBook() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    let file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".fb2")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let original = Data("""
+    <?xml version="1.0" encoding="utf-8"?>
+    <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+    <description><title-info><book-title>Atlas &amp; Tide</book-title></title-info></description>
+    <body><section><title><p>Departure</p></title><p>The voyage begins.</p></section>
+    <section><title><p>Landfall</p></title><p>Harbour lights.</p></section></body>
+    </FictionBook>
+    """.utf8)
+    try original.write(to: file)
+    app.launch()
+    XCTAssertTrue(app.buttons["book-Field notes"].waitForExistence(timeout: 15))
+    sendFile(file, to: app)
+    let tab = app.buttons["Document tab Atlas & Tide"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 30), app.debugDescription)
+    let contents = app.buttons["Table of contents"].firstMatch
+    XCTAssertTrue(contents.waitForExistence(timeout: 5))
+    tapVisibleCenter(contents, in: app)
+    let chapter = app.buttons["Landfall"].firstMatch
+    XCTAssertTrue(chapter.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(chapter.frame))
+    chapter.tap()
+    XCTAssertTrue(app.otherElements["Harbour lights."].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertEqual(try Data(contentsOf: file), original)
+    captureNotebookShelf("Shared FictionBook")
+  }
+
   @MainActor func testOpenInMarkedPDF() throws {
     continueAfterFailure = false
     let device = XCUIDevice.shared

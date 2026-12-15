@@ -4093,6 +4093,19 @@ scan. Skipping a slow scan must discard its late result while preserving
 the source and its annotations. Test skipping one marked file and accepting
 the next in a drop containing duplicate bytes.
 
+### Accept the registered FictionBook type on mobile
+
+On the Mini, org.fictionbook.fb2 conformed only to public.content.
+The default filename lookup requires public.data, so it returned a
+dynamic identifier and missed providers offering the registered type.
+Include both specific identifiers in the shared Files, Open Document
+and drop list. Keep the share-sheet registration narrow.
+
+To reproduce on a clean simulator, export org.fictionbook.fb2 under
+public.content alone in a temporary test host. Check the registered
+identifier and the default lookup independently. Drop an extensionless
+file with only the registered type and verify the retained source bytes.
+
 ### Distinguish MarginNote backup packages from ZIP files
 
 MarginNote 3 exports com.qreader.marginnote.marginbackupall as a

@@ -2102,13 +2102,30 @@ extension StudyTests {
     XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") as? Bool, true)
     let registered = types.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
     XCTAssertTrue(types.allSatisfy { $0["CFBundleTypeRole"] as? String == "Viewer" && $0["LSHandlerRank"] as? String == "Alternate" })
-    XCTAssertTrue(Set(registered).isDisjoint(with: [UTType.data.identifier, UTType.zip.identifier, UTType.database.identifier]))
+    XCTAssertTrue(Set(registered).isDisjoint(with: [UTType.data.identifier, UTType.content.identifier,
+                                                    UTType.zip.identifier, UTType.database.identifier]))
+    XCTAssertFalse(IncomingDocument.openTypes.contains(.content))
+    XCTAssertFalse(MobileEBook.importTypes.contains(.data))
     for ext in ["PDF", "epub", "md", "markdown", "txt", "rtf", "html", "xhtml", "webarchive", "docx",
                 "cbz", "fb2", "zfb2", "mov", "mp3", "marginpkg", "marginnotes", "marginbackup", "marginbackupall"] {
       let url = library.root.appending(path: "New book." + ext)
       XCTAssertEqual(IncomingDocument(url), ext.hasPrefix("margin") ? .marginNote : .book, ext)
-      let type = try XCTUnwrap(UTType(filenameExtension: ext.lowercased(),
-                                      conformingTo: ext == "marginbackupall" ? .package : .data), ext)
+      let type: UTType
+      if ext == "fb2" {
+        type = try XCTUnwrap(UTType("org.fictionbook.fb2"))
+        XCTAssertEqual(type.preferredFilenameExtension, ext)
+        XCTAssertTrue(registered.contains(type.identifier))
+        // The default data-constrained lookup can return a different type on a device.
+        let fileType = try XCTUnwrap(UTType(filenameExtension: ext))
+        for offered in [type, fileType] {
+          XCTAssertTrue(MobileEBook.importTypes.contains(offered), "Files: \(offered)")
+          XCTAssertTrue(IncomingDocument.openTypes.contains(offered), "Open Document: \(offered)")
+          XCTAssertTrue(ShelfDrop.types.contains(offered), "Drop: \(offered)")
+        }
+      } else {
+        type = try XCTUnwrap(UTType(filenameExtension: ext.lowercased(),
+                                    conformingTo: ext == "marginbackupall" ? .package : .data), ext)
+      }
       if ext == "marginbackupall" {
         XCTAssertEqual(type.identifier, "com.qreader.marginnote.marginbackupall")
         XCTAssertTrue(IncomingDocument.marginNoteImportTypes.contains(type))
@@ -2186,6 +2203,26 @@ extension StudyTests {
     XCTAssertEqual(try db.allTopics().count, 3)
     XCTAssertEqual(try db.allDocuments().count, 3)
     XCTAssertEqual(try Data(contentsOf: source), original)
+  }
+
+  @MainActor func testShelfDropAcceptsRegisteredFictionBookWithoutFilenameExtension() async throws {
+    let db = try Database(inMemory: true)
+    let bytes = try Data(contentsOf: sampleFictionBook(in: library.root, compressed: false))
+    let source = library.root.appending(path: "payload")
+    try bytes.write(to: source)
+    let provider = NSItemProvider()
+    provider.suggestedName = "Voyage"
+    provider.registerFileRepresentation(forTypeIdentifier: "org.fictionbook.fb2", fileOptions: [], visibility: .all) {
+      finish in
+      finish(source, false, nil)
+      return nil
+    }
+    let report = await ShelfDrop([provider]).apply(to: library, db: db, folder: nil, known: [])
+    XCTAssertNil(report.message, report.message ?? "")
+    let book = try XCTUnwrap(db.getDocument(id: XCTUnwrap(report.added.first)))
+    XCTAssertEqual(book.title, "Atlas & Tide")
+    XCTAssertEqual(book.documentType, "fb2")
+    XCTAssertEqual(try Data(contentsOf: library.ebookSource(book)), bytes)
   }
 
   @MainActor func testShelfDropAcceptsFileURLsAndEbooksAndRejectsStaleDestinations() async throws {
