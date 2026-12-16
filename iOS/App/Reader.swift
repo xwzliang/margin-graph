@@ -2685,21 +2685,18 @@ struct Reader: View {
     if updated == nil { ink.discard() }
     self.ink = nil
     pages.view.clearSelection()
-    // A newly saved version has the same page geometry. Bind the reader to
-    // its actual file and restore the zoom and scroll offset after layout.
-    // On cancel also pick up a replacement made by a different window.
-    guard let current = updated ?? (try? db.getDocument(id: book.id)),
-          current.filePath != book.filePath else { return }
-    let view = pages.view
-    let scale = view.scaleFactor
-    let offset = view.documentView?.enclosingScroll?.contentOffset
-    let page = pages.page
+    // A different window may have switched versions during editing or save.
+    guard let current = (try? db.getDocument(id: book.id)) ?? updated,
+          updated != nil || current.filePath != book.filePath else { return }
     store.run { try store.refresh() }
-    show(current, page: page)
-    if updated != nil {
-      if abs(view.scaleFactor - scale) > 0.001 { view.scaleFactor = scale }
-      view.layoutIfNeeded()
-      if let offset { view.documentView?.enclosingScroll?.setContentOffset(offset, animated: false) }
+    if let updated, ink.adoptSavedVersion(updated, current: current) {
+      // Version reconciliation can update imported marks across notebooks.
+      store.run {
+        try reloadNotebook()
+        pages.mark(cards)
+      }
+    } else {
+      show(current, page: pages.page)
     }
   }
 

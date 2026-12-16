@@ -188,6 +188,9 @@ final class MobileTests: XCTestCase {
     tap("Save")
     tap("Save version")
     XCTAssertTrue(surface.waitForNonExistence(timeout: 12))
+    // The editor also disappears if PDFKit crashes while posting a page
+    // accessibility update. Verify the actual page is still readable.
+    XCTAssertTrue(app.otherElements["Field notes"].firstMatch.waitForExistence(timeout: 6))
     capture("PDF text saved")
     begin()
     destination.tap()

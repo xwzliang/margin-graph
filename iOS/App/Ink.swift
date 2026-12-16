@@ -149,6 +149,7 @@ enum InkEdit: Sendable {
 
 @MainActor final class InkSession: ObservableObject {
   let pages: Pages
+  private weak var editedPDF: PDFDocument?
   @Published private(set) var tool: InkTool
   @Published private(set) var showsPalette = true
   @Published var pencilOnly = false
@@ -166,7 +167,21 @@ enum InkEdit: Sendable {
 
   init(pages: Pages, tool: InkTool) {
     self.pages = pages
+    editedPDF = pages.view.document
     self.tool = tool
+  }
+
+  // InkEdit.save verifies the same edits already applied to the live pages.
+  // Replacing those pages under a pending PDFKit accessibility notification
+  // can leave it reading a released tagged node. Only advance the file used
+  // for future saves and opens if this session still owns the live revision.
+  func adoptSavedVersion(_ saved: Document, current: Document) -> Bool {
+    guard let editedPDF, pages.view.document === editedPDF, let source = pages.book,
+          source.id == saved.id, source.md5 == saved.md5, source.filePath != saved.filePath,
+          current.id == saved.id, current.filePath == saved.filePath,
+          editedPDF.pageCount == saved.totalPages else { return false }
+    pages.book = current
+    return true
   }
 
   func select(_ tool: InkTool) {

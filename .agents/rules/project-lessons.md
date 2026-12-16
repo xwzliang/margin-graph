@@ -3971,6 +3971,21 @@ secondary clicks without a prior card selection. Hide the controls and
 detach their scroll observers while input belongs to the menu. Continue
 to ignore lines outside the old viewport.
 
+### Keep the visible PDF pages alive after saving an annotation
+
+An iPad simulator crash after saving a moved text box went through
+`_UIAXBroadcastMainThread`, `UICGPDFNodeAccessibilityElement` and
+`CGPDFTaggedNodeGetBounds`. Replacing the displayed PDF while UIKit
+was still inspecting its tagged content invalidated the page tree.
+A missing editor surface alone also passes when the app has exited.
+
+Apply the verified version's file path to the existing live drawing
+session. Ink and text edits are already on those pages. Check that
+the same document is mounted and the database still names that save.
+Reload an external replacement or restore normally. Reconcile the
+notebook marks and test the visible page's accessibility, page identity,
+zoom, and a separate fresh open of the saved bytes.
+
 ### Dismissing the PDF note menu across panes
 
 A dismiss layer inside PDFView's SwiftUI overlay did not cover the study
