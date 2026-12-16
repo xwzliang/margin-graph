@@ -1069,6 +1069,41 @@ final class PDFTests: XCTestCase {
         XCTAssertEqual(topInDoc.y, visibleCenterInDoc, accuracy: 1.0, "The top line of the note should be centered vertically in the viewport")
     }
 
+    func testPDFNoteActionMenuTargetsClickedSegmentInsteadOfSelection() throws {
+        let frame = NSRect(x: 0, y: 0, width: 640, height: 860)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let reader = InteractivePDFView(frame: frame)
+        window.contentView = reader
+        let document = PDFDocument()
+        let page = PDFPage()
+        document.insert(page, at: 0)
+        reader.document = document
+        reader.layoutDocumentView()
+
+        let first = ExcerptSegment(id: UUID(), text: "First", rects: [
+            HighlightRect(page: 0, x: 100, y: 440, width: 140, height: 20)
+        ])
+        let second = ExcerptSegment(id: UUID(), text: "Second", rects: [
+            HighlightRect(page: 0, x: 100, y: 350, width: 140, height: 20)
+        ])
+        let card = NoteCard(topicId: UUID(), excerptSegments: [first, second])
+        reader.cards = [card]
+        reader.selectedCardID = card.id
+        reader.selectedSegmentID = first.id
+        let point = reader.convert(CGPoint(x: 130, y: 360), from: page)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown,
+            location: reader.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let menu = try XCTUnwrap(reader.menu(for: click))
+        XCTAssertEqual(menu.items.map(\.title), ["Copy Note Content", "Copy Note Title", "", "Edit Note",
+                                                "Delete Excerpt Segment", "Delete Note"])
+        let delete = try XCTUnwrap(menu.item(withTitle: "Delete Excerpt Segment"))
+        var removed: [UUID] = []
+        reader.deleteSegmentHandler = { removed = [$0, $1] }
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(delete.action), to: delete.target, from: delete))
+        XCTAssertEqual(removed, [card.id, second.id])
+    }
+
     func testPDFClickReclaimsEditingCommandsFromAnotherPane() throws {
         let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)

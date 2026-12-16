@@ -3956,6 +3956,20 @@ after SwiftUI installs that layout. Reading a live toolbar binding from
 an earlier frame can leave an iPad match about 27 points off center.
 Test by switching twice between Title Only and Content Only at non-unit zoom.
 
+### Secondary clicks on saved PDF notes
+
+On iPad, a secondary-button tap recognizer on PDFView can lose to PDFKit's
+text menu. Check for a note at the touch before giving that recognizer
+priority over competing gestures. Preserve PDFKit's ordinary text clicks
+and long presses. Resolve the passage under the pointer before consulting
+the selection. A previously selected passage can belong to the same card.
+
+Hiding selection actions alone leaves the saved highlight strip visible
+under the menu. Suppress the saved strip and handles while the menu owns
+the PDF pane. Exercise both the touch button and an iPad right-click after
+clearing the selection. Delete the second excerpt of a two-passage note,
+verify the first survives, and undo the deletion.
+
 ### PDF passage actions beside the split divider
 
 On an equal iPhone split, the selection toolbar could fit inside the PDF

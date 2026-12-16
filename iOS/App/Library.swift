@@ -621,7 +621,13 @@ struct MobileApp: App {
               let selection = pages.view.document?.findString("Active recall", withOptions: []).first
               pages.view.setCurrentSelection(selection, animate: false)
               var card = try pages.excerpt(topic: topic.id)
-              if CommandLine.arguments.contains("-samplePageQuote") {
+              if CommandLine.arguments.contains("-twoPassageNote") {
+                let heading = pages.view.document?.findString("Field notes", withOptions: []).first
+                pages.view.setCurrentSelection(heading, animate: false)
+                let first = try pages.excerpt(topic: topic.id)
+                card.title = "Practice title"
+                card.setPassages(first.effectiveSegments + card.effectiveSegments)
+              } else if CommandLine.arguments.contains("-samplePageQuote") {
                 card.title = "Legacy passage"
                 card.highlightRects = []
               } else if CommandLine.arguments.contains("-sampleEndpointPassage"), let line = card.highlightRects.first {

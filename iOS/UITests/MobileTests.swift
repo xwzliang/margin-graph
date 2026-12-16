@@ -4389,6 +4389,91 @@ extension MobileTests {
     checkSavedPDFHighlightActions("-sampleEndpointPassage")
   }
 
+  func testSavedPDFNoteMenu() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview", "-twoPassageNote"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    let strip = app.scrollViews["Saved PDF highlight actions"].firstMatch
+    let menu = app.scrollViews["PDF note menu"].firstMatch
+    func choose(_ text: String) {
+      notebookDocumentAction("Adjust Highlight", in: app)
+      let row = app.collectionViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+      XCTAssertTrue(row.waitForExistence(timeout: 6))
+      row.tap()
+      XCTAssertTrue(strip.waitForExistence(timeout: 6))
+    }
+    func open(single: Bool = false, pointer: Bool = false, clearSelection: Bool = false) {
+      if pointer {
+        let start = app.descendants(matching: .any)["Start of highlight"].firstMatch.frame
+        let end = app.descendants(matching: .any)["End of highlight"].firstMatch.frame
+        let point = app.coordinate(withNormalizedOffset: .zero).withOffset(
+          CGVector(dx: (start.midX + end.midX) / 2, dy: (start.midY + end.midY) / 2))
+        if clearSelection {
+          point.withOffset(CGVector(dx: 0, dy: -90)).tap()
+          XCTAssertTrue(strip.waitForNonExistence(timeout: 4))
+        }
+        point.rightClick()
+      } else {
+        tapSelectionAction("More Note Actions", in: app, toolbar: "Saved PDF highlight actions")
+      }
+      XCTAssertTrue(menu.waitForExistence(timeout: 6))
+      XCTAssertFalse(strip.exists)
+      XCTAssertTrue(app.frame.contains(menu.frame))
+      let divider = app.descendants(matching: .any)["Resize panes"].firstMatch
+      if divider.exists { XCTAssertFalse(menu.frame.intersects(divider.frame)) }
+      let actions = ["Copy Note Content", "Copy Note Title", "Edit Note"] +
+        (single ? [] : ["Delete Excerpt Segment"]) + ["Delete Note"]
+      XCTAssertEqual(menu.buttons.allElementsBoundByIndex.map(\.label), actions)
+      for item in menu.buttons.allElementsBoundByIndex {
+        XCTAssertGreaterThanOrEqual(item.frame.height, 44)
+        XCTAssertTrue(menu.frame.insetBy(dx: -1, dy: -1).contains(item.frame), item.label)
+      }
+    }
+    func action(_ name: String) {
+      menu.buttons[name].tap()
+      XCTAssertTrue(menu.waitForNonExistence(timeout: 4))
+    }
+    choose("Active recall")
+    open()
+    let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    capture.name = "PDF saved note menu"
+    capture.lifetime = .keepAlways
+    add(capture)
+    action("Copy Note Title")
+    open(pointer: UIDevice.current.userInterfaceIdiom == .pad, clearSelection: true)
+    action("Edit Note")
+    let title = app.textViews["Title"].firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 6))
+    XCTAssertEqual(title.value as? String, "Practice title")
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+    choose("Active recall")
+    open()
+    action("Delete Note")
+    XCTAssertTrue(app.alerts["Delete this card?"].waitForExistence(timeout: 5))
+    app.alerts.buttons["Cancel"].tap()
+    open(pointer: UIDevice.current.userInterfaceIdiom == .pad)
+    action("Delete Excerpt Segment")
+    XCTAssertTrue(app.alerts["Delete this passage?"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.alerts.staticTexts["Active recall"].exists)
+    app.alerts.buttons["Delete passage"].tap()
+    XCTAssertTrue(strip.waitForNonExistence(timeout: 5))
+    choose("Field notes")
+    open(single: true)
+    action("Copy Note Content")
+    app.buttons["Undo"].firstMatch.tap()
+    choose("Active recall")
+    open()
+    // A tap on the PDF outside the menu should restore the passage controls.
+    let frame = menu.frame
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.minY - 24)).tap()
+    XCTAssertTrue(menu.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(strip.waitForExistence(timeout: 4))
+  }
+
   func testSavedPageQuoteActions() {
     checkSavedPDFHighlightActions("-samplePageQuote")
   }

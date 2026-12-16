@@ -22,6 +22,84 @@ struct SavedPDFHighlight: Equatable {
   var deleteLabel: String { segment == nil ? "Delete Note" : "Delete Passage" }
 }
 
+/// A secondary click targets the passage under the pointer. A touch user
+/// opens the same menu from the saved passage strip.
+struct PDFNoteMenu: View {
+  struct Target {
+    let highlight: SavedPDFHighlight
+    let anchor: CGPoint
+  }
+
+  let target: Target
+  let dismiss: () -> Void
+  let perform: (PDFNoteAction) -> Void
+  @Environment(\.pdfGrip) private var grip
+  @State private var height: CGFloat = 0
+
+  static func frame(in bounds: CGRect, grip: PDFPaneGrip?, anchor: CGPoint, height: CGFloat) -> CGRect {
+    var area = bounds
+    if let grip {
+      let occupied = grip.frame(in: bounds)
+      if !occupied.isNull {
+        switch grip {
+        case .bottom: area.size.height -= occupied.height
+        case .side(_, let leading, _):
+          area.size.width -= occupied.width
+          if leading { area.origin.x += occupied.width }
+        }
+      }
+    }
+    guard area.width >= 56, area.height >= 56 else { return .zero }
+    let safe = area.insetBy(dx: 6, dy: 6)
+    let width = min(236, safe.width)
+    let h = min(height, safe.height)
+    let x = min(max(safe.minX, anchor.x), safe.maxX - width)
+    let above = anchor.y - 6 - h
+    let below = anchor.y + 6
+    let y = below + h <= safe.maxY || above < safe.minY ? below : above
+    return CGRect(x: x, y: min(max(safe.minY, y), safe.maxY - h), width: width, height: h)
+  }
+
+  var body: some View {
+    let note = target.highlight
+    let actions = PDFNoteAction.actions(for: note.card, segment: note.segment)
+    GeometryReader { proxy in
+      let frame = Self.frame(in: CGRect(origin: .zero, size: proxy.size), grip: grip,
+                             anchor: target.anchor, height: height > 0 ? height : proxy.size.height)
+      ZStack(alignment: .topLeading) {
+        Color.clear.contentShape(Rectangle()).onTapGesture(perform: dismiss).accessibilityHidden(true)
+        ScrollView {
+          VStack(spacing: 0) {
+            ForEach(actions, id: \.self) { action in
+              if action == .edit { Divider() }
+              let destructive = action == .deleteNote || action == .deleteSegment
+              Button(role: destructive ? .destructive : nil) {
+                dismiss()
+                perform(action)
+              } label: {
+                Text(action.rawValue)
+                  .foregroundStyle(destructive ? Color.red : Color.primary)
+                  .multilineTextAlignment(.leading)
+                  .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                  .padding(.horizontal, 12).contentShape(Rectangle())
+              }.buttonStyle(.plain)
+            }
+          }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .accessibilityIdentifier("PDF note menu")
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, dismiss)
+        .frame(width: frame.width, height: frame.height)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
+        .offset(x: frame.minX, y: frame.minY)
+      }
+    }
+  }
+}
+
 /// Owns only the action strip. The rest of the viewport passes hits to PDFKit.
 @MainActor final class PDFSelectionBar: UIView {
   private let pdf: PDFView
@@ -42,6 +120,7 @@ struct SavedPDFHighlight: Equatable {
   private var saved: SavedPDFHighlight?
   private var showingSaved = false
   private var savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)?
+  var noteMenu: ((SavedPDFHighlight, CGPoint) -> Void)?
   private var pageBounds: [(PDFPage, CGRect)] = []
   private var isFindMatch = false
   private var perform: ((PDFSelectionCommand) -> Void)?
@@ -217,7 +296,11 @@ struct SavedPDFHighlight: Equatable {
       } else {
         PDFSelectionCommands(hasTarget: hasSelectedCard || emphasis, canEmphasize: emphasis,
           selectedColor: showingSaved ? saved?.card.colorIndex : nil, hasText: !showingSaved || saved?.text.isEmpty == false,
-          deleteLabel: saved?.deleteLabel ?? "Delete Note", arrangement: arrangement, largeTargets: largeTargets) { [weak self] action in
+          deleteLabel: saved?.deleteLabel ?? "Delete Note", arrangement: arrangement, largeTargets: largeTargets,
+          showNoteMenu: showingSaved ? { [weak self] in
+            guard let self, showingSaved, let saved else { return }
+            noteMenu?(saved, CGPoint(x: strip.frame.maxX, y: strip.frame.midY))
+          } : nil) { [weak self] action in
           guard let self else { return }
           if showingSaved, let saved { savedAction?(saved, action) }
           else { perform?(action) }

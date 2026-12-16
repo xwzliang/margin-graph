@@ -206,22 +206,30 @@ struct PDFSurface: UIViewRepresentable {
   var covers: (([HighlightRect]) -> Bool)?
   var savedHighlight: SavedPDFHighlight?
   var savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)?
+  var noteMenu: ((SavedPDFHighlight, CGPoint) -> Void)?
+  var hasNoteAt: ((CGPoint) -> Bool)?
+  var secondaryClick: ((CGPoint) -> Void)?
   var selectionAction: ((PDFSelectionCommand) -> Void)?
   let tapped: (CGPoint) -> Void
   func makeCoordinator() -> Coordinator { Coordinator(tapped) }
   func makeUIView(context: Context) -> ReaderPDFHost {
     let tap = context.coordinator.tap
     view.addGestureRecognizer(tap)
+    if secondaryClick != nil { view.addGestureRecognizer(context.coordinator.secondary) }
     return ReaderPDFHost(view)
   }
   func updateUIView(_ uiView: ReaderPDFHost, context: Context) {
     uiView.captureOverlay.isLasso = isLasso
     context.coordinator.tap.isEnabled = !isLasso
     context.coordinator.action = tapped
+    context.coordinator.hasNoteAt = hasNoteAt
+    context.coordinator.secondaryAction = secondaryClick
+    context.coordinator.secondary.isEnabled = !isLasso && selectionAction != nil && secondaryClick != nil
     uiView.textTool = textTool
     uiView.captureOverlay.save = capture
     uiView.handles.save = save
     uiView.selectionBar.grip = grip
+    uiView.selectionBar.noteMenu = noteMenu
     uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction,
                                  passage: passage, saved: savedHighlight, savedAction: savedAction)
   }
@@ -231,10 +239,16 @@ struct PDFSurface: UIViewRepresentable {
     host.textTool = nil
     host.captureOverlay.save = nil
     host.pdf.removeGestureRecognizer(coordinator.tap)
+    host.pdf.removeGestureRecognizer(coordinator.secondary)
+    host.selectionBar.noteMenu = nil
+    coordinator.hasNoteAt = nil
+    coordinator.secondaryAction = nil
     coordinator.action = { _ in }
   }
   @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
     var action: (CGPoint) -> Void
+    var hasNoteAt: ((CGPoint) -> Bool)?
+    var secondaryAction: ((CGPoint) -> Void)?
     init(_ action: @escaping (CGPoint) -> Void) { self.action = action }
     lazy var tap: UITapGestureRecognizer = {
       let gesture = HighlightTap(target: self, action: #selector(openCard(_:)))
@@ -245,15 +259,34 @@ struct PDFSurface: UIViewRepresentable {
     @objc private func openCard(_ sender: UITapGestureRecognizer) {
       action(sender.location(in: sender.view))
     }
+    lazy var secondary: UITapGestureRecognizer = {
+      let gesture = UITapGestureRecognizer(target: self, action: #selector(openMenu(_:)))
+      gesture.delegate = self
+      gesture.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+      gesture.buttonMaskRequired = .secondary
+      return gesture
+    }()
+    @objc private func openMenu(_ sender: UITapGestureRecognizer) {
+      secondaryAction?(sender.location(in: sender.view))
+    }
+    // PDFKit also recognizes a secondary click to open its text menu.
+    // Give saved notes priority, leaving other clicks to PDFKit.
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      gesture !== secondary || hasNoteAt?(touch.location(in: gesture.view)) == true
+    }
+    func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+      gesture === secondary
+    }
     func gestureRecognizer(
       _ gestureRecognizer: UIGestureRecognizer,
       shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-    ) -> Bool { true }
+    ) -> Bool { gestureRecognizer !== secondary && other !== secondary }
     func gestureRecognizer(
       _ gestureRecognizer: UIGestureRecognizer,
       shouldRequireFailureOf other: UIGestureRecognizer
     ) -> Bool {
-      (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
+      gestureRecognizer === tap && (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
     }
   }
 }
@@ -358,6 +391,7 @@ private struct PageCards: Identifiable {
   let title: String
   let cards: [NoteCard]
   var hit: (page: Int, point: CGPoint)?
+  var menuAnchor: CGPoint?
 }
 
 @MainActor final class NotebookPDFView: PDFView {
@@ -1122,6 +1156,7 @@ struct Reader: View {
   @State private var selected: UUID?
   @State private var tappedEmphasis: PassageEmphasisEdit?
   @State private var pdfToolbarID: UUID?
+  @State private var pdfNoteMenu: PDFNoteMenu.Target?
   @State private var deletingPassage: SavedPDFHighlight?
   // PDF selections and new media excerpts show the card row without
   // a second floating toolbar. Tapping a map card opens both.
@@ -1965,7 +2000,8 @@ struct Reader: View {
       NavigationStack {
         List(group.cards) { card in
           Button {
-            if let hit = group.hit { showSaved(card, hit: hit) }
+            if let anchor = group.menuAnchor { openNoteMenu(card, hit: group.hit, anchor: anchor) }
+            else if let hit = group.hit { showSaved(card, hit: hit) }
             else { pickedCard = card }
             pageCards = nil
           } label: {
@@ -3033,16 +3069,18 @@ struct Reader: View {
     // is already the map's navigation fallback even without a selection.
     focusMapCard(card.id)
     mapActions = MapActions(rowID: card.id)
-    passageID = hit.flatMap { hit in
-      let tolerance = 5 / max(pages.view.scaleFactor, 0.01)
-      for inset in [CGFloat.zero, -tolerance] {
-        if let part = card.excerptSegments.first(where: { part in
-          part.rects.contains { $0.page == hit.page && $0.bounds.insetBy(dx: inset, dy: inset).contains(hit.point) }
-        }) { return part.id }
-      }
-      return nil
-    }
+    passageID = hit.flatMap { segmentID(in: card, at: $0) }
     pdfToolbarID = card.id
+  }
+
+  private func segmentID(in card: NoteCard, at hit: (page: Int, point: CGPoint)) -> UUID? {
+    let tolerance = 5 / max(pages.view.scaleFactor, 0.01)
+    for inset in [CGFloat.zero, -tolerance] {
+      if let part = card.excerptSegments.first(where: { part in
+        part.rects.contains { $0.page == hit.page && $0.bounds.insetBy(dx: inset, dy: inset).contains(hit.point) }
+      }) { return part.id }
+    }
+    return nil
   }
 
   private func showEmphasis(_ edit: PassageEmphasisEdit) {
@@ -3058,11 +3096,65 @@ struct Reader: View {
       guard PassageMarks(card) == PassageMarks(edit.card) else { return nil }
       return SavedPDFHighlight(card: card, segment: nil, lines: edit.selection, emphasis: edit)
     }
-    let anchors = pages.resolvedTextLines[id] ?? card.lines(in: pdf)
-    let part = card.excerptSegments.first { $0.id == passageID } ?? card.excerptSegments.first { !$0.rects.isEmpty }
+    return highlight(for: card, segment: passageID, in: pdf)
+  }
+
+  private func highlight(for card: NoteCard, segment: UUID?, in pdf: PDFDocument) -> SavedPDFHighlight? {
+    let anchors = pages.resolvedTextLines[card.id] ?? card.lines(in: pdf)
+    let part = card.excerptSegments.first { $0.id == segment } ?? card.excerptSegments.first { !$0.rects.isEmpty }
     let lines = part.map { passage in anchors.filter(Set(passage.rects).contains) } ?? anchors
     let resolved = lines.isEmpty && card.excerptSegments.count <= 1 ? anchors : lines
     return resolved.isEmpty ? nil : SavedPDFHighlight(card: card, segment: card.excerptSegments.count > 1 ? part?.id : nil, lines: resolved)
+  }
+
+  private func openNoteMenu(_ card: NoteCard, hit: (page: Int, point: CGPoint)?, anchor: CGPoint) {
+    guard let pdf = pages.view.document, let book = pages.book, highlightSource(card)?.id == book.id else { return }
+    let segment = hit.flatMap { segmentID(in: card, at: $0) } ?? (selected == card.id ? passageID : nil)
+    if let note = highlight(for: card, segment: segment, in: pdf) {
+      pdfNoteMenu = .init(highlight: note, anchor: anchor)
+    }
+  }
+
+  private func performNoteAction(_ action: PDFNoteAction, on note: SavedPDFHighlight) {
+    guard let card = cards.first(where: { $0.id == note.card.id }), card == note.card,
+          let book = pages.book, highlightSource(card)?.id == book.id else { return }
+    switch action {
+    case .copyContent: UIPasteboard.general.string = card.clipboardContent
+    case .copyTitle: UIPasteboard.general.string = card.title
+    case .edit: editing = card
+    case .deleteSegment: deletingPassage = note
+    case .deleteNote: deletingCard = card
+    }
+  }
+
+  private func tapPDF(at point: CGPoint, secondary: Bool = false) {
+    guard ink == nil, let pdf = pages.view.document else { return }
+    if !secondary {
+      let edits = pages.removalEdits(at: point, cards: cards, books: books)
+      if edits.count == 1, let edit = edits.first { showEmphasis(edit); return }
+      if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits, tappedUnderline: true); return }
+    }
+    let ids = pages.hits(at: point)
+    guard !ids.isEmpty, let page = pages.view.page(for: point, nearest: false) else {
+      if secondary {
+        if let card = cards.first(where: { $0.id == selected }) {
+          openNoteMenu(card, hit: nil, anchor: point)
+        }
+      } else {
+        NotificationCenter.default.post(name: .readerPageActivity, object: pages.view)
+        if pdfToolbarID != nil { pdfToolbarID = nil; selected = nil; passageID = nil }
+      }
+      return
+    }
+    let hit = (page: pdf.index(for: page), point: pages.view.convert(point, to: page))
+    let matches = cards.filter { ids.contains($0.id) }
+    if matches.count == 1, let card = matches.first {
+      if secondary { openNoteMenu(card, hit: hit, anchor: point) }
+      else { showSaved(card, hit: hit) }
+    } else if !matches.isEmpty {
+      pageCards = PageCards(title: "Overlapping highlights", cards: matches, hit: hit,
+                            menuAnchor: secondary ? point : nil)
+    }
   }
 
   private func savedAction(_ highlight: SavedPDFHighlight, _ command: PDFSelectionCommand) {
@@ -3211,25 +3303,13 @@ struct Reader: View {
         PDFSurface(view: pages.view, passage: ink == nil ? activeHighlight : nil, save: saveBoundary,
                    textTool: pdfTool == .text || pdfTool == .list ? pdfTool : nil, isLasso: pdfTool == .lasso,
                    capture: capturingImage ? saveCapture : nil, hasSelectedCard: selected != nil,
-                   covers: { !pages.owners(of: $0).isEmpty }, savedHighlight: findingText ? nil : savedHighlight, savedAction: savedAction,
-                   selectionAction: findingText || ink != nil ? nil : selectionAction) { point in
-          guard ink == nil else { return }
-          let edits = pages.removalEdits(at: point, cards: cards, books: books)
-          if edits.count == 1, let edit = edits.first { showEmphasis(edit); return }
-          if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits, tappedUnderline: true); return }
-          let ids = pages.hits(at: point)
-          guard !ids.isEmpty, let page = pages.view.page(for: point, nearest: false) else {
-            NotificationCenter.default.post(name: .readerPageActivity, object: pages.view)
-            if pdfToolbarID != nil { pdfToolbarID = nil; selected = nil; passageID = nil }
-            return
-          }
-          let location = pages.view.convert(point, to: page)
-          let hit = (page: pdf.index(for: page), point: location)
-          let matches = cards.filter { ids.contains($0.id) }
-          if matches.count == 1, let card = matches.first { showSaved(card, hit: hit) }
-          else if !matches.isEmpty {
-            pageCards = PageCards(title: "Overlapping highlights", cards: matches, hit: hit)
-          }
+                   covers: { !pages.owners(of: $0).isEmpty },
+                   savedHighlight: findingText || pdfNoteMenu != nil ? nil : savedHighlight, savedAction: savedAction,
+                   noteMenu: { pdfNoteMenu = .init(highlight: $0, anchor: $1) },
+                   hasNoteAt: { !pages.hits(at: $0).isEmpty || savedHighlight != nil },
+                   secondaryClick: { tapPDF(at: $0, secondary: true) },
+                   selectionAction: findingText || ink != nil || pdfNoteMenu != nil ? nil : selectionAction) {
+          tapPDF(at: $0)
         }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewSelectionChanged, object: pages.view)) { _ in
           selectingPDFText = pages.view.readableSelection(pages.view.currentSelection)?.string?.isEmpty == false
@@ -3267,6 +3347,18 @@ struct Reader: View {
               .id(ObjectIdentifier(pdf))
           }
         }
+        .overlay {
+          if let menu = pdfNoteMenu {
+            PDFNoteMenu(target: menu, dismiss: { pdfNoteMenu = nil }) {
+              performNoteAction($0, on: menu.highlight)
+            }
+          }
+        }
+        .onChange(of: ObjectIdentifier(pdf)) { pdfNoteMenu = nil }
+        .onChange(of: selected) { pdfNoteMenu = nil }
+        .onChange(of: pdfTool) { pdfNoteMenu = nil }
+        .onChange(of: findingText) { pdfNoteMenu = nil }
+        .onDisappear { pdfNoteMenu = nil }
       }
     } else {
       ContentUnavailableView {

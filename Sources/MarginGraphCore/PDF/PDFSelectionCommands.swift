@@ -45,6 +45,21 @@ public enum MarginNotePDFTool: String, CaseIterable, Identifiable {
     }
 }
 
+/// The contextual menu belongs to a saved note, independently of any text selection.
+enum PDFNoteAction: String, CaseIterable {
+    case copyContent = "Copy Note Content"
+    case copyTitle = "Copy Note Title"
+    case edit = "Edit Note"
+    case deleteSegment = "Delete Excerpt Segment"
+    case deleteNote = "Delete Note"
+
+    static func actions(for card: NoteCard, segment: UUID?) -> [Self] {
+        let parts = card.excerptSegments
+        let canRemove = parts.count > 1 && parts.contains { $0.id == segment }
+        return allCases.filter { $0 != .deleteSegment || canRemove }
+    }
+}
+
 enum PDFSelectionCommand: Equatable {
     case copy, emphasize, asTitle, addNote, merge, comment, tag, research
     case highlight(Int), edit, delete
@@ -80,6 +95,7 @@ struct PDFSelectionCommands: View {
     enum Arrangement: CaseIterable { case inline, compact, paired, stacked }
     var arrangement: Arrangement = .inline
     var largeTargets = false
+    var showNoteMenu: (() -> Void)? = nil
     // Include the space between symbols in the touchable button labels.
     private var minimum: CGFloat { largeTargets ? 44 : PDFPassageStyle.buttonHeight }
     private let height: CGFloat = 44
@@ -187,6 +203,17 @@ struct PDFSelectionCommands: View {
         iconButton("Research", "sparkles", .research).disabled(!hasText)
         if selectedColor != nil {
             iconButton("Edit Card", "textformat", .edit)
+            #if os(iOS)
+            if let showNoteMenu {
+                Button(action: showNoteMenu) {
+                    Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
+                        .frame(width: max(iconWidth, minimum), height: height)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("More Note Actions")
+                .accessibilityIdentifier("pdf-selection-More Note Actions")
+            }
+            #endif
             separator
             iconButton(deleteLabel, "trash", .delete)
         } else {

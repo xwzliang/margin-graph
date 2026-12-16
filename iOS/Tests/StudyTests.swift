@@ -4352,6 +4352,33 @@ extension StudyTests {
     }
   }
 
+  @MainActor func testPDFNoteMenuPlacementAndActions() {
+    for size in [CGSize(width: 320, height: 142), CGSize(width: 390, height: 725), CGSize(width: 566, height: 630)] {
+      let bounds = CGRect(origin: .zero, size: size)
+      let grips: [PDFPaneGrip?] = [nil, .bottom, .side(height: size.height + 88, leading: true, restore: true),
+                                   .side(height: size.height + 88, leading: false, restore: false)]
+      for grip in grips {
+        for x in [bounds.minX, bounds.midX, bounds.maxX] {
+          for y in [bounds.minY, bounds.midY, bounds.maxY] {
+            let frame = PDFNoteMenu.frame(in: bounds, grip: grip, anchor: CGPoint(x: x, y: y), height: 221)
+            XCTAssertTrue(bounds.contains(frame))
+            XCTAssertFalse(frame.intersects(grip?.frame(in: bounds) ?? .null))
+            XCTAssertGreaterThanOrEqual(frame.height, 44)
+            XCTAssertGreaterThanOrEqual(frame.width, 220)
+          }
+        }
+      }
+    }
+    var card = NoteCard(topicId: UUID(), highlightText: "First")
+    let single: [PDFNoteAction] = [.copyContent, .copyTitle, .edit, .deleteNote]
+    XCTAssertEqual(PDFNoteAction.actions(for: card, segment: card.id), single)
+    let second = ExcerptSegment(id: UUID(), text: "Second", rects: [])
+    card.setPassages(card.effectiveSegments + [second])
+    XCTAssertEqual(PDFNoteAction.actions(for: card, segment: UUID()), single)
+    XCTAssertEqual(PDFNoteAction.actions(for: card, segment: second.id),
+                   [.copyContent, .copyTitle, .edit, .deleteSegment, .deleteNote])
+  }
+
   @MainActor func testPDFSelectionToolbarPlacement() throws {
     let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
     func place(_ first: CGRect, _ last: CGRect, width: CGFloat = 720) throws -> (frame: CGRect, edge: CGFloat?, anchor: CGFloat) {

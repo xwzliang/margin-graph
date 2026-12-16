@@ -2723,34 +2723,26 @@ public final class InteractivePDFView: PDFView {
         if let card = resolvedCard {
             let menu = NSMenu(title: "Note")
 
-            let copyContentItem = NSMenuItem(title: "Copy Note Content", action: #selector(copyNoteContentAction(_:)), keyEquivalent: "")
-            copyContentItem.target = self
-            copyContentItem.representedObject = card
-            menu.addItem(copyContentItem)
-
-            let copyTitleItem = NSMenuItem(title: "Copy Note Title", action: #selector(copyNoteTitleAction(_:)), keyEquivalent: "")
-            copyTitleItem.target = self
-            copyTitleItem.representedObject = card
-            menu.addItem(copyTitleItem)
-
-            menu.addItem(NSMenuItem.separator())
-
-            let editItem = NSMenuItem(title: "Edit Note", action: #selector(editNoteAction(_:)), keyEquivalent: "")
-            editItem.target = self
-            editItem.representedObject = card
-            menu.addItem(editItem)
-
-            if card.effectiveSegments.count > 1, let seg = resolvedSegment {
-                let deleteSegItem = NSMenuItem(title: "Delete Excerpt Segment", action: #selector(deleteSegmentAction(_:)), keyEquivalent: "")
-                deleteSegItem.target = self
-                deleteSegItem.representedObject = [card.id.uuidString, seg.id.uuidString]
-                menu.addItem(deleteSegItem)
+            for command in PDFNoteAction.actions(for: card, segment: resolvedSegment?.id) {
+                let action: Selector
+                var target: Any = card
+                switch command {
+                case .copyContent: action = #selector(copyNoteContentAction(_:))
+                case .copyTitle: action = #selector(copyNoteTitleAction(_:))
+                case .edit:
+                    menu.addItem(.separator())
+                    action = #selector(editNoteAction(_:))
+                case .deleteSegment:
+                    guard let segment = resolvedSegment else { continue }
+                    action = #selector(deleteSegmentAction(_:))
+                    target = [card.id.uuidString, segment.id.uuidString]
+                case .deleteNote: action = #selector(deleteNoteAction(_:))
+                }
+                let item = NSMenuItem(title: command.rawValue, action: action, keyEquivalent: "")
+                item.target = self
+                item.representedObject = target
+                menu.addItem(item)
             }
-
-            let deleteItem = NSMenuItem(title: "Delete Note", action: #selector(deleteNoteAction(_:)), keyEquivalent: "")
-            deleteItem.target = self
-            deleteItem.representedObject = card
-            menu.addItem(deleteItem)
 
             return menu
         }
