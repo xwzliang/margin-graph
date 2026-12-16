@@ -112,20 +112,25 @@ enum LayerSheet: Identifiable {
 }
 
 struct MapLayerMenu: View {
+  struct Editing {
+    let canCreate: Bool
+    let present: (LayerSheet) -> Void
+    let freeform: Bool
+    let toggleLayout: () -> Void
+    let moveCards: () -> Void
+  }
+
   let compact: Bool
   let anchors: [NoteCard]
   let current: UUID?
-  let canCreate: Bool
   let choose: (UUID?) -> Void
-  let present: (LayerSheet) -> Void
-  let freeform: Bool
-  let toggleLayout: () -> Void
-  let moveCards: () -> Void
+  var editing: Editing? = nil
   @State private var expanded = false
 
   var body: some View {
     GeometryReader { pane in
-      let canExpand = pane.size.width >= MapLayerLabel.menuWidth + 16 && pane.size.height >= 150
+      let canExpand = pane.size.width >= MapLayerLabel.menuWidth + 16 &&
+        pane.size.height >= (editing == nil ? 104 : 150)
       ZStack(alignment: .top) {
         if expanded && canExpand {
           Color.clear.contentShape(Rectangle()).onTapGesture { expanded = false }
@@ -139,7 +144,7 @@ struct MapLayerMenu: View {
               }.accessibilityLabel("Main map")
             }
             Button {
-              if canExpand { expanded.toggle() } else { present(.manage) }
+              if canExpand { expanded.toggle() } else { editing?.present(.manage) }
             } label: {
               if compact {
                 Image(systemName: "square.3.layers.3d")
@@ -173,6 +178,8 @@ struct MapLayerMenu: View {
         .padding(.bottom, 8)
       }
       .buttonStyle(.plain)
+      .opacity(canExpand || editing != nil ? 1 : 0)
+      .allowsHitTesting(canExpand || editing != nil)
       .onChange(of: canExpand) { if !canExpand { expanded = false } }
     }
   }
@@ -183,19 +190,23 @@ struct MapLayerMenu: View {
       ForEach(anchors) { anchor in
         HStack(spacing: 0) {
           choice(anchor.title, id: anchor.id)
-          Button { show(.edit(anchor)) } label: {
-            Image(systemName: "pencil").frame(width: 44, height: 44).contentShape(Rectangle())
-          }.accessibilityLabel("Edit " + anchor.title)
+          if editing != nil {
+            Button { show(.edit(anchor)) } label: {
+              Image(systemName: "pencil").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Edit " + anchor.title)
+          }
         }
       }
-      Divider()
-      Button { show(.create) } label: {
-        Text(MapLayerLabel.newTitle).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-          .contentShape(Rectangle())
-      }.disabled(!canCreate)
-      Divider()
-      layoutAction(freeform ? "Use tree layout" : "Use freeform layout", action: toggleLayout)
-      if freeform { layoutAction("Move cards", action: moveCards) }
+      if let editing {
+        Divider()
+        Button { show(.create) } label: {
+          Text(MapLayerLabel.newTitle).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }.disabled(!editing.canCreate)
+        Divider()
+        layoutAction(editing.freeform ? "Use tree layout" : "Use freeform layout", action: editing.toggleLayout)
+        if editing.freeform { layoutAction("Move cards", action: editing.moveCards) }
+      }
     }
     .font(.subheadline)
     .padding(.horizontal, 10)
@@ -227,7 +238,7 @@ struct MapLayerMenu: View {
 
   private func show(_ sheet: LayerSheet) {
     expanded = false
-    present(sheet)
+    editing?.present(sheet)
   }
 }
 

@@ -3971,6 +3971,21 @@ secondary clicks without a prior card selection. Hide the controls and
 detach their scroll observers while input belongs to the menu. Continue
 to ignore lines outside the old viewport.
 
+### Keep the linked preview on its own map layer
+
+Passing the whole notebook to Study draws child map members beside their
+anchors and loses inferred parents from ordered mind links. Use the same
+`MindMapLayers.Index` as the reader. Resolve the destination layer before
+revealing folded ancestors, including when Find jumps across layers.
+Keep local folds by card ID so a layer switch preserves them without
+writing display-only parents or preview folds to the database.
+
+The sheet and notebook behind it can both expose the same controls to
+XCTest. Scope queries to the linked preview, then wait for the rotated
+window to contain the picker before checking the menu and tapping it.
+Check that Select copies only the displayed layer and that Close leaves
+the notebook's original layer and folds intact.
+
 ### Opening a linked note after clearing the preview selection
 
 Tapping blank paper can leave a linked MindMap preview with no selected

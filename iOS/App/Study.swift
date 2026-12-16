@@ -1996,7 +1996,7 @@ private struct ZoomCanvas<Content: View>: View {
 
   private var cornerLayout: MapCornerLayout {
     MapCornerLayout(viewport: viewportSize, zoomWidth: controlMetrics.zoomWidth,
-                    modeCount: browsing ? 0 : 2, preference: overviewExpanded)
+                    modeCount: 2, preference: overviewExpanded)
   }
 
   private var actionTarget: MapActionTarget? {
@@ -2316,11 +2316,9 @@ private struct ZoomCanvas<Content: View>: View {
             let controls = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
               : AnyLayout(HStackLayout(alignment: .bottom, spacing: MapCornerLayout.groupGap))
             controls {
-              if !browsing {
-                layoutControls(horizontal: stacked)
-                  .padding(.leading, -MapCornerLayout.modePadding)
-                  .padding(.bottom, stacked ? 0 : MapCornerLayout.modeLift)
-              }
+              layoutControls(horizontal: stacked)
+                .padding(.leading, -MapCornerLayout.modePadding)
+                .padding(.bottom, stacked ? 0 : MapCornerLayout.modeLift)
               zoomControls(geometry)
             }
             .fixedSize()

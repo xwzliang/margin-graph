@@ -5028,6 +5028,36 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testLinkedPreviewUsesProjectedParentsAndKeepsFoldsLocal() throws {
+    let topic = UUID()
+    let target = NoteCard(topicId: topic, title: "Review prompt")
+    var root = NoteCard(topicId: topic, title: "Review branch", mindLinks: [target.id])
+    root.isFolded = true
+    let first = NoteCard(topicId: topic, title: "Child Map A", mindLinks: [root.id])
+    let second = NoteCard(topicId: topic, title: "Child Map B", mindLinks: [root.id])
+    let source = NoteCard(topicId: topic, title: "Active recall")
+    let notes = [first, second, root, target, source]
+    var preview = LinkedMapLayers(notes)
+    XCTAssertEqual(preview.displayed.map(\.id), [first.id, second.id, source.id])
+    preview.reveal(try XCTUnwrap(preview.match("PROMPT")))
+    XCTAssertEqual(preview.current, first.id)
+    XCTAssertEqual(preview.displayed.map(\.id), [root.id, target.id])
+    XCTAssertFalse(preview.displayed[0].isFolded)
+    XCTAssertEqual(preview.displayed[1].groupNoteId, root.id)
+    preview.choose(second.id)
+    preview.reveal(target.id)
+    XCTAssertEqual(preview.current, second.id)
+    preview.toggleFold(root.id)
+    preview.reveal(source.id)
+    XCTAssertNil(preview.current)
+    preview.choose(first.id)
+    XCTAssertTrue(preview.displayed[0].isFolded)
+    preview.reveal(target.id)
+    XCTAssertFalse(preview.displayed[0].isFolded)
+    XCTAssertTrue(root.isFolded)
+    XCTAssertNil(target.groupNoteId)
+  }
+
   func testLayerRoundTrip() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Notebook")

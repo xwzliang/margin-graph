@@ -1378,16 +1378,16 @@ struct Reader: View {
   }
 
   private func mapHeader(compact: Bool) -> some View {
-    MapLayerMenu(compact: compact, anchors: maps.anchors, current: layer, canCreate: cards.count > maps.anchors.count,
-                 choose: chooseMapLayer, present: { layerSheet = $0 }, freeform: freeformMapEnabled,
-                 toggleLayout: {
-                   mapPosition.arranging = false
-                   mapActions.toolbarID = nil
-                   freeformMapEnabled.toggle()
-                 }, moveCards: {
-                   mapActions.toolbarID = selected
-                   mapPosition.arranging = true
-                 })
+    MapLayerMenu(compact: compact, anchors: maps.anchors, current: layer, choose: chooseMapLayer,
+      editing: .init(canCreate: cards.count > maps.anchors.count, present: { layerSheet = $0 },
+        freeform: freeformMapEnabled, toggleLayout: {
+          mapPosition.arranging = false
+          mapActions.toolbarID = nil
+          freeformMapEnabled.toggle()
+        }, moveCards: {
+          mapActions.toolbarID = selected
+          mapPosition.arranging = true
+        }))
   }
 
   private func chooseMapLayer(_ id: UUID?) {

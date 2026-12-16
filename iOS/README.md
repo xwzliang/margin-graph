@@ -923,8 +923,13 @@ device builds. The Mac app still builds through Swift Package Manager.
   when you dismiss the sheet.
 - Emphasized passages in MindMap cards use the Mac’s heavier type and dotted
   blue underline. Tap a linked label to browse its notebook in a separate
-  map. **Find** searches card titles. **Center Linked Note** returns to the
-  original target. **Close** returns to your place. **Open in Main MindMap**
+  map. The preview opens the layer containing the linked card and reveals
+  its folded parents. Use the map name above the canvas to switch layers
+  or tap a child map card to enter it. **Find** searches titles across all
+  layers in that notebook. Use **Select** to copy cards from the displayed
+  layer. Switching layers and folding branches here leave the main map
+  unchanged. **Center Linked Note** returns to the original target.
+  **Close** returns to your place. **Open in Main MindMap**
   takes the reader to the selected card and its source. If you tap blank
   paper to clear the selection, **Open in Main MindMap** opens the original
   linked card, even after you browse another notebook in the preview.

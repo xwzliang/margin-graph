@@ -7216,6 +7216,102 @@ extension MobileTests {
     XCTAssertEqual(result, .completed, app.debugDescription)
   }
 
+  func testLinkedPreviewLayers() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = tablet ? .landscapeLeft : .portrait
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText", "-sampleLinkedLayers"]
+    app.launch()
+    // The notebook behind the sheet also contains the anchor and layer picker.
+    let preview = app.descendants(matching: .any)["Linked map preview"].firstMatch
+    func button(_ name: String) -> XCUIElement {
+      let item = preview.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name)
+      return item
+    }
+    let book = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 10))
+    book.tap()
+    chooseStudyMode("Map", in: app)
+    let source = app.buttons["Active recall"].firstMatch
+    XCTAssertTrue(source.waitForExistence(timeout: 8))
+    let scale = source.frame.width / 220
+    let child = "Child Map Review"
+    XCTAssertTrue(app.buttons[child].firstMatch.exists)
+    source.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: 32 * scale, dy: 47 * scale)).tap()
+    let center = button("Center Linked Note")
+    let prompt = button("Review prompt")
+    XCTAssertTrue(prompt.isSelected && prompt.isHittable)
+    let previewSource = preview.buttons["Active recall"].firstMatch
+    XCTAssertFalse(previewSource.exists)
+    XCTAssertEqual(button("Map zoom percentage").label, "100%")
+    let canvas = preview.scrollViews["Mind map canvas"].firstMatch
+    let picker = button("Mind maps")
+    func choices() -> XCUIElement {
+      tapVisibleCenter(picker, in: app)
+      let rows = preview.descendants(matching: .any)["Map layer choices"].firstMatch
+      XCTAssertTrue(rows.waitForExistence(timeout: 5))
+      XCTAssertTrue(preview.frame.contains(rows.frame))
+      return rows
+    }
+    XCTAssertEqual(picker.value as? String, child)
+    for item in [picker, button("map.mode.drag"), button("map.mode.select")] {
+      XCTAssertTrue(item.isHittable && canvas.frame.contains(item.frame), item.identifier)
+    }
+    captureNotebookShelf("Linked child map")
+    let menu = choices()
+    let main = menu.buttons["Main MindMap"]
+    XCTAssertTrue(menu.buttons[child].isSelected)
+    XCTAssertTrue(canvas.frame.contains(main.frame) && canvas.frame.contains(menu.buttons[child].frame))
+    XCTAssertGreaterThanOrEqual(main.frame.height, 44)
+    for name in ["New MindMap Layer…", "Edit " + child, "Move cards", "Use freeform layout"] {
+      XCTAssertFalse(menu.buttons[name].exists, name)
+    }
+    captureNotebookShelf("Read-only map choices")
+    main.tap()
+    XCTAssertTrue(previewSource.waitForExistence(timeout: 6))
+    XCTAssertFalse(prompt.exists)
+    button(child).tap()
+    XCTAssertTrue(prompt.waitForExistence(timeout: 6))
+    button("Main map").tap()
+    XCTAssertTrue(previewSource.waitForExistence(timeout: 6))
+    let field = preview.textFields["Find a note"].firstMatch
+    field.tap()
+    field.typeText("review prompt")
+    let find = button("Find")
+    XCTAssertGreaterThanOrEqual(find.frame.height, 44)
+    find.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+    XCTAssertTrue(prompt.waitForExistence(timeout: 6) && prompt.isSelected)
+    XCTAssertEqual(picker.value as? String, child)
+    button("map.mode.select").tap()
+    button("Select all cards").tap()
+    XCTAssertEqual(app.staticTexts["map.selection.count"].firstMatch.label, "2 selected")
+    XCTAssertFalse(picker.exists)
+    button("Finish selecting").tap()
+    rotate(app, to: tablet ? .portrait : .landscapeLeft, showing: picker)
+    let rotated = choices()
+    XCTAssertTrue(rotated.buttons[child].isSelected)
+    XCTAssertTrue(canvas.frame.contains(rotated.buttons[child].frame))
+    captureNotebookShelf("Rotated linked map choices")
+    rotated.buttons["Main MindMap"].tap()
+    XCTAssertTrue(previewSource.waitForExistence(timeout: 6))
+    center.tap()
+    XCTAssertTrue(prompt.waitForExistence(timeout: 6) && prompt.isSelected)
+    let close = button("Close")
+    XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+    close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+    XCTAssertTrue(preview.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(source.waitForExistence(timeout: 6))
+    app.buttons[child].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Expand"].firstMatch.waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["Review prompt"].firstMatch.exists)
+  }
+
   func testInlineMapPassageLinks() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -7230,8 +7326,8 @@ extension MobileTests {
       XCTAssertTrue(element.waitForExistence(timeout: 8), name + app.debugDescription)
       return element
     }
-    func tapFirstBodyLine(_ card: XCUIElement, scale: CGFloat? = nil) {
-      let scale = scale ?? card.frame.width / 220
+    func tapFirstBodyLine(_ card: XCUIElement) {
+      let scale = card.frame.width / 220
       // Tap the displayed label inside the body, just below its title strip.
       let point = card.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 32 * scale, dy: 47 * scale))
       XCTAssertTrue(app.frame.contains(point.screenPoint))
@@ -7263,7 +7359,7 @@ extension MobileTests {
     XCTAssertFalse(app.buttons["Review prompt"].exists)
     tapFirstBodyLine(source)
     _ = button("Center Linked Note")
-    tapFirstBodyLine(button("Review prompt"), scale: 0.85)
+    tapFirstBodyLine(button("Review prompt"))
     XCTAssertTrue(button("Next session").isSelected)
     center.tap()
     XCTAssertTrue(button("Review prompt").isSelected)
@@ -7272,7 +7368,7 @@ extension MobileTests {
     field.typeText("Active recall\n")
     XCTAssertTrue(button("Active recall").isSelected)
     center.tap()
-    tapFirstBodyLine(button("Review prompt"), scale: 0.85)
+    tapFirstBodyLine(button("Review prompt"))
     button("Open in Main MindMap").tap()
     XCTAssertFalse(app.buttons["Center Linked Note"].exists)
     XCTAssertTrue(button("Next session").isSelected)
@@ -7283,7 +7379,7 @@ extension MobileTests {
     tapFirstBodyLine(source)
     // Follow a second link, then tap the empty paper above its only card.
     // With no selection the Mac opens the original link, even across notebooks.
-    tapFirstBodyLine(button("Review prompt"), scale: 0.85)
+    tapFirstBodyLine(button("Review prompt"))
     let next = button("Next session")
     XCTAssertTrue(next.isSelected)
     let paper = next.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))

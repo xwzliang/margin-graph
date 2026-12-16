@@ -434,6 +434,53 @@ private struct TextLinkTargets: View {
   }
 }
 
+/// Only the projected layer has the parents inferred from imported mind links.
+/// Keep local folds by ID so visiting another layer never writes those parents back.
+struct LinkedMapLayers {
+  private let notes: [NoteCard]
+  private let maps: MindMapLayers.Index
+  private var folds: [UUID: Bool] = [:]
+  private(set) var current: UUID?
+  private(set) var displayed: [NoteCard]
+  var anchors: [NoteCard] { maps.anchors }
+
+  init(_ notes: [NoteCard] = []) {
+    self.notes = notes
+    maps = MindMapLayers.Index(notes)
+    displayed = maps.cards(in: nil)
+  }
+
+  func match(_ term: String) -> UUID? {
+    notes.first { $0.title.localizedCaseInsensitiveContains(term) }?.id
+  }
+
+  mutating func choose(_ layer: UUID?) {
+    guard current != layer else { return }
+    current = layer
+    displayed = maps.cards(in: layer)
+    if !folds.isEmpty {
+      for i in displayed.indices {
+        if let folded = folds[displayed[i].id] { displayed[i].isFolded = folded }
+      }
+    }
+  }
+
+  mutating func reveal(_ id: UUID) {
+    choose(maps.layer(for: id, preferring: current))
+    let ancestors = OutlineHierarchy.foldedAncestors(of: id, in: displayed)
+    for i in displayed.indices where ancestors.contains(displayed[i].id) {
+      displayed[i].isFolded = false
+      folds[displayed[i].id] = false
+    }
+  }
+
+  mutating func toggleFold(_ id: UUID) {
+    guard let i = displayed.firstIndex(where: { $0.id == id }) else { return }
+    displayed[i].isFolded.toggle()
+    folds[id] = displayed[i].isFolded
+  }
+}
+
 /// Browsing follows references on a separate canvas. Folds, zoom and selection
 /// belong to this presentation until the reader explicitly opens a card.
 struct LinkedMapPreview: View {
@@ -443,14 +490,14 @@ struct LinkedMapPreview: View {
   @EnvironmentObject private var store: Store
   @Environment(\.dismiss) private var dismiss
   @State private var topic: Topic?
-  @State private var cards: [NoteCard] = []
+  @State private var layers = LinkedMapLayers()
   @State private var links: [CardLink] = []
   @State private var textLinks: [CardLink] = []
   @State private var selected: UUID?
   @State private var position = MapScrollPosition()
   @StateObject private var focus = MapSearch()
   @State private var query = ""
-  @State private var zoom: CGFloat = 0.85
+  @State private var zoom = CanvasViewport().zoomScale
   @State private var overview: Bool?
   @FocusState private var searching: Bool
   @State private var request: Request?
@@ -463,23 +510,24 @@ struct LinkedMapPreview: View {
   }
 
   private func show(_ id: UUID?) {
-    if let id {
-      let ancestors = Set(Branch.rows(cards, expanded: false, revealing: [id])
-        .filter(\.requiredForSearch).map(\.id))
-      for index in cards.indices where ancestors.contains(cards[index].id) {
-        cards[index].isFolded = false
-      }
-    }
+    position.selecting = false
+    position.fitRequested = false
+    if let id { layers.reveal(id) }
     selected = id
     focus.choose(id)
+  }
+
+  private func chooseLayer(_ id: UUID?) {
+    searching = false
+    show(nil)
+    layers.choose(id)
+    position.fitRequested = true
   }
 
   private func find() {
     searching = false
     let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !term.isEmpty, let card = cards.first(where: { $0.title.localizedCaseInsensitiveContains(term) }) {
-      show(card.id)
-    }
+    if !term.isEmpty, let id = layers.match(term) { show(id) }
   }
 
   private var heading: some View {
@@ -502,7 +550,9 @@ struct LinkedMapPreview: View {
   }
 
   private var closeButton: some View {
-    Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).frame(minWidth: 44, minHeight: 44)
+    Button { dismiss() } label: {
+      Text("Close").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }.keyboardShortcut(.cancelAction)
   }
 
   var body: some View {
@@ -526,8 +576,9 @@ struct LinkedMapPreview: View {
       HStack {
         TextField("Find a note", text: $query).textFieldStyle(.roundedBorder).frame(minWidth: 100)
           .focused($searching).onSubmit(find)
-        Button("Find", action: find).disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-          .frame(minWidth: 44, minHeight: 44)
+        Button(action: find) {
+          Text("Find").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         Button {
           searching = false
           request = Request(topic: source.topic, target: source.cardID)
@@ -539,12 +590,21 @@ struct LinkedMapPreview: View {
         }.accessibilityLabel("Center Linked Note")
       }.padding(.horizontal, 12)
       Divider()
-      Study(position: position, cards: cards, links: ReferenceLinkGeometry.displayed(explicit: links, text: textLinks, selected: selected), map: true, selected: $selected,
-            matchIDs: [], search: focus, select: { show($0.id) }, toolbarID: .constant(nil),
-            edits: nil, fold: { card in
-              if let index = cards.firstIndex(where: { $0.id == card.id }) { cards[index].isFolded.toggle() }
-            }, zoom: $zoom, overviewExpanded: $overview, outlineFilter: .constant(OutlineFilter()))
+      Study(position: position, cards: layers.displayed,
+            links: ReferenceLinkGeometry.displayed(explicit: links, text: textLinks, selected: selected),
+            map: true, selected: $selected, matchIDs: [], search: focus, select: { card in
+              if MindMapLayers.isAnchor(card) { chooseLayer(card.id) } else { show(card.id) }
+            }, toolbarID: .constant(nil), edits: nil, fold: { layers.toggleFold($0.id) },
+            zoom: $zoom, overviewExpanded: $overview, outlineFilter: .constant(OutlineFilter()))
+        .id(layers.current)
         .background { MapPaper(position: position) }
+        .overlay {
+          if !position.selecting && !searching {
+            MapLayerMenu(compact: false, anchors: layers.anchors, current: layers.current, choose: chooseLayer)
+              .id(topic?.id)
+              .padding(.top, MapCornerLayout.layerInset)
+          }
+        }
         .environment(\.openURL, OpenURLAction { url in
           guard case let .openCard(id) = DeepLinkHandler.parse(url) else { return .discarded }
           do {
@@ -554,22 +614,24 @@ struct LinkedMapPreview: View {
           return .handled
         })
     }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("Linked map preview")
     .onAppear { request = Request(topic: source.topic, target: source.cardID) }
     .task(id: request) {
       guard let request else { return }
       do {
-        let (notes, connections, inline) = try await Task.detached(priority: .userInitiated) { [db] in
+        let (preview, connections, inline) = try await Task.detached(priority: .userInitiated) { [db] in
           let graph = try db.notebookGraph(id: request.topic.id)
           let notes = NoteCard.filterMarginNoteDocumentRootCard(from: graph.cards)
-          return (notes, graph.links, NoteTextLinks.connections(in: notes))
+          return (LinkedMapLayers(notes), graph.links, NoteTextLinks.connections(in: notes))
         }.value
         guard !Task.isCancelled else { return }
         topic = request.topic
-        cards = notes
+        layers = preview
         links = connections
         textLinks = inline
-        zoom = 0.85
-        show(request.target)
+        zoom = CanvasViewport().zoomScale
+        if let id = request.target { show(id) } else { chooseLayer(nil) }
       } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
     .alert("MarginGraph", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {

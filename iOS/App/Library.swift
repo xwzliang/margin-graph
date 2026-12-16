@@ -481,6 +481,9 @@ struct MobileApp: App {
                 notesText: "Check your answer.", startPage: 0, emphasisList: ["recall the passage"])
               try fixture.insertTopic(companion)
               for card in [other, source, branch, prompt] { try fixture.insertCard(card) }
+              if CommandLine.arguments.contains("-sampleLinkedLayers") {
+                try fixture.insertCard(NoteCard(topicId: topic.id, title: "Child Map Review", mindLinks: [branch.id]))
+              }
               try self.refresh()
             }
           } else if CommandLine.arguments.contains("-sampleCardCopy") {
