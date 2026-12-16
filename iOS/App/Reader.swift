@@ -343,7 +343,7 @@ extension HighlightRect {
 }
 
 enum NotebookMenuAnchor: String {
-  case settings, share, document, bookmarks, contents, appearance, documents, media, documentPane, studyPane
+  case settings, share, document, bookmarks, contents, appearance, documents, media, documentPane, studyPane, pdfNote
   var isDocumentPanel: Bool {
     self == .bookmarks || self == .contents || self == .appearance || self == .documents || self == .media
   }
@@ -1472,6 +1472,7 @@ struct Reader: View {
     editing = card
   }
   private var menuAnchor: NotebookMenuAnchor? {
+    if pdfNoteMenu != nil { return .pdfNote }
     guard options != nil || paneMenu != nil else { return nil }
     if paneMenu == .documents { return .documents }
     if paneMenu == .media { return .media }
@@ -2148,6 +2149,7 @@ struct Reader: View {
   }
 
   private func closeMenu() {
+    pdfNoteMenu = nil
     appearanceRender?.cancel()
     appearanceRender = nil
     appearancePreview = nil
@@ -2578,7 +2580,11 @@ struct Reader: View {
   }
 
   @ViewBuilder private func workspacePanel(_ layout: NotebookLayoutActions, button: CGRect, pane: CGRect) -> some View {
-    if let menuAnchor, menuAnchor.isDocumentPanel, let book = pages.book {
+    if let menu = pdfNoteMenu {
+      PDFNoteMenu(target: menu, viewport: button, dismiss: { pdfNoteMenu = nil }) {
+        performNoteAction($0, on: menu.highlight)
+      }
+    } else if let menuAnchor, menuAnchor.isDocumentPanel, let book = pages.book {
       let document = pane
       let panelName = menuAnchor.rawValue
       let panelWidth: CGFloat = switch menuAnchor {
@@ -3304,7 +3310,7 @@ struct Reader: View {
                    textTool: pdfTool == .text || pdfTool == .list ? pdfTool : nil, isLasso: pdfTool == .lasso,
                    capture: capturingImage ? saveCapture : nil, hasSelectedCard: selected != nil,
                    covers: { !pages.owners(of: $0).isEmpty },
-                   savedHighlight: findingText || pdfNoteMenu != nil ? nil : savedHighlight, savedAction: savedAction,
+                   savedHighlight: findingText ? nil : (pdfNoteMenu?.highlight ?? savedHighlight), savedAction: savedAction,
                    noteMenu: { pdfNoteMenu = .init(highlight: $0, anchor: $1) },
                    hasNoteAt: { !pages.hits(at: $0).isEmpty || savedHighlight != nil },
                    secondaryClick: { tapPDF(at: $0, secondary: true) },
@@ -3347,13 +3353,7 @@ struct Reader: View {
               .id(ObjectIdentifier(pdf))
           }
         }
-        .overlay {
-          if let menu = pdfNoteMenu {
-            PDFNoteMenu(target: menu, dismiss: { pdfNoteMenu = nil }) {
-              performNoteAction($0, on: menu.highlight)
-            }
-          }
-        }
+        .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.pdfNote: $0] }
         .onChange(of: ObjectIdentifier(pdf)) { pdfNoteMenu = nil }
         .onChange(of: selected) { pdfNoteMenu = nil }
         .onChange(of: pdfTool) { pdfNoteMenu = nil }

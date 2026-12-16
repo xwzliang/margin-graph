@@ -3956,6 +3956,30 @@ after SwiftUI installs that layout. Reading a live toolbar binding from
 an earlier frame can leave an iPad match about 27 points off center.
 Test by switching twice between Title Only and Content Only at non-unit zoom.
 
+### Keep the targeted PDF passage on rotation while its menu is open
+
+Suppressing the whole saved highlight to hide its action strip also
+removed the page bounds ReaderPDFHost uses before PDFKit resizes. An
+iPhone rotation then left blank paper under the menu and no actions
+after dismissal. Preserve the menu target's geometry, including for
+secondary clicks without a prior card selection. Hide the controls and
+detach their scroll observers while input belongs to the menu. Continue
+to ignore lines outside the old viewport.
+
+### Dismissing the PDF note menu across panes
+
+A dismiss layer inside PDFView's SwiftUI overlay did not cover the study
+pane or document toolbar. Tapping Notebook Settings opened a second menu
+while the saved note menu stayed onscreen. Use the workspace panel for
+input and the actual PDF viewport anchor for placement. Convert the local
+passage point to workspace coordinates and use the same divider clearance
+as the passage strip. Keep the notebook's view and file shortcuts suspended
+until the menu closes.
+
+Measure the underlying controls before opening the modal menu. A hidden
+accessibility element cannot provide the divider frame. Check an outside
+tap, keyboard cancellation, and view switching after dismissal.
+
 ### Secondary clicks on saved PDF notes
 
 On iPad, a secondary-button tap recognizer on PDFView can lose to PDFKit's

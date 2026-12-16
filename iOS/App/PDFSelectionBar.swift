@@ -31,6 +31,7 @@ struct PDFNoteMenu: View {
   }
 
   let target: Target
+  let viewport: CGRect
   let dismiss: () -> Void
   let perform: (PDFNoteAction) -> Void
   @Environment(\.pdfGrip) private var grip
@@ -63,39 +64,41 @@ struct PDFNoteMenu: View {
   var body: some View {
     let note = target.highlight
     let actions = PDFNoteAction.actions(for: note.card, segment: note.segment)
-    GeometryReader { proxy in
-      let frame = Self.frame(in: CGRect(origin: .zero, size: proxy.size), grip: grip,
-                             anchor: target.anchor, height: height > 0 ? height : proxy.size.height)
-      ZStack(alignment: .topLeading) {
-        Color.clear.contentShape(Rectangle()).onTapGesture(perform: dismiss).accessibilityHidden(true)
-        ScrollView {
-          VStack(spacing: 0) {
-            ForEach(actions, id: \.self) { action in
-              if action == .edit { Divider() }
-              let destructive = action == .deleteNote || action == .deleteSegment
-              Button(role: destructive ? .destructive : nil) {
-                dismiss()
-                perform(action)
-              } label: {
-                Text(action.rawValue)
-                  .foregroundStyle(destructive ? Color.red : Color.primary)
-                  .multilineTextAlignment(.leading)
-                  .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                  .padding(.horizontal, 12).contentShape(Rectangle())
-              }.buttonStyle(.plain)
-            }
-          }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .accessibilityIdentifier("PDF note menu")
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape, dismiss)
-        .frame(width: frame.width, height: frame.height)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
-        .offset(x: frame.minX, y: frame.minY)
+    // The menu stays in the PDF viewport, but dismissal owns the whole
+    // notebook, including the map, tabs, toolbars and split divider.
+    let anchor = CGPoint(x: viewport.minX + target.anchor.x, y: viewport.minY + target.anchor.y)
+    let frame = Self.frame(in: viewport, grip: grip, anchor: anchor, height: height > 0 ? height : viewport.height)
+    ZStack(alignment: .topLeading) {
+      Button(action: dismiss) { Color.clear.contentShape(Rectangle()) }
+        .buttonStyle(.plain).accessibilityLabel("Close PDF note menu")
+        .keyboardShortcut(.cancelAction)
+      ScrollView {
+        VStack(spacing: 0) {
+          ForEach(actions, id: \.self) { action in
+            if action == .edit { Divider() }
+            let destructive = action == .deleteNote || action == .deleteSegment
+            Button(role: destructive ? .destructive : nil) {
+              dismiss()
+              perform(action)
+            } label: {
+              Text(action.rawValue)
+                .foregroundStyle(destructive ? Color.red : Color.primary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 12).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+          }
+        }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
       }
+      .scrollBounceBehavior(.basedOnSize)
+      .accessibilityIdentifier("PDF note menu")
+      .accessibilityAddTraits(.isModal)
+      .accessibilityAction(.escape, dismiss)
+      .frame(width: frame.width, height: frame.height)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+      .clipShape(RoundedRectangle(cornerRadius: 12))
+      .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
+      .offset(x: frame.minX, y: frame.minY)
     }
   }
 }
@@ -132,8 +135,8 @@ struct PDFNoteMenu: View {
 
   // Ask before PDFKit resizes. A selected card may be several pages away
   // after manual scrolling, so only preserve a passage actually in view.
+  // A note menu hides the strip without hiding the passage it targets.
   var visiblePassage: (page: PDFPage, rect: CGRect)? {
-    guard !isHidden else { return nil }
     for (page, rect) in pageBounds.reversed() where page.document === pdf.document {
       let visible = pdf.convert(rect, from: page).intersection(pdf.bounds)
       if !visible.isEmpty { return (page, pdf.convert(visible, to: page)) }
@@ -253,8 +256,7 @@ struct PDFNoteMenu: View {
       let lines = expandCrop ? PDFHighlightResolver.expandBlockRectsIfNeeded(saved.lines, in: document) : saved.lines
       pageBounds = lines.compactMap { line in document.page(at: line.page).map { ($0, line.bounds) } }
     }
-    guard !pageBounds.isEmpty else {
-      pageBounds = []
+    guard perform != nil, !pageBounds.isEmpty else {
       isHidden = true
       observations = []
       documentScroll = nil
@@ -315,7 +317,7 @@ struct PDFNoteMenu: View {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    guard !pageBounds.isEmpty else { return }
+    guard !isHidden, !pageBounds.isEmpty else { return }
     if let scroll = pdf.documentView?.enclosingScroll, documentScroll !== scroll {
       documentScroll = scroll
       observations = [scroll.observe(\.contentOffset) { [weak self] _, _ in

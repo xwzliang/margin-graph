@@ -783,8 +783,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   secondary-click a highlighted passage with a mouse or trackpad. You can
   copy the note content or title, edit the note, or delete it. For a note
   with multiple passages, **Delete Excerpt Segment** removes only the
-  targeted passage after confirmation. **Undo** restores it. Tap elsewhere
-  in the PDF to dismiss the menu. Touch and hold text to select it as usual.
+  targeted passage after confirmation. **Undo** restores it. Tap anywhere
+  outside the menu in the notebook or press ⌘. to dismiss it. The first tap
+  leaves the underlying control alone. View shortcuts resume when the menu
+  closes. Touch and hold text to select it as usual.
 - The lower-left zoom controls use the Mac's 120.5 × 26 point capsule.
   Their touch areas are 44 points tall. Accessibility text sizes,
   VoiceOver, Switch Control and AssistiveTouch also expand each button

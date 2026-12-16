@@ -4362,6 +4362,10 @@ extension StudyTests {
           for y in [bounds.minY, bounds.midY, bounds.maxY] {
             let frame = PDFNoteMenu.frame(in: bounds, grip: grip, anchor: CGPoint(x: x, y: y), height: 221)
             XCTAssertTrue(bounds.contains(frame))
+            let pane = bounds.offsetBy(dx: 372, dy: 88)
+            let shifted = PDFNoteMenu.frame(in: pane, grip: grip,
+                                            anchor: CGPoint(x: x + pane.minX, y: y + pane.minY), height: 221)
+            XCTAssertEqual(shifted, frame.offsetBy(dx: pane.minX, dy: pane.minY))
             XCTAssertFalse(frame.intersects(grip?.frame(in: bounds) ?? .null))
             XCTAssertGreaterThanOrEqual(frame.height, 44)
             XCTAssertGreaterThanOrEqual(frame.width, 220)
@@ -5463,6 +5467,14 @@ extension StudyTests {
   }
 
   @MainActor func testResizePreservesOnlyAnOnscreenPassage() throws {
+    try checkPassageResize(menuOpen: false)
+  }
+
+  @MainActor func testResizePreservesPassageWhileNoteMenuHidesStrip() throws {
+    try checkPassageResize(menuOpen: true)
+  }
+
+  @MainActor private func checkPassageResize(menuOpen: Bool) throws {
     let view = NotebookPDFView()
     let host = ReaderPDFHost(view)
     host.frame = CGRect(x: 0, y: 0, width: 420, height: 600)
@@ -5474,8 +5486,17 @@ extension StudyTests {
     let first = try XCTUnwrap(pdf.page(at: 0))
     let second = try XCTUnwrap(pdf.page(at: 1))
     let title = try XCTUnwrap(pdf.findString("Active recall", withOptions: []).first)
-    host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: { _ in })
-    host.selectionBar.setDragSelection(title)
+    if menuOpen {
+      let lines = PDFHighlightResolver.lineRects(from: title, document: pdf)
+      let card = NoteCard(topicId: UUID(), highlightText: "Active recall", highlightRects: lines)
+      let target = SavedPDFHighlight(card: card, segment: nil, lines: lines)
+      host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: nil,
+                                  saved: target, savedAction: { _, _ in })
+      XCTAssertTrue(host.selectionBar.isHidden)
+    } else {
+      host.selectionBar.configure(hasSelectedCard: false, covers: nil, perform: { _ in })
+      host.selectionBar.setDragSelection(title)
+    }
     view.go(to: PDFDestination(page: first, at: CGPoint(x: 0, y: 160)))
     view.layoutIfNeeded()
     XCTAssertTrue(host.selectionBar.visiblePassage?.page === second)

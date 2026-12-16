@@ -419,6 +419,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         minimumDocumentWidth: sidebarWidth > 0 ? 360 : 320
       )
       let showRestore = !both && across && hasSource && !drawing && !findingText.wrappedValue && !editingPage
+      let pdfGrip = split.pdfGrip(height: size.height, both: both, restore: showRestore)
       let clearance = (both || showRestore) && split.reversed
         ? NotebookDivider.scrollClearance(height: size.height, across: across) : MapScrollbars.Clearance()
       let actions = NotebookLayoutActions(
@@ -464,7 +465,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         NotebookPanes(split: split) {
           if reading || both {
             source(wide, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
-              .environment(\.pdfGrip, split.pdfGrip(height: size.height, both: both, restore: showRestore))
+              .environment(\.pdfGrip, pdfGrip)
               .clipped().contentShape(Rectangle())
               .transformAnchorPreference(key: OptionsAnchor.self, value: .bounds) { $0[.documentPane] = $1 }
           }
@@ -504,7 +505,8 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
           NotebookViewShortcuts(layout: actions, hasSource: hasSource)
         }
       }
-      .accessibilityHidden(menuAnchor?.isDocumentPanel == true || (menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading)))
+      .disabled(menuAnchor == .pdfNote)
+      .accessibilityHidden(menuAnchor == .pdfNote || menuAnchor?.isDocumentPanel == true || (menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading)))
       .overlayPreferenceValue(OptionsAnchor.self) { anchors in
         Group {
           if let menuAnchor, let anchor = anchors[menuAnchor] ?? (menuAnchor.isDocumentPanel ? anchors[.settings] : nil) {
@@ -512,6 +514,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
               let pane: NotebookMenuAnchor = menuAnchor == .settings || menuAnchor == .share ? .studyPane : .documentPane
               let bounds = anchors[pane].map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
               panel(actions, proxy[anchor], bounds)
+                .environment(\.pdfGrip, pdfGrip)
             }
           }
         }
