@@ -6535,7 +6535,16 @@ private func openSelectedEditor(_ app: XCUIApplication) {
 
 extension MobileTests {
   func testSplitSelectionAndBranches() {
+    checkSplitSelectionAndBranches(in: .portrait)
+  }
+
+  func testSplitSelectionAndBranchesInLandscape() {
+    checkSplitSelectionAndBranches(in: .landscapeLeft)
+  }
+
+  private func checkSplitSelectionAndBranches(in orientation: UIDeviceOrientation) {
     continueAfterFailure = false
+    XCUIDevice.shared.orientation = orientation
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest", "-sampleReview"]
     app.launch()
@@ -6568,18 +6577,15 @@ extension MobileTests {
       XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
       XCTAssertFalse(app.navigationBars["Edit Card"].exists)
       title.typeText(name)
+      let field = title.frame
+      XCTAssertTrue(map.frame.contains(field), "Title \(field) outside canvas \(map.frame)")
+      if action == "New child" { captureNotebookShelf("Inline branch creation") }
       for label in ["Zoom in", "Zoom out", "Fit map", "Map overview", "Mind maps",
                     "New sibling", "New child", "Edit selected card", "Card row Link"] {
         let control = app.descendants(matching: .any).matching(identifier: label).firstMatch
         if control.exists && control.isHittable {
-          XCTAssertFalse(title.frame.intersects(control.frame), label + " overlaps the inline title")
+          XCTAssertFalse(field.intersects(control.frame), "\(label) \(control.frame) overlaps title \(field)")
         }
-      }
-      if action == "New child" {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = "Inline branch creation"
-        shot.lifetime = .keepAlways
-        add(shot)
       }
       tap("Save card title")
       let created = app.buttons[name]

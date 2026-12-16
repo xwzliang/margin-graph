@@ -3044,6 +3044,22 @@ consecutive zoom steps in each direction. SwiftUI can retain the action
 from shortcut registration, so read the current zoom binding and viewport
 inside the action to keep each step centered at the current scale.
 
+### Reserve the layer picker when positioning an inline title
+
+On a landscape sixth-generation iPad mini with the software keyboard
+open, about 190 points remained above the keyboard accessory. This is
+just above the threshold for keeping the layer picker visible. Centering
+a 126-point card put its top only 32 points below the pane edge, inside
+the picker’s 44-point touch area. The same split could pass in portrait
+and on a simulator with a different keyboard.
+
+Clamp the title's scroll target using the visible height, actual zoom
+and reserved picker area. Keep the midpoint on a roomy canvas and focus
+the header of an oversized card. Do not move the whole map based on the
+changing draft height. Exercise child and sibling creation in both
+orientations with a software keyboard and compare their title frames
+to the visible controls.
+
 ### Center the inline title after the keyboard resizes the map
 
 On a landscape iPhone the keyboard and its accessory bar left about

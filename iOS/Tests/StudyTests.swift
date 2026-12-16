@@ -3883,6 +3883,38 @@ extension StudyTests {
     XCTAssertFalse(position.hidesCardControls(in: search))
   }
 
+  func testInlineTitleClearsLayerPickerAboveLandscapeKeyboard() {
+    let card = CGRect(x: 60, y: 72, width: 220, height: 84)
+    let search = MapSearch()
+    let position = MapScrollPosition()
+    position.titleCard = NoteCard(topicId: UUID())
+    // A landscape Mini leaves 190 pt above the software keyboard. At
+    // 150% the 126 pt card would normally start 32 pt below the pane top.
+    for height: CGFloat in [86, MapCornerLayout.searchHeight - 1, MapCornerLayout.searchHeight, 190, 264, 620] {
+      search.canvasHeight = height
+      let layer = !position.hidesCardControls(in: search)
+      for scale: CGFloat in [0.85, 1, 1.5, 2, 3] {
+        let geometry = MapScrollGeometry(content: CGSize(width: 600, height: 800),
+          viewport: CGSize(width: 566, height: height), scale: scale)
+        let focus = geometry.inlineTitleFocus(in: card, reservingLayer: layer)
+        let anchor = geometry.anchor(center: focus)
+        let offset = anchor.y * (geometry.scrollSize.height - height)
+        let top = geometry.scrollPoint(card.origin).y - offset
+        XCTAssertEqual(focus.x, card.midX)
+        XCTAssertGreaterThanOrEqual(top, layer ? MapCornerLayout.layerInset + MapCornerLayout.target : 0)
+        XCTAssertLessThanOrEqual(top + 28 * scale, height)
+        if height >= card.height * scale + (layer ? 2 * MapCornerLayout.toolbarTop : 0) {
+          XCTAssertEqual(focus.y, card.midY)
+        }
+        if height == 190 && scale == 1.5 {
+          XCTAssertTrue(layer)
+          XCTAssertEqual(top, MapCornerLayout.toolbarTop, accuracy: 0.01)
+          XCTAssertLessThanOrEqual(top + card.height * scale, height)
+        }
+      }
+    }
+  }
+
   func testInlineTitleControlsFollowTheAvailablePane() {
     let position = MapScrollPosition()
     let search = MapSearch()

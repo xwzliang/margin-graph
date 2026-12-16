@@ -1295,6 +1295,17 @@ struct MapScrollGeometry {
     CGPoint(x: (scroll.x - inset.width) / scale, y: (scroll.y - inset.height) / scale)
   }
 
+  func inlineTitleFocus(in card: CGRect, reservingLayer: Bool) -> CGPoint {
+    // The keyboard can leave just enough paper to retain the layer picker
+    // while a centered card would put its title under the picker's hit area.
+    let top = reservingLayer ? MapCornerLayout.toolbarTop : 0
+    let clearance = (viewport.height / 2 - top) / scale
+    let header = min(card.height / 2, 14)
+    let offset = card.height * scale > viewport.height
+      ? header : min(card.height / 2, max(header, clearance))
+    return CGPoint(x: card.midX, y: card.minY + offset)
+  }
+
   func anchor(center: CGPoint, at location: UnitPoint = .center) -> UnitPoint {
     func fraction(_ point: CGFloat, length: CGFloat, window: CGFloat, alignment: CGFloat) -> CGFloat {
       let travel = length - window
@@ -2457,10 +2468,15 @@ private struct ZoomCanvas<Content: View>: View {
 
   private func center(_ id: UUID?, _ proxy: ScrollViewProxy, _ geometry: MapScrollGeometry) {
     guard let id, var rect = frames[id] else { return }
+    if editingTitleID == id {
+      let layer = !position.hidesCardControls(in: search) && !search.hidesLayer
+      let focus = geometry.inlineTitleFocus(in: rect, reservingLayer: layer)
+      proxy.scrollTo("Map origin", anchor: geometry.anchor(center: focus))
+      return
+    }
     let alignMatch = id == search.current && id == toolbarID && !search.previewOnly
     if alignMatch, detachedRowID == nil, let measured = surfaceHeight[.docked(id)] { rect.size.height = measured }
-    let headerFocus = editingTitleID == id && rect.height * geometry.scale > geometry.viewport.height
-    let center = CGPoint(x: rect.midX, y: headerFocus ? rect.minY + 14 : rect.midY)
+    let center = CGPoint(x: rect.midX, y: rect.midY)
     let alignment = alignMatch
       ? MapCornerLayout.searchAlignment(height: geometry.viewport.height, cardHeight: rect.height * geometry.scale)
       : UnitPoint.center
