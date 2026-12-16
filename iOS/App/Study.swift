@@ -2026,6 +2026,9 @@ private struct ZoomCanvas<Content: View>: View {
                                      viewport: viewportSize, scale: scale)
     let corners = cornerLayout
     let target = actionTarget
+    // A sheet dismissal can overlap several keyboard resize passes. Finish
+    // restoring the viewport before putting the new note under the tap.
+    let placement = resizeTarget == nil ? position.placement : nil
     ScrollViewReader { proxy in
       VStack(spacing: 0) {
         GeometryReader { viewport in
@@ -2197,10 +2200,13 @@ private struct ZoomCanvas<Content: View>: View {
               proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point, at: alignment))
             }
           }
-          .task(id: position.placement) {
-            guard let placement = position.placement else { return }
+          .task(id: placement) {
+            guard let placement else { return }
+            // SwiftUI can report the full height while the scroll view is
+            // still applying its offset for the shorter keyboard layout.
+            await paperProbe.waitForHeight(geometry.viewport.height)
             await Task.yield()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, position.placement == placement else { return }
             if freeform, focus == placement.card, let rect = frames[placement.card] {
               paperProbe.place(CGPoint(x: rect.minX * scale, y: rect.minY * scale), at: placement.location)
             }
@@ -2258,7 +2264,9 @@ private struct ZoomCanvas<Content: View>: View {
               } else {
                 switch resizeTarget {
                 case .origin(let point):
-                  proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point, at: .topLeading))
+                  if !freeform || position.placement == nil {
+                    proxy.scrollTo("Map origin", anchor: geometry.anchor(center: point, at: .topLeading))
+                  }
                 case .opening:
                   // The user can zoom while the new pane size is settling.
                   // Only refit if the opening viewport is still in effect.

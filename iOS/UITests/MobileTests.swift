@@ -3775,10 +3775,25 @@ extension MobileTests {
   }
 
   func testCreateNoteOnMapPaper() {
+    checkCreateNoteOnMapPaper(in: .portrait)
+  }
+
+  func testCreateNoteOnMapPaperInLandscape() {
+    checkCreateNoteOnMapPaper(in: .landscapeLeft)
+  }
+
+  private func checkCreateNoteOnMapPaper(in orientation: UIDeviceOrientation) {
     continueAfterFailure = false
+    XCUIDevice.shared.orientation = orientation
     let app = XCUIApplication()
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
     func tap(_ label: String) {
       let button = app.buttons[label].firstMatch
       XCTAssertTrue(button.waitForExistence(timeout: 8), label)
@@ -3806,10 +3821,12 @@ extension MobileTests {
     XCTAssertTrue(title.waitForExistence(timeout: 5))
     title.tap()
     app.typeText("Field observation")
+    capture("New note before saving")
     tap("Save")
     let saved = app.buttons["Field observation"]
     XCTAssertTrue(saved.waitForExistence(timeout: 6))
     XCTAssertTrue(saved.isSelected)
+    capture("New note at tap point")
     XCTAssertEqual(saved.frame.minX, point.x, accuracy: 3)
     XCTAssertEqual(saved.frame.minY, point.y, accuracy: 3)
     tap("Undo")
@@ -3817,6 +3834,7 @@ extension MobileTests {
     tap("Redo")
     XCTAssertTrue(saved.waitForExistence(timeout: 5))
     XCTAssertEqual(saved.frame.minX, point.x, accuracy: 3)
+    XCTAssertEqual(saved.frame.minY, point.y, accuracy: 3)
     tap("Field observation")
     tap("Edit selected card")
     XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save and read page'")).firstMatch.exists)

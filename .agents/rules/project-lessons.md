@@ -2551,6 +2551,21 @@ against the current card and button frames after the pan.
   deselection background from accessibility. At 100% zoom, check the
   button width against the 220-point card and tap it to open its actions.
 
+### Restore a new freeform note after the keyboard closes
+
+Keep a note's tap position pending through the map's resize passes.
+On iPhone the sheet dismissed with the viewport back at 715 points
+while the scroll view was still 413 points high. A deferred scroll to
+the old origin overwrote the placement, leaving the card above the
+visible pane. Let the saved location take precedence over that origin
+and wait for the scroll view to adopt the new height before placing it.
+
+Test on empty paper at 120% zoom and after panning a populated map.
+Check both coordinates after Save and Redo. Exercise a software keyboard
+as well as hardware input. Running the card editor keyboard actions
+before the paper tests reproduced the software keyboard transition on
+the simulators when a single test after boot used hardware input.
+
 ### Creating a note on MindMap paper
 
 - Recognize the double tap on the background of the scaled scroll content.
