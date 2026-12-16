@@ -473,6 +473,25 @@ final class StudyTests: XCTestCase {
   private let library = Library(id: UUID())
 
   #if DEBUG
+  @MainActor func testHostedCatalogOnlyPersistsInItsOwnPreferences() throws {
+    let suite = "MarginGraph.Catalog." + UUID().uuidString
+    let settings = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { settings.removePersistentDomain(forName: suite) }
+    let storage = LibraryStorage.current
+    let original = storage.defaults.stringArray(forKey: "libraries")
+    let db = try Database(inMemory: true)
+    let store = Store(defaults: settings)
+    try store.activate(library, db)
+    XCTAssertEqual(Store(defaults: settings).recentLibraries.map(\.id), [library.id])
+    XCTAssertEqual(storage.defaults.stringArray(forKey: "libraries"), original)
+    if storage.isolated {
+      let fixture = Store()
+      try fixture.activate(library, db)
+      XCTAssertEqual(storage.defaults.stringArray(forKey: "libraries"), original)
+      XCTAssertTrue(Store().recentLibraries.isEmpty)
+    }
+  }
+
   func testIsolatedLaunchReclaimsOnlyPreviousFixtureLibraries() throws {
     let manager = FileManager.default
     let suite = "MarginGraph.Test." + UUID().uuidString

@@ -2170,8 +2170,13 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
   Keep rejecting symbolic links within the original imports.
 - A temporary test library and a device's Application Support directory
   can have different path prefixes. Exercise the transfer in both places.
-  Running every hosted test with the UI isolation flag also disables
-  testing the normal library preferences across launches.
+  Keep `-isolatedStudyTest` in the shared Xcode scheme's Test action
+  so the host does not open the user's library. Suppressing all catalog
+  reads and writes in an isolated process broke startup, recents and
+  restore tests on the Mini. Keep the fixture catalog transient while
+  allowing a test's dedicated UserDefaults suite to persist between
+  Store instances. Verify the generated StudyTests launch arguments
+  before running on hardware, and leave the Run action unchanged.
 
 ### Verifying images from native mobile imports
 

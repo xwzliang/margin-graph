@@ -1259,7 +1259,10 @@ cards are not transferred by copying the database alone.
 
 Run `python3 scripts/test_mobile_library.py` for the Mac transfer helper.
 Run the scheme's tests on an iPhone and an iPad simulator before a device.
-The debug UI fixture (`-isolatedStudyTest`) starts with an in-memory database
+The shared scheme's Test action uses `-isolatedStudyTest` for the hosted
+tests. Run still opens the normal library. Tests for recent libraries,
+startup and restoration write to temporary preference suites and remove
+them after each test. The debug fixture starts with an in-memory database
 and a generated two-page PDF. It stores sample files and secondary libraries
 in `tmp/MarginGraph-UITests` and uses a separate suite for library preferences.
 The next isolated launch clears both, even if the previous test was interrupted.

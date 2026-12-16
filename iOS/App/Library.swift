@@ -118,12 +118,17 @@ struct MobileApp: App {
   @Published var exportingPackage = false
   private let defaults: UserDefaults
   private let isolated = LibraryStorage.current.isolated
+  // Keep the UI fixture transient. Hosted catalog tests use independent
+  // preference suites to exercise reopening a store in the same process.
+  private var persistsCatalog: Bool {
+    !isolated || (defaults !== LibraryStorage.current.defaults && defaults !== UserDefaults.standard)
+  }
   @Published private(set) var defaultLibraryID: UUID?
 
   init(defaults: UserDefaults = LibraryStorage.current.defaults, bibliographies: Bibliographies? = nil) {
     self.bibliographies = bibliographies ?? Bibliographies()
     self.defaults = defaults
-    guard !isolated else { return }
+    guard persistsCatalog else { return }
     func ids(_ key: String) -> [UUID] {
       var seen = Set<UUID>()
       return (defaults.stringArray(forKey: key) ?? []).compactMap(UUID.init(uuidString:)).filter { seen.insert($0).inserted }
@@ -156,7 +161,7 @@ struct MobileApp: App {
   func setDefaultLibrary(_ id: UUID?) {
     guard id == nil || libraries.contains(where: { $0.id == id }) else { return }
     defaultLibraryID = id
-    guard !isolated else { return }
+    guard persistsCatalog else { return }
     defaults.set(id?.uuidString, forKey: "defaultLibrary")
   }
 
@@ -191,7 +196,7 @@ struct MobileApp: App {
   }
 
   private func saveCatalog() {
-    guard !isolated else { return }
+    guard persistsCatalog else { return }
     defaults.set(catalog.map { $0.id.uuidString }, forKey: "libraries")
     defaults.set(removedIDs.map(\.uuidString), forKey: "removedLibraries")
     defaults.set(recentIDs.map(\.uuidString), forKey: "recentLibraries")
