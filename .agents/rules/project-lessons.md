@@ -3971,6 +3971,17 @@ secondary clicks without a prior card selection. Hide the controls and
 detach their scroll observers while input belongs to the menu. Continue
 to ignore lines outside the old viewport.
 
+### Opening a linked note after clearing the preview selection
+
+Tapping blank paper can leave a linked MindMap preview with no selected
+card, including after following another link into a different notebook.
+Keep that empty selection visible. Like the Mac, resolve Open in Main
+MindMap to the selected card or, when empty, the original link target
+(`source.cardID`). Browsing or closing the preview must leave the main
+notebook alone. Put the 44-point hit area inside the button label and
+test a tap near its edge after clearing the second notebook's selection.
+Verify the original card and its actions appear in the main map.
+
 ### Keep the visible PDF pages alive after saving an annotation
 
 An iPad simulator crash after saving a moved text box went through

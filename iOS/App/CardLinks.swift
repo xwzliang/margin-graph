@@ -496,8 +496,9 @@ struct LinkedMapPreview: View {
   }
 
   private var openButton: some View {
-    Button("Open in Main MindMap") { if let selected { openMain(selected) } }
-      .disabled(selected == nil).frame(minHeight: 44)
+    Button { openMain(selected ?? source.cardID) } label: {
+      Text("Open in Main MindMap").frame(minHeight: 44).contentShape(Rectangle())
+    }
   }
 
   private var closeButton: some View {
