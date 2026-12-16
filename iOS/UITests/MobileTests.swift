@@ -11382,10 +11382,11 @@ extension MobileTests {
     shot.lifetime = .keepAlways
     add(shot)
     XCTAssertEqual(badge.label, "1 / 2")
-    XCTAssertTrue(badge.waitForNonExistence(timeout: 6), app.debugDescription)
-    // End the preceding keyboard session with an unmodified key. A bare
-    // Command press can still leave Command-G undelivered on iPad.
+    // On iOS 18.1 the first synthetic key can start keyboard registration.
+    // Prime it before the badge fades. Back-to-back Escape and Command-G
+    // can send the shortcut to SpringBoard before the reader registers it.
     app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(badge.waitForNonExistence(timeout: 6), app.debugDescription)
     app.typeKey("g", modifierFlags: .command)
     // The number pad can move this modal after Page is already hittable.
     // Interacting mid-transition can make XCTest cancel the alert.

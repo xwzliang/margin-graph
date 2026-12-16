@@ -4159,11 +4159,18 @@ For readers driven by history commands, treat the badge as an output.
 Exercise stale badge updates in a mounted reader and inspect the settled
 position after jumping from the live Go to Page panel.
 
-In iOS UI tests, sending Command-G immediately after the contents test
-used Command-period missed the shortcut twice. The same test passed
-alone. A bare Command press worked on iPhone but still failed on iPad.
-Send an unmodified Escape with no panel open before the shortcut, then
-verify the actual page field and the Back and Forward actions.
+In the iOS 18.1 simulator, Command-G could miss the reader even when
+repeating only the page navigation test. A keyboard delivery trace showed
+SpringBoard matching the shortcut in four failed iterations. In three of
+those, the reader registered its keys roughly 340 ms after the shortcut.
+Sending Escape immediately before Command-G was still intermittent.
+
+Send unmodified Escape while the initial page badge is visible, before
+the existing wait for it to disappear. This gives the simulator time to
+register the reader's commands. Then send Command-G once and verify the
+actual page field, Back and Forward. Keep checking the keyboard path
+independently of tapping the badge. Changing the app's command priority
+did not resolve the simulator routing issue.
 
 The number pad moves Go to Page while its field is already hittable.
 On iPhone an early tap hit the dismiss backdrop. On the Mini, typing
