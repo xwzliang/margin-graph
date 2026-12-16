@@ -2551,6 +2551,15 @@ against the current card and button frames after the pan.
   deselection background from accessibility. At 100% zoom, check the
   button width against the 220-point card and tap it to open its actions.
 
+### Keep the New Note insertion point above the keyboard
+
+New Note uses the shared scrollable sheet instead of the Edit Card form.
+Attach the writing viewport to its scrolling content so it can reveal the
+active title, comments or tag without scrolling the fixed header. On a
+landscape iPhone, Save could succeed while every character of the title
+was under the software keyboard. Check the typed line between the header
+and the keyboard before saving. Verify the saved note separately.
+
 ### Restore a new freeform note after the keyboard closes
 
 Keep a note's tap position pending through the map's resize passes.

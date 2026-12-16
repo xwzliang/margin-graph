@@ -135,6 +135,12 @@ public struct CardEditorSheet: View {
                     }
                 }
                 .padding(20)
+                #if os(iOS)
+                // A short sheet can leave only one line above the keyboard.
+                // Reveal the active input inside the scrollable form, keeping
+                // the fixed Cancel and Save controls in place.
+                .background { CardWritingViewport() }
+                #endif
             }
         }
         #if os(macOS)

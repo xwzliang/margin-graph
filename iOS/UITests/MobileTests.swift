@@ -3821,6 +3821,7 @@ extension MobileTests {
     XCTAssertTrue(title.waitForExistence(timeout: 5))
     title.tap()
     app.typeText("Field observation")
+    assertWritingFieldVisible(title, in: app, lineOffset: 16, below: app.buttons["Save"])
     capture("New note before saving")
     tap("Save")
     let saved = app.buttons["Field observation"]
@@ -3900,6 +3901,7 @@ extension MobileTests {
     add(draft)
     notes.tap()
     app.typeText("Panned note")
+    assertWritingFieldVisible(notes, in: app, lineOffset: 16, below: app.buttons["Save"])
     tap("Save")
     let saved = app.buttons["Panned note"]
     XCTAssertTrue(saved.waitForExistence(timeout: 5))
@@ -6313,8 +6315,9 @@ extension MobileTests {
 
 // The card editor can be shorter than the keyboard and its organize rows.
 private func assertWritingFieldVisible(_ field: XCUIElement, in app: XCUIApplication, lineOffset: CGFloat? = nil,
+                                       below fixedHeader: XCUIElement? = nil,
                                        file: StaticString = #filePath, line: UInt = #line) {
-  let header = app.navigationBars["Edit Card"]
+  let header = fixedHeader ?? app.navigationBars["Edit Card"]
   let keyboard = app.keyboards.firstMatch
   let done = app.buttons["cardEditor.finishTyping"].firstMatch
   let fits = NSPredicate { _, _ in

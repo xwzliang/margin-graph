@@ -563,7 +563,7 @@ struct MapCardLabel: View {
 
 // A fitted iPad sheet can extend behind the software keyboard. Use the form's
 // scroll position to reveal a short field, or the insertion point in a tall one.
-private struct CardWritingViewport: UIViewRepresentable {
+struct CardWritingViewport: UIViewRepresentable {
   final class Probe: UIView {
     private var lastSize: CGSize = .zero
     private weak var input: UIView?
