@@ -12160,6 +12160,9 @@ extension MobileTests {
     notebookDocumentAction("Next page", in: app)
     let position = tab.value as? String
     XCTAssertTrue(position?.hasPrefix("2 / ") == true)
+    // Start simulator keyboard registration with no panel open. Otherwise
+    // the first Command can arrive before the reader registers Command-Period.
+    app.typeKey(.escape, modifierFlags: [])
     let bounds = toolbar.frame
     open()
     let panelRight = panel.frame.maxX

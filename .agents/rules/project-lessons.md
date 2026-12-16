@@ -3971,6 +3971,16 @@ secondary clicks without a prior card selection. Hide the controls and
 detach their scroll observers while input belongs to the menu. Continue
 to ignore lines outside the old viewport.
 
+### Register keyboard input before testing Reading Appearance cancellation
+
+An iPhone simulator trace of the failed Command-Period check showed the
+Command key arriving before the reader registered its shortcuts. Only
+the successful runs had a matching Command-Period event. Send Escape
+with no panel open on page two, before the appearance preview, rotation
+and touch cancellation. Then send Command-Period once on the reopened
+panel and verify dismissal, Save Copy and the original bookmark. Keep
+the shortcut assertion independent of the touch fallback.
+
 ### Keep the linked preview on its own map layer
 
 Passing the whole notebook to Study draws child map members beside their
