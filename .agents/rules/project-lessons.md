@@ -48,6 +48,13 @@ with scripts/make-mac-icon.swift. Apply the Dock inset only during Mac
 packaging. Set CFBundleIconFile and copy the resource before signing
 the bundle so the signature covers the final icon.
 
+After an in-place Mac update, Launchpad, NSWorkspace.icon(forFile:)
+and NSRunningApplication.icon can all show the new artwork while the
+running Dock tile still shows the previous design. Set the application
+icon from the bundled CFBundleIconFile when activating the window.
+Leave the system default alone for unbundled SwiftPM launches. Check
+the running Dock tile separately from the on-disk icon.
+
 ## SwiftUI Layout & Hit-Testing Traps
 - **Never use `.position(x:y:)` for floating overlays or draggable controls in a `ZStack`**:
   In SwiftUI, `.position(x:y:)` silently expands the view's layout container to the **entire proposed parent frame** (full window width and height). If that view has gestures (`DragGesture`, `.simultaneousGesture`), hover handlers (`.onHover`), or a high `zIndex`, it forms an invisible full-window hit-test shield that intercepts all mouse clicks, scroll events, card selections, and tooltips across the app. Always use explicitly sized `.frame(width: w, height: h)` and `.offset(x: ..., y: ...)` instead.

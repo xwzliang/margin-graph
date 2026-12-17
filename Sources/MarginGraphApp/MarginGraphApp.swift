@@ -4104,6 +4104,13 @@ struct MarginGraphApp: App {
             .onAppear {
                 DispatchQueue.main.async {
                     NSApp.setActivationPolicy(.regular)
+                    // The Dock can retain the previous tile after an in-place app update.
+                    // Read the signed resource directly, bypassing the system icon cache.
+                    if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
+                       let url = Bundle.main.url(forResource: name, withExtension: nil),
+                       let icon = NSImage(contentsOf: url) {
+                        NSApp.applicationIconImage = icon
+                    }
                     NSApp.activate(ignoringOtherApps: true)
                     if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
                         window.makeKeyAndOrderFront(nil)
