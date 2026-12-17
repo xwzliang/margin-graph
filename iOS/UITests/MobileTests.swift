@@ -5047,6 +5047,10 @@ extension MobileTests {
     grip.doubleTap()
     let originalX = grip.frame.midX
     checkSplit(originalX)
+    XCTAssertEqual(tab.frame.height, 32, accuracy: 0.5)
+    let pane = app.otherElements["document.pane"].firstMatch
+    XCTAssertEqual(pane.frame.minY, app.frame.minY, accuracy: 1)
+    XCTAssertEqual(pane.frame.maxY, app.frame.maxY, accuracy: 1)
     capture("Notebook divider")
     let arrow = center(grip).withOffset(CGVector(dx: 14, dy: 0))
     arrow.press(forDuration: 0.15, thenDragTo: arrow.withOffset(CGVector(dx: 35, dy: 0)))
@@ -6348,7 +6352,7 @@ extension MobileTests {
         XCTAssertTrue(visible.contains(rect), "\(button.label) \(rect) outside \(visible)")
         XCTAssertGreaterThanOrEqual(rect.minX, trailing - 1)
         XCTAssertGreaterThanOrEqual(rect.width, 43.5)
-        XCTAssertGreaterThanOrEqual(rect.height, 43.5)
+        XCTAssertEqual(rect.height, 32, accuracy: 0.5)
         XCTAssertTrue(button.isHittable)
         trailing = rect.maxX
       }
@@ -6410,7 +6414,7 @@ extension MobileTests {
       XCTAssertTrue(button.waitForExistence(timeout: 6))
       let frame = button.frame
       XCTAssertGreaterThanOrEqual(frame.width.rounded(.toNearestOrEven), 44)
-      XCTAssertGreaterThanOrEqual(frame.height.rounded(.toNearestOrEven), 44)
+      XCTAssertEqual(frame.height, 32, accuracy: 0.5)
       tapVisibleCenter(button, in: app)
     }
     let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
@@ -11007,7 +11011,7 @@ extension MobileTests {
     capture("Printed footer restored")
   }
 
-  func testDocumentOnlyControlsAndViewMode() {
+  func testDocumentOnlyControlsAndViewMode() throws {
     continueAfterFailure = false
     let tablet = UIDevice.current.userInterfaceIdiom == .pad
     XCUIDevice.shared.orientation = tablet ? .landscapeLeft : .portrait
@@ -11031,12 +11035,31 @@ extension MobileTests {
     if tablet { notebookSetting("Document Only (1-View)", in: app) }
     XCTAssertTrue(reading.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertFalse(tab.exists || options.exists || settings.exists)
+    XCTAssertEqual(reading.frame.minY, app.frame.minY, accuracy: 1)
+    XCTAssertEqual(reading.frame.maxY, app.frame.maxY, accuracy: 1)
     capture("Document Only")
+    if !tablet {
+      // The pane can fill the screen while PDFKit still insets the paper.
+      // This two-page fixture has white margins at both portrait edges.
+      let screen = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+      for y in [20, screen.height - 30] {
+        let patch = try XCTUnwrap(screen.cropping(to: CGRect(x: screen.width / 5, y: y, width: 10, height: 10)))
+        var gray: UInt8 = 0
+        try withUnsafeMutablePointer(to: &gray) { pixel in
+          let context = try XCTUnwrap(CGContext(data: pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+                                               space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+          context.draw(patch, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        XCTAssertGreaterThan(gray, 248, "Expected white PDF paper at y=\(y)")
+      }
+    }
     reading.swipeUp()
     XCTAssertTrue(reading.exists)
     tapPage()
     XCTAssertTrue(options.waitForExistence(timeout: 5))
     XCTAssertTrue(tab.exists)
+    XCTAssertEqual(tab.frame.height, 32, accuracy: 0.5)
+    if tablet { XCTAssertEqual(options.frame.minY, app.frame.minY, accuracy: 1) }
     let page = tab.value as? String
     tapPage()
     XCTAssertTrue(reading.waitForExistence(timeout: 5))

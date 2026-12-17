@@ -3349,6 +3349,19 @@ a single-page PDF, save the displayed page even without a pending
 scroll, and clear the previous continuous offset. Verify switching
 back through the all-documents list before scrolling again.
 
+### Use the reader's full height on iPhone and iPad
+
+Hiding the toolbar alone leaves strips above and below the PDF when the
+workspace still respects the vertical container insets. Extend the workspace
+itself to both edges for immersive reading. When phone tools are visible,
+respect the top cutout and extend their background behind the status bar.
+Keep the keyboard and landscape side insets. Check the pane's top and
+bottom against the window on both devices. PDFKit's scroll view can
+apply the top inset again even with the correct pane frame. Disable
+automatic inset adjustment on that scroll view and check the rendered
+paper at both edges. Size tab actions with the row so a taller child
+cannot overlap the toolbar or intercept page taps.
+
 ### Fit document tabs to the actual reader pane
 
 A horizontal scroll view gives its children room for their ideal widths.

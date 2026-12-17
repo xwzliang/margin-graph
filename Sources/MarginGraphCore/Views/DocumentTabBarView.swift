@@ -118,7 +118,7 @@ public struct DocumentTabBarView: View {
                 .help("Manage Notebook Documents")
             }
         }
-        .frame(height: 34)
+        .frame(height: MarginNoteTheme.documentTabHeight)
         .background(Color(white: 0.93))
         .overlay(
             Rectangle()

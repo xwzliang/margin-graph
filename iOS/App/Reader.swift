@@ -150,6 +150,9 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     if let scroll = pdf.documentView?.enclosingScroll, scroll !== observedScroll {
       observedScroll?.panGestureRecognizer.removeTarget(self, action: #selector(readerScrolled))
       observedScroll = scroll
+      // SwiftUI already sizes the pane around visible controls and cutouts.
+      // A second UIKit inset leaves a status-bar-sized gap above page one.
+      scroll.contentInsetAdjustmentBehavior = .never
       scroll.panGestureRecognizer.addTarget(self, action: #selector(readerScrolled))
     }
     guard pdf.superview === self, !bounds.isEmpty else { return }
@@ -1098,6 +1101,7 @@ struct Reader: View {
   @State private var previewMainID: UUID?
   @State private var mode = "Automatic"
   @State private var readerControlsRevealed = false
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
   @State private var revealSource = 0
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -1485,6 +1489,11 @@ struct Reader: View {
     return paneMenu == .share || paneMenu == .exportOptions ? .share : .settings
   }
 
+  private var needsDocumentControls: Bool {
+    pages.view.document == nil || readerControlsRevealed || ink != nil || capturingImage
+      || search || voiceOverEnabled || options != nil || paneMenu != nil
+  }
+
   private var workspace: some View {
     @Bindable var filter = mapSearch
     let matches = filter.matches(in: displayed)
@@ -1496,8 +1505,7 @@ struct Reader: View {
                       showWide: initialStudySplit ?? true,
                       showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       let documentOnly = layout.viewMode == .document
-      let showControls = !documentOnly || pages.view.document == nil || readerControlsRevealed
-        || ink != nil || capturingImage || search || voiceOverEnabled || options != nil || paneMenu != nil
+      let showControls = !documentOnly || needsDocumentControls
       VStack(spacing: 0) {
         if let ink, let book = pages.book {
           InkToolbar(session: ink, book: book, library: store.library, db: db, split: layout.both, finish: finishInk)
@@ -1675,7 +1683,19 @@ struct Reader: View {
   }
 
   private var notebook: some View {
-    workspace
+    GeometryReader { bounds in
+      let current = mode == "Automatic"
+        ? PaneSplit.initialMode(size: bounds.size, hasSource: pages.book != nil) : mode
+      // Let paper reach the edges. Keep visible phone tools below the sensor
+      // housing and respect horizontal cutouts and the software keyboard.
+      let edgeToEdge = UIDevice.current.userInterfaceIdiom == .pad
+        || (current == "Read" && !needsDocumentControls)
+      workspace
+        .ignoresSafeArea(.container, edges: edgeToEdge ? .vertical : .bottom)
+        .statusBarHidden(edgeToEdge)
+        .persistentSystemOverlays(edgeToEdge ? .hidden : .automatic)
+        .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.headerBarBackground)
+    }
     .disabled(fullScreenVideo)
     .accessibilityHidden(fullScreenVideo)
     .fullScreenCover(isPresented: $fullScreenVideo) {
@@ -2449,9 +2469,9 @@ struct Reader: View {
     }
   }
 
-  private func tool(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+  private func tool(_ title: String, _ icon: String, height: CGFloat = 44, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
+      Image(systemName: icon).frame(width: 44, height: height).contentShape(Rectangle())
     }.accessibilityLabel(title).help(title)
   }
 
@@ -2958,11 +2978,15 @@ struct Reader: View {
     }
   }
 
+  private var tabHeight: CGFloat {
+    dynamicTypeSize.isAccessibilitySize ? 44 : MarginNoteTheme.documentTabHeight
+  }
+
   private var documentTabs: some View {
     GeometryReader { geometry in
       tabRow(DocumentTabLayout(width: geometry.size.width, count: books.count))
     }
-    .frame(height: 44)
+    .frame(height: tabHeight)
     .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.93))
     .overlay(alignment: .bottom) { Divider() }
     .anchorPreference(key: DocumentTabBottom.self, value: .bottom) { $0 }
@@ -2993,7 +3017,7 @@ struct Reader: View {
                   DocumentTabLabel(format: DocumentFormatStyle(book.documentType), title: book.title,
                                    active: active, count: books.count, showsFormat: layout.showsFormat)
                     .padding(.horizontal, layout.labelInset)
-                    .frame(minWidth: 44, maxWidth: layout.labelLimit, minHeight: 44)
+                    .frame(minWidth: 44, maxWidth: layout.labelLimit, minHeight: tabHeight)
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
                   .accessibilityLabel("Document tab " + book.title)
@@ -3003,7 +3027,7 @@ struct Reader: View {
                     if active && pages.view.document != nil { Button("Go to Page…") { jump = true } }
                   }
                 if books.count > 1 {
-                  tool("Close tab " + book.title, "xmark") { closing = book }
+                  tool("Close tab " + book.title, "xmark", height: tabHeight) { closing = book }
                     .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
                 }
               }
@@ -3044,7 +3068,7 @@ struct Reader: View {
         if layout.compact {
           tabAction("Manage Notebook Documents", "slider.horizontal.3")
         } else {
-          ManageDocumentsLabel().fixedSize().frame(width: layout.manageWidth, height: 44).contentShape(Rectangle())
+          ManageDocumentsLabel().fixedSize().frame(width: layout.manageWidth, height: tabHeight).contentShape(Rectangle())
         }
       }
       .buttonStyle(.plain).accessibilityLabel("Manage Notebook Documents")
@@ -3058,7 +3082,7 @@ struct Reader: View {
       .foregroundStyle(.secondary)
       .frame(width: 26, height: 26)
       .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
-      .frame(width: 44, height: 44).contentShape(Rectangle())
+      .frame(width: 44, height: tabHeight).contentShape(Rectangle())
   }
 
   private func highlightSource(_ card: NoteCard) -> Document? {

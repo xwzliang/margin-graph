@@ -575,6 +575,9 @@ device builds. The Mac app still builds through Swift Package Manager.
   the toolbar and tabs. Tap **Document Options** (•••) and choose a layout
   under **View Mode**. The controls stay available during Find, drawing
   and image capture, and while VoiceOver is enabled.
+  With controls hidden, the page fills the screen from top to bottom.
+  On iPhone, showing the toolbar leaves room for the camera above it.
+  On iPad, the workspace uses the full height even with the toolbar open.
 - With a hardware keyboard, press **⌘1** for Document Only, **⌘2** for
   Split View, **⌘3** for Three View or **⌘4** for MindMap Only. **⌥⌘O**
   toggles the outline. In a narrow Three View it switches between the
@@ -681,10 +684,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   import a file. Detaching keeps the bookshelf copy and the notebook’s cards.
   Use **Add Document…** in the manager or **+** beside the tabs to search the
   library and attach a book. The manager also opens from **Notebook Settings
-  → More notebook actions → Documents** when the tab bar is hidden. Tabs and close buttons have
-  44-point touch targets. Two tabs share the available space. In a narrow
-  pane, **Manage** becomes a sliders icon and the titles take priority over
-  file icons. The down arrow opens a scrollable list inside the reader pane.
+  → More notebook actions → Documents** when the tab bar is hidden. The
+  tab row is 32 points tall, or 44 with accessibility text sizes. Tab
+  and close buttons are at least 44 points wide. Two tabs share the
+  available space. In a narrow pane, **Manage** becomes a sliders icon
+  and the titles take priority over file icons. The down arrow opens a
+  scrollable list inside the reader pane.
   Long titles wrap so you can tell similarly named volumes apart. If you
   scroll away from the active tab, select its checked title to bring it back
   into view. Removing an earlier tab also keeps the active tab visible.

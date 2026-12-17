@@ -18,6 +18,7 @@ public struct MarginNoteTheme {
     public static let headerBarBackground = Color(red: 0.98, green: 0.965, blue: 0.935)
     public static let separatorColor = Color(red: 0.88, green: 0.85, blue: 0.79) // #E0D9C9
     public static let topToolbarHeight: CGFloat = 44.0
+    public static let documentTabHeight: CGFloat = 32
     public static let topToolbarButtonSpacing: CGFloat = 6
 
     /// The notebook's visible symbols and control frames on macOS.
@@ -157,6 +158,7 @@ public extension Notification.Name {
 /// The desktop divider and its collapsed state use the same artwork on touch screens.
 /// Each platform supplies its own hit regions and drag handling.
 public enum NotebookDivider {
+    private static let glyph = Color(white: 0.66)
     public static let heightFraction: CGFloat = 0.74
     public static let touchSize: CGFloat = 44
     public static let halfGap: CGFloat = 6
@@ -165,15 +167,14 @@ public enum NotebookDivider {
     @MainActor public static func arrow(_ name: String) -> some View {
         Image(systemName: name)
             .font(.system(size: 8.5, weight: .bold))
-            .foregroundStyle(Color(white: 0.35))
+            .foregroundStyle(glyph)
             .frame(width: 14, height: 22)
     }
 
     @MainActor public static func surface<S: Shape>(_ shape: S) -> some View {
-        shape.fill(Color(white: 0.98).opacity(0.80))
-            .background(.ultraThinMaterial, in: shape)
-            .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-            .overlay(shape.stroke(Color(white: 0.82).opacity(0.70), lineWidth: 0.75))
+        shape.fill(Color(white: 0.98).opacity(0.58))
+            .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+            .overlay(shape.stroke(Color.gray.opacity(0.22), lineWidth: 0.75))
     }
 
     @MainActor public static func pill<Leading: View, Trailing: View>(
@@ -181,7 +182,7 @@ public enum NotebookDivider {
     ) -> some View {
         HStack(spacing: 1) {
             leading()
-            Circle().fill(Color(white: 0.50))
+            Circle().fill(glyph)
                 .frame(width: 3.5, height: 3.5)
                 .padding(.horizontal, 1)
             trailing()
