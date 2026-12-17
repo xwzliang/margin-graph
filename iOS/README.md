@@ -197,10 +197,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   its provider allows it. **Add PDF & Open Study** imports it on demand.
   Use **Locate PDF…** if access expires. Deleting the entry clears its local
   PDF bookmark and current library link, leaving the PDF and notebook intact.
-- Open **Document** to see the Mac folder hierarchy, covers and reading
-  positions. Videos show a poster frame when available. Audio and files
+- Open **Document** to see the Mac folder hierarchy and covers.
+  Videos show a poster frame when available. Audio and files
   without a preview show their format icon and title. The badge at the top
-  right counts cards. The saved page and progress line sit at the left.
+  right counts cards. The reader remembers your place and shows the page count.
   The centered button opens [selective OpenCloud sync](../docs/opencloud.md).
   A filled cloud marks a synced item. Choose **Stop Syncing** to keep a
   local copy or **Remove Download…** to release a verified download.

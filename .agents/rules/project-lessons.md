@@ -1891,9 +1891,9 @@ once, even if search also selected their ancestors. On mobile, defer
 navigation until the sheet dismisses. Cancel must keep both the document
 and folder selections intact. Exercise rotation between selection and
 confirmation, including the compact picker and the folder move menu.
-Check the progress line under a cover against the top of the floating
-toolbar. On landscape phones the buttons can all fit and still obscure
-that line. Reduce the grid and toolbar margins in short windows only.
+Keep page progress and totals in the reader. On the Document shelf,
+check that the cloud action stays centered and the right menu remains
+reachable. Verify the last cover clears the selection bar in landscape.
 
 ### Document shelf header and folder navigation
 

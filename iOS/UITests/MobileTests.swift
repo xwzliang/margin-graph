@@ -1406,9 +1406,11 @@ extension MobileTests {
     XCTAssertEqual(folder.frame.maxY, book.frame.maxY, accuracy: 1)
     XCTAssertEqual(bookAnchor.minY, book.frame.maxY, accuracy: 1)
     XCTAssertEqual(bookAnchor.maxX, book.frame.maxX, accuracy: 1)
-    let progress = app.staticTexts["Page 1 of 2"].firstMatch
-    XCTAssertEqual(progress.frame.minX, book.frame.minX + 4, accuracy: 1)
-    XCTAssertLessThanOrEqual(progress.frame.maxX, bookAnchor.minX)
+    XCTAssertFalse(app.staticTexts["Page 1 of 2"].exists)
+    let cloud = app.buttons["Cloud options for Field notes"].firstMatch
+    XCTAssertTrue(cloud.isHittable)
+    XCTAssertEqual(cloud.frame.midX, book.frame.midX, accuracy: 1)
+    XCTAssertLessThanOrEqual(cloud.frame.maxX, bookAnchor.minX)
     capture("Shelf book and folder")
     bookButton.tap()
     let export = "Export to MarginNote Package (.marginpkg)…"
@@ -6783,9 +6785,9 @@ extension MobileTests {
     }
     for (a, b) in zip(actions, actions.dropFirst()) { XCTAssertLessThanOrEqual(a.frame.maxX, b.frame.minX) }
     capture("Study shelf actions")
-    let progress = app.staticTexts["Page 1 of 2"].firstMatch
-    XCTAssertTrue(progress.exists)
-    XCTAssertLessThanOrEqual(progress.frame.maxY + 5, actions[0].frame.minY)
+    XCTAssertFalse(app.staticTexts["Page 1 of 2"].exists)
+    XCTAssertFalse(app.buttons["Cloud options for Field notes"].exists)
+    XCTAssertLessThanOrEqual(first.frame.maxY, actions[0].frame.minY)
     actions[0].tap()
     XCTAssertTrue(app.staticTexts["2 documents selected"].waitForExistence(timeout: 6))
     capture("Study shelf picker")

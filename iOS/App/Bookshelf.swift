@@ -238,41 +238,6 @@ actor Covers {
   }
 }
 
-struct ShelfReadingPosition: Equatable {
-  let page: Int
-  let total: Int
-  var fraction: Double { Double(page) / Double(total) }
-
-  init?(_ book: Document) {
-    guard !book.isMedia, book.totalPages > 0 else { return nil }
-    total = book.totalPages
-    page = min(total - 1, max(0, book.lastPageIndex)) + 1
-  }
-}
-
-private struct ShelfBookDetail: View {
-  let book: Document
-  @ScaledMetric(relativeTo: .caption2) private var size: CGFloat = 9.5
-
-  var body: some View {
-    if let position = ShelfReadingPosition(book) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text("Page \(position.page) of \(position.total)")
-          .font(.system(size: size)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.72)
-          .foregroundStyle(.secondary)
-        GeometryReader { geometry in
-          Capsule().fill(Color.secondary.opacity(0.18))
-            .overlay(alignment: .leading) {
-              Capsule().fill(Color.accentColor).frame(width: geometry.size.width * position.fraction)
-            }
-        }.frame(height: 2).accessibilityHidden(true)
-      }
-    } else {
-      Text(book.documentType.uppercased()).foregroundStyle(.secondary)
-    }
-  }
-}
-
 struct ShelfGrid<Content: View>: View {
   @Environment(\.colorScheme) private var scheme
   var topPadding = ShelfLayout.padding
@@ -747,7 +712,12 @@ struct Bookshelf: View {
             ShelfFooter(active: shelfMenu?.target == .book(book.id), label: "Actions for " + book.title,
                         action: { present(.book(book.id)) }, selecting: selecting,
                         cloudID: .book(book), cloudTitle: book.title) {
-              ShelfBookDetail(book: book).frame(width: 53, alignment: .leading)
+              if book.isMedia || book.totalPages <= 0 {
+                Text(book.documentType.uppercased()).foregroundStyle(.secondary)
+                  .frame(width: 53, alignment: .leading)
+              } else {
+                Spacer()
+              }
             }
           }.frame(width: ShelfLayout.coverWidth)
         }

@@ -1486,22 +1486,6 @@ final class StudyTests: XCTestCase {
     XCTAssertNil(pages.player)
   }
 
-  func testShelfReadingPositionClampsLegacyPositionsAndSkipsMedia() throws {
-    var book = Document(title: "Mixed", filePath: "book.pdf", md5: "a", totalPages: 0)
-    XCTAssertNil(ShelfReadingPosition(book))
-    book.totalPages = 4
-    for (index, expected) in [(Int.min, 1), (0, 1), (1, 2), (3, 4), (Int.max, 4)] {
-      book.lastPageIndex = index
-      let position = try XCTUnwrap(ShelfReadingPosition(book))
-      XCTAssertEqual(position.page, expected)
-      XCTAssertEqual(position.fraction, Double(expected) / 4)
-    }
-    for type in ["video", "audio"] {
-      book.documentType = type
-      XCTAssertNil(ShelfReadingPosition(book))
-    }
-  }
-
   func testShelfVideoPosterIsBoundedAndInvalidSourcesCanRecover() async throws {
     let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Color bars", withExtension: "mp4"))
     let url = library.root.appending(path: "Clip.mp4")
