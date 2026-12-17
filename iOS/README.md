@@ -1297,8 +1297,25 @@ Run the scheme's tests on an iPhone and an iPad simulator before a device.
 The shared scheme's Test action uses `-isolatedStudyTest` for the hosted
 tests. Run still opens the normal library. Tests for recent libraries,
 startup and restoration write to temporary preference suites and remove
-them after each test. The debug fixture starts with an in-memory database
-and a generated two-page PDF. It stores sample files and secondary libraries
+them after each test.
+
+Use the large notebook for shelf, reader and map performance checks on
+both simulators. The shelf menu and selection tests, overlapping highlight
+test and split-view benchmark use `-largeStudy` to generate a 441-page
+PDF with 564 annotated cards, including two at the same location and an
+unmarked tail. The focused editing, deletion and review tests keep small
+fixtures where they require a particular number of cards or pages.
+
+For `testLargeNotebookSplit`, the isolated Debug simulator also looks in
+its app data container under `Documents/LargeStudy` for a local copy of
+`book.pdf` and a standalone `book.sqlite` (checkpointed, DELETE journal
+mode). Use one root-level PDF with at least 400 pages and 500 cards in
+the snapshot. The test opens a disposable copy and times the shelf tap
+and map selection, including XCTest overhead. An absent directory uses
+the generated notebook. Remove the input folder after testing. Keep books,
+catalogs and results containing personal notes out of version control.
+
+The debug fixture starts with an in-memory database. It stores sample files and secondary libraries
 in `tmp/MarginGraph-UITests` and uses a separate suite for library preferences.
 The next isolated launch clears both, even if the previous test was interrupted.
 Other windows in the same process share the fixture. Normal launches keep

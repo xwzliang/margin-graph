@@ -266,10 +266,26 @@ func sampleNotebookCovers(in library: Library, db: Database) throws {
   try db.insertTopic(fromCard)
   try db.insertCard(NoteCard(topicId: fromCard.id, bookMD5: prefix, title: "Reef"))
 }
+
+// Hundreds of top-level siblings expose per-card sorting. Keep a long
+// unmarked tail and two coincident passages on the first page.
+func seedLargeNotebook(_ book: Document, topic: Topic, db: Database) throws {
+  try db.transaction {
+    for i in 0..<564 {
+      let page = i < 2 ? 0 : 2 + (i - 2) % 408
+      let title = i < 2 ? "Opening note \(i + 1)" : "Observation \(i)"
+      let text = String(repeating: "Compare this passage with the previous chapter. ", count: 3 + i % 8)
+      let mark = HighlightRect(page: page, x: 32, y: 484, width: 164, height: 40)
+      try db.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, title: title,
+        highlightText: text, notesText: text, startPage: page, endPage: page,
+        colorIndex: i % 4, highlightRects: [mark]))
+    }
+  }
+}
 #endif
 
 @MainActor
-func samplePDF(numbered: Bool = false) throws -> URL {
+func samplePDF(numbered: Bool = false, long: Bool = false) throws -> URL {
   let url = LibraryStorage.current.temporaryDirectory.appending(path: numbered ? "Numbered field notes.pdf" : "Field notes.pdf")
   try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590)).writePDF(to: url) {
     context in
@@ -293,6 +309,18 @@ func samplePDF(numbered: Bool = false) throws -> URL {
         in: CGRect(x: 32, y: 130, width: 350, height: 380),
         withAttributes: [.font: UIFont.systemFont(ofSize: 19)])
     }
+    #if DEBUG
+    if long {
+      for page in 3...441 {
+        context.beginPage()
+        "Chapter \(page)".draw(at: CGPoint(x: 32, y: 65),
+          withAttributes: [.font: UIFont.boldSystemFont(ofSize: 24)])
+        String(repeating: "Compare this passage with the previous chapter. ", count: 12)
+          .draw(in: CGRect(x: 32, y: 130, width: 350, height: 380),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+      }
+    }
+    #endif
   }
   return url
 }

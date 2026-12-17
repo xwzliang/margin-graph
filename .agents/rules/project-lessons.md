@@ -4841,6 +4841,22 @@ the selected image and its row against the overview. A short branch in a
 tall pane cannot reach the overview even at the end of the scroll range,
 so verify that the full panel stays open there.
 
+### Large notebooks in mobile split view
+
+Use a long PDF with hundreds of sibling cards for reader and shelf
+regressions. Prefer an isolated copy of a real notebook for timing.
+The two-page interaction fixture cannot expose the cost of a full map.
+Compare the same book, initial viewport and orientation before and after.
+Time selection as well as opening, and separate XCTest overhead from
+app-only measurements. Keep personal PDFs and catalogs outside Git.
+
+SwiftUI evaluates accessibility actions for mounted card views. A CPU
+sample during split opening found BranchDragSource sorting the same
+sibling group per card. Compute previous and next IDs once per group.
+Keep every frame for layout and navigation, with buffered card views
+around the viewport. Retain selection and inline editors outside the
+buffer. Multi-selection and accessibility use the full set of cards.
+
 ### Page counts in MarginNote packages
 
 Some packages supply a ZBOOKCONFIG row without a page count. The last

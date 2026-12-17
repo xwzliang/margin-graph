@@ -410,7 +410,28 @@ struct MapDropMarker: View {
   }
 }
 
+// SwiftUI evaluates accessibility actions even when no drag is in progress.
+// Sort each peer group once for the whole map, including the top-level cards.
+struct BranchNeighbors {
+  var previous: UUID?
+  var next: UUID?
+
+  static func index(_ cards: [NoteCard]) -> [UUID: Self] {
+    var result: [UUID: Self] = [:]
+    for group in Dictionary(grouping: cards, by: \.groupNoteId).values {
+      var previous: UUID?
+      for card in group.sorted(by: TreeLayout.cardOrder) {
+        if let previous { result[previous]?.next = card.id }
+        result[card.id] = Self(previous: previous)
+        previous = card.id
+      }
+    }
+    return result
+  }
+}
+
 struct BranchDragSource: ViewModifier {
+  let neighbors: BranchNeighbors?
   let enabled: Bool
   let card: NoteCard
   let cards: [NoteCard]
@@ -424,15 +445,12 @@ struct BranchDragSource: ViewModifier {
       content.onDrag { drag.begin(card.id, cards: cards, frames: frames) }
       .accessibilityHint("Drag onto a card to nest, near its edge to reorder, or onto paper for the top level.")
       .accessibilityActions {
-        let siblings = cards.filter { $0.groupNoteId == card.groupNoteId }.sorted(by: TreeLayout.cardOrder)
-        if let i = siblings.firstIndex(where: { $0.id == card.id }) {
-          if i > 0 {
-            Button("Move up") { commit(card.id, .beside(siblings[i - 1].id, after: false)) }
-            Button("Indent") { commit(card.id, .child(siblings[i - 1].id)) }
-          }
-          if i + 1 < siblings.count {
-            Button("Move down") { commit(card.id, .beside(siblings[i + 1].id, after: true)) }
-          }
+        if let previous = neighbors?.previous {
+          Button("Move up") { commit(card.id, .beside(previous, after: false)) }
+          Button("Indent") { commit(card.id, .child(previous)) }
+        }
+        if let next = neighbors?.next {
+          Button("Move down") { commit(card.id, .beside(next, after: true)) }
         }
         if let parent = card.groupNoteId {
           Button("Outdent") { commit(card.id, .beside(parent, after: true)) }

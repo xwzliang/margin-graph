@@ -219,6 +219,28 @@ struct MobileApp: App {
           db = fixture
           try FileManager.default.createDirectory(
             at: library.root, withIntermediateDirectories: true)
+          #if targetEnvironment(simulator)
+          if CommandLine.arguments.contains("-preferStudySnapshot") {
+            // Only the isolated test runner reads a locally supplied copy.
+            let input = URL.documentsDirectory.appending(path: "LargeStudy")
+            if FileManager.default.fileExists(atPath: input.path) {
+              let db = try library.open(copy: input.appending(path: "book.sqlite"))
+              let counts = try db.cardCountsByDocument()
+              let candidates = try db.allDocuments().filter {
+                $0.totalPages >= 400 && counts[$0.md5, default: 0] >= 500
+              }
+              let pdf = input.appending(path: "book.pdf")
+              guard candidates.count == 1, let book = candidates.first,
+                    PDFDocument(url: pdf)?.pageCount == book.totalPages else {
+                throw DatabaseError.open("Expected one matching long PDF with at least 500 cards.")
+              }
+              try Library.copyFile(pdf, to: library.source(book))
+              try activate(library, db)
+              books = [book]
+              return
+            }
+          }
+          #endif
           if CommandLine.arguments.contains("-emptyShelf") { try refresh(); return }
           if CommandLine.arguments.contains("-sampleNativeRecovery") || CommandLine.arguments.contains("-samplePackagedEPUB") {
             Task {
@@ -341,7 +363,8 @@ struct MobileApp: App {
           if CommandLine.arguments.contains("-dropIntoFolder") {
             try fixture.insertFolder(DocumentFolder(name: "Reading"))
           }
-          let sample = try samplePDF(numbered: CommandLine.arguments.contains("-samplePageNumbers"))
+          let sample = try samplePDF(numbered: CommandLine.arguments.contains("-samplePageNumbers"),
+                                     long: CommandLine.arguments.contains("-largeStudy"))
           if CommandLine.arguments.contains("-sampleManyBookmarks") {
             try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590)).writePDF(to: sample) { context in
               for number in 1...32 {
@@ -782,6 +805,12 @@ struct MobileApp: App {
             try await current.importSource(
               url, db: db, replacing: book, topic: topic, folder: folder)
           }.value
+          #if DEBUG
+          if isolated && CommandLine.arguments.contains("-largeStudy"),
+             let topic = try db.preferredTopic(for: imported, topics: db.allTopics()) {
+            try seedLargeNotebook(imported, topic: topic, db: db)
+          }
+          #endif
           try refresh()
           try done(imported)
         }

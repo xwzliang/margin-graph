@@ -1378,7 +1378,7 @@ extension MobileTests {
     device.orientation = phone ? .portrait : .landscapeLeft
     defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-sampleShelfFolders"]
+    app.launchArguments = ["-isolatedStudyTest", "-largeStudy", "-sampleShelfFolders"]
     app.launch()
     let panel = app.scrollViews["shelf.actions"].firstMatch
     let book = app.buttons["book-Field notes"]
@@ -1422,7 +1422,7 @@ extension MobileTests {
     XCTAssertEqual(folder.frame.maxY, book.frame.maxY, accuracy: 1)
     XCTAssertEqual(bookAnchor.minY, book.frame.maxY, accuracy: 1)
     XCTAssertEqual(bookAnchor.maxX, book.frame.maxX, accuracy: 1)
-    XCTAssertFalse(app.staticTexts["Page 1 of 2"].exists)
+    XCTAssertFalse(app.staticTexts["Page 1 of 441"].exists)
     let cloud = app.buttons["Cloud options for Field notes"].firstMatch
     XCTAssertTrue(cloud.isHittable)
     XCTAssertEqual(cloud.frame.midX, book.frame.midX, accuracy: 1)
@@ -6776,7 +6776,7 @@ extension MobileTests {
     device.orientation = .landscapeLeft
     defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-sampleTabs"]
+    app.launchArguments = ["-isolatedStudyTest", "-largeStudy", "-sampleTabs"]
     app.launch()
     func button(_ title: String) -> XCUIElement {
       let item = app.buttons[title].firstMatch
@@ -6801,7 +6801,7 @@ extension MobileTests {
     }
     for (a, b) in zip(actions, actions.dropFirst()) { XCTAssertLessThanOrEqual(a.frame.maxX, b.frame.minX) }
     capture("Study shelf actions")
-    XCTAssertFalse(app.staticTexts["Page 1 of 2"].exists)
+    XCTAssertFalse(app.staticTexts["Page 1 of 441"].exists)
     XCTAssertFalse(app.buttons["Cloud options for Field notes"].exists)
     XCTAssertLessThanOrEqual(first.frame.maxY, actions[0].frame.minY)
     actions[0].tap()
@@ -12857,5 +12857,42 @@ extension MobileTests {
     save.tap()
     XCTAssertTrue(deck.waitForExistence(timeout: 6))
     XCTAssertEqual(match.value as? String, "1 due, 1 card")
+  }
+}
+
+extension MobileTests {
+  func testLargeNotebookSplit() throws {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-largeStudy", "-preferStudySnapshot",
+                           "-stackNotebookPanes", "NO", "-notebookWidthFraction", "0.5", "-freeformMap", "NO"]
+    app.launch()
+    let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book-'")).firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 20))
+    let start = Date()
+    book.tap()
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+    let elapsed = Date().timeIntervalSince(start)
+    print("Large notebook split opening (including XCTest):", elapsed)
+    XCTAssertLessThan(elapsed, 12)
+    XCTAssertTrue(app.buttons["Collapse document"].exists)
+    let bounds = canvas.frame.insetBy(dx: 15, dy: 55)
+    let card = try XCTUnwrap(canvas.buttons.allElementsBoundByIndex.first {
+      let rect = $0.frame
+      return bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) && $0.isHittable
+    })
+    let tap = Date()
+    card.tap()
+    XCTAssertTrue(canvas.buttons.matching(NSPredicate(format: "selected == true")).firstMatch.waitForExistence(timeout: 5))
+    let response = Date().timeIntervalSince(tap)
+    print("Large notebook selection (including XCTest):", response)
+    XCTAssertLessThan(response, 6)
+    canvas.swipeUp()
+    XCTAssertTrue(canvas.exists)
   }
 }

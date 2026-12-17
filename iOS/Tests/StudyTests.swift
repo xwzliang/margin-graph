@@ -3765,6 +3765,21 @@ extension StudyTests {
     XCTAssertEqual(try db.getCard(id: card.id)?.title, "Another editor")
   }
 
+  func testLargeMapSiblingActionsUseOnlyAdjacentPeers() throws {
+    let topic = UUID()
+    let roots = (0..<600).map { NoteCard(topicId: topic, startPage: $0) }
+    let child = NoteCard(topicId: topic, groupNoteId: roots[0].id)
+    let neighbors = BranchNeighbors.index(Array(roots.reversed()) + [child])
+    XCTAssertEqual(neighbors.count, 601)
+    XCTAssertNil(neighbors[child.id]?.previous)
+    XCTAssertNil(neighbors[child.id]?.next)
+    for (i, card) in roots.enumerated() {
+      let pair = try XCTUnwrap(neighbors[card.id])
+      XCTAssertEqual(pair.previous, i == 0 ? nil : roots[i - 1].id)
+      XCTAssertEqual(pair.next, i + 1 == roots.count ? nil : roots[i + 1].id)
+    }
+  }
+
   func testOutlineBranchMoves() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Field notes")

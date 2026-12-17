@@ -234,6 +234,7 @@ struct Study: View {
       let rows = Branch.rows(cards, expanded: false, revealing: matchIDs)
       let parents = Set(cards.compactMap(\.groupNoteId))
       let visibleCards = rows.map(\.card)
+      let neighbors = edits != nil && !freeform ? BranchNeighbors.index(visibleCards) : [:]
       let cardWidth = TreeLayoutConfiguration().nodeSize.width
       let metrics = MapControlMetrics(largeTargets: typeSize.isAccessibilitySize || voiceOver || switchControl || assistiveTouch)
       let fitsDock = cardWidth >= MapCardDock.minimumWidth(scale: zoom, metrics: metrics)
@@ -278,6 +279,7 @@ struct Study: View {
         if toolbarID == card.id { keys.abandon() } else { keys.select() }
         select(card)
       }
+      let nodes = visibleCards.map { MindMapBranchGeometry.Node($0, parents: parents) }
       ZoomCanvas(
         memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil,
         controlMetrics: metrics, actionRowID: actions, detachedRowID: fitsDock ? nil : actions,
@@ -310,11 +312,16 @@ struct Study: View {
         },
         newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
       ) {
-        scale in
+        scale, region in
+        // Multi-selection and accessibility need every card's bounds.
+        let mounted = rows.count <= 80 || position.selecting || voiceOver || switchControl || assistiveTouch ? rows : rows.filter {
+          $0.id == selection || $0.id == actions || $0.id == position.titleCard?.id ||
+            $0.id == freeformDrag.cardID || layout.frames[$0.id].map(region.intersects) == true
+        }
         ZStack(alignment: .topLeading) {
-          MapConnectors(nodes: visibleCards.map { MindMapBranchGeometry.Node($0, parents: parents) }, links: links, frames: layout.frames, drag: freeformDrag, scale: scale,
+          MapConnectors(nodes: nodes, links: links, frames: layout.frames, drag: freeformDrag, scale: scale,
                         searching: searching, matches: matchIDs)
-          ForEach(rows) { row in
+          ForEach(mounted) { row in
             if let r = layout.frames[row.id] {
               let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
               let original = position.titleCard.flatMap { $0.id == row.id ? $0 : nil }
@@ -376,7 +383,7 @@ struct Study: View {
               .anchorPreference(key: MapSelectionBounds.self, value: .bounds) { position.selecting ? [row.id: $0] : [:] }
               .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
               .environment(\.colorScheme, .light)
-              .modifier(BranchDragSource(enabled: edits != nil && !editing && !freeform && !position.selecting, card: row.card, cards: visibleCards,
+              .modifier(BranchDragSource(neighbors: neighbors[row.id], enabled: edits != nil && !editing && !freeform && !position.selecting, card: row.card, cards: visibleCards,
                                          frames: layout.frames, drag: drag, commit: commit))
               .frame(width: r.width, height: r.height, alignment: .topLeading)
               .offset(x: r.minX, y: r.minY)
@@ -1946,7 +1953,10 @@ private struct ZoomCanvas<Content: View>: View {
   let activate: (NoteCard) -> Void
   let deselect: () -> Void
   let newNote: (CGPoint, CGPoint) -> Void
-  @ViewBuilder let content: (CGFloat) -> Content
+  @ViewBuilder let content: (CGFloat, CGRect) -> Content
+  // Mount a buffer around the viewport. Geometry, navigation and drop
+  // targets still use the complete map. Avoid rebuilding on each pan pixel.
+  @State private var renderRegion = CGRect.zero
   @Environment(\.displayScale) private var displayScale
   private struct Pinch: Equatable {
     let point: CGPoint
@@ -2044,7 +2054,7 @@ private struct ZoomCanvas<Content: View>: View {
       VStack(spacing: 0) {
         GeometryReader { viewport in
           ScrollView([.horizontal, .vertical]) {
-            content(scale)
+            content(scale, renderRegion)
               // Keep the canvas as a separate accessibility container. On
               // iOS 26 a lone card otherwise inherits the drop area's bounds.
               .accessibilityElement(children: .contain)
@@ -2062,6 +2072,17 @@ private struct ZoomCanvas<Content: View>: View {
               }) { delta, point, pointer, state in
                 scrollZoom(delta, from: point, at: pointer, state: state)
               }.allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .onGeometryChange(for: CGRect.self) { proxy in
+              guard cards.count > 80 else { return CGRect.zero }
+              let origin = proxy.frame(in: .named(scrollSpace)).origin
+              let visible = geometry.visible(origin: origin)
+              return visible.insetBy(dx: -128, dy: -128)
+            } action: { visible in
+              if !renderRegion.contains(visible) || renderRegion.width > visible.width * 3 ||
+                  renderRegion.height > visible.height * 3 {
+                renderRegion = visible.insetBy(dx: -visible.width / 2, dy: -visible.height / 2)
+              }
             }
             .onGeometryChange(for: MapViewportLocation.self) {
               MapViewportLocation(origin: $0.frame(in: .named(scrollSpace)).origin, scale: scale, inset: layoutInset)
