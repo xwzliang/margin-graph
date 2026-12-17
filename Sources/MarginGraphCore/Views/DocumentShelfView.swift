@@ -630,6 +630,7 @@ public struct DocumentShelfView: View {
                 .help("Manage libraries, set startup default library, and aliases")
             }
 
+            CloudToolbarButton()
             Spacer()
 
             // Breadcrumb or Folder Selector
@@ -1629,7 +1630,8 @@ public struct FolderCardView: View {
             .buttonStyle(.plain)
 
             ShelfFooter(active: isShowingActionPopover, label: "More actions for folder " + folder.name,
-                        action: { isShowingActionPopover.toggle() }) {
+                        action: { isShowingActionPopover.toggle() },
+                        cloudID: .init(.folder, folder.id), cloudTitle: folder.name) {
                 Text("\(itemCount) \(itemCount == 1 ? "item" : "items")")
                     .foregroundStyle(.secondary.opacity(0.75))
             }
@@ -1746,11 +1748,8 @@ public struct DocumentCardView: View {
             .buttonStyle(.plain)
 
             ShelfFooter(active: isShowingActions, label: "More actions for " + document.title,
-                        action: onShowActions) {
-                Image(systemName: "icloud.fill")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary.opacity(0.6))
-            }
+                        action: onShowActions, selecting: isSelectionMode,
+                        cloudID: .book(document), cloudTitle: document.title) { Spacer() }
         }
         .frame(width: ShelfLayout.coverWidth)
         .contextMenu {

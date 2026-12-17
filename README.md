@@ -9,6 +9,18 @@ The macOS app supports
 - Flashcard review with Spaced Repetition (SRS)
 - Native MarginNote 3 database compatibility & import
 
+## Selective sync with OpenCloud
+
+Open **Document → cloud → Import Connection…** on each device, choose a
+trusted connection file and press **Connect**. Choose **Sync to Cloud** under
+a book, folder, notebook or deck. On another device, choose **Cloud Only**
+and **Download & Sync**. A filled cloud under a cover indicates a successful
+sync. **Stop Syncing** keeps the local copy. **Remove Download…** verifies
+the cloud copy before removing a download from this device.
+
+See [OpenCloud setup, conflict handling and recovery](docs/opencloud.md)
+for connection profiles, bibliography entries, offline changes and tests.
+
 ## Reading in Document Only
 
 In Split View or Three View, open the document’s three-dot menu and

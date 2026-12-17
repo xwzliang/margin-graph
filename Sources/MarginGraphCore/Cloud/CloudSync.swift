@@ -1,0 +1,375 @@
+import Foundation
+
+struct CloudOverview: Sendable {
+    var local: [CloudID: CloudEntry] = [:]
+    var remote: [CloudID: CloudEntry] = [:]
+    var selected: Set<CloudID> = []
+    var active: Set<CloudID> = []
+    var verified: Set<CloudID> = []
+    var downloaded: Set<CloudID> = []
+    var changed = false
+
+    var all: [CloudID: CloudEntry] { remote.merging(local) { _, here in here } }
+
+    static func expand(_ roots: Set<CloudID>, in items: [CloudID: CloudEntry],
+                       skipping excluded: Set<CloudID> = []) -> Set<CloudID> {
+        var result = Set<CloudID>()
+        var remaining = Array(roots)
+        while let key = remaining.popLast() {
+            guard !excluded.contains(key), result.insert(key).inserted else { continue }
+            remaining.append(contentsOf: items[key]?.includes ?? [])
+        }
+        return result
+    }
+}
+
+private struct Subscriptions: Codable {
+    var writer = UUID()
+    var selected: Set<CloudID> = []
+    var excluded: Set<CloudID> = []
+    var downloaded: Set<CloudID> = []
+    var verified: Set<CloudID> = []
+    var references: [CloudID: URL] = [:]
+    var remote: [CloudID: CloudEntry] = [:]
+    var header: String { "mg1-" + writer.uuidString + ".json" }
+
+    enum CodingKeys: CodingKey { case writer, selected, excluded, downloaded, verified, references, remote }
+}
+
+private struct MergeBase: Codable {
+    var bytes: Data
+    var baseline: CloudRecord
+    var seen: Set<String>
+    var pending: Bool
+}
+
+private struct Plan {
+    let id: CloudID
+    let local: CloudSnapshot?
+    var base: MergeBase
+    let merged: CloudRecord
+    let assets: [String: Data]
+}
+
+actor CloudSync {
+    private var library: CloudLibrary
+    private let transport: any CloudTransport
+    private var state: Subscriptions
+    private var running = false
+    private let stateURL: URL
+
+    init(library: CloudLibrary, transport: any CloudTransport) throws {
+        var library = library
+        self.transport = transport
+        try FileManager.default.createDirectory(at: library.storage, withIntermediateDirectories: true)
+        let url = library.storage.appendingPathComponent("subscriptions.json")
+        stateURL = url
+        let saved = FileManager.default.fileExists(atPath: url.path)
+            ? try JSONDecoder().decode(Subscriptions.self, from: Data(contentsOf: url)) : Subscriptions()
+        state = saved
+        library.references = saved.references
+        self.library = library
+    }
+
+    func overview() throws -> CloudOverview {
+        let local = try library.catalog()
+        var result = CloudOverview(local: local, remote: state.remote, selected: state.selected,
+                                   verified: state.verified, downloaded: state.downloaded)
+        result.active = CloudOverview.expand(state.selected, in: result.all, skipping: state.excluded)
+        return result
+    }
+
+    private func save() throws { try CloudRecord.encode(state).write(to: stateURL, options: .atomic) }
+
+    private func baseURL(_ id: CloudID) -> URL { library.storage.appendingPathComponent(id.id + ".base") }
+
+    private func base(_ id: CloudID) throws -> MergeBase? {
+        let url = baseURL(id)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(MergeBase.self, from: Data(contentsOf: url))
+    }
+
+    private func save(_ base: MergeBase, id: CloudID) throws {
+        try CloudRecord.encode(base).write(to: baseURL(id), options: .atomic)
+    }
+
+    func select(_ id: CloudID, file: URL? = nil) throws {
+        guard !running else { throw CloudError.changed }
+        if let file, id.kind == .bibliography {
+            library.references[id] = file
+            state.references[id] = file
+        }
+        state.selected.insert(id)
+        state.excluded.remove(id)
+        state.verified.remove(id)
+        try save()
+    }
+
+    @discardableResult
+    func stop(_ id: CloudID) throws -> CloudOverview {
+        guard !running else { throw CloudError.changed }
+        state.selected.remove(id)
+        state.excluded.insert(id)
+        try save()
+        return try overview()
+    }
+
+    private func verifiedPut(_ data: Data, key: String) async throws {
+        try await transport.put(data, at: key)
+        guard try await transport.get(key) == data else { throw CloudError.invalid("Upload verification failed. Local files were kept.") }
+    }
+
+    private func fetch(_ digest: String) async throws -> Data {
+        guard digest.count == 64, digest.allSatisfy(\.isHexDigit) else { throw CloudError.invalid("Invalid cloud checksum.") }
+        let bytes = try await transport.get("mg1-" + digest)
+        guard bytes.cloudDigest == digest else { throw CloudError.invalid("Cloud checksum mismatch. Local files were kept.") }
+        return bytes
+    }
+
+    private func publish(_ bytes: Data, digest: String, known: Set<String>) async throws {
+        guard !known.contains("mg1-" + digest) else { return }
+        guard bytes.cloudDigest == digest else { throw CloudError.changed }
+        try await verifiedPut(bytes, key: "mg1-" + digest)
+    }
+
+    // Each installation writes its own catalog. Immutable content is published
+    // first. Losing a connection mid-upload leaves the previous catalog usable.
+    func sync(verify: Bool = false) async throws -> CloudOverview {
+        guard !running else { throw CloudError.changed }
+        running = true
+        defer { running = false }
+        try save()
+        let names = try await transport.list()
+        var peers: [CloudID: [CloudEntry]] = [:]
+        var own: [CloudID: CloudEntry] = [:]
+        for name in names.sorted() where name.hasPrefix("mg1-") && name.hasSuffix(".json")
+            && UUID(uuidString: String(name.dropFirst(4).dropLast(5))) != nil {
+            let entries = try JSONDecoder().decode([CloudEntry].self, from: await transport.get(name))
+            for entry in entries {
+                peers[entry.id, default: []].append(entry)
+                if name == state.header { own[entry.id] = entry }
+            }
+        }
+        let previous = own
+        var remote = peers.compactMapValues { $0.max { $0.generation < $1.generation } }
+        let local = try library.catalog()
+        var graph = remote.merging(local) { there, here in
+            var merged = here
+            merged.includes = Array(Set(there.includes + here.includes)).sorted()
+            return merged
+        }
+        var plans: [Plan] = []
+        var processed = Set<CloudID>()
+        var pending = Array(state.selected)
+        while let id = pending.popLast() {
+            try Task.checkCancellation()
+            guard !state.excluded.contains(id), processed.insert(id).inserted else { continue }
+            let base = try base(id)
+            let snapshot = try library.capture(id, catalog: local)
+            var projection = snapshot?.record
+            if snapshot == nil, state.references[id] != nil {
+                throw CloudError.invalid("A selected bibliography entry is unavailable. Reopen its file or stop syncing the entry.")
+            }
+            // Evicting or excluding a child locally must not remove its link from the cloud folder.
+            if let base, snapshot != nil {
+                for child in try base.baseline.values("include", as: CloudID.self)
+                    where local[child] == nil && remote[child] != nil {
+                    try projection?.set(child, "include." + child.id)
+                }
+            }
+            guard let item = graph[id] else { throw CloudError.invalid("A selected item is missing. Stop syncing it or restore it first.") }
+            let versions = Set((peers[id] ?? []).map(\.digest))
+            guard snapshot != nil || !versions.isEmpty else {
+                throw CloudError.invalid("A shared item has no published version. Sync its source device first.")
+            }
+            let known = base?.seen ?? []
+            let dirty = projection != nil && projection != base?.baseline
+            if let base, !base.pending, !dirty, snapshot != nil, !verify, !versions.isEmpty, versions.isSubset(of: known) {
+                pending += item.includes
+                continue
+            }
+            var changes: [Data] = []
+            for digest in versions.sorted() where verify || !known.contains(digest) {
+                let bytes = try await fetch(digest)
+                if !known.contains(digest) { changes.append(bytes) }
+            }
+            let merged = try CloudMerge(base: base?.bytes, baseline: base?.baseline,
+                                        local: projection, peers: changes)
+            var assets: [String: Data] = [:]
+            for asset in try merged.record.values("asset", as: CloudAsset.self) {
+                if let data = snapshot?.files[asset.digest] {
+                    try await publish(data, digest: asset.digest, known: names)
+                    if verify { _ = try await fetch(asset.digest) }
+                    assets[asset.digest] = data
+                } else {
+                    assets[asset.digest] = try await fetch(asset.digest)
+                }
+            }
+            var entry = item
+            entry.includes = try merged.record.values("include", as: CloudID.self).sorted()
+            pending += entry.includes
+            graph[id] = entry
+            if id.kind == .document {
+                entry.title = try merged.record.value("book", as: Document.self).title
+            } else if id.kind == .notebook {
+                entry.title = try merged.record.value("topic", as: Topic.self).title
+            } else if id.kind == .deck {
+                entry.title = try merged.record.value("deck", as: CardDeck.self).title
+            } else if id.kind == .folder {
+                entry.title = try merged.record.value("folder", as: DocumentFolder.self).name
+            }
+            let needsWrite = merged.upload || base?.pending == true || versions.isEmpty
+            var next = MergeBase(bytes: merged.bytes, baseline: projection ?? merged.record,
+                                 seen: versions, pending: needsWrite)
+            if needsWrite {
+                entry.digest = merged.bytes.cloudDigest
+                entry.generation = (remote[id]?.generation ?? 0) + 1
+                next.seen.insert(entry.digest)
+                // Keep the precise Automerge operations across a lost acknowledgement.
+                try save(next, id: id)
+                try await publish(merged.bytes, digest: entry.digest, known: names)
+                own[id] = entry
+                remote[id] = entry
+            }
+            plans.append(Plan(id: id, local: snapshot, base: next, merged: merged.record, assets: assets))
+        }
+        if previous != own {
+            let data = try CloudRecord.encode(own.values.sorted { $0.id < $1.id })
+            try await verifiedPut(data, key: state.header)
+        }
+        try Task.checkCancellation()
+        let updates = plans.filter { $0.local?.record != $0.merged }
+        var observed: [CloudID: CloudRecord] = [:]
+        if !updates.isEmpty {
+            try library.db.transaction(immediate: true) {
+                let now = try library.catalog()
+                for plan in updates {
+                    guard try library.capture(plan.id, catalog: now)?.record == plan.local?.record else { throw CloudError.changed }
+                }
+                // Folders precede books, and cards precede deck membership.
+                let folders = Set(now.keys.filter { $0.kind == .folder }.map(\.uuid))
+                    .union(updates.filter { $0.id.kind == .folder }.map(\.id.uuid))
+                for kind in CloudKind.allCases {
+                    for plan in updates where plan.id.kind == kind {
+                        try library.apply(plan.id, record: plan.merged, assets: plan.assets, folders: folders)
+                    }
+                }
+                // Reattach previously downloaded books when their cloud folder
+                // arrives later. A local move to a different folder wins here.
+                for plan in updates where plan.id.kind == .folder && plan.local == nil {
+                    let children = Set(try plan.merged.values("include", as: CloudID.self))
+                    for book in try library.db.allDocuments() where book.folderId == nil &&
+                        children.contains(.book(book)) && state.downloaded.contains(.book(book)) {
+                        try library.db.updateDocumentFolder(documentID: book.id, folderID: plan.id.uuid)
+                    }
+                }
+                // Local projections may intentionally omit a parent that is
+                // cloud-only. Do not interpret that as a move on the next pass.
+                let catalog = try library.catalog()
+                for plan in updates {
+                    guard let saved = try library.capture(plan.id, catalog: catalog) else { throw CloudError.changed }
+                    observed[plan.id] = saved.record
+                }
+            }
+        }
+        let final = try library.catalog()
+        for plan in plans {
+            var next = plan.base
+            if plan.local == nil { state.downloaded.insert(plan.id) }
+            next.baseline = observed[plan.id] ?? plan.merged
+            next.pending = false
+            try save(next, id: plan.id)
+        }
+        state.remote = remote
+        state.verified = processed.intersection(final.keys)
+        try save()
+        var result = try overview()
+        result.changed = !updates.isEmpty
+        return result
+    }
+}
+
+extension CloudSync {
+    // An eviction never issues DAV DELETE. Protect other subscribed roots as
+    // well as local-only notebooks, documents and decks sharing the same cards.
+    func removeDownload(_ id: CloudID) async throws -> CloudOverview {
+        guard state.downloaded.contains(id), !running else { throw CloudError.changed }
+        let wasSelected = state.selected.contains(id)
+        let wasExcluded = state.excluded.contains(id)
+        state.selected.insert(id)
+        state.excluded.remove(id)
+        var committed = false
+        defer {
+            if !committed {
+                if !wasSelected { state.selected.remove(id) }
+                if wasExcluded { state.excluded.insert(id) }
+                try? save()
+            }
+        }
+        let current = try await sync(verify: true)
+        guard current.verified.contains(id) else { throw CloudError.changed }
+        let branch = CloudOverview.expand([id], in: current.local, skipping: state.excluded)
+            .intersection(state.downloaded).intersection(current.verified)
+        let remaining = CloudOverview.expand(state.selected.subtracting([id]), in: current.local,
+                                             skipping: state.excluded.union([id]))
+        var remove = branch.subtracting(remaining)
+        for (key, item) in current.local where !remove.contains(key) && [.document, .deck].contains(key.kind) {
+            remove.subtract(item.includes)
+        }
+        guard remove.contains(id) else { throw CloudError.invalid("Another local item still needs this download.") }
+        var retired: [URL] = []
+        try library.db.transaction(immediate: true) {
+            let now = try library.catalog()
+            guard now == current.local else { throw CloudError.changed }
+            for key in remove {
+                guard let original = try base(key), let snapshot = try library.capture(key, catalog: now),
+                      snapshot.record == original.baseline else { throw CloudError.changed }
+            }
+            for key in remove {
+                switch key.kind {
+                case .document:
+                    guard let book = try library.db.allDocuments().first(where: { CloudID.book($0) == key }) else {
+                        throw CloudError.changed
+                    }
+                    let source = library.source(book)
+                    let paths = [source, library.original(book)].compactMap { $0 }
+                    for path in paths {
+                        #if os(iOS)
+                        guard path.deletingLastPathComponent().standardizedFileURL == library.root.standardizedFileURL,
+                              path.lastPathComponent.hasPrefix(book.id.uuidString) else { continue }
+                        #else
+                        let owned = library.storage.appendingPathComponent("Downloads").appendingPathComponent(book.id.uuidString)
+                        guard path.resolvingSymlinksInPath().path.hasPrefix(owned.resolvingSymlinksInPath().path + "/") else { continue }
+                        #endif
+                        retired.append(path)
+                    }
+                    try library.db.deleteAllBookmarks(for: book.md5)
+                    try library.db.withStatement("DELETE FROM documents WHERE id=?") { s in
+                        library.db.bind(book.id.uuidString, to: 1, in: s)
+                        try library.db.requireDone(s)
+                    }
+                case .notebook: try library.db.deleteTopic(id: key.uuid)
+                case .folder: try library.db.deleteFolder(id: key.uuid)
+                case .deck: try library.db.deleteDeck(id: key.uuid)
+                case .bibliography:
+                    guard state.references[key] == nil else { throw CloudError.changed }
+                    let file = library.bibliography(key)
+                    if let entry = try library.entries(at: file).first(where: { CloudID.citation($0.key) == key }) {
+                        try BibTeXLibrary.delete(entry, from: file)
+                    }
+                }
+            }
+        }
+        state.selected.remove(id)
+        state.excluded.insert(id)
+        committed = true
+        state.downloaded.subtract(remove)
+        state.verified.subtract(remove)
+        try save()
+        for key in remove { try FileManager.default.removeItem(at: baseURL(key)) }
+        for url in retired { try FileManager.default.removeItem(at: url) }
+        var result = try overview()
+        result.changed = true
+        return result
+    }
+}

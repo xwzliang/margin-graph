@@ -52,6 +52,9 @@ private struct ReviewTile: View {
     private var label: String { (deck.deckId == nil ? "Open notebook " : "Manage ") + deck.title }
     private var detail: String { "\(deck.dueCount) due, \(deck.totalCount) \(deck.totalCount == 1 ? "card" : "cards")" }
     private var selectable: Bool { deck.deckId != nil && selecting }
+    private var cloudID: CloudID {
+        CloudID(deck.deckId == nil ? .notebook : .deck, deck.deckId ?? deck.topicId ?? deck.id)
+    }
 
     private var cover: some View {
         Button(action: open) {
@@ -84,6 +87,7 @@ private struct ReviewTile: View {
             HStack(spacing: 4) {
                 cover
                 if !selecting {
+                    CloudItemButton(id: cloudID, title: deck.title)
                     Button(action: manage) {
                         Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(Text(verbatim: label))
@@ -92,7 +96,8 @@ private struct ReviewTile: View {
         } else {
             VStack(spacing: 0) {
                 cover
-                ShelfFooter(active: false, label: label, action: manage, selecting: selecting) { Spacer() }
+                ShelfFooter(active: false, label: label, action: manage, selecting: selecting,
+                            cloudID: cloudID, cloudTitle: deck.title) { Spacer() }
             }.frame(width: ShelfLayout.coverWidth)
         }
     }

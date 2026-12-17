@@ -8216,3 +8216,46 @@ extension StudyTests {
     XCTAssertEqual(try db.reviewItem(cardId: card.id), history)
   }
 }
+
+#if targetEnvironment(simulator)
+extension StudyTests {
+  // Run after testLiveTwoLibraries, using a profile for its disposable DAV directory.
+  func testOpenCloudFromMac() async throws {
+    let profile = URL.cachesDirectory.appendingPathComponent("CloudStudyTest.json")
+    guard FileManager.default.fileExists(atPath: profile.path) else {
+      throw XCTSkip("Install a temporary CloudStudyTest.json in the simulator cache for live sync tests.")
+    }
+    let connection = try JSONDecoder().decode(CloudAccount.self, from: Data(contentsOf: profile))
+    let library = Library(stagingIn: .temporaryDirectory)
+    defer { try? FileManager.default.removeItem(at: library.root) }
+    let db = try Database(inMemory: true)
+    let local = CloudLibrary(db: db, storage: library.root.appending(path: "Sync"), media: library.media)
+    let engine = try CloudSync(library: local, transport: OpenCloud(connection))
+    let catalog = try await engine.sync()
+    XCTAssertTrue(catalog.local.isEmpty)
+    let folder = try XCTUnwrap(catalog.remote.values.first { $0.title == "Ocean studies" })
+    let deck = try XCTUnwrap(catalog.remote.values.first { $0.id.kind == .deck && $0.title == "Tides and currents" })
+    let reference = try XCTUnwrap(catalog.remote.values.first { $0.id.kind == .bibliography && $0.title.hasPrefix("tidal") })
+    for id in [folder.id, deck.id, reference.id] { try await engine.select(id) }
+    let result = try await engine.sync()
+    XCTAssertEqual(result.verified.count, 5)
+    let book = try XCTUnwrap(db.allDocuments().first)
+    XCTAssertEqual(book.title, "Tidal charts")
+    XCTAssertEqual(book.folderId, folder.id.uuid)
+    XCTAssertTrue(book.ownsPDF(book.filePath))
+    XCTAssertEqual(PDFDocument(url: library.source(book))?.pageCount, 6)
+    let cards = try db.cardsForTopic(id: XCTUnwrap(db.allTopics().first).id)
+    XCTAssertEqual(Set(cards.map(\.id)), try db.reviewDeckMembers(deck.id.uuid))
+    XCTAssertTrue(cards.contains { $0.notesText == "The Sun and Moon align" })
+    XCTAssertEqual(try local.entries(at: local.bibliography(reference.id)).first?.title, "Tides and currents")
+    let removed = try await engine.removeDownload(folder.id)
+    XCTAssertTrue(try db.allDocuments().isEmpty)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: library.source(book).path))
+    XCTAssertTrue(removed.remote.keys.contains(.book(book)))
+    XCTAssertEqual(try db.reviewDeckMembers(deck.id.uuid).count, 2)
+    try await engine.select(folder.id)
+    _ = try await engine.sync()
+    XCTAssertEqual(try db.allDocuments().first?.folderId, folder.id.uuid)
+  }
+}
+#endif

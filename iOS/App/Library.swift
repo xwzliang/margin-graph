@@ -82,6 +82,7 @@ struct MobileApp: App {
     let topic: UUID
   }
   private var readers: [ReaderRegistration] = []
+  var hasReaders: Bool { readers.contains { $0.pages != nil } }
 
   func registerReader(_ pages: Pages, topic: UUID) {
     readers.removeAll { $0.pages == nil || $0.pages === pages }
@@ -1143,6 +1144,19 @@ struct Shelf: View {
           .onChange(of: tab) { _, _ in filter = "" }
       }
       .id(store.library.id)
+      .cloudLibrary(window == nil ? store.db : nil, media: store.library.media,
+                    paused: store.busy || store.hasReaders || !path.isEmpty) { file in
+        store.run { try store.refresh() }
+        Task {
+          do {
+            if let file, !store.bibliographies.tabs.contains(where: { $0.name == file.lastPathComponent }) {
+              try await store.bibliographies.open(file)
+            } else if let current = store.bibliographies.file {
+              try await store.bibliographies.open(current.url)
+            }
+          } catch { store.error = error.localizedDescription }
+        }
+      }
       .background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
       .toolbarBackground(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.headerBarBackground, for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)

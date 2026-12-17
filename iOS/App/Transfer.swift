@@ -59,6 +59,11 @@ struct Library: Identifiable {
   let id: UUID
   let root: URL
 
+  init(cloudRoot: URL) {
+    root = cloudRoot
+    id = UUID(uuidString: root.lastPathComponent) ?? UUID()
+  }
+
   init(id: UUID) {
     self.id = id
     root = LibraryStorage.current.directory.appending(path: id.uuidString)

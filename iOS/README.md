@@ -200,8 +200,10 @@ device builds. The Mac app still builds through Swift Package Manager.
 - Open **Document** to see the Mac folder hierarchy, covers and reading
   positions. Videos show a poster frame when available. Audio and files
   without a preview show their format icon and title. The badge at the top
-  right counts cards. Below paged documents, iOS uses the Mac cloud icon's
-  space for the saved page and a progress line. The library is stored locally.
+  right counts cards. The saved page and progress line sit at the left.
+  The centered button opens [selective OpenCloud sync](../docs/opencloud.md).
+  A filled cloud marks a synced item. Choose **Stop Syncing** to keep a
+  local copy or **Remove Download…** to release a verified download.
   The menu button extends into the gap below the title for easier tapping.
   During selection the floating toolbar replaces individual cover actions.
   Sort by title or recent opens. In wide windows use
@@ -1269,7 +1271,7 @@ for the database and copies. Switch libraries from the same menu.
 Sharing a database exports a new SQLite snapshot. Keep the source files
 separately. The database can contain private notes, paths and retained
 import archives. Mobile paths may need relinking elsewhere. Never overwrite
-a live Mac library with a snapshot. There is no automatic merge or sync.
+a live Mac library with a snapshot. Snapshot import is separate from selective OpenCloud sync.
 
 Choose **Hide Page Numbers** on the document toolbar or under **Document
 Options → More document actions** to hide recognized printed footers for

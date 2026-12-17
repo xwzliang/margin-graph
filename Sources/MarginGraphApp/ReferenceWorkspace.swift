@@ -52,6 +52,15 @@ final class ReferenceWorkspace: ObservableObject {
         }.value
     }
 
+    func refreshCloud(_ file: URL?) {
+        if let file, !files.contains(file) {
+            files.append(file)
+            defaults.set(files.map(\.path), forKey: Self.filesKey)
+            if selectedFile == nil { select(file); return }
+        }
+        execute { try await self.reload() }
+    }
+
     func select(_ file: URL) {
         selectedFile = file
         defaults.set(file.path, forKey: Self.selectedKey)

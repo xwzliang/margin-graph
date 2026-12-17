@@ -258,7 +258,7 @@ private struct ShelfBookDetail: View {
     if let position = ShelfReadingPosition(book) {
       VStack(alignment: .leading, spacing: 2) {
         Text("Page \(position.page) of \(position.total)")
-          .font(.system(size: size)).monospacedDigit()
+          .font(.system(size: size)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.72)
           .foregroundStyle(.secondary)
         GeometryReader { geometry in
           Capsule().fill(Color.secondary.opacity(0.18))
@@ -623,6 +623,7 @@ struct Bookshelf: View {
         headerButton(.newFolder(nested: folder != nil), icons: icons) { createFolder() }
         headerButton(.manageLibraries, icons: icons, perform: manageLibraries)
           .accessibilityIdentifier("shelf.manageLibraries")
+        CloudToolbarButton()
         Spacer(minLength: 0)
         folderPath(folder, tree: tree, path: path)
           .fixedSize(horizontal: !icons, vertical: true)
@@ -718,7 +719,8 @@ struct Bookshelf: View {
             }.buttonStyle(.plain).accessibilityIdentifier("folder-" + child.name)
               .accessibilityAddTraits(selectedFolders.contains(child.id) ? .isSelected : [])
             ShelfFooter(active: shelfMenu?.target == .folder(child.id), label: "Actions for folder " + child.name,
-                        action: { present(.folder(child.id)) }, selecting: selecting) {
+                        action: { present(.folder(child.id)) }, selecting: selecting,
+                        cloudID: .init(.folder, child.id), cloudTitle: child.name) {
               let count = counts[child.id, default: 0]
               Text("\(count) \(count == 1 ? "item" : "items")").foregroundStyle(.secondary.opacity(0.75))
             }
@@ -743,8 +745,9 @@ struct Bookshelf: View {
               }
               .menuOrder(.fixed)
             ShelfFooter(active: shelfMenu?.target == .book(book.id), label: "Actions for " + book.title,
-                        action: { present(.book(book.id)) }, selecting: selecting) {
-              ShelfBookDetail(book: book)
+                        action: { present(.book(book.id)) }, selecting: selecting,
+                        cloudID: .book(book), cloudTitle: book.title) {
+              ShelfBookDetail(book: book).frame(width: 53, alignment: .leading)
             }
           }.frame(width: ShelfLayout.coverWidth)
         }
@@ -767,6 +770,7 @@ struct Bookshelf: View {
       if !wide {
         Button(selecting ? "Done" : "Select", systemImage: selecting ? "checkmark.circle.fill" : "checkmark.circle",
                action: toggleSelection)
+        CloudToolbarButton()
         actions
       }
     }

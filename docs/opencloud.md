@@ -1,0 +1,102 @@
+# OpenCloud sync
+
+## Connect a device
+
+Use a dedicated OpenCloud user and an existing HTTPS WebDAV folder. The
+Docker Compose installer in `setup_lnx_unx/packages/opencloud` creates the
+`margin-graph` account and a folder of the same name. Connect from the
+same LAN. Allow MarginGraph to access the local network if prompted.
+
+On the Mac, run this from the MarginGraph checkout for each device.
+
+```sh
+python3 scripts/opencloud-profile.py --host daily --name My-iPad
+```
+
+The script uses SSH to read the deployed certificate and issue a one-year
+app token. It prints the path to a private JSON file in
+`~/Library/Application Support/MarginGraph/Connections`. Use a different
+name for each device. Transfer the file privately, for example via AirDrop.
+Treat the file as a password. Only import profiles you trust.
+
+1. Choose **Document → cloud → Import Connection…**. Select the JSON,
+   review the host and username, then choose **Connect**.
+2. Delete the transferred profile and the Mac copy after connecting.
+   The app keeps credentials in the device Keychain. Use **Account** to
+   replace an expired token, update a certificate pin or disconnect.
+   Disconnecting leaves both copies and the device's selections in place.
+3. To connect manually, enter the complete WebDAV folder URL, username
+   and app token. For a private certificate supply its SHA-256 fingerprint,
+   obtained over a trusted channel. With public HTTPS you can leave it
+   blank. The app rejects redirects. Check Local Network permissions and
+   name resolution if the service works in Terminal but the app times out.
+
+## Choose what to sync
+
+- Use the arrow under a cover and choose **Sync to Cloud**. Each local
+  library has separate selections. Connecting to a new library fetches
+  the catalog and leaves its contents in the cloud until selected.
+- A folder includes nested folders, books and linked notebooks. A book
+  includes related notebooks and their cards. Other books referenced by
+  those notebooks need their own selection. Selecting a notebook alone
+  sends its cards and images. Select the source book to read its PDF.
+- A deck includes its membership, review data and **all cards in the
+  notebooks containing its members**. Check the scope before sharing.
+- In **Reference**, select an entry and choose **OpenCloud…**. Entries
+  are keyed by citation key across this cloud folder. Use unique keys.
+  The local BibTeX `file` field stays private. A downloaded entry goes
+  into `OpenCloud.bib`. External bibliography files must stay accessible.
+  If a file moves, stop syncing the entry and select it again in its new file.
+- On another device, open the cloud in **Document**, select **Cloud Only**
+  and choose **Download & Sync**. The filled cloud marks a successful
+  sync. An orange warning means the selection needs attention. Open
+  the panel for the last sync time and any error.
+- Use **Sync Now** before switching devices. Automatic checks run on
+  returning to the active shelf and approximately every minute while
+  active. Close readers and finish editing first. Changes made offline
+  remain local until a successful sync. iOS may suspend the app.
+
+## Finish a book
+
+**Stop Syncing** keeps the local copy. Items included by another active
+selection can remain active. Stopping a specific child excludes it on this
+device until explicitly selected again. **Remove Download…** checks the
+latest cloud contents and uploads any outstanding local edits before
+removing a download and unshared dependencies. It requires connectivity.
+Shared notebooks stay when another local book or deck needs them.
+Original imports have no automatic removal action. Sync them, stop syncing,
+then use the usual local library controls if you want to delete them.
+Check other subscriptions before deleting shared cards. Ordinary edits to
+a still-synced notebook, including card deletions, propagate to other devices.
+
+## Storage and conflict handling
+
+OpenCloud stores content-addressed files and one catalog per writing
+library. Keep the managed folder private. The server can read its contents.
+Never rename or prune individual objects. The client sends no WebDAV
+DELETE requests. Old immutable revisions accumulate as changes are made.
+Back up both the OpenCloud host's local configuration and metadata and
+the corresponding mounted blob storage together. Keep an independent
+backup of the source libraries as well.
+
+MarginGraph merges Automerge histories on the devices. Notebook text,
+titles and highlights use text operations. Tags, membership, references
+and many individual fields merge separately. Concurrent scalar changes
+to the same field have one deterministic visible winner. Two different
+PDF replacements cannot be combined into a single PDF. A concurrent
+move that creates a mind-map cycle is repaired deterministically. Sync
+covers the current reading edition and available original, not the
+entire database, undo history or every previous edition. Re-download
+from the cloud to keep the same identities on new devices. Independently
+created notebooks with the same title are distinct.
+
+## Test with disposable data
+
+Run `swift test --filter CloudSyncTests` for the in-memory tests. To include
+network tests set `MG_DAV_TEST_PROFILE` to a connection file targeting a
+new, empty, disposable WebDAV subfolder. The tests leave sample objects
+in that folder. For the simulator-only `StudyTests/testOpenCloudFromMac`,
+copy that same profile to the installed app's `Library/Caches/CloudStudyTest.json`
+after running the Mac tests. The debug simulator launch arguments
+`-isolatedStudyTest -emptyShelf -cloudStudyTest` use the fixture with a
+temporary library. Remove the test profile and disposable folder afterwards.

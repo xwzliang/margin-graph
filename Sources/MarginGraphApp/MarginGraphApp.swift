@@ -4065,6 +4065,12 @@ struct MarginGraphApp: App {
                 }
             }
             .frame(minWidth: 1050, maxWidth: .infinity, minHeight: 680, maxHeight: .infinity)
+            .cloudLibrary(model.database, media: model.mediaStorage.directoryURL,
+                          paused: model.isInStudyWorkspace || model.isOpeningDatabase || model.isReviewPresented || model.isImportingMarginNote,
+                          image: { [media = model.mediaStorage] in media.loadImage(hash: $0) }) { url in
+                model.reloadLibrary()
+                model.referenceWorkspace.refreshCloud(url)
+            }
             .preferredColorScheme(.light)
             .alert("Database Error", isPresented: Binding(
                 get: { model.databaseErrorMessage != nil },

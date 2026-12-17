@@ -4837,3 +4837,25 @@ under the note while the floating controls stay with the PDF. Check both
 the selected image and its row against the overview. A short branch in a
 tall pane cannot reach the overview even at the end of the scroll range,
 so verify that the full panel stays open there.
+
+## Selective OpenCloud sync
+
+- On OpenCloud 9.3 with CIFS blob storage, an immediate GET after PUT
+  could return 425. An existing object also accepted an overwrite with
+  If-None-Match set to *. Use immutable digest names, independent writer
+  catalogs, bounded transient retries and read-back verification before
+  acknowledging a change. Keep the same Automerge operations on retry.
+- A local folder can be missing when downloading just one book.
+  Compare edits against the local projection. Retain the cloud parent
+  and absent child links across eviction, reselection and a fresh third
+  device. Verify pending edits and shared card dependencies before removal.
+- A database transaction cannot nest another BEGIN. Inside the sync
+  transaction use the existing card and link queries directly. Check
+  the captured state again before applying changes from the network.
+- macOS may block an app's local network connection even when a Swift
+  command-line test succeeds. Include the usage description before
+  signing and check the actual app. Keep connection files outside Git.
+- In the SwiftUI item panel, put the detail and navigation button in an
+  explicit vertical stack inside ScrollView. They overlapped on iPhone
+  with separate child views. Check the centered cloud and neighboring
+  actions in portrait and landscape.

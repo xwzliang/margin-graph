@@ -732,6 +732,7 @@ private struct BibliographyBrowser: View {
   private func detail(_ entry: BibTeXEntry, wide: Bool) -> some View {
     ReferenceEntryDetail(entry: entry, back: wide ? nil : { files.selectedKey = nil }) {
       editActions(entry)
+      CloudCitationButton(entry, file: file.url)
     } study: {
       Divider()
       ReferenceStudySection(entry: entry, file: file.url, destination: $destination) { copying = entry }

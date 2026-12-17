@@ -8,8 +8,13 @@ let package = Package(
         .library(name: "MarginGraphCore", targets: ["MarginGraphCore"]),
         .executable(name: "MarginGraphApp", targets: ["MarginGraphApp"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/automerge/automerge-swift.git", exact: "0.7.2")
+    ],
     targets: [
-        .target(name: "MarginGraphCore", linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("AVKit"), .linkedFramework("WebKit")]),
+        .target(name: "MarginGraphCore", dependencies: [
+            .product(name: "Automerge", package: "automerge-swift")
+        ], linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("AVKit"), .linkedFramework("WebKit")]),
         .executableTarget(name: "MarginGraphApp", dependencies: ["MarginGraphCore"], linkerSettings: [.linkedFramework("AVKit"), .linkedFramework("WebKit")]),
         .testTarget(name: "MarginGraphCoreTests", dependencies: ["MarginGraphCore"], linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("AVKit"), .linkedFramework("WebKit")])
     ]

@@ -1,0 +1,164 @@
+import Foundation
+import CryptoKit
+import Security
+
+enum CloudError: LocalizedError {
+    case invalid(String)
+    case http(Int)
+    case changed
+    var errorDescription: String? {
+        switch self {
+        case .invalid(let reason): reason
+        case .http(401), .http(403): "Check the OpenCloud username, app token and folder permissions."
+        case .http(let status): "OpenCloud returned HTTP \(status). The local copy has been kept."
+        case .changed: "The library changed during sync. Local edits are safe. Sync again to include them."
+        }
+    }
+}
+
+extension Data {
+    var cloudDigest: String { SHA256.hash(data: self).map { String(format: "%02x", $0) }.joined() }
+}
+
+public struct CloudAccount: Codable, Equatable, Sendable {
+    public var folder: String
+    public var username: String
+    public var token: String
+    public var fingerprint: String
+    public init(folder: String, username: String, token: String, fingerprint: String = "") {
+        self.folder = folder
+        self.username = username
+        self.token = token
+        self.fingerprint = fingerprint
+    }
+
+    var identity: String { Data((folder + "\n" + username).utf8).cloudDigest }
+    var pin: String { fingerprint.lowercased().filter { !$0.isWhitespace && $0 != ":" } }
+
+    func validatedURL() throws -> URL {
+        guard let url = URL(string: folder), url.scheme == "https", url.host != nil,
+              url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
+              !username.isEmpty, !username.contains(":"), !token.isEmpty,
+              pin.isEmpty || (pin.count == 64 && pin.allSatisfy(\.isHexDigit)) else {
+            throw CloudError.invalid("Enter an HTTPS WebDAV folder, username and app token. A certificate fingerprint must be SHA-256.")
+        }
+        return url
+    }
+}
+
+protocol CloudTransport: Sendable {
+    func list() async throws -> Set<String>
+    func get(_ key: String) async throws -> Data
+    func put(_ data: Data, at key: String) async throws
+}
+
+// An optional, explicitly configured pin is scoped to this session and its exact host.
+// Never forward the app token through redirects, even to another HTTPS location.
+private final class CloudTLS: NSObject, URLSessionTaskDelegate, Sendable {
+    let host: String
+    let pin: String
+    init(host: String, pin: String) { self.host = host; self.pin = pin }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge)
+        async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
+            return (.performDefaultHandling, nil)
+        }
+        guard !pin.isEmpty else { return (.performDefaultHandling, nil) }
+        guard space.host == host, let trust = space.serverTrust,
+              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+              (SecCertificateCopyData(leaf) as Data).cloudDigest == pin,
+              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil) else { return (.cancelAuthenticationChallenge, nil) }
+        return (.useCredential, URLCredential(trust: trust))
+    }
+}
+
+final class OpenCloud: CloudTransport {
+    private let session: URLSession
+    private let root: URL
+    private let auth: String
+
+    init(_ account: CloudAccount) throws {
+        root = try account.validatedURL()
+        auth = "Basic " + Data((account.username + ":" + account.token).utf8).base64EncodedString()
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 45
+        session = URLSession(configuration: config,
+                             delegate: CloudTLS(host: root.host ?? "", pin: account.pin), delegateQueue: nil)
+    }
+
+    deinit { session.finishTasksAndInvalidate() }
+
+    private func send(_ method: String, key: String = "", data: Data? = nil) async throws -> Data {
+        guard !key.contains("/"), key != "..", key != "." else { throw CloudError.invalid("Invalid cloud object name.") }
+        var request = URLRequest(url: key.isEmpty ? root : root.appendingPathComponent(key))
+        request.httpMethod = method
+        request.setValue(auth, forHTTPHeaderField: "Authorization")
+        if method == "PROPFIND" {
+            request.setValue("1", forHTTPHeaderField: "Depth")
+            request.setValue("application/xml", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(#"<propfind xmlns="DAV:"><prop><getetag/></prop></propfind>"#.utf8)
+        }
+        for retry in 0...6 {
+            let result: (Data, URLResponse)
+            if let data {
+                request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                result = try await session.upload(for: request, from: data)
+            } else if method == "GET" {
+                // A folder may contain many large PDFs. Keep their verified bytes
+                // file-backed until the database commits the whole selection.
+                let (url, response) = try await session.download(for: request)
+                defer { try? FileManager.default.removeItem(at: url) }
+                result = (try Data(contentsOf: url, options: .alwaysMapped), response)
+            } else {
+                result = try await session.data(for: request)
+            }
+            let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+            if (method == "PROPFIND" && status == 207) || (method == "GET" && status == 200)
+                || (method == "PUT" && [200, 201, 204].contains(status)) { return result.0 }
+            // OpenCloud acknowledges PUT before the blob becomes readable on CIFS.
+            guard [425, 423, 429, 503].contains(status), retry < 6 else { throw CloudError.http(status) }
+            try await Task.sleep(for: .milliseconds(150 << retry))
+        }
+        throw CloudError.changed
+    }
+
+    func list() async throws -> Set<String> {
+        let parser = XMLParser(data: try await send("PROPFIND"))
+        let listing = Listing()
+        parser.shouldProcessNamespaces = true
+        parser.delegate = listing
+        guard parser.parse(), listing.multistatus else { throw CloudError.invalid("Expected a WebDAV folder listing.") }
+        return listing.files
+    }
+
+    func get(_ key: String) async throws -> Data { try await send("GET", key: key) }
+    func put(_ data: Data, at key: String) async throws { _ = try await send("PUT", key: key, data: data) }
+
+    private final class Listing: NSObject, XMLParserDelegate {
+        var files = Set<String>()
+        var multistatus = false
+        var current: String?
+        func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
+                    qualifiedName: String?, attributes: [String: String]) {
+            if name == "multistatus", namespaceURI == "DAV:" { multistatus = true }
+            if name == "href" { current = "" }
+        }
+        func parser(_ parser: XMLParser, foundCharacters string: String) { current?.append(string) }
+        func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+            if name == "href", let value = current {
+                if !value.hasSuffix("/"), let url = URL(string: value) { files.insert(url.lastPathComponent) }
+                current = nil
+            }
+        }
+    }
+}

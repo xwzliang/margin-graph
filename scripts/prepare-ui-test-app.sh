@@ -22,6 +22,8 @@ cat > "$plist_file" <<'PLIST'
 <key>CFBundleIconFile</key><string>MarginGraph.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key>
+<string>Connect to your OpenCloud server to sync selected books and notebooks.</string>
 </dict></plist>
 PLIST
 if ! cmp -s "$plist_file" "$app_dir/Contents/Info.plist"; then

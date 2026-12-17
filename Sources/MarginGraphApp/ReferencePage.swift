@@ -232,6 +232,7 @@ struct ReferencePage: View {
             ReferenceEntryDetail(entry: entry) {
                 editButtons(for: entry, in: file)
                     .disabled(workspace.busy)
+                CloudCitationButton(entry, file: file)
             } study: {
                 if let studyMatch, studyMatch.request == studyRequest {
                     Divider()

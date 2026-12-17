@@ -152,6 +152,7 @@ struct NotebookTile<Artwork: View>: View {
             HStack(spacing: 4) {
                 cover
                 if !selecting {
+                    CloudItemButton(id: .init(.notebook, topic.id), title: topic.title)
                     Button(action: showActions) {
                         Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(Text(verbatim: label))
@@ -161,12 +162,9 @@ struct NotebookTile<Artwork: View>: View {
         } else {
             VStack(spacing: 0) {
                 cover
-                ShelfFooter(active: active, label: label, action: showActions, selecting: selecting) {
-                    #if os(macOS)
-                    Image(systemName: "icloud.fill").font(.system(size: 9)).foregroundStyle(.secondary.opacity(0.6))
-                    #else
-                    Text(verbatim: detail).foregroundStyle(.secondary)
-                    #endif
+                ShelfFooter(active: active, label: label, action: showActions, selecting: selecting,
+                            cloudID: .init(.notebook, topic.id), cloudTitle: topic.title) {
+                    Text(verbatim: detail).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: 56, alignment: .leading)
                 }
             }.frame(width: ShelfLayout.coverWidth)
         }

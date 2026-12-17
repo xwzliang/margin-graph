@@ -404,6 +404,8 @@ struct ShelfFooter<Detail: View>: View {
     let label: String
     let action: () -> Void
     var selecting = false
+    var cloudID: CloudID?
+    var cloudTitle = ""
     @ViewBuilder let detail: () -> Detail
 
     var body: some View {
@@ -431,6 +433,14 @@ struct ShelfFooter<Detail: View>: View {
             .opacity(selecting ? 0 : 1)
             .allowsHitTesting(!selecting)
             .accessibilityHidden(selecting)
+        }
+        .overlay(alignment: .top) {
+            if let cloudID, !selecting {
+                CloudItemButton(id: cloudID, title: cloudTitle)
+                    #if os(macOS)
+                    .padding(.top, 6)
+                    #endif
+            }
         }
     }
 }

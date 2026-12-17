@@ -1,0 +1,194 @@
+import Foundation
+import SQLite3
+
+struct CloudSnapshot: Equatable, Sendable {
+    var record = CloudRecord()
+    var files: [String: Data] = [:]
+
+    mutating func attach(_ data: Data, suffix: String, name: String) throws {
+        let digest = data.cloudDigest
+        try record.set(CloudAsset(digest: digest, suffix: suffix), "asset." + name)
+        files[digest] = data
+    }
+
+    mutating func attach(_ url: URL, name: String) throws {
+        try attach(Data(contentsOf: url, options: .mappedIfSafe), suffix: url.pathExtension, name: name)
+    }
+}
+
+struct CloudLibrary: Sendable {
+    let db: Database
+    let storage: URL
+    let media: URL
+    var references: [CloudID: URL] = [:]
+    var readImage: @Sendable (String) -> Data? = { _ in nil }
+
+    var root: URL {
+        db.isInMemory ? media.deletingLastPathComponent() : URL(fileURLWithPath: db.path).deletingLastPathComponent()
+    }
+
+    func source(_ book: Document) -> URL {
+        #if os(iOS)
+        return Library(cloudRoot: root).source(book)
+        #else
+        return URL(fileURLWithPath: book.filePath)
+        #endif
+    }
+
+    func original(_ book: Document) -> URL? {
+        #if os(iOS)
+        let library = Library(cloudRoot: root)
+        return library.hasEBook(book) ? library.ebookSource(book) : nil
+        #else
+        return MediaDocumentHelper.resolveSourceURL(for: source(book))
+        #endif
+    }
+
+    func bibliography(_ id: CloudID) -> URL {
+        references[id] ?? storage.appendingPathComponent("OpenCloud.bib")
+    }
+
+    func entries(at url: URL) throws -> [BibTeXEntry] {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if url == storage.appendingPathComponent("OpenCloud.bib"), !FileManager.default.fileExists(atPath: url.path) {
+            return []
+        }
+        return try BibTeXLibrary(source: String(contentsOf: url, encoding: .utf8)).entries
+    }
+
+    func catalog() throws -> [CloudID: CloudEntry] {
+        var result: [CloudID: CloudEntry] = [:]
+        let books = try db.allDocuments()
+        let topics = try db.allTopics()
+        let folders = try db.allFolders()
+        let hashes = try db.withStatement("SELECT DISTINCT topic_id, book_md5 FROM cards WHERE book_md5 != ''") { s in
+            var result: [UUID: Set<String>] = [:]
+            while sqlite3_step(s) == SQLITE_ROW {
+                if let key = db.text(s, 0).flatMap(UUID.init(uuidString:)), let hash = db.text(s, 1) {
+                    result[key, default: []].insert(hash)
+                }
+            }
+            return result
+        }
+        for folder in folders {
+            let id = CloudID(.folder, folder.id)
+            let children = folders.filter { $0.parentId == folder.id }.map { CloudID(.folder, $0.id) }
+            let docs = books.filter { $0.folderId == folder.id }.map(CloudID.book)
+            result[id] = CloudEntry(id: id, title: folder.name, includes: (children + docs).sorted())
+        }
+        let index = StudyDocumentIndex(books)
+        var related: [CloudID: Set<CloudID>] = [:]
+        for topic in topics {
+            let id = CloudID(.notebook, topic.id)
+            result[id] = CloudEntry(id: id, title: topic.title)
+            let excluded = try db.excludedDocumentHashes(topicID: topic.id)
+            var sources = Set(topic.bookMD5List).union(hashes[topic.id] ?? [])
+            if sources.isEmpty, let last = topic.lastDocumentMD5 { sources.insert(last) }
+            for hash in sources {
+                if let book = index.book(matching: hash, excluding: excluded) {
+                    related[.book(book), default: []].insert(id)
+                }
+            }
+        }
+        for book in books {
+            let id = CloudID.book(book)
+            result[id] = CloudEntry(id: id, title: book.title, includes: related[id, default: []].sorted())
+        }
+        for deck in try db.allDecks() {
+            let id = CloudID(.deck, deck.id)
+            let members = try db.withStatement("SELECT DISTINCT topic_id FROM deck_cards JOIN cards ON cards.id=deck_cards.card_id WHERE deck_id=?") { s in
+                db.bind(deck.id.uuidString, to: 1, in: s)
+                var ids: [CloudID] = []
+                while sqlite3_step(s) == SQLITE_ROW {
+                    if let uuid = db.text(s, 0).flatMap(UUID.init(uuidString:)) { ids.append(CloudID(.notebook, uuid)) }
+                }
+                return ids
+            }
+            result[id] = CloudEntry(id: id, title: deck.title, includes: members.sorted())
+        }
+        for file in Set(references.values).union([storage.appendingPathComponent("OpenCloud.bib")]) {
+            // A disconnected external bibliography must not prevent stopping its subscription.
+            guard let rows = try? entries(at: file) else { continue }
+            for entry in rows {
+                let id = CloudID.citation(entry.key)
+                if bibliography(id) == file {
+                    result[id] = CloudEntry(id: id, title: entry.key + " · " + entry.title)
+                }
+            }
+        }
+        return result
+    }
+
+    func capture(_ id: CloudID, catalog: [CloudID: CloudEntry]) throws -> CloudSnapshot? {
+        guard let entry = catalog[id] else { return nil }
+        var snapshot = CloudSnapshot()
+        for child in entry.includes { try snapshot.record.set(child, "include." + child.id) }
+        switch id.kind {
+        case .folder:
+            guard let folder = try db.allFolders().first(where: { $0.id == id.uuid }) else { throw CloudError.changed }
+            try snapshot.record.row(folder, "folder." + folder.id.uuidString)
+        case .document:
+            guard var book = try db.allDocuments().first(where: { CloudID.book($0) == id }) else { throw CloudError.changed }
+            try snapshot.attach(source(book), name: "book")
+            if let other = original(book), other != source(book) { try snapshot.attach(other, name: "original") }
+            book.id = id.uuid
+            book.filePath = ""
+            try snapshot.record.row(book, "book." + id.uuid.uuidString)
+            for page in try db.getBookmarks(for: book.md5) { try snapshot.record.set(page, "page.\(page)") }
+        case .notebook:
+            guard var topic = try db.getTopic(id: id.uuid) else { throw CloudError.changed }
+            for (i, hash) in topic.bookMD5List.enumerated() {
+                try snapshot.record.set(OrderedHash(order: i, hash: hash), "bookHash." + Data(hash.utf8).cloudDigest)
+            }
+            topic.bookMD5List = []
+            try snapshot.record.row(topic, "topic." + id.uuid.uuidString)
+            let graph = (cards: try db.cardsForTopic(id: id.uuid), links: try db.linksForTopic(id: id.uuid))
+            for var card in graph.cards {
+                let key = card.id.uuidString
+                for tag in card.tags { try snapshot.record.set(tag, "tag-\(key)." + Data(tag.utf8).cloudDigest) }
+                for link in card.mindLinks { try snapshot.record.set(link, "edge-\(key)." + link.uuidString) }
+                card.tags = []
+                card.mindLinks = []
+                try snapshot.record.row(card, "card." + key)
+                if let review = try db.reviewItem(cardId: card.id) { try snapshot.record.set(review, "review." + key) }
+            }
+            for link in graph.links { try snapshot.record.set(link, "link." + link.id.uuidString) }
+            for hash in Set(graph.cards.compactMap(\.highlightPicHash)) where !hash.isEmpty {
+                try Self.checkName(hash)
+                let possible = [hash] + ["png","jpg","jpeg","heic","gif","webp"].map { hash + "." + $0 }
+                let onDisk = possible.map { media.appendingPathComponent($0) }.first { FileManager.default.fileExists(atPath: $0.path) }
+                guard let data = try onDisk.map({ try Data(contentsOf: $0) }) ?? readImage(hash) else {
+                    throw CloudError.invalid("A notebook image is missing. Restore it before syncing.")
+                }
+                try snapshot.attach(data, suffix: "", name: "image-" + hash)
+            }
+            try db.withStatement("SELECT source FROM notebook_citations WHERE topic_id=?") { s in
+                db.bind(id.uuid.uuidString, to: 1, in: s)
+                if sqlite3_step(s) == SQLITE_ROW, let source = db.text(s, 0) { try snapshot.record.set(source, "citation") }
+            }
+        case .deck:
+            guard let deck = try db.getDeck(id: id.uuid) else { throw CloudError.changed }
+            try snapshot.record.row(deck, "deck." + id.uuid.uuidString)
+            for card in try db.reviewDeckMembers(id.uuid) { try snapshot.record.set(card, "member." + card.uuidString) }
+            if let date = try db.allDeckReviews()[id.uuid] { try snapshot.record.set(date, "lastReview") }
+        case .bibliography:
+            guard let row = try entries(at: bibliography(id)).first(where: { CloudID.citation($0.key) == id }) else {
+                throw CloudError.changed
+            }
+            try snapshot.record.set(row.key, "key")
+            try snapshot.record.set(row.type, "type")
+            for field in try BibTeXEntryDraft(row).fields where field.name.lowercased() != "file" {
+                try snapshot.record.set(field.value, "bib." + field.name.lowercased())
+            }
+        }
+        return snapshot
+    }
+
+    struct OrderedHash: Codable { let order: Int; let hash: String }
+
+    static func checkName(_ name: String) throws {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0"),
+              !name.contains("\\") else { throw CloudError.invalid("Invalid cloud file name.") }
+    }
+}

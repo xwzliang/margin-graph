@@ -1,0 +1,362 @@
+import XCTest
+import PDFKit
+@testable import MarginGraphCore
+
+final class CloudSyncTests: XCTestCase {
+    func liveTransport() throws -> OpenCloud {
+        guard let path = ProcessInfo.processInfo.environment["MG_DAV_TEST_PROFILE"] else {
+            throw XCTSkip("Point MG_DAV_TEST_PROFILE at a profile for a disposable WebDAV folder.")
+        }
+        let account = try JSONDecoder().decode(CloudAccount.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        return try OpenCloud(account)
+    }
+
+    func testLiveOpenCloudRoundTrip() async throws {
+        let remote = try liveTransport()
+        let name = "mg-test-\(UUID()).bin"
+        let bytes = Data(UUID().uuidString.utf8)
+        try await remote.put(bytes, at: name)
+        let fetched = try await remote.get(name)
+        XCTAssertEqual(fetched, bytes)
+        let files = try await remote.list()
+        XCTAssertTrue(files.contains(name))
+        print("OpenCloud test object", name)
+    }
+}
+
+private actor MemoryCloud: CloudTransport {
+    var files: [String: Data] = [:]
+    var fail = false
+    var loseReply = false
+    var corrupt = false
+    var writes = 0
+    func list() throws -> Set<String> {
+        if fail { throw CloudError.http(503) }
+        return Set(files.keys)
+    }
+    func get(_ key: String) throws -> Data {
+        guard let bytes = files[key] else { throw CloudError.http(404) }
+        if corrupt, !key.hasSuffix(".json") { return bytes + Data([0]) }
+        return bytes
+    }
+    func dropNextReply() { loseReply = true }
+    func simulateCorruption(_ enabled: Bool) { corrupt = enabled }
+    func put(_ data: Data, at key: String) throws {
+        files[key] = data
+        writes += 1
+        if key.hasSuffix(".json") && loseReply {
+            loseReply = false
+            throw URLError(.networkConnectionLost)
+        }
+    }
+    func setOffline(_ value: Bool) { fail = value }
+}
+
+extension CloudSyncTests {
+    private func fixture() throws -> CloudLibrary {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        return CloudLibrary(db: try Database(inMemory: true), storage: directory,
+                            media: directory.appendingPathComponent("images"))
+    }
+
+    @discardableResult
+    private func addBook(_ title: String, to library: CloudLibrary, folder: UUID? = nil) throws -> Document {
+        let path = library.storage.appendingPathComponent(UUID().uuidString + ".pdf")
+        try Data(title.utf8).write(to: path)
+        let book = Document(title: title, filePath: path.path, md5: UUID().uuidString, totalPages: 6, folderId: folder)
+        try library.db.insertDocument(book)
+        return book
+    }
+
+    func testFolderDeckNotebookAndConcurrentEditing() async throws {
+        let server = MemoryCloud()
+        let a = try fixture(), b = try fixture()
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        let folder = DocumentFolder(name: "School")
+        let child = DocumentFolder(parentId: folder.id, name: "Physics")
+        try a.db.insertFolder(folder)
+        try a.db.insertFolder(child)
+        let book = try addBook("Forces", to: a, folder: child.id)
+        let excluded = try addBook("Chemistry", to: a)
+        let topic = Topic(title: "Physics", bookMD5List: [book.md5, excluded.md5])
+        try a.db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Newton",
+                            notesText: "one two three", tags: ["lab"])
+        try a.db.insertCard(card)
+        let deck = try a.db.createDeck(title: "Review")
+        try a.db.addCardsToDeck(cardIds: [card.id], deckId: deck.id)
+        try a.db.setBookmark(md5: book.md5, pageIndex: 2, isBookmarked: true)
+        let root = CloudID(.folder, folder.id)
+        let review = CloudID(.deck, deck.id)
+        try await one.select(root)
+        try await one.select(review)
+        let first = try await one.sync()
+        XCTAssertEqual(first.verified.count, 5)
+        let index = try await two.sync()
+        XCTAssertTrue(index.local.isEmpty)
+        XCTAssertNil(index.remote[.book(excluded)])
+        try await two.select(root)
+        try await two.select(review)
+        _ = try await two.sync()
+        let newBook = try XCTUnwrap(b.db.getDocumentByMD5(md5: book.md5))
+        XCTAssertEqual(try Data(contentsOf: b.source(newBook)), Data("Forces".utf8))
+        XCTAssertEqual(newBook.folderId, child.id)
+        XCTAssertEqual(try b.db.getBookmarks(for: book.md5), [2])
+        XCTAssertEqual(try b.db.reviewDeckMembers(deck.id), [card.id])
+        XCTAssertEqual(try b.db.getTopic(id: topic.id)?.bookMD5List, topic.bookMD5List)
+        XCTAssertNil(try b.db.getDocumentByMD5(md5: excluded.md5))
+        let writes = await server.writes
+        _ = try await two.sync()
+        let after = await server.writes
+        XCTAssertEqual(writes, after, "A read-only sync should not republish its downloads")
+        var left = try XCTUnwrap(a.db.getCard(id: card.id))
+        var right = try XCTUnwrap(b.db.getCard(id: card.id))
+        left.notesText = "ONE two three"
+        left.tags.append("A")
+        left.mindPos = CGPoint(x: 14, y: 82)
+        right.notesText = "one two THREE"
+        right.tags.append("B")
+        right.colorIndex = 3
+        try a.db.updateCard(left)
+        try b.db.updateCard(right)
+        _ = try await one.sync()
+        _ = try await two.sync()
+        _ = try await one.sync()
+        for db in [a.db, b.db] {
+            let result = try XCTUnwrap(db.getCard(id: card.id))
+            XCTAssertEqual(result.notesText, "ONE two THREE")
+            XCTAssertEqual(result.mindPos, left.mindPos)
+            XCTAssertEqual(result.colorIndex, 3)
+            XCTAssertEqual(Set(result.tags), ["A", "B", "lab"])
+        }
+        let stopped = try await two.stop(root)
+        XCTAssertFalse(stopped.active.contains(.book(book)))
+        XCTAssertTrue(stopped.active.contains(.init(.notebook, topic.id)))
+        XCTAssertNotNil(try b.db.getDocumentByMD5(md5: book.md5))
+    }
+
+    func testBibliographySelectionAndOfflineRetry() async throws {
+        let server = MemoryCloud()
+        let a = try fixture(), b = try fixture()
+        let file = a.storage.appendingPathComponent("Research.bib")
+        try "@book{a,title={Research},file={/private/a.pdf}}\n@book{b,title={Private}}".write(to: file, atomically: true, encoding: .utf8)
+        let key = CloudID.citation("a")
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        try await one.select(key, file: file)
+        await server.setOffline(true)
+        do { _ = try await one.sync(); XCTFail("Expected offline failure") } catch {}
+        await server.setOffline(false)
+        let restarted = try CloudSync(library: a, transport: server)
+        _ = try await restarted.sync()
+        try await two.select(key)
+        _ = try await two.sync()
+        let entries = try b.entries(at: b.bibliography(key))
+        XCTAssertEqual(entries.map(\.key), ["a"])
+        XCTAssertEqual(entries.first?.title, "Research")
+        XCTAssertNil(entries.first?.fields["file"])
+        try "@book{a,title={Updated},file={/private/a.pdf}}\n@book{b,title={Private}}".write(to: file, atomically: true, encoding: .utf8)
+        _ = try await restarted.sync()
+        _ = try await two.sync()
+        XCTAssertEqual(try b.entries(at: b.bibliography(key)).first?.title, "Updated")
+    }
+}
+
+extension CloudSyncTests {
+    func testVerifiedRemovalAndRedownload() async throws {
+        let server = MemoryCloud()
+        let a = try fixture(), b = try fixture()
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        let book = try addBook("First", to: a)
+        let other = try addBook("Second", to: a)
+        let topic = Topic(title: "Shared", bookMD5List: [book.md5, other.md5])
+        try a.db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Heading")
+        try a.db.insertCard(card)
+        let id = CloudID.book(book)
+        for doc in [book, other] { try await one.select(.book(doc)); try await two.select(.book(doc)) }
+        _ = try await one.sync()
+        _ = try await two.sync()
+        let path = try XCTUnwrap(b.db.getDocumentByMD5(md5: book.md5)).filePath
+        var note = try XCTUnwrap(b.db.getCard(id: card.id))
+        note.notesText = "offline"
+        try b.db.updateCard(note)
+        await server.setOffline(true)
+        do { _ = try await two.removeDownload(id); XCTFail("Must keep pending edits") } catch {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        await server.setOffline(false)
+        let removed = try await two.removeDownload(id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        XCTAssertNil(removed.local[id])
+        XCTAssertNotNil(removed.remote[id])
+        XCTAssertTrue(removed.active.contains(.init(.notebook, topic.id)))
+        XCTAssertNotNil(try b.db.getCard(id: card.id))
+        _ = try await one.sync()
+        XCTAssertEqual(try a.db.getCard(id: card.id)?.notesText, "offline")
+        try await two.select(id)
+        _ = try await two.sync()
+        XCTAssertNotNil(try b.db.getDocumentByMD5(md5: book.md5))
+        XCTAssertEqual(try b.db.getCard(id: card.id)?.notesText, "offline")
+    }
+}
+
+extension CloudSyncTests {
+    func testLiveTwoLibraries() async throws {
+        let server = try liveTransport()
+        let a = try fixture(), b = try fixture()
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        let folder = DocumentFolder(name: "Ocean studies")
+        try a.db.insertFolder(folder)
+        let book = try addBook("Tidal charts", to: a, folder: folder.id)
+        let pdf = PDFDocument()
+        for i in 1...6 {
+            var bounds = CGRect(x: 0, y: 0, width: 400, height: 550)
+            let output = NSMutableData()
+            let consumer = try XCTUnwrap(CGDataConsumer(data: output))
+            let context = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &bounds, nil))
+            context.beginPDFPage(nil)
+            context.setFillColor(CGColor(red: 0.04, green: 0.20, blue: 0.32, alpha: 1))
+            context.fill(CGRect(x: 0, y: 285, width: 400, height: 265))
+            let heading = NSAttributedString(string: "Tidal charts   /   \(i)",
+                attributes: [.font: NSFont.systemFont(ofSize: 28), .foregroundColor: NSColor.white])
+            context.textPosition = CGPoint(x: 26, y: 410)
+            CTLineDraw(CTLineCreateWithAttributedString(heading), context)
+            context.endPDFPage()
+            context.closePDF()
+            pdf.insert(try XCTUnwrap(PDFDocument(data: output as Data)?.page(at: 0)), at: i - 1)
+        }
+        XCTAssertTrue(pdf.write(to: a.source(book)))
+        let topic = Topic(title: "Coastal observations", bookMD5List: [book.md5])
+        try a.db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Spring tides", notesText: "Sun and Moon", startPage: 0)
+        let child = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "New moon", groupNoteId: card.id)
+        try a.db.insertCard(card)
+        try a.db.insertCard(child)
+        let deck = try a.db.createDeck(title: "Tides and currents")
+        try a.db.addCardsToDeck(cardIds: [card.id, child.id], deckId: deck.id)
+        let bib = a.storage.appendingPathComponent("sample.bib")
+        let key = "tidal" + String(folder.id.uuidString.prefix(6))
+        try "@book{\(key),title={Tides and currents},year={2025}}".write(to: bib, atomically: true, encoding: .utf8)
+        try await one.select(.citation(key), file: bib)
+        try await two.select(.citation(key))
+        for id in [CloudID(.folder, folder.id), CloudID(.deck, deck.id)] {
+            try await one.select(id)
+            try await two.select(id)
+        }
+        _ = try await one.sync()
+        _ = try await two.sync()
+        XCTAssertEqual(try b.db.reviewDeckMembers(deck.id), [card.id, child.id])
+        let local = try XCTUnwrap(b.db.getDocumentByMD5(md5: book.md5))
+        XCTAssertEqual(PDFDocument(url: b.source(local))?.pageCount, 6)
+        var left = try XCTUnwrap(a.db.getCard(id: card.id))
+        var right = try XCTUnwrap(b.db.getCard(id: card.id))
+        left.notesText = "The Sun and Moon"
+        right.notesText = "Sun and Moon align"
+        try a.db.updateCard(left)
+        try b.db.updateCard(right)
+        async let l = one.sync()
+        async let r = two.sync()
+        _ = try await (l, r)
+        _ = try await one.sync()
+        _ = try await two.sync()
+        XCTAssertEqual(try a.db.getCard(id: card.id)?.notesText, "The Sun and Moon align")
+        XCTAssertEqual(try b.db.getCard(id: card.id)?.notesText, "The Sun and Moon align")
+        _ = try await two.removeDownload(.book(book))
+        XCTAssertNil(try b.db.getDocumentByMD5(md5: book.md5))
+        XCTAssertNotNil(try a.db.getDocumentByMD5(md5: book.md5))
+        try await two.select(.book(book))
+        _ = try await two.sync()
+        XCTAssertNotNil(try b.db.getDocumentByMD5(md5: book.md5))
+    }
+}
+
+extension CloudSyncTests {
+    func testPartialDownloadAndFailedEvictionPreserveSharedRelationships() async throws {
+        let server = MemoryCloud()
+        let a = try fixture(), b = try fixture()
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        let folder = DocumentFolder(name: "Archived")
+        try a.db.insertFolder(folder)
+        let book = try addBook("Book in a folder", to: a, folder: folder.id)
+        let topic = Topic(title: "Shared notes", bookMD5List: [book.md5])
+        let notes = CloudID(.notebook, topic.id)
+        try a.db.insertTopic(topic)
+        try await one.select(.init(.folder, folder.id))
+        _ = try await one.sync()
+        let writes = await server.writes
+        try await two.select(.book(book))
+        _ = try await two.sync()
+        _ = try await two.sync()
+        let after = await server.writes
+        XCTAssertEqual(writes, after)
+        XCTAssertNil(try b.db.getDocumentByMD5(md5: book.md5)?.folderId)
+        _ = try await two.stop(notes)
+        do {
+            _ = try await two.removeDownload(notes)
+            XCTFail("The book still needs this notebook.")
+        } catch {}
+        let resumed = try CloudSync(library: b, transport: server)
+        let current = try await resumed.sync()
+        XCTAssertFalse(current.active.contains(notes))
+        XCTAssertNotNil(try b.db.getTopic(id: topic.id))
+        _ = try await one.sync()
+        XCTAssertEqual(try a.db.getDocumentByMD5(md5: book.md5)?.folderId, folder.id)
+        let parent = CloudID(.folder, folder.id)
+        try await resumed.select(parent)
+        _ = try await resumed.sync()
+        XCTAssertEqual(try b.db.getDocumentByMD5(md5: book.md5)?.folderId, folder.id)
+        _ = try await resumed.removeDownload(.book(book))
+        try await resumed.select(.book(book))
+        _ = try await resumed.sync()
+        let third = try fixture()
+        let fresh = try CloudSync(library: third, transport: server)
+        try await fresh.select(parent)
+        _ = try await fresh.sync()
+        XCTAssertEqual(try third.db.getDocumentByMD5(md5: book.md5)?.folderId, folder.id)
+        XCTAssertNotNil(try third.db.getTopic(id: topic.id))
+    }
+}
+
+extension CloudSyncTests {
+    func testLostAcknowledgementAndDamagedCloudNeverEvictLocalData() async throws {
+        let server = MemoryCloud()
+        let a = try fixture(), b = try fixture()
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        let book = try addBook("Integrity", to: a)
+        let topic = Topic(title: "Lab", bookMD5List: [book.md5])
+        try a.db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Experiment", notesText: "start")
+        try a.db.insertCard(card)
+        let id = CloudID.book(book)
+        try await one.select(id)
+        _ = try await one.sync()
+        try await two.select(id)
+        _ = try await two.sync()
+        let path = try XCTUnwrap(b.db.getDocumentByMD5(md5: book.md5)).filePath
+        var local = try XCTUnwrap(b.db.getCard(id: card.id))
+        local.notesText += " once"
+        try b.db.updateCard(local)
+        await server.dropNextReply()
+        do { _ = try await two.sync(); XCTFail("Expected a lost reply") } catch is URLError {}
+        let resumed = try CloudSync(library: b, transport: server)
+        _ = try await resumed.sync()
+        _ = try await one.sync()
+        XCTAssertEqual(try a.db.getCard(id: card.id)?.notesText, "start once")
+        await server.simulateCorruption(true)
+        do { _ = try await resumed.removeDownload(id); XCTFail("Must verify checksums") } catch CloudError.invalid {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        XCTAssertEqual(try b.db.getCard(id: card.id)?.notesText, "start once")
+        await server.simulateCorruption(false)
+        let result = try await resumed.removeDownload(id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        XCTAssertTrue(result.local.isEmpty)
+        XCTAssertEqual(result.remote.count, 2)
+    }
+}
