@@ -35,6 +35,14 @@ Structure each entry concisely with actionable rules:
 - Test Isolation: Database unit tests should always initialize in-memory SQLite instances (`try Database(inMemory: true)`) to prevent filesystem pollution and test interference.
 - Swift Concurrency: `Database` uses a recursive lock and `@unchecked Sendable` for serialized access. Hold the lock across the entire transaction so operations on another thread cannot join it. Get user input before acquiring the transaction lock.
 
+### iOS app icon packaging
+
+Xcode can build without an icon when the target names AppIcon but
+omits the asset catalog from Copy Bundle Resources. Keep the opaque
+1024-pixel source in the app target's catalog. Test the installed
+bundle's primary icon and check the MarginGraph Home Screen tile on
+both device families. The separate UI test runner has its own icon.
+
 ## SwiftUI Layout & Hit-Testing Traps
 - **Never use `.position(x:y:)` for floating overlays or draggable controls in a `ZStack`**:
   In SwiftUI, `.position(x:y:)` silently expands the view's layout container to the **entire proposed parent frame** (full window width and height). If that view has gestures (`DragGesture`, `.simultaneousGesture`), hover handlers (`.onHover`), or a high `zIndex`, it forms an invisible full-window hit-test shield that intercepts all mouse clicks, scroll events, card selections, and tooltips across the app. Always use explicitly sized `.frame(width: w, height: h)` and `.offset(x: ..., y: ...)` instead.

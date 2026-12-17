@@ -2132,6 +2132,14 @@ extension StudyTests {
     return provider
   }
 
+  func testAppBundleIncludesPrimaryIcon() throws {
+    let icons = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any])
+    let primary = try XCTUnwrap(icons["CFBundlePrimaryIcon"] as? [String: Any])
+    XCTAssertEqual(primary["CFBundleIconName"] as? String, "AppIcon")
+    let files = try XCTUnwrap(primary["CFBundleIconFiles"] as? [String])
+    XCTAssertTrue(files.contains { UIImage(named: $0, in: .main, compatibleWith: nil) != nil })
+  }
+
   func testOpenInRegistersSupportedDocumentsWithoutClaimingOtherArchives() throws {
     let types = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]])
     XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") as? Bool, true)

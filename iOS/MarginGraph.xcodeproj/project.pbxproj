@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		58450473D9136DAF6913BAA1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B2D3D9F28E7B441DA02CB064 /* Assets.xcassets */; };
 		CF00D0C00000000000000003 /* Tide survey.docx in Resources */ = {isa = PBXBuildFile; fileRef = CF00D0C00000000000000005 /* Tide survey.docx */; };
 		EF89DAA10000000000000003 /* Color bars.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = EF89DAA10000000000000005 /* Color bars.mp4 */; };
 		CF00D0C00000000000000004 /* Tide survey.docx in Resources */ = {isa = PBXBuildFile; fileRef = CF00D0C00000000000000005 /* Tide survey.docx */; };
@@ -160,6 +161,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		B2D3D9F28E7B441DA02CB064 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = App/Assets.xcassets; sourceTree = "<group>"; };
 		CF00D0C00000000000000005 /* Tide survey.docx */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Tide survey.docx"; path = "Tests/Fixtures/Tide survey.docx"; sourceTree = "<group>"; };
 		EF89DAA10000000000000005 /* Color bars.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Color bars.mp4"; path = "Tests/Fixtures/Color bars.mp4"; sourceTree = "<group>"; };
 		0737C10B2C9D432DBA7A1E9A /* OutlineHierarchy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OutlineHierarchy.swift; path = ../Sources/MarginGraphCore/Export/OutlineHierarchy.swift; sourceTree = "<group>"; };
@@ -362,6 +364,7 @@
 		820C995BFEEB25FB5227A8EC /* App */ = {
 			isa = PBXGroup;
 			children = (
+				B2D3D9F28E7B441DA02CB064 /* Assets.xcassets */,
 				43352F4B96D88450EB346A21 /* Reader.swift */,
 				F047417B37814D0C90B37D2A /* PageNavigator.swift */,
 				BA49DE74A0A846E9933B4521 /* Workspace.swift */,
@@ -628,6 +631,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				58450473D9136DAF6913BAA1 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -910,7 +914,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -1018,7 +1021,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
