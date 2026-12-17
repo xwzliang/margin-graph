@@ -4494,7 +4494,8 @@ extension MobileTests {
         (single ? [] : ["Delete Excerpt Segment"]) + ["Delete Note"]
       XCTAssertEqual(menu.buttons.allElementsBoundByIndex.map(\.label), actions)
       for item in menu.buttons.allElementsBoundByIndex {
-        XCTAssertGreaterThanOrEqual(item.frame.height, 44)
+        // Accessibility can report a 44-point row as 43.99999999999994.
+        XCTAssertGreaterThanOrEqual(item.frame.height, 44 - 0.001, item.label)
         XCTAssertTrue(menu.frame.insetBy(dx: -1, dy: -1).contains(item.frame), item.label)
       }
     }

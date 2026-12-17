@@ -4584,6 +4584,10 @@ card in its column on both platforms. Give the mobile ellipsis its own
 from the trailing edge and 6 from the top. Subtract the extra invisible
 height from the grid gap and bottom padding. Check the anchor against the
 glyph center. A measured 44-point row can round to 43.99999999999994.
+The physical iPhone 15 Pro Max also reports this value in the saved PDF
+note menu. Allow 0.001 point of rounding in minimum-height assertions
+for these accessibility frames. Keep the layout minimum at 44 points
+and verify each row stays inside its menu.
 
 Keep the thumbnail task on a stable parent, tie the image to its actual
 source URL, and bound the decoded cache by byte cost. For video use the
