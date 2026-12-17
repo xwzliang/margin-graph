@@ -1,6 +1,18 @@
 import PDFKit
 import SwiftUI
 
+extension PDFView {
+    /// Configure PDFKit before it creates any page layers, including those
+    /// created later while scrolling. The gap stays light on white paper
+    /// even when the surrounding controls use dark mode.
+    public func applySubtlePageSeparators() {
+        pageShadowsEnabled = false
+        displaysPageBreaks = true
+        pageBreakMargins = .init(top: 0.25, left: 0, bottom: 0.25, right: 0)
+        backgroundColor = .init(white: 0.92, alpha: 1)
+    }
+}
+
 // Store page coordinates, never PDFKit objects or scaled scroll offsets.
 // A tab may recreate its PDFDocument or reopen at a different pane width.
 struct PDFPageVisit: Equatable {

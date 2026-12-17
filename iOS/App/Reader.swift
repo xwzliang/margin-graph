@@ -616,7 +616,7 @@ extension PDFView {
     view.isRestoringPosition = true
     defer { view.isRestoringPosition = false }
     view.displayMode = mode == .continuous ? .singlePageContinuous : .singlePage
-    applyPageAppearance()
+    view.applySubtlePageSeparators()
     view.autoScales = true
     view.layoutDocumentView()
     displayPage(target)
@@ -635,17 +635,9 @@ extension PDFView {
     view.autoScales = true
     view.displayMode = .singlePageContinuous
     view.displayDirection = .vertical
-    applyPageAppearance()
+    view.applySubtlePageSeparators()
   }
 
-  private func applyPageAppearance() {
-    view.displaysPageBreaks = true
-    view.pageBreakMargins = UIEdgeInsets(top: 0.25, left: 0, bottom: 0.25, right: 0)
-    view.pageShadowsEnabled = false
-    view.backgroundColor = UIColor { traits in
-      UIColor(white: traits.userInterfaceStyle == .dark ? 0.16 : 0.92, alpha: 1)
-    }
-  }
   func show(_ book: Document?, library: Library, cards: [NoteCard], page target: Int? = nil,
             continuingFind: Bool = false) {
     view.beginNavigation()
@@ -678,7 +670,7 @@ extension PDFView {
     sourceMarkup.reset(in: view)
     view.document = book.flatMap { $0.isMedia ? nil : PDFDocument(url: library.source($0)) }
     observeFind()
-    applyPageAppearance()
+    view.applySubtlePageSeparators()
     view.autoScales = true
     mark(cards)
     let prior = book.flatMap { trails[$0.id] } ?? PDFPageTrail()

@@ -553,9 +553,6 @@ public struct PDFReaderView: NSViewRepresentable {
         let view = InteractivePDFView()
         view.focusRingType = .none
         view.autoScales = true
-        view.displaysPageBreaks = true
-        view.pageBreakMargins = NSEdgeInsets(top: 0.25, left: 0, bottom: 0.25, right: 0)
-        view.backgroundColor = NSColor(white: 0.92, alpha: 1.0)
         view.document = manager.document
         view.onPositionChanged = onPositionChanged
         if currentPageIndex > 0 || initialPageOffsetY > 1 {
@@ -615,9 +612,6 @@ public struct PDFReaderView: NSViewRepresentable {
         view.onPositionChanged = onPositionChanged
 
         view.setReaderDisplayMode(displayMode)
-        view.pageBreakMargins = NSEdgeInsets(top: 0.25, left: 0, bottom: 0.25, right: 0)
-        view.backgroundColor = NSColor(white: 0.92, alpha: 1.0)
-        view.applySubtlePageSeparators()
         view.autoScales = true
         configure(view)
         let cardsChanged = !Self.highlightsEqual(context.coordinator.lastCards, cards) ||
@@ -1015,6 +1009,7 @@ public final class InteractivePDFView: PDFView {
             isChangingDisplayMode = false
         }
         displayMode = next
+        applySubtlePageSeparators()
         autoScales = true
         layoutDocumentView()
         if let active { go(to: active) }
@@ -1309,11 +1304,13 @@ public final class InteractivePDFView: PDFView {
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         self.focusRingType = .none
+        applySubtlePageSeparators()
     }
 
     public required init?(coder: NSCoder) {
         super.init(coder: coder)
         self.focusRingType = .none
+        applySubtlePageSeparators()
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -1418,24 +1415,6 @@ public final class InteractivePDFView: PDFView {
         }
     }
 
-    public func applySubtlePageSeparators() {
-        guard let docView = documentView else { return }
-        for subview in docView.subviews {
-            if let layer = subview.layer {
-                layer.shadowOpacity = 0
-                layer.shadowRadius = 0
-                layer.borderWidth = 0
-            }
-            if let sublayers = subview.layer?.sublayers {
-                for sublayer in sublayers {
-                    sublayer.shadowOpacity = 0
-                    sublayer.shadowRadius = 0
-                    sublayer.borderWidth = 0
-                }
-            }
-        }
-    }
-
     private func setupScrollObserver() {
         removeScrollObserver()
         guard let clipView = pdfScrollView?.contentView else { return }
@@ -1498,17 +1477,11 @@ public final class InteractivePDFView: PDFView {
         if scrollObserver == nil && window != nil {
             setupScrollObserver()
         }
-        applySubtlePageSeparators()
         if let overlay = selectionCursorOverlay {
             overlay.frame = bounds
             overlay.needsDisplay = true
         }
         updateToolbarPosition()
-    }
-
-    public override func layoutDocumentView() {
-        super.layoutDocumentView()
-        applySubtlePageSeparators()
     }
 
     func updateToolbarPosition() {

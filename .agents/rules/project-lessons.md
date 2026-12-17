@@ -2722,7 +2722,11 @@ the simulators when a single test after boot used hardware input.
   Size the touch region explicitly at the pane boundary. Clipping alone
   allows touches outside the drawing area. [SwiftUI hit-testing example](https://gist.github.com/ole/7dfad1b91a0bf7185c6ad6ff37ab8c1b)
 - PDFKit page spacing, page shadows and the backdrop are separate settings.
-  Apply them together when installing a document or changing display mode.
+  Disable `pageShadowsEnabled` before attaching the first document and
+  reuse the shared separator settings when changing display mode. Clearing
+  shadows from existing sublayers during layout lets newly visible pages
+  draw a shadow first and then animate it away. Keep the page backdrop
+  light gray in both appearances, since the gap exposes this color.
   Check the distance between converted page bounds and inspect a screenshot
   between pages as well as verifying the PDFView properties.
 

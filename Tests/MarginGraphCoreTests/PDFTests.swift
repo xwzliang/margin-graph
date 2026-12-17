@@ -1167,16 +1167,36 @@ final class PDFTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === reader)
     }
 
-    func testSubtlePDFPageSeparatorsConfiguration() {
-        let pdfView = InteractivePDFView()
-        pdfView.displaysPageBreaks = true
-        pdfView.pageBreakMargins = NSEdgeInsets(top: 0.25, left: 0, bottom: 0.25, right: 0)
-        pdfView.backgroundColor = NSColor(white: 0.92, alpha: 1.0)
-
-        XCTAssertTrue(pdfView.displaysPageBreaks)
-        XCTAssertEqual(pdfView.pageBreakMargins.top, 0.25)
-        XCTAssertEqual(pdfView.pageBreakMargins.bottom, 0.25)
-        XCTAssertEqual(pdfView.backgroundColor, NSColor(white: 0.92, alpha: 1.0))
+    func testSubtlePDFPageSeparatorsConfiguration() throws {
+        let view = InteractivePDFView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        func checkAppearance() {
+            XCTAssertFalse(view.pageShadowsEnabled)
+            XCTAssertTrue(view.displaysPageBreaks)
+            XCTAssertEqual(view.pageBreakMargins.top, 0.25)
+            XCTAssertEqual(view.pageBreakMargins.bottom, 0.25)
+            XCTAssertEqual(view.backgroundColor, NSColor(white: 0.92, alpha: 1))
+        }
+        // No SwiftUI update or delayed layout should be needed to hide shadows.
+        checkAppearance()
+        for _ in 0..<2 {
+            let pdf = PDFDocument()
+            for index in 0..<4 { pdf.insert(PDFPage(), at: index) }
+            view.document = pdf
+            checkAppearance()
+            view.setReaderDisplayMode(.singlePage)
+            checkAppearance()
+            view.setReaderDisplayMode(.continuous)
+            view.scaleFactor = 2
+            let last = try XCTUnwrap(pdf.page(at: 3))
+            view.go(to: last)
+            view.layoutSubtreeIfNeeded()
+            checkAppearance()
+            let previous = try XCTUnwrap(pdf.page(at: 2))
+            let a = view.convert(previous.bounds(for: .cropBox), from: previous)
+            let b = view.convert(last.bounds(for: .cropBox), from: last)
+            let gap = abs(a.midY - b.midY) - (a.height + b.height) / 2
+            XCTAssertEqual(gap, 0.5 * view.scaleFactor, accuracy: 0.1)
+        }
     }
 
     func testMarginNoteTooltipBoundaryClamping() {

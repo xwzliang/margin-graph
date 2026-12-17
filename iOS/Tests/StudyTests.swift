@@ -715,6 +715,10 @@ final class StudyTests: XCTestCase {
       XCTAssertTrue(pages.view.displaysPageBreaks)
       XCTAssertEqual(pages.view.pageBreakMargins, UIEdgeInsets(top: 0.25, left: 0, bottom: 0.25, right: 0))
       XCTAssertFalse(pages.view.pageShadowsEnabled)
+      for style in [UIUserInterfaceStyle.light, .dark] {
+        let traits = UITraitCollection(userInterfaceStyle: style)
+        XCTAssertEqual(pages.view.backgroundColor.resolvedColor(with: traits), UIColor(white: 0.92, alpha: 1))
+      }
       if mode == .continuous {
         let first = try XCTUnwrap(pdf.page(at: 0))
         let bottom = pages.view.convert(first.bounds(for: .cropBox), from: first).maxY
