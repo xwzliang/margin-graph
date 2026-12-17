@@ -86,13 +86,17 @@ struct MapCardEdit {
       try db.addCardsToDeck(cardIds: [card.id], deckId: deck)
       current = try db.memberships(of: card.id)
     }
-    // One save may add several tag decks as well as a manually chosen deck.
+    // Retagging can add and remove memberships in the same edit. A removal
+    // never owns the schedule, even when it was the last deck.
     let initial = hadSchedule ? nil : try db.reviewItem(cardId: card.id)
     let additions = current.compactMap { id, date in
-      priorDecks[id] == nil ? Membership(deck: id, date: date, initialReview: initial) : nil
+      priorDecks[id] == nil ? Membership(deck: id, date: date, added: true, initialReview: initial) : nil
     }
-    if before == after, references == nil, additions.isEmpty { return nil }
-    return Self(before: before, after: after, layer: layer, links: references, memberships: additions)
+    let removals = priorDecks.compactMap { id, date in
+      current[id] == nil ? Membership(deck: id, date: date, added: false, initialReview: nil) : nil
+    }
+    if before == after, references == nil, additions.isEmpty, removals.isEmpty { return nil }
+    return Self(before: before, after: after, layer: layer, links: references, memberships: additions + removals)
   }
 
   func apply(in db: Database, forward: Bool) throws {
@@ -177,12 +181,14 @@ struct MapCardEdit {
   private struct Membership {
     let deck: UUID
     let date: Double
+    let added: Bool
     let initialReview: ReviewItem?
 
     func apply(to id: UUID, in db: Database, forward: Bool) throws {
       let memberships = try db.memberships(of: id)
-      guard memberships[deck] == (forward ? nil : date) else { throw changed }
-      if forward {
+      let inserting = forward == added
+      guard memberships[deck] == (inserting ? nil : date) else { throw changed }
+      if inserting {
         try db.restoreMembership(card: id, deck: deck, date: date)
         if let initialReview, try db.reviewItem(cardId: id) == nil { try db.insertReviewItem(initialReview) }
       } else {

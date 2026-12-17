@@ -454,7 +454,7 @@ private struct ReviewTagEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Each tag creates a deck for matching cards across this library. Newly tagged cards join automatically.")
-                    Text("Uncheck a tag to stop adding cards. Existing cards and review progress stay in the deck.")
+                    Text("Remove a tag from a card to take it out of that deck and keep its review history. Uncheck a tag here to pause changes to its deck.")
                         .foregroundStyle(.secondary)
                     TextField("Find or enter a tag", text: $query)
                         .accessibilityLabel("Find or enter a tag")

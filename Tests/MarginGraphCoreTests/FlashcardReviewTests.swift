@@ -242,6 +242,43 @@ extension FlashcardReviewTests {
         XCTAssertTrue(try db.reviewDeckMembers(important).contains(other.id))
     }
 
+    func testRemovingReviewTagsKeepsOtherDecksAndGradedSchedule() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Notebook")
+        try db.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id, notesText: "Question", tags: ["#Important", "IMPORTANT", "Later"])
+        try db.insertCard(card)
+        try db.saveReviewTags(["Important", "Later"], original: [:])
+        let rules = try db.reviewTags().enabled
+        let important = try XCTUnwrap(rules["important"])
+        let later = try XCTUnwrap(rules["later"])
+        let manual = try db.createDeck(title: "#Important")
+        try db.addCardsToDeck(cardIds: [card.id], deckId: manual.id)
+        _ = try db.recordCardReview(id: card.id, quality: ReviewGrade.good.rawValue)
+        let history = try XCTUnwrap(db.reviewItem(cardId: card.id))
+        XCTAssertNotNil(history.lastReviewed)
+
+        card.tags = ["important", "Later"]
+        try db.updateCard(card)
+        XCTAssertEqual(try db.reviewDeckMembers(important), [card.id])
+        card.tags = ["Later"]
+        try db.updateCard(card)
+        XCTAssertTrue(try db.reviewDeckMembers(important).isEmpty)
+        XCTAssertEqual(try db.reviewDeckMembers(later), [card.id])
+        XCTAssertEqual(try db.reviewDeckMembers(manual.id), [card.id])
+        try db.removeCardsFromDeck(cardIds: [card.id], deckId: manual.id)
+
+        card.tags = []
+        try db.updateCard(card)
+        XCTAssertTrue(try db.reviewDeckMembers(later).isEmpty)
+        XCTAssertEqual(try db.reviewItem(cardId: card.id), history)
+        card.tags = ["#IMPORTANT"]
+        try db.updateCard(card)
+        XCTAssertEqual(try db.reviewDeckMembers(important), [card.id])
+        XCTAssertTrue(try db.dueCardsForDeck(deckId: important).isEmpty)
+        XCTAssertEqual(try db.reviewItem(cardId: card.id), history)
+    }
+
     func testReviewTagUpgradePauseResumeRenameAndDelete() throws {
         let db = try Database(inMemory: true)
         let topic = Topic(title: "Notebook")
@@ -290,5 +327,11 @@ extension FlashcardReviewTests {
         try db.execute("DROP TRIGGER reject_review")
         try db.updateCard(card)
         XCTAssertNotNil(try db.reviewItem(cardId: card.id))
+        let deck = try XCTUnwrap(db.reviewTags().enabled["b"])
+        try db.execute("CREATE TRIGGER reject_removal BEFORE DELETE ON deck_cards BEGIN SELECT RAISE(ABORT, 'test'); END")
+        card.tags = []
+        XCTAssertThrowsError(try db.updateCard(card))
+        XCTAssertEqual(try db.getCard(id: card.id)?.tags, ["A", "B"])
+        XCTAssertEqual(try db.reviewDeckMembers(deck), [card.id])
     }
 }

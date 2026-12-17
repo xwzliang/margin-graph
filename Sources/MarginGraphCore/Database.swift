@@ -1101,14 +1101,14 @@ public final class Database: @unchecked Sendable {
     }()
 
     private func writeCard(_ card: NoteCard) throws {
-        guard !card.tags.isEmpty else { return try writeCardSnapshot(card) }
         try withDatabaseLock {
             // A card editor or importer may already own the transaction.
             try execute("SAVEPOINT tagged_card")
             do {
-                let decks = try automaticReviewDecks(for: card)
+                let decks = try reviewDeckChanges(for: card)
                 try writeCardSnapshot(card)
-                for deck in decks { try addCardsToDeck(cardIds: [card.id], deckId: deck) }
+                for deck in decks.removed { try removeCardsFromDeck(cardIds: [card.id], deckId: deck) }
+                for deck in decks.added { try addCardsToDeck(cardIds: [card.id], deckId: deck) }
                 try execute("RELEASE tagged_card")
             } catch {
                 try? execute("ROLLBACK TO tagged_card; RELEASE tagged_card")

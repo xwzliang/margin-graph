@@ -28,7 +28,11 @@ the current library and automatically adds cards when you give them
 that tag. Matching ignores capitalization and the leading `#`. Use the
 card’s Tags field. Hashtags in note text alone do not count.
 
-Uncheck a tag and save to pause new additions. The deck keeps its cards
+Removing a tracked tag from a card removes it from that tag’s deck only.
+The card keeps its review history and due date, even if it leaves its
+last deck. Adding the tag again restores it to the deck with that history.
+
+Uncheck a tag and save to pause automatic changes. The deck keeps its cards
 and their review progress. Recheck the tag to catch up on missed cards.
 Deleting the deck stops automatic additions for that tag.
 

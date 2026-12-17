@@ -4681,13 +4681,16 @@ card fallback and keep their order stable across repairs.
 
 ### Review deck membership and selection
 
-Bind each review tag to a deck ID in its own library. Match normalized
-card tags on enable and when a tag is added. Rechecking every unchanged
-tag on save would reverse manual deck removals. Keep the card write and
-enrollment atomic with a savepoint inside editor and import transactions.
-History replay must restore captured memberships without firing the rules
-again. During library moves, copy the existing schedule before enrolling
-the card so a fresh due date cannot replace the original progress.
+Bind each review tag to a deck ID in its own library. Compare normalized
+tags before each upsert, even if the new list is empty. Skipping empty
+lists misses removal of the last tag. Unchanged tags must respect manual
+deck edits. Remove only the corresponding deck membership and preserve
+the card’s review record even when no decks remain. Use a savepoint for
+the card write and both membership changes inside editor and import
+transactions. History replay must restore added and removed memberships
+with their timestamps without firing the rules again. During library
+moves, copy the existing schedule before enrolling the card so a fresh
+due date cannot replace the original progress.
 
 Read custom deck metadata and review counts in the same transaction.
 Adding a card advances the deck timestamp. A copy from before the add is

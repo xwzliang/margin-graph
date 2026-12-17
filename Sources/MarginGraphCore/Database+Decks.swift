@@ -375,22 +375,34 @@ extension Database {
         }
     }
 
-    func automaticReviewDecks(for card: NoteCard) throws -> [UUID] {
-        guard ReviewTags.eligible(card) else { return [] }
-        let rules = try reviewTagRules()
-        guard !rules.isEmpty else { return [] }
-        var keys = Set(card.tags.map(ReviewTags.key)).filter { rules[$0]?.enabled == true }
-        guard !keys.isEmpty else { return [] }
-        // Honor manual deck removals until the user actually retags the card.
-        if let previous = try getCard(id: card.id) {
-            keys.subtract(previous.tags.map(ReviewTags.key))
-            if !keys.isEmpty && card.groupNoteId == nil && card.mapOrder == nil && card.notesText.isEmpty
-                && card.highlightText.isEmpty && card.startPage == nil {
-                let cards = try cardsForTopic(id: card.topicId).map { $0.id == card.id ? card : $0 }
-                guard NoteCard.filterMarginNoteDocumentRootCard(from: cards).contains(where: { $0.id == card.id })
-                else { return [] }
+    func reviewDeckChanges(for card: NoteCard) throws -> (added: [UUID], removed: [UUID]) {
+        let active = try reviewTagRules().filter { $0.value.enabled }
+        guard !active.isEmpty else { return ([], []) }
+        // Compare tags before the upsert, including when the last tag was
+        // cleared. Avoid decoding the full card and its annotations on every save.
+        let previous = try withStatement("SELECT tags FROM cards WHERE id=?") { statement -> [String]? in
+            bind(card.id.uuidString, to: 1, in: statement)
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return nil
+            case SQLITE_ROW:
+                guard let raw = text(statement, 0), raw != "[]" else { return [] }
+                return try JSONDecoder().decode([String].self, from: Data(raw.utf8))
+            default: throw DatabaseError.sqlite("Could not read the card’s tags.")
             }
         }
-        return keys.compactMap { rules[$0]?.deck }
+        // Only changes to a tag affect its deck. Unrelated saves must still
+        // respect manual deck edits and tags with equivalent spellings.
+        let old = Set((previous ?? []).map(ReviewTags.key))
+        let new = Set(card.tags.map(ReviewTags.key))
+        let removed = old.subtracting(new).compactMap { active[$0]?.deck }
+        let added = new.subtracting(old).compactMap { active[$0]?.deck }
+        guard !added.isEmpty, ReviewTags.eligible(card) else { return ([], removed) }
+        if previous != nil && card.groupNoteId == nil && card.mapOrder == nil && card.notesText.isEmpty
+            && card.highlightText.isEmpty && card.startPage == nil {
+            let cards = try cardsForTopic(id: card.topicId).map { $0.id == card.id ? card : $0 }
+            guard NoteCard.filterMarginNoteDocumentRootCard(from: cards).contains(where: { $0.id == card.id })
+            else { return ([], removed) }
+        }
+        return (added, removed)
     }
 }

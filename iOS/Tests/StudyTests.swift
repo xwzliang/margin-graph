@@ -8190,5 +8190,25 @@ extension StudyTests {
     let deletion = try db.removeNotebookCard(edit.after)
     try deletion.apply(in: db, redoing: false)
     XCTAssertEqual(try db.memberships(of: card.id), members)
+
+    _ = try db.recordCardReview(id: card.id, quality: ReviewGrade.good.rawValue)
+    let history = try XCTUnwrap(db.reviewItem(cardId: card.id))
+    let original = try XCTUnwrap(db.getCard(id: card.id))
+    var draft = original
+    draft.tags = []
+    let untag = try XCTUnwrap(db.transaction {
+      try MapCardEdit.save(draft, replacing: original, layer: nil, links: LinkDraft(card: draft, links: []),
+                           deck: nil, in: db)
+    })
+    XCTAssertTrue(try db.memberships(of: card.id).isEmpty)
+    XCTAssertEqual(try db.reviewItem(cardId: card.id), history)
+    try untag.apply(in: db, forward: false)
+    XCTAssertEqual(try db.getCard(id: card.id)?.tags, original.tags)
+    XCTAssertEqual(try db.memberships(of: card.id), members)
+    XCTAssertEqual(try db.reviewItem(cardId: card.id), history)
+    try untag.apply(in: db, forward: true)
+    XCTAssertEqual(try db.getCard(id: card.id)?.tags, [])
+    XCTAssertTrue(try db.memberships(of: card.id).isEmpty)
+    XCTAssertEqual(try db.reviewItem(cardId: card.id), history)
   }
 }

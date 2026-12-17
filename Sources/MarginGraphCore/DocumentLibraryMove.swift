@@ -344,7 +344,7 @@ public enum DocumentLibraryMove {
             card.bookMD5 = card.bookMD5.flatMap(movedHash)
             if let parent = card.groupNoteId, !movingIDs.contains(parent) { card.groupNoteId = nil }
             card.mindLinks.removeAll { !movingIDs.contains($0) }
-            let tagDecks = card.tags.isEmpty ? [] : try target.automaticReviewDecks(for: card)
+            let tagDecks = card.tags.isEmpty ? [] : try target.reviewDeckChanges(for: card).added
             try target.writeCardSnapshot(card)
             // A deck may span both libraries. Preserve its identity and the
             // membership timestamp, including when another batch rejoins it.

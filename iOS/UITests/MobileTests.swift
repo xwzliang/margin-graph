@@ -12646,6 +12646,46 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testRemoveReviewTagFromCard() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview", "-sampleReviewShelf"]
+    app.launch()
+    let review = app.buttons["library-Review"]
+    XCTAssertTrue(review.waitForExistence(timeout: 10))
+    review.tap()
+    tapVisibleCenter(app.buttons["Review by Tag"].firstMatch, in: app)
+    let tagged = app.buttons["#practice"].firstMatch
+    XCTAssertTrue(tagged.waitForExistence(timeout: 5))
+    tagged.tap()
+    app.buttons["Save"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Manage #practice"].waitForExistence(timeout: 6))
+    XCTAssertEqual(tagged.value as? String, "1 due, 1 card")
+
+    app.buttons["library-Document"].tap()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    app.buttons["Active recall"].firstMatch.tap()
+    openSelectedEditor(app)
+    tapCardEditorButton("Remove tag practice", in: app)
+    app.buttons["Save"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["Edit Card"].waitForNonExistence(timeout: 5))
+    app.buttons["Back"].firstMatch.tap()
+    XCTAssertTrue(review.waitForExistence(timeout: 6))
+    review.tap()
+    let manual = app.buttons["Practice"].firstMatch
+    XCTAssertTrue(manual.waitForExistence(timeout: 6))
+    app.buttons["Filter review decks"].tap()
+    app.scrollViews["review.actions"].firstMatch.buttons["Custom"].tap()
+    XCTAssertTrue(tagged.waitForExistence(timeout: 5))
+    XCTAssertEqual(tagged.value as? String, "0 due, 0 cards")
+    XCTAssertEqual(manual.value as? String, "1 due, 1 card")
+    captureNotebookShelf("Review tag removed")
+  }
+
   func testReviewByTag() {
     continueAfterFailure = false
     let device = XCUIDevice.shared, prior = device.orientation
