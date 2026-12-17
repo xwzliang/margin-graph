@@ -254,3 +254,143 @@ extension Database {
         }
     }
 }
+
+// Tags belong to a library. A disabled rule retains its deck ID so a later
+// opt-in resumes the same deck, even after the user has renamed it.
+struct ReviewTags: Sendable {
+    var names: [String: String] = [:]
+    var enabled: [String: UUID] = [:]
+
+    static func name(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.drop(while: { $0 == "#" })).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func key(_ raw: String) -> String {
+        name(raw).lowercased().precomposedStringWithCanonicalMapping
+    }
+
+    static func eligible(_ card: NoteCard) -> Bool {
+        !MindMapLayers.isAnchor(card) || !card.notesText.isEmpty || card.startPage != nil || card.videoStartTime != nil
+    }
+}
+
+extension Database {
+    private func reviewTagRules() throws -> [String: (name: String, deck: UUID, enabled: Bool)] {
+        try withStatement("SELECT tag_key, name, deck_id, enabled FROM review_tags") { statement in
+            var rules: [String: (String, UUID, Bool)] = [:]
+            while true {
+                let status = sqlite3_step(statement)
+                if status == SQLITE_DONE { return rules }
+                guard status == SQLITE_ROW, let key = text(statement, 0), let name = text(statement, 1),
+                      let deck = text(statement, 2).flatMap(UUID.init(uuidString:)) else {
+                    throw DatabaseError.sqlite("Could not read review tags.")
+                }
+                rules[key] = (name, deck, int(statement, 3) == 1)
+            }
+        }
+    }
+
+    private func forEachTaggedCard(_ visit: (UUID, [String]) -> Void) throws {
+        try withStatement("SELECT topic_id, tags FROM cards WHERE tags <> '[]'") { statement in
+            let decoder = JSONDecoder()
+            while true {
+                let status = sqlite3_step(statement)
+                if status == SQLITE_DONE { return }
+                guard status == SQLITE_ROW else { throw DatabaseError.sqlite("Could not read card tags.") }
+                guard let topic = text(statement, 0).flatMap(UUID.init(uuidString:)), let raw = text(statement, 1),
+                      let tags = try? decoder.decode([String].self, from: Data(raw.utf8)) else { continue }
+                visit(topic, tags)
+            }
+        }
+    }
+
+    func reviewTags() throws -> ReviewTags {
+        try transaction {
+            var result = ReviewTags()
+            for (key, rule) in try reviewTagRules() {
+                result.names[key] = rule.name
+                if rule.enabled { result.enabled[key] = rule.deck }
+            }
+            try forEachTaggedCard { _, tags in
+                for tag in tags {
+                    let key = ReviewTags.key(tag)
+                    if !key.isEmpty && result.names[key] == nil { result.names[key] = ReviewTags.name(tag) }
+                }
+            }
+            return result
+        }
+    }
+
+    func saveReviewTags(_ names: [String], original: [String: UUID]) throws {
+        try transaction(immediate: true) {
+            let rules = try reviewTagRules()
+            guard rules.compactMapValues({ $0.enabled ? $0.deck : nil }) == original else {
+                throw DatabaseError.open("Review tags changed. Reopen Review by Tag and try again.")
+            }
+            var selected: [String: String] = [:]
+            for name in names {
+                let key = ReviewTags.key(name)
+                if !key.isEmpty && selected[key] == nil { selected[key] = ReviewTags.name(name) }
+            }
+            for (key, rule) in rules where rule.enabled != (selected[key] != nil) {
+                try withStatement("UPDATE review_tags SET enabled=? WHERE tag_key=?") { statement in
+                    bind(rule.enabled ? 0 : 1, to: 1, in: statement)
+                    bind(key, to: 2, in: statement)
+                    try requireDone(statement)
+                }
+            }
+            var added: [String: UUID] = [:]
+            for (key, name) in selected where original[key] == nil {
+                if let rule = rules[key] {
+                    added[key] = rule.deck
+                } else {
+                    let deck = try createDeck(title: "#" + name)
+                    try withStatement("INSERT INTO review_tags(tag_key,name,enabled,deck_id) VALUES(?,?,1,?)") { statement in
+                        bind(key, to: 1, in: statement)
+                        bind(name, to: 2, in: statement)
+                        bind(deck.id.uuidString, to: 3, in: statement)
+                        try requireDone(statement)
+                    }
+                    added[key] = deck.id
+                }
+            }
+            guard !added.isEmpty else { return }
+            // Only decode notebooks with matches. Root detection needs the
+            // complete tree, including untagged parents and siblings.
+            var topics = Set<UUID>()
+            try forEachTaggedCard { topic, tags in
+                if tags.contains(where: { added[ReviewTags.key($0)] != nil }) { topics.insert(topic) }
+            }
+            var matches: [UUID: [UUID]] = [:]
+            for topic in topics {
+                let cards = NoteCard.filterMarginNoteDocumentRootCard(from: try cardsForTopic(id: topic))
+                for card in cards where ReviewTags.eligible(card) {
+                    for deck in Set(card.tags.compactMap({ added[ReviewTags.key($0)] })) {
+                        matches[deck, default: []].append(card.id)
+                    }
+                }
+            }
+            for (deck, ids) in matches { try addCardsToDeck(cardIds: ids, deckId: deck) }
+        }
+    }
+
+    func automaticReviewDecks(for card: NoteCard) throws -> [UUID] {
+        guard ReviewTags.eligible(card) else { return [] }
+        let rules = try reviewTagRules()
+        guard !rules.isEmpty else { return [] }
+        var keys = Set(card.tags.map(ReviewTags.key)).filter { rules[$0]?.enabled == true }
+        guard !keys.isEmpty else { return [] }
+        // Honor manual deck removals until the user actually retags the card.
+        if let previous = try getCard(id: card.id) {
+            keys.subtract(previous.tags.map(ReviewTags.key))
+            if !keys.isEmpty && card.groupNoteId == nil && card.mapOrder == nil && card.notesText.isEmpty
+                && card.highlightText.isEmpty && card.startPage == nil {
+                let cards = try cardsForTopic(id: card.topicId).map { $0.id == card.id ? card : $0 }
+                guard NoteCard.filterMarginNoteDocumentRootCard(from: cards).contains(where: { $0.id == card.id })
+                else { return [] }
+            }
+        }
+        return keys.compactMap { rules[$0]?.deck }
+    }
+}

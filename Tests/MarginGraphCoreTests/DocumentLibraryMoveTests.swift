@@ -67,6 +67,10 @@ final class DocumentLibraryMoveTests: XCTestCase {
         let child = NoteCard(topicId: shared.id, bookMD5: first.md5, title: "Moved child", groupNoteId: parent.id)
         let unlinked = NoteCard(topicId: shared.id, title: "Notes for the shared notebook")
         let exclusiveNote = NoteCard(topicId: exclusive.id, title: "Notes for the single document")
+        try target.saveReviewTags(["Important"], original: [:])
+        let tagDeck = try XCTUnwrap(target.reviewTags().enabled["important"])
+        parent.tags = ["Important"]
+        parent.startPage = 1
         parent.mindLinks = [child.id, retained.id]
         retained.mindLinks = [parent.id]
         for card in [parent, child, retained, unlinked, exclusiveNote] { try source.insertCard(card) }
@@ -127,6 +131,7 @@ final class DocumentLibraryMoveTests: XCTestCase {
         XCTAssertEqual(try target.getCard(id: exclusiveNote.id), savedExclusiveNote)
         XCTAssertEqual(try target.getBookmarks(for: first.md5), [0])
         XCTAssertEqual(try target.reviewItem(cardId: parent.id), review)
+        XCTAssertEqual(try target.reviewDeckMembers(tagDeck), [parent.id])
         XCTAssertEqual(try target.referenceStudyLink(bibliography: bibliography, key: "moved")?.topicID, newParent.topicId)
         XCTAssertNil(try target.referenceStudyLink(bibliography: bibliography, key: "kept"))
         XCTAssertNil(try source.referenceStudyLink(bibliography: bibliography, key: "moved"))

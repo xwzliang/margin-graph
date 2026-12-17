@@ -18,6 +18,20 @@ the toolbar and document tabs, then again to hide them. Scrolling keeps
 the controls as they are. Open the three-dot menu at the upper right and
 choose **Split View**, **Three View** or **MindMap Only** under **View Mode**.
 
+## Reviewing cards by tag
+
+Open **Review → Review by Tag** (or **Tags** on a small screen).
+Select one or more card tags, or type a new tag such as `#Important`
+and choose **Add**. Choose **Save** to create a custom deck for each
+selected tag. Each deck collects matching cards from all notebooks in
+the current library and automatically adds cards when you give them
+that tag. Matching ignores capitalization and the leading `#`. Use the
+card’s Tags field. Hashtags in note text alone do not count.
+
+Uncheck a tag and save to pause new additions. The deck keeps its cards
+and their review progress. Recheck the tag to catch up on missed cards.
+Deleting the deck stops automatic additions for that tag.
+
 ## Selecting cards on the map
 
 Choose **Select** beside the zoom controls on Mac, iPhone or iPad.

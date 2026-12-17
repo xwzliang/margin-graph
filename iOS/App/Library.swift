@@ -1426,8 +1426,11 @@ private struct ReviewShelf<Tools: View>: View {
 
   var body: some View {
     Group {
-      if let snapshot {
-        ReviewBrowser(items: snapshot.items, customDecks: snapshot.decks, query: $query, searching: $searching,
+      if let snapshot, let database = store.db {
+        ReviewBrowser(items: snapshot.items, customDecks: snapshot.decks, database: database, tagsChanged: {
+          store.run { try store.refresh() }
+          revision = UUID()
+        }, query: $query, searching: $searching,
                       recent: Binding(get: { !byName }, set: { byName = !$0 }), menu: $menu,
                       create: create, start: { reviewing = $0 }, manage: { item in
           if let id = item.deckId { open(.manage(id)) }

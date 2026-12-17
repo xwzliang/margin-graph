@@ -172,7 +172,7 @@ public struct CardEditorSheet: View {
         updated.notesText = notesText
         updated.richComments = richComments
         updated.colorIndex = colorIndex
-        updated.tags = tags
+        updated.tags = CardEditorTags.adding(newTagText, to: tags, commaSeparated: false)
         updated.updatedAt = Date()
         do {
             try onSave(updated)

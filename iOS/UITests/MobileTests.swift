@@ -12644,3 +12644,56 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Show Answer"].waitForExistence(timeout: 5))
   }
 }
+
+extension MobileTests {
+  func testReviewByTag() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = tablet ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview", "-sampleReviewShelf"]
+    app.launch()
+    let tab = app.buttons["library-Review"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 10))
+    tab.tap()
+    let opener = app.buttons["Review by Tag"].firstMatch
+    XCTAssertTrue(opener.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.frame.contains(opener.frame) && opener.isHittable)
+    captureNotebookShelf("Review tag button")
+    tapVisibleCenter(opener, in: app)
+    let match = app.buttons["#practice"].firstMatch
+    XCTAssertTrue(match.waitForExistence(timeout: 6))
+    match.tap()
+    let input = app.textFields["Find or enter a tag"].firstMatch
+    input.tap()
+    input.typeText("#Important")
+    let add = app.buttons["Add #Important"].firstMatch
+    XCTAssertTrue(add.waitForExistence(timeout: 4))
+    add.tap()
+    XCTAssertTrue(match.isSelected)
+    XCTAssertTrue(app.buttons["#Important"].firstMatch.isSelected)
+    let save = app.buttons["Save"].firstMatch
+    rotate(app, to: tablet ? .portrait : .landscapeLeft, showing: save)
+    captureNotebookShelf("Review tag picker rotated")
+    rotate(app, to: tablet ? .landscapeLeft : .portrait, showing: save)
+    captureNotebookShelf("Review tag picker")
+    save.tap()
+    let deck = app.buttons["Manage #practice"].firstMatch
+    XCTAssertTrue(deck.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Manage #Important"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertEqual(match.value as? String, "1 due, 1 card")
+    captureNotebookShelf("Review tag decks")
+    match.tap()
+    XCTAssertTrue(app.buttons["Show Answer"].waitForExistence(timeout: 6))
+    app.buttons["Close"].tap()
+    tapVisibleCenter(opener, in: app)
+    XCTAssertTrue(input.waitForExistence(timeout: 5))
+    XCTAssertTrue(match.isSelected)
+    match.tap()
+    save.tap()
+    XCTAssertTrue(deck.waitForExistence(timeout: 6))
+    XCTAssertEqual(match.value as? String, "1 due, 1 card")
+  }
+}

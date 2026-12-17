@@ -344,7 +344,8 @@ public enum DocumentLibraryMove {
             card.bookMD5 = card.bookMD5.flatMap(movedHash)
             if let parent = card.groupNoteId, !movingIDs.contains(parent) { card.groupNoteId = nil }
             card.mindLinks.removeAll { !movingIDs.contains($0) }
-            try target.insertCard(card)
+            let tagDecks = card.tags.isEmpty ? [] : try target.automaticReviewDecks(for: card)
+            try target.writeCardSnapshot(card)
             // A deck may span both libraries. Preserve its identity and the
             // membership timestamp, including when another batch rejoins it.
             try source.transferMoveRows(
@@ -369,6 +370,8 @@ public enum DocumentLibraryMove {
                 "SELECT * FROM review_items WHERE card_id = ?",
                 "INSERT INTO review_items VALUES (?, ?, ?, ?, ?, ?)", card.id.uuidString, to: target
             )
+            // Import the original schedule before initializing any new one.
+            for deck in tagDecks { try target.addCardsToDeck(cardIds: [card.id], deckId: deck) }
             try source.transferMoveRows(
                 "SELECT fragment_id, owner_id FROM imported_note_aliases WHERE owner_id = ?",
                 "INSERT INTO imported_note_aliases(fragment_id, owner_id, topic_id) VALUES (?, ?, ?)",

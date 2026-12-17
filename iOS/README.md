@@ -961,6 +961,12 @@ device builds. The Mac app still builds through Swift Package Manager.
   title, or switch between grid and list without losing your search.
   Filter by **Due**, **Notebooks**, or **Custom**. Custom includes empty
   decks. The ellipsis opens a deck editor or its source notebook.
+- **Review by Tag** (shown as **Tags** or a tag icon in narrower windows)
+  lets you select existing tags or type a future tag such as `#Important`
+  and tap **Add**. Tap **Save** to see one custom deck per tag. Existing
+  matches across this library and newly tagged cards join automatically.
+  Use the card’s Tags field. Unchecking a tag pauses additions and keeps
+  the deck and review progress. Rechecking it adds missed cards.
 - **Select** lets you delete custom decks while keeping their notebook
   cards and schedules. **Select All** applies to visible custom decks.
   Changing the search or filter keeps earlier selections. The confirmation

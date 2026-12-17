@@ -254,7 +254,7 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 17
+    private static let currentSchemaVersion: Int32 = 18
 
     func initializeSchema() throws {
         var version: Int32 = 0
@@ -311,6 +311,12 @@ public final class Database: @unchecked Sendable {
             }
             if version < 13 { try createPDFReplacementHistory() }
             if version < 14 { try createPDFReplacementRedoHistory(recoverLegacy: version == 13) }
+            try execute("""
+                CREATE TABLE IF NOT EXISTS review_tags(
+                    tag_key TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL,
+                    deck_id TEXT NOT NULL UNIQUE REFERENCES card_decks(id) ON DELETE CASCADE
+                );
+                """)
             try execute("PRAGMA user_version = \(Self.currentSchemaVersion);")
         }
     }
@@ -1095,6 +1101,24 @@ public final class Database: @unchecked Sendable {
     }()
 
     private func writeCard(_ card: NoteCard) throws {
+        guard !card.tags.isEmpty else { return try writeCardSnapshot(card) }
+        try withDatabaseLock {
+            // A card editor or importer may already own the transaction.
+            try execute("SAVEPOINT tagged_card")
+            do {
+                let decks = try automaticReviewDecks(for: card)
+                try writeCardSnapshot(card)
+                for deck in decks { try addCardsToDeck(cardIds: [card.id], deckId: deck) }
+                try execute("RELEASE tagged_card")
+            } catch {
+                try? execute("ROLLBACK TO tagged_card; RELEASE tagged_card")
+                throw error
+            }
+        }
+    }
+
+    // History replay restores the captured memberships separately.
+    func writeCardSnapshot(_ card: NoteCard) throws {
         let links = try jsonString(card.mindLinks.map(\.uuidString))
         let tags = try jsonString(card.tags)
         let highlightRects = try jsonString(card.highlightRects)

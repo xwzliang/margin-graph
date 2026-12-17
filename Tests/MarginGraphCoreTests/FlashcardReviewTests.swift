@@ -190,3 +190,105 @@ final class FlashcardReviewTests: XCTestCase {
         XCTAssertEqual(bounds.maxY, 136)
     }
 }
+
+extension FlashcardReviewTests {
+    func testReviewTagsBackfillAndEnrollNewMatchesWithoutResettingProgress() throws {
+        let db = try Database(inMemory: true)
+        let a = Topic(title: "Books"), b = Topic(title: "Lectures")
+        try db.insertTopic(a)
+        try db.insertTopic(b)
+        let manual = try db.createDeck(title: "#Important")
+        let root = NoteCard(topicId: a.id, title: "Document", tags: ["Important"])
+        let old = NoteCard(topicId: a.id, title: "Old", groupNoteId: root.id, tags: ["Important", "#IMPORTANT"])
+        var other = NoteCard(topicId: b.id, title: "#Important", notesText: "#Important", tags: ["Unimportant"])
+        let anchor = NoteCard(topicId: b.id, title: "Child Map 1", mindLinks: [other.id], tags: ["Important"])
+        for card in [root, old, other, anchor] { try db.insertCard(card) }
+        _ = try db.recordCardReview(id: old.id, quality: ReviewGrade.easy.rawValue)
+        let progress = try db.reviewItem(cardId: old.id)
+        let initial = try db.reviewTags()
+        XCTAssertNotNil(initial.names["important"])
+        try db.saveReviewTags([" #Important ", "important", "#Résumé", "#"], original: initial.enabled)
+        let rules = try db.reviewTags().enabled
+        XCTAssertEqual(rules.count, 2)
+        let important = try XCTUnwrap(rules["important"])
+        let second = try XCTUnwrap(rules["résumé"])
+        XCTAssertNotEqual(important, manual.id)
+        XCTAssertTrue(try db.reviewDeckMembers(manual.id).isEmpty)
+        XCTAssertEqual(try db.reviewDeckMembers(important), [old.id])
+        XCTAssertEqual(try db.reviewItem(cardId: old.id), progress)
+        XCTAssertNil(try db.reviewItem(cardId: other.id))
+        XCTAssertNil(try db.reviewItem(cardId: root.id))
+        XCTAssertTrue(try db.reviewDeckMembers(second).isEmpty)
+
+        let new = NoteCard(topicId: b.id, notesText: "New", tags: ["#important", "RE\u{301}SUME\u{301}"])
+        try db.transaction { try db.insertCard(new) }
+        let firstSchedule = try XCTUnwrap(db.reviewItem(cardId: new.id))
+        XCTAssertNil(firstSchedule.lastReviewed)
+        XCTAssertLessThanOrEqual(firstSchedule.dueDate, Date())
+        other.tags.append("IMPORTANT")
+        try db.updateCard(other)
+        XCTAssertEqual(try db.reviewDeckMembers(important), [new.id, old.id, other.id])
+        XCTAssertEqual(try db.reviewDeckMembers(second), [new.id])
+        XCTAssertEqual(try db.dueCardsForDeck(deckId: important).count, 2)
+        XCTAssertEqual(try db.reviewItem(cardId: new.id), firstSchedule)
+        try db.removeCardsFromDeck(cardIds: [other.id], deckId: important)
+        other.notesText = "Unrelated edit"
+        try db.updateCard(other)
+        XCTAssertFalse(try db.reviewDeckMembers(important).contains(other.id))
+        other.tags = []
+        try db.updateCard(other)
+        other.tags = ["Important"]
+        try db.updateCard(other)
+        XCTAssertTrue(try db.reviewDeckMembers(important).contains(other.id))
+    }
+
+    func testReviewTagUpgradePauseResumeRenameAndDelete() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Notebook")
+        try db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, title: "First", tags: ["Priority"])
+        try db.insertCard(card)
+        try db.execute("DROP TABLE review_tags; PRAGMA user_version = 17")
+        try db.initializeSchema()
+        try db.saveReviewTags(["Priority"], original: [:])
+        let original = try db.reviewTags().enabled
+        let id = try XCTUnwrap(original["priority"])
+        var deck = try XCTUnwrap(db.getDeck(id: id))
+        deck.title = "Renamed"
+        try db.updateDeck(deck)
+        try db.saveReviewTags([], original: original)
+        XCTAssertThrowsError(try db.saveReviewTags(["New"], original: original))
+        let next = NoteCard(topicId: topic.id, title: "Next", tags: ["priority"])
+        try db.insertCard(next)
+        XCTAssertEqual(try db.reviewDeckMembers(id), [card.id])
+        try db.saveReviewTags(["#priority"], original: [:])
+        XCTAssertEqual(try db.reviewTags().enabled, original)
+        XCTAssertEqual(try db.reviewDeckMembers(id), [card.id, next.id])
+        XCTAssertEqual(try db.allDecks().map(\.title), ["Renamed"])
+        try db.deleteDeck(id: id)
+        XCTAssertTrue(try db.reviewTags().enabled.isEmpty)
+        XCTAssertNotNil(try db.reviewItem(cardId: card.id))
+        try db.insertCard(NoteCard(topicId: topic.id, title: "Third", tags: ["priority"]))
+        XCTAssertTrue(try db.allDecks().isEmpty)
+    }
+
+    func testReviewTagEnrollmentRollsBackWithCardOrRule() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Atomic")
+        try db.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id, title: "Card", tags: ["A"])
+        try db.insertCard(card)
+        try db.execute("CREATE TRIGGER reject_review BEFORE INSERT ON review_items BEGIN SELECT RAISE(ABORT, 'test'); END")
+        XCTAssertThrowsError(try db.saveReviewTags(["A"], original: [:]))
+        XCTAssertTrue(try db.allDecks().isEmpty)
+        XCTAssertTrue(try db.reviewTags().enabled.isEmpty)
+        try db.saveReviewTags(["B"], original: [:])
+        card.tags.append("B")
+        XCTAssertThrowsError(try db.updateCard(card))
+        XCTAssertEqual(try db.getCard(id: card.id)?.tags, ["A"])
+        XCTAssertTrue(try db.deckCardCounts().isEmpty)
+        try db.execute("DROP TRIGGER reject_review")
+        try db.updateCard(card)
+        XCTAssertNotNil(try db.reviewItem(cardId: card.id))
+    }
+}

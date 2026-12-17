@@ -27,7 +27,7 @@ struct MapNoteCreation {
   }
 
   // The caller owns the transaction, including any editor links or deck.
-  func save(in db: Database) throws -> Self {
+  func save(in db: Database, replaying: Bool = false) throws -> Self {
     guard try db.getTopic(id: card.topicId) != nil, try db.getCard(id: card.id) == nil else {
       throw DatabaseError.open("The notebook or note changed. Reopen the notebook.")
     }
@@ -41,7 +41,7 @@ struct MapNoteCreation {
         try db.updateCard(parent)
       }
     }
-    try db.insertCard(card)
+    if replaying { try db.writeCardSnapshot(card) } else { try db.insertCard(card) }
     try LayerDraft.include(card, in: layer, db: db)
     // Keep SQLite's timestamp precision for a later undo comparison.
     guard let stored = try db.getCard(id: card.id) else { throw DatabaseError.open("Could not save the note.") }
@@ -131,7 +131,7 @@ struct MapNoteDeletion {
               ancestor.topicId == card.topicId, neighbors[id]?.before.parent != card.id else { throw changed }
         parent = ancestor.groupNoteId
       }
-      try db.insertCard(card)
+      try db.writeCardSnapshot(card)
       for (id, change) in neighbors {
         guard var neighbor = try db.getCard(id: id), neighbor.topicId == card.topicId,
               Edges(neighbor) == change.after else { throw changed }

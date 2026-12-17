@@ -31,7 +31,7 @@ struct MapCardEdit {
   let after: NoteCard
   private let layer: UUID?
   private let links: LinkDraft.Change?
-  private let membership: Membership?
+  private let memberships: [Membership]
 
   var name: String {
     if before != nil { return "Edit Card" }
@@ -42,6 +42,8 @@ struct MapCardEdit {
   static func save(_ draft: NoteCard, replacing original: NoteCard?, layer: UUID?,
                    links: LinkDraft, deck: UUID?, in db: Database) throws -> Self? {
     guard draft.id == links.owner, draft.topicId == links.topic else { throw changed }
+    let priorDecks = try db.memberships(of: draft.id)
+    let hadSchedule = try db.reviewItem(cardId: draft.id) != nil
     var card = draft
     let before: NoteCard?
     let after: NoteCard
@@ -79,9 +81,18 @@ struct MapCardEdit {
       after = try MapNoteCreation(card: card, layer: layer).save(in: db).card
     }
     let references = try links.apply(to: db)
-    let membership = try deck.flatMap { try Membership.add(card.id, to: $0, in: db) }
-    if before == after, references == nil, membership == nil { return nil }
-    return Self(before: before, after: after, layer: layer, links: references, membership: membership)
+    var current = try db.memberships(of: card.id)
+    if let deck, current[deck] == nil {
+      try db.addCardsToDeck(cardIds: [card.id], deckId: deck)
+      current = try db.memberships(of: card.id)
+    }
+    // One save may add several tag decks as well as a manually chosen deck.
+    let initial = hadSchedule ? nil : try db.reviewItem(cardId: card.id)
+    let additions = current.compactMap { id, date in
+      priorDecks[id] == nil ? Membership(deck: id, date: date, initialReview: initial) : nil
+    }
+    if before == after, references == nil, additions.isEmpty { return nil }
+    return Self(before: before, after: after, layer: layer, links: references, memberships: additions)
   }
 
   func apply(in db: Database, forward: Bool) throws {
@@ -89,10 +100,10 @@ struct MapCardEdit {
       if let before {
         try Self.replace(forward ? before : after, with: forward ? after : before, in: db)
       } else if forward {
-        _ = try MapNoteCreation(card: after, layer: layer).save(in: db)
+        _ = try MapNoteCreation(card: after, layer: layer).save(in: db, replaying: true)
       }
       try links?.apply(in: db, forward: forward)
-      try membership?.apply(to: after.id, in: db, forward: forward)
+      for membership in memberships { try membership.apply(to: after.id, in: db, forward: forward) }
       if before == nil, !forward {
         try MapNoteCreation(card: after, layer: layer).removeInTransaction(from: db)
       }
@@ -128,7 +139,7 @@ struct MapCardEdit {
     guard let stored = try db.getCard(id: expected.id), stored.topicId == expected.topicId else { throw changed }
     var current = try merging(expected, with: target, into: stored, in: db)
     current.updatedAt = Date()
-    try db.updateCard(current)
+    try db.writeCardSnapshot(current)
   }
 
   private static func merging(_ expected: NoteCard, with target: NoteCard, into stored: NoteCard,
@@ -167,14 +178,6 @@ struct MapCardEdit {
     let deck: UUID
     let date: Double
     let initialReview: ReviewItem?
-
-    static func add(_ id: UUID, to deck: UUID, in db: Database) throws -> Self? {
-      guard try db.memberships(of: id)[deck] == nil else { return nil }
-      let needsReview = try db.reviewItem(cardId: id) == nil
-      try db.addCardsToDeck(cardIds: [id], deckId: deck)
-      guard let date = try db.memberships(of: id)[deck] else { throw changed }
-      return Self(deck: deck, date: date, initialReview: needsReview ? try db.reviewItem(cardId: id) : nil)
-    }
 
     func apply(to id: UUID, in db: Database, forward: Bool) throws {
       let memberships = try db.memberships(of: id)

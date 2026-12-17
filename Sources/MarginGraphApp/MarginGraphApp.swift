@@ -3999,6 +3999,7 @@ struct MarginGraphApp: App {
                                 onOpenTopic: model.enterStudyWorkspace,
                                 onChange: model.reloadLibrary
                             )
+                            .onAppear { model.reloadLibrary() }
                         case .reference:
                             ReferencePage(workspace: model.referenceWorkspace, model: model, search: $model.shelfSearchQuery)
                         }

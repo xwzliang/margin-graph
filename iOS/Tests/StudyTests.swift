@@ -8162,3 +8162,33 @@ extension StudyTests {
     XCTAssertTrue(store.topics.isEmpty)
   }
 }
+
+extension StudyTests {
+  func testReviewTagEditorHistory() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Tags")
+    try db.insertTopic(topic)
+    try db.saveReviewTags(["Important", "Later"], original: [:])
+    let decks = Set(try db.reviewTags().enabled.values)
+    let card = NoteCard(topicId: topic.id, title: "Question", tags: ["important", "Later"])
+    let edit = try XCTUnwrap(db.transaction {
+      try MapCardEdit.save(card, replacing: nil, layer: nil, links: LinkDraft(card: card, links: []),
+                           deck: nil, in: db)
+    })
+    let members = try db.memberships(of: card.id)
+    XCTAssertEqual(Set(members.keys), decks)
+    let review = try XCTUnwrap(db.reviewItem(cardId: card.id))
+    let schedule = try StudySchedule.load(db)
+    XCTAssertEqual(schedule.ids, [card.id])
+    for deck in decks { XCTAssertEqual(schedule.groups[.deck(deck)], [card.id]) }
+    try edit.apply(in: db, forward: false)
+    XCTAssertNil(try db.getCard(id: card.id))
+    XCTAssertNil(try db.reviewItem(cardId: card.id))
+    try edit.apply(in: db, forward: true)
+    XCTAssertEqual(try db.memberships(of: card.id), members)
+    XCTAssertEqual(try db.reviewItem(cardId: card.id), review)
+    let deletion = try db.removeNotebookCard(edit.after)
+    try deletion.apply(in: db, redoing: false)
+    XCTAssertEqual(try db.memberships(of: card.id), members)
+  }
+}

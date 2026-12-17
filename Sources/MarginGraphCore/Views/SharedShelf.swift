@@ -826,6 +826,7 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
     @Binding var selecting: Bool
     @Binding var selected: Set<UUID>
     @FocusState.Binding var typing: Bool
+    var reviewByTag: (() -> Void)? = nil
     let create: () -> Void
     let showFilter: () -> Void
     @ViewBuilder let tile: (Item) -> Tile
@@ -927,11 +928,34 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                 }
                 if searching { search.padding(.horizontal, 16) }
                 if !tight {
-                    Picker(sortLabel, selection: $recent) {
-                        Text("Recent").tag(true)
-                        Text("Name").tag(false)
-                    }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
-                        .padding(.top, searching ? 8 : 0).padding(.bottom, 18)
+                    ZStack {
+                        Picker(sortLabel, selection: $recent) {
+                            Text("Recent").tag(true)
+                            Text("Name").tag(false)
+                        }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
+                        if let reviewByTag {
+                            HStack {
+                                Spacer()
+                                Button {
+                                    typing = false
+                                    reviewByTag()
+                                } label: {
+                                    ViewThatFits(in: .horizontal) {
+                                        Label("Review by Tag", systemImage: "tag").fixedSize()
+                                        Label("Tags", systemImage: "tag").fixedSize()
+                                        Image(systemName: "tag")
+                                    }
+                                    .font(.system(size: 13, weight: .medium))
+                                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                                .accessibilityLabel("Review by Tag").help("Review by Tag")
+                                .frame(maxWidth: max(44, (proxy.size.width - 190) / 2 - 16), alignment: .trailing)
+                                .padding(.trailing, 8)
+                            }
+                        }
+                    }
+                    .padding(.top, searching ? 8 : 0).padding(.bottom, reviewByTag == nil ? 18 : 6)
                     Divider()
                 }
                 content(results, width: proxy.size.width)

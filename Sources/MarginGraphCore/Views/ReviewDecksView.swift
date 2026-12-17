@@ -101,6 +101,8 @@ private struct ReviewTile: View {
 struct ReviewBrowser<Tools: View>: View {
     let items: [ReviewDeckItem]
     let customDecks: [CardDeck]
+    let database: Database
+    let tagsChanged: () -> Void
     @Binding var query: String
     @Binding var searching: Bool
     @Binding var recent: Bool
@@ -117,6 +119,7 @@ struct ReviewBrowser<Tools: View>: View {
     @FocusState private var typing: Bool
     @State private var failure: String?
     @State private var removal: Removal?
+    @State private var editingTags = false
 
     private struct Removal {
         let decks: [CardDeck]
@@ -163,7 +166,8 @@ struct ReviewBrowser<Tools: View>: View {
                      sortLabel: "Sort review decks", searchPrompt: "Search card decks…", searchLabel: "Search card decks…",
                      filter: filter.rawValue, filtering: menu != nil,
                      query: $query, searching: $searching, recent: $recent, list: $list,
-                     selecting: $selecting, selected: $selected, typing: $typing, create: create) {
+                     selecting: $selecting, selected: $selected, typing: $typing,
+                     reviewByTag: selecting ? nil : { editingTags = true }, create: create) {
             menu = ReviewShelfMenu(current: filter) { next in
                 menu = nil
                 filter = next
@@ -179,6 +183,13 @@ struct ReviewBrowser<Tools: View>: View {
                                   hidden: selected.subtracting(shown).count)
             }
         } tools: { tools() }
+        .sheet(isPresented: $editingTags) {
+            ReviewTagEditor(database: database) {
+                query = ""
+                filter = .custom
+                tagsChanged()
+            }
+        }
         .onChange(of: customDecks.map(\.id)) { idsBeforeRefresh, ids in
             selected.formIntersection(ids)
             if !Set(ids).isSubset(of: idsBeforeRefresh) { filter = .custom }
@@ -198,7 +209,7 @@ struct ReviewBrowser<Tools: View>: View {
             Button("OK") {}
         } message: { Text(verbatim: failure ?? "") }
         #if os(iOS)
-        .preference(key: LibraryCommandsSuspended.self, value: selecting || removal != nil || typing)
+        .preference(key: LibraryCommandsSuspended.self, value: selecting || removal != nil || typing || editingTags)
         #endif
     }
 }
@@ -240,7 +251,8 @@ public struct ReviewDecksView: View {
     }
 
     public var body: some View {
-        ReviewBrowser(items: decks, customDecks: customDecks, query: $searchQuery, searching: $isSearchPresented,
+        ReviewBrowser(items: decks, customDecks: customDecks, database: database, tagsChanged: onChange,
+                      query: $searchQuery, searching: $isSearchPresented,
                       recent: $recent, menu: $menu, create: { editing = Editor(deck: nil) },
                       start: onStartReview, manage: { item in
             if let deck = customDecks.first(where: { $0.id == item.deckId }) {
@@ -355,3 +367,138 @@ private struct DeckEditor: View {
     }
 }
 #endif
+
+private struct ReviewTagEditor: View {
+    let database: Database
+    let saved: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var original: [String: UUID]?
+    @State private var names: [String: String] = [:]
+    @State private var selected = Set<String>()
+    @State private var query = ""
+    @State private var saving = false
+    @State private var error: String?
+    @FocusState private var typing: Bool
+
+    private var input: String { ReviewTags.name(query) }
+    private var key: String { ReviewTags.key(query) }
+    private var results: [String] {
+        names.keys.filter { key.isEmpty || $0.contains(key) }.sorted { lhs, rhs in
+            let left = selected.contains(lhs), right = selected.contains(rhs)
+            if left != right { return left }
+            return lhs.localizedStandardCompare(rhs) == .orderedAscending
+        }
+    }
+
+    private func add() {
+        guard !key.isEmpty else { return }
+        if names[key] == nil { names[key] = input }
+        selected.insert(key)
+        query = ""
+        typing = false
+    }
+
+    private func save() {
+        guard let original, !saving else { return }
+        let tags = selected.compactMap { names[$0] }
+        saving = true
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) { [database] in
+                    try database.saveReviewTags(tags, original: original)
+                }.value
+                saved()
+                dismiss()
+            } catch {
+                saving = false
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func row(_ id: String) -> some View {
+        let checked = selected.contains(id)
+        let label = "#" + (names[id] ?? id)
+        return Button {
+            if !selected.insert(id).inserted { selected.remove(id) }
+            typing = false
+            query = ""
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(checked ? Color.accentColor : .secondary)
+                Text(verbatim: label).multilineTextAlignment(.leading)
+                Spacer()
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(Text(verbatim: label))
+        .accessibilityAddTraits(checked ? .isSelected : [])
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .frame(minHeight: 44).disabled(saving)
+                Spacer()
+                Text("Review by Tag").font(.headline)
+                Spacer()
+                if saving { ProgressView().controlSize(.small) }
+                else {
+                    Button("Save", action: save)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(original == nil || selected == Set(original?.keys.map { $0 } ?? []))
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Each tag creates a deck for matching cards across this library. Newly tagged cards join automatically.")
+                    Text("Uncheck a tag to stop adding cards. Existing cards and review progress stay in the deck.")
+                        .foregroundStyle(.secondary)
+                    TextField("Find or enter a tag", text: $query)
+                        .accessibilityLabel("Find or enter a tag")
+                        .textFieldStyle(.roundedBorder).focused($typing)
+                        .autocorrectionDisabled().onSubmit(add)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                    if original == nil && error == nil { ProgressView() }
+                    if !key.isEmpty && names[key] == nil {
+                        Button(action: add) {
+                            Label("Add #\(input)", systemImage: "plus.circle")
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                    }
+                    if names.isEmpty && key.isEmpty && original != nil {
+                        Text("Enter a tag like #Important to get started.").foregroundStyle(.secondary)
+                    }
+                    if let error { Text(verbatim: error).foregroundStyle(.red) }
+                }
+                .font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(results, id: \.self) { id in
+                        row(id)
+                        Divider()
+                    }
+                }
+            }.scrollDismissesKeyboard(.interactively).disabled(saving || original == nil)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        #if os(macOS)
+        .frame(width: 450, height: 460)
+        #endif
+        .interactiveDismissDisabled(saving)
+        .task {
+            do {
+                let options = try await Task.detached(priority: .userInitiated) { [database] in
+                    try database.reviewTags()
+                }.value
+                names = options.names
+                selected = Set(options.enabled.keys)
+                original = options.enabled
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}
