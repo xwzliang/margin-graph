@@ -297,6 +297,7 @@ public struct MarginNotePDFContainerView: View {
                             .enlargedHitTarget(width: MarginNoteTheme.Toolbar.utilityWidth, height: 28)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Table of Contents")
                     .marginNoteTooltip("Table of Contents")
                     .background(
                         GeometryReader { geo in
@@ -349,6 +350,7 @@ public struct MarginNotePDFContainerView: View {
                                 .enlargedHitTarget(width: MarginNoteTheme.Toolbar.disclosureWidth, height: 28)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Bookmarks List")
                         .marginNoteTooltip("Bookmarks List")
                         .background(
                             GeometryReader { geo in
@@ -383,6 +385,7 @@ public struct MarginNotePDFContainerView: View {
                                 .enlargedHitTarget(width: MarginNoteTheme.Toolbar.utilityWidth, height: 28)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Reading Appearance")
                         .marginNoteTooltip("Reading Appearance (Font Size, Spacing, Font)")
                         .background(
                             GeometryReader { geo in
@@ -894,6 +897,7 @@ public struct MarginNotePDFContainerView: View {
             .enlargedHitTarget(width: MarginNoteTheme.Toolbar.toolWidth, height: 28)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(tool.tooltipTitle)
         .marginNoteTooltip(tool.tooltipTitle)
     }
 }

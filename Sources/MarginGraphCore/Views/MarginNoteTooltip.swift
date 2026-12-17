@@ -1,13 +1,6 @@
 import SwiftUI
 import AppKit
 
-private struct ContainerWidthKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
 public struct TooltipContainerWidthEnvKey: EnvironmentKey {
     public static let defaultValue: CGFloat? = nil
 }
@@ -22,19 +15,32 @@ public extension EnvironmentValues {
 public struct TooltipContainerModifier: ViewModifier {
     @State private var containerWidth: CGFloat = 0
 
+    static func labelFrame(for text: String, button: CGRect, width: CGFloat) -> CGRect {
+        let padding: CGFloat = 8
+        let size = TooltipLabel.size(for: text)
+        let labelWidth = min(ceil(size.width), max(0, width - 2 * padding))
+        let x = min(max(padding, button.midX - labelWidth / 2), width - padding - labelWidth)
+        return CGRect(x: x, y: button.maxY + padding, width: labelWidth, height: ceil(size.height))
+    }
+
     public func body(content: Content) -> some View {
         content
-            .overlay(
-                GeometryReader { geo in
-                    Color.clear.preference(key: ContainerWidthKey.self, value: geo.size.width)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+            .environment(\.tooltipContainerWidth, containerWidth)
+            // Render outside any scrolling button group. Only the buttons
+            // should be clipped as tools scroll under the fixed controls.
+            .overlayPreferenceValue(HoveredTooltip.self) { item in
+                if let item {
+                    GeometryReader { geometry in
+                        let button = geometry[item.bounds]
+                        let frame = Self.labelFrame(for: item.text, button: button, width: geometry.size.width)
+                        TooltipLabel(text: item.text)
+                            .frame(width: frame.width)
+                            .offset(x: frame.minX, y: frame.minY)
+                    }
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
-            )
-            .onPreferenceChange(ContainerWidthKey.self) { w in
-                containerWidth = w
             }
-            .environment(\.tooltipContainerWidth, containerWidth > 0 ? containerWidth : nil)
-            .coordinateSpace(name: "MarginNoteTooltipContainer")
     }
 }
 
@@ -44,10 +50,48 @@ public extension View {
     }
 }
 
-private struct TooltipButtonFrameKey: PreferenceKey {
-    static let defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { $1 })
+private struct HoveredTooltip: PreferenceKey {
+    struct Item {
+        let text: String
+        let bounds: Anchor<CGRect>
+    }
+
+    static var defaultValue: Item? { nil }
+    static func reduce(value: inout Item?, nextValue: () -> Item?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+extension View {
+    func toolbarTooltipAnchor(_ text: String?) -> some View {
+        anchorPreference(key: HoveredTooltip.self, value: .bounds) { bounds in
+            text.map { HoveredTooltip.Item(text: $0, bounds: bounds) }
+        }
+    }
+}
+
+private struct TooltipLabel: View {
+    let text: String
+
+    static func size(for text: String) -> CGSize {
+        let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        let size = (text as NSString).size(withAttributes: [.font: font])
+        return CGSize(width: size.width + 18, height: size.height + 9)
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color(red: 0.22, green: 0.22, blue: 0.22).opacity(0.95))
+                    .shadow(color: Color.black.opacity(0.25), radius: 3, y: 1.5)
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            .allowsHitTesting(false)
     }
 }
 
@@ -55,7 +99,6 @@ public struct MarginNoteTooltipModifier: ViewModifier {
     public var text: String
     @Environment(\.tooltipContainerWidth) var containerWidth
     @State private var isHovered: Bool = false
-    @State private var buttonContainerFrame: CGRect = .zero
     @State private var buttonGlobalFrame: CGRect = .zero
 
     public init(text: String) {
@@ -77,10 +120,9 @@ public struct MarginNoteTooltipModifier: ViewModifier {
         padding: CGFloat = 8.0
     ) -> (x: CGFloat, y: CGFloat) {
         guard buttonFrame != .zero else { return (0, 32) }
-        let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
-        let textSize = (text as NSString).size(withAttributes: [.font: font])
-        let w = textSize.width + 18.0
-        let h = textSize.height + 9.0
+        let size = TooltipLabel.size(for: text)
+        let w = size.width
+        let h = size.height
 
         let idealLeft = buttonFrame.midX - (w / 2.0)
         let idealRight = buttonFrame.midX + (w / 2.0)
@@ -116,61 +158,27 @@ public struct MarginNoteTooltipModifier: ViewModifier {
         )
     }
 
-    private var offsets: (x: CGFloat, y: CGFloat) {
-        let boundWidth = containerWidth ?? windowBounds.width
-        let boundHeight = windowBounds.height
-        let activeFrame = containerWidth != nil && buttonContainerFrame != .zero ? buttonContainerFrame : buttonGlobalFrame
-        return Self.computeOffsets(
-            buttonFrame: activeFrame,
-            text: text,
-            boundaryWidth: boundWidth,
-            boundaryHeight: boundHeight
-        )
-    }
-
     public func body(content: Content) -> some View {
-        let (shiftX, shiftY) = offsets
-        return content
-            .overlay(
-                GeometryReader { geo in
-                    Color.clear
-                        .preference(
-                            key: TooltipButtonFrameKey.self,
-                            value: [
-                                "container": geo.frame(in: .named("MarginNoteTooltipContainer")),
-                                "global": geo.frame(in: .global)
-                            ]
-                        )
-                }
-                .allowsHitTesting(false)
-            )
-            .onPreferenceChange(TooltipButtonFrameKey.self) { frames in
-                if let c = frames["container"] { buttonContainerFrame = c }
-                if let g = frames["global"] { buttonGlobalFrame = g }
+        let visible = isHovered && !text.isEmpty
+        let button = content.onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.12)) {
+                isHovered = hovering
             }
-            .onHover { hovering in
-                withAnimation(.easeInOut(duration: 0.12)) {
-                    isHovered = hovering
+        }
+        if containerWidth != nil {
+            button.toolbarTooltipAnchor(visible ? text : nil)
+        } else {
+            button
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { buttonGlobalFrame = $0 }
+                .overlay(alignment: .bottom) {
+                    if visible {
+                        let shift = Self.computeOffsets(buttonFrame: buttonGlobalFrame, text: text, windowSize: windowBounds.size)
+                        TooltipLabel(text: text)
+                            .fixedSize()
+                            .offset(x: shift.x, y: shift.y)
+                    }
                 }
-            }
-            .overlay(alignment: .bottom) {
-                if isHovered && !text.isEmpty {
-                    Text(text)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(Color(red: 0.22, green: 0.22, blue: 0.22).opacity(0.95))
-                                .shadow(color: Color.black.opacity(0.25), radius: 3, y: 1.5)
-                        )
-                        .fixedSize()
-                        .offset(x: shiftX, y: shiftY)
-                        .allowsHitTesting(false)
-                        .zIndex(9999)
-                }
-            }
+        }
     }
 }
 

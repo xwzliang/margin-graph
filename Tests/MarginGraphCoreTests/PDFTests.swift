@@ -1199,6 +1199,51 @@ final class PDFTests: XCTestCase {
         }
     }
 
+    func testToolbarTooltipRendersBelowClippedScrollView() throws {
+        // The button is inside a scrolling strip. Its label must paint over the next row.
+        let host = NSHostingView(rootView: VStack(spacing: 0) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: 34, height: 28)
+                        .toolbarTooltipAnchor(MarginNotePDFTool.text.tooltipTitle)
+                    Color.clear.frame(width: 400, height: 28)
+                        .toolbarTooltipAnchor(nil)
+                }
+            }
+            .scrollIndicators(.hidden)
+            .frame(height: 44)
+            .tooltipContainer()
+            .zIndex(100)
+            Color.white.frame(height: 44)
+        }.frame(width: 240).background(Color.white))
+        host.frame = CGRect(x: 0, y: 0, width: 240, height: 88)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let scale = bitmap.pixelsWide / 240
+        let ink = (0..<bitmap.pixelsWide).filter { x in
+            guard let color = bitmap.colorAt(x: x, y: 50 * scale) else { return false }
+            return color.alphaComponent > 0.9 && color.redComponent < 0.5
+        }
+        XCTAssertGreaterThan(ink.count, 30 * scale)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(ink.first), 8 * scale)
+    }
+
+    func testToolbarTooltipsStayInsideNarrowPanes() {
+        let tools = MarginNotePDFTool.allCases.map(\.tooltipTitle)
+        XCTAssertEqual(Set(tools).count, tools.count)
+        for title in tools + ["Document Options", "Hide Page Numbers from View, Highlights and Exports"] {
+            XCTAssertFalse(title.isEmpty)
+            for x: CGFloat in [-12, 93, 204] {
+                let button = CGRect(x: x, y: 8, width: 34, height: 28)
+                let frame = TooltipContainerModifier.labelFrame(for: title, button: button, width: 220)
+                XCTAssertGreaterThanOrEqual(frame.minX, 8)
+                XCTAssertLessThanOrEqual(frame.maxX, 212)
+                XCTAssertGreaterThan(frame.minY, button.maxY)
+            }
+        }
+    }
+
     func testMarginNoteTooltipBoundaryClamping() {
         let windowSize = CGSize(width: 1440, height: 900)
 

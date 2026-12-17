@@ -74,6 +74,8 @@ the running Dock tile separately from the on-disk icon.
 ## AppKit Cursor & Window Management
 - **Explicitly reset cursors in `onEnded` and `onDisappear`**:
   During active mouse dragging, SwiftUI/AppKit hover exit events are dropped if the cursor leaves the view boundary before mouse-up, leaving cursors permanently stuck as `resizeLeftRight`. Always explicitly restore `NSCursor.arrow.set()` and refresh `NSApp.keyWindow?.resetCursorRects()` in `DragGesture.onEnded` and view `.onDisappear`.
+- **Render toolbar tooltips outside scrolling groups**
+  A horizontal SwiftUI `ScrollView` clips a button's tooltip below the row even with a high `zIndex`. Pass the hovered button's bounds up with an anchor preference. Resolve it in the surrounding toolbar's non-interactive overlay and clamp the label to that pane. Keep the scroll view clipped so scrolled tools cannot cover fixed controls. Verify the rendered label on the row below the toolbar as well as its horizontal bounds.
 - **Dynamic Boundary Clamping for Tooltips & Popovers**:
   Floating tooltips and popovers positioned relative to edge-aligned buttons can bleed past window edges. Always clamp tooltip offsets using `min(max(minPadding, rawX), totalWidth - tooltipWidth - minPadding)`.
 

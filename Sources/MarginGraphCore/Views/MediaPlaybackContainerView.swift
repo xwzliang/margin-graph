@@ -174,6 +174,7 @@ public struct MediaPlaybackContainerView: View {
             }
             .menuStyle(.borderlessButton)
             .frame(maxWidth: MediaDocumentLabel.maximumWidth, alignment: .leading)
+            .marginNoteTooltip("Switch Document")
 
             Spacer()
 
@@ -188,7 +189,7 @@ public struct MediaPlaybackContainerView: View {
                 QuickMediaExcerptLabel()
             }
             .buttonStyle(.plain)
-            .help("Create note card covering the current 30 seconds")
+            .marginNoteTooltip("Create note card covering the current 30 seconds")
         }
         .padding(.horizontal, 12)
         .frame(height: MarginNoteTheme.topToolbarHeight)
