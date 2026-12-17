@@ -7,8 +7,9 @@ cd "$repo_root"
 swift build --product MarginGraphApp
 bin_dir="$(swift build --show-bin-path)"
 app_dir="$repo_root/.build/UITesting/MarginGraph.app"
-mkdir -p "$app_dir/Contents/MacOS"
+mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
 cp "$bin_dir/MarginGraphApp" "$app_dir/Contents/MacOS/MarginGraphApp"
+swift scripts/make-mac-icon.swift "$app_dir/Contents/Resources/MarginGraph.icns"
 plist_file="$(mktemp)"
 trap 'rm -f "$plist_file"' EXIT
 cat > "$plist_file" <<'PLIST'
@@ -18,6 +19,7 @@ cat > "$plist_file" <<'PLIST'
 <key>CFBundleExecutable</key><string>MarginGraphApp</string>
 <key>CFBundleIdentifier</key><string>local.margingraph.ui-test</string>
 <key>CFBundleName</key><string>MarginGraph</string>
+<key>CFBundleIconFile</key><string>MarginGraph.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

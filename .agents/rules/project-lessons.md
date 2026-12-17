@@ -43,6 +43,11 @@ omits the asset catalog from Copy Bundle Resources. Keep the opaque
 bundle's primary icon and check the MarginGraph Home Screen tile on
 both device families. The separate UI test runner has its own icon.
 
+For macOS, generate MarginGraph.icns from the same full-bleed artwork
+with scripts/make-mac-icon.swift. Apply the Dock inset only during Mac
+packaging. Set CFBundleIconFile and copy the resource before signing
+the bundle so the signature covers the final icon.
+
 ## SwiftUI Layout & Hit-Testing Traps
 - **Never use `.position(x:y:)` for floating overlays or draggable controls in a `ZStack`**:
   In SwiftUI, `.position(x:y:)` silently expands the view's layout container to the **entire proposed parent frame** (full window width and height). If that view has gestures (`DragGesture`, `.simultaneousGesture`), hover handlers (`.onHover`), or a high `zIndex`, it forms an invisible full-window hit-test shield that intercepts all mouse clicks, scroll events, card selections, and tooltips across the app. Always use explicitly sized `.frame(width: w, height: h)` and `.offset(x: ..., y: ...)` instead.
