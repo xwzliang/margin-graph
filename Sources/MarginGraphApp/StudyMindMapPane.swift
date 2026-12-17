@@ -141,14 +141,8 @@ struct StudyMindMapPane<Content: View>: View {
     }
 
     private func menuContents(_ menu: ToolbarMenu) -> some View {
-        let mode: NotebookViewMode = switch model.workspaceMode {
-        case .readerOnly: .document
-        case .splitView: .split
-        case .threeView: .three
-        case .mindMapOnly: .map
-        }
         let contents: StudyToolbarMenu.Contents = menu == .share
-            ? .share : .settings(current: mode, hasDocument: true)
+            ? .share : .settings(current: model.workspaceMode.notebookMode, hasDocument: true)
         return StudyToolbarMenu(contents) { action in
             self.menu = nil
             switch action {

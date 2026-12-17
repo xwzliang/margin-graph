@@ -2515,10 +2515,8 @@ struct Reader: View {
         onRedoPDFReplacement: menu.redo ? { openVersion(menu.book, .redo) } : nil,
         onMoreActions: { paneMenu = .documentActions },
         onNotebookSettings: layout.both ? nil : { options = nil; paneMenu = .settings },
-        onSelectViewMode: layout.both ? nil : { choice in
-          closeMenu()
-          layout.selectViewMode(choice)
-        })
+        currentViewMode: layout.viewMode,
+        onSelectViewMode: { performStudyAction(.mode($0), layout: layout) })
     } else if fromDocument, paneMenu == .settings, pages.player != nil,
               pages.book?.documentType != "audio" {
       VStack(spacing: 0) {
@@ -2557,8 +2555,7 @@ struct Reader: View {
   }
 
   private func toolbarPanel(_ layout: NotebookLayoutActions, button: CGRect, pane: CGRect) -> some View {
-    let width: CGFloat = paneMenu == .documentActions ? 234
-      : (options == nil || !layout.both ? StudyToolbarMenu.width : DocumentOptionsMenuView.width)
+    let width: CGFloat = paneMenu == .documentActions ? 234 : StudyToolbarMenu.width
     let anchor = button.offsetBy(dx: -pane.minX, dy: -pane.minY)
     let room = max(anchor.minY, pane.height - anchor.maxY)
     return ZStack(alignment: .topLeading) {

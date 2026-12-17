@@ -10932,7 +10932,7 @@ private func openDocumentActions(_ app: XCUIApplication) {
     tapVisibleCenter(options, in: app)
     let actions = app.buttons["More document actions"].firstMatch
     XCTAssertTrue(actions.waitForExistence(timeout: 5), app.debugDescription)
-    tapVisibleCenter(actions, in: app)
+    tapNotebookRow(actions, in: app)
   } else {
     notebookSetting("Document actions", in: app)
   }
@@ -11082,7 +11082,17 @@ extension MobileTests {
       } else if choice == "MindMap Only" {
         XCTAssertFalse(tab.exists || options.exists)
       }
-      settings.tap()
+      if options.exists {
+        tapVisibleCenter(options, in: app)
+        let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        let pane = app.otherElements["document.pane"].firstMatch
+        XCTAssertTrue(pane.frame.insetBy(dx: -1, dy: -1).contains(panel.frame))
+        XCTAssertFalse(panel.buttons["Document Only (1-View)"].isSelected)
+        capture("Document menu in " + choice)
+      } else {
+        settings.tap()
+      }
       XCTAssertTrue(app.buttons[choice].firstMatch.isSelected)
       tapNotebookRow(app.buttons["Document Only (1-View)"].firstMatch, in: app)
     }
@@ -11157,7 +11167,7 @@ extension MobileTests {
       let bounds = panel.frame
       XCTAssertTrue(app.frame.contains(bounds))
       XCTAssertEqual(bounds.width, width, accuracy: 1)
-      XCTAssertLessThan(bounds.height, labels.contains("Notebook Settings") ? 440 : 270)
+      XCTAssertLessThan(bounds.height, labels.contains("Continuous Scroll") ? 440 : 270)
       XCTAssertGreaterThanOrEqual(bounds.minX, pane.minX)
       XCTAssertLessThanOrEqual(bounds.maxX, pane.maxX)
       var previous = bounds.minY
@@ -11172,7 +11182,8 @@ extension MobileTests {
     button("Document Options").tap()
     let primary = ["Continuous Scroll", "Single Page", "Import PDF Highlights…", "Replace PDF…", "More document actions"]
     let modes = ["Document Only (1-View)", "Split View (2-View)", "Three View (3-View)", "MindMap Only"]
-    checkMenu(tablet ? primary : modes + primary + ["Notebook Settings"], in: document, width: tablet ? 205 : 218)
+    checkMenu(modes + primary + (tablet ? [] : ["Notebook Settings"]), in: document, width: 218)
+    XCTAssertTrue(button(tablet ? "Split View (2-View)" : "Document Only (1-View)").isSelected)
     capture("Document menu")
     button("More document actions").tap()
     let back = button("Back to Document Options")

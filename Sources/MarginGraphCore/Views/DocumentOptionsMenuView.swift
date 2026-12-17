@@ -11,7 +11,7 @@ public enum PDFReaderDisplayMode: String, CaseIterable, Identifiable, Sendable {
 }
 
 public struct DocumentOptionsMenuView: View {
-    public static let width: CGFloat = 205
+    public static let width = StudyToolbarMenu.width
     #if os(iOS)
     @ScaledMetric(relativeTo: .caption) private var textSize: CGFloat = 12
     #else
@@ -28,6 +28,7 @@ public struct DocumentOptionsMenuView: View {
     public var onRedoPDFReplacement: (() -> Void)?
     private let onMoreActions: (() -> Void)?
     private let onNotebookSettings: (() -> Void)?
+    private let currentViewMode: NotebookViewMode
     private let onSelectViewMode: ((NotebookViewMode) -> Void)?
 
     private var hoverColor: Color {
@@ -51,6 +52,7 @@ public struct DocumentOptionsMenuView: View {
         onRedoPDFReplacement: (() -> Void)? = nil,
         onMoreActions: (() -> Void)? = nil,
         onNotebookSettings: (() -> Void)? = nil,
+        currentViewMode: NotebookViewMode = .document,
         onSelectViewMode: ((NotebookViewMode) -> Void)? = nil
     ) {
         self.isReflowable = isReflowable
@@ -63,13 +65,14 @@ public struct DocumentOptionsMenuView: View {
         self.onRedoPDFReplacement = onRedoPDFReplacement
         self.onMoreActions = onMoreActions
         self.onNotebookSettings = onNotebookSettings
+        self.currentViewMode = currentViewMode
         self.onSelectViewMode = onSelectViewMode
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let onSelectViewMode {
-                NotebookViewModeSection(current: .document, hasDocument: true, select: onSelectViewMode)
+                NotebookViewModeSection(current: currentViewMode, hasDocument: true, select: onSelectViewMode)
                 Divider().padding(.vertical, 3).padding(.horizontal, 4)
             }
             if isReflowable {
@@ -165,7 +168,7 @@ public struct DocumentOptionsMenuView: View {
             }
         }
         .padding(6)
-        .frame(maxWidth: onSelectViewMode == nil ? Self.width : StudyToolbarMenu.width)
+        .frame(maxWidth: Self.width)
     }
 
     @ViewBuilder

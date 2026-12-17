@@ -1911,6 +1911,7 @@ See [Apple’s memory pressure guidance](https://support.apple.com/en-ie/guide/a
 
 ### Reader document options
 
+- Both pane menus use the current workspace layout for the View Mode checkmark. Keep the document menu’s layout choices available when both panes are visible. Only the extra Notebook Settings link depends on the study toolbar being hidden. Test the document menu inside a stacked phone pane as well as a side-by-side split.
 - Share the document options rows and mode enum across platforms. Resolve the mobile toolbar anchor in the workspace so the menu can extend over the PDF without being clipped by the toolbar. Open above the compact controls and below the wide ones.
 - Capture the page and selection before changing PDFKit display mode. Layout can publish intermediate page changes. Restore both on the existing document and verify tab round trips and version previews.
 

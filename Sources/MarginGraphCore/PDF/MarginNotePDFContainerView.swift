@@ -20,6 +20,7 @@ public struct MarginNotePDFContainerView: View {
     public var showsDocumentTabBar: Bool
     public var showsReaderControls: Bool
     public var onPageClick: (() -> Void)?
+    public var currentViewMode: NotebookViewMode
     public var onSelectViewMode: ((NotebookViewMode) -> Void)?
     public var onSwitchDocument: ((Document) -> Void)?
     public var onCloseDocument: ((Document) -> Void)?
@@ -90,6 +91,7 @@ public struct MarginNotePDFContainerView: View {
         showsDocumentTabBar: Bool = false,
         showsReaderControls: Bool = true,
         onPageClick: (() -> Void)? = nil,
+        currentViewMode: NotebookViewMode = .document,
         onSelectViewMode: ((NotebookViewMode) -> Void)? = nil,
         bookmarks: Set<Int> = [],
         initialPageIndex: Int = 0,
@@ -134,6 +136,7 @@ public struct MarginNotePDFContainerView: View {
         self.showsDocumentTabBar = showsDocumentTabBar
         self.showsReaderControls = showsReaderControls
         self.onPageClick = onPageClick
+        self.currentViewMode = currentViewMode
         self.onSelectViewMode = onSelectViewMode
         self.bookmarks = bookmarks
         self.initialPageIndex = initialPageIndex
@@ -630,7 +633,7 @@ public struct MarginNotePDFContainerView: View {
                         anchorFrame: moreOptionsButtonFrame ?? CGRect(x: containerGeometry.size.width - 36, y: 7, width: 24, height: 24),
                         containerWidth: containerGeometry.size.width,
                         containerHeight: containerGeometry.size.height,
-                        popoverWidth: onSelectViewMode == nil ? DocumentOptionsMenuView.width : StudyToolbarMenu.width,
+                        popoverWidth: DocumentOptionsMenuView.width,
                         onDismiss: {
                             withAnimation(.easeInOut(duration: 0.15)) {
                                 showMoreOptionsPopover = false
@@ -672,6 +675,7 @@ public struct MarginNotePDFContainerView: View {
                             },
                             onRestorePreviousPDF: pdfHistoryAction(at: \PDFDocumentReplacement.History.previous, perform: onRestorePreviousPDF),
                             onRedoPDFReplacement: pdfHistoryAction(at: \PDFDocumentReplacement.History.next, perform: onRedoPDFReplacement),
+                            currentViewMode: currentViewMode,
                             onSelectViewMode: onSelectViewMode.map { select in
                                 { mode in
                                     showMoreOptionsPopover = false

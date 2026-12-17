@@ -11,7 +11,8 @@ The macOS app supports
 
 ## Reading in Document Only
 
-Choose **Document Only (1-View)** in **Notebook Settings** or press **⌘1**.
+In Split View or Three View, open the document’s three-dot menu and
+choose **View Mode → Document Only (1-View)**, or press **⌘1**.
 The PDF fills the reader. Click or tap unmarked content once to show
 the toolbar and document tabs, then again to hide them. Scrolling keeps
 the controls as they are. Open the three-dot menu at the upper right and

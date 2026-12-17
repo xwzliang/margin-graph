@@ -347,8 +347,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   reducing the gaps keeps the actions on one row. Accessibility text
   sizes, VoiceOver, Switch Control and AssistiveTouch expand the buttons
   to at least 44 points wide.
-- **Document Options** opens the Mac reader's 205-point menu from the
-  ellipsis above the tabs. It stays inside the document pane after a swap
+- **Document Options** opens the Mac reader's 218-point menu from the
+  ellipsis above the tabs. **View Mode** marks the current layout and lets
+  you switch layouts directly from the document pane in Split View,
+  Three View or Document Only. The menu stays inside the pane after a swap
   or resize. Rows are at least 32 points high on iOS and grow with text
   size. **More document actions** opens a scrollable list with a back
   button. When the study pane is hidden, **Notebook Settings** is also

@@ -20,6 +20,15 @@ public enum WorkspaceViewMode: String, CaseIterable, Identifiable {
         }
     }
 
+    var notebookMode: NotebookViewMode {
+        switch self {
+        case .readerOnly: .document
+        case .splitView: .split
+        case .threeView: .three
+        case .mindMapOnly: .map
+        }
+    }
+
     public var id: String { rawValue }
 }
 
@@ -3576,7 +3585,8 @@ struct StudyWorkspaceView: View {
                 showsDocumentTabBar: !model.studyDocuments.isEmpty,
                 showsReaderControls: showsReaderControls,
                 onPageClick: model.workspaceMode == .readerOnly ? { readerControlsRevealed.toggle() } : nil,
-                onSelectViewMode: model.workspaceMode == .readerOnly ? { model.workspaceMode = WorkspaceViewMode($0) } : nil,
+                currentViewMode: model.workspaceMode.notebookMode,
+                onSelectViewMode: { model.workspaceMode = WorkspaceViewMode($0) },
                 bookmarks: model.documentBookmarks,
                 initialPageIndex: model.documentCurrentPage[manager.md5] ?? model.activeDocument?.lastPageIndex ?? 0,
                 initialPageOffsetY: model.documentPageOffsets[manager.md5] ?? model.activeDocument?.lastPageOffsetY ?? 0.0,
