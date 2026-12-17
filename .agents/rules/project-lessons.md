@@ -2983,6 +2983,12 @@ leaving the task waiting even though the item is already ready.
 
 ### Review shelf and notebook-backed decks
 
+Open the shared Review browser on Custom so notebook study sets do
+not look like decks the user created. Include empty and tag-based decks
+there. Keep notebook counts in the shelf snapshot so All, Notebooks and
+Due still work. Preserve the selected filter during a review session
+and when refreshing counts.
+
 A custom deck can share its UUID with the notebook from which it was
 created. Keep deck memberships and notebook study groups in separate
 namespaces when counting or starting reviews. Show the custom deck

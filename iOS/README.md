@@ -957,14 +957,15 @@ device builds. The Mac app still builds through Swift Package Manager.
   destination card and use Back to return. Same-notebook text links also
   draw dashed map lines. Removing a text link leaves ordinary card links
   intact. Use **Formatted notes** to edit links in styled notes.
-- **Review** shows nonempty custom decks and notebook study sets. Tap a
-  cover or list row to review the cards due now. When none are due, the
+- **Review** opens on **Custom**, showing your manual and tag-based decks,
+  including empty decks. Choose **Notebooks** for notebook study sets,
+  **All** for nonempty decks and notebooks, or **Due** for sets with cards
+  due now. Tap a populated cover or list row to review. When none are due, the
   whole set opens for practice, just like on Mac. Opening a set updates
   **Recent**. Only grading changes a card’s schedule. Closing restores the shelf search
   and refreshes the due counts. Sort by **Recent** or **Name**, search by
   title, or switch between grid and list without losing your search.
-  Filter by **Due**, **Notebooks**, or **Custom**. Custom includes empty
-  decks. The ellipsis opens a deck editor or its source notebook.
+  The ellipsis opens a deck editor or its source notebook.
 - **Review by Tag** (shown as **Tags** or a tag icon in narrower windows)
   lets you select existing tags or type a future tag such as `#Important`
   and tap **Add**. Tap **Save** to see one custom deck per tag. Existing

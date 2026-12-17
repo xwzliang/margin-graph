@@ -540,6 +540,9 @@ final class MobileTests: XCTestCase {
     tap("Excerpt 30s")
     tap("Back")
     tap("library-Review")
+    XCTAssertTrue(app.staticTexts["No custom decks"].waitForExistence(timeout: 5))
+    tap("Filter review decks")
+    tap("Notebooks")
     tap("Field recording")
     tap("Show Answer")
     tap("Jump to Media")
@@ -1179,6 +1182,14 @@ extension MobileTests {
     tab.tap()
     let deck = app.buttons["Practice"], notebook = app.buttons["Field notes"]
     XCTAssertTrue(deck.waitForExistence(timeout: 10), app.debugDescription)
+    let filter = app.buttons["Filter review decks"]
+    XCTAssertEqual(filter.value as? String, "Custom")
+    XCTAssertTrue(app.buttons["Empty deck"].exists)
+    XCTAssertFalse(notebook.exists)
+    captureNotebookShelf("Default custom review decks")
+    filter.tap()
+    app.scrollViews["review.actions"].firstMatch.buttons["All"].tap()
+    XCTAssertTrue(notebook.waitForExistence(timeout: 5))
     app.buttons["Recent"].tap()
     XCTAssertLessThan(deck.frame.midX, notebook.frame.midX)
     XCTAssertFalse(app.buttons["Empty deck"].exists)
@@ -12651,6 +12662,14 @@ extension MobileTests {
     tab.tap()
     let practice = app.buttons["Practice"], notebook = app.buttons["Field notes"]
     XCTAssertTrue(practice.waitForExistence(timeout: 10))
+    let filter = app.buttons["Filter review decks"], panel = app.scrollViews["review.actions"].firstMatch
+    filter.tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(panel.frame))
+    XCTAssertTrue(panel.buttons["Custom"].isSelected)
+    captureNotebookShelf("Review deck filters")
+    panel.buttons["All"].tap()
+    XCTAssertTrue(notebook.waitForExistence(timeout: 5))
     app.segmentedControls.buttons["Name"].tap()
     for name in ["New deck", "Filter review decks", "Select", "Show review list", "Search review decks",
                  "Manage decks", "Study schedule", "Manage Practice", "Open notebook Field notes"] {
@@ -12664,12 +12683,6 @@ extension MobileTests {
     XCTAssertLessThan(notebook.frame.midY, practice.frame.midY)
     XCTAssertEqual(practice.value as? String, "1 due, 1 card")
     captureNotebookShelf("Review deck list")
-    let filter = app.buttons["Filter review decks"], panel = app.scrollViews["review.actions"].firstMatch
-    filter.tap()
-    XCTAssertTrue(panel.waitForExistence(timeout: 5))
-    XCTAssertTrue(app.frame.contains(panel.frame))
-    captureNotebookShelf("Review deck filters")
-    panel.buttons["All"].tap()
     app.buttons["Select"].tap()
     app.buttons["Select All"].tap()
     XCTAssertTrue(practice.isSelected)
@@ -12770,8 +12783,7 @@ extension MobileTests {
     review.tap()
     let manual = app.buttons["Practice"].firstMatch
     XCTAssertTrue(manual.waitForExistence(timeout: 6))
-    app.buttons["Filter review decks"].tap()
-    app.scrollViews["review.actions"].firstMatch.buttons["Custom"].tap()
+    XCTAssertEqual(app.buttons["Filter review decks"].value as? String, "Custom")
     XCTAssertTrue(tagged.waitForExistence(timeout: 5))
     XCTAssertEqual(tagged.value as? String, "0 due, 0 cards")
     XCTAssertEqual(manual.value as? String, "1 due, 1 card")

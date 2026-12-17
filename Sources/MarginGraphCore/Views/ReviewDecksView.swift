@@ -112,7 +112,7 @@ struct ReviewBrowser<Tools: View>: View {
     let manage: (ReviewDeckItem) -> Void
     let remove: ([CardDeck]) throws -> Void
     @ViewBuilder let tools: () -> Tools
-    @State private var filter = ReviewFilter.all
+    @State private var filter = ReviewFilter.custom
     @State private var list = false
     @State private var selecting = false
     @State private var selected = Set<UUID>()
