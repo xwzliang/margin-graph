@@ -2576,6 +2576,10 @@ against the current card and button frames after the pan.
   A normal tap on a saved highlight instead cycles through matching cards
   and passages in notebook order. Reuse the active passage for a secondary
   click. Test a repeated line, overlapping segments, and wraparound.
+  At the top of a portrait phone, PDFKit can display its edit menu over
+  the same words and receive the second tap. Give a saved note priority
+  over competing single taps only. Check a stationary hold and wait for
+  double-tap recognition before asserting a changed selection.
 - Some imports store emphasis phrases without rectangles. Resolve them within
   the card’s bounds before the first geometry edit. Preserve unrelated marks
   and compare the current emphasis before applying undo. Draw and hit-test the

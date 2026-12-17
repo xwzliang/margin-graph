@@ -226,6 +226,7 @@ struct PDFSurface: UIViewRepresentable {
     context.coordinator.tap.isEnabled = !isLasso
     context.coordinator.action = tapped
     context.coordinator.hasNoteAt = hasNoteAt
+    context.coordinator.hasSavedHighlight = savedHighlight != nil
     context.coordinator.secondaryAction = secondaryClick
     context.coordinator.secondary.isEnabled = !isLasso && selectionAction != nil && secondaryClick != nil
     uiView.textTool = textTool
@@ -272,19 +273,31 @@ struct PDFSurface: UIViewRepresentable {
     @objc private func openMenu(_ sender: UITapGestureRecognizer) {
       secondaryAction?(sender.location(in: sender.view))
     }
+    private var tappingNote = false
+    var hasSavedHighlight = false
+
+    // PDFKit can place its text edit menu across the tapped highlight,
+    // intercepting the next tap near the top edge of a compact reader.
+    private func competingTap(_ other: UIGestureRecognizer) -> Bool {
+      tappingNote && other !== secondary && (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 1
+    }
+
     // PDFKit also recognizes a secondary click to open its text menu.
     // Give saved notes priority, leaving other clicks to PDFKit.
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-      gesture !== secondary || hasNoteAt?(touch.location(in: gesture.view)) == true
+      let hit = hasNoteAt?(touch.location(in: gesture.view)) == true
+      if gesture === secondary { return hit || hasSavedHighlight }
+      tappingNote = hit
+      return true
     }
     func gestureRecognizer(_ gesture: UIGestureRecognizer,
                            shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-      gesture === secondary
+      gesture === secondary || (gesture === tap && competingTap(other))
     }
     func gestureRecognizer(
       _ gestureRecognizer: UIGestureRecognizer,
       shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-    ) -> Bool { gestureRecognizer !== secondary && other !== secondary }
+    ) -> Bool { gestureRecognizer !== secondary && other !== secondary && !competingTap(other) }
     func gestureRecognizer(
       _ gestureRecognizer: UIGestureRecognizer,
       shouldRequireFailureOf other: UIGestureRecognizer
@@ -3364,7 +3377,7 @@ struct Reader: View {
                    covers: { !pages.owners(of: $0).isEmpty },
                    savedHighlight: findingText ? nil : (pdfNoteMenu?.highlight ?? savedHighlight), savedAction: savedAction,
                    noteMenu: { pdfNoteMenu = .init(highlight: $0, anchor: $1) },
-                   hasNoteAt: { !pages.hits(at: $0).isEmpty || savedHighlight != nil },
+                   hasNoteAt: { !pages.hits(at: $0).isEmpty },
                    secondaryClick: { tapPDF(at: $0, secondary: true) },
                    selectionAction: findingText || ink != nil || pdfNoteMenu != nil ? nil : selectionAction) {
           tapPDF(at: $0, documentOnly: !split)

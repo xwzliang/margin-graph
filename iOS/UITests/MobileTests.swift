@@ -12861,6 +12861,30 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testLargeNotebookOverlappingHighlights() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-largeStudy"]
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.waitForExistence(timeout: 20))
+    book.tap()
+    let line = app.otherElements["Field notes"].firstMatch
+    XCTAssertTrue(line.waitForExistence(timeout: 10))
+    let point = line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let bar = app.scrollViews["Saved PDF highlight actions"].firstMatch
+    point.tap()
+    XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    let first = bar.value as? String ?? ""
+    XCTAssertTrue(["Opening note 1", "Opening note 2"].contains(first))
+    for title in [first == "Opening note 1" ? "Opening note 2" : "Opening note 1", first] {
+      point.tap()
+      let change = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", title), object: bar)
+      XCTAssertEqual(XCTWaiter.wait(for: [change], timeout: 5), .completed, String(describing: bar.value))
+      XCTAssertFalse(app.navigationBars["Overlapping highlights"].exists)
+    }
+  }
+
   func testLargeNotebookSplit() throws {
     continueAfterFailure = false
     let device = XCUIDevice.shared
