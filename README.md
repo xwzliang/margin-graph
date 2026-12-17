@@ -17,6 +17,7 @@ The PDF fills the reader. Click or tap unmarked content once to show
 the toolbar and document tabs, then again to hide them. Scrolling keeps
 the controls as they are. Open the three-dot menu at the upper right and
 choose **Split View**, **Three View** or **MindMap Only** under **View Mode**.
+On Mac, **Back** and **Restore Split View** sit beside the document tools.
 
 ## Reviewing cards by tag
 

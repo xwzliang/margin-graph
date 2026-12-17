@@ -19,6 +19,7 @@ public struct MarginNotePDFContainerView: View {
     public var activeDocument: Document?
     public var showsDocumentTabBar: Bool
     public var showsReaderControls: Bool
+    private let navigation: ReaderNavigation?
     public var onPageClick: (() -> Void)?
     public var currentViewMode: NotebookViewMode
     public var onSelectViewMode: ((NotebookViewMode) -> Void)?
@@ -90,6 +91,7 @@ public struct MarginNotePDFContainerView: View {
         activeDocument: Document? = nil,
         showsDocumentTabBar: Bool = false,
         showsReaderControls: Bool = true,
+        navigation: ReaderNavigation? = nil,
         onPageClick: (() -> Void)? = nil,
         currentViewMode: NotebookViewMode = .document,
         onSelectViewMode: ((NotebookViewMode) -> Void)? = nil,
@@ -135,6 +137,7 @@ public struct MarginNotePDFContainerView: View {
         self.activeDocument = activeDocument
         self.showsDocumentTabBar = showsDocumentTabBar
         self.showsReaderControls = showsReaderControls
+        self.navigation = navigation
         self.onPageClick = onPageClick
         self.currentViewMode = currentViewMode
         self.onSelectViewMode = onSelectViewMode
@@ -201,6 +204,7 @@ public struct MarginNotePDFContainerView: View {
 
     @ViewBuilder private var readerControls: some View {
         HStack(spacing: MarginNoteTheme.Toolbar.groupSpacing) {
+            navigation
             ScrollView(.horizontal) {
                 HStack(spacing: MarginNoteTheme.Toolbar.groupSpacing) {
                     // Main Tools Group

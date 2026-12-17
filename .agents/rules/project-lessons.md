@@ -109,6 +109,10 @@ the running Dock tile separately from the on-disk icon.
   - When cleaning up or auditing topics in database sync routines, never query SQLite inside nested loops (e.g. calling `cardsForTopic` inside a topic comparison loop across 400+ topics, resulting in ~190,000 queries). Instead, fetch aggregated counts upfront (e.g. `cardCountsByTopic()`) in a single query and perform comparisons in memory.
 
 ## View State Persistence Across Workspace Collapses & Mode Transitions
+- **Mac Document Only toolbar**
+  - Keep Back and Restore Split View in the existing toolbar, outside the
+    tools scroller, so revealing navigation does not add another row.
+
 - **Document Only controls and PDF gestures**
   - **Trap** A tap recognizer over the workspace can intercept PDF selection,
     highlights, and toolbar actions. Resizing the page after the first click

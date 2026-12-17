@@ -3111,13 +3111,8 @@ struct StudyWorkspaceView: View {
                     .allowsHitTesting(!isReaderOnly)
                     .zIndex((model.activeToolbarOwner == .mindMap && !isDraggingSplitDivider) ? 250 : 0)
 
-                // 3. PDF Pane (always kept mounted, with readerOnlyHeader when readerOnly)
-                VStack(spacing: 0) {
-                    if isReaderOnly && showsReaderControls {
-                        readerOnlyHeader
-                    }
-                    pdfPane
-                }
+                // 3. Keep the document mounted when the other panes collapse.
+                pdfPane
                 .frame(
                     width: isReaderOnly ? totalWidth : currentPDFWidth,
                     height: totalHeight
@@ -3382,14 +3377,7 @@ struct StudyWorkspaceView: View {
 
     private func edgeRestoreHandle(side: EdgeSide) -> some View {
         let isLeading = (side == .leading)
-        return Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                model.workspaceMode = .splitView
-                if let saved = savedSplitPDFWidth {
-                    self.pdfWidth = saved
-                }
-            }
-        } label: {
+        return Button(action: restoreSplit) {
             NotebookDivider.restore(leading: isLeading)
         }
         .buttonStyle(.plain)
@@ -3407,14 +3395,7 @@ struct StudyWorkspaceView: View {
             DragGesture(minimumDistance: 4)
                 .onChanged { gesture in
                     let triggered = isLeading ? (gesture.translation.width > 8) : (gesture.translation.width < -8)
-                    if triggered {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            model.workspaceMode = .splitView
-                            if let saved = savedSplitPDFWidth {
-                                self.pdfWidth = saved
-                            }
-                        }
-                    }
+                    if triggered { restoreSplit() }
                 }
                 .onEnded { _ in
                     NSCursor.arrow.set()
@@ -3423,50 +3404,20 @@ struct StudyWorkspaceView: View {
         )
     }
 
-    private var readerOnlyHeader: some View {
-        HStack(spacing: 12) {
-            Button {
-                model.exitStudyWorkspace()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.secondary)
-                    .frame(width: 26, height: 26)
-                    .enlargedHitTarget(width: 36, height: 32)
-            }
-            .buttonStyle(.plain)
-            .marginNoteTooltip(model.selectedMainTab == .reference ? "Back to Reference" : "Back to Notebooks")
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    model.workspaceMode = .splitView
-                    if let saved = savedSplitPDFWidth {
-                        self.pdfWidth = saved
-                    }
-                }
-            } label: {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.secondary)
-                    .frame(width: 26, height: 26)
-                    .enlargedHitTarget(width: 34, height: 32)
-            }
-            .buttonStyle(.plain)
-            .marginNoteTooltip("Restore Split View")
-
-            Spacer()
-        }
-        .padding(.horizontal, 14)
-        .frame(height: MarginNoteTheme.topToolbarHeight)
-        .background(MarginNoteTheme.headerBarBackground)
-        .overlay(
-            Rectangle()
-                .frame(height: 0.5)
-                .foregroundStyle(MarginNoteTheme.separatorColor),
-            alignment: .bottom
+    private var readerNavigation: ReaderNavigation? {
+        guard model.workspaceMode == .readerOnly else { return nil }
+        return ReaderNavigation(
+            backTitle: model.selectedMainTab == .reference ? "Back to Reference" : "Back to Notebooks",
+            back: model.exitStudyWorkspace,
+            restore: restoreSplit
         )
-        .tooltipContainer()
-        .zIndex(100)
+    }
+
+    private func restoreSplit() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            model.workspaceMode = .splitView
+            if let savedSplitPDFWidth { pdfWidth = savedSplitPDFWidth }
+        }
     }
 
     private var mindMapPane: some View {
@@ -3584,6 +3535,7 @@ struct StudyWorkspaceView: View {
                 activeDocument: model.activeDocument,
                 showsDocumentTabBar: !model.studyDocuments.isEmpty,
                 showsReaderControls: showsReaderControls,
+                navigation: readerNavigation,
                 onPageClick: model.workspaceMode == .readerOnly ? { readerControlsRevealed.toggle() } : nil,
                 currentViewMode: model.workspaceMode.notebookMode,
                 onSelectViewMode: { model.workspaceMode = WorkspaceViewMode($0) },
@@ -3686,6 +3638,7 @@ struct StudyWorkspaceView: View {
                 studyDocuments: model.studyDocuments,
                 mediaStorage: model.mediaStorage,
                 showsHeader: true,
+                navigation: readerNavigation,
                 onSwitchDocument: { doc in
                     model.switchToDocument(doc)
                 },
@@ -3710,6 +3663,7 @@ struct StudyWorkspaceView: View {
             )
         } else {
             VStack(spacing: 12) {
+                readerNavigation
                 Image(systemName: "doc.richtext")
                     .font(.system(size: 40))
                     .foregroundStyle(.secondary)

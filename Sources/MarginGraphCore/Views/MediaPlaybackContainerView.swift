@@ -16,6 +16,7 @@ public struct MediaPlaybackContainerView: View {
     public var onSelectCard: ((UUID) -> Void)?
     public var onOpenBibliography: (() -> Void)?
     public var showsHeader: Bool
+    private let navigation: ReaderNavigation?
 
     @StateObject private var coordinator = MediaPlaybackCoordinator()
     @State private var markInTime: Double? = nil
@@ -33,6 +34,7 @@ public struct MediaPlaybackContainerView: View {
         studyDocuments: [Document] = [],
         mediaStorage: MediaStorage? = nil,
         showsHeader: Bool = true,
+        navigation: ReaderNavigation? = nil,
         onSwitchDocument: ((Document) -> Void)? = nil,
         onCloseDocument: ((Document) -> Void)? = nil,
         onAddDocument: (() -> Void)? = nil,
@@ -47,6 +49,7 @@ public struct MediaPlaybackContainerView: View {
         self.studyDocuments = studyDocuments
         self.mediaStorage = mediaStorage
         self.showsHeader = showsHeader
+        self.navigation = navigation
         self.onSwitchDocument = onSwitchDocument
         self.onCloseDocument = onCloseDocument
         self.onAddDocument = onAddDocument
@@ -147,6 +150,7 @@ public struct MediaPlaybackContainerView: View {
 
     private var headerBar: some View {
         HStack(spacing: 8) {
+            navigation
             // Document Switcher Menu
             Menu {
                 ForEach(studyDocuments, id: \.id) { doc in

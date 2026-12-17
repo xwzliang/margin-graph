@@ -25,6 +25,42 @@ public enum NotebookViewMode: String, CaseIterable {
     public static let outlineShortcut = KeyboardShortcut("o", modifiers: [.command, .option])
 }
 
+#if os(macOS)
+public struct ReaderNavigation: View {
+    let backTitle: String
+    let back: () -> Void
+    let restore: () -> Void
+
+    public init(backTitle: String, back: @escaping () -> Void, restore: @escaping () -> Void) {
+        self.backTitle = backTitle
+        self.back = back
+        self.restore = restore
+    }
+
+    public var body: some View {
+        HStack(spacing: MarginNoteTheme.topToolbarButtonSpacing) {
+            Button(action: back) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 13, weight: .semibold))
+                    .enlargedHitTarget(width: 36, height: 32)
+            }
+            .accessibilityLabel(backTitle)
+            .marginNoteTooltip(backTitle)
+            Button(action: restore) {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 13))
+                    .enlargedHitTarget(width: 34, height: 32)
+            }
+            .accessibilityLabel("Restore Split View")
+            .marginNoteTooltip("Restore Split View")
+            Divider().frame(height: 16)
+        }
+        .foregroundStyle(.secondary)
+        .buttonStyle(.plain)
+    }
+}
+#endif
+
 /// Keep the primary notebook commands in the same order on both platforms.
 /// A touch host can append a single entry for actions from other Mac menus.
 public struct StudyToolbarMenu: View {
