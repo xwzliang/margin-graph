@@ -321,15 +321,18 @@ public final class MarginNoteImporter {
             }
 
             let md5 = first(row, ["ZMD5LONG", "ZMD5", "ZBOOKMD5", "ZMD5STRING"]) ?? rawKey
-            var totalPages = Int(first(row, ["ZTOTALPAGES", "ZPAGECOUNT"]) ?? "0") ?? 0
-            if totalPages <= 0 {
-                if let maxPage = noteMaxPages[md5], maxPage > 0 {
-                    totalPages = maxPage + 1
-                } else if copyDocuments && FileManager.default.fileExists(atPath: filePath), let doc = PDFKit.PDFDocument(url: URL(fileURLWithPath: filePath)) {
-                    totalPages = doc.pageCount
-                } else {
-                    totalPages = 1
-                }
+            // The last annotation is only a lower bound. Inspect imported PDFs
+            // without opening every file in an in-place network backup.
+            let lowerExt = (filePath as NSString).pathExtension.lowercased()
+            let totalPages: Int
+            if lowerExt == "pdf", copyDocuments || packagedDocument != nil,
+               FileManager.default.fileExists(atPath: filePath),
+               let pdf = PDFKit.PDFDocument(url: URL(fileURLWithPath: filePath)), pdf.pageCount > 0 {
+                totalPages = pdf.pageCount
+            } else if let count = first(row, ["ZTOTALPAGES", "ZPAGECOUNT"]).flatMap(Int.init), count > 0 {
+                totalPages = count
+            } else {
+                totalPages = (noteMaxPages[md5] ?? 0) + 1
             }
 
             #if os(macOS)
@@ -339,7 +342,6 @@ public final class MarginNoteImporter {
             }
             #endif
 
-            let lowerExt = (filePath as NSString).pathExtension.lowercased()
             let docType: String
             if ["mp4", "mov", "m4v", "mkv", "avi", "webm"].contains(lowerExt) {
                 docType = "video"

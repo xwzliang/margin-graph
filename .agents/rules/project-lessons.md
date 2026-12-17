@@ -4838,6 +4838,15 @@ the selected image and its row against the overview. A short branch in a
 tall pane cannot reach the overview even at the end of the scroll range,
 so verify that the full panel stays open there.
 
+### Page counts in MarginNote packages
+
+Some packages supply a ZBOOKCONFIG row without a page count. The last
+ZENDPAGE only identifies the last annotated page. Read the physical count
+from an available imported PDF before considering native metadata or the
+annotation estimate. Keep in-place backup discovery lightweight. Test an
+unannotated tail and a missing file. A matching cloud checksum proves
+file integrity even when an older catalog has the wrong count.
+
 ## Selective OpenCloud sync
 
 - On OpenCloud 9.3 with CIFS blob storage, an immediate GET after PUT

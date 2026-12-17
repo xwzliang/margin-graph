@@ -1,9 +1,49 @@
 import XCTest
 import SQLite3
 import AppKit
+import PDFKit
 @testable import MarginGraphCore
 
 final class MarginNoteImporterTests: XCTestCase {
+    func testPDFPageCountIncludesUnannotatedPagesAndFallsBackWhenMissing() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pdfURL = folder.appendingPathComponent("Chapters.pdf")
+        let pdf = PDFDocument()
+        for i in 0..<441 { pdf.insert(PDFPage(), at: i) }
+        XCTAssertTrue(pdf.write(to: pdfURL))
+
+        let source = try Database(inMemory: true)
+        try source.execute("""
+            CREATE TABLE ZBOOKCONFIG(ZFILEPATH TEXT, ZMD5 TEXT, ZTOTALPAGES INTEGER);
+            CREATE TABLE ZBOOKNOTE(ZNOTEID TEXT, ZBOOKMD5 TEXT, ZENDPAGE INTEGER);
+            INSERT INTO ZBOOKCONFIG VALUES('\(pdfURL.path)', 'chapters', NULL);
+            WITH RECURSIVE notes(i) AS (
+                SELECT 0 UNION ALL SELECT i+1 FROM notes WHERE i<563
+            )
+            INSERT INTO ZBOOKNOTE SELECT printf('00000000-0000-4000-8000-%012d',i),
+                                         'chapters', 1 + i%410 FROM notes;
+            """)
+        func count() throws -> Int {
+            let notes = folder.appendingPathComponent(UUID().uuidString + ".sqlite")
+            try source.withStatement("VACUUM INTO ?") { statement in
+                source.bind(notes.path, to: 1, in: statement)
+                try source.requireDone(statement)
+            }
+            let importer = MarginNoteImporter(url: notes, documentsDestinationDirectory: folder)
+            let files = FileManager.default.fileExists(atPath: pdfURL.path) ? [pdfURL] : []
+            return try XCTUnwrap(importer.readDatabase(from: notes, extractedDocuments: files).documents.first).totalPages
+        }
+        XCTAssertEqual(try count(), 441)
+        try source.execute("UPDATE ZBOOKCONFIG SET ZTOTALPAGES=420")
+        XCTAssertEqual(try count(), 441)
+        try FileManager.default.removeItem(at: pdfURL)
+        XCTAssertEqual(try count(), 420)
+        try source.execute("UPDATE ZBOOKCONFIG SET ZTOTALPAGES=NULL")
+        XCTAssertEqual(try count(), 410)
+    }
+
     func testOriginalImageKeysFollowNativeIDsAndPicturePrecedence() throws {
         let db = try Database(inMemory: true)
         let a = UUID(), b = UUID(), c = UUID()
