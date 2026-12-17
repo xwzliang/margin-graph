@@ -192,7 +192,7 @@ struct MapCardEdit {
         try db.restoreMembership(card: id, deck: deck, date: date)
         if let initialReview, try db.reviewItem(cardId: id) == nil { try db.insertReviewItem(initialReview) }
       } else {
-        try db.removeCardsFromDeck(cardIds: [id], deckId: deck)
+        try db.deleteDeckMembership(cardId: id, deckId: deck)
         // Never remove a pre-existing schedule or progress made since saving.
         if let initialReview, memberships.count == 1, try db.reviewItem(cardId: id) == initialReview {
           try db.withStatement("DELETE FROM review_items WHERE card_id=?") { statement in

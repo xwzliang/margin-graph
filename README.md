@@ -29,6 +29,7 @@ that tag. Matching ignores capitalization and the leading `#`. Use the
 card’s Tags field. Hashtags in note text alone do not count.
 
 Removing a tracked tag from a card removes it from that tag’s deck only.
+Removing the card from that deck also clears the matching tag on the card.
 The card keeps its review history and due date, even if it leaves its
 last deck. Adding the tag again restores it to the deck with that history.
 

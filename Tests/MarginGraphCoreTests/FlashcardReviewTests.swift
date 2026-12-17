@@ -232,14 +232,82 @@ extension FlashcardReviewTests {
         XCTAssertEqual(try db.dueCardsForDeck(deckId: important).count, 2)
         XCTAssertEqual(try db.reviewItem(cardId: new.id), firstSchedule)
         try db.removeCardsFromDeck(cardIds: [other.id], deckId: important)
+        other = try XCTUnwrap(db.getCard(id: other.id))
+        XCTAssertEqual(other.tags, ["Unimportant"])
         other.notesText = "Unrelated edit"
         try db.updateCard(other)
         XCTAssertFalse(try db.reviewDeckMembers(important).contains(other.id))
-        other.tags = []
-        try db.updateCard(other)
-        other.tags = ["Important"]
+        other.tags.append("Important")
         try db.updateCard(other)
         XCTAssertTrue(try db.reviewDeckMembers(important).contains(other.id))
+    }
+
+    func testDeckRemovalClearsOnlyItsLinkedTagAndKeepsHistory() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Reading")
+        try db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, notesText: "#Important", tags: ["#Important", "Later", "IMPORTANT", "Unimportant"])
+        let second = NoteCard(topicId: topic.id, notesText: "Second", tags: ["important"])
+        try db.insertCard(card)
+        try db.insertCard(second)
+        try db.saveReviewTags(["Important", "Later"], original: [:])
+        let rules = try db.reviewTags().enabled
+        let important = try XCTUnwrap(rules["important"])
+        let later = try XCTUnwrap(rules["later"])
+        let manual = try db.createDeck(title: "#Important")
+        try db.addCardsToDeck(cardIds: [card.id], deckId: manual.id)
+        try db.removeCardsFromDeck(cardIds: [card.id], deckId: manual.id)
+        XCTAssertEqual(try db.getCard(id: card.id)?.tags, card.tags)
+
+        _ = try db.recordCardReview(id: card.id, quality: ReviewGrade.good.rawValue)
+        let history = try XCTUnwrap(db.reviewItem(cardId: card.id))
+        let lastDeckHistory = try XCTUnwrap(db.reviewItem(cardId: second.id))
+        var renamed = try XCTUnwrap(db.getDeck(id: important))
+        renamed.title = "Priority"
+        try db.updateDeck(renamed)
+        try db.saveReviewDeck(renamed, title: renamed.title, original: [card.id, second.id], members: [])
+        XCTAssertTrue(try db.reviewDeckMembers(important).isEmpty)
+        XCTAssertEqual(try db.reviewDeckMembers(later), [card.id])
+        var edited = try XCTUnwrap(db.getCard(id: card.id))
+        XCTAssertEqual(edited.tags, ["Later", "Unimportant"])
+        XCTAssertEqual(edited.notesText, card.notesText)
+        XCTAssertEqual(try db.getCard(id: second.id)?.tags, [])
+        XCTAssertEqual(try db.reviewItem(cardId: card.id), history)
+        XCTAssertEqual(try db.reviewItem(cardId: second.id), lastDeckHistory)
+
+        edited.tags.append("Important")
+        try db.updateCard(edited)
+        XCTAssertEqual(try db.reviewDeckMembers(important), [card.id])
+        XCTAssertEqual(try db.reviewItem(cardId: card.id), history)
+        try db.saveReviewTags(["Later"], original: rules)
+        try db.removeCardsFromDeck(cardIds: [card.id], deckId: important)
+        XCTAssertEqual(try db.getCard(id: card.id)?.tags, edited.tags)
+        try db.saveReviewTags(["Later", "Important"], original: ["later": later])
+        try db.deleteDeck(id: important)
+        XCTAssertEqual(try db.getCard(id: card.id)?.tags, edited.tags)
+    }
+
+    func testDeckRemovalRollsBackMembershipAndTagsTogether() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Atomic removal")
+        try db.insertTopic(topic)
+        try db.saveReviewTags(["Important"], original: [:])
+        let deck = try XCTUnwrap(db.reviewTags().enabled["important"])
+        let first = NoteCard(topicId: topic.id, notesText: "First", tags: ["Important"])
+        let second = NoteCard(topicId: topic.id, notesText: "Second", tags: ["Important"])
+        try db.insertCard(first)
+        try db.insertCard(second)
+        try db.execute("""
+            CREATE TRIGGER reject_tag BEFORE UPDATE OF tags ON cards WHEN OLD.notes_text='Second'
+            BEGIN SELECT RAISE(ABORT, 'test'); END
+            """)
+        let ids = [first.id, second.id]
+        XCTAssertThrowsError(try db.removeCardsFromDeck(cardIds: ids, deckId: deck))
+        XCTAssertEqual(try db.reviewDeckMembers(deck), Set(ids))
+        for id in ids { XCTAssertEqual(try db.getCard(id: id)?.tags, ["Important"]) }
+        try db.deleteDeckMembership(cardId: first.id, deckId: deck)
+        try db.removeCardsFromDeck(cardIds: [first.id], deckId: deck)
+        XCTAssertEqual(try db.getCard(id: first.id)?.tags, first.tags)
     }
 
     func testRemovingReviewTagsKeepsOtherDecksAndGradedSchedule() throws {

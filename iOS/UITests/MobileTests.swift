@@ -12647,6 +12647,14 @@ extension MobileTests {
 
 extension MobileTests {
   func testRemoveReviewTagFromCard() {
+    checkReviewTagRemoval(fromDeck: false)
+  }
+
+  func testRemoveCardFromTagDeck() {
+    checkReviewTagRemoval(fromDeck: true)
+  }
+
+  private func checkReviewTagRemoval(fromDeck: Bool) {
     continueAfterFailure = false
     let device = XCUIDevice.shared, prior = device.orientation
     device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
@@ -12665,13 +12673,30 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Manage #practice"].waitForExistence(timeout: 6))
     XCTAssertEqual(tagged.value as? String, "1 due, 1 card")
 
+    if fromDeck {
+      app.buttons["Manage #practice"].tap()
+      let member = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Active recall")).firstMatch
+      XCTAssertTrue(member.waitForExistence(timeout: 6))
+      member.swipeLeft()
+      let remove = app.buttons["Remove"].firstMatch
+      if remove.waitForExistence(timeout: 2) { remove.tap() }
+      XCTAssertTrue(member.waitForNonExistence(timeout: 5))
+      app.navigationBars["#practice"].buttons.element(boundBy: 0).tap()
+    }
     app.buttons["library-Document"].tap()
     app.buttons["book-Field notes"].tap()
     chooseStudyMode("Map", in: app)
     app.buttons["Active recall"].firstMatch.tap()
     openSelectedEditor(app)
-    tapCardEditorButton("Remove tag practice", in: app)
-    app.buttons["Save"].firstMatch.tap()
+    if fromDeck {
+      XCTAssertTrue(app.textFields["Add tag..."].waitForExistence(timeout: 5))
+      XCTAssertFalse(app.buttons["Remove tag practice"].exists)
+      captureNotebookShelf("Card after removal from tag deck")
+      app.buttons["Cancel"].firstMatch.tap()
+    } else {
+      tapCardEditorButton("Remove tag practice", in: app)
+      app.buttons["Save"].firstMatch.tap()
+    }
     XCTAssertTrue(app.navigationBars["Edit Card"].waitForNonExistence(timeout: 5))
     app.buttons["Back"].firstMatch.tap()
     XCTAssertTrue(review.waitForExistence(timeout: 6))

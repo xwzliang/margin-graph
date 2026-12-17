@@ -112,12 +112,36 @@ public extension Database {
     }
 
     func removeCardsFromDeck(cardIds: [UUID], deckId: UUID) throws {
-        for cardId in cardIds {
-            try withStatement("DELETE FROM deck_cards WHERE deck_id = ? AND card_id = ?") { stmt in
-                bind(deckId.uuidString, to: 1, in: stmt)
-                bind(cardId.uuidString, to: 2, in: stmt)
-                try requireDone(stmt)
+        guard !cardIds.isEmpty else { return }
+        try withReviewTagSavepoint {
+            let key = try reviewTagRules().first { $0.value.deck == deckId && $0.value.enabled }?.key
+            for cardId in cardIds {
+                guard try deleteDeckMembership(cardId: cardId, deckId: deckId),
+                      let key, let tags = try storedCardTags(cardId) else { continue }
+                let remaining = tags.filter { ReviewTags.key($0) != key }
+                guard remaining.count != tags.count else { continue }
+                // Change only the source tag. Other edits and the card's
+                // schedule survive removal, even from its last deck.
+                let json = String(decoding: try JSONEncoder().encode(remaining), as: UTF8.self)
+                try withStatement("UPDATE cards SET tags=?, updated_at=? WHERE id=?") { stmt in
+                    bind(json, to: 1, in: stmt)
+                    bind(Date().timeIntervalSince1970, to: 2, in: stmt)
+                    bind(cardId.uuidString, to: 3, in: stmt)
+                    try requireDone(stmt)
+                }
             }
+        }
+    }
+
+    // Card edits and history replay already own the tag values. Only an
+    // explicit removal from the deck should propagate back to the card.
+    @discardableResult
+    internal func deleteDeckMembership(cardId: UUID, deckId: UUID) throws -> Bool {
+        try withStatement("DELETE FROM deck_cards WHERE deck_id = ? AND card_id = ?") { stmt in
+            bind(deckId.uuidString, to: 1, in: stmt)
+            bind(cardId.uuidString, to: 2, in: stmt)
+            try requireDone(stmt)
+            return sqlite3_changes(sqlite3_db_handle(stmt)) > 0
         }
     }
 
@@ -375,13 +399,9 @@ extension Database {
         }
     }
 
-    func reviewDeckChanges(for card: NoteCard) throws -> (added: [UUID], removed: [UUID]) {
-        let active = try reviewTagRules().filter { $0.value.enabled }
-        guard !active.isEmpty else { return ([], []) }
-        // Compare tags before the upsert, including when the last tag was
-        // cleared. Avoid decoding the full card and its annotations on every save.
-        let previous = try withStatement("SELECT tags FROM cards WHERE id=?") { statement -> [String]? in
-            bind(card.id.uuidString, to: 1, in: statement)
+    private func storedCardTags(_ id: UUID) throws -> [String]? {
+        try withStatement("SELECT tags FROM cards WHERE id=?") { statement in
+            bind(id.uuidString, to: 1, in: statement)
             switch sqlite3_step(statement) {
             case SQLITE_DONE: return nil
             case SQLITE_ROW:
@@ -390,6 +410,14 @@ extension Database {
             default: throw DatabaseError.sqlite("Could not read the card’s tags.")
             }
         }
+    }
+
+    func reviewDeckChanges(for card: NoteCard) throws -> (added: [UUID], removed: [UUID]) {
+        let active = try reviewTagRules().filter { $0.value.enabled }
+        guard !active.isEmpty else { return ([], []) }
+        // Compare tags before the upsert, including when the last tag was
+        // cleared. Avoid decoding the full card and its annotations on every save.
+        let previous = try storedCardTags(card.id)
         // Only changes to a tag affect its deck. Unrelated saves must still
         // respect manual deck edits and tags with equivalent spellings.
         let old = Set((previous ?? []).map(ReviewTags.key))

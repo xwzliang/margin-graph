@@ -1100,20 +1100,27 @@ public final class Database: @unchecked Sendable {
         return "INSERT INTO cards(\(columns.joined(separator: ","))) VALUES(\(values)) ON CONFLICT(id) DO UPDATE SET \(updates)"
     }()
 
-    private func writeCard(_ card: NoteCard) throws {
+    // Both card saves and explicit deck removals may run inside a larger
+    // editor or importer transaction. Keep each tag change atomic either way.
+    func withReviewTagSavepoint(_ changes: () throws -> Void) throws {
         try withDatabaseLock {
-            // A card editor or importer may already own the transaction.
             try execute("SAVEPOINT tagged_card")
             do {
-                let decks = try reviewDeckChanges(for: card)
-                try writeCardSnapshot(card)
-                for deck in decks.removed { try removeCardsFromDeck(cardIds: [card.id], deckId: deck) }
-                for deck in decks.added { try addCardsToDeck(cardIds: [card.id], deckId: deck) }
+                try changes()
                 try execute("RELEASE tagged_card")
             } catch {
                 try? execute("ROLLBACK TO tagged_card; RELEASE tagged_card")
                 throw error
             }
+        }
+    }
+
+    private func writeCard(_ card: NoteCard) throws {
+        try withReviewTagSavepoint {
+            let decks = try reviewDeckChanges(for: card)
+            try writeCardSnapshot(card)
+            for deck in decks.removed { try deleteDeckMembership(cardId: card.id, deckId: deck) }
+            for deck in decks.added { try addCardsToDeck(cardIds: [card.id], deckId: deck) }
         }
     }
 

@@ -966,7 +966,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   and tap **Add**. Tap **Save** to see one custom deck per tag. Existing
   matches across this library and newly tagged cards join automatically.
   Removing a tracked tag in the card’s Tags field removes the card from
-  that deck only. The card keeps its review history and due date.
+  that deck only. Swiping to remove a card from its tag deck also clears
+  the matching tag. The card keeps its review history and due date.
   Unchecking a tag in **Review by Tag** pauses automatic changes and keeps
   the deck and review progress. Rechecking it adds missed cards.
 - **Select** lets you delete custom decks while keeping their notebook

@@ -4692,6 +4692,13 @@ with their timestamps without firing the rules again. During library
 moves, copy the existing schedule before enrolling the card so a fresh
 due date cannot replace the original progress.
 
+Explicit removal from an active tag deck also clears the matching card
+tag. Look up the rule by deck ID and update the tag list only if a
+membership was actually deleted. Keep the batch in one savepoint.
+Card edits and history replay already supply their own tags, so use
+the membership-only delete there. Deck deletion and paused rules must
+leave the source tags alone.
+
 Read custom deck metadata and review counts in the same transaction.
 Adding a card advances the deck timestamp. A copy from before the add is
 stale even if its name has not changed. Refresh that snapshot before a
