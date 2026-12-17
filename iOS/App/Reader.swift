@@ -393,8 +393,35 @@ private struct PageCards: Identifiable {
   let id = UUID()
   let title: String
   let cards: [NoteCard]
-  var hit: (page: Int, point: CGPoint)?
-  var menuAnchor: CGPoint?
+}
+
+// Pages supplies exact hits (or its touch-tolerance fallback). Walk them
+// in notebook and passage order, independent of Set iteration or line count.
+struct PDFNoteHit {
+  let card: NoteCard
+  let segment: UUID?
+
+  static func pick(cards: [NoteCard], ids: Set<UUID>, page: Int, point: CGPoint,
+                   tolerance: CGFloat, selected: UUID?, passage: UUID?, advance: Bool) -> Self? {
+    var matches: [Self] = []
+    for card in cards where ids.contains(card.id) {
+      let start = matches.count
+      for inset in [CGFloat.zero, -tolerance] {
+        for part in card.excerptSegments where part.rects.contains(where: { line in
+          guard line.page == page else { return false }
+          if let path = line.lassoPath { return path.contains(point, using: .evenOdd) }
+          return line.bounds.insetBy(dx: inset, dy: inset).contains(point)
+        }) {
+          matches.append(Self(card: card, segment: part.id))
+        }
+        if matches.count > start { break }
+      }
+      if matches.count == start { matches.append(Self(card: card, segment: nil)) }
+    }
+    guard let index = matches.firstIndex(where: { $0.card.id == selected && $0.segment == passage })
+    else { return matches.first }
+    return matches[advance ? (index + 1) % matches.count : index]
+  }
 }
 
 @MainActor final class NotebookPDFView: PDFView {
@@ -2033,9 +2060,7 @@ struct Reader: View {
       NavigationStack {
         List(group.cards) { card in
           Button {
-            if let anchor = group.menuAnchor { openNoteMenu(card, hit: group.hit, anchor: anchor) }
-            else if let hit = group.hit { showSaved(card, hit: hit) }
-            else { pickedCard = card }
+            pickedCard = card
             pageCards = nil
           } label: {
             HStack {
@@ -3102,25 +3127,15 @@ struct Reader: View {
     return parts.first { $0.id == passageID } ?? parts.first
   }
 
-  private func showSaved(_ card: NoteCard, hit: (page: Int, point: CGPoint)? = nil) {
+  private func showSaved(_ card: NoteCard, segment: UUID? = nil) {
     tappedEmphasis = nil
     pages.view.clearSelection()
     // PDF jumps must also reveal a folded card or the first card, which
     // is already the map's navigation fallback even without a selection.
     focusMapCard(card.id)
     mapActions = MapActions(rowID: card.id)
-    passageID = hit.flatMap { segmentID(in: card, at: $0) }
+    passageID = segment
     pdfToolbarID = card.id
-  }
-
-  private func segmentID(in card: NoteCard, at hit: (page: Int, point: CGPoint)) -> UUID? {
-    let tolerance = 5 / max(pages.view.scaleFactor, 0.01)
-    for inset in [CGFloat.zero, -tolerance] {
-      if let part = card.excerptSegments.first(where: { part in
-        part.rects.contains { $0.page == hit.page && $0.bounds.insetBy(dx: inset, dy: inset).contains(hit.point) }
-      }) { return part.id }
-    }
-    return nil
   }
 
   private func showEmphasis(_ edit: PassageEmphasisEdit) {
@@ -3147,9 +3162,8 @@ struct Reader: View {
     return resolved.isEmpty ? nil : SavedPDFHighlight(card: card, segment: card.excerptSegments.count > 1 ? part?.id : nil, lines: resolved)
   }
 
-  private func openNoteMenu(_ card: NoteCard, hit: (page: Int, point: CGPoint)?, anchor: CGPoint) {
+  private func openNoteMenu(_ card: NoteCard, segment: UUID?, anchor: CGPoint) {
     guard let pdf = pages.view.document, let book = pages.book, highlightSource(card)?.id == book.id else { return }
-    let segment = hit.flatMap { segmentID(in: card, at: $0) } ?? (selected == card.id ? passageID : nil)
     if let note = highlight(for: card, segment: segment, in: pdf) {
       pdfNoteMenu = .init(highlight: note, anchor: anchor)
     }
@@ -3178,7 +3192,7 @@ struct Reader: View {
     guard !ids.isEmpty, let page = pages.view.page(for: point, nearest: false) else {
       if secondary {
         if let card = cards.first(where: { $0.id == selected }) {
-          openNoteMenu(card, hit: nil, anchor: point)
+          openNoteMenu(card, segment: passageID, anchor: point)
         }
       } else {
         NotificationCenter.default.post(name: .readerPageActivity, object: pages.view)
@@ -3192,15 +3206,13 @@ struct Reader: View {
       }
       return
     }
-    let hit = (page: pdf.index(for: page), point: pages.view.convert(point, to: page))
-    let matches = cards.filter { ids.contains($0.id) }
-    if matches.count == 1, let card = matches.first {
-      if secondary { openNoteMenu(card, hit: hit, anchor: point) }
-      else { showSaved(card, hit: hit) }
-    } else if !matches.isEmpty {
-      pageCards = PageCards(title: "Overlapping highlights", cards: matches, hit: hit,
-                            menuAnchor: secondary ? point : nil)
-    }
+    guard let hit = PDFNoteHit.pick(
+      cards: cards, ids: ids, page: pdf.index(for: page), point: pages.view.convert(point, to: page),
+      tolerance: 5 / max(pages.view.scaleFactor, 0.01), selected: pdfToolbarID,
+      passage: passageID, advance: !secondary
+    ) else { return }
+    if secondary { openNoteMenu(hit.card, segment: hit.segment, anchor: point) }
+    else { showSaved(hit.card, segment: hit.segment) }
   }
 
   private func savedAction(_ highlight: SavedPDFHighlight, _ command: PDFSelectionCommand) {

@@ -2572,7 +2572,10 @@ against the current card and button frames after the pan.
   for the reader counter and its page-card list.
 - Match the selected PDF text against a card’s document and per-line passage
   bounds. The same words may appear elsewhere on a page or in another card.
-  When highlights overlap, let the reader choose the owner before changing it.
+  When applying emphasis, let the reader choose the owner before changing it.
+  A normal tap on a saved highlight instead cycles through matching cards
+  and passages in notebook order. Reuse the active passage for a secondary
+  click. Test a repeated line, overlapping segments, and wraparound.
 - Some imports store emphasis phrases without rectangles. Resolve them within
   the card’s bounds before the first geometry edit. Preserve unrelated marks
   and compare the current emphasis before applying undo. Draw and hit-test the

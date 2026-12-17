@@ -486,7 +486,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   Deleting a card reveals those marks again and lets you reimport them.
   Older single cards rely on their original regions and comment to match.
 - Tap a saved highlight to select its card without leaving the current page.
-  When highlights overlap, choose a card from the list. **Document Options → More document actions → Cards on
+  When highlights overlap, tap the shared area again to select the next passage.
+  After the last one, another tap returns to the first. **Document Options → More document actions → Cards on
   this page** also includes page notes and image excerpts. Opening a card
   from the map or outline brings its first highlighted line into view.
 - For a PDF, use **Document Options → Replace PDF…** to switch the source in every

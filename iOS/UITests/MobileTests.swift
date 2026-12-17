@@ -748,8 +748,24 @@ final class MobileTests: XCTestCase {
     tap("Save")
     XCTAssertTrue(app.navigationBars["New card"].waitForNonExistence(timeout: 5))
     word.tap()
-    XCTAssertTrue(app.navigationBars["Overlapping highlights"].waitForExistence(timeout: 5), app.debugDescription)
-    tapPresentedCard("Second excerpt", in: app)
+    let saved = app.scrollViews["Saved PDF highlight actions"].firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.navigationBars["Overlapping highlights"].exists)
+    // The single-tap recognizer waits for PDFKit's double tap to fail.
+    func expectPassage(_ title: String) {
+      let change = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", title), object: saved)
+      XCTAssertEqual(XCTWaiter.wait(for: [change], timeout: 5), .completed, String(describing: saved.value))
+    }
+    let first = saved.value as? String ?? ""
+    XCTAssertTrue(["Active recall", "Second excerpt"].contains(first))
+    word.tap()
+    expectPassage(first == "Active recall" ? "Second excerpt" : "Active recall")
+    word.tap()
+    expectPassage(first)
+    if first != "Second excerpt" {
+      word.tap()
+      expectPassage("Second excerpt")
+    }
     tapSelectionAction("Edit Card", in: app, toolbar: "Saved PDF highlight actions")
     XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
     XCTAssertEqual(app.textViews["Title"].value as? String, "Second excerpt")

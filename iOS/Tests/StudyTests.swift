@@ -2479,6 +2479,29 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  func testOverlappingPassagesCycleInNotebookOrder() throws {
+    let topic = UUID()
+    let line = HighlightRect(page: 409, x: 10, y: 30, width: 75, height: 20)
+    let a = ExcerptSegment(rects: [line, line])
+    let b = ExcerptSegment(rects: [line])
+    let first = NoteCard(topicId: topic, excerptSegments: [a, b])
+    let second = NoteCard(topicId: topic, highlightRects: [line])
+    let cards = (0..<562).map { NoteCard(topicId: topic, startPage: $0 % 410) } + [first, second]
+    func pick(_ current: PDFNoteHit? = nil, advance: Bool = true) throws -> PDFNoteHit {
+      try XCTUnwrap(PDFNoteHit.pick(cards: cards, ids: [second.id, first.id], page: 409,
+        point: CGPoint(x: 25, y: 32), tolerance: 5, selected: current?.card.id,
+        passage: current?.segment, advance: advance))
+    }
+    let one = try pick()
+    XCTAssertEqual(one.segment, a.id)
+    let two = try pick(one)
+    XCTAssertEqual(two.segment, b.id)
+    XCTAssertEqual(try pick(two, advance: false).segment, b.id)
+    let three = try pick(two)
+    XCTAssertEqual(three.card.id, second.id)
+    XCTAssertEqual(try pick(three).segment, a.id)
+  }
+
   @MainActor func testPageCardsAndHighlightNavigation() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

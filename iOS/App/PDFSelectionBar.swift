@@ -263,6 +263,7 @@ struct PDFNoteMenu: View {
       return
     }
     // The action view has stable identity while the selection moves or the reader redraws.
+    strip.accessibilityValue = showingSaved ? saved?.card.heading : nil
     strip.accessibilityIdentifier = showingSaved
       ? (saved?.emphasis == nil ? "Saved PDF highlight actions" : "PDF emphasis actions")
       : "PDF selection actions"
