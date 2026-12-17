@@ -39,8 +39,25 @@ final class AppModel: ObservableObject {
     @Published var isExportingOrg = false
     @Published private(set) var pdfUpdateStatus: String?
     @Published var isInStudyWorkspace: Bool = false
-    @Published var isOutlineVisible: Bool = false
     @Published var workspaceMode: WorkspaceViewMode = .splitView
+    var isOutlineVisible: Bool { workspaceMode == .threeView }
+
+    func selectWorkspaceMode(_ mode: WorkspaceViewMode) {
+        workspaceMode = mode
+        if isInStudyWorkspace { mode.notebookMode.remember() }
+    }
+
+    func toggleOutline() {
+        selectWorkspaceMode(isOutlineVisible ? .splitView : .threeView)
+    }
+
+    private func presentWorkspace() {
+        let preferred = NotebookViewMode.lastSelection() ?? .split
+        // A notebook without an attachment still needs the map and Attach action.
+        workspaceMode = preferred == .document && activeDocument == nil ? .splitView : WorkspaceViewMode(preferred)
+        isInStudyWorkspace = true
+    }
+
     @Published var isShelfSearchPresented: Bool = false
     @Published var shelfSearchQuery: String = ""
 
@@ -487,8 +504,7 @@ final class AppModel: ObservableObject {
         reloadLibrary()
 
         selectTopic(topic)
-        workspaceMode = .splitView
-        isInStudyWorkspace = true
+        presentWorkspace()
     }
 
     func exitStudyWorkspace() {
@@ -522,8 +538,7 @@ final class AppModel: ObservableObject {
             switchToDocument(document, clearSelection: false)
             reloadStudySet()
         }
-        workspaceMode = .splitView
-        isInStudyWorkspace = true
+        presentWorkspace()
     }
 
     func createTopic() {
@@ -1423,8 +1438,7 @@ final class AppModel: ObservableObject {
             documentBookmarks = workspace.bookmarks
             updateStudySet(from: workspace.studySet)
             reloadDocumentCards()
-            workspaceMode = .splitView
-            isInStudyWorkspace = true
+            presentWorkspace()
         } catch {
             let alert = NSAlert(error: error)
             alert.runModal()
@@ -3035,7 +3049,7 @@ struct StudyWorkspaceView: View {
 
             let isReaderOnly = model.workspaceMode == .readerOnly
             let isMindMapOnly = model.workspaceMode == .mindMapOnly
-            let showOutline = (model.workspaceMode == .threeView || (model.workspaceMode == .splitView && model.isOutlineVisible)) && !isReaderOnly && !isMindMapOnly
+            let showOutline = model.isOutlineVisible
             let currentOutlineWidth = showOutline ? outlineWidth : 0
             let availableMainWidth = max(680, totalWidth - currentOutlineWidth)
 
@@ -3330,7 +3344,7 @@ struct StudyWorkspaceView: View {
                 guard !isDraggingSplitDivider else { return }
                 savedSplitPDFWidth = currentPDFWidth
                 withAnimation(.easeInOut(duration: 0.2)) {
-                    model.workspaceMode = .readerOnly
+                    model.selectWorkspaceMode(.readerOnly)
                 }
             } label: {
                 NotebookDivider.arrow("chevron.left")
@@ -3343,7 +3357,7 @@ struct StudyWorkspaceView: View {
                 guard !isDraggingSplitDivider else { return }
                 savedSplitPDFWidth = currentPDFWidth
                 withAnimation(.easeInOut(duration: 0.2)) {
-                    model.workspaceMode = .mindMapOnly
+                    model.selectWorkspaceMode(.mindMapOnly)
                 }
             } label: {
                 NotebookDivider.arrow("chevron.right")
@@ -3415,7 +3429,7 @@ struct StudyWorkspaceView: View {
 
     private func restoreSplit() {
         withAnimation(.easeInOut(duration: 0.2)) {
-            model.workspaceMode = .splitView
+            model.selectWorkspaceMode(.splitView)
             if let savedSplitPDFWidth { pdfWidth = savedSplitPDFWidth }
         }
     }
@@ -3538,7 +3552,7 @@ struct StudyWorkspaceView: View {
                 navigation: readerNavigation,
                 onPageClick: model.workspaceMode == .readerOnly ? { readerControlsRevealed.toggle() } : nil,
                 currentViewMode: model.workspaceMode.notebookMode,
-                onSelectViewMode: { model.workspaceMode = WorkspaceViewMode($0) },
+                onSelectViewMode: { model.selectWorkspaceMode(WorkspaceViewMode($0)) },
                 bookmarks: model.documentBookmarks,
                 initialPageIndex: model.documentCurrentPage[manager.md5] ?? model.activeDocument?.lastPageIndex ?? 0,
                 initialPageOffsetY: model.documentPageOffsets[manager.md5] ?? model.activeDocument?.lastPageOffsetY ?? 0.0,
@@ -4191,29 +4205,29 @@ struct MarginGraphApp: App {
 
             CommandMenu("View") {
                 Button(NotebookViewMode.document.rawValue) {
-                    model.workspaceMode = .readerOnly
+                    model.selectWorkspaceMode(.readerOnly)
                 }
                 .keyboardShortcut(NotebookViewMode.document.shortcut)
 
                 Button(NotebookViewMode.split.rawValue) {
-                    model.workspaceMode = .splitView
+                    model.selectWorkspaceMode(.splitView)
                 }
                 .keyboardShortcut(NotebookViewMode.split.shortcut)
 
                 Button(NotebookViewMode.three.rawValue) {
-                    model.workspaceMode = .threeView
+                    model.selectWorkspaceMode(.threeView)
                 }
                 .keyboardShortcut(NotebookViewMode.three.shortcut)
 
                 Button(NotebookViewMode.map.rawValue) {
-                    model.workspaceMode = .mindMapOnly
+                    model.selectWorkspaceMode(.mindMapOnly)
                 }
                 .keyboardShortcut(NotebookViewMode.map.shortcut)
 
                 Divider()
 
                 Button(model.isOutlineVisible ? "Hide Outline" : "Show Outline") {
-                    model.isOutlineVisible.toggle()
+                    model.toggleOutline()
                 }
                 .keyboardShortcut(NotebookViewMode.outlineShortcut)
 

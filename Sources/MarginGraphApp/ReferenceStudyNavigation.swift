@@ -44,7 +44,9 @@ extension AppModel {
             exitStudyWorkspace()
             throw ReferenceStudyError.cannotOpenPDF
         }
-        if document == nil { workspaceMode = .mindMapOnly }
+        // Reference explicitly requests the PDF and map together. Leave
+        // the user's saved Document and Study layout alone.
+        workspaceMode = document == nil ? .mindMapOnly : .splitView
         if document == nil && target.isSaved { return }
         try database.saveReferenceStudyLink(ReferenceStudyLink(topicID: topicID, bookMD5: document?.md5),
                                             bibliography: bibliography, key: entry.key)

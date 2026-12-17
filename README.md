@@ -19,6 +19,11 @@ the controls as they are. Open the three-dot menu at the upper right and
 choose **Split View**, **Three View** or **MindMap Only** under **View Mode**.
 On Mac, **Back** and **Restore Split View** sit beside the document tools.
 
+Each device remembers the last view mode you chose. Opening a book from
+**Document** or a notebook from **Study** restores that same choice,
+even after restarting the app. Opening a notebook without an attachment
+keeps its notes accessible and leaves your saved choice intact.
+
 ## Reviewing cards by tag
 
 Open **Review → Review by Tag** (or **Tags** on a small screen).

@@ -109,6 +109,14 @@ the running Dock tile separately from the on-disk icon.
   - When cleaning up or auditing topics in database sync routines, never query SQLite inside nested loops (e.g. calling `cardsForTopic` inside a topic comparison loop across 400+ topics, resulting in ~190,000 queries). Instead, fetch aggregated counts upfront (e.g. `cardCountsByTopic()`) in a single query and perform comparisons in memory.
 
 ## View State Persistence Across Workspace Collapses & Mode Transitions
+- **Remember explicit view mode selections across Document and Study**
+  - Save the shared `NotebookViewMode` when the user chooses a mode through
+    a menu, shortcut or pane control. Read the preference once on entry.
+    Observing the rendered layout would save temporary fallbacks from
+    rotation, a missing attachment or navigation to a specific source.
+  - On mobile, both Split and MindMap Only use the Map pane. Restore its
+    wide and narrow visibility flags as well as its content.
+
 - **Mac Document Only toolbar**
   - Keep Back and Restore Split View in the existing toolbar, outside the
     tools scroller, so revealing navigation does not add another row.

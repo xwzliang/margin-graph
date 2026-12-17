@@ -1176,7 +1176,7 @@ struct Shelf: View {
       }
       .navigationDestination(for: OpenedBook.self) { book in
         if let topic = store.topics.first(where: { $0.id == book.topic }), let db = store.db {
-          Reader(topic: topic, db: db).id(book.delivery)
+          Reader.fromShelf(topic: topic, db: db).id(book.delivery)
         }
       }
       .navigationDestination(for: ImportedStudy.self) { imported in
@@ -1186,7 +1186,7 @@ struct Shelf: View {
       }
       .navigationDestination(for: UUID.self) { id in
         if let topic = store.topics.first(where: { $0.id == id }), let db = store.db {
-          Reader(topic: topic, db: db)
+          Reader.fromShelf(topic: topic, db: db)
         }
       }
       .disabled(store.busy).overlay {
@@ -1555,7 +1555,7 @@ private struct BookDestination: View {
   @State private var topic: Topic?
   var body: some View {
     Group {
-      if let topic, let db = store.db { Reader(topic: topic, db: db) }
+      if let topic, let db = store.db { Reader.fromShelf(topic: topic, db: db) }
       else { ProgressView() }
     }.task(id: book.id) {
       guard topic == nil else { return }

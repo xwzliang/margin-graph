@@ -1066,6 +1066,18 @@ final class MindMapTests: XCTestCase {
         XCTAssertEqual(MarginNoteTheme.topToolbarHeight, 44.0)
     }
 
+    func testNotebookModeRemembersLatestSelectionAcrossOpenings() throws {
+        let suite = "MarginGraph.ViewModeTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertNil(NotebookViewMode.lastSelection(in: defaults))
+        for mode in NotebookViewMode.allCases {
+            mode.remember(in: defaults)
+            let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
+            XCTAssertEqual(NotebookViewMode.lastSelection(in: reopened), mode)
+        }
+    }
+
     func testStudyToolbarReservesNineTargetsBeforeExpandingGaps() {
         typealias Bar = MarginNoteTheme.Toolbar
         XCTAssertEqual(Bar.studySpacing(available: 240), 0)

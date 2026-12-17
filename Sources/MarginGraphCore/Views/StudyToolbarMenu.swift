@@ -9,6 +9,27 @@ public enum NotebookViewMode: String, CaseIterable {
     case three = "Three View (3-View)"
     case map = "MindMap Only"
 
+    private static let preferenceKey = "MarginGraph.lastNotebookViewMode"
+
+    // Keep the preference independent of the menu labels and their order.
+    private var preferenceValue: String {
+        switch self {
+        case .document: "document"
+        case .split: "split"
+        case .three: "three"
+        case .map: "map"
+        }
+    }
+
+    public static func lastSelection(in defaults: UserDefaults = .standard) -> Self? {
+        let value = defaults.string(forKey: preferenceKey)
+        return allCases.first { $0.preferenceValue == value }
+    }
+
+    public func remember(in defaults: UserDefaults = .standard) {
+        defaults.set(preferenceValue, forKey: Self.preferenceKey)
+    }
+
     public static func available(hasDocument: Bool) -> [Self] {
         hasDocument ? allCases : [.map]
     }

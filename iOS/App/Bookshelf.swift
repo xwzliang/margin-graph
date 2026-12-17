@@ -789,7 +789,11 @@ struct Bookshelf: View {
       isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })
     ) {
       if let topic = store.topics.first(where: { $0.id == opened }), let db = store.db {
-        Reader(topic: topic, db: db, initialStudySplit: openingStudy ? true : nil)
+        if openingStudy {
+          Reader(topic: topic, db: db, initialStudySplit: true)
+        } else {
+          Reader.fromShelf(topic: topic, db: db)
+        }
       }
     }
     .sheet(item: $share) { ShareSheet(file: $0) }

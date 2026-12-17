@@ -573,6 +573,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   narrow window, open the Outline to see the selected row. Filters and
   folds still limit which rows are shown. Tap blank paper to clear the
   selection without scrolling the open Outline back to the top.
+- **Document** and **Study** share the last view mode you chose on this
+  device, including after a restart. Before your first choice, the reader
+  uses the space available to decide whether to show both panes. Rotation,
+  resizing and opening a notebook without a document preserve your choice.
 - In **Document Only**, tap an unmarked part of the PDF to show or hide
   the toolbar and tabs. Tap **Document Options** (•••) and choose a layout
   under **View Mode**. The controls stay available during Find, drawing

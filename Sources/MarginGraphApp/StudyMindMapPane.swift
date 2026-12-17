@@ -81,7 +81,7 @@ struct StudyMindMapPane<Content: View>: View {
             .disabled(!model.canRedo)
 
             toolbarButton("Toggle Outline", icon: "list.bullet", isSelected: model.isOutlineVisible) {
-                model.isOutlineVisible.toggle()
+                model.toggleOutline()
             }
             toolbarButton("Edit Card", icon: "square.and.pencil") {
                 model.editingCard = model.mindMapCards.first { $0.id == model.selectedCardID } ?? model.mindMapCards.first
@@ -147,7 +147,7 @@ struct StudyMindMapPane<Content: View>: View {
             self.menu = nil
             switch action {
             case .mode(let selected):
-                model.workspaceMode = WorkspaceViewMode(selected)
+                model.selectWorkspaceMode(WorkspaceViewMode(selected))
             case .review: model.startReview()
             case .markdown: model.exportMarkdown()
             case .opml: model.exportOPML()

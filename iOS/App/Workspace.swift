@@ -313,6 +313,18 @@ private struct OutlineHandle: View {
   }
 }
 
+extension NotebookViewMode {
+  // Map is the study pane for both Split and MindMap Only. The visible
+  // pane flags distinguish them independently of the window's current size.
+  var paneMode: String {
+    switch self {
+    case .document: "Read"
+    case .three: "Three"
+    case .map, .split: "Map"
+    }
+  }
+}
+
 struct NotebookLayoutActions {
   enum OutlineAction { case toggleCompact, returnToMap, showSidebar, showList }
   let current: String
@@ -382,6 +394,20 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   @AppStorage("notebookWidthFraction") private var widthFraction = 0.5
   @AppStorage("notebookHeightFraction") private var heightFraction = 0.5
 
+  private func remember(_ choice: NotebookViewMode) {
+    choice.remember(in: LibraryStorage.current.defaults)
+  }
+
+  private func selectViewMode(_ choice: NotebookViewMode) {
+    remember(choice)
+    if choice != .document {
+      showWide = choice != .map
+      showNarrow = choice == .split
+      compactOutline = false
+    }
+    mode = choice.paneMode
+  }
+
   var body: some View {
     // Read the stored values here so a reset invalidates the layout even
     // when the GeometryReader's size hasn't changed. The grip writes the
@@ -430,27 +456,29 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         toggleOutline: {
           switch outlineAction {
           case .toggleCompact: compactOutline.toggle()
-          case .returnToMap: mode = "Map"
-          case .showSidebar: mode = "Three"
+          case .returnToMap:
+            if three { remember(both ? .split : .map) }
+            mode = "Map"
+          case .showSidebar:
+            remember(.three)
+            mode = "Three"
           case .showList: mode = "Outline"
           }
         },
-        selectViewMode: { choice in
-          switch choice {
-          case .document: mode = "Read"
-          case .split: showWide = true; showNarrow = true; mode = "Map"
-          case .three: showWide = true; showNarrow = false; compactOutline = false; mode = "Three"
-          case .map: showWide = false; showNarrow = false; mode = "Map"
-          }
-        },
+        selectViewMode: selectViewMode,
         choose: { choice in
           if three && choice == "Map" { compactOutline = false } else { mode = choice }
         },
-        restoreStudy: { visible.wrappedValue = wide; mode = lastStudy },
+        restoreStudy: {
+          visible.wrappedValue = wide
+          mode = lastStudy
+          remember(lastStudy == "Three" ? .three : (wide ? .split : .map))
+        },
         toggleDocument: {
           findingText.wrappedValue = false
           if three && both { mode = showOutline ? "Outline" : "Map" }
           visible.wrappedValue = !both
+          remember(both ? .map : (three ? .three : .split))
         },
         swapRevision: swapRevision,
         swap: {
@@ -485,10 +513,11 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
                 findingText.wrappedValue = false
                 if three { mode = showOutline ? "Outline" : "Map" }
                 visible.wrappedValue = false
+                remember(.map)
               },
               hideCards: {
                 lastStudy = current
-                mode = "Read"
+                selectViewMode(.document)
               }
             ).id(across).id(swapRevision)
               .allowsHitTesting(!drawing).accessibilityHidden(drawing)
@@ -496,6 +525,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
             PaneRestore(leading: reading == split.reversed, tabs: tabs, gripFrame: $gripFrame) {
               visible.wrappedValue = true
               if reading { mode = lastStudy }
+              remember(reading && lastStudy == "Three" ? .three : .split)
             }
           }
         }

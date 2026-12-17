@@ -1061,6 +1061,7 @@ struct Reader: View {
   let db: Database
   var initialCard: UUID? = nil
   var initialStudySplit: Bool? = nil
+  var initialViewMode: NotebookViewMode? = nil
   var openingLink = false
   var initialSourceDocument: UUID? = nil
   var initialWindow: NotebookWindow? = nil
@@ -1076,6 +1077,12 @@ struct Reader: View {
   }
   @State private var linkedPassage: PassageJump?
   @State private var appliedStudyLayout = false
+
+  // Snapshot the last choice when entering from either shelf. Existing
+  // windows, links and jumps to a specific passage keep their own layout.
+  static func fromShelf(topic: Topic, db: Database) -> Reader {
+    Reader(topic: topic, db: db, initialViewMode: NotebookViewMode.lastSelection(in: LibraryStorage.current.defaults))
+  }
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
   @Environment(\.dismiss) private var leaveNotebook
@@ -1502,8 +1509,8 @@ struct Reader: View {
                       allowViewShortcuts: mapPosition.titleCard == nil && !mapPosition.selecting
                         && !mapPosition.arranging && mapSearch.panel == nil && editing == nil,
                       revealSource: revealSource,
-                      showWide: initialStudySplit ?? true,
-                      showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
+                      showWide: initialStudySplit ?? (initialViewMode != .map),
+                      showNarrow: initialStudySplit ?? (initialViewMode == .split), menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       let documentOnly = layout.viewMode == .document
       let showControls = !documentOnly || needsDocumentControls
       VStack(spacing: 0) {
@@ -1833,16 +1840,20 @@ struct Reader: View {
       store.registerReader(pages, topic: topic.id)
       store.run {
         try refresh(notify: false)
-        if (openingLink || initialStudySplit != nil) && !appliedStudyLayout {
-          mode = "Map"
-          appliedStudyLayout = true
-        }
         if pages.book == nil {
           if let initialWindow, let book = books.first(where: { $0.id == initialWindow.document }) {
             show(book, page: initialWindow.page)
           } else {
             show(books.first { $0.md5 == topic.lastDocumentMD5 } ?? books.first)
           }
+        }
+        if !appliedStudyLayout {
+          if openingLink || initialStudySplit != nil {
+            mode = "Map"
+          } else if let initialViewMode, pages.book != nil || initialViewMode == .map {
+            mode = initialViewMode.paneMode
+          }
+          appliedStudyLayout = true
         }
         reference = try db.citation(topic: topic.id)
         if !openedInitialCard, let initialCard {

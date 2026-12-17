@@ -11011,6 +11011,73 @@ extension MobileTests {
     capture("Printed footer restored")
   }
 
+  func testLastViewModeAcrossDocumentAndStudy() {
+    continueAfterFailure = false
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    XCUIDevice.shared.orientation = tablet ? .landscapeLeft : .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    let notebook = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes,'")).firstMatch
+    let reading = app.descendants(matching: .any)["document.reading"].firstMatch
+    let options = app.buttons["Document Options"].firstMatch
+    let settings = app.buttons["Notebook Settings"].firstMatch
+    func back() {
+      revealDocumentControlsIfNeeded(app)
+      let button = app.buttons["Back"].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 5))
+      button.tap()
+      XCTAssertTrue(app.buttons["library-Study"].waitForExistence(timeout: 6))
+    }
+    XCTAssertTrue(book.waitForExistence(timeout: 10))
+    book.tap()
+    notebookSetting("Document Only (1-View)", in: app)
+    // A phone already starts in Document Only. Reselecting the active
+    // mode leaves its toolbar visible until the reader is reopened.
+    back()
+    openStudy(app)
+    let empty = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Companion notebook,'")).firstMatch
+    XCTAssertTrue(empty.waitForExistence(timeout: 6))
+    empty.tap()
+    XCTAssertTrue(settings.waitForExistence(timeout: 6))
+    XCTAssertFalse(options.exists)
+    back()
+    notebook.tap()
+    XCTAssertTrue(reading.waitForExistence(timeout: 6))
+    XCTAssertFalse(options.exists || settings.exists)
+    captureNotebookShelf("Study reopened Document Only")
+    revealDocumentControlsIfNeeded(app)
+    tapVisibleCenter(options, in: app)
+    tapNotebookRow(app.buttons["MindMap Only"].firstMatch, in: app)
+    XCTAssertTrue(settings.waitForExistence(timeout: 5))
+    back()
+    app.buttons["library-Document"].tap()
+    book.tap()
+    XCTAssertTrue(settings.waitForExistence(timeout: 6))
+    XCTAssertFalse(options.exists || reading.exists)
+    captureNotebookShelf("Document reopened MindMap Only")
+    openNotebookSettings(app)
+    XCTAssertTrue(app.buttons["MindMap Only"].firstMatch.isSelected)
+    tapNotebookRow(app.buttons["Split View (2-View)"].firstMatch, in: app)
+    XCTAssertTrue(options.waitForExistence(timeout: 5))
+    back()
+    openStudy(app)
+    notebook.tap()
+    XCTAssertTrue(options.waitForExistence(timeout: 6))
+    XCTAssertTrue(settings.exists)
+    captureNotebookShelf("Study reopened Split View")
+    notebookSetting("Three View (3-View)", in: app)
+    back()
+    app.buttons["library-Document"].tap()
+    book.tap()
+    XCTAssertTrue(settings.waitForExistence(timeout: 6))
+    if tablet { XCTAssertTrue(app.textFields["Search notes or #tag"].waitForExistence(timeout: 5)) }
+    captureNotebookShelf("Document reopened Three View")
+    openNotebookSettings(app)
+    XCTAssertTrue(app.buttons["Three View (3-View)"].firstMatch.isSelected)
+  }
+
   func testDocumentOnlyControlsAndViewMode() throws {
     continueAfterFailure = false
     let tablet = UIDevice.current.userInterfaceIdiom == .pad
