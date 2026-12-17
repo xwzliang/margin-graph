@@ -9,6 +9,14 @@ The macOS app supports
 - Flashcard review with Spaced Repetition (SRS)
 - Native MarginNote 3 database compatibility & import
 
+## Reading in Document Only
+
+Choose **Document Only (1-View)** in **Notebook Settings** or press **⌘1**.
+The PDF fills the reader. Click or tap unmarked content once to show
+the toolbar and document tabs, then again to hide them. Scrolling keeps
+the controls as they are. Open the three-dot menu at the upper right and
+choose **Split View**, **Three View** or **MindMap Only** under **View Mode**.
+
 ## Selecting cards on the map
 
 Choose **Select** beside the zoom controls on Mac, iPhone or iPad.

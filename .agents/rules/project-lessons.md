@@ -109,6 +109,17 @@ the running Dock tile separately from the on-disk icon.
   - When cleaning up or auditing topics in database sync routines, never query SQLite inside nested loops (e.g. calling `cardsForTopic` inside a topic comparison loop across 400+ topics, resulting in ~190,000 queries). Instead, fetch aggregated counts upfront (e.g. `cardCountsByTopic()`) in a single query and perform comparisons in memory.
 
 ## View State Persistence Across Workspace Collapses & Mode Transitions
+- **Document Only controls and PDF gestures**
+  - **Trap** A tap recognizer over the workspace can intercept PDF selection,
+    highlights, and toolbar actions. Resizing the page after the first click
+    of a double-click moves the word under the pointer.
+  - **Rule** Keep the PDF surface mounted. Toggle the header, tools and tabs
+    together from the existing unhandled page tap. On Mac defer the click
+    through the double-click interval and cancel it on the next mouse-down,
+    document change or mode exit. On mobile use the resolved pane layout,
+    including automatic document-only windows, and anchor View Mode to
+    the visible pane. Verify a scroll and a return from each view mode.
+
 - **Never unmount heavy views (`InteractivePDFView`, `MindMapCanvasView`) across workspace layout modes**:
   Conditionally switching view branches with `switch model.workspaceMode` (`case .readerOnly: ... case .mindMapOnly: ...`) destroys the unmounted pane and tears down its AppKit/SwiftUI hierarchy. Upon restoring split view, the pane is recreated from scratch, wiping out the user's scroll location, page index in PDF, and pan/zoom coordinates in MindMap. Keep both panes mounted simultaneously in a unified `ZStack(alignment: .topLeading)` layout:
   - When collapsing to `.readerOnly`: keep `mindMapPane` mounted but offset off-screen (e.g. `x = -mindMapWidth - 100`) with `.opacity(0).allowsHitTesting(false)`.

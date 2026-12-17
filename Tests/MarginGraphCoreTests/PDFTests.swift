@@ -1104,6 +1104,49 @@ final class PDFTests: XCTestCase {
         XCTAssertEqual(removed, [card.id, second.id])
     }
 
+    func testReaderPageClickExcludesSelectionGesturesAndCancelledClicks() async throws {
+        let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let view = InteractivePDFView(frame: frame)
+        window.contentView = view
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        view.document = pdf
+        view.layoutSubtreeIfNeeded()
+        var clicks = 0
+        view.onPageClick = { clicks += 1 }
+        func event(_ type: NSEvent.EventType, count: Int = 1, dx: CGFloat = 0) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: frame.midX + dx, y: frame.midY),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: count, pressure: 1))
+        }
+        func click(_ count: Int = 1) throws {
+            view.mouseDown(with: try event(.leftMouseDown, count: count))
+            view.mouseUp(with: try event(.leftMouseUp, count: count))
+        }
+        let interval = Duration.seconds(NSEvent.doubleClickInterval + 0.1)
+        try click()
+        try await Task.sleep(for: interval)
+        XCTAssertEqual(clicks, 1)
+
+        try click()
+        try click(2)
+        try await Task.sleep(for: interval)
+        XCTAssertEqual(clicks, 1)
+
+        view.mouseDown(with: try event(.leftMouseDown))
+        view.mouseDragged(with: try event(.leftMouseDragged, dx: 30))
+        view.mouseUp(with: try event(.leftMouseUp, dx: 30))
+        try await Task.sleep(for: interval)
+        XCTAssertEqual(clicks, 1)
+
+        try click()
+        view.onPageClick = nil
+        view.onPageClick = { clicks += 1 }
+        try await Task.sleep(for: interval)
+        XCTAssertEqual(clicks, 1)
+    }
+
     func testPDFClickReclaimsEditingCommandsFromAnotherPane() throws {
         let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)

@@ -11,6 +11,15 @@ public enum WorkspaceViewMode: String, CaseIterable, Identifiable {
     case threeView = "3-View"
     case mindMapOnly = "MindMap"
 
+    init(_ mode: NotebookViewMode) {
+        self = switch mode {
+        case .document: .readerOnly
+        case .split: .splitView
+        case .three: .threeView
+        case .map: .mindMapOnly
+        }
+    }
+
     public var id: String { rawValue }
 }
 
@@ -3003,6 +3012,12 @@ struct StudyWorkspaceView: View {
     @State private var dragStartOutlineWidth: CGFloat? = nil
     @State private var bibliographyDocument: Document?
     @State private var mapSearchPanel: MindMapSearchPanel?
+    @State private var readerControlsRevealed = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+
+    private var showsReaderControls: Bool {
+        model.workspaceMode != .readerOnly || model.manager == nil || readerControlsRevealed || voiceOverEnabled
+    }
 
     var body: some View {
         GeometryReader { workspaceGeo in
@@ -3089,7 +3104,7 @@ struct StudyWorkspaceView: View {
 
                 // 3. PDF Pane (always kept mounted, with readerOnlyHeader when readerOnly)
                 VStack(spacing: 0) {
-                    if isReaderOnly {
+                    if isReaderOnly && showsReaderControls {
                         readerOnlyHeader
                     }
                     pdfPane
@@ -3173,6 +3188,9 @@ struct StudyWorkspaceView: View {
             .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: model.workspaceMode) {
+            readerControlsRevealed = false
+        }
         .onChange(of: model.selectedTopicID) { outlineFilter = OutlineFilter() }
         .sheet(item: $model.linkedMindMapCard) { card in
             LinkedMindMapPreview(model: model, destination: card)
@@ -3556,6 +3574,9 @@ struct StudyWorkspaceView: View {
                 studyDocuments: model.studyDocuments,
                 activeDocument: model.activeDocument,
                 showsDocumentTabBar: !model.studyDocuments.isEmpty,
+                showsReaderControls: showsReaderControls,
+                onPageClick: model.workspaceMode == .readerOnly ? { readerControlsRevealed.toggle() } : nil,
+                onSelectViewMode: model.workspaceMode == .readerOnly ? { model.workspaceMode = WorkspaceViewMode($0) } : nil,
                 bookmarks: model.documentBookmarks,
                 initialPageIndex: model.documentCurrentPage[manager.md5] ?? model.activeDocument?.lastPageIndex ?? 0,
                 initialPageOffsetY: model.documentPageOffsets[manager.md5] ?? model.activeDocument?.lastPageOffsetY ?? 0.0,

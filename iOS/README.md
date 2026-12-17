@@ -571,6 +571,10 @@ device builds. The Mac app still builds through Swift Package Manager.
   narrow window, open the Outline to see the selected row. Filters and
   folds still limit which rows are shown. Tap blank paper to clear the
   selection without scrolling the open Outline back to the top.
+- In **Document Only**, tap an unmarked part of the PDF to show or hide
+  the toolbar and tabs. Tap **Document Options** (•••) and choose a layout
+  under **View Mode**. The controls stay available during Find, drawing
+  and image capture, and while VoiceOver is enabled.
 - With a hardware keyboard, press **⌘1** for Document Only, **⌘2** for
   Split View, **⌘3** for Three View or **⌘4** for MindMap Only. **⌥⌘O**
   toggles the outline. In a narrow Three View it switches between the

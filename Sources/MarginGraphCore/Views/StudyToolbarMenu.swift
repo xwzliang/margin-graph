@@ -58,15 +58,7 @@ public struct StudyToolbarMenu: View {
                 item("Import MarginNote 3…", .importMarginNote)
                 if let more { StudyToolbarMenuButton(title: "More export options", forward: true, action: more) }
             case .settings(let current, let hasDocument):
-                Text("View Mode")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 4)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(NotebookViewMode.available(hasDocument: hasDocument), id: \.self) { mode in
-                    item(mode.rawValue, .mode(mode), selected: current == mode)
-                }
+                NotebookViewModeSection(current: current, hasDocument: hasDocument) { perform(.mode($0)) }
                 Divider().padding(.vertical, 3)
                 item("Review Flashcards", .review)
                 if let more { StudyToolbarMenuButton(title: "More notebook actions", forward: true, action: more) }
@@ -75,8 +67,26 @@ public struct StudyToolbarMenu: View {
         .padding(6)
     }
 
-    private func item(_ title: String, _ action: Action, selected: Bool? = nil) -> some View {
-        StudyToolbarMenuButton(title: title, isSelected: selected) { perform(action) }
+    private func item(_ title: String, _ action: Action) -> some View {
+        StudyToolbarMenuButton(title: title) { perform(action) }
+    }
+}
+
+struct NotebookViewModeSection: View {
+    let current: NotebookViewMode?
+    let hasDocument: Bool
+    let select: (NotebookViewMode) -> Void
+
+    var body: some View {
+        Text("View Mode")
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+            .accessibilityAddTraits(.isHeader)
+        ForEach(NotebookViewMode.available(hasDocument: hasDocument), id: \.self) { mode in
+            StudyToolbarMenuButton(title: mode.rawValue, isSelected: current == mode) { select(mode) }
+        }
     }
 }
 

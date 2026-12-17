@@ -1097,6 +1097,8 @@ struct Reader: View {
   @State private var preview: LinkedDestination?
   @State private var previewMainID: UUID?
   @State private var mode = "Automatic"
+  @State private var readerControlsRevealed = false
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
   @State private var revealSource = 0
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.colorScheme) private var scheme
@@ -1493,16 +1495,19 @@ struct Reader: View {
                       revealSource: revealSource,
                       showWide: initialStudySplit ?? true,
                       showNarrow: initialStudySplit ?? false, menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
+      let documentOnly = layout.viewMode == .document
+      let showControls = !documentOnly || pages.view.document == nil || readerControlsRevealed
+        || ink != nil || capturingImage || search || voiceOverEnabled || options != nil || paneMenu != nil
       VStack(spacing: 0) {
         if let ink, let book = pages.book {
           InkToolbar(session: ink, book: book, library: store.library, db: db, split: layout.both, finish: finishInk)
-        } else {
+        } else if showControls {
           // Refresh the toolbar hit regions after a swap. Keep the live
           // PDF and map mounted while the menu releases its pane anchors.
           documentTools(layout).id(layout.swapRevision)
         }
         if search && pages.view.document != nil { findBar }
-        if !books.isEmpty { documentTabs.disabled(ink != nil) }
+        if showControls && !books.isEmpty { documentTabs.disabled(ink != nil) }
         reader(wide: wide, split: layout.both)
           .overlay {
             if paneMenu == .appearance, let appearancePreview {
@@ -1511,6 +1516,10 @@ struct Reader: View {
             }
           }
       }
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier(showControls ? "document.pane" : "document.reading")
+      .onChange(of: documentOnly) { readerControlsRevealed = false }
+      .onDisappear { readerControlsRevealed = false }
     } cards: { map, layout in
       let split = layout.both
       VStack(spacing: 0) {
@@ -2485,7 +2494,11 @@ struct Reader: View {
         onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,
         onRedoPDFReplacement: menu.redo ? { openVersion(menu.book, .redo) } : nil,
         onMoreActions: { paneMenu = .documentActions },
-        onNotebookSettings: layout.both ? nil : { options = nil; paneMenu = .settings })
+        onNotebookSettings: layout.both ? nil : { options = nil; paneMenu = .settings },
+        onSelectViewMode: layout.both ? nil : { choice in
+          closeMenu()
+          layout.selectViewMode(choice)
+        })
     } else if fromDocument, paneMenu == .settings, pages.player != nil,
               pages.book?.documentType != "audio" {
       VStack(spacing: 0) {
@@ -2525,7 +2538,7 @@ struct Reader: View {
 
   private func toolbarPanel(_ layout: NotebookLayoutActions, button: CGRect, pane: CGRect) -> some View {
     let width: CGFloat = paneMenu == .documentActions ? 234
-      : (options == nil ? StudyToolbarMenu.width : DocumentOptionsMenuView.width)
+      : (options == nil || !layout.both ? StudyToolbarMenu.width : DocumentOptionsMenuView.width)
     let anchor = button.offsetBy(dx: -pane.minX, dy: -pane.minY)
     let room = max(anchor.minY, pane.height - anchor.maxY)
     return ZStack(alignment: .topLeading) {
@@ -3130,7 +3143,7 @@ struct Reader: View {
     }
   }
 
-  private func tapPDF(at point: CGPoint, secondary: Bool = false) {
+  private func tapPDF(at point: CGPoint, secondary: Bool = false, documentOnly: Bool = false) {
     guard ink == nil, let pdf = pages.view.document else { return }
     if !secondary {
       let edits = pages.removalEdits(at: point, cards: cards, books: books)
@@ -3145,7 +3158,13 @@ struct Reader: View {
         }
       } else {
         NotificationCenter.default.post(name: .readerPageActivity, object: pages.view)
-        if pdfToolbarID != nil { pdfToolbarID = nil; selected = nil; passageID = nil }
+        if pdfToolbarID != nil {
+          pdfToolbarID = nil
+          selected = nil
+          passageID = nil
+        } else if documentOnly && !selectingPDFText && !capturingImage && !search {
+          readerControlsRevealed.toggle()
+        }
       }
       return
     }
@@ -3312,7 +3331,7 @@ struct Reader: View {
                    hasNoteAt: { !pages.hits(at: $0).isEmpty || savedHighlight != nil },
                    secondaryClick: { tapPDF(at: $0, secondary: true) },
                    selectionAction: findingText || ink != nil || pdfNoteMenu != nil ? nil : selectionAction) {
-          tapPDF(at: $0)
+          tapPDF(at: $0, documentOnly: !split)
         }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewSelectionChanged, object: pages.view)) { _ in
           selectingPDFText = pages.view.readableSelection(pages.view.currentSelection)?.string?.isEmpty == false

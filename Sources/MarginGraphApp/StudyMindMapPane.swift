@@ -153,12 +153,7 @@ struct StudyMindMapPane<Content: View>: View {
             self.menu = nil
             switch action {
             case .mode(let selected):
-                model.workspaceMode = switch selected {
-                case .document: .readerOnly
-                case .split: .splitView
-                case .three: .threeView
-                case .map: .mindMapOnly
-                }
+                model.workspaceMode = WorkspaceViewMode(selected)
             case .review: model.startReview()
             case .markdown: model.exportMarkdown()
             case .opml: model.exportOPML()

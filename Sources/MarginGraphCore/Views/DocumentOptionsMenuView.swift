@@ -28,6 +28,7 @@ public struct DocumentOptionsMenuView: View {
     public var onRedoPDFReplacement: (() -> Void)?
     private let onMoreActions: (() -> Void)?
     private let onNotebookSettings: (() -> Void)?
+    private let onSelectViewMode: ((NotebookViewMode) -> Void)?
 
     private var hoverColor: Color {
         #if os(macOS)
@@ -49,7 +50,8 @@ public struct DocumentOptionsMenuView: View {
         onRestorePreviousPDF: (() -> Void)? = nil,
         onRedoPDFReplacement: (() -> Void)? = nil,
         onMoreActions: (() -> Void)? = nil,
-        onNotebookSettings: (() -> Void)? = nil
+        onNotebookSettings: (() -> Void)? = nil,
+        onSelectViewMode: ((NotebookViewMode) -> Void)? = nil
     ) {
         self.isReflowable = isReflowable
         self.displayMode = displayMode
@@ -61,10 +63,15 @@ public struct DocumentOptionsMenuView: View {
         self.onRedoPDFReplacement = onRedoPDFReplacement
         self.onMoreActions = onMoreActions
         self.onNotebookSettings = onNotebookSettings
+        self.onSelectViewMode = onSelectViewMode
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            if let onSelectViewMode {
+                NotebookViewModeSection(current: .document, hasDocument: true, select: onSelectViewMode)
+                Divider().padding(.vertical, 3).padding(.horizontal, 4)
+            }
             if isReflowable {
                 menuRow(
                     id: "reading_appearance",
@@ -158,7 +165,7 @@ public struct DocumentOptionsMenuView: View {
             }
         }
         .padding(6)
-        .frame(maxWidth: Self.width)
+        .frame(maxWidth: onSelectViewMode == nil ? Self.width : StudyToolbarMenu.width)
     }
 
     @ViewBuilder

@@ -18,6 +18,9 @@ public struct MarginNotePDFContainerView: View {
     public var studyDocuments: [Document]
     public var activeDocument: Document?
     public var showsDocumentTabBar: Bool
+    public var showsReaderControls: Bool
+    public var onPageClick: (() -> Void)?
+    public var onSelectViewMode: ((NotebookViewMode) -> Void)?
     public var onSwitchDocument: ((Document) -> Void)?
     public var onCloseDocument: ((Document) -> Void)?
     public var onAddDocument: (() -> Void)?
@@ -85,6 +88,9 @@ public struct MarginNotePDFContainerView: View {
         studyDocuments: [Document] = [],
         activeDocument: Document? = nil,
         showsDocumentTabBar: Bool = false,
+        showsReaderControls: Bool = true,
+        onPageClick: (() -> Void)? = nil,
+        onSelectViewMode: ((NotebookViewMode) -> Void)? = nil,
         bookmarks: Set<Int> = [],
         initialPageIndex: Int = 0,
         initialPageOffsetY: CGFloat = 0,
@@ -126,6 +132,9 @@ public struct MarginNotePDFContainerView: View {
         self.studyDocuments = studyDocuments
         self.activeDocument = activeDocument
         self.showsDocumentTabBar = showsDocumentTabBar
+        self.showsReaderControls = showsReaderControls
+        self.onPageClick = onPageClick
+        self.onSelectViewMode = onSelectViewMode
         self.bookmarks = bookmarks
         self.initialPageIndex = initialPageIndex
         self.initialPageOffsetY = initialPageOffsetY
@@ -187,15 +196,11 @@ public struct MarginNotePDFContainerView: View {
         }
     }
 
-    public var body: some View {
-        GeometryReader { containerGeometry in
-            ZStack(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    // Row 1: PDF Annotation Toolbar (MarginNote 3 standard)
-                    HStack(spacing: MarginNoteTheme.Toolbar.groupSpacing) {
-                ScrollView(.horizontal) {
-                    HStack(spacing: MarginNoteTheme.Toolbar.groupSpacing) {
-                // Main Tools Group
+    @ViewBuilder private var readerControls: some View {
+        HStack(spacing: MarginNoteTheme.Toolbar.groupSpacing) {
+            ScrollView(.horizontal) {
+                HStack(spacing: MarginNoteTheme.Toolbar.groupSpacing) {
+                    // Main Tools Group
                 HStack(spacing: MarginNoteTheme.topToolbarButtonSpacing) {
                     toolButton(.hand)
                     toolButton(.text)
@@ -450,6 +455,13 @@ public struct MarginNotePDFContainerView: View {
                     }
                 )
             }
+    }
+
+    public var body: some View {
+        GeometryReader { containerGeometry in
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    if showsReaderControls { readerControls }
 
             // PDF Reader Canvas
             ZStack(alignment: .bottom) {
@@ -490,6 +502,7 @@ public struct MarginNotePDFContainerView: View {
                     onMerge: onMerge,
                     onEmphasize: onEmphasize,
                     onDeleteEmphasis: onDeleteEmphasis,
+                    onPageClick: onPageClick,
                     onScroll: {
                         triggerPageBanner()
                     }
@@ -616,7 +629,8 @@ public struct MarginNotePDFContainerView: View {
                     InWindowPopoverContainer(
                         anchorFrame: moreOptionsButtonFrame ?? CGRect(x: containerGeometry.size.width - 36, y: 7, width: 24, height: 24),
                         containerWidth: containerGeometry.size.width,
-                        popoverWidth: DocumentOptionsMenuView.width,
+                        containerHeight: containerGeometry.size.height,
+                        popoverWidth: onSelectViewMode == nil ? DocumentOptionsMenuView.width : StudyToolbarMenu.width,
                         onDismiss: {
                             withAnimation(.easeInOut(duration: 0.15)) {
                                 showMoreOptionsPopover = false
@@ -657,7 +671,13 @@ public struct MarginNotePDFContainerView: View {
                                 }
                             },
                             onRestorePreviousPDF: pdfHistoryAction(at: \PDFDocumentReplacement.History.previous, perform: onRestorePreviousPDF),
-                            onRedoPDFReplacement: pdfHistoryAction(at: \PDFDocumentReplacement.History.next, perform: onRedoPDFReplacement)
+                            onRedoPDFReplacement: pdfHistoryAction(at: \PDFDocumentReplacement.History.next, perform: onRedoPDFReplacement),
+                            onSelectViewMode: onSelectViewMode.map { select in
+                                { mode in
+                                    showMoreOptionsPopover = false
+                                    select(mode)
+                                }
+                            }
                         )
                         .task(id: manager.url) {
                             pdfReplacementHistory = nil
@@ -787,6 +807,14 @@ public struct MarginNotePDFContainerView: View {
         }
         .onChange(of: manager.pageCount, initial: true) { _, pageCount in
             totalPageCount = pageCount
+        }
+        .onChange(of: showsReaderControls) {
+            if !showsReaderControls {
+                showMoreOptionsPopover = false
+                showBookmarksPopover = false
+                showTableOfContentsPopover = false
+                showTypographyPopover = false
+            }
         }
         .onChange(of: bookmarks) { _, newBookmarks in
             bookmarkedPages = newBookmarks

@@ -473,6 +473,7 @@ public struct PDFReaderView: NSViewRepresentable {
     public var onMerge: ((UUID, String, [HighlightRect]) -> Void)?
     public var onEmphasize: ((UUID, String, [HighlightRect]) -> Void)?
     public var onDeleteEmphasis: ((UUID, String, [HighlightRect]) -> Void)?
+    public var onPageClick: (() -> Void)?
     public var onScroll: (() -> Void)?
     public var searchQuery: String = ""
     public var searchMatchIndex: Int = 0
@@ -508,6 +509,7 @@ public struct PDFReaderView: NSViewRepresentable {
         onMerge: ((UUID, String, [HighlightRect]) -> Void)? = nil,
         onEmphasize: ((UUID, String, [HighlightRect]) -> Void)? = nil,
         onDeleteEmphasis: ((UUID, String, [HighlightRect]) -> Void)? = nil,
+        onPageClick: (() -> Void)? = nil,
         onScroll: (() -> Void)? = nil
     ) {
         self.manager = manager
@@ -539,6 +541,7 @@ public struct PDFReaderView: NSViewRepresentable {
         self.onMerge = onMerge
         self.onEmphasize = onEmphasize
         self.onDeleteEmphasis = onDeleteEmphasis
+        self.onPageClick = onPageClick
         self.onScroll = onScroll
     }
 
@@ -739,6 +742,7 @@ public struct PDFReaderView: NSViewRepresentable {
         view.mergeHandler = onMerge
         view.emphasizeHandler = onEmphasize
         view.deleteEmphasisHandler = onDeleteEmphasis
+        view.onPageClick = onPageClick
         view.onScroll = onScroll
         view.excerptFactory = { pageIndex, bounds, text in
             PDFExcerpt(
@@ -1090,6 +1094,20 @@ public final class InteractivePDFView: PDFView {
         var didTrigger: Bool = false
     }
     private var holdTracker: HoldTracker?
+    var onPageClick: (() -> Void)? {
+        didSet { if onPageClick == nil { pageClickTask?.cancel() } }
+    }
+    private var pageClickTask: Task<Void, Never>?
+
+    private func schedulePageClick(_ event: NSEvent) {
+        guard onPageClick != nil, event.clickCount == 1 else { return }
+        // Let a second mouse-down select a word before changing PDF geometry.
+        pageClickTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval)) }
+            catch { return }
+            self?.onPageClick?()
+        }
+    }
 
     private var dragStart: (page: PDFPage, point: CGPoint)?
     private var dragLayer: CAShapeLayer?
@@ -1338,6 +1356,7 @@ public final class InteractivePDFView: PDFView {
     }
 
     fileprivate func prepareForDocumentChange() {
+        pageClickTask?.cancel()
         modeReturnPoint = nil
         if scrollPositionDebounceWorkItem != nil, !isRestoringPosition, let position = currentVisiblePosition() {
             onPositionChanged?(position.pageIndex, position.pageOffsetY)
@@ -2262,6 +2281,7 @@ public final class InteractivePDFView: PDFView {
     }
 
     public override func mouseDown(with event: NSEvent) {
+        pageClickTask?.cancel()
         let viewPoint = convert(event.locationInWindow, from: nil)
         Swift.print("[MouseDown] viewPoint=\(viewPoint) toolbarHidden=\(toolbarHostingView?.isHidden ?? true) toolbarFrame=\(toolbarHostingView?.frame ?? .zero)")
 
@@ -2605,7 +2625,9 @@ public final class InteractivePDFView: PDFView {
             cleanupDragLayer()
             dragStart = nil
 
-            if bounds.width > 2,
+            if bounds.width <= 2 && bounds.height <= 2 {
+                schedulePageClick(event)
+            } else if bounds.width > 2,
                bounds.height > 2,
                let document,
                let pageIndex = pageIndex(of: start.page, in: document),
@@ -2622,6 +2644,9 @@ public final class InteractivePDFView: PDFView {
                 // Hold selection triggered and installed pending selection!
                 return
             } else if tracker.cardHitID == nil {
+                if pendingSelection == nil && (toolbarHostingView?.isHidden ?? true) {
+                    schedulePageClick(event)
+                }
                 // Quick click without hold on empty space: clear selection
                 clearPendingSelection()
                 clearBrackets()
