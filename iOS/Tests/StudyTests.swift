@@ -8,6 +8,41 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  @MainActor func testMapPresentationCoalescesPageUpdatesAndFinishesEachTapOnce() async throws {
+    let pages = Pages()
+    let position = MapScrollPosition()
+    let first = UUID(), next = UUID()
+    var selected: [UUID] = []
+    var updates = 0
+    let observation = pages.objectWillChange.sink { updates += 1 }
+    defer { observation.cancel() }
+    pages.presentMapCard(first, on: position) { selected.append(first) }
+    pages.page = 110
+    pages.page = 111
+    XCTAssertEqual(pages.page, 111)
+    XCTAssertEqual(position.presentingCard, first)
+    XCTAssertEqual(updates, 0)
+    pages.presentMapCard(next, on: position) { selected.append(next) }
+    XCTAssertEqual(position.presentingCard, next)
+    XCTAssertEqual(selected, [first])
+    XCTAssertEqual(updates, 1)
+    pages.page = 322
+    position.finishPresentation()
+    position.finishPresentation()
+    XCTAssertNil(position.presentingCard)
+    XCTAssertEqual(updates, 2)
+    pages.page = 323
+    XCTAssertEqual(updates, 3)
+    XCTAssertEqual(selected, [first, next])
+    pages.presentMapCard(first, on: position) { selected.append(first) }
+    let deadline = ContinuousClock.now + .seconds(2)
+    while position.presentingCard != nil && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(selected, [first, next, first])
+    XCTAssertNil(position.presentingCard)
+  }
+
   func testMapProjectionReusesOnlyUnchangedLayoutInputs() throws {
     let cache = MobileMapProjection.Cache()
     var root = NoteCard(topicId: UUID(), title: "Parent")

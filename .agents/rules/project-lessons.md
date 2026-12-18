@@ -4945,3 +4945,14 @@ file integrity even when an older catalog has the wrong count.
 - Reuse the layout only for identical content, fold/search state, freeform
   mode and inline dock dimensions. Zoomed-out projected controls can move
   without changing the graph. Avoid recentering work on the first frame.
+
+### First frame of a linked card tap
+
+- A fast PDFKit scroll submission can still appear late when the same
+  transaction rebuilds the entire SwiftUI map. Observe the incoming card
+  in the action overlay alone. Keep history and the reading position
+  current while coalescing their SwiftUI notifications for that frame.
+- Finish an in-flight selection before a second tap, edit, toolbar action
+  or suspension. Preserve a newer selection made in the PDF or by keyboard.
+  Test first taps and repeats at several scales with the full notebook.
+  Check the actual toolbar, viewport and final card separately.

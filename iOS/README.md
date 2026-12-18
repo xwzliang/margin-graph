@@ -1330,7 +1330,17 @@ For a linked card in split view, the same probe prints `Card selection ms`.
 the destination line in the PDF scroll viewport. A missing result is -1.
 Check the rendered text separately because PDFKit may still be drawing tiles.
 Test both titles and bodies, verify the intended card and passage, and use
-an isolated notebook for double-tap editing.
+an isolated notebook for double-tap editing. Include the first tap after
+opening, a zoomed-out map with many visible cards, and a zoom where the
+action row fits inside the card. Report each zoom separately. Check the
+final selection and both sets of controls after the map recenters.
+
+In the split reader, tapping a card linked to the current PDF updates the
+scroll position and navigation history immediately. The action overlay can
+draw independently for the first frame. The map then applies selection and
+lays out the inline row. A subsequent tap or toolbar action finishes that
+selection first. Search, editing and switching documents use the regular
+reader path.
 
 The debug fixture starts with an in-memory database. It stores sample files and secondary libraries
 in `tmp/MarginGraph-UITests` and uses a separate suite for library preferences.

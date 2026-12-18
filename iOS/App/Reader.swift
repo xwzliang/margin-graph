@@ -609,7 +609,25 @@ extension PDFView {
     }
   }
   @Published var book: Document?
-  @Published var page = 0
+  // PDFKit, history and position saves need the new values synchronously.
+  // During a map tap only their SwiftUI notification waits for the controls.
+  private var presentingMapCard = false
+  var page = 0 {
+    willSet { if !presentingMapCard { objectWillChange.send() } }
+  }
+  private(set) var trail = PDFPageTrail() {
+    willSet { if !presentingMapCard { objectWillChange.send() } }
+  }
+
+  func presentMapCard(_ id: UUID, on position: MapScrollPosition, then select: @escaping () -> Void) {
+    position.present(id) { [weak self] in
+      self?.presentingMapCard = false
+      self?.objectWillChange.send()
+      select()
+    }
+    presentingMapCard = true
+  }
+
   lazy var pageChanges = NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: view)
     .throttle(for: .milliseconds(100), scheduler: RunLoop.main, latest: true)
     .eraseToAnyPublisher()
@@ -638,7 +656,6 @@ extension PDFView {
       save(book.md5, position.index, position.offset)
     }
   }
-  @Published private(set) var trail = PDFPageTrail()
   private var trails: [UUID: PDFPageTrail] = [:]
   @Published var query = "" { didSet { if query != oldValue { restartFind() } } }
   @Published private(set) var finding = false
@@ -1637,12 +1654,25 @@ struct Reader: View {
         } else if MindMapLayers.isAnchor(card) { switchMap(card.id) }
         else {
           if mapActions.toolbarID == card.id { editing = card; return }
-          selected = card.id
-          mapActions.toolbarID = card.id
-          locate(card.id)
-          // The touch outline is already on screen. Submit the PDF jump
-          // and both map controls in the same update as the selection.
-          reveal(card)
+          if split, !mapPosition.arranging, !mapPosition.selecting, mapPosition.titleCard == nil,
+             !mapSearch.presented, !findingText, pdfToolbarID == nil, card.videoStartTime == nil,
+             let book = pages.book, pages.view.document != nil, card.reviewSource(in: books)?.id == book.id {
+            let previous = selected
+            let previousRow = mapActions.rowID
+            pages.presentMapCard(card.id, on: mapPosition) {
+              // A keyboard or PDF selection can supersede the tap during this frame.
+              guard selected == previous, mapActions.rowID == previousRow,
+                    pages.book?.id == book.id, cards.contains(where: { $0.id == card.id }) else { return }
+              selected = card.id
+              mapActions.toolbarID = card.id
+            }
+            pages.reveal(card)
+          } else {
+            selected = card.id
+            mapActions.toolbarID = card.id
+            locate(card.id)
+            reveal(card)
+          }
         }
       },
       toolbarID: $mapActions.toolbarID, rowID: mapActions.rowID, edits: MapEdits(navigate: { card in
@@ -2099,6 +2129,7 @@ struct Reader: View {
         })
     }
     .onDisappear {
+      mapPosition.finishPresentation()
       // A full-screen presentation temporarily hides this reader while
       // the same AVPlayer continues to own the current passage and rate.
       if !fullScreenVideo { pages.pauseMedia() }
@@ -2113,6 +2144,7 @@ struct Reader: View {
     .onChange(of: ink != nil) { receiveNotebookChange() }
     .onChange(of: scenePhase) {
       if scenePhase != .active {
+        mapPosition.finishPresentation()
         pages.flushPosition(savePosition)
         viewportMemory?.flush()
       } else {

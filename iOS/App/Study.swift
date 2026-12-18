@@ -312,6 +312,7 @@ struct Study: View {
       let perform: (UUID, MapCardAction) -> Void = { id, action in
         // Persist the field before the action reads the card or inserts
         // another note. Waiting for onDisappear would reverse undo order.
+        position.finishPresentation()
         if position.titleCard != nil { keys.finishTitle() }
         switch action {
         case .edit, .delete, .link, .deck: keys.abandon()
@@ -320,11 +321,13 @@ struct Study: View {
         edits?.action(id, action)
       }
       let editTitle: (NoteCard) -> Void = { card in
+        position.finishPresentation()
         position.titleCard = card
         keys.select()
         edits?.beginTitle(card)
       }
       let activate: (NoteCard) -> Void = { card in
+        position.finishPresentation()
         if toolbarID == card.id { keys.abandon() } else { keys.select() }
         select(card)
       }
@@ -354,6 +357,7 @@ struct Study: View {
         freeform: freeform, toolbarID: $toolbarID, action: perform, position: position,
         resetPosition: { edits?.move($0, nil) }, activate: activate,
         deselect: {
+          position.finishPresentation()
           position.titleCard = nil
           toolbarID = nil
           selected = nil
@@ -1797,10 +1801,51 @@ struct MapPaperPlacement: Equatable {
   let location: CGPoint
 }
 
+// A tap can arrive just before the display link fires. Give the toolbar
+// and PDF scroll one commit before invalidating the entire notebook.
+@MainActor private final class MapPresentation {
+  private var link: CADisplayLink?
+  private var firstRefresh = true
+  private var apply: (() -> Void)?
+
+  init(apply: @escaping () -> Void) {
+    self.apply = apply
+    link = CADisplayLink(target: self, selector: #selector(refresh))
+    link?.add(to: .main, forMode: .common)
+  }
+
+  @objc private func refresh() {
+    if firstRefresh { firstRefresh = false } else { finish() }
+  }
+
+  func finish() {
+    link?.invalidate()
+    link = nil
+    let commit = apply
+    apply = nil
+    commit?()
+  }
+}
+
 // Only lightweight overlays and the paper observe scrolling. Keep the tree
 // and PDF out of the per-frame update path.
 @Observable final class MapScrollPosition {
   @ObservationIgnored var pendingTitleTap: UUID?
+  private(set) var presentingCard: UUID?
+  @ObservationIgnored private var presentation: MapPresentation?
+
+  @MainActor func present(_ id: UUID, then apply: @escaping () -> Void) {
+    finishPresentation()
+    presentingCard = id
+    presentation = MapPresentation { [weak self] in
+      self?.presentation = nil
+      self?.presentingCard = nil
+      apply()
+    }
+  }
+
+  @MainActor func finishPresentation() { presentation?.finish() }
+
   var selecting = false
   var arranging = false
   var titleCard: NoteCard? {
@@ -2103,6 +2148,45 @@ private struct FloatingCardActions: View {
         }
         .offset(x: bar.minX, y: bar.minY)
         .preference(key: MapToolbarBesideLayer.self, value: bar.minY < target.top)
+    }
+  }
+}
+
+// Observe the in-flight tap here alone. Reading it in ZoomCanvas would
+// invalidate the buffered card views before the controls can be drawn.
+private struct MapActionOverlay: View {
+  let position: MapScrollPosition
+  let geometry: MapScrollGeometry
+  let target: MapActionTarget?
+  let cards: [NoteCard]
+  let frames: [UUID: CGRect]
+  let metrics: MapControlMetrics
+  let menuOpen: Bool
+  let hidesLayer: Bool
+  let action: (UUID, MapCardAction) -> Void
+
+  private var current: MapActionTarget? {
+    guard let id = position.presentingCard, var frame = frames[id] else { return target }
+    let projected = frame.width < MapCardDock.minimumWidth(scale: geometry.scale, metrics: metrics)
+    if !projected { frame.size.height += MapCardDock.height(scale: geometry.scale) }
+    return MapActionTarget(id: id, frame: frame,
+                           top: hidesLayer ? MapCornerLayout.layerInset : MapCornerLayout.toolbarTop,
+                           showToolbar: true, editing: false, projectedDock: projected)
+  }
+
+  var body: some View {
+    if !menuOpen, let target = current, let card = cards.first(where: { $0.id == target.id }) {
+      ZStack(alignment: .topLeading) {
+        if target.projectedDock {
+          ProjectedCardDock(target: target, color: card.colorIndex, geometry: geometry,
+                            position: position) { action(target.id, $0) }
+        }
+        if target.showToolbar, !MindMapLayers.isAnchor(card) {
+          FloatingCardActions(target: target, color: card.colorIndex, geometry: geometry,
+                              position: position) { action(target.id, $0) }
+        }
+      }
+      .id(target.id)
     }
   }
 }
@@ -2787,23 +2871,9 @@ private struct ZoomCanvas<Content: View>: View {
       // indicator. Keep its native bounds aligned with the measured viewport.
       .padding(.bottom, 1 / displayScale)
       .overlay(alignment: .topLeading) {
-        if let target, target.id == projectedRowID, menu == nil,
-           let card = cards.first(where: { $0.id == target.id }) {
-          ProjectedCardDock(target: target, color: card.colorIndex, geometry: geometry,
-                            position: position) { action(target.id, $0) }
-            .id(target.id)
-        }
-      }
-      // Use a separate origin. In a single overlay SwiftUI centers the
-      // narrower control relative to the wider one before applying offsets.
-      .overlay(alignment: .topLeading) {
-        if let target, target.showToolbar,
-          let card = cards.first(where: { $0.id == target.id }), !MindMapLayers.isAnchor(card)
-        {
-          FloatingCardActions(target: target, color: card.colorIndex, geometry: geometry,
-                              position: position) { action(target.id, $0) }
-            .id(target.id)
-        }
+        MapActionOverlay(position: position, geometry: geometry, target: target, cards: cards,
+                         frames: frames, metrics: controlMetrics, menuOpen: menu != nil,
+                         hidesLayer: search.hidesLayer, action: action)
       }
     }
     // Hit testing uses the resting frames captured at lift. A fold, layout
@@ -2812,6 +2882,7 @@ private struct ZoomCanvas<Content: View>: View {
     .onChange(of: acceptsBranchDrops) { if !acceptsBranchDrops { drag.cancel() } }
     .onDisappear {
       pendingFocus?.cancel()
+      position.finishPresentation()
       position.pendingTitleTap = nil
       drag.cancel()
       memory?.flush()
