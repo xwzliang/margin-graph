@@ -51,10 +51,13 @@ Treat the file as a password. Only import profiles you trust.
   and choose **Download & Sync**. The filled cloud marks a successful
   sync. An orange warning means the selection needs attention. Open
   the panel for the last sync time and any error.
-- Use **Sync Now** before switching devices. Automatic checks run on
-  returning to the active shelf and approximately every minute while
-  active. Close readers and finish editing first. Changes made offline
-  remain local until a successful sync. iOS may suspend the app.
+- Leave the book open. MarginGraph checks for saved changes about every
+  30 seconds while running on Mac or in the foreground on iPhone and iPad.
+  A remote map position does not move your open view. Use **Sync Now**
+  for an immediate check before switching devices.
+- iOS requests time for a final sync on leaving the app and schedules
+  background refresh. iOS controls when it runs. Changes saved offline
+  or while the account is inaccessible retry on the next successful sync.
 
 ## Finish a book
 

@@ -124,11 +124,20 @@ extension CloudLibrary {
         }
     }
 
-    private func applyNotebook(_ id: CloudID, _ record: CloudRecord, _ files: [String: Data]) throws {
+    func applyTopic(_ id: CloudID, _ record: CloudRecord) throws {
+        try db.insertTopic(decodedTopic(id, record))
+    }
+
+    private func decodedTopic(_ id: CloudID, _ record: CloudRecord) throws -> Topic {
         var topic = try record.value("topic", as: Topic.self)
         guard topic.id == id.uuid else { throw CloudError.changed }
         topic.bookMD5List = try record.values("bookHash", as: OrderedHash.self)
             .sorted { ($0.order, $0.hash) < ($1.order, $1.hash) }.map(\.hash)
+        return topic
+    }
+
+    private func applyNotebook(_ id: CloudID, _ record: CloudRecord, _ files: [String: Data]) throws {
+        let topic = try decodedTopic(id, record)
         let old = (cards: try db.cardsForTopic(id: topic.id), links: try db.linksForTopic(id: topic.id))
         let cards = try record.rows("card", as: NoteCard.self)
         var parents: [UUID: UUID] = [:]

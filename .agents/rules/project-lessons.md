@@ -4900,3 +4900,11 @@ file integrity even when an older catalog has the wrong count.
   explicit vertical stack inside ScrollView. They overlapped on iPhone
   with separate child views. Check the centered cloud and neighboring
   actions in portrait and landscape.
+
+### Long notebooks and live readers
+
+- The shelf disappears when a reader is pushed. Own the sync controller
+  above navigation, refresh changed notebooks through the reader's existing
+  draft-preserving path, and skip card replacement for viewport-only changes.
+  Background refresh is opportunistic. Verify sync receipts while still
+  reading and separately after leaving the app.

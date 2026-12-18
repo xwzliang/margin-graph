@@ -1,4 +1,5 @@
 import AVFoundation
+import BackgroundTasks
 import Combine
 import PDFKit
 import SwiftUI
@@ -52,8 +53,14 @@ struct NotebookWindow: Hashable, Codable {
 @main
 struct MobileApp: App {
   @StateObject private var store = Store()
+  @Environment(\.scenePhase) private var phase
+
   var body: some Scene {
-    WindowGroup { root(nil) }
+    WindowGroup { root(nil).modifier(CloudPresentation(controller: store.cloud)) }
+      .backgroundTask(.appRefresh(Store.refreshID)) { await store.backgroundRefresh() }
+      .onChange(of: phase) { _, next in
+        if next == .background { store.finishSync() }
+      }
     WindowGroup("Study", for: NotebookWindow.self) { request in
       root(request.wrappedValue)
     }
@@ -62,6 +69,14 @@ struct MobileApp: App {
   private func root(_ window: NotebookWindow?) -> some View {
     Shelf(window: window).environmentObject(store).tint(.teal)
       .task { if store.db == nil { store.start() } }
+      .task(id: "\(store.db.map { ObjectIdentifier($0) }.debugDescription)-\(store.busy)-\(phase)") {
+        guard phase == .active, !store.busy else { return }
+        store.attachCloud()
+        while !Task.isCancelled {
+          await store.cloud.run()
+          do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        }
+      }
       .alert(
         "MarginGraph",
         isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
@@ -74,6 +89,63 @@ struct MobileApp: App {
 }
 
 @MainActor final class Store: ObservableObject {
+  static let refreshID = "com.broliang.MarginGraph.refresh"
+  let cloud = CloudController()
+
+  func attachCloud() {
+    cloud.attach(database: db, media: library.media, image: { _ in nil }) { [weak self] file, topics in
+      guard let self else { return }
+      self.run { try self.refresh() }
+      for id in topics { self.notebookChanges.send((id, ObjectIdentifier(self))) }
+      Task {
+        do {
+          if let file, !self.bibliographies.tabs.contains(where: { $0.name == file.lastPathComponent }) {
+            try await self.bibliographies.open(file)
+          } else if let current = self.bibliographies.file {
+            try await self.bibliographies.open(current.url)
+          }
+        } catch { self.error = error.localizedDescription }
+      }
+    }
+  }
+
+  private func scheduleRefresh() {
+    guard !isolated, cloud.account != nil else { return }
+    let request = BGAppRefreshTaskRequest(identifier: Self.refreshID)
+    request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+    // A denied background refresh must not prevent normal foreground sync.
+    try? BGTaskScheduler.shared.submit(request)
+  }
+
+  func backgroundRefresh() async {
+    guard !isolated, !busy, UIApplication.shared.isProtectedDataAvailable else { return }
+    if db == nil { start() }
+    attachCloud()
+    scheduleRefresh()
+    await cloud.run()
+  }
+
+  func finishSync() {
+    guard !isolated, cloud.account != nil else { return }
+    scheduleRefresh()
+    guard !busy else { return }
+    let attempt = Task {
+      // Give readers a chance to flush the last scroll position first.
+      await Task.yield()
+      while cloud.busy {
+        do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+      }
+      guard !busy, !Task.isCancelled else { return }
+      await cloud.run()
+    }
+    let app = UIApplication.shared
+    let token = app.beginBackgroundTask(withName: "Sync reading changes") { attempt.cancel() }
+    Task {
+      await attempt.value
+      if token != .invalid { app.endBackgroundTask(token) }
+    }
+  }
+
   let notebookChanges = PassthroughSubject<(topic: UUID, source: ObjectIdentifier), Never>()
   // Readers own their pages through sheets, navigation pushes and window
   // suspension. Weak references protect unsaved drafts without retaining a reader.
@@ -1173,19 +1245,6 @@ struct Shelf: View {
           .onChange(of: tab) { _, _ in filter = "" }
       }
       .id(store.library.id)
-      .cloudLibrary(window == nil ? store.db : nil, media: store.library.media,
-                    paused: store.busy || store.hasReaders || !path.isEmpty) { file in
-        store.run { try store.refresh() }
-        Task {
-          do {
-            if let file, !store.bibliographies.tabs.contains(where: { $0.name == file.lastPathComponent }) {
-              try await store.bibliographies.open(file)
-            } else if let current = store.bibliographies.file {
-              try await store.bibliographies.open(current.url)
-            }
-          } catch { store.error = error.localizedDescription }
-        }
-      }
       .background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
       .toolbarBackground(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.headerBarBackground, for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)

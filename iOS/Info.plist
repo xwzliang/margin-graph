@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>UIBackgroundModes</key><array><string>fetch</string></array>
+  <key>BGTaskSchedulerPermittedIdentifiers</key>
+  <array><string>com.broliang.MarginGraph.refresh</string></array>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Connect to your OpenCloud server to sync selected books and notebooks.</string>
   <key>LSSupportsOpeningDocumentsInPlace</key><true/>

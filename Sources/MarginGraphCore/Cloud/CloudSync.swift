@@ -8,6 +8,7 @@ struct CloudOverview: Sendable {
     var verified: Set<CloudID> = []
     var downloaded: Set<CloudID> = []
     var changed = false
+    var refreshedNotebooks: Set<UUID> = []
 
     var all: [CloudID: CloudEntry] { remote.merging(local) { _, here in here } }
 
@@ -49,6 +50,15 @@ private struct Plan {
     var base: MergeBase
     let merged: CloudRecord
     let assets: [String: Data]
+
+    // A remote pan or zoom should neither rewrite hundreds of cards nor
+    // move an active reader. Check deletions as well as inserted fields.
+    var topicOnly: Bool {
+        guard id.kind == .notebook, let before = local?.record.fields else { return false }
+        let after = merged.fields
+        return before.allSatisfy { $0.key.hasPrefix("topic.") || after[$0.key] == $0.value }
+            && after.keys.allSatisfy { $0.hasPrefix("topic.") || before[$0] != nil }
+    }
 }
 
 actor CloudSync {
@@ -251,7 +261,11 @@ actor CloudSync {
                     .union(updates.filter { $0.id.kind == .folder }.map(\.id.uuid))
                 for kind in CloudKind.allCases {
                     for plan in updates where plan.id.kind == kind {
-                        try library.apply(plan.id, record: plan.merged, assets: plan.assets, folders: folders)
+                        if plan.topicOnly {
+                            try library.applyTopic(plan.id, plan.merged)
+                        } else {
+                            try library.apply(plan.id, record: plan.merged, assets: plan.assets, folders: folders)
+                        }
                     }
                 }
                 // Reattach previously downloaded books when their cloud folder
@@ -285,6 +299,9 @@ actor CloudSync {
         try save()
         var result = try overview()
         result.changed = !updates.isEmpty
+        result.refreshedNotebooks = Set(updates.compactMap {
+            $0.id.kind == .notebook && !$0.topicOnly ? $0.id.uuid : nil
+        })
         return result
     }
 }

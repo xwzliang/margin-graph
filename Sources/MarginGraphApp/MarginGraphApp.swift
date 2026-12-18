@@ -4066,9 +4066,12 @@ struct MarginGraphApp: App {
             }
             .frame(minWidth: 1050, maxWidth: .infinity, minHeight: 680, maxHeight: .infinity)
             .cloudLibrary(model.database, media: model.mediaStorage.directoryURL,
-                          paused: model.isInStudyWorkspace || model.isOpeningDatabase || model.isReviewPresented || model.isImportingMarginNote,
-                          image: { [media = model.mediaStorage] in media.loadImage(hash: $0) }) { url in
+                          paused: model.isOpeningDatabase || model.isImportingMarginNote,
+                          image: { [media = model.mediaStorage] in media.loadImage(hash: $0) }) { url, notebooks in
                 model.reloadLibrary()
+                if model.isInStudyWorkspace, let id = model.selectedTopicID, notebooks.contains(id) {
+                    model.reloadStudySet()
+                }
                 model.referenceWorkspace.refreshCloud(url)
             }
             .preferredColorScheme(.light)

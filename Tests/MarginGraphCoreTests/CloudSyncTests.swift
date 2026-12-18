@@ -100,7 +100,8 @@ extension CloudSyncTests {
         XCTAssertNil(index.remote[.book(excluded)])
         try await two.select(root)
         try await two.select(review)
-        _ = try await two.sync()
+        let downloaded = try await two.sync()
+        XCTAssertEqual(downloaded.refreshedNotebooks, [topic.id])
         let newBook = try XCTUnwrap(b.db.getDocumentByMD5(md5: book.md5))
         XCTAssertEqual(try Data(contentsOf: b.source(newBook)), Data("Forces".utf8))
         XCTAssertEqual(newBook.folderId, child.id)
@@ -109,7 +110,8 @@ extension CloudSyncTests {
         XCTAssertEqual(try b.db.getTopic(id: topic.id)?.bookMD5List, topic.bookMD5List)
         XCTAssertNil(try b.db.getDocumentByMD5(md5: excluded.md5))
         let writes = await server.writes
-        _ = try await two.sync()
+        let unchanged = try await two.sync()
+        XCTAssertTrue(unchanged.refreshedNotebooks.isEmpty)
         let after = await server.writes
         XCTAssertEqual(writes, after, "A read-only sync should not republish its downloads")
         var left = try XCTUnwrap(a.db.getCard(id: card.id))
@@ -124,7 +126,8 @@ extension CloudSyncTests {
         try b.db.updateCard(right)
         _ = try await one.sync()
         _ = try await two.sync()
-        _ = try await one.sync()
+        let received = try await one.sync()
+        XCTAssertEqual(received.refreshedNotebooks, [topic.id])
         for db in [a.db, b.db] {
             let result = try XCTUnwrap(db.getCard(id: card.id))
             XCTAssertEqual(result.notesText, "ONE two THREE")
@@ -136,6 +139,30 @@ extension CloudSyncTests {
         XCTAssertFalse(stopped.active.contains(.book(book)))
         XCTAssertTrue(stopped.active.contains(.init(.notebook, topic.id)))
         XCTAssertNotNil(try b.db.getDocumentByMD5(md5: book.md5))
+    }
+
+    func testRemoteViewportDoesNotInvalidateReadingCards() async throws {
+        let server = MemoryCloud()
+        let a = try fixture(), b = try fixture()
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        let topic = Topic(title: "Reading")
+        let card = NoteCard(topicId: topic.id, title: "Keep reading")
+        try a.db.insertTopic(topic)
+        try a.db.insertCard(card)
+        let id = CloudID(.notebook, topic.id)
+        try await one.select(id)
+        _ = try await one.sync()
+        _ = try await two.sync()
+        try await two.select(id)
+        _ = try await two.sync()
+        try a.db.updateTopicMindMapPosition(id: topic.id, panX: 25, panY: 40, zoomScale: 0.85)
+        _ = try await one.sync()
+        let changes = try await two.sync()
+        XCTAssertTrue(changes.changed)
+        XCTAssertTrue(changes.refreshedNotebooks.isEmpty)
+        XCTAssertEqual(try b.db.getTopic(id: topic.id)?.mindPanX, 25)
+        XCTAssertEqual(try b.db.getCard(id: card.id)?.title, card.title)
     }
 
     func testBibliographySelectionAndOfflineRetry() async throws {

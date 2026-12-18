@@ -55,11 +55,11 @@ final class CloudController {
     private var db: Database?
     private var media: URL?
     private var image: @Sendable (String) -> Data? = { _ in nil }
-    private var refresh: ((URL?) -> Void)?
+    private var refresh: ((URL?, Set<UUID>) -> Void)?
     private var bibliography: URL?
 
     func attach(database: Database?, media: URL?, image: @escaping @Sendable (String) -> Data?,
-                refresh: @escaping (URL?) -> Void) {
+                refresh: @escaping (URL?, Set<UUID>) -> Void) {
         self.refresh = refresh
         guard database !== db else { return }
         db = database
@@ -95,7 +95,11 @@ final class CloudController {
             account = try AccountStore.load()
             #endif
             if let account { engine = try makeEngine(account) }
-        } catch { self.error = message(error) }
+        } catch {
+            // Retry Keychain access on activation after a locked background launch.
+            db = nil
+            self.error = message(error)
+        }
     }
 
     private func makeEngine(_ account: CloudAccount) throws -> CloudSync {
@@ -176,7 +180,7 @@ final class CloudController {
 
     private func reload() {
         let url = bibliography.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
-        refresh?(url)
+        refresh?(url, overview.refreshedNotebooks)
     }
 
     enum Action { case sync, select(CloudID, URL?), stop(CloudID), remove(CloudID) }
@@ -212,14 +216,8 @@ extension EnvironmentValues {
     @Entry var marginCloud: CloudController? = nil
 }
 
-private struct CloudHost: ViewModifier {
-    let db: Database?
-    let media: URL?
-    let paused: Bool
-    let image: @Sendable (String) -> Data?
-    let refresh: (URL?) -> Void
-    @Environment(\.scenePhase) private var phase
-    @State private var controller = CloudController()
+struct CloudPresentation: ViewModifier {
+    let controller: CloudController
 
     func body(content: Content) -> some View {
         content
@@ -241,12 +239,26 @@ private struct CloudHost: ViewModifier {
                     }
                 }
             }
-            .task(id: "\(db.map { ObjectIdentifier($0) }.debugDescription)-\(paused)-\(phase)") {
+    }
+}
+
+#if os(macOS)
+private struct CloudHost: ViewModifier {
+    let db: Database?
+    let media: URL?
+    let paused: Bool
+    let image: @Sendable (String) -> Data?
+    let refresh: (URL?, Set<UUID>) -> Void
+    @State private var controller = CloudController()
+
+    func body(content: Content) -> some View {
+        content.modifier(CloudPresentation(controller: controller))
+            .task(id: "\(db.map { ObjectIdentifier($0) }.debugDescription)-\(paused)") {
                 controller.attach(database: db, media: media, image: image, refresh: refresh)
-                guard !paused, phase == .active else { return }
+                guard !paused else { return }
                 while !Task.isCancelled {
                     await controller.run()
-                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 }
             }
     }
@@ -255,7 +267,8 @@ private struct CloudHost: ViewModifier {
 public extension View {
     func cloudLibrary(_ database: Database?, media: URL?, paused: Bool,
                       image: @escaping @Sendable (String) -> Data? = { _ in nil },
-                      refresh: @escaping (URL?) -> Void) -> some View {
+                      refresh: @escaping (URL?, Set<UUID>) -> Void) -> some View {
         modifier(CloudHost(db: database, media: media, paused: paused, image: image, refresh: refresh))
     }
 }
+#endif
