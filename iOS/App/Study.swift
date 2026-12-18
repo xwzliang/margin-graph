@@ -1679,6 +1679,8 @@ struct MapPaperOrigin: UIViewRepresentable {
   }
 
   final class PaperView: UIView, UIGestureRecognizerDelegate {
+    var frames: [UUID: CGRect] = [:]
+    var mapScale: CGFloat = 1
     var wheelZoom: ((CGFloat, CGPoint, CGPoint, UIGestureRecognizer.State) -> Void)?
     var cardAt: ((CGPoint) -> MapTouchFeedback.Hit?)?
     lazy var feedback: MapTouchFeedback = {
@@ -1776,6 +1778,9 @@ struct MapPaperOrigin: UIViewRepresentable {
   }
 
   let probe: Probe
+  let position: MapScrollPosition
+  let frames: [UUID: CGRect]
+  let scale: CGFloat
   let selection: UUID?
   let cardAt: (CGPoint) -> MapTouchFeedback.Hit?
   let openCard: (UUID, CGPoint) -> Void
@@ -1789,6 +1794,9 @@ struct MapPaperOrigin: UIViewRepresentable {
   }
 
   func updateUIView(_ view: PaperView, context: Context) {
+    position.paper = view
+    view.frames = frames
+    view.mapScale = scale
     view.wheelZoom = wheelZoom
     view.selection = selection
     view.cardAt = cardAt
@@ -1830,6 +1838,34 @@ struct MapPaperPlacement: Equatable {
 // Only lightweight overlays and the paper observe scrolling. Keep the tree
 // and PDF out of the per-frame update path.
 @Observable final class MapScrollPosition {
+  @ObservationIgnored weak var paper: MapPaperOrigin.PaperView?
+  @ObservationIgnored var mountAfterJump: (() -> Void)?
+  private(set) var destination: NoteCard?
+
+  // Scroll the installed paper immediately, including when the card is
+  // outside the mounted region. A folded or different layer has no frame
+  // here and needs the normal reveal/measure/scroll sequence.
+  @MainActor func jump(to card: NoteCard, then apply: @escaping () -> Void) -> Bool {
+    finishPresentation()
+    guard let paper, paper.window != nil, let frame = paper.frames[card.id],
+          let scroll = paper.enclosingScroll, !scroll.bounds.isEmpty,
+          !scroll.isDragging, !scroll.isZooming else { return false }
+    let point = CGPoint(x: frame.midX * paper.mapScale, y: frame.midY * paper.mapScale)
+    let center = paper.convert(point, to: scroll)
+    let offset = CGPoint(x: center.x - scroll.bounds.width / 2, y: center.y - scroll.bounds.height / 2)
+    destination = card
+    presentation = MapPresentation { [weak self] in
+      self?.presentation = nil
+      self?.destination = nil
+      let mount = self?.mountAfterJump
+      self?.mountAfterJump = nil
+      mount?()
+      apply()
+    }
+    scroll.setContentOffset(offset, animated: false)
+    return true
+  }
+
   @ObservationIgnored var pendingTitleTap: UUID?
   private(set) var presentingCard: UUID?
   @ObservationIgnored private var presentation: MapPresentation?
@@ -2152,6 +2188,26 @@ private struct FloatingCardActions: View {
   }
 }
 
+// Mount the selected surface on the paper independently of the buffered
+// rows. It shares their transform, text, selection border and scroll view.
+// The regular interactive row takes over on the following refresh.
+private struct PDFMapDestination: View {
+  let position: MapScrollPosition
+  let frames: [UUID: CGRect]
+
+  var body: some View {
+    if let card = position.destination, let frame = frames[card.id] {
+      MapCardLabel(card: card)
+        .frame(width: frame.width, alignment: .topLeading)
+        .mapCardSurface(border: MarginNoteTheme.cardColors(for: card.colorIndex).border, selected: true)
+        .environment(\.colorScheme, .light)
+        .offset(x: frame.minX, y: frame.minY)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+  }
+}
+
 // Observe the in-flight tap here alone. Reading it in ZoomCanvas would
 // invalidate the buffered card views before the controls can be drawn.
 private struct MapActionOverlay: View {
@@ -2175,7 +2231,7 @@ private struct MapActionOverlay: View {
   }
 
   var body: some View {
-    if !menuOpen, let target = current, let card = cards.first(where: { $0.id == target.id }) {
+    if position.destination == nil, !menuOpen, let target = current, let card = cards.first(where: { $0.id == target.id }) {
       ZStack(alignment: .topLeading) {
         if target.projectedDock {
           ProjectedCardDock(target: target, color: card.colorIndex, geometry: geometry,
@@ -2500,12 +2556,12 @@ private struct ZoomCanvas<Content: View>: View {
               // Keep the canvas as a separate accessibility container. On
               // iOS 26 a lone card otherwise inherits the drop area's bounds.
               .accessibilityElement(children: .contain)
-              .frame(width: width, height: height).scaleEffect(
-              scale, anchor: .topLeading
-            )
+              .frame(width: width, height: height)
+              .overlay(alignment: .topLeading) { PDFMapDestination(position: position, frames: frames) }
+              .scaleEffect(scale, anchor: .topLeading)
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
             .background {
-              MapPaperOrigin(probe: paperProbe, selection: selection, cardAt: { point in
+              MapPaperOrigin(probe: paperProbe, position: position, frames: frames, scale: scale, selection: selection, cardAt: { point in
                 guard menu == nil, editingTitleID == nil, !arranging, !position.selecting else { return nil }
                 let canvas = CGPoint(x: point.x / scale, y: point.y / scale)
                 guard let id = card(at: canvas)?.id, let rect = frames[id] else { return nil }
@@ -2525,7 +2581,12 @@ private struct ZoomCanvas<Content: View>: View {
             } action: { visible in
               if !renderRegion.contains(visible) || renderRegion.width > visible.width * 3 ||
                   renderRegion.height > visible.height * 3 {
-                renderRegion = MapScrollGeometry.renderRegion(around: visible)
+                let next = MapScrollGeometry.renderRegion(around: visible)
+                if position.destination != nil {
+                  position.mountAfterJump = { renderRegion = next }
+                } else {
+                  renderRegion = next
+                }
               }
             }
             .onGeometryChange(for: MapViewportLocation.self) {
@@ -2653,7 +2714,10 @@ private struct ZoomCanvas<Content: View>: View {
             // The first card is a fallback for navigation, not a new target
             // when a tap on blank paper clears the selection.
             pendingFocus?.cancel()
-            guard selection != nil, id != search.current, id != position.pendingTitleTap else { return }
+            // Explicit navigation is handled by focusRequest, including a
+            // second tap on the same highlight. Avoid a second center pass.
+            guard selection != nil, id != position.requestedCard,
+                  id != search.current, id != position.pendingTitleTap else { return }
             // Recentring can mount a column of rich cards. Submit controls
             // and the linked passage before asking SwiftUI to do that work.
             let origin = position.origin

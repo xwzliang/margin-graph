@@ -2578,8 +2578,8 @@ against the current card and button frames after the pan.
   click. Test a repeated line, overlapping segments, and wraparound.
   At the top of a portrait phone, PDFKit can display its edit menu over
   the same words and receive the second tap. Give a saved note priority
-  over competing single taps only. Check a stationary hold and wait for
-  double-tap recognition before asserting a changed selection.
+  over competing single taps. Check a stationary hold, a double tap
+  to zoom and separate taps through a full cycle.
 - Some imports store emphasis phrases without rectangles. Resolve them within
   the card’s bounds before the first geometry edit. Preserve unrelated marks
   and compare the current emphasis before applying undo. Draw and hit-test the
@@ -4959,8 +4959,8 @@ file integrity even when an older catalog has the wrong count.
 
 ### Measure PDF highlight taps separately from map taps
 
-- Start at the touch-ended event timestamp. PDFSurface.Coordinator makes
-  the single tap wait for a possible double tap. In a timed release copy
+- Start at the touch-ended event timestamp. PDFSurface.Coordinator used
+  to make every tap wait for a possible double tap. In a timed release copy
   of build 469, the action arrived 354–378 ms after release across 26
   iPhone and iPad taps. Choosing the note then took at most 3 ms.
 - A selected ID can precede a visible card by hundreds of milliseconds.
@@ -4970,3 +4970,24 @@ file integrity even when an older catalog has the wrong count.
   Include already visible cards, distant cards and taps clear of the
   page badge. Preserve PDF double-tap zoom and overlapping-note cycling
   when changing gesture priority.
+
+- Only require double-tap failure away from saved highlights. On a note,
+  act on the first release. Giving PDFKit the second touch can bring
+  up its word menu without zooming. Give the saved passage a dedicated
+  double tap that zooms the PDF scroll view. The single-tap recognizer
+  may receive only the first touch. Give zoom priority over competing
+  double taps and presses that require a preceding tap. Check the text
+  width or scale in both directions on a device. Finish pending selection
+  before looking up the next passage so independent taps cycle from the
+  right card.
+- Use the installed paper's scaled frame and convert through the actual
+  scroll view to account for centering padding. Draw the selected card
+  on the same paper immediately. Buffer the neighboring rows after the
+  first refresh and check the document and selection before applying
+  the normal reader actions. Fall back to revealing ancestors and laying
+  out the target when the current paper has no frame for it.
+- In a timed release copy of build 470, all 33 checked selections landed
+  inside the pane in 18–56 ms from release at 35% and 87% map zoom on
+  the iPhone and iPad. Thirty started offscreen. These times cover the
+  first selected surface, excluding later row and toolbar layout. Verify
+  the page field and keyboard are gone before tapping the PDF on iPad.

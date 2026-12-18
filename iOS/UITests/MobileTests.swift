@@ -751,7 +751,7 @@ final class MobileTests: XCTestCase {
     let saved = app.scrollViews["Saved PDF highlight actions"].firstMatch
     XCTAssertTrue(saved.waitForExistence(timeout: 5))
     XCTAssertFalse(app.navigationBars["Overlapping highlights"].exists)
-    // The single-tap recognizer waits for PDFKit's double tap to fail.
+    // Wait for the chosen passage to replace the previous toolbar value.
     func expectPassage(_ title: String) {
       let change = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", title), object: saved)
       XCTAssertEqual(XCTWaiter.wait(for: [change], timeout: 5), .completed, String(describing: saved.value))
@@ -12863,14 +12863,24 @@ extension MobileTests {
 extension MobileTests {
   func testLargeNotebookOverlappingHighlights() {
     continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-largeStudy"]
+    app.launchArguments = ["-isolatedStudyTest", "-largeStudy", "-stackNotebookPanes", "NO"]
     app.launch()
     let book = app.buttons["book-Field notes"]
     XCTAssertTrue(book.waitForExistence(timeout: 20))
     book.tap()
     let line = app.otherElements["Field notes"].firstMatch
     XCTAssertTrue(line.waitForExistence(timeout: 10))
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    if !canvas.exists {
+      app.buttons["Document Options"].firstMatch.tap()
+      tapNotebookRow(app.buttons["Split View (2-View)"].firstMatch, in: app)
+    }
+    XCTAssertTrue(canvas.waitForExistence(timeout: 5))
     let point = line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     let bar = app.scrollViews["Saved PDF highlight actions"].firstMatch
     point.tap()
@@ -12881,8 +12891,25 @@ extension MobileTests {
       point.tap()
       let change = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", title), object: bar)
       XCTAssertEqual(XCTWaiter.wait(for: [change], timeout: 5), .completed, String(describing: bar.value))
+      let selected = canvas.buttons.matching(NSPredicate(format: "selected == true AND label == %@", title)).firstMatch
+      XCTAssertTrue(selected.waitForExistence(timeout: 3))
+      XCTAssertTrue(canvas.frame.contains(CGPoint(x: selected.frame.midX, y: selected.frame.midY)))
       XCTAssertFalse(app.navigationBars["Overlapping highlights"].exists)
     }
+    // A rapid pair selects once and zooms the line instead of selecting a
+    // word or cycling a second time. Use the PDF's actual text geometry.
+    let width = line.frame.width
+    point.doubleTap()
+    let enlarged = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      line.frame.width > width * 1.4
+    }, object: line)
+    XCTAssertEqual(XCTWaiter.wait(for: [enlarged], timeout: 4), .completed)
+    XCTAssertNotEqual(bar.value as? String, first)
+    line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+    let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      abs(line.frame.width - width) < 2
+    }, object: line)
+    XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 4), .completed)
   }
 
   func testLargeNotebookSplit() throws {

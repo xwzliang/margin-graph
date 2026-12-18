@@ -1342,6 +1342,22 @@ lays out the inline row. A subsequent tap or toolbar action finishes that
 selection first. Search, editing and switching documents use the regular
 reader path.
 
+In the other direction, the first tap on a saved PDF highlight selects
+its card immediately. A double tap on the highlight toggles between twice
+the fitted scale and fit without advancing a second time. Separate taps
+on overlapping passages cycle in notebook order.
+When a card has a frame on the current map, the reader centers the scaled
+paper and draws that selected card first. The interactive row, surrounding
+cards and passage controls follow. A folded card or another map needs the
+normal reveal and layout pass.
+
+For PDF-to-map timing, start at finger lift and sample the selected card's
+presentation layer inside the map viewport. Check that the card's center
+is inside the pane, then verify the final selected card and saved passage.
+Include both nearby and offscreen targets at several map scales. Check
+double-tap zoom over a highlight and repeat separate taps at the same
+overlap through wraparound. XCTest's wait for idle includes later layout.
+
 The debug fixture starts with an in-memory database. It stores sample files and secondary libraries
 in `tmp/MarginGraph-UITests` and uses a separate suite for library preferences.
 The next isolated launch clears both, even if the previous test was interrupted.

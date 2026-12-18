@@ -2569,6 +2569,42 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testHighlightJumpCentersScaledPaperAndHandsOffOnce() throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    window.rootViewController = UIViewController()
+    window.isHidden = false
+    defer { window.isHidden = true }
+    let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 380, height: 310))
+    window.rootViewController?.view.addSubview(scroll)
+    let paper = MapPaperOrigin.PaperView(frame: CGRect(x: 190, y: 155, width: 18000, height: 22000))
+    scroll.addSubview(paper)
+    scroll.contentSize = CGSize(width: 18380, height: 22310)
+    let position = MapScrollPosition()
+    position.paper = paper
+    let cards = (0..<567).map { NoteCard(topicId: UUID(), title: "Note " + String($0)) }
+    let first = cards[10], second = cards[566]
+    let frame = CGRect(x: 8410, y: 9170, width: 220, height: 570)
+    var commits: [UUID] = []
+    XCTAssertFalse(position.jump(to: second) { XCTFail("Unlaid card must use layer reveal") })
+    paper.frames = [first.id: CGRect(x: 50, y: 20, width: 220, height: 40), second.id: frame]
+    for scale: CGFloat in [0.35, 0.87, 1.25] {
+      paper.mapScale = scale
+      XCTAssertTrue(position.jump(to: first) { commits.append(first.id) })
+      XCTAssertEqual(position.destination?.id, first.id)
+      XCTAssertTrue(position.jump(to: second) { commits.append(second.id) })
+      XCTAssertEqual(position.destination?.id, second.id)
+      XCTAssertEqual(commits, [first.id])
+      XCTAssertEqual(scroll.bounds.midX, frame.midX * scale + paper.frame.minX, accuracy: 1)
+      XCTAssertEqual(scroll.bounds.midY, frame.midY * scale + paper.frame.minY, accuracy: 1)
+      position.finishPresentation()
+      position.finishPresentation()
+      XCTAssertNil(position.destination)
+      XCTAssertEqual(commits, [first.id, second.id])
+      commits.removeAll()
+    }
+  }
+
   func testOverlappingPassagesCycleInNotebookOrder() throws {
     let topic = UUID()
     let line = HighlightRect(page: 409, x: 10, y: 30, width: 75, height: 20)

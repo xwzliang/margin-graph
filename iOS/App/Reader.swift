@@ -230,12 +230,14 @@ struct PDFSurface: UIViewRepresentable {
   func makeUIView(context: Context) -> ReaderPDFHost {
     let tap = context.coordinator.tap
     view.addGestureRecognizer(tap)
+    view.addGestureRecognizer(context.coordinator.zoom)
     if secondaryClick != nil { view.addGestureRecognizer(context.coordinator.secondary) }
     return ReaderPDFHost(view)
   }
   func updateUIView(_ uiView: ReaderPDFHost, context: Context) {
     uiView.captureOverlay.isLasso = isLasso
     context.coordinator.tap.isEnabled = !isLasso
+    context.coordinator.zoom.isEnabled = !isLasso && selectionAction != nil
     context.coordinator.action = tapped
     context.coordinator.hasNoteAt = hasNoteAt
     context.coordinator.hasSavedHighlight = savedHighlight != nil
@@ -255,6 +257,7 @@ struct PDFSurface: UIViewRepresentable {
     host.textTool = nil
     host.captureOverlay.save = nil
     host.pdf.removeGestureRecognizer(coordinator.tap)
+    host.pdf.removeGestureRecognizer(coordinator.zoom)
     host.pdf.removeGestureRecognizer(coordinator.secondary)
     host.selectionBar.noteMenu = nil
     coordinator.hasNoteAt = nil
@@ -274,6 +277,29 @@ struct PDFSurface: UIViewRepresentable {
     }()
     @objc private func openCard(_ sender: UITapGestureRecognizer) {
       action(sender.location(in: sender.view))
+    }
+    lazy var zoom: UITapGestureRecognizer = {
+      let gesture = UITapGestureRecognizer(target: self, action: #selector(zoomPassage(_:)))
+      gesture.numberOfTapsRequired = 2
+      gesture.delegate = self
+      return gesture
+    }()
+
+    // PDFKit can treat a double tap on text as word selection. Zoom around
+    // the passage instead, using the PDF scroll view's own zoom limits.
+    @objc private func zoomPassage(_ sender: UITapGestureRecognizer) {
+      guard let pdf = sender.view as? NotebookPDFView, let paper = pdf.documentView,
+            let scroll = paper.enclosingScroll, pdf.scaleFactor > 0 else { return }
+      let fit = pdf.scaleFactorForSizeToFit
+      guard fit.isFinite, fit > 0 else { return }
+      let target = pdf.scaleFactor > fit * 1.05 ? fit : fit * 2
+      let scale = min(scroll.maximumZoomScale, max(scroll.minimumZoomScale,
+                      scroll.zoomScale * target / pdf.scaleFactor))
+      let point = sender.location(in: paper)
+      let size = CGSize(width: scroll.bounds.width / scale, height: scroll.bounds.height / scale)
+      pdf.clearSelection()
+      scroll.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
+                             width: size.width, height: size.height), animated: true)
     }
     lazy var secondary: UITapGestureRecognizer = {
       let gesture = UITapGestureRecognizer(target: self, action: #selector(openMenu(_:)))
@@ -297,24 +323,35 @@ struct PDFSurface: UIViewRepresentable {
     // PDFKit also recognizes a secondary click to open its text menu.
     // Give saved notes priority, leaving other clicks to PDFKit.
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      // Start zoom only on a saved note. Once tracking, accept the second
+      // touch even if the line or its hit bounds have moved slightly.
+      if gesture === zoom && touch.tapCount == 2 { return true }
       let hit = hasNoteAt?(touch.location(in: gesture.view)) == true
       if gesture === secondary { return hit || hasSavedHighlight }
+      if gesture === zoom { return hit }
       tappingNote = hit
-      return true
+      return !hit || touch.tapCount == 1
     }
     func gestureRecognizer(_ gesture: UIGestureRecognizer,
                            shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-      gesture === secondary || (gesture === tap && competingTap(other))
+      if gesture === zoom {
+        if let press = other as? UILongPressGestureRecognizer { return press.numberOfTapsRequired > 0 }
+        return (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
+      }
+      return gesture === secondary || (gesture === tap && competingTap(other))
     }
     func gestureRecognizer(
       _ gestureRecognizer: UIGestureRecognizer,
       shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-    ) -> Bool { gestureRecognizer !== secondary && other !== secondary && !competingTap(other) }
+    ) -> Bool {
+      if gestureRecognizer === zoom { return other !== secondary }
+      return gestureRecognizer !== secondary && other !== secondary && !competingTap(other)
+    }
     func gestureRecognizer(
       _ gestureRecognizer: UIGestureRecognizer,
       shouldRequireFailureOf other: UIGestureRecognizer
     ) -> Bool {
-      gestureRecognizer === tap && (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
+      gestureRecognizer === tap && !tappingNote && (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
     }
   }
 }
@@ -3287,6 +3324,7 @@ struct Reader: View {
 
   private func tapPDF(at point: CGPoint, secondary: Bool = false, documentOnly: Bool = false) {
     guard ink == nil, let pdf = pages.view.document else { return }
+    mapPosition.finishPresentation()
     if !secondary {
       let edits = pages.removalEdits(at: point, cards: cards, books: books)
       if edits.count == 1, let edit = edits.first { showEmphasis(edit); return }
@@ -3315,8 +3353,19 @@ struct Reader: View {
       tolerance: 5 / max(pages.view.scaleFactor, 0.01), selected: pdfToolbarID,
       passage: passageID, advance: !secondary
     ) else { return }
-    if secondary { openNoteMenu(hit.card, segment: hit.segment, anchor: point) }
-    else { showSaved(hit.card, segment: hit.segment) }
+    if secondary {
+      openNoteMenu(hit.card, segment: hit.segment, anchor: point)
+      return
+    }
+    let prior = selected
+    if !documentOnly, !mapSearch.presented, !mapPosition.selecting, !mapPosition.arranging,
+       mapPosition.titleCard == nil, !findingText,
+       mapPosition.jump(to: hit.card, then: {
+         guard selected == prior, pages.view.document === pdf,
+               let current = cards.first(where: { $0.id == hit.card.id }) else { return }
+         showSaved(current, segment: hit.segment)
+       }) { return }
+    showSaved(hit.card, segment: hit.segment)
   }
 
   private func savedAction(_ highlight: SavedPDFHighlight, _ command: PDFSelectionCommand) {
