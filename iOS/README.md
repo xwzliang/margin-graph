@@ -1306,12 +1306,15 @@ PDF with 564 annotated cards, including two at the same location and an
 unmarked tail. The focused editing, deletion and review tests keep small
 fixtures where they require a particular number of cards or pages.
 
-For `testLargeNotebookSplit`, the isolated Debug simulator also looks in
+For `testLargeNotebookSplit` and `testLargeNotebookTitleAtLowZoom`,
+the isolated Debug simulator also looks in
 its app data container under `Documents/LargeStudy` for a local copy of
 `book.pdf` and a standalone `book.sqlite` (checkpointed, DELETE journal
 mode). Use one root-level PDF with at least 400 pages and 500 cards in
-the snapshot. The test opens a disposable copy and times the shelf tap
-and map selection, including XCTest overhead. An absent directory uses
+the snapshot. The split test opens a disposable copy and times the shelf tap
+and map selection, including XCTest overhead. The title test double-taps
+an unselected header near 35% zoom, checks the inline field, cancels and
+repeats on the selected card. An absent directory uses
 the generated notebook. Remove the input folder after testing. Keep books,
 catalogs and results containing personal notes out of version control.
 

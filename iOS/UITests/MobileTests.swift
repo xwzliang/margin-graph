@@ -12912,6 +12912,50 @@ extension MobileTests {
     XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 4), .completed)
   }
 
+  func testLargeNotebookTitleAtLowZoom() throws {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let original = device.orientation
+    device.orientation = .landscapeLeft
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-largeStudy", "-preferStudySnapshot",
+                           "-stackNotebookPanes", "NO", "-notebookWidthFraction", "0.5", "-freeformMap", "NO"]
+    app.launch()
+    let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'book-'")).firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 20))
+    book.tap()
+    let canvas = app.scrollViews["Mind map canvas"].firstMatch
+    XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+    let zoom = app.buttons["Map zoom percentage"].firstMatch
+    for _ in 0..<10 {
+      let value = Int(zoom.label.filter(\.isNumber)) ?? 0
+      if (32...37).contains(value) { break }
+      app.buttons[value > 37 ? "Zoom out" : "Zoom in"].firstMatch.tap()
+    }
+    XCTAssertTrue((32...37).contains(Int(zoom.label.filter(\.isNumber)) ?? 0))
+    let safe = canvas.frame.insetBy(dx: 32, dy: 75)
+    var card = try XCTUnwrap(canvas.buttons.allElementsBoundByIndex.first {
+      let r = $0.frame
+      return r.width > 55 && r.height > 22 && safe.contains(CGPoint(x: r.midX, y: r.minY + 4))
+        && r.minY < canvas.frame.maxY - 115 && !$0.isSelected && $0.isHittable && !$0.label.isEmpty
+    })
+    let heading = card.label
+    let title = app.descendants(matching: .any).matching(identifier: "Card title").firstMatch
+    for _ in 0..<2 {
+      let r = card.frame
+      app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: r.midX, dy: r.minY + 4)).doubleTap()
+      XCTAssertTrue(title.waitForExistence(timeout: 4))
+      XCTAssertFalse(app.navigationBars["Edit Card"].exists)
+      XCTAssertEqual(title.value as? String, heading)
+      app.buttons["Cancel card title"].firstMatch.tap()
+      XCTAssertTrue(title.waitForNonExistence(timeout: 4))
+      // The row index can change when the keyboard recenters the map.
+      card = canvas.buttons.matching(NSPredicate(format: "selected == true AND label == %@", heading)).firstMatch
+      XCTAssertTrue(card.waitForExistence(timeout: 4))
+    }
+  }
+
   func testLargeNotebookSplit() throws {
     continueAfterFailure = false
     let device = XCUIDevice.shared

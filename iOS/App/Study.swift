@@ -416,10 +416,11 @@ struct Study: View {
         newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
       ) {
         scale, region in
+        let title = position.titleCard
         let prepared = position.buffer.prepared.union(position.buffer.priority)
         // Multi-selection and accessibility need every card's bounds.
         let mounted = rows.count <= 80 || position.selecting || voiceOver || switchControl || assistiveTouch ? rows : rows.filter {
-          $0.id == selection || $0.id == actions || $0.id == position.titleCard?.id ||
+          $0.id == selection || $0.id == actions || $0.id == title?.id ||
             $0.id == freeformDrag.cardID || prepared.contains($0.id) ||
             layout.frames[$0.id].map(region.intersects) == true
         }
@@ -430,8 +431,7 @@ struct Study: View {
             ForEach(mounted) { row in
               if let r = layout.frames[row.id] {
                 let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
-                let original = position.titleCard.flatMap { $0.id == row.id ? $0 : nil }
-                let editing = original != nil
+                let editing = title?.id == row.id
                 let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
                 let highlighted = !position.selecting && (arranging ? toolbarID : selected) == row.id
                 let reusable = !highlighted && !editing && !arranging && !position.selecting &&
@@ -440,13 +440,7 @@ struct Study: View {
                               editable: edits != nil, highlighted: highlighted) { highlighted in
                   let startTitle = { handlers.editTitle(row.card) }
                   let selectCard = { handlers.activate(row.card) }
-                  let label = MapCardLabel(card: row.card, editing: original?.title,
-                    finish: { value in
-                      if let original {
-                        if position.titleCard?.id == original.id { position.titleCard = nil }
-                        if let value, original.title != value { edits?.rename(original, value) }
-                      }
-                    }, headerTap: canRename ? selectCard : nil,
+                  let label = MapCardLabel(card: row.card, headerTap: canRename ? selectCard : nil,
                     headerDoubleTap: startTitle, firstHeaderTap: {
                       guard !highlighted, !position.selecting else { return false }
                       position.pendingTitleTap = row.id
@@ -466,17 +460,8 @@ struct Study: View {
                     select: selectCard, editTitle: canRename ? startTitle : nil)
                   Group {
                     if editing {
-                      // Keep the field mounted as the keyboard and zoom change.
-                      VStack(spacing: 0) {
-                        label
-                        if dockID == row.id {
-                          MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
-                        }
-                      }
-                      .mapCardSurface(border: tint.border, selected: highlighted)
-                      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        if position.titleCard?.id == row.id { position.editorHeight = height }
-                      }
+                      // The editor is pinned separately from the changing row buffer.
+                      Color.clear.allowsHitTesting(false)
                     } else if freeform && arranging {
                       surface.modifier(MovableCard(card: row.card, scale: scale, drag: freeformDrag,
                         select: { toolbarID = row.id }, move: { delta in
@@ -502,7 +487,7 @@ struct Study: View {
                     }
                   }
                   .overlay {
-                    if matchIDs.contains(row.id) {
+                    if !editing && matchIDs.contains(row.id) {
                       MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
                     }
                   }
@@ -514,7 +499,7 @@ struct Study: View {
                 }.equatable()
                 .frame(width: r.width, height: r.height, alignment: .topLeading)
                 .offset(x: r.minX, y: r.minY)
-                .zIndex(editing || freeformDrag.cardID == row.id ? 2 : 0).id(row.id)
+                .zIndex(freeformDrag.cardID == row.id ? 2 : 0).id(row.id)
                 if !(freeform && arranging) && parents.contains(row.id) {
                   // Keep the fold target independent of the card drag recognizer.
                   let hit = min(72, max(26, 44 / scale))
@@ -533,6 +518,34 @@ struct Study: View {
                 }
               }
             }
+          }
+          // Recentring and keyboard insets change which rows are mounted.
+          // A disappearing field commits its draft, so keep one editor at
+          // the card's canvas coordinates for the entire editing session.
+          if let original = title, let r = layout.frames[original.id] {
+            VStack(spacing: 0) {
+              MapCardLabel(card: original, editing: original.title, finish: { value in
+                if position.titleCard?.id == original.id { position.titleCard = nil }
+                if let value, original.title != value { edits?.rename(original, value) }
+              })
+              .frame(width: r.width, alignment: .topLeading)
+              if dockID == original.id {
+                MapCardDock(color: original.colorIndex, width: r.width, scale: zoom) { perform(original.id, $0) }
+              }
+            }
+            .mapCardSurface(border: MarginNoteTheme.cardColors(for: original.colorIndex).border, selected: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+              if position.titleCard?.id == original.id { position.editorHeight = height }
+            }
+            .overlay {
+              if matchIDs.contains(original.id) {
+                MindMapMatchRing(current: search.current == original.id).allowsHitTesting(false)
+              }
+            }
+            .environment(\.colorScheme, .light)
+            .frame(width: r.width, height: r.height, alignment: .topLeading)
+            .offset(x: r.minX, y: r.minY)
+            .zIndex(2).id(original.id)
           }
         }
       }.id(viewportMemory.map(ObjectIdentifier.init))

@@ -5055,3 +5055,14 @@ file integrity even when an older catalog has the wrong count.
   second title taps or during a drag lift. Let UIKit finish the gesture
   before replacing the control. Remove scroll-owned controls when the
   paper leaves the window or its layout snapshot changes.
+
+### Inline titles on a virtualized map
+
+- At low zoom, the title double tap can succeed while the field vanishes
+  before it accepts input. On the large notebook, traces showed two field
+  instances and a disappearance commit during the same edit. Keep one
+  editor keyed by card ID outside the changing set of mounted rows. Use
+  the card's map frame and keep the dock and height measurements attached.
+- Exercise a title twice, first on an unselected card and again after
+  canceling. Verify the field's value and continued focus after the keyboard
+  moves the map. Check the first tap's selection separately on a device.
