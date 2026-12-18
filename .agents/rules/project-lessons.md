@@ -4861,6 +4861,15 @@ Keep every frame for layout and navigation, with buffered card views
 around the viewport. Retain selection and inline editors outside the
 buffer. Multi-selection and accessibility use the full set of cards.
 
+On a physical iPhone 15 Pro Max with build 463 and a 563-card notebook,
+Instruments flagged main-thread stalls of about 1.5 seconds on split
+reopen and 1.6 seconds on rotation. Limiting visible card views still
+leaves `Study.body` rebuilding `MobileMapLayout` for the whole unfolded
+tree. Most samples in those stalls ran through `TreeLayout.measureTextHeight`.
+Profile text measurement during reopen, rotation and selection with the
+same long excerpts. Check the Hangs track alongside XCTest timings.
+A passing interaction test can still include long UI stalls.
+
 ### Page counts in MarginNote packages
 
 Some packages supply a ZBOOKCONFIG row without a page count. The last
