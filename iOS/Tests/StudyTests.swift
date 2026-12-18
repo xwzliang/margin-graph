@@ -8,6 +8,36 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  @MainActor func testCardFeedbackDrawsImmediatelyInScrollCoordinatesAndClearsOnSelection() throws {
+    let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+    scroll.contentSize = CGSize(width: 2000, height: 3000)
+    scroll.contentOffset = CGPoint(x: 100, y: 200)
+    let paper = MapPaperOrigin.PaperView(frame: CGRect(x: 50, y: 75, width: 1500, height: 2500))
+    scroll.addSubview(paper)
+    let feedback = paper.feedback
+    XCTAssertFalse(feedback.canPrevent(scroll.panGestureRecognizer))
+    XCTAssertFalse(feedback.cancelsTouchesInView)
+    XCTAssertFalse(feedback.delaysTouchesEnded)
+    let original = scroll.layer.sublayers?.count ?? 0
+    for scale in [0.34, 0.85, 1.5] as [CGFloat] {
+      let rect = CGRect(x: 110, y: 150, width: 320 * scale, height: 240 * scale)
+      let hit = MapTouchFeedback.Hit(id: UUID(), frame: rect, scale: scale)
+      feedback.show(hit, in: scroll, from: paper, timestamp: CACurrentMediaTime())
+      let ring = try XCTUnwrap(scroll.layer.sublayers?.last as? CAShapeLayer)
+      XCTAssertEqual(ring.frame.minX, rect.minX + 50, accuracy: 0.001)
+      XCTAssertEqual(ring.frame.minY, rect.minY + 75, accuracy: 0.001)
+      XCTAssertEqual(ring.frame.width, rect.width, accuracy: 0.001)
+      XCTAssertEqual(ring.frame.height, rect.height, accuracy: 0.001)
+      XCTAssertNotNil(ring.path)
+      XCTAssertNotNil(ring.lineDashPattern)
+      XCTAssertFalse(ring.isHidden)
+      XCTAssertGreaterThanOrEqual(ring.lineWidth, 1)
+      paper.selection = hit.id
+      XCTAssertNil(ring.superlayer)
+      XCTAssertEqual(scroll.layer.sublayers?.count, original)
+    }
+  }
+
   @MainActor func testShelfBottomBarFitsEveryCaptionIncludingTheSelectedTab() {
     for width: CGFloat in [320, 375, 393, 430, 600, 651] {
       let tabs = MainNavigationTab.allCases

@@ -4921,3 +4921,13 @@ file integrity even when an older catalog has the wrong count.
   draft-preserving path, and skip card replacement for viewport-only changes.
   Background refresh is opportunistic. Verify sync receipts while still
   reading and separately after leaving the app.
+
+### Measuring the first visible card response on iOS
+
+- A SwiftUI tap can wait for release and a possible second tap on the
+  title. Draw a temporary outline on touch-down in the enclosing scroll
+  view, using the same scaled frames as the map. Leave tap arbitration to
+  SwiftUI and clear the outline on movement, cancellation or selection.
+- Measure presentation separately from the XCTest idle wait. Check each
+  sampled touch against the final selected card on a full notebook,
+  including at low zoom. Allow for fractional points in layer coordinates.

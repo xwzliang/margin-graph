@@ -1315,6 +1315,14 @@ and map selection, including XCTest overhead. An absent directory uses
 the generated notebook. Remove the input folder after testing. Keep books,
 catalogs and results containing personal notes out of version control.
 
+For touch feedback on a device, launch with `-measureCardFeedback` and
+capture the app console. Tap unselected cards in the split view. Compare
+each `Card feedback ms` line with the final selected card and check for
+missing samples. The probe uses the touch timestamp and the first display
+refresh after submission that reports the dashed path in the presentation
+layer. It estimates when the outline appears. It does not measure hardware
+pixel latency, the later PDF jump, or when XCTest considers the app idle.
+
 The debug fixture starts with an in-memory database. It stores sample files and secondary libraries
 in `tmp/MarginGraph-UITests` and uses a separate suite for library preferences.
 The next isolated launch clears both, even if the previous test was interrupted.

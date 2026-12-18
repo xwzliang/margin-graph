@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 func palette(_ index: Int) -> UIColor { UIColor(MarginNoteTheme.cardColors(for: index).accent) }
 
@@ -485,24 +486,9 @@ private struct MapCardSelection: ViewModifier {
   let selected: Bool
   let select: () -> Void
   let editTitle: (() -> Void)?
-  @State private var tapped = false
 
   func body(content: Content) -> some View {
     content.contentShape(Rectangle()).onTapGesture(perform: select)
-      // Header taps wait for a possible double tap to edit. Give immediate
-      // feedback on release without moving the card under the second tap.
-      .simultaneousGesture(TapGesture().onEnded { if !selected { tapped = true } })
-      .overlay {
-        if tapped && !selected {
-          RoundedRectangle(cornerRadius: 7)
-            .strokeBorder(MarginNoteTheme.cursorBlue, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-            .allowsHitTesting(false)
-            .task {
-              try? await Task.sleep(for: .milliseconds(550))
-              tapped = false
-            }
-        }
-      }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(NoteTextLinks.displayText(card.heading))
       .accessibilityHint(MindMapLayers.isAnchor(card) ? "Open map" : "")
@@ -1391,6 +1377,113 @@ private struct MapPaperMenuGesture: UIViewRepresentable {
   func updateUIView(_ view: Paper, context: Context) { view.open = open }
 }
 
+// Observe touch-down without winning a gesture. SwiftUI still arbitrates
+// taps, title editing, links and drags. One transient ring per scroll view
+// avoids invalidating the map or waiting for the title's double-tap timeout.
+final class MapTouchFeedback: UIGestureRecognizer {
+  struct Hit {
+    let id: UUID
+    let frame: CGRect
+    let scale: CGFloat
+  }
+
+  weak var paper: MapPaperOrigin.PaperView?
+  private var start: CGPoint?
+  private var ring: CAShapeLayer?
+  private var expiry: Task<Void, Never>?
+
+  override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    clear()
+    guard start == nil, touches.count == 1, let touch = touches.first,
+          let paper, let scroll = view as? UIScrollView, !scroll.isDecelerating,
+          let hit = paper.cardAt?(touch.location(in: paper)), hit.id != paper.selection else {
+      state = .failed
+      return
+    }
+    start = touch.location(in: nil)
+    show(hit, in: scroll, from: paper, timestamp: touch.timestamp)
+  }
+
+  func show(_ hit: Hit, in scroll: UIScrollView, from paper: UIView, timestamp: TimeInterval) {
+    let outline = CAShapeLayer()
+    outline.frame = paper.convert(hit.frame, to: scroll)
+    outline.contentsScale = scroll.traitCollection.displayScale
+    outline.fillColor = nil
+    outline.strokeColor = UIColor(MarginNoteTheme.cursorBlue).cgColor
+    outline.lineWidth = max(1, 1.5 * hit.scale)
+    outline.lineDashPattern = [NSNumber(value: Double(4 * hit.scale)), NSNumber(value: Double(3 * hit.scale))]
+    let inset = outline.lineWidth / 2
+    outline.path = UIBezierPath(roundedRect: outline.bounds.insetBy(dx: inset, dy: inset),
+                                cornerRadius: max(0, 7 * hit.scale - inset)).cgPath
+    outline.zPosition = 1
+    scroll.layer.addSublayer(outline)
+    ring = outline
+    if Self.measure { MapFrameSample.observe(outline, since: timestamp) }
+    // Long presses, links and cancelled title taps may never select a card.
+    expiry = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+      self?.clear()
+    }
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard let start, let point = touches.first?.location(in: nil),
+          hypot(point.x - start.x, point.y - start.y) <= 8 else {
+      clear()
+      state = .failed
+      return
+    }
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    start = nil // Keep the ring until the committed selection replaces it.
+    state = .failed
+  }
+
+  override func reset() {
+    if start != nil { clear() }
+    start = nil
+    super.reset()
+  }
+
+  func clear() {
+    expiry?.cancel()
+    expiry = nil
+    ring?.removeFromSuperlayer()
+    ring = nil
+  }
+
+  private static let measure = ProcessInfo.processInfo.arguments.contains("-measureCardFeedback")
+}
+
+// Optional device probe. Sample the presentation tree on a display refresh
+// after submission, independently of XCTest's tap and idle wait.
+@MainActor private final class MapFrameSample {
+  private weak var ring: CAShapeLayer?
+  private let submitted = CACurrentMediaTime()
+  private var began: TimeInterval = 0
+
+  static func observe(_ ring: CAShapeLayer, since touch: TimeInterval) {
+    let sample = MapFrameSample()
+    sample.ring = ring
+    sample.began = touch
+    let link = CADisplayLink(target: sample, selector: #selector(frame(_:)))
+    link.add(to: .main, forMode: .common)
+  }
+
+  @objc private func frame(_ link: CADisplayLink) {
+    guard link.timestamp >= submitted else { return }
+    if let ring, ring.superlayer != nil, ring.presentation()?.path != nil {
+      print("Card feedback ms", (link.timestamp - began) * 1000)
+    } else if ring?.superlayer == nil || link.timestamp - submitted > 0.5 {
+      print("Card feedback unavailable")
+    } else { return }
+    link.invalidate()
+  }
+}
+
 // Measure the actual scroll view after a sheet changes the keyboard insets.
 struct MapPaperOrigin: UIViewRepresentable {
   final class Probe {
@@ -1418,7 +1511,17 @@ struct MapPaperOrigin: UIViewRepresentable {
 
   final class PaperView: UIView, UIGestureRecognizerDelegate {
     var wheelZoom: ((CGFloat, CGPoint, CGPoint, UIGestureRecognizer.State) -> Void)?
-    var cardAt: ((CGPoint) -> UUID?)?
+    var cardAt: ((CGPoint) -> MapTouchFeedback.Hit?)?
+    lazy var feedback: MapTouchFeedback = {
+      let gesture = MapTouchFeedback(target: nil, action: nil)
+      gesture.paper = self
+      gesture.cancelsTouchesInView = false
+      gesture.delaysTouchesEnded = false
+      return gesture
+    }()
+    var selection: UUID? {
+      didSet { if selection != oldValue { feedback.clear() } }
+    }
     var openCard: ((UUID, CGPoint) -> Void)?
     private var heldCard: (id: UUID, local: CGPoint, window: CGPoint)?
     private lazy var press: UILongPressGestureRecognizer = {
@@ -1455,14 +1558,14 @@ struct MapPaperOrigin: UIViewRepresentable {
     }()
     @objc private func clicked(_ sender: UITapGestureRecognizer) {
       let point = sender.location(in: self)
-      if let id = cardAt?(point) { openCard?(id, point) }
+      if let hit = cardAt?(point) { openCard?(hit.id, point) }
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
       if recognizer === wheel { return true }
       let point = touch.location(in: self)
-      guard !(touch.view is MapPaperMenuGesture.Paper), let id = cardAt?(point) else { return false }
-      if recognizer === press { heldCard = (id, point, touch.location(in: window)) }
+      guard !(touch.view is MapPaperMenuGesture.Paper), let hit = cardAt?(point) else { return false }
+      if recognizer === press { heldCard = (hit.id, point, touch.location(in: window)) }
       return true
     }
     private lazy var wheel: UIPanGestureRecognizer = {
@@ -1477,7 +1580,8 @@ struct MapPaperOrigin: UIViewRepresentable {
       super.didMoveToWindow()
       let scroll = window == nil ? nil : enclosingScroll
       guard wheel.view !== scroll else { return }
-      for recognizer in [wheel, click, press] as [UIGestureRecognizer] {
+      feedback.clear()
+      for recognizer in [wheel, click, press, feedback] as [UIGestureRecognizer] {
         recognizer.view?.removeGestureRecognizer(recognizer)
         scroll?.addGestureRecognizer(recognizer)
       }
@@ -1503,7 +1607,8 @@ struct MapPaperOrigin: UIViewRepresentable {
   }
 
   let probe: Probe
-  let cardAt: (CGPoint) -> UUID?
+  let selection: UUID?
+  let cardAt: (CGPoint) -> MapTouchFeedback.Hit?
   let openCard: (UUID, CGPoint) -> Void
   let wheelZoom: (CGFloat, CGPoint, CGPoint, UIGestureRecognizer.State) -> Void
 
@@ -1516,6 +1621,7 @@ struct MapPaperOrigin: UIViewRepresentable {
 
   func updateUIView(_ view: PaperView, context: Context) {
     view.wheelZoom = wheelZoom
+    view.selection = selection
     view.cardAt = cardAt
     view.openCard = openCard
   }
@@ -2142,10 +2248,12 @@ private struct ZoomCanvas<Content: View>: View {
             )
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
             .background {
-              MapPaperOrigin(probe: paperProbe, cardAt: { point in
+              MapPaperOrigin(probe: paperProbe, selection: selection, cardAt: { point in
                 guard menu == nil, editingTitleID == nil, !arranging, !position.selecting else { return nil }
                 let canvas = CGPoint(x: point.x / scale, y: point.y / scale)
-                return card(at: canvas)?.id
+                guard let id = card(at: canvas)?.id, let rect = frames[id] else { return nil }
+                return MapTouchFeedback.Hit(id: id, frame: rect.applying(CGAffineTransform(scaleX: scale, y: scale)),
+                                            scale: scale)
               }, openCard: { id, point in
                 menu = MenuTarget(point: CGPoint(x: point.x / scale, y: point.y / scale), cardID: id)
               }) { delta, point, pointer, state in
