@@ -4881,6 +4881,14 @@ file integrity even when an older catalog has the wrong count.
 
 ## Selective OpenCloud sync
 
+- Test overlapping replacements as well as concurrent insertions. Two
+  offline devices replaced the same phrase in one title. Automerge
+  `updateText` combined parts of both replacements into a malformed word
+  that all three devices stored identically. Check the saved title
+  against each intended wording separately from checking sync digests.
+  Start with a shared revision, verify distinct offline saves, then
+  reconnect and check a third device. Restore the original title and
+  verify it against the pre-test copy on every device.
 - On OpenCloud 9.3 with CIFS blob storage, an immediate GET after PUT
   could return 425. An existing object also accepted an overwrite with
   If-None-Match set to *. Use immutable digest names, independent writer
