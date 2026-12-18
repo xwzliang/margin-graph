@@ -223,6 +223,7 @@ struct PDFSurface: UIViewRepresentable {
   var savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)?
   var noteMenu: ((SavedPDFHighlight, CGPoint) -> Void)?
   var hasNoteAt: ((CGPoint) -> Bool)?
+  var anticipate: ((CGPoint) -> Void)?
   var secondaryClick: ((CGPoint) -> Void)?
   var selectionAction: ((PDFSelectionCommand) -> Void)?
   let tapped: (CGPoint) -> Void
@@ -240,6 +241,7 @@ struct PDFSurface: UIViewRepresentable {
     context.coordinator.zoom.isEnabled = !isLasso && selectionAction != nil
     context.coordinator.action = tapped
     context.coordinator.hasNoteAt = hasNoteAt
+    context.coordinator.anticipate = anticipate
     context.coordinator.hasSavedHighlight = savedHighlight != nil
     context.coordinator.secondaryAction = secondaryClick
     context.coordinator.secondary.isEnabled = !isLasso && selectionAction != nil && secondaryClick != nil
@@ -261,12 +263,14 @@ struct PDFSurface: UIViewRepresentable {
     host.pdf.removeGestureRecognizer(coordinator.secondary)
     host.selectionBar.noteMenu = nil
     coordinator.hasNoteAt = nil
+    coordinator.anticipate = nil
     coordinator.secondaryAction = nil
     coordinator.action = { _ in }
   }
   @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
     var action: (CGPoint) -> Void
     var hasNoteAt: ((CGPoint) -> Bool)?
+    var anticipate: ((CGPoint) -> Void)?
     var secondaryAction: ((CGPoint) -> Void)?
     init(_ action: @escaping (CGPoint) -> Void) { self.action = action }
     lazy var tap: UITapGestureRecognizer = {
@@ -329,6 +333,7 @@ struct PDFSurface: UIViewRepresentable {
       let hit = hasNoteAt?(touch.location(in: gesture.view)) == true
       if gesture === secondary { return hit || hasSavedHighlight }
       if gesture === zoom { return hit }
+      if hit, touch.tapCount == 1 { anticipate?(touch.location(in: gesture.view)) }
       tappingNote = hit
       return !hit || touch.tapCount == 1
     }
@@ -1024,7 +1029,13 @@ extension PDFView {
           if !ids.contains(line.id) { ids.append(line.id) }
         }
       }
-      position.buffer.prepare(ids, frames: paper.frames, viewport: scroll.bounds.size, scale: paper.mapScale)
+      while position.buffer.heldViewport == nil, position.paper === paper, paper.window != nil,
+            !position.buffer.prepare(ids, frames: paper.frames, viewport: scroll.bounds.size,
+                                     scale: paper.mapScale, batch: 3) {
+        do { try await Task.sleep(for: .milliseconds(48)) } catch { return }
+        guard !scroll.isDragging, !scroll.isDecelerating, view.document === pdf,
+              view.documentView?.enclosingScroll.map({ $0.isDragging || $0.isDecelerating }) != true else { return }
+      }
     }
   }
 
@@ -3400,6 +3411,7 @@ struct Reader: View {
           let passage = passages.first { $0.id == hit.segment } ?? passages.first
           host.selectionBar.configure(hasSelectedCard: true, covers: { !pages.owners(of: $0).isEmpty },
                                       perform: selectionAction, passage: passage, saved: saved, savedAction: savedAction)
+          host.selectionBar.layoutIfNeeded()
           return
         }
       } else {
@@ -3560,6 +3572,12 @@ struct Reader: View {
                    savedHighlight: findingText ? nil : (pdfNoteMenu?.highlight ?? savedHighlight), savedAction: savedAction,
                    noteMenu: { pdfNoteMenu = .init(highlight: $0, anchor: $1) },
                    hasNoteAt: { !pages.hits(at: $0).isEmpty },
+                   anticipate: { point in
+                     guard split, !mapSearch.presented, !mapPosition.selecting, !mapPosition.arranging,
+                           mapPosition.titleCard == nil, !findingText else { return }
+                     let hits = pages.hits(at: point)
+                     if hits.count == 1, let id = hits.first { mapPosition.anticipatePassage(id, in: pages.view) }
+                   },
                    secondaryClick: { tapPDF(at: $0, secondary: true) },
                    selectionAction: findingText || ink != nil || pdfNoteMenu != nil ? nil : selectionAction) {
           tapPDF(at: $0, documentOnly: !split)

@@ -2632,6 +2632,93 @@ extension StudyTests {
     XCTAssertTrue(position.buffer.prepared.isEmpty)
   }
 
+  @MainActor func testColdJumpMountsVisibleNeighborsBeforeCommittingSelection() throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    window.rootViewController = UIViewController()
+    window.isHidden = false
+    defer { window.isHidden = true }
+    let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 540, height: 640))
+    window.rootViewController?.view.addSubview(scroll)
+    let paper = MapPaperOrigin.PaperView(frame: CGRect(x: 280, y: 320, width: 30000, height: 50000))
+    scroll.contentSize = CGSize(width: 30560, height: 50640)
+    scroll.addSubview(paper)
+    let position = MapScrollPosition()
+    position.paper = paper
+    let topic = UUID()
+    var cards = (0..<567).map { NoteCard(topicId: topic, title: "Card " + String($0), highlightText: "Excerpt") }
+    cards[311].notesText = "Keep this neighbor interactive"
+    let projection = MobileMapProjection(cards, matches: [], freeform: false, extra: [:])
+    paper.projection = projection
+    paper.frames = Dictionary(uniqueKeysWithValues: cards.enumerated().map { index, card in
+      (card.id, CGRect(x: (index % 16) * 300 + 1000, y: (index / 16) * 300 + 1000, width: 220, height: 244))
+    })
+    var committed: [UUID] = []
+    for (index, scale) in [(310, 0.35), (33, 0.87), (482, 1.04)] {
+      let card = cards[index]
+      let frame = try XCTUnwrap(paper.frames[card.id])
+      paper.mapScale = scale
+      let viewport = CGRect(x: frame.midX - scroll.bounds.width / (2 * scale), y: frame.midY - scroll.bounds.height / (2 * scale),
+                            width: scroll.bounds.width / scale, height: scroll.bounds.height / scale)
+      let required = Set(paper.frames.compactMap { viewport.intersects($0.value) ? $0.key : nil })
+      XCTAssertFalse(position.buffer.prepared.contains(card.id))
+      var interactive: Set<UUID> = [card.id]
+      if index == 310 {
+        XCTAssertLessThanOrEqual(required.count, 48)
+        interactive.insert(cards[311].id)
+        let predicted = paper.anticipate(card.id, buffer: position.buffer)
+        XCTAssertEqual(predicted, interactive)
+        XCTAssertNil(position.presentingPassage)
+        XCTAssertTrue(committed.isEmpty)
+        position.buffer.priority = predicted
+      }
+      XCTAssertTrue(position.jump(to: card) { committed.append(card.id) })
+      XCTAssertEqual(position.presentingPassage, card.id)
+      XCTAssertEqual(projection.focus[card.id]?.selected, true)
+      XCTAssertTrue(required.contains(card.id))
+      let visible = required.filter { !position.buffer.region.intersects(paper.frames[$0]!) }
+      XCTAssertEqual(position.buffer.priority, interactive)
+      XCTAssertNil(paper.neighbors[card.id])
+      XCTAssertEqual(position.buffer.priority.union(paper.neighbors.keys), visible)
+      for (id, view) in paper.neighbors {
+        let frame = try XCTUnwrap(paper.frames[id])
+        XCTAssertEqual(view.frame.midX, frame.midX * scale, accuracy: 1)
+        XCTAssertEqual(view.frame.midY, frame.midY * scale, accuracy: 1)
+      }
+      XCTAssertEqual(scroll.bounds.midX, frame.midX * scale + paper.frame.minX, accuracy: 1)
+    }
+    position.finishPresentation()
+    XCTAssertEqual(committed, [cards[310].id, cards[33].id, cards[482].id])
+    XCTAssertTrue(position.buffer.priority.isEmpty)
+    XCTAssertTrue(paper.neighbors.isEmpty)
+    XCTAssertNil(position.presentingPassage)
+    XCTAssertNil(position.buffer.heldViewport)
+    position.buffer.priority = [cards[310].id]
+    XCTAssertTrue(position.jump(to: cards[33]))
+    XCTAssertTrue(position.buffer.priority.isEmpty)
+  }
+
+  func testPassagePreparationBatchesAndDropsStaleRows() {
+    let buffer = MapRowBuffer()
+    let ids = (0..<567).map { _ in UUID() }
+    let frames = Dictionary(uniqueKeysWithValues: ids.enumerated().map { index, id in
+      (id, CGRect(x: index * 200, y: 0, width: 180, height: 200))
+    })
+    let size = CGSize(width: 560, height: 640)
+    func load(_ id: UUID) -> Bool {
+      buffer.prepare([id], frames: frames, viewport: size, scale: 0.35, batch: 3)
+    }
+    XCTAssertFalse(load(ids[25]))
+    XCTAssertEqual(buffer.prepared.count, 3)
+    let first = buffer.prepared
+    XCTAssertFalse(load(ids[325]))
+    XCTAssertTrue(first.isDisjoint(with: buffer.prepared))
+    for _ in 0..<4 { if load(ids[325]) { break } }
+    XCTAssertTrue(load(ids[325]))
+    XCTAssertTrue(buffer.prepared.contains(ids[325]))
+    XCTAssertLessThanOrEqual(buffer.prepared.count, 12)
+  }
+
   func testOverlappingPassagesCycleInNotebookOrder() throws {
     let topic = UUID()
     let line = HighlightRect(page: 409, x: 10, y: 30, width: 75, height: 20)

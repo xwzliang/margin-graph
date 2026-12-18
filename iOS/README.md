@@ -1347,16 +1347,26 @@ its card immediately. A double tap on the highlight toggles between twice
 the fitted scale and fit without advancing a second time. Separate taps
 on overlapping passages cycle in notebook order.
 
-After the PDF settles, the reader prepares the interactive map rows around
-visible passages. It considers up to 16 distinct targets and keeps at most
-96 rows outside the active viewport. A tap centers the paper and submits
-the selection, neighbors and actions together. When those rows are ready,
-the reader updates the two affected cards directly and records the
-selection on the following refresh.
+After the PDF settles, the reader prepares nearby rows in small batches.
+It considers up to 16 distinct targets and keeps at most 96 extra rows.
+On a tap, the reader centers the paper and submits the selection, visible
+neighbors and actions together. It records the selection after the first
+display updates. A second tap or toolbar action commits any pending
+selection first.
+
+Immediately after a fast scroll, some rows may still be missing. Touching
+one unambiguous highlight starts preparing the target and drawing nearby
+plain text cards off the main thread. If at most four cards need full
+controls, they can load together during the touch. Only a completed tap
+selects a card.
+The selected card gets its normal controls. For up to 48 missing rows,
+the paper can show the text drawings at their map frames while SwiftUI
+installs drag and editing controls. The paper routes taps by card frame.
+Links, media, formatted passages and fold controls use their regular views.
+VoiceOver, Switch Control and AssistiveTouch keep the full card views.
 The action row follows the card at any zoom and stays above zoom controls
 on tall passages. Direct card taps still use an inline row when it fits.
-A cache miss loads the destination on demand. A folded card or another
-map needs the normal reveal and layout pass.
+A folded card or another map needs the normal reveal and layout pass.
 
 For PDF-to-map timing, start at finger lift. On each display refresh, check
 that the selected card's center is inside the pane, every intersecting row
@@ -1365,7 +1375,10 @@ controls are visible together. Verify the card and passage IDs separately.
 Include nearby and offscreen targets, tall cards and several map scales.
 Test double-tap zoom on a highlight and repeat independent taps on an
 overlap through wraparound. Report any misses of the 100 ms target.
-XCTest's wait for idle includes later work.
+For fast scrolling, record the time from the last scroll offset change
+to finger lift and check whether the target and neighbors were already
+mounted. Report cold results separately. XCTest's wait for idle includes
+later work and can allow the cache to fill before a scripted tap.
 
 The debug fixture starts with an in-memory database. It stores sample files and secondary libraries
 in `tmp/MarginGraph-UITests` and uses a separate suite for library preferences.

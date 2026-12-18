@@ -5021,3 +5021,22 @@ file integrity even when an older catalog has the wrong count.
   settled pages of How to Read a Book completed in 28–78 ms across the
   iPhone and iPad at 35%, 87% and 104%. All of these destinations were
   prepared. Check cold and folded destinations separately.
+
+### PDF highlight taps immediately after scrolling
+
+- XCTest waits for idle between gestures. That can give the reader's
+  240 ms preparation timer time to mount every destination. Record the
+  last actual PDF offset change, the mounted rows at touch-down, and the
+  lift timestamp. A row mounted during a touch is different from one
+  that was already present before it began.
+- A single wide map viewport can expose dozens of missing cards. Avoid
+  mounting a whole neighborhood in one SwiftUI update on the tap path.
+  Keep the selected row interactive and use paper coordinates for short-
+  lived drawings of plain neighbors only. Never replace link, fold, media
+  or accessibility controls with images. Check the saved PDF toolbar
+  on the same display refresh as the map, even when the map appears first.
+- Give each touch its own cancellable drawing work and results. Publishing
+  a finished image through the main actor can strand it behind PDF layout,
+  forcing a second draw during selection. Discard predictions on a change
+  of scale or projection. Never let prediction commit a selection or
+  advance the overlap cycle.

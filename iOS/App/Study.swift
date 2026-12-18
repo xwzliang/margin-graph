@@ -1,5 +1,6 @@
 import SwiftUI
 import PDFKit
+import os
 import UIKit.UIGestureRecognizerSubclass
 
 func palette(_ index: Int) -> UIColor { UIColor(MarginNoteTheme.cardColors(for: index).accent) }
@@ -415,7 +416,7 @@ struct Study: View {
         newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
       ) {
         scale, region in
-        let prepared = position.buffer.prepared
+        let prepared = position.buffer.prepared.union(position.buffer.priority)
         // Multi-selection and accessibility need every card's bounds.
         let mounted = rows.count <= 80 || position.selecting || voiceOver || switchControl || assistiveTouch ? rows : rows.filter {
           $0.id == selection || $0.id == actions || $0.id == position.titleCard?.id ||
@@ -1711,6 +1712,73 @@ final class MapTouchFeedback: UIGestureRecognizer {
   }
 }
 
+// Plain text neighbors can be typeset independently while a finger is
+// down. Keep UIKit views and gesture handlers confined to the main actor.
+private struct MapExcerptDrawing: Sendable {
+  let title, text: String
+  let size: CGSize
+  let scale: CGFloat
+  let accent, border, background: UIColor
+
+  @MainActor init?(_ card: NoteCard, frame: CGRect, scale: CGFloat) {
+    guard !card.title.isEmpty, !card.highlightText.isEmpty, card.notesText.isEmpty,
+          card.tags.isEmpty, card.emphasisList.isEmpty, (card.highlightPicHash ?? "").isEmpty,
+          card.mapVideoBadge == nil, !MindMapLayers.isAnchor(card),
+          NoteTextLinks.references(in: card.highlightText).isEmpty,
+          frame.height * scale < 4096 else { return nil }
+    title = card.title
+    text = card.highlightText
+    size = frame.size
+    self.scale = scale
+    let tint = MarginNoteTheme.cardColors(for: card.colorIndex)
+    accent = UIColor(tint.accent)
+    border = UIColor(tint.border)
+    background = UIColor(MarginNoteTheme.cardBodyBackground)
+  }
+
+  func draw() -> UIImage {
+    let side = MapCardMetrics.side, pad = MapCardMetrics.vertical
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    format.preferredRange = .standard
+    let header = NSAttributedString(string: title, attributes: [
+      .font: UIFont.systemFont(ofSize: MapCardMetrics.title, weight: .semibold),
+      .foregroundColor: UIColor(white: 0.12, alpha: 1)
+    ])
+    let style = NSMutableParagraphStyle()
+    style.lineSpacing = 2
+    let body = NSAttributedString(string: text, attributes: [
+      .font: UIFont.systemFont(ofSize: MapCardMetrics.text), .paragraphStyle: style,
+      .foregroundColor: UIColor(white: 0.20, alpha: 1)
+    ])
+    let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+    let headerWidth = size.width - 28
+    let h = ceil(header.boundingRect(with: CGSize(width: headerWidth, height: size.height),
+                                     options: options, context: nil).height) + 2 * pad
+    return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+      let bounds = CGRect(x: 0, y: 0, width: size.width, height: max(1, size.height - 8))
+      let shape = UIBezierPath(roundedRect: bounds, cornerRadius: 7)
+      shape.addClip()
+      background.setFill()
+      shape.fill()
+      accent.setFill()
+      UIRectFill(CGRect(x: 0, y: 0, width: size.width, height: h))
+      header.draw(with: CGRect(x: side, y: pad, width: headerWidth, height: h), options: options, context: nil)
+      body.draw(with: CGRect(x: side, y: h + pad, width: size.width - 2 * side, height: size.height),
+                options: options, context: nil)
+      let chevron = UIBezierPath()
+      chevron.move(to: CGPoint(x: size.width - 11, y: pad + 3))
+      chevron.addLine(to: CGPoint(x: size.width - 7, y: pad + 7))
+      chevron.addLine(to: CGPoint(x: size.width - 11, y: pad + 11))
+      UIColor(white: 0.35, alpha: 1).setStroke()
+      chevron.stroke()
+      border.setStroke()
+      shape.lineWidth = 2
+      shape.stroke()
+    }
+  }
+}
+
 // Measure the actual scroll view after a sheet changes the keyboard insets.
 struct MapPaperOrigin: UIViewRepresentable {
   final class Probe {
@@ -1737,6 +1805,91 @@ struct MapPaperOrigin: UIViewRepresentable {
   }
 
   final class PaperView: UIView, UIGestureRecognizerDelegate {
+    // The scroll view already routes taps through the card frames on the
+    // paper. Draw missing text neighbors there while their drag and editing
+    // controls mount. Never substitute for a complex, linked or selected row.
+    private(set) var neighbors: [UUID: UIView] = [:]
+
+    private var drawingTask: Task<Void, Never>?
+    private var drawings = OSAllocatedUnfairLock(initialState: [UUID: UIImage]())
+
+    func discardDrawings() {
+      drawingTask?.cancel()
+      drawingTask = nil
+      drawings = OSAllocatedUnfairLock(initialState: [UUID: UIImage]())
+    }
+
+    func anticipate(_ id: UUID, buffer: MapRowBuffer) -> Set<UUID> {
+      discardDrawings()
+      guard let projection, let frame = frames[id], let scroll = enclosingScroll, frames.count > 80,
+            projection.extra.isEmpty, !projection.freeform, !scroll.isDragging, !scroll.isDecelerating,
+            mapScale > 0, let screen = window?.screen else { return [] }
+      let size = scroll.bounds.size
+      let viewport = CGRect(x: frame.midX - size.width / (2 * mapScale),
+                            y: frame.midY - size.height / (2 * mapScale),
+                            width: size.width / mapScale, height: size.height / mapScale)
+      let needed = buffer.missing(in: viewport, frames: frames)
+      guard !needed.isEmpty, needed.count <= 48 else { return [] }
+      let density = min(3, screen.scale * mapScale)
+      let work = projection.visible.compactMap { card -> (UUID, MapExcerptDrawing)? in
+        guard card.id != id, needed.contains(card.id), let rect = frames[card.id],
+              !projection.parents.contains(card.id),
+              let drawing = MapExcerptDrawing(card, frame: rect, scale: density) else { return nil }
+        return (card.id, drawing)
+      }
+      // Mount small groups of non-text rows alongside the selected card.
+      // Otherwise a single rich neighbor invalidates the whole row list
+      // again at finger lift. Limit speculative work in case this is a pan.
+      var controls = needed.subtracting(work.map { $0.0 })
+      if let selection { controls.remove(selection) }
+      let priority = controls.count <= 4 ? controls : controls.intersection([id])
+      guard !work.isEmpty else { return priority }
+      // Publish each image without waiting for the main actor. A cancelled
+      // gesture owns a separate store, so late work cannot replace a new row.
+      let results = drawings
+      drawingTask = Task.detached(priority: .userInitiated) {
+        await withTaskGroup(of: Void.self) { group in
+          for (key, drawing) in work {
+            group.addTask {
+              guard !Task.isCancelled else { return }
+              let image = drawing.draw()
+              results.withLock { $0[key] = image }
+            }
+          }
+        }
+      }
+      return priority
+    }
+
+    func clearNeighbors() {
+      for view in neighbors.values { view.removeFromSuperview() }
+      neighbors.removeAll(keepingCapacity: true)
+    }
+
+    func showNeighbors(_ missing: Set<UUID>, in projection: MobileMapProjection) -> Set<UUID> {
+      clearNeighbors()
+      guard !missing.isEmpty, missing.count <= 48, !projection.freeform,
+            !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning,
+            !UIAccessibility.isAssistiveTouchRunning else { return missing }
+      var interactive = missing
+      for card in projection.visible where missing.contains(card.id) {
+        guard let frame = frames[card.id], !projection.parents.contains(card.id) else { continue }
+        let cached = drawings.withLock { $0[card.id] }
+        let scale = min(3, traitCollection.displayScale * mapScale)
+        guard let image = cached ?? MapExcerptDrawing(card, frame: frame, scale: scale)?.draw() else { continue }
+        let row = UIImageView(image: image)
+        row.frame = frame.applying(CGAffineTransform(scaleX: mapScale, y: mapScale))
+        row.layer.shadowOpacity = 0.14
+        row.layer.shadowRadius = 6 * mapScale
+        row.layer.shadowOffset = CGSize(width: 0, height: 3 * mapScale)
+        row.layer.shadowPath = UIBezierPath(roundedRect: row.bounds, cornerRadius: 7 * mapScale).cgPath
+        neighbors[card.id] = row
+        addSubview(row)
+        interactive.remove(card.id)
+      }
+      return interactive
+    }
+
     var frames: [UUID: CGRect] = [:]
     var mapScale: CGFloat = 1
     weak var projection: MobileMapProjection?
@@ -1854,6 +2007,7 @@ struct MapPaperOrigin: UIViewRepresentable {
   }
 
   func updateUIView(_ view: PaperView, context: Context) {
+    if view.projection !== projection || view.mapScale != scale { view.discardDrawings() }
     position.paper = view
     view.projection = projection
     view.frames = frames
@@ -1874,17 +2028,19 @@ struct MapPaperPlacement: Equatable {
 // and PDF scroll one commit before invalidating the entire notebook.
 @MainActor private final class MapPresentation {
   private var link: CADisplayLink?
-  private var firstRefresh = true
+  private var remainingRefreshes: Int
   private var apply: (() -> Void)?
 
-  init(apply: @escaping () -> Void) {
+  init(mountingNeighbors: Bool = false, apply: @escaping () -> Void) {
+    remainingRefreshes = mountingNeighbors ? 4 : 2
     self.apply = apply
     link = CADisplayLink(target: self, selector: #selector(refresh))
     link?.add(to: .main, forMode: .common)
   }
 
   @objc private func refresh() {
-    if firstRefresh { firstRefresh = false } else { finish() }
+    remainingRefreshes -= 1
+    if remainingRefreshes == 0 { finish() }
   }
 
   func finish() {
@@ -1903,8 +2059,16 @@ struct MapPaperPlacement: Equatable {
   var region = CGRect.zero
   @ObservationIgnored var heldViewport: CGRect?
   private(set) var prepared = Set<UUID>()
+  var priority = Set<UUID>()
 
-  func prepare(_ targets: [UUID], frames: [UUID: CGRect], viewport: CGSize, scale: CGFloat) {
+  func missing(in viewport: CGRect, frames: [UUID: CGRect]) -> Set<UUID> {
+    Set(frames.compactMap { id, rect in
+      viewport.intersects(rect) && !region.intersects(rect) && !prepared.contains(id) ? id : nil
+    })
+  }
+
+  @discardableResult func prepare(_ targets: [UUID], frames: [UUID: CGRect], viewport: CGSize, scale: CGFloat,
+                                  batch: Int = 96) -> Bool {
     var ids = Set<UUID>()
     if frames.count > 80, viewport.width > 0, viewport.height > 0, scale > 0 {
       let width = viewport.width / scale, height = viewport.height / scale
@@ -1917,7 +2081,10 @@ struct MapPaperPlacement: Equatable {
         ids = next
       }
     }
-    if prepared != ids { prepared = ids }
+    // Avoid mounting an entire dense page in the middle of another tap.
+    let next = prepared.intersection(ids).union(ids.subtracting(prepared).prefix(batch))
+    if prepared != next { prepared = next }
+    return prepared == ids
   }
 
   func reveal(_ visible: CGRect, jumping: Bool = false) {
@@ -1935,6 +2102,25 @@ struct MapPaperPlacement: Equatable {
   let buffer = MapRowBuffer()
   @ObservationIgnored var centeredCard: UUID?
 
+  @ObservationIgnored private var prediction: Task<Void, Never>?
+
+  @MainActor func anticipatePassage(_ id: UUID, in pdf: PDFView) {
+    guard let paper, paper.frames[id] != nil, paper.frames.count > 80, presentingPassage == nil else { return }
+    prediction?.cancel()
+    guard let scroll = pdf.documentView?.enclosingScroll, !scroll.isDragging, !scroll.isDecelerating else {
+      paper.discardDrawings()
+      if !buffer.priority.isEmpty { buffer.priority = [] }
+      return
+    }
+    let priority = paper.anticipate(id, buffer: buffer)
+    if buffer.priority != priority { buffer.priority = priority }
+    prediction = Task { [weak self, weak paper] in
+      do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+      paper?.discardDrawings()
+      if self?.presentingPassage == nil { self?.buffer.priority = [] }
+    }
+  }
+
   // Submit the destination rows, projected controls and selection together.
   // A folded or different layer still uses normal reveal and centering.
   @MainActor @discardableResult func jump(to card: NoteCard, commit: (() -> Void)? = nil) -> Bool {
@@ -1943,6 +2129,8 @@ struct MapPaperPlacement: Equatable {
     guard let paper, paper.window != nil, let frame = paper.frames[card.id],
           let scroll = paper.enclosingScroll, !scroll.bounds.isEmpty,
           !scroll.isDragging, !scroll.isZooming else { return false }
+    prediction?.cancel()
+    defer { paper.discardDrawings() }
     let point = CGPoint(x: frame.midX * paper.mapScale, y: frame.midY * paper.mapScale)
     let center = paper.convert(point, to: scroll)
     let size = scroll.bounds.size
@@ -1955,15 +2143,28 @@ struct MapPaperPlacement: Equatable {
     // while the reader records the selection on the following refresh.
     let area = visible.insetBy(dx: -4, dy: -4)
     if let commit, let projection = paper.projection, projection.extra.isEmpty,
-       let next = projection.focus[card.id],
-       paper.frames.allSatisfy({ !area.intersects($0.value) || buffer.prepared.contains($0.key) }) {
+       let next = projection.focus[card.id] {
+      let viewport = geometry.visible(origin: origin)
+      if paper.frames.count > 80 {
+        var missing = buffer.missing(in: viewport, frames: paper.frames)
+        if let selected = paper.selection { missing.remove(selected) }
+        if !missing.isEmpty {
+          var priority = paper.showNeighbors(missing.subtracting([card.id]), in: projection)
+          if missing.contains(card.id) { priority.insert(card.id) }
+          if buffer.priority != priority { buffer.priority = priority }
+        }
+      }
       let previous = paper.selection.flatMap { projection.focus[$0] }
       previous?.selected = false
       next.selected = true
       buffer.heldViewport = area
       presentingPassage = card.id
-      presentation = MapPresentation { [weak self] in
+      // On a cold jump let the compositor display the lightweight rows
+      // before SwiftUI mounts their full editing and drag controls.
+      presentation = MapPresentation(mountingNeighbors: !paper.neighbors.isEmpty) { [weak self, weak paper] in
+        paper?.clearNeighbors()
         guard let self else { return }
+        if !self.buffer.priority.isEmpty { self.buffer.priority = [] }
         self.presentation = nil
         self.presentingPassage = nil
         previous?.selected = nil
@@ -1973,6 +2174,7 @@ struct MapPaperPlacement: Equatable {
         commit()
       }
     } else if paper.frames.count > 80 {
+      if !buffer.priority.isEmpty { buffer.priority = [] }
       buffer.reveal(visible, jumping: true)
     }
     centeredCard = card.id
