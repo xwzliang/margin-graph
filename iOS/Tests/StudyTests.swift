@@ -2654,6 +2654,9 @@ extension StudyTests {
       (card.id, CGRect(x: (index % 16) * 300 + 1000, y: (index / 16) * 300 + 1000, width: 220, height: 244))
     })
     var committed: [UUID] = []
+    var selected: UUID?, edited: UUID?
+    let drag = MapDrag()
+    paper.actions = .init(select: { selected = $0.id }, editTitle: { edited = $0.id }, drag: drag)
     for (index, scale) in [(310, 0.35), (33, 0.87), (482, 1.04)] {
       let card = cards[index]
       let frame = try XCTUnwrap(paper.frames[card.id])
@@ -2682,8 +2685,21 @@ extension StudyTests {
       XCTAssertEqual(position.buffer.priority.union(paper.neighbors.keys), visible)
       for (id, view) in paper.neighbors {
         let frame = try XCTUnwrap(paper.frames[id])
-        XCTAssertEqual(view.frame.midX, frame.midX * scale, accuracy: 1)
-        XCTAssertEqual(view.frame.midY, frame.midY * scale, accuracy: 1)
+        let local = view.convert(view.bounds, to: paper)
+        XCTAssertEqual(local.midX, frame.midX * scale, accuracy: 1)
+        XCTAssertEqual(local.midY, frame.midY * scale, accuracy: 1)
+        let part = scroll.bounds.intersection(view.frame)
+        XCTAssertFalse(part.isEmpty)
+        XCTAssertTrue(scroll.hitTest(CGPoint(x: part.midX, y: part.midY), with: nil) === view)
+        XCTAssertTrue(view.accessibilityActivate())
+        XCTAssertEqual(selected, id)
+        XCTAssertTrue(view.editTitle())
+        XCTAssertEqual(edited, id)
+        XCTAssertGreaterThan(view.headerHeight, 0)
+        XCTAssertTrue(view.interactions.contains { ($0 as? UIDragInteraction)?.isEnabled == true })
+        let provider = try XCTUnwrap(view.branchProvider())
+        XCTAssertTrue(provider.hasItemConformingToTypeIdentifier(MapDrag.type.identifier))
+        drag.cancel()
       }
       XCTAssertEqual(scroll.bounds.midX, frame.midX * scale + paper.frame.minX, accuracy: 1)
     }

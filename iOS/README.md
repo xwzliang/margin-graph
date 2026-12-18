@@ -1358,10 +1358,13 @@ Immediately after a fast scroll, some rows may still be missing. Touching
 one unambiguous highlight starts preparing the target and drawing nearby
 plain text cards off the main thread. If at most four cards need full
 controls, they can load together during the touch. Only a completed tap
-selects a card.
-The selected card gets its normal controls. For up to 48 missing rows,
-the paper can show the text drawings at their map frames while SwiftUI
-installs drag and editing controls. The paper routes taps by card frame.
+selects a card. The selected card gets its normal controls.
+
+For up to 48 missing rows, plain neighbors use native controls in the map
+scroll view. Each one displays the rendered excerpt, accepts selection,
+uses the measured header for title editing and provides the same branch
+drag as the regular row. A gesture in progress holds the control in
+place until it ends. The reader then returns to the regular SwiftUI rows.
 Links, media, formatted passages and fold controls use their regular views.
 VoiceOver, Switch Control and AssistiveTouch keep the full card views.
 The action row follows the card at any zoom and stays above zoom controls
@@ -1377,7 +1380,10 @@ Test double-tap zoom on a highlight and repeat independent taps on an
 overlap through wraparound. Report any misses of the 100 ms target.
 For fast scrolling, record the time from the last scroll offset change
 to finger lift and check whether the target and neighbors were already
-mounted. Report cold results separately. XCTest's wait for idle includes
+mounted. Check the visible part of each new control with scroll-view hit
+testing. Require the enabled tap and double-tap recognizers, drag interaction
+and current reader callbacks on the same refresh. Count a rendered image
+alone as a miss. Report cold results separately. XCTest's wait for idle includes
 later work and can allow the cache to fill before a scripted tap.
 
 The debug fixture starts with an in-memory database. It stores sample files and secondary libraries

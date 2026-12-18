@@ -1736,7 +1736,7 @@ private struct MapExcerptDrawing: Sendable {
     background = UIColor(MarginNoteTheme.cardBodyBackground)
   }
 
-  func draw() -> UIImage {
+  func draw() -> MapExcerptSurface {
     let side = MapCardMetrics.side, pad = MapCardMetrics.vertical
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
@@ -1755,7 +1755,7 @@ private struct MapExcerptDrawing: Sendable {
     let headerWidth = size.width - 28
     let h = ceil(header.boundingRect(with: CGSize(width: headerWidth, height: size.height),
                                      options: options, context: nil).height) + 2 * pad
-    return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+    let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
       let bounds = CGRect(x: 0, y: 0, width: size.width, height: max(1, size.height - 8))
       let shape = UIBezierPath(roundedRect: bounds, cornerRadius: 7)
       shape.addClip()
@@ -1776,6 +1776,107 @@ private struct MapExcerptDrawing: Sendable {
       shape.lineWidth = 2
       shape.stroke()
     }
+    return MapExcerptSurface(image: image, headerHeight: h)
+  }
+}
+
+private struct MapExcerptSurface: Sendable {
+  let image: UIImage
+  let headerHeight: CGFloat
+}
+
+// A cold PDF jump need not wait for SwiftUI to typeset a second copy of
+// every plain excerpt. Use the same reader actions and branch drag session
+// with the already rendered text. Rich cards stay in the SwiftUI tree.
+final class MapExcerptControl: UIView, UIDragInteractionDelegate, UIGestureRecognizerDelegate {
+  struct Actions {
+    let select: (NoteCard) -> Void
+    let editTitle: (NoteCard) -> Void
+    let drag: MapDrag
+  }
+
+  // Keep the control attached through the lift or the second title tap.
+  private final class Tap: UITapGestureRecognizer {
+    private(set) var tracking = false
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+      tracking = true
+      super.touchesBegan(touches, with: event)
+    }
+    override func reset() {
+      tracking = false
+      super.reset()
+    }
+  }
+
+  private weak var paper: MapPaperOrigin.PaperView?
+  private let card: NoteCard
+  private let tap = Tap()
+  private let rename = Tap()
+  private var dragging = false
+  var tracking: Bool { tap.tracking || rename.tracking || dragging }
+  let headerHeight: CGFloat
+
+  fileprivate init(card: NoteCard, surface: MapExcerptSurface, paper: MapPaperOrigin.PaperView) {
+    self.card = card
+    self.paper = paper
+    headerHeight = surface.headerHeight * paper.mapScale
+    super.init(frame: .zero)
+    layer.contents = surface.image.cgImage
+    tap.addTarget(self, action: #selector(selectCard))
+    rename.addTarget(self, action: #selector(editTitle))
+    rename.numberOfTapsRequired = 2
+    rename.delegate = self
+    tap.require(toFail: rename)
+    addGestureRecognizer(tap)
+    addGestureRecognizer(rename)
+    let lift = UIDragInteraction(delegate: self)
+    lift.isEnabled = true
+    addInteraction(lift)
+    isAccessibilityElement = true
+    accessibilityLabel = card.heading
+    accessibilityTraits = .button
+    accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Edit title", target: self,
+                                                               selector: #selector(editTitle))]
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    touch.location(in: self).y <= headerHeight
+  }
+
+  override func accessibilityActivate() -> Bool { selectCard() }
+
+  @objc @discardableResult func selectCard() -> Bool {
+    guard let actions = paper?.actions else { return false }
+    actions.select(card)
+    return true
+  }
+
+  @objc @discardableResult func editTitle() -> Bool {
+    guard let actions = paper?.actions else { return false }
+    actions.editTitle(card)
+    return true
+  }
+
+  func branchProvider() -> NSItemProvider? {
+    guard let paper, let actions = paper.actions, let projection = paper.projection else { return nil }
+    return actions.drag.begin(card.id, cards: projection.visible, frames: paper.frames)
+  }
+
+  func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] {
+    guard let provider = branchProvider() else { return [] }
+    dragging = true
+    return [UIDragItem(itemProvider: provider)]
+  }
+
+  func dragInteraction(_ interaction: UIDragInteraction, session: UIDragSession, didEndWith operation: UIDropOperation) {
+    dragging = false
+  }
+
+  func dragInteraction(_ interaction: UIDragInteraction, sessionDidTransferItems session: UIDragSession) {
+    dragging = false
   }
 }
 
@@ -1805,18 +1906,16 @@ struct MapPaperOrigin: UIViewRepresentable {
   }
 
   final class PaperView: UIView, UIGestureRecognizerDelegate {
-    // The scroll view already routes taps through the card frames on the
-    // paper. Draw missing text neighbors there while their drag and editing
-    // controls mount. Never substitute for a complex, linked or selected row.
-    private(set) var neighbors: [UUID: UIView] = [:]
+    private(set) var neighbors: [UUID: MapExcerptControl] = [:]
+    var actions: MapExcerptControl.Actions?
 
     private var drawingTask: Task<Void, Never>?
-    private var drawings = OSAllocatedUnfairLock(initialState: [UUID: UIImage]())
+    private var drawings = OSAllocatedUnfairLock(initialState: [UUID: MapExcerptSurface]())
 
     func discardDrawings() {
       drawingTask?.cancel()
       drawingTask = nil
-      drawings = OSAllocatedUnfairLock(initialState: [UUID: UIImage]())
+      drawings = OSAllocatedUnfairLock(initialState: [UUID: MapExcerptSurface]())
     }
 
     func anticipate(_ id: UUID, buffer: MapRowBuffer) -> Set<UUID> {
@@ -1868,7 +1967,7 @@ struct MapPaperOrigin: UIViewRepresentable {
 
     func showNeighbors(_ missing: Set<UUID>, in projection: MobileMapProjection) -> Set<UUID> {
       clearNeighbors()
-      guard !missing.isEmpty, missing.count <= 48, !projection.freeform,
+      guard let scroll = enclosingScroll, actions != nil, !missing.isEmpty, missing.count <= 48, !projection.freeform,
             !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning,
             !UIAccessibility.isAssistiveTouchRunning else { return missing }
       var interactive = missing
@@ -1876,15 +1975,18 @@ struct MapPaperOrigin: UIViewRepresentable {
         guard let frame = frames[card.id], !projection.parents.contains(card.id) else { continue }
         let cached = drawings.withLock { $0[card.id] }
         let scale = min(3, traitCollection.displayScale * mapScale)
-        guard let image = cached ?? MapExcerptDrawing(card, frame: frame, scale: scale)?.draw() else { continue }
-        let row = UIImageView(image: image)
-        row.frame = frame.applying(CGAffineTransform(scaleX: mapScale, y: mapScale))
+        guard let surface = cached ?? MapExcerptDrawing(card, frame: frame, scale: scale)?.draw() else { continue }
+        let row = MapExcerptControl(card: card, surface: surface, paper: self)
+        let scaled = frame.applying(CGAffineTransform(scaleX: mapScale, y: mapScale))
+        row.frame = convert(scaled, to: scroll)
         row.layer.shadowOpacity = 0.14
         row.layer.shadowRadius = 6 * mapScale
         row.layer.shadowOffset = CGSize(width: 0, height: 3 * mapScale)
         row.layer.shadowPath = UIBezierPath(roundedRect: row.bounds, cornerRadius: 7 * mapScale).cgPath
         neighbors[card.id] = row
-        addSubview(row)
+        // The geometry probe itself rejects touches. Use the scroll view's
+        // content coordinates so hit testing, panning and drops stay native.
+        scroll.addSubview(row)
         interactive.remove(card.id)
       }
       return interactive
@@ -1962,6 +2064,7 @@ struct MapPaperOrigin: UIViewRepresentable {
     override func didMoveToWindow() {
       super.didMoveToWindow()
       let scroll = window == nil ? nil : enclosingScroll
+      if window == nil { clearNeighbors(); discardDrawings() }
       guard wheel.view !== scroll else { return }
       feedback.clear()
       for recognizer in [wheel, click, press, feedback] as [UIGestureRecognizer] {
@@ -1995,6 +2098,7 @@ struct MapPaperOrigin: UIViewRepresentable {
   let frames: [UUID: CGRect]
   let scale: CGFloat
   let selection: UUID?
+  let actions: MapExcerptControl.Actions?
   let cardAt: (CGPoint) -> MapTouchFeedback.Hit?
   let openCard: (UUID, CGPoint) -> Void
   let wheelZoom: (CGFloat, CGPoint, CGPoint, UIGestureRecognizer.State) -> Void
@@ -2007,7 +2111,11 @@ struct MapPaperOrigin: UIViewRepresentable {
   }
 
   func updateUIView(_ view: PaperView, context: Context) {
-    if view.projection !== projection || view.mapScale != scale { view.discardDrawings() }
+    if view.projection !== projection || view.mapScale != scale || actions == nil {
+      view.discardDrawings()
+      view.clearNeighbors()
+    }
+    view.actions = actions
     position.paper = view
     view.projection = projection
     view.frames = frames
@@ -2031,14 +2139,18 @@ struct MapPaperPlacement: Equatable {
   private var remainingRefreshes: Int
   private var apply: (() -> Void)?
 
-  init(mountingNeighbors: Bool = false, apply: @escaping () -> Void) {
-    remainingRefreshes = mountingNeighbors ? 4 : 2
+  private weak var paper: MapPaperOrigin.PaperView?
+
+  init(paper: MapPaperOrigin.PaperView? = nil, apply: @escaping () -> Void) {
+    self.paper = paper
+    remainingRefreshes = paper?.neighbors.isEmpty == false ? 4 : 2
     self.apply = apply
     link = CADisplayLink(target: self, selector: #selector(refresh))
     link?.add(to: .main, forMode: .common)
   }
 
   @objc private func refresh() {
+    if paper?.neighbors.values.contains(where: { $0.tracking }) == true { return }
     remainingRefreshes -= 1
     if remainingRefreshes == 0 { finish() }
   }
@@ -2159,9 +2271,8 @@ struct MapPaperPlacement: Equatable {
       next.selected = true
       buffer.heldViewport = area
       presentingPassage = card.id
-      // On a cold jump let the compositor display the lightweight rows
-      // before SwiftUI mounts their full editing and drag controls.
-      presentation = MapPresentation(mountingNeighbors: !paper.neighbors.isEmpty) { [weak self, weak paper] in
+      // A drag or title double tap can start on the first displayed frame.
+      presentation = MapPresentation(paper: paper) { [weak self, weak paper] in
         paper?.clearNeighbors()
         guard let self else { return }
         if !self.buffer.priority.isEmpty { self.buffer.priority = [] }
@@ -2874,7 +2985,9 @@ private struct ZoomCanvas<Content: View>: View {
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
             .background {
               MapPaperOrigin(probe: paperProbe, projection: projection,
-                position: position, frames: frames, scale: scale, selection: selection, cardAt: { point in
+                position: position, frames: frames, scale: scale, selection: selection,
+                actions: acceptsBranchDrops ? .init(select: activate, editTitle: editTitle, drag: drag) : nil,
+                cardAt: { point in
                 guard menu == nil, editingTitleID == nil, !arranging, !position.selecting else { return nil }
                 let canvas = CGPoint(x: point.x / scale, y: point.y / scale)
                 guard let id = card(at: canvas)?.id, let rect = frames[id] else { return nil }

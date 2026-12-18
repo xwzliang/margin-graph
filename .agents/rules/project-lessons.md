@@ -5040,3 +5040,18 @@ file integrity even when an older catalog has the wrong count.
   forcing a second draw during selection. Discard predictions on a change
   of scale or projection. Never let prediction commit a selection or
   advance the overlap cycle.
+
+### Editing during a PDF jump
+
+- A rendered excerpt under a noninteractive geometry probe cannot receive
+  title taps or provide a branch drag. Install its control in the scroll
+  view's content coordinates and use the actual measured header boundary.
+  Keep the same map drag session and current reader callbacks as other rows.
+- On the first frame that shows both toolbars, check the visible portion
+  of each native neighbor through the scroll view's hit test. Verify the
+  control has live selection, title and drag handlers. A card center may
+  lie behind the overview or an action row, which should keep precedence.
+- A display-link callback can remove a control between the first and
+  second title taps or during a drag lift. Let UIKit finish the gesture
+  before replacing the control. Remove scroll-owned controls when the
+  paper leaves the window or its layout snapshot changes.
