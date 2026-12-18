@@ -5486,6 +5486,23 @@ extension StudyTests {
     XCTAssertEqual(restored.offset, start.offset, accuracy: 2)
   }
 
+  @MainActor func testSplitWidthChangeRefitsAfterManualZoom() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let pages = Pages()
+    let host = ReaderPDFHost(pages.view)
+    host.frame = CGRect(x: 0, y: 0, width: 375, height: 500)
+    host.layoutIfNeeded()
+    pages.show(book, library: library, cards: [])
+    pages.view.autoScales = false
+    pages.view.scaleFactor = 2
+    for width: CGFloat in [540, 290, 375] {
+      host.frame.size.width = width
+      host.layoutIfNeeded()
+      XCTAssertEqual(pages.view.scaleFactor, pages.view.scaleFactorForSizeToFit, accuracy: 0.01)
+    }
+  }
+
   @MainActor func testResizeKeepsTheVisibleTailOfThePreviousPage() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

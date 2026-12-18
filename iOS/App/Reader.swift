@@ -164,7 +164,19 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     let passage = selectionBar.visiblePassage
     pdf.isRestoringPosition = destination != nil
     defer { pdf.isRestoringPosition = false }
+    // A horizontal divider drag changes just the width. Preserve a pinch
+    // through rotation (both dimensions change) and keyboard transitions.
+    let resize = !pdf.bounds.isEmpty && abs(pdf.bounds.width - bounds.width) > 0.5
+      && (pdf.autoScales || abs(pdf.bounds.height - bounds.height) < 0.5)
     pdf.frame = bounds
+    if resize, pdf.document != nil {
+      // PDFKit can keep a stale scale after the split grip moves, especially
+      // following a pinch. Only reset zoom when the pane width commits.
+      pdf.autoScales = true
+      pdf.layoutDocumentView()
+      let fit = pdf.scaleFactorForSizeToFit
+      if fit.isFinite, fit > 0, abs(pdf.scaleFactor - fit) > 0.001 { pdf.scaleFactor = fit }
+    }
     guard let destination, destination.page?.document === pdf.document else { return }
     pdf.layoutIfNeeded()
     pdf.go(to: destination)
@@ -598,6 +610,9 @@ extension PDFView {
   }
   @Published var book: Document?
   @Published var page = 0
+  lazy var pageChanges = NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: view)
+    .throttle(for: .milliseconds(100), scheduler: RunLoop.main, latest: true)
+    .eraseToAnyPublisher()
   private var positionSave: Task<Void, Never>?
 
   func schedulePositionSave(_ save: @escaping @MainActor (String, Int, Double) -> Void) {
@@ -605,7 +620,7 @@ extension PDFView {
     positionSave = Task { [weak self] in
       repeat {
         do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-      } while self?.view.documentView?.enclosingScroll?.isDecelerating == true
+      } while self?.view.documentView?.enclosingScroll.map({ $0.isDecelerating || $0.isDragging }) == true
       self?.flushPosition(save)
     }
   }
@@ -1913,13 +1928,14 @@ struct Reader: View {
         updated.filePath != current.filePath else { return }
       show(updated, page: pages.page)
     }
-    .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: pages.view)) {
-      _ in
-      guard let p = pages.view.readingPage, let pdf = pages.view.document, pages.book != nil
-      else { return }
+    .onReceive(pages.pageChanges) { _ in
+      // Resolve the current page at delivery. A queued notification can
+      // belong to a previous page, tab or an intermediate split layout.
+      guard let pdf = pages.view.document, let p = pages.view.readingPage,
+            p.document === pdf, pages.book != nil else { return }
       let index = pdf.index(for: p)
       guard index < pdf.pageCount else { return }
-      pages.page = index
+      if pages.page != index { pages.page = index }
       pages.schedulePositionSave(savePosition)
     }
     .onReceive(NotificationCenter.default.publisher(for: .readerPageActivity, object: pages.view)) { _ in

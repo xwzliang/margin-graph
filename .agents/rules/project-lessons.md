@@ -4903,6 +4903,8 @@ file integrity even when an older catalog has the wrong count.
 
 ### Long notebooks and live readers
 
+- Refit the PDF on committed divider width changes, preserve the reading
+  point across rotation, and coalesce page updates during fast scrolling.
 - The shelf disappears when a reader is pushed. Own the sync controller
   above navigation, refresh changed notebooks through the reader's existing
   draft-preserving path, and skip card replacement for viewport-only changes.
