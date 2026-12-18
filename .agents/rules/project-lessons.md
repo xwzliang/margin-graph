@@ -4956,3 +4956,17 @@ file integrity even when an older catalog has the wrong count.
   or suspension. Preserve a newer selection made in the PDF or by keyboard.
   Test first taps and repeats at several scales with the full notebook.
   Check the actual toolbar, viewport and final card separately.
+
+### Measure PDF highlight taps separately from map taps
+
+- Start at the touch-ended event timestamp. PDFSurface.Coordinator makes
+  the single tap wait for a possible double tap. In a timed release copy
+  of build 469, the action arrived 354–378 ms after release across 26
+  iPhone and iPad taps. Choosing the note then took at most 3 ms.
+- A selected ID can precede a visible card by hundreds of milliseconds.
+  At 35% and 87% zoom on the full notebook the selected surface reached
+  the pane in 479–684 ms from release. Sample its presentation layer
+  inside the map scroll view and verify the expected card independently.
+  Include already visible cards, distant cards and taps clear of the
+  page badge. Preserve PDF double-tap zoom and overlapping-note cycling
+  when changing gesture priority.
