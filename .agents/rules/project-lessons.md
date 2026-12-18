@@ -4903,6 +4903,17 @@ file integrity even when an older catalog has the wrong count.
 
 ### Long notebooks and live readers
 
+- Reuse measured heights across selection, pan and pane changes. Key by
+  card identity and validate the width and rendering inputs, since merged
+  text can change without a new ID or timestamp. Keep rich table rendering
+  on the main thread. Time the first open and a repeat with the full PDF.
+- A footer that appears on selection resizes the scroll viewport. Keep
+  actions on the card and project a full-size row when zoomed out. Check
+  the canvas frame before and after a tap. Allow selection feedback to
+  render before asking PDFKit to jump.
+- Distinguish an unopened notebook from a loaded empty one. Only collect
+  card selection anchors while selecting a group. Bound offscreen work in
+  map points so zooming out does not multiply the extra rows and columns.
 - Refit the PDF on committed divider width changes, preserve the reading
   point across rotation, and coalesce page updates during fast scrolling.
 - The shelf disappears when a reader is pushed. Own the sync controller

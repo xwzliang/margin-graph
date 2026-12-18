@@ -7622,9 +7622,9 @@ extension MobileTests {
     // on every screen by starting the zoom steps at Actual Size.
     tap("Map zoom percentage")
     for _ in 0..<3 { tap("Zoom out") }
-    let detached = button("Card row Link")
-    XCTAssertGreaterThanOrEqual(detached.frame.minY, canvas.frame.maxY - 1)
-    XCTAssertGreaterThanOrEqual(detached.frame.width, 43.5)
+    let projected = button("Card row Link")
+    XCTAssertTrue(canvas.frame.contains(projected.frame))
+    XCTAssertGreaterThanOrEqual(projected.frame.width, 43.5)
     tap("Card row Link")
     tap("Cancel")
     for _ in 0..<3 { tap("Zoom in") }
@@ -12916,6 +12916,12 @@ extension MobileTests {
     let response = Date().timeIntervalSince(tap)
     print("Large notebook selection (including XCTest):", response)
     XCTAssertLessThan(response, 6)
+    XCTAssertFalse(app.staticTexts["No cards yet"].exists)
+    XCTAssertEqual(canvas.frame.insetBy(dx: 15, dy: 55), bounds)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Large notebook card and PDF"
+    shot.lifetime = .keepAlways
+    add(shot)
     canvas.swipeUp()
     XCTAssertTrue(canvas.exists)
   }

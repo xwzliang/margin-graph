@@ -3971,6 +3971,30 @@ extension StudyTests {
     XCTAssertTrue(position.hidesCardControls(in: search))
   }
 
+  func testZoomedOutMapKeepsBoundedExtraContent() {
+    let visible = CGRect(x: 2400, y: 1200, width: 1800, height: 2400)
+    let region = MapScrollGeometry.renderRegion(around: visible)
+    XCTAssertTrue(region.contains(visible))
+    XCTAssertEqual(region.width, 2240)
+    XCTAssertEqual(region.height, 3040)
+    XCTAssertTrue(region.contains(visible.offsetBy(dx: 200, dy: 300)))
+  }
+
+  func testProjectedCardActionsFollowTheSurfaceInsideThePane() {
+    let pane = CGSize(width: 375, height: 450)
+    func dock(_ x: CGFloat, _ y: CGFloat) -> CGRect {
+      MapActionFrames(card: CGRect(x: x, y: y, width: 187, height: 120),
+                      pane: pane, top: 48, showToolbar: true, editing: false, projectedDock: true).dock(in: pane)
+    }
+    XCTAssertEqual(dock(90, 52).minY, 172)
+    XCTAssertEqual(dock(90, 120).minY, 240)
+    XCTAssertEqual(dock(90, 170).minY, 290)
+    for x in [-100, 40, 340] {
+      XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(dock(CGFloat(x), 300)))
+    }
+    XCTAssertTrue(dock(400, 50).isNull)
+  }
+
   func testMapActionRowFitsAllSixButtonsAcrossZoomLevels() {
     let card = TreeLayoutConfiguration().nodeSize.width
     let standard = MapControlMetrics(largeTargets: false)

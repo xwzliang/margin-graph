@@ -1124,6 +1124,8 @@ struct Reader: View {
   }
   @State private var linkedPassage: PassageJump?
   @State private var appliedStudyLayout = false
+  @State private var loadedTopic: UUID?
+  @State private var pendingMapReveal: UUID?
 
   // Snapshot the last choice when entering from either shelf. Existing
   // windows, links and jumps to a specific passage keep their own layout.
@@ -1620,7 +1622,7 @@ struct Reader: View {
           selected = card.id
           mapActions.toolbarID = card.id
           locate(card.id)
-          reveal(card)
+          pendingMapReveal = card.id
         }
       },
       toolbarID: $mapActions.toolbarID, rowID: mapActions.rowID, edits: MapEdits(navigate: { card in
@@ -1672,8 +1674,6 @@ struct Reader: View {
         store.run { preview = try LinkedDestination(id, db: db) }
         return .handled
       })
-      // Measure the entire pane below search, including any detached dock.
-      // Measuring just the scroll view could make the dock toggle itself.
       .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
         if map { mapSearch.canvasHeight = $0 }
       }
@@ -1744,7 +1744,14 @@ struct Reader: View {
       // housing and respect horizontal cutouts and the software keyboard.
       let edgeToEdge = UIDevice.current.userInterfaceIdiom == .pad
         || (current == "Read" && !needsDocumentControls)
-      workspace
+      Group {
+        if loadedTopic == topic.id {
+          workspace
+        } else {
+          ProgressView("Opening notebook…")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }
         .ignoresSafeArea(.container, edges: edgeToEdge ? .vertical : .bottom)
         .statusBarHidden(edgeToEdge)
         .persistentSystemOverlays(edgeToEdge ? .hidden : .automatic)
@@ -1885,6 +1892,7 @@ struct Reader: View {
     }
     .task(id: topic.id) {
       store.registerReader(pages, topic: topic.id)
+      let opening = topic.id
       store.run {
         try refresh(notify: false)
         if pages.book == nil {
@@ -1919,6 +1927,31 @@ struct Reader: View {
             select(card)
           }
         }
+      }
+      if mode == "Map", displayed.count > 80 {
+        // Let the opening indicator render while measuring long excerpts.
+        // Leave rich-text table layout on the UI thread.
+        let snapshot = displayed
+        await withTaskGroup(of: Void.self) { group in
+          group.addTask(priority: .userInitiated) {
+            let width = TreeLayoutConfiguration().nodeSize.width
+            for item in snapshot where item.richComments?.isEmpty != false {
+              if Task.isCancelled { return }
+              _ = TreeLayout.estimatedCardHeight(for: item, width: width)
+            }
+          }
+        }
+      }
+      if !Task.isCancelled { loadedTopic = opening }
+    }
+    .task(id: pendingMapReveal) {
+      guard let id = pendingMapReveal else { return }
+      // Give the selected border a frame before asking PDFKit to render
+      // another page. A newer selection cancels any obsolete jump.
+      do { try await Task.sleep(for: .milliseconds(17)) } catch { return }
+      pendingMapReveal = nil
+      if selected == id, mapActions.toolbarID == id, let card = cards.first(where: { $0.id == id }) {
+        reveal(card)
       }
     }
     .onChange(of: store.books) { _, catalog in

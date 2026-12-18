@@ -711,8 +711,8 @@ device builds. The Mac app still builds through Swift Package Manager.
   card to a review deck, add a comment, edit links and cycle the branch color.
   All six are available immediately after saving a media excerpt, even with
   the toolbar closed. If you zoom out or use larger accessibility controls,
-  the row moves below the map whenever the buttons need more room. It returns
-  to the card when they fit again.
+  the row follows the bottom of the card at full touch size. Scroll the row
+  horizontally in a narrow pane. Selecting a card keeps the canvas size fixed.
   When a tall card leaves just one row above it, the layers icon beside
   the toolbar opens the same map list, including **Main MindMap**. The
   map name returns when the toolbar has room or you clear the selection.

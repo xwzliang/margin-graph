@@ -51,7 +51,54 @@ public struct TreeLayoutResult {
     }
 }
 
+// A change to selection, pan, branch order or the action row doesn't change
+// text metrics. Compare the actual inputs because imports and cloud merges
+// can reuse both a UUID and its modification date.
+final class CardHeightCache: Sendable {
+    private struct Inputs: Equatable {
+        let width: CGFloat
+        let title, excerpt, notes: String
+        let emphasis: [String]
+        let comments: [RichNoteComment]?
+        let video, image, tags: Bool
+    }
+
+    private final class Entry {
+        let inputs: Inputs
+        let height: CGFloat
+        init(_ inputs: Inputs, _ height: CGFloat) {
+            self.inputs = inputs
+            self.height = height
+        }
+    }
+
+    // NSCache is thread-safe. All entries are immutable once published.
+    private nonisolated(unsafe) let entries = NSCache<NSUUID, Entry>()
+
+    init() {
+        entries.countLimit = 4096
+        entries.totalCostLimit = 24 * 1024 * 1024
+    }
+
+    func height(_ card: NoteCard, width: CGFloat, measure: () -> CGFloat) -> CGFloat {
+        let key = card.id as NSUUID
+        let inputs = Inputs(width: width, title: card.title, excerpt: card.highlightText,
+                            notes: card.notesText, emphasis: card.emphasisList, comments: card.richComments,
+                            video: card.mediaType == "video" || card.videoStartTime != nil,
+                            image: !(card.highlightPicHash ?? "").isEmpty, tags: !card.tags.isEmpty)
+        if let saved = entries.object(forKey: key), saved.inputs == inputs { return saved.height }
+        let height = measure()
+        let text = inputs.title.utf8.count + inputs.excerpt.utf8.count + inputs.notes.utf8.count
+        let rich = inputs.comments?.reduce(0) { $0 + $1.rtf.count + $1.text.utf8.count } ?? 0
+        let cost = inputs.emphasis.reduce(text + rich) { $0 + $1.utf8.count }
+        entries.setObject(Entry(inputs, height), forKey: key, cost: cost)
+        return height
+    }
+}
+
 public enum TreeLayout {
+    private static let heights = CardHeightCache()
+
 #if canImport(AppKit) || canImport(UIKit)
     #if canImport(AppKit)
     public typealias MeasurementFont = NSFont
@@ -119,6 +166,12 @@ public enum TreeLayout {
 
     public static func estimatedCardHeight(for card: NoteCard, width: CGFloat = 220) -> CGFloat {
         let cardWidth = max(100, width)
+        return heights.height(card, width: cardWidth) {
+            measureCard(card, cardWidth: cardWidth)
+        }
+    }
+
+    private static func measureCard(_ card: NoteCard, cardWidth: CGFloat) -> CGFloat {
         let isVideo = card.mediaType == "video" || card.videoStartTime != nil
         let hasExcerpt = !card.highlightText.isEmpty
         let hasNotes = !card.notesText.isEmpty

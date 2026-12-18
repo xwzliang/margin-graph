@@ -4,6 +4,37 @@ import SwiftUI
 @testable import MarginGraphCore
 
 final class MindMapTests: XCTestCase {
+    func testCardHeightCacheUsesContentAndWidthButIgnoresMapPosition() {
+        let cache = CardHeightCache()
+        var card = NoteCard(topicId: UUID(), title: "Heading", highlightText: "Body")
+        var measurements = 0
+        func height(_ width: CGFloat = 220) -> CGFloat {
+            cache.height(card, width: width) { measurements += 1; return CGFloat(measurements) }
+        }
+        XCTAssertEqual(height(), 1)
+        card.isFolded.toggle()
+        card.colorIndex = 3
+        XCTAssertEqual(height(), 1)
+        card.title += " edited"
+        XCTAssertEqual(height(), 2)
+        card.highlightText += " edited"
+        XCTAssertEqual(height(), 3)
+        card.emphasisList = ["Body"]
+        XCTAssertEqual(height(), 4)
+        card.notesText = "Note"
+        XCTAssertEqual(height(), 5)
+        card.richComments = [RichNoteComment(text: "Note", rtf: Data([1]))]
+        XCTAssertEqual(height(), 6)
+        card.tags = ["tag"]
+        XCTAssertEqual(height(), 7)
+        card.highlightPicHash = "image"
+        XCTAssertEqual(height(), 8)
+        card.mediaType = "video"
+        XCTAssertEqual(height(), 9)
+        XCTAssertEqual(height(320), 10)
+        XCTAssertEqual(height(320), 10)
+    }
+
     func testOutlineJumpOnlyOpensTheSelectedPathUntilFilterChanges() throws {
         let topic = UUID()
         let root = NoteCard(topicId: topic, title: "Root", isFolded: true)
