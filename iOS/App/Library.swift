@@ -68,6 +68,7 @@ struct MobileApp: App {
 
   private func root(_ window: NotebookWindow?) -> some View {
     Shelf(window: window).environmentObject(store).tint(.teal)
+      .preferredColorScheme(.light)
       .task { if store.db == nil { store.start() } }
       .task(id: "\(store.db.map { ObjectIdentifier($0) }.debugDescription)-\(store.busy)-\(phase)") {
         guard phase == .active, !store.busy else { return }
