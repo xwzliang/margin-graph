@@ -4982,12 +4982,42 @@ file integrity even when an older catalog has the wrong count.
   right card.
 - Use the installed paper's scaled frame and convert through the actual
   scroll view to account for centering padding. Draw the selected card
-  on the same paper immediately. Buffer the neighboring rows after the
-  first refresh and check the document and selection before applying
-  the normal reader actions. Fall back to revealing ancestors and laying
+  on the same paper. Check the document and selection before applying
+  the reader actions. Fall back to revealing ancestors and laying
   out the target when the current paper has no frame for it.
 - In a timed release copy of build 470, all 33 checked selections landed
   inside the pane in 18–56 ms from release at 35% and 87% map zoom on
   the iPhone and iPad. Thirty started offscreen. These times cover the
   first selected surface, excluding later row and toolbar layout. Verify
   the page field and keyboard are gone before tapping the PDF on iPad.
+
+### PDF highlight navigation with all visible cards
+
+- A temporary selected surface hides the cost of mounting the interactive
+  rows. At low map zoom the first selected surface can appear in under
+  60 ms while the surrounding rows and controls take over 400 ms. Check
+  the selected row, every intersecting frame, the map action row and the
+  saved PDF controls on the same display refresh. Verify the final card
+  identity and the passage separately, including repeated overlap taps.
+- Prepare bounded neighborhoods from visible PDF anchors after scrolling
+  settles. Check coverage against the installed frames at tap time. A
+  prepared target alone cannot guarantee that its neighbors are ready.
+  Apply selection to the actual rows. Keep the action row on the same
+  paper coordinates and update the passage handles and commands together.
+  Finish any pending reader selection before another gesture or command.
+- Reuse inactive rows only for the same layout snapshot, with current
+  action handlers. Inline docks can shift the tree and need a fresh
+  centering pass. Only reuse saved PDF commands whose visual inputs still
+  match and whose callbacks read the current target. Emphasis commands
+  capture their own mark.
+- A PDF action row inserted into a tall card can land below the pane
+  at 104% zoom. Project that row at screen scale for PDF jumps, reserving
+  room for zoom controls. Compare a tall passage with a short one and
+  verify the action row actually appears on screen.
+- Check the Drag and Select frames as well as the zoom row in a phone
+  split. On a tall card, shift the projected actions beside those controls
+  when possible or above them in narrower panes.
+- In the instrumented build 471 release, all 43 independent taps on
+  settled pages of How to Read a Book completed in 28–78 ms across the
+  iPhone and iPad at 35%, 87% and 104%. All of these destinations were
+  prepared. Check cold and folded destinations separately.

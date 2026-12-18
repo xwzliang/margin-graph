@@ -1346,17 +1346,26 @@ In the other direction, the first tap on a saved PDF highlight selects
 its card immediately. A double tap on the highlight toggles between twice
 the fitted scale and fit without advancing a second time. Separate taps
 on overlapping passages cycle in notebook order.
-When a card has a frame on the current map, the reader centers the scaled
-paper and draws that selected card first. The interactive row, surrounding
-cards and passage controls follow. A folded card or another map needs the
-normal reveal and layout pass.
 
-For PDF-to-map timing, start at finger lift and sample the selected card's
-presentation layer inside the map viewport. Check that the card's center
-is inside the pane, then verify the final selected card and saved passage.
-Include both nearby and offscreen targets at several map scales. Check
-double-tap zoom over a highlight and repeat separate taps at the same
-overlap through wraparound. XCTest's wait for idle includes later layout.
+After the PDF settles, the reader prepares the interactive map rows around
+visible passages. It considers up to 16 distinct targets and keeps at most
+96 rows outside the active viewport. A tap centers the paper and submits
+the selection, neighbors and actions together. When those rows are ready,
+the reader updates the two affected cards directly and records the
+selection on the following refresh.
+The action row follows the card at any zoom and stays above zoom controls
+on tall passages. Direct card taps still use an inline row when it fits.
+A cache miss loads the destination on demand. A folded card or another
+map needs the normal reveal and layout pass.
+
+For PDF-to-map timing, start at finger lift. On each display refresh, check
+that the selected card's center is inside the pane, every intersecting row
+is at its expected position, and the map action row and saved passage
+controls are visible together. Verify the card and passage IDs separately.
+Include nearby and offscreen targets, tall cards and several map scales.
+Test double-tap zoom on a highlight and repeat independent taps on an
+overlap through wraparound. Report any misses of the 100 ms target.
+XCTest's wait for idle includes later work.
 
 The debug fixture starts with an in-memory database. It stores sample files and secondary libraries
 in `tmp/MarginGraph-UITests` and uses a separate suite for library preferences.

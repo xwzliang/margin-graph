@@ -191,6 +191,10 @@ struct MapEdits {
 // space in the tree. Compare the actual snapshot so a sync or fold with
 // unchanged IDs can't reuse stale content or drag destinations.
 final class MobileMapProjection {
+  @Observable final class RowFocus {
+    var selected: Bool?
+  }
+  let focus: [UUID: RowFocus]
   let source: [NoteCard]
   let matches: Set<UUID>
   let freeform: Bool
@@ -210,6 +214,7 @@ final class MobileMapProjection {
     self.extra = extra
     rows = Branch.rows(cards, expanded: false, revealing: matches)
     parents = Set(cards.compactMap(\.groupNoteId))
+    focus = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, RowFocus()) })
     visible = rows.map(\.card)
     neighbors = freeform ? [:] : BranchNeighbors.index(visible)
     nodes = visible.map { [parents] in MindMapBranchGeometry.Node($0, parents: parents) }
@@ -231,6 +236,45 @@ final class MobileMapProjection {
   }
 }
 
+// Gestures on unchanged neighbors must use the latest reader callbacks,
+// even when the paper's content and layout are identical across selections.
+private final class MapRowHandlers {
+  var activate: (NoteCard) -> Void = { _ in }
+  var editTitle: (NoteCard) -> Void = { _ in }
+  var commit: (UUID, MapDrop) -> Void = { _, _ in }
+}
+
+private struct MapRowActions<Content: View>: View {
+  let activate: (NoteCard) -> Void
+  let editTitle: (NoteCard) -> Void
+  let commit: (UUID, MapDrop) -> Void
+  @ViewBuilder let content: (MapRowHandlers) -> Content
+  @State private var handlers = MapRowHandlers()
+
+  var body: some View {
+    handlers.activate = activate
+    handlers.editTitle = editTitle
+    handlers.commit = commit
+    return content(handlers)
+  }
+}
+
+private struct MapRowSurface<Content: View>: View, Equatable {
+  let snapshot: MobileMapProjection
+  let id: UUID
+  let revision: UUID?
+  let editable: Bool
+  let highlighted: Bool
+  @ViewBuilder let content: (Bool) -> Content
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.revision == rhs.revision && lhs.id == rhs.id &&
+      lhs.snapshot === rhs.snapshot && lhs.editable == rhs.editable
+  }
+
+  var body: some View { content(snapshot.focus[id]?.selected ?? highlighted) }
+}
+
 struct Study: View {
   var viewportMemory: NotebookMapViewport? = nil
   var panelPresented = false
@@ -244,6 +288,7 @@ struct Study: View {
   let select: (NoteCard) -> Void
   @Binding var toolbarID: UUID?
   var rowID: UUID? = nil
+  var passageRowID: UUID? = nil
   let edits: MapEdits?
   let fold: (NoteCard) -> Void
   var freeform = false
@@ -281,7 +326,11 @@ struct Study: View {
     } else if map {
       let cardWidth = TreeLayoutConfiguration().nodeSize.width
       let metrics = MapControlMetrics(largeTargets: typeSize.isAccessibilitySize || voiceOver || switchControl || assistiveTouch)
-      let fitsDock = cardWidth >= MapCardDock.minimumWidth(scale: zoom, metrics: metrics)
+      // PDF navigation should never reflow the tree or put the action row
+      // beyond the viewport on a tall excerpt. Direct map taps can still
+      // insert their inline dock when all controls fit.
+      let passage = rowID != nil && rowID == passageRowID && toolbarID == nil
+      let fitsDock = !passage && cardWidth >= MapCardDock.minimumWidth(scale: zoom, metrics: metrics)
       let actions = arranging || position.hidesCardControls(in: search) ? nil : rowID
       let dockID = fitsDock ? actions : nil
       let extra = dockID.map { [$0: MapCardDock.height(scale: zoom)] } ?? [:]
@@ -334,7 +383,7 @@ struct Study: View {
       let nodes = snapshot.nodes
       ZoomCanvas(
         memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil,
-        controlMetrics: metrics, actionRowID: actions, projectedRowID: fitsDock ? nil : actions,
+        projection: snapshot, controlMetrics: metrics, actionRowID: actions, projectedRowID: fitsDock ? nil : actions,
         keyboard: keys, keyAction: { key in
           guard let edits else { return }
           guard let selected else {
@@ -366,112 +415,121 @@ struct Study: View {
         newNote: { point, location in edits?.newNote(CGPoint(x: point.x - placement.inset.x, y: point.y - placement.inset.y), location) }
       ) {
         scale, region in
+        let prepared = position.buffer.prepared
         // Multi-selection and accessibility need every card's bounds.
         let mounted = rows.count <= 80 || position.selecting || voiceOver || switchControl || assistiveTouch ? rows : rows.filter {
           $0.id == selection || $0.id == actions || $0.id == position.titleCard?.id ||
-            $0.id == freeformDrag.cardID || layout.frames[$0.id].map(region.intersects) == true
+            $0.id == freeformDrag.cardID || prepared.contains($0.id) ||
+            layout.frames[$0.id].map(region.intersects) == true
         }
         ZStack(alignment: .topLeading) {
           MapConnectors(nodes: nodes, links: links, frames: layout.frames, drag: freeformDrag, scale: scale,
                         searching: searching, matches: matchIDs)
-          ForEach(mounted) { row in
-            if let r = layout.frames[row.id] {
-              let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
-              let original = position.titleCard.flatMap { $0.id == row.id ? $0 : nil }
-              let editing = original != nil
-              let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
-              let startTitle = { editTitle(row.card) }
-              let selectCard = { activate(row.card) }
-              let highlighted = !position.selecting && (arranging ? toolbarID : selected) == row.id
-              let label = MapCardLabel(card: row.card, editing: original?.title,
-                finish: { value in
-                  if let original {
-                    if position.titleCard?.id == original.id { position.titleCard = nil }
-                    if let value, original.title != value { edits?.rename(original, value) }
-                  }
-                }, headerTap: canRename ? selectCard : nil,
-                headerDoubleTap: startTitle, firstHeaderTap: {
-                  guard !highlighted, !position.selecting else { return false }
-                  position.pendingTitleTap = row.id
-                  selectCard()
-                  return true
-                }, finishHeaderTap: {
-                  guard position.pendingTitleTap == row.id else { return }
-                  position.pendingTitleTap = nil
-                  if selected == row.id {
-                    position.requestedCard = row.id
-                    position.focusRequest += 1
-                  }
-                })
-                .frame(width: r.width, alignment: .topLeading)
-              let surface = label.mapCardSurface(border: tint.border, selected: highlighted)
-              let selection = MapCardSelection(card: row.card, selected: highlighted,
-                select: selectCard, editTitle: canRename ? startTitle : nil)
-              Group {
-                if editing {
-                  // Keep the field mounted as the keyboard and zoom change.
-                  VStack(spacing: 0) {
-                    label
-                    if dockID == row.id {
-                      MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
+          MapRowActions(activate: activate, editTitle: editTitle, commit: commit) { handlers in
+            ForEach(mounted) { row in
+              if let r = layout.frames[row.id] {
+                let tint = MarginNoteTheme.cardColors(for: row.card.colorIndex)
+                let original = position.titleCard.flatMap { $0.id == row.id ? $0 : nil }
+                let editing = original != nil
+                let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
+                let highlighted = !position.selecting && (arranging ? toolbarID : selected) == row.id
+                let reusable = !highlighted && !editing && !arranging && !position.selecting &&
+                  !searching && matchIDs.isEmpty && dockID != row.id && freeformDrag.cardID == nil
+                MapRowSurface(snapshot: snapshot, id: row.id, revision: reusable ? nil : UUID(),
+                              editable: edits != nil, highlighted: highlighted) { highlighted in
+                  let startTitle = { handlers.editTitle(row.card) }
+                  let selectCard = { handlers.activate(row.card) }
+                  let label = MapCardLabel(card: row.card, editing: original?.title,
+                    finish: { value in
+                      if let original {
+                        if position.titleCard?.id == original.id { position.titleCard = nil }
+                        if let value, original.title != value { edits?.rename(original, value) }
+                      }
+                    }, headerTap: canRename ? selectCard : nil,
+                    headerDoubleTap: startTitle, firstHeaderTap: {
+                      guard !highlighted, !position.selecting else { return false }
+                      position.pendingTitleTap = row.id
+                      selectCard()
+                      return true
+                    }, finishHeaderTap: {
+                      guard position.pendingTitleTap == row.id else { return }
+                      position.pendingTitleTap = nil
+                      if selected == row.id {
+                        position.requestedCard = row.id
+                        position.focusRequest += 1
+                      }
+                    })
+                    .frame(width: r.width, alignment: .topLeading)
+                  let surface = label.mapCardSurface(border: tint.border, selected: highlighted)
+                  let selection = MapCardSelection(card: row.card, selected: highlighted,
+                    select: selectCard, editTitle: canRename ? startTitle : nil)
+                  Group {
+                    if editing {
+                      // Keep the field mounted as the keyboard and zoom change.
+                      VStack(spacing: 0) {
+                        label
+                        if dockID == row.id {
+                          MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
+                        }
+                      }
+                      .mapCardSurface(border: tint.border, selected: highlighted)
+                      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        if position.titleCard?.id == row.id { position.editorHeight = height }
+                      }
+                    } else if freeform && arranging {
+                      surface.modifier(MovableCard(card: row.card, scale: scale, drag: freeformDrag,
+                        select: { toolbarID = row.id }, move: { delta in
+                          edits?.move(row.card, placement.destination(from: r.origin, drag: delta, scale: scale))
+                        }))
+                    } else {
+                      // Adding a dock must not replace the title gesture that
+                      // is still checking for a second tap.
+                      VStack(spacing: 0) {
+                        label.modifier(selection)
+                        if dockID == row.id {
+                          MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
+                        }
+                      }.mapCardSurface(border: tint.border, selected: highlighted)
                     }
                   }
-                  .mapCardSurface(border: tint.border, selected: highlighted)
-                  .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    if position.titleCard?.id == row.id { position.editorHeight = height }
-                  }
-                } else if freeform && arranging {
-                  surface.modifier(MovableCard(card: row.card, scale: scale, drag: freeformDrag,
-                    select: { toolbarID = row.id }, move: { delta in
-                      edits?.move(row.card, placement.destination(from: r.origin, drag: delta, scale: scale))
-                    }))
-                } else {
-                  // Adding a dock must not replace the title gesture that
-                  // is still checking for a second tap.
-                  VStack(spacing: 0) {
-                    label.modifier(selection)
-                    if dockID == row.id {
-                      MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
+                  .background {
+                    if highlighted && !editing && !arranging {
+                      GeometryReader { surface in
+                        let key = dockID == row.id ? MapSurface.docked(row.id) : .plain(row.id)
+                        Color.clear.preference(key: MapSurfaceHeight.self, value: [key: surface.size.height])
+                      }
                     }
-                  }.mapCardSurface(border: tint.border, selected: highlighted)
-                }
-              }
-              .background {
-                if highlighted && !editing && !arranging {
-                  GeometryReader { surface in
-                    let key = dockID == row.id ? MapSurface.docked(row.id) : .plain(row.id)
-                    Color.clear.preference(key: MapSurfaceHeight.self, value: [key: surface.size.height])
                   }
+                  .overlay {
+                    if matchIDs.contains(row.id) {
+                      MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
+                    }
+                  }
+                  .modifier(MapSelectionAnchor(id: row.id, active: position.selecting))
+                  .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
+                  .environment(\.colorScheme, .light)
+                  .modifier(BranchDragSource(neighbors: neighbors[row.id], enabled: edits != nil && !editing && !freeform && !position.selecting, card: row.card, cards: visibleCards,
+                                             frames: layout.frames, drag: drag, commit: { handlers.commit($0, $1) }))
+                }.equatable()
+                .frame(width: r.width, height: r.height, alignment: .topLeading)
+                .offset(x: r.minX, y: r.minY)
+                .zIndex(editing || freeformDrag.cardID == row.id ? 2 : 0).id(row.id)
+                if !(freeform && arranging) && parents.contains(row.id) {
+                  // Keep the fold target independent of the card drag recognizer.
+                  let hit = min(72, max(26, 44 / scale))
+                  let center = placement.foldCenter(for: row.id, frame: r, hitSize: hit)
+                  Button { fold(row.card) } label: {
+                    MapFoldSymbol(accentColor: tint.accent, isFolded: row.card.isFolded, scale: scale)
+                      .scaleEffect(1 / scale)
+                      .frame(width: hit, height: hit).contentShape(Rectangle())
+                  }
+                  .buttonStyle(.plain)
+                  .accessibilityLabel(row.card.isFolded ? "Expand" : "Collapse")
+                  .disabled(row.requiredForSearch)
+                  .accessibilityHint(row.requiredForSearch ? "Expanded to show search matches" : "")
+                  .offset(x: center.x - hit / 2, y: center.y - hit / 2)
+                  .zIndex(1)
                 }
-              }
-              .overlay {
-                if matchIDs.contains(row.id) {
-                  MindMapMatchRing(current: search.current == row.id).allowsHitTesting(false)
-                }
-              }
-              .modifier(MapSelectionAnchor(id: row.id, active: position.selecting))
-              .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
-              .environment(\.colorScheme, .light)
-              .modifier(BranchDragSource(neighbors: neighbors[row.id], enabled: edits != nil && !editing && !freeform && !position.selecting, card: row.card, cards: visibleCards,
-                                         frames: layout.frames, drag: drag, commit: commit))
-              .frame(width: r.width, height: r.height, alignment: .topLeading)
-              .offset(x: r.minX, y: r.minY)
-              .zIndex(editing || freeformDrag.cardID == row.id ? 2 : 0).id(row.id)
-              if !(freeform && arranging) && parents.contains(row.id) {
-                // Keep the fold target independent of the card drag recognizer.
-                let hit = min(72, max(26, 44 / scale))
-                let center = placement.foldCenter(for: row.id, frame: r, hitSize: hit)
-                Button { fold(row.card) } label: {
-                  MapFoldSymbol(accentColor: tint.accent, isFolded: row.card.isFolded, scale: scale)
-                    .scaleEffect(1 / scale)
-                    .frame(width: hit, height: hit).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(row.card.isFolded ? "Expand" : "Collapse")
-                .disabled(row.requiredForSearch)
-                .accessibilityHint(row.requiredForSearch ? "Expanded to show search matches" : "")
-                .offset(x: center.x - hit / 2, y: center.y - hit / 2)
-                .zIndex(1)
               }
             }
           }
@@ -1681,6 +1739,7 @@ struct MapPaperOrigin: UIViewRepresentable {
   final class PaperView: UIView, UIGestureRecognizerDelegate {
     var frames: [UUID: CGRect] = [:]
     var mapScale: CGFloat = 1
+    weak var projection: MobileMapProjection?
     var wheelZoom: ((CGFloat, CGPoint, CGPoint, UIGestureRecognizer.State) -> Void)?
     var cardAt: ((CGPoint) -> MapTouchFeedback.Hit?)?
     lazy var feedback: MapTouchFeedback = {
@@ -1778,6 +1837,7 @@ struct MapPaperOrigin: UIViewRepresentable {
   }
 
   let probe: Probe
+  let projection: MobileMapProjection
   let position: MapScrollPosition
   let frames: [UUID: CGRect]
   let scale: CGFloat
@@ -1795,6 +1855,7 @@ struct MapPaperOrigin: UIViewRepresentable {
 
   func updateUIView(_ view: PaperView, context: Context) {
     position.paper = view
+    view.projection = projection
     view.frames = frames
     view.mapScale = scale
     view.wheelZoom = wheelZoom
@@ -1835,39 +1896,93 @@ struct MapPaperPlacement: Equatable {
   }
 }
 
+// Keep complete neighborhoods for visible PDF passages on the same paper.
+// No duplicate views or gesture handlers. A dense page can exhaust the
+// budget, in which case the normal viewport update handles a cache miss.
+@Observable final class MapRowBuffer {
+  var region = CGRect.zero
+  @ObservationIgnored var heldViewport: CGRect?
+  private(set) var prepared = Set<UUID>()
+
+  func prepare(_ targets: [UUID], frames: [UUID: CGRect], viewport: CGSize, scale: CGFloat) {
+    var ids = Set<UUID>()
+    if frames.count > 80, viewport.width > 0, viewport.height > 0, scale > 0 {
+      let width = viewport.width / scale, height = viewport.height / scale
+      for id in targets.prefix(16) {
+        guard let frame = frames[id] else { continue }
+        let area = CGRect(x: frame.midX - width / 2, y: frame.midY - height / 2,
+                          width: width, height: height).insetBy(dx: -136, dy: -136)
+        let next = ids.union(frames.compactMap { area.intersects($0.value) ? $0.key : nil })
+        guard next.count <= 96 else { continue }
+        ids = next
+      }
+    }
+    if prepared != ids { prepared = ids }
+  }
+
+  func reveal(_ visible: CGRect, jumping: Bool = false) {
+    if heldViewport?.contains(visible) == true { return }
+    guard !region.contains(visible) || region.width > visible.width * 3 ||
+        region.height > visible.height * 3 else { return }
+    region = jumping ? visible.insetBy(dx: -8, dy: -8) : MapScrollGeometry.renderRegion(around: visible)
+  }
+}
+
 // Only lightweight overlays and the paper observe scrolling. Keep the tree
 // and PDF out of the per-frame update path.
 @Observable final class MapScrollPosition {
   @ObservationIgnored weak var paper: MapPaperOrigin.PaperView?
-  @ObservationIgnored var mountAfterJump: (() -> Void)?
-  private(set) var destination: NoteCard?
+  let buffer = MapRowBuffer()
+  @ObservationIgnored var centeredCard: UUID?
 
-  // Scroll the installed paper immediately, including when the card is
-  // outside the mounted region. A folded or different layer has no frame
-  // here and needs the normal reveal/measure/scroll sequence.
-  @MainActor func jump(to card: NoteCard, then apply: @escaping () -> Void) -> Bool {
+  // Submit the destination rows, projected controls and selection together.
+  // A folded or different layer still uses normal reveal and centering.
+  @MainActor @discardableResult func jump(to card: NoteCard, commit: (() -> Void)? = nil) -> Bool {
     finishPresentation()
+    centeredCard = nil
     guard let paper, paper.window != nil, let frame = paper.frames[card.id],
           let scroll = paper.enclosingScroll, !scroll.bounds.isEmpty,
           !scroll.isDragging, !scroll.isZooming else { return false }
     let point = CGPoint(x: frame.midX * paper.mapScale, y: frame.midY * paper.mapScale)
     let center = paper.convert(point, to: scroll)
-    let offset = CGPoint(x: center.x - scroll.bounds.width / 2, y: center.y - scroll.bounds.height / 2)
-    destination = card
-    presentation = MapPresentation { [weak self] in
-      self?.presentation = nil
-      self?.destination = nil
-      let mount = self?.mountAfterJump
-      self?.mountAfterJump = nil
-      mount?()
-      apply()
+    let size = scroll.bounds.size
+    let offset = CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2)
+    origin = CGPoint(x: size.width / 2 - point.x, y: size.height / 2 - point.y)
+    let geometry = MapScrollGeometry(content: paper.bounds.size, viewport: size, scale: paper.mapScale)
+    let visible = geometry.visible(origin: origin).insetBy(dx: -128, dy: -128)
+    // For a prepared jump, only the two actual rows and the dock need to
+    // change. Keep their gesture handlers and the whole neighborhood mounted
+    // while the reader records the selection on the following refresh.
+    let area = visible.insetBy(dx: -4, dy: -4)
+    if let commit, let projection = paper.projection, projection.extra.isEmpty,
+       let next = projection.focus[card.id],
+       paper.frames.allSatisfy({ !area.intersects($0.value) || buffer.prepared.contains($0.key) }) {
+      let previous = paper.selection.flatMap { projection.focus[$0] }
+      previous?.selected = false
+      next.selected = true
+      buffer.heldViewport = area
+      presentingPassage = card.id
+      presentation = MapPresentation { [weak self] in
+        guard let self else { return }
+        self.presentation = nil
+        self.presentingPassage = nil
+        previous?.selected = nil
+        next.selected = nil
+        self.buffer.heldViewport = nil
+        self.buffer.reveal(geometry.visible(origin: self.origin).insetBy(dx: -128, dy: -128), jumping: true)
+        commit()
+      }
+    } else if paper.frames.count > 80 {
+      buffer.reveal(visible, jumping: true)
     }
+    centeredCard = card.id
     scroll.setContentOffset(offset, animated: false)
     return true
   }
 
   @ObservationIgnored var pendingTitleTap: UUID?
   private(set) var presentingCard: UUID?
+  private(set) var presentingPassage: UUID?
   @ObservationIgnored private var presentation: MapPresentation?
 
   @MainActor func present(_ id: UUID, then apply: @escaping () -> Void) {
@@ -2060,13 +2175,26 @@ struct MapActionFrames {
     toolbar = editing && card.intersects(frame) ? .null : frame
   }
 
-  func dock(in pane: CGSize) -> CGRect {
+  func dock(in pane: CGSize, avoiding modes: CGRect = .null) -> CGRect {
     let height = MapCardDock.height(scale: 1)
     let width = min(pane.width - 8, MapCardDock.minimumWidth(scale: 1, metrics: MapControlMetrics(largeTargets: true)))
     guard width >= 44, pane.height >= height + 8, card.intersects(CGRect(origin: .zero, size: pane)) else { return .null }
-    let x = min(max(4, card.midX - width / 2), pane.width - width - 4)
+    var x = min(max(4, card.midX - width / 2), pane.width - width - 4)
     var y = min(card.maxY, pane.height - height - 4)
-    if !toolbar.isNull, toolbar.minY >= card.maxY { y = min(y, toolbar.minY - height - 2) }
+    if toolbar.isNull {
+      let aboveZoom = pane.height - MapCornerLayout.zoomInset - MapCornerLayout.target - MapCornerLayout.gap - height
+      if aboveZoom >= max(4, card.minY) { y = min(y, aboveZoom) }
+      // Narrow panes can place Drag beside the projected row. Prefer
+      // moving sideways so a tall excerpt keeps as much text visible as possible.
+      if modes.intersects(CGRect(x: x, y: y, width: width, height: height)) {
+        let beside = modes.maxX + MapCornerLayout.gap
+        let above = modes.minY - MapCornerLayout.gap - height
+        if beside + width <= pane.width - 4 { x = beside }
+        else if above >= 4 { y = above }
+      }
+    } else if toolbar.minY >= card.maxY {
+      y = min(y, toolbar.minY - height - 2)
+    }
     guard y >= 4, y + height >= card.minY else { return .null }
     return CGRect(x: x, y: y, width: width, height: height)
   }
@@ -2108,7 +2236,7 @@ private struct MobileOverview: View {
   var body: some View {
     let actions = target?.projected(geometry, position)
     let covered = corners.overviewFrame.map {
-      actions?.covers($0) == true || actions?.dock(in: geometry.viewport).intersects($0) == true
+      actions?.covers($0) == true || actions?.dock(in: geometry.viewport, avoiding: corners.modeFrame).intersects($0) == true
     } ?? false
     if corners.expanded && (!covered || explicitlyOpened) {
       MapOverview(cards: cards, frames: frames, bounds: bounds,
@@ -2145,6 +2273,7 @@ struct MapToolbarBesideLayer: PreferenceKey {
 // Below the inline touch-target threshold, project the row at screen
 // scale. It follows the selected surface without resizing the scroll view.
 private struct ProjectedCardDock: View {
+  let modeFrame: CGRect
   let target: MapActionTarget
   let color: Int
   let geometry: MapScrollGeometry
@@ -2153,7 +2282,7 @@ private struct ProjectedCardDock: View {
 
   var body: some View {
     let projection = target.projected(geometry, position)
-    let frame = projection.dock(in: geometry.viewport)
+    let frame = projection.dock(in: geometry.viewport, avoiding: modeFrame)
     if !frame.isNull {
       let width = MapCardDock.minimumWidth(scale: 1, metrics: MapControlMetrics(largeTargets: true))
       ScrollView(.horizontal, showsIndicators: false) {
@@ -2188,29 +2317,10 @@ private struct FloatingCardActions: View {
   }
 }
 
-// Mount the selected surface on the paper independently of the buffered
-// rows. It shares their transform, text, selection border and scroll view.
-// The regular interactive row takes over on the following refresh.
-private struct PDFMapDestination: View {
-  let position: MapScrollPosition
-  let frames: [UUID: CGRect]
-
-  var body: some View {
-    if let card = position.destination, let frame = frames[card.id] {
-      MapCardLabel(card: card)
-        .frame(width: frame.width, alignment: .topLeading)
-        .mapCardSurface(border: MarginNoteTheme.cardColors(for: card.colorIndex).border, selected: true)
-        .environment(\.colorScheme, .light)
-        .offset(x: frame.minX, y: frame.minY)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-  }
-}
-
 // Observe the in-flight tap here alone. Reading it in ZoomCanvas would
 // invalidate the buffered card views before the controls can be drawn.
 private struct MapActionOverlay: View {
+  let modeFrame: CGRect
   let position: MapScrollPosition
   let geometry: MapScrollGeometry
   let target: MapActionTarget?
@@ -2222,19 +2332,20 @@ private struct MapActionOverlay: View {
   let action: (UUID, MapCardAction) -> Void
 
   private var current: MapActionTarget? {
-    guard let id = position.presentingCard, var frame = frames[id] else { return target }
-    let projected = frame.width < MapCardDock.minimumWidth(scale: geometry.scale, metrics: metrics)
+    guard let id = position.presentingPassage ?? position.presentingCard, var frame = frames[id] else { return target }
+    let projected = position.presentingPassage != nil ||
+      frame.width < MapCardDock.minimumWidth(scale: geometry.scale, metrics: metrics)
     if !projected { frame.size.height += MapCardDock.height(scale: geometry.scale) }
     return MapActionTarget(id: id, frame: frame,
                            top: hidesLayer ? MapCornerLayout.layerInset : MapCornerLayout.toolbarTop,
-                           showToolbar: true, editing: false, projectedDock: projected)
+                           showToolbar: position.presentingPassage == nil, editing: false, projectedDock: projected)
   }
 
   var body: some View {
-    if position.destination == nil, !menuOpen, let target = current, let card = cards.first(where: { $0.id == target.id }) {
+    if !menuOpen, let target = current, let card = cards.first(where: { $0.id == target.id }) {
       ZStack(alignment: .topLeading) {
         if target.projectedDock {
-          ProjectedCardDock(target: target, color: card.colorIndex, geometry: geometry,
+          ProjectedCardDock(modeFrame: modeFrame, target: target, color: card.colorIndex, geometry: geometry,
                             position: position) { action(target.id, $0) }
         }
         if target.showToolbar, !MindMapLayers.isAnchor(card) {
@@ -2422,6 +2533,7 @@ private struct ZoomCanvas<Content: View>: View {
   let commit: (UUID, MapDrop) -> Void
   let history: MapHistory
   let browsing: Bool
+  let projection: MobileMapProjection
   let controlMetrics: MapControlMetrics
   let actionRowID: UUID?
   let projectedRowID: UUID?
@@ -2452,7 +2564,6 @@ private struct ZoomCanvas<Content: View>: View {
   @ViewBuilder let content: (CGFloat, CGRect) -> Content
   // Mount a buffer around the viewport. Geometry, navigation and drop
   // targets still use the complete map. Avoid rebuilding on each pan pixel.
-  @State private var renderRegion = CGRect.zero
   @Environment(\.displayScale) private var displayScale
   private struct Pinch: Equatable {
     let point: CGPoint
@@ -2552,16 +2663,16 @@ private struct ZoomCanvas<Content: View>: View {
       VStack(spacing: 0) {
         GeometryReader { viewport in
           ScrollView([.horizontal, .vertical]) {
-            content(scale, renderRegion)
+            content(scale, position.buffer.region)
               // Keep the canvas as a separate accessibility container. On
               // iOS 26 a lone card otherwise inherits the drop area's bounds.
               .accessibilityElement(children: .contain)
               .frame(width: width, height: height)
-              .overlay(alignment: .topLeading) { PDFMapDestination(position: position, frames: frames) }
               .scaleEffect(scale, anchor: .topLeading)
             .frame(width: width * scale, height: height * scale, alignment: .topLeading)
             .background {
-              MapPaperOrigin(probe: paperProbe, position: position, frames: frames, scale: scale, selection: selection, cardAt: { point in
+              MapPaperOrigin(probe: paperProbe, projection: projection,
+                position: position, frames: frames, scale: scale, selection: selection, cardAt: { point in
                 guard menu == nil, editingTitleID == nil, !arranging, !position.selecting else { return nil }
                 let canvas = CGPoint(x: point.x / scale, y: point.y / scale)
                 guard let id = card(at: canvas)?.id, let rect = frames[id] else { return nil }
@@ -2579,15 +2690,7 @@ private struct ZoomCanvas<Content: View>: View {
               let visible = geometry.visible(origin: origin)
               return visible.insetBy(dx: -128, dy: -128)
             } action: { visible in
-              if !renderRegion.contains(visible) || renderRegion.width > visible.width * 3 ||
-                  renderRegion.height > visible.height * 3 {
-                let next = MapScrollGeometry.renderRegion(around: visible)
-                if position.destination != nil {
-                  position.mountAfterJump = { renderRegion = next }
-                } else {
-                  renderRegion = next
-                }
-              }
+              position.buffer.reveal(visible)
             }
             .onGeometryChange(for: MapViewportLocation.self) {
               MapViewportLocation(origin: $0.frame(in: .named(scrollSpace)).origin, scale: scale, inset: layoutInset)
@@ -2767,7 +2870,12 @@ private struct ZoomCanvas<Content: View>: View {
             foldedReturn = position.requestedCard.flatMap { id in
               cards.contains { $0.id == id && $0.isFolded } ? id : nil
             }
-            center(position.requestedCard ?? focus, proxy, geometry)
+            // Inline docks can change tree geometry and still need recentering.
+            let target = position.requestedCard ?? focus
+            if target == nil || position.centeredCard != target || projectedRowID != target {
+              center(target, proxy, geometry)
+            }
+            position.centeredCard = nil
             if viewportReady, resizeTarget == nil { position.requestedCard = nil }
           }
           .onChange(of: editingTitleID) { _, id in
@@ -2935,7 +3043,7 @@ private struct ZoomCanvas<Content: View>: View {
       // indicator. Keep its native bounds aligned with the measured viewport.
       .padding(.bottom, 1 / displayScale)
       .overlay(alignment: .topLeading) {
-        MapActionOverlay(position: position, geometry: geometry, target: target, cards: cards,
+        MapActionOverlay(modeFrame: corners.modeFrame, position: position, geometry: geometry, target: target, cards: cards,
                          frames: frames, metrics: controlMetrics, menuOpen: menu != nil,
                          hidesLayer: search.hidesLayer, action: action)
       }

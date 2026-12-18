@@ -2569,7 +2569,7 @@ extension StudyTests {
 }
 
 extension StudyTests {
-  @MainActor func testHighlightJumpCentersScaledPaperAndHandsOffOnce() throws {
+  @MainActor func testHighlightJumpCentersScaledPaperAndPreparesRows() throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let window = UIWindow(windowScene: scene)
     window.rootViewController = UIViewController()
@@ -2585,24 +2585,51 @@ extension StudyTests {
     let cards = (0..<567).map { NoteCard(topicId: UUID(), title: "Note " + String($0)) }
     let first = cards[10], second = cards[566]
     let frame = CGRect(x: 8410, y: 9170, width: 220, height: 570)
-    var commits: [UUID] = []
-    XCTAssertFalse(position.jump(to: second) { XCTFail("Unlaid card must use layer reveal") })
-    paper.frames = [first.id: CGRect(x: 50, y: 20, width: 220, height: 40), second.id: frame]
+    XCTAssertFalse(position.jump(to: second))
+    paper.frames = Dictionary(uniqueKeysWithValues: cards.enumerated().map { index, card in
+      (card.id, CGRect(x: 50, y: index * 90, width: 220, height: 40))
+    })
+    paper.frames[second.id] = frame
+    let neighbor = cards[565]
+    paper.frames[neighbor.id] = frame.offsetBy(dx: 0, dy: 580)
     for scale: CGFloat in [0.35, 0.87, 1.25] {
       paper.mapScale = scale
-      XCTAssertTrue(position.jump(to: first) { commits.append(first.id) })
-      XCTAssertEqual(position.destination?.id, first.id)
-      XCTAssertTrue(position.jump(to: second) { commits.append(second.id) })
-      XCTAssertEqual(position.destination?.id, second.id)
-      XCTAssertEqual(commits, [first.id])
+      position.buffer.prepare([second.id], frames: paper.frames, viewport: scroll.bounds.size, scale: scale)
+      XCTAssertTrue(position.buffer.prepared.contains(second.id))
+      XCTAssertEqual(position.buffer.prepared.contains(neighbor.id), scale < 1)
+      XCTAssertFalse(position.buffer.prepared.contains(first.id))
+      XCTAssertTrue(position.jump(to: first))
+      XCTAssertTrue(position.jump(to: second))
+      XCTAssertEqual(position.centeredCard, second.id)
       XCTAssertEqual(scroll.bounds.midX, frame.midX * scale + paper.frame.minX, accuracy: 1)
       XCTAssertEqual(scroll.bounds.midY, frame.midY * scale + paper.frame.minY, accuracy: 1)
-      position.finishPresentation()
-      position.finishPresentation()
-      XCTAssertNil(position.destination)
-      XCTAssertEqual(commits, [first.id, second.id])
-      commits.removeAll()
+      XCTAssertEqual(position.origin.x, 190 - frame.midX * scale, accuracy: 1)
+      XCTAssertEqual(position.origin.y, 155 - frame.midY * scale, accuracy: 1)
+      XCTAssertTrue(position.buffer.region.contains(CGPoint(x: frame.midX, y: frame.midY)))
     }
+    let projection = MobileMapProjection(cards, matches: [], freeform: false, extra: [:])
+    paper.projection = projection
+    paper.selection = first.id
+    paper.mapScale = 1.04
+    position.buffer.prepare([second.id], frames: paper.frames, viewport: scroll.bounds.size, scale: paper.mapScale)
+    var commits = 0
+    XCTAssertTrue(position.jump(to: second) { commits += 1 })
+    XCTAssertEqual(position.presentingPassage, second.id)
+    XCTAssertEqual(projection.focus[first.id]?.selected, false)
+    XCTAssertEqual(projection.focus[second.id]?.selected, true)
+    XCTAssertEqual(commits, 0)
+    XCTAssertTrue(position.jump(to: first))
+    position.finishPresentation()
+    XCTAssertEqual(commits, 1)
+    XCTAssertNil(position.presentingPassage)
+    XCTAssertNil(projection.focus[first.id]?.selected)
+    XCTAssertNil(projection.focus[second.id]?.selected)
+    XCTAssertNil(position.buffer.heldViewport)
+    position.buffer.prepare([], frames: paper.frames, viewport: scroll.bounds.size, scale: 1)
+    XCTAssertTrue(position.buffer.prepared.isEmpty)
+    paper.frames = paper.frames.mapValues { _ in frame }
+    position.buffer.prepare([second.id], frames: paper.frames, viewport: scroll.bounds.size, scale: 1)
+    XCTAssertTrue(position.buffer.prepared.isEmpty)
   }
 
   func testOverlappingPassagesCycleInNotebookOrder() throws {
@@ -4121,6 +4148,15 @@ extension StudyTests {
       XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(dock(CGFloat(x), 300)))
     }
     XCTAssertTrue(dock(400, 50).isNull)
+    for pane in [CGSize(width: 320, height: 245), CGSize(width: 375, height: 330), CGSize(width: 560, height: 665)] {
+      let modes = MapCornerLayout(viewport: pane, zoomWidth: 121, modeCount: 2, preference: nil).modeFrame
+      let tall = CGRect(x: 36, y: -325, width: 230, height: 1500)
+      let actions = MapActionFrames(card: tall, pane: pane, top: 48, showToolbar: false,
+                                    editing: false, projectedDock: true).dock(in: pane, avoiding: modes)
+      XCTAssertFalse(actions.intersects(modes))
+      XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(actions))
+      XCTAssertLessThan(actions.maxY, pane.height - MapCornerLayout.zoomInset - MapCornerLayout.target)
+    }
   }
 
   func testMapActionRowFitsAllSixButtonsAcrossZoomLevels() {

@@ -1007,6 +1007,27 @@ extension PDFView {
       page.addAnnotation(mark)
     }
   }
+  private var preparation: Task<Void, Never>?
+
+  func prepareDestinations(on position: MapScrollPosition) {
+    preparation?.cancel()
+    preparation = Task { [weak self, weak position] in
+      do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+      guard let self, let position, let paper = position.paper, paper.window != nil,
+            let scroll = paper.enclosingScroll, let pdf = view.document,
+            !scroll.isDragging, !scroll.isDecelerating,
+            view.documentView?.enclosingScroll.map({ $0.isDragging || $0.isDecelerating }) != true else { return }
+      var ids: [UUID] = []
+      for page in view.visiblePages where page.document === pdf {
+        let visible = view.convert(view.bounds, to: page)
+        for line in anchors[pdf.index(for: page)] ?? [] where visible.intersects(line.bounds) {
+          if !ids.contains(line.id) { ids.append(line.id) }
+        }
+      }
+      position.buffer.prepare(ids, frames: paper.frames, viewport: scroll.bounds.size, scale: paper.mapScale)
+    }
+  }
+
   func hits(at point: CGPoint) -> Set<UUID> {
     guard let pdf = view.document, let page = view.page(for: point, nearest: false) else {
       return []
@@ -1712,7 +1733,8 @@ struct Reader: View {
           }
         }
       },
-      toolbarID: $mapActions.toolbarID, rowID: mapActions.rowID, edits: MapEdits(navigate: { card in
+      toolbarID: $mapActions.toolbarID, rowID: mapActions.rowID, passageRowID: pdfToolbarID,
+      edits: MapEdits(navigate: { card in
         selected = card.id
         mapActions.toolbarID = card.id
         reveal(card)
@@ -2038,6 +2060,10 @@ struct Reader: View {
         updated.filePath != current.filePath else { return }
       show(updated, page: pages.page)
     }
+    .task(id: mapZoom) { pages.prepareDestinations(on: mapPosition) }
+    .onReceive(NotificationCenter.default.publisher(for: .PDFViewVisiblePagesChanged, object: pages.view)) { _ in
+      pages.prepareDestinations(on: mapPosition)
+    }
     .onReceive(pages.pageChanges) { _ in
       // Resolve the current page at delivery. A queued notification can
       // belong to a previous page, tab or an intermediate split layout.
@@ -2046,9 +2072,11 @@ struct Reader: View {
       let index = pdf.index(for: p)
       guard index < pdf.pageCount else { return }
       if pages.page != index { pages.page = index }
+      pages.prepareDestinations(on: mapPosition)
       pages.schedulePositionSave(savePosition)
     }
     .onReceive(NotificationCenter.default.publisher(for: .readerPageActivity, object: pages.view)) { _ in
+      pages.prepareDestinations(on: mapPosition)
       pages.schedulePositionSave(savePosition)
     }
     .sheet(item: $selection, onDismiss: {
@@ -3357,18 +3385,32 @@ struct Reader: View {
       openNoteMenu(hit.card, segment: hit.segment, anchor: point)
       return
     }
-    let prior = selected
     if !documentOnly, !mapSearch.presented, !mapPosition.selecting, !mapPosition.arranging,
-       mapPosition.titleCard == nil, !findingText,
-       mapPosition.jump(to: hit.card, then: {
-         guard selected == prior, pages.view.document === pdf,
-               let current = cards.first(where: { $0.id == hit.card.id }) else { return }
-         showSaved(current, segment: hit.segment)
-       }) { return }
+       mapPosition.titleCard == nil, !findingText, revealedParents.isEmpty, outlineFilter.expandedOnMap.isEmpty {
+      let prior = selected
+      if let host = pages.view.superview as? ReaderPDFHost, pdfNoteMenu == nil,
+         pages.view.currentSelection == nil, let saved = highlight(for: hit.card, segment: hit.segment, in: pdf) {
+        mapPosition.jump(to: hit.card, commit: {
+          guard selected == prior, pages.view.document === pdf,
+                let current = cards.first(where: { $0.id == hit.card.id }) else { return }
+          showSaved(current, segment: hit.segment)
+        })
+        if mapPosition.presentingPassage == hit.card.id {
+          let passages = editablePassages(hit.card)
+          let passage = passages.first { $0.id == hit.segment } ?? passages.first
+          host.selectionBar.configure(hasSelectedCard: true, covers: { !pages.owners(of: $0).isEmpty },
+                                      perform: selectionAction, passage: passage, saved: saved, savedAction: savedAction)
+          return
+        }
+      } else {
+        mapPosition.jump(to: hit.card)
+      }
+    }
     showSaved(hit.card, segment: hit.segment)
   }
 
   private func savedAction(_ highlight: SavedPDFHighlight, _ command: PDFSelectionCommand) {
+    mapPosition.finishPresentation()
     guard highlight == savedHighlight, let pdf = pages.view.document else { return }
     if let edit = highlight.emphasis {
       switch command {

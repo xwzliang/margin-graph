@@ -206,13 +206,19 @@ struct PDFNoteMenu: View {
                  saved: SavedPDFHighlight? = nil, savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)? = nil) {
     let changed = self.hasSelectedCard != hasSelectedCard || self.saved != saved || (self.perform == nil) != (perform == nil)
     let targetChanged = self.saved?.card.id != saved?.card.id || self.saved?.segment != saved?.segment
+    // Saved command callbacks read the current target at invocation. Keep
+    // their measured arrangements while only the target and anchors change.
+    // Emphasis actions capture the mark itself and must be rebuilt.
+    let reuseCommands = showingSaved && self.saved?.emphasis == nil && saved?.emphasis == nil
+      && self.saved?.card.colorIndex == saved?.card.colorIndex
+      && self.saved?.deleteLabel == saved?.deleteLabel && self.saved?.text.isEmpty == saved?.text.isEmpty
     self.perform = perform
     self.passage = passage
     self.covers = covers
     self.saved = saved
     self.savedAction = savedAction
     self.hasSelectedCard = hasSelectedCard
-    if changed { refreshSelection(force: true, resetScroll: targetChanged) }
+    if changed { refreshSelection(force: !reuseCommands, resetScroll: targetChanged) }
     else {
       updateHandles()
       if !pageBounds.isEmpty { updateButtons(force: false) }
