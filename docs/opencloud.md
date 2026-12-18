@@ -82,9 +82,21 @@ Back up both the OpenCloud host's local configuration and metadata and
 the corresponding mounted blob storage together. Keep an independent
 backup of the source libraries as well.
 
-MarginGraph merges Automerge histories on the devices. Notebook text,
-titles and highlights use text operations. Tags, membership, references
-and many individual fields merge separately. Concurrent scalar changes
+MarginGraph merges Automerge histories on the devices. Starting with
+build 475, each card title edit saves one complete title. If two devices
+rename the same card offline, Automerge deterministically shows one
+complete version on every device. It does not use the devices' clocks
+to choose the winner. Both versions remain in the notebook history.
+The app has no history browser. To inspect concurrent titles in an
+Automerge notebook, use `getAll` on the root key `card.<UUID>.title`.
+After a later rename, use `getAllAt` at the earlier change hashes.
+New values are JSON strings stored as bytes. Older Text objects stay
+readable and convert on the next title edit. Update all writing devices
+before editing offline because older builds still write Text objects.
+
+Notes, highlights and notebook titles use text operations. Tags,
+membership, references and many individual fields merge separately.
+Concurrent scalar changes
 to the same field have one deterministic visible winner. Two different
 PDF replacements cannot be combined into a single PDF. A concurrent
 move that creates a mind-map cycle is repaired deterministically. Sync

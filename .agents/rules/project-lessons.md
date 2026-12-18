@@ -4881,6 +4881,11 @@ file integrity even when an older catalog has the wrong count.
 
 ## Selective OpenCloud sync
 
+- Write changed `card.<UUID>.title` fields as JSON bytes in one Automerge
+  register assignment. Continue reading legacy Text values without
+  rewriting untouched cards. Test both peer orders and verify the
+  alternative with `getAllAt` after another save. Notes, highlights and
+  other titles still use text operations.
 - Test overlapping replacements as well as concurrent insertions. Two
   offline devices replaced the same phrase in one title. Automerge
   `updateText` combined parts of both replacements into a malformed word

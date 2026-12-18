@@ -107,7 +107,11 @@ struct CloudRecord: Codable, Equatable, Sendable {
             try doc.delete(obj: .ROOT, key: key)
         }
         for (key, bytes) in fields where bytes != old.fields[key] {
-            if key.hasSuffix(".notesText") || key.hasSuffix(".title") || key.hasSuffix(".highlightText") {
+            // Replace a legacy card title's Text object only when the title changes.
+            // One register assignment gives concurrent edits a deterministic whole
+            // winner and keeps the other values in Automerge's change history.
+            let otherTitle = key.hasSuffix(".title") && !key.hasPrefix("card.")
+            if key.hasSuffix(".notesText") || otherTitle || key.hasSuffix(".highlightText") {
                 let obj: ObjId
                 if case .Object(let text, .Text) = try doc.get(obj: .ROOT, key: key) {
                     obj = text
