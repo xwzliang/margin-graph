@@ -1,4 +1,5 @@
 import SwiftUI
+import PDFKit
 import UIKit.UIGestureRecognizerSubclass
 
 func palette(_ index: Int) -> UIColor { UIColor(MarginNoteTheme.cardColors(for: index).accent) }
@@ -185,6 +186,51 @@ struct MapEdits {
   let history: MapHistory
 }
 
+// One entry per mounted study pane. A projected toolbar moves with the
+// viewport and doesn't change any card frames. Only an inline dock takes
+// space in the tree. Compare the actual snapshot so a sync or fold with
+// unchanged IDs can't reuse stale content or drag destinations.
+final class MobileMapProjection {
+  let source: [NoteCard]
+  let matches: Set<UUID>
+  let freeform: Bool
+  let extra: [UUID: CGFloat]
+  let rows: [Branch]
+  let parents: Set<UUID>
+  let visible: [NoteCard]
+  let neighbors: [UUID: BranchNeighbors]
+  let nodes: [MindMapBranchGeometry.Node]
+  let placement: MobileMapLayout
+  let bounds: CGRect
+
+  init(_ cards: [NoteCard], matches: Set<UUID>, freeform: Bool, extra: [UUID: CGFloat]) {
+    source = cards
+    self.matches = matches
+    self.freeform = freeform
+    self.extra = extra
+    rows = Branch.rows(cards, expanded: false, revealing: matches)
+    parents = Set(cards.compactMap(\.groupNoteId))
+    visible = rows.map(\.card)
+    neighbors = freeform ? [:] : BranchNeighbors.index(visible)
+    nodes = visible.map { [parents] in MindMapBranchGeometry.Node($0, parents: parents) }
+    placement = MobileMapLayout(visible, freeform: freeform, extraHeights: extra, foldable: parents)
+    bounds = placement.tree.frames.values.reduce(.null) { $0.union($1) }
+  }
+
+  final class Cache {
+    private var last: MobileMapProjection?
+
+    func resolve(_ cards: [NoteCard], matches: Set<UUID>, freeform: Bool,
+                 extra: [UUID: CGFloat]) -> MobileMapProjection {
+      if let last, last.freeform == freeform, last.extra == extra,
+         last.matches == matches, last.source == cards { return last }
+      let result = MobileMapProjection(cards, matches: matches, freeform: freeform, extra: extra)
+      last = result
+      return result
+    }
+  }
+}
+
 struct Study: View {
   var viewportMemory: NotebookMapViewport? = nil
   var panelPresented = false
@@ -208,6 +254,7 @@ struct Study: View {
   @State private var freeformDrag = FreeformDrag()
   private var arranging: Bool { position.arranging }
   @State private var keys = MapKeyboardFocus()
+  @State private var projection = MobileMapProjection.Cache()
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
@@ -232,20 +279,21 @@ struct Study: View {
         }
       }
     } else if map {
-      let rows = Branch.rows(cards, expanded: false, revealing: matchIDs)
-      let parents = Set(cards.compactMap(\.groupNoteId))
-      let visibleCards = rows.map(\.card)
-      let neighbors = edits != nil && !freeform ? BranchNeighbors.index(visibleCards) : [:]
       let cardWidth = TreeLayoutConfiguration().nodeSize.width
       let metrics = MapControlMetrics(largeTargets: typeSize.isAccessibilitySize || voiceOver || switchControl || assistiveTouch)
       let fitsDock = cardWidth >= MapCardDock.minimumWidth(scale: zoom, metrics: metrics)
       let actions = arranging || position.hidesCardControls(in: search) ? nil : rowID
       let dockID = fitsDock ? actions : nil
       let extra = dockID.map { [$0: MapCardDock.height(scale: zoom)] } ?? [:]
-      let placement = MobileMapLayout(visibleCards, freeform: freeform, extraHeights: extra, foldable: parents)
+      let snapshot = projection.resolve(cards, matches: matchIDs, freeform: freeform, extra: extra)
+      let rows = snapshot.rows
+      let parents = snapshot.parents
+      let visibleCards = snapshot.visible
+      let neighbors = snapshot.neighbors
+      let placement = snapshot.placement
       let layout = placement.tree
-      let width = (layout.frames.values.map(\.maxX).max() ?? 0) + 40
-      let height = (layout.frames.values.map(\.maxY).max() ?? 0) + 40
+      let width = (snapshot.bounds.isNull ? 0 : snapshot.bounds.maxX) + 40
+      let height = (snapshot.bounds.isNull ? 0 : snapshot.bounds.maxY) + 40
       let selection = Branch.visibleFocus(selected, in: cards, visible: layout.visibleCardIDs)
       // Reader selects the match and attaches its actions after search.choose.
       // Take the jump from the same render that calculated the dock and frames.
@@ -280,7 +328,7 @@ struct Study: View {
         if toolbarID == card.id { keys.abandon() } else { keys.select() }
         select(card)
       }
-      let nodes = visibleCards.map { MindMapBranchGeometry.Node($0, parents: parents) }
+      let nodes = snapshot.nodes
       ZoomCanvas(
         memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil,
         controlMetrics: metrics, actionRowID: actions, projectedRowID: fitsDock ? nil : actions,
@@ -300,7 +348,7 @@ struct Study: View {
         },
         editingTitleID: position.titleCard?.id, editTitle: editTitle,
         cards: visibleCards, frames: layout.frames,
-        bounds: layout.frames.values.reduce(.null) { $0.union($1) },
+        bounds: snapshot.bounds,
         width: width, height: height, selection: selection, search: search, searchJump: searchJump,
         zoom: $zoom, overviewExpanded: $overviewExpanded,
         freeform: freeform, toolbarID: $toolbarID, action: perform, position: position,
@@ -330,6 +378,7 @@ struct Study: View {
               let canRename = edits != nil && !MindMapLayers.isAnchor(row.card) && !(freeform && arranging)
               let startTitle = { editTitle(row.card) }
               let selectCard = { activate(row.card) }
+              let highlighted = !position.selecting && (arranging ? toolbarID : selected) == row.id
               let label = MapCardLabel(card: row.card, editing: original?.title,
                 finish: { value in
                   if let original {
@@ -337,9 +386,20 @@ struct Study: View {
                     if let value, original.title != value { edits?.rename(original, value) }
                   }
                 }, headerTap: canRename ? selectCard : nil,
-                headerDoubleTap: startTitle)
+                headerDoubleTap: startTitle, firstHeaderTap: {
+                  guard !highlighted, !position.selecting else { return false }
+                  position.pendingTitleTap = row.id
+                  selectCard()
+                  return true
+                }, finishHeaderTap: {
+                  guard position.pendingTitleTap == row.id else { return }
+                  position.pendingTitleTap = nil
+                  if selected == row.id {
+                    position.requestedCard = row.id
+                    position.focusRequest += 1
+                  }
+                })
                 .frame(width: r.width, alignment: .topLeading)
-              let highlighted = !position.selecting && (arranging ? toolbarID : selected) == row.id
               let surface = label.mapCardSurface(border: tint.border, selected: highlighted)
               let selection = MapCardSelection(card: row.card, selected: highlighted,
                 select: selectCard, editTitle: canRename ? startTitle : nil)
@@ -361,12 +421,16 @@ struct Study: View {
                     select: { toolbarID = row.id }, move: { delta in
                       edits?.move(row.card, placement.destination(from: r.origin, drag: delta, scale: scale))
                     }))
-                } else if dockID == row.id {
+                } else {
+                  // Adding a dock must not replace the title gesture that
+                  // is still checking for a second tap.
                   VStack(spacing: 0) {
                     label.modifier(selection)
-                    MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
+                    if dockID == row.id {
+                      MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
+                    }
                   }.mapCardSurface(border: tint.border, selected: highlighted)
-                } else { surface.modifier(selection) }
+                }
               }
               .background {
                 if highlighted && !editing && !arranging {
@@ -518,6 +582,9 @@ struct MapCardLabel: View {
   var finish: (String?) -> Void = { _ in }
   var headerTap: (() -> Void)? = nil
   var headerDoubleTap: () -> Void = {}
+  var firstHeaderTap: () -> Bool = { false }
+  var finishHeaderTap: () -> Void = {}
+  @State private var selectedOnFirstTap = false
 
   var body: some View {
     let image = !(card.highlightPicHash ?? "").isEmpty
@@ -550,35 +617,59 @@ struct MapCardLabel: View {
 
       if let headerTap, editing == nil {
         header.contentShape(Rectangle()).gesture(
-          TapGesture(count: 2).onEnded { headerDoubleTap() }
-            .exclusively(before: TapGesture().onEnded { headerTap() }))
+          TapGesture(count: 2).onEnded {
+            selectedOnFirstTap = false
+            headerDoubleTap()
+          }.exclusively(before: TapGesture().onEnded {
+            if selectedOnFirstTap {
+              selectedOnFirstTap = false
+              finishHeaderTap()
+            } else { headerTap() }
+          }))
+          // Select and navigate immediately, but don't move the title out
+          // from under the second tap or open the editor twice.
+          .simultaneousGesture(TapGesture().onEnded {
+            if !selectedOnFirstTap { selectedOnFirstTap = firstHeaderTap() }
+          })
       } else { header }
 
       if excerpt || notes || image || !card.tags.isEmpty || card.mapVideoBadge != nil {
-        VStack(alignment: .leading, spacing: MapCardMetrics.gap) {
-          if let badge = card.mapVideoBadge { MapVideoBadge(text: badge) }
-          if excerpt {
-            Text(NoteTextLinks.attributed(card.highlightText, emphasis: card.emphasisList))
-              .font(.system(size: MapCardMetrics.text)).foregroundStyle(Color(white: 0.20))
-              .lineSpacing(2)
-          }
-          if notes {
-            NotePreview(card: card, compact: true, mapLinks: true)
-              .font(.system(size: MapCardMetrics.text, weight: .bold))
-              .foregroundStyle(Color(white: 0.32)).lineSpacing(2)
-          }
-          if image {
-            CardImage(key: card.highlightPicHash, topicID: card.topicId, limit: 120)
-              .clipShape(RoundedRectangle(cornerRadius: 3))
-          }
-          if !card.tags.isEmpty { MapCardTags(card: card) }
-        }
-        .padding(.horizontal, MapCardMetrics.side).padding(.vertical, MapCardMetrics.vertical)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        MapCardBody(card: card, image: image, excerpt: excerpt, notes: notes).equatable()
       }
     }
     .multilineTextAlignment(.leading)
     .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+// Keep attributed text and media out of ordinary selection updates.
+private struct MapCardBody: View, Equatable {
+  let card: NoteCard
+  let image: Bool
+  let excerpt: Bool
+  let notes: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: MapCardMetrics.gap) {
+      if let badge = card.mapVideoBadge { MapVideoBadge(text: badge) }
+      if excerpt {
+        Text(NoteTextLinks.attributed(card.highlightText, emphasis: card.emphasisList))
+          .font(.system(size: MapCardMetrics.text)).foregroundStyle(Color(white: 0.20))
+          .lineSpacing(2)
+      }
+      if notes {
+        NotePreview(card: card, compact: true, mapLinks: true)
+          .font(.system(size: MapCardMetrics.text, weight: .bold))
+          .foregroundStyle(Color(white: 0.32)).lineSpacing(2)
+      }
+      if image {
+        CardImage(key: card.highlightPicHash, topicID: card.topicId, limit: 120)
+          .clipShape(RoundedRectangle(cornerRadius: 3))
+      }
+      if !card.tags.isEmpty { MapCardTags(card: card) }
+    }
+    .padding(.horizontal, MapCardMetrics.side).padding(.vertical, MapCardMetrics.vertical)
+    .frame(maxWidth: .infinity, alignment: .topLeading)
   }
 }
 
@@ -1420,7 +1511,10 @@ final class MapTouchFeedback: UIGestureRecognizer {
     outline.zPosition = 1
     scroll.layer.addSublayer(outline)
     ring = outline
-    if Self.measure { MapFrameSample.observe(outline, since: timestamp) }
+    if MapSelectionSample.enabled {
+      MapFrameSample.observe(outline, since: timestamp)
+      MapSelectionSample.begin(hit.id, at: timestamp)
+    }
     // Long presses, links and cancelled title taps may never select a card.
     expiry = Task { [weak self] in
       do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
@@ -1438,6 +1532,7 @@ final class MapTouchFeedback: UIGestureRecognizer {
   }
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    if start != nil { MapSelectionSample.release(at: event.timestamp) }
     start = nil // Keep the ring until the committed selection replaces it.
     state = .failed
   }
@@ -1455,7 +1550,77 @@ final class MapTouchFeedback: UIGestureRecognizer {
     ring = nil
   }
 
-  private static let measure = ProcessInfo.processInfo.arguments.contains("-measureCardFeedback")
+}
+
+// Opt-in, on-device diagnostics. Follow the toolbar's backing view and
+// the linked line inside PDFKit's actual scrolling viewport. A visible
+// destination does not imply that all high-resolution tiles have finished.
+@MainActor final class MapSelectionSample {
+  static let enabled = ProcessInfo.processInfo.arguments.contains("-measureCardFeedback")
+  private static var active: MapSelectionSample?
+  private let id: UUID
+  private let down: TimeInterval
+  private var up: TimeInterval?
+  private var navigation: TimeInterval?
+  private weak var toolbar: UIView?
+  private weak var pdf: PDFView?
+  private weak var page: PDFPage?
+  private var line = CGRect.null
+  private var toolbarTime: TimeInterval?
+  private var pageTime: TimeInterval?
+
+  private init(_ id: UUID, at timestamp: TimeInterval) {
+    self.id = id
+    down = timestamp
+  }
+
+  static func begin(_ id: UUID, at timestamp: TimeInterval) {
+    let sample = MapSelectionSample(id, at: timestamp)
+    active = sample
+    CADisplayLink(target: sample, selector: #selector(frame(_:))).add(to: .main, forMode: .common)
+  }
+
+  static func release(at timestamp: TimeInterval) {
+    if active?.up == nil { active?.up = timestamp }
+  }
+
+  static func navigate(_ id: UUID, view: PDFView, page: PDFPage, rect: CGRect) {
+    guard let sample = active, sample.id == id else { return }
+    sample.pdf = view
+    sample.page = page
+    sample.line = rect
+    sample.navigation = CACurrentMediaTime()
+  }
+
+  struct Marker: UIViewRepresentable {
+    let id: UUID
+    func makeUIView(context: Context) -> UIView { UIView() }
+    func updateUIView(_ view: UIView, context: Context) {
+      if active?.id == id { active?.toolbar = view }
+    }
+  }
+
+  @objc private func frame(_ link: CADisplayLink) {
+    guard Self.active === self else { link.invalidate(); return }
+    let time = link.timestamp
+    if toolbarTime == nil, let toolbar, let window = toolbar.window,
+       let layer = toolbar.layer.presentation(), !layer.bounds.isEmpty,
+       layer.convert(layer.bounds, to: window.layer.presentation()).intersects(window.bounds) {
+      toolbarTime = time
+    }
+    if pageTime == nil, let navigation, time >= navigation,
+       let pdf, let page, page.document === pdf.document,
+       let scroll = pdf.documentView?.enclosingScroll, let viewport = scroll.layer.presentation() {
+      let rect = pdf.convert(pdf.convert(line, from: page), to: scroll)
+      if viewport.bounds.intersects(rect) { pageTime = time }
+    }
+    guard toolbarTime != nil && pageTime != nil || time - down > 1.5 else { return }
+    func ms(_ t: TimeInterval?) -> Int { t.map { Int((($0 - (up ?? down)) * 1000).rounded()) } ?? -1 }
+    print("Card selection ms", "press", -ms(down), "navigation", ms(navigation),
+          "toolbar", ms(toolbarTime), "viewport", ms(pageTime))
+    Self.active = nil
+    link.invalidate()
+  }
 }
 
 // Optional device probe. Sample the presentation tree on a display refresh
@@ -1635,10 +1800,14 @@ struct MapPaperPlacement: Equatable {
 // Only lightweight overlays and the paper observe scrolling. Keep the tree
 // and PDF out of the per-frame update path.
 @Observable final class MapScrollPosition {
+  @ObservationIgnored var pendingTitleTap: UUID?
   var selecting = false
   var arranging = false
   var titleCard: NoteCard? {
-    didSet { if titleCard?.id != oldValue?.id { editorHeight = 0 } }
+    didSet {
+      pendingTitleTap = nil
+      if titleCard?.id != oldValue?.id { editorHeight = 0 }
+    }
   }
   var editorHeight: CGFloat = 0
   var findingPDFText = false
@@ -1929,6 +2098,9 @@ private struct FloatingCardActions: View {
     let bar = target.projected(geometry, position).toolbar
     if !bar.isNull {
       MapCardToolbar(color: color, availableWidth: bar.width, perform: perform)
+        .background {
+          if MapSelectionSample.enabled { MapSelectionSample.Marker(id: target.id).allowsHitTesting(false) }
+        }
         .offset(x: bar.minX, y: bar.minY)
         .preference(key: MapToolbarBesideLayer.self, value: bar.minY < target.top)
     }
@@ -2171,6 +2343,7 @@ private struct ZoomCanvas<Content: View>: View {
   @State private var fitCenter = CGPoint.zero
   @State private var zoomCenter: CGPoint?
   @State private var paperProbe = MapPaperOrigin.Probe()
+  @State private var pendingFocus: Task<Void, Never>?
   @State private var hoveringPaper = false
   private struct MenuTarget {
     var point: CGPoint
@@ -2395,7 +2568,17 @@ private struct ZoomCanvas<Content: View>: View {
           .onChange(of: focus) { _, id in
             // The first card is a fallback for navigation, not a new target
             // when a tap on blank paper clears the selection.
-            if selection != nil, id != search.current { revealFocus(id, proxy, geometry) }
+            pendingFocus?.cancel()
+            guard selection != nil, id != search.current, id != position.pendingTitleTap else { return }
+            // Recentring can mount a column of rich cards. Submit controls
+            // and the linked passage before asking SwiftUI to do that work.
+            let origin = position.origin
+            pendingFocus = Task { @MainActor in
+              do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+              guard position.origin == origin, position.titleCard == nil,
+                    paperProbe.view?.enclosingScroll?.isDragging != true else { return }
+              revealFocus(id, proxy, geometry)
+            }
           }
           .onPreferenceChange(MapSurfaceHeight.self) { heights in
             let previous = surfaceHeight
@@ -2403,7 +2586,8 @@ private struct ZoomCanvas<Content: View>: View {
             // Only move a freeform view when the toolbar would cover
             // the controls. Keep its horizontal position and leave a
             // new note at the point where the user placed it.
-            guard let id = selection, id == toolbarID, previous[.docked(id)] == nil,
+            guard let id = selection, id == toolbarID, id != position.pendingTitleTap,
+                  previous[.docked(id)] == nil,
                   position.placement == nil, id != search.current,
                   let height = heights[.docked(id)], let frame = frames[id] else { return }
             let alignment = MapCornerLayout.selectionAlignment(height: geometry.viewport.height,
@@ -2627,6 +2811,8 @@ private struct ZoomCanvas<Content: View>: View {
     .onChange(of: frames) { drag.cancel() }
     .onChange(of: acceptsBranchDrops) { if !acceptsBranchDrops { drag.cancel() } }
     .onDisappear {
+      pendingFocus?.cancel()
+      position.pendingTitleTap = nil
       drag.cancel()
       memory?.flush()
       position.selecting = false

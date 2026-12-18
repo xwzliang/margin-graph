@@ -4931,3 +4931,17 @@ file integrity even when an older catalog has the wrong count.
 - Measure presentation separately from the XCTest idle wait. Check each
   sampled touch against the final selected card on a full notebook,
   including at low zoom. Allow for fractional points in layer coordinates.
+
+### Card controls and linked PDF navigation
+
+- Profile the time after release separately from touch-down feedback. Title
+  taps can spend several hundred milliseconds waiting for a second tap.
+  Keep the title under the finger for editing while showing actions and
+  the linked passage. Preserve the title view's identity when adding a dock.
+- In a continuous PDF, visiting the page and then the rectangle can lay out
+  and fetch annotations twice. Convert the line through PDFView into the
+  enclosing scroll view and keep PDFKit navigation for single-page mode
+  and views without valid layout. Verify the highlighted text and history.
+- Reuse the layout only for identical content, fold/search state, freeform
+  mode and inline dock dimensions. Zoomed-out projected controls can move
+  without changing the graph. Avoid recentering work on the first frame.

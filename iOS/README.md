@@ -1323,6 +1323,15 @@ refresh after submission that reports the dashed path in the presentation
 layer. It estimates when the outline appears. It does not measure hardware
 pixel latency, the later PDF jump, or when XCTest considers the app idle.
 
+For a linked card in split view, the same probe prints `Card selection ms`.
+`press` measures the gesture duration. The remaining times start at release.
+`navigation` records when the app submits the passage jump. `toolbar` and
+`viewport` sample the first display refresh showing the toolbar marker and
+the destination line in the PDF scroll viewport. A missing result is -1.
+Check the rendered text separately because PDFKit may still be drawing tiles.
+Test both titles and bodies, verify the intended card and passage, and use
+an isolated notebook for double-tap editing.
+
 The debug fixture starts with an in-memory database. It stores sample files and secondary libraries
 in `tmp/MarginGraph-UITests` and uses a separate suite for library preferences.
 The next isolated launch clears both, even if the previous test was interrupted.

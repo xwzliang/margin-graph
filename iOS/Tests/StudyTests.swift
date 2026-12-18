@@ -8,6 +8,31 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  func testMapProjectionReusesOnlyUnchangedLayoutInputs() throws {
+    let cache = MobileMapProjection.Cache()
+    var root = NoteCard(topicId: UUID(), title: "Parent")
+    var child = NoteCard(topicId: root.topicId, title: "Child")
+    child.groupNoteId = root.id
+    func layout(_ matches: Set<UUID> = [], freeform: Bool = false, extra: [UUID: CGFloat] = [:]) -> MobileMapProjection {
+      cache.resolve([root, child], matches: matches, freeform: freeform, extra: extra)
+    }
+    let plain = layout()
+    XCTAssertTrue(plain === layout())
+    let height = try XCTUnwrap(plain.placement.tree.frames[child.id]).height
+    let dock = layout(extra: [child.id: 44])
+    XCTAssertEqual(try XCTUnwrap(dock.placement.tree.frames[child.id]).height, height + 44, accuracy: 0.01)
+    XCTAssertFalse(dock === layout(extra: [root.id: 44]))
+    let restored = layout()
+    child.title = "Updated by sync"
+    XCTAssertFalse(restored === layout())
+    XCTAssertEqual(layout().visible.last?.title, child.title)
+    root.isFolded = true
+    XCTAssertFalse(layout().placement.tree.visibleCardIDs.contains(child.id))
+    let found = layout([child.id])
+    XCTAssertTrue(found.placement.tree.visibleCardIDs.contains(child.id))
+    XCTAssertFalse(found === layout([child.id], freeform: true))
+  }
+
   @MainActor func testCardFeedbackDrawsImmediatelyInScrollCoordinatesAndClearsOnSelection() throws {
     let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
     scroll.contentSize = CGSize(width: 2000, height: 3000)
@@ -2571,6 +2596,8 @@ extension StudyTests {
       pages.view.layoutIfNeeded()
       let point = pages.view.convert(CGPoint(x: 80, y: 502), from: page)
       XCTAssertEqual(pages.hits(at: point), [segmented.id, overlap.id])
+      XCTAssertTrue(pages.view.bounds.contains(point))
+      XCTAssertLessThan(point.y, pages.view.bounds.midY, "Leave the passage readable below its first line")
       XCTAssertTrue(pages.hits(at: pages.view.convert(CGPoint(x: 80, y: 410), from: page)).isEmpty)
     }
     pages.mark([segmented])

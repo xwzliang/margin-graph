@@ -1008,9 +1008,28 @@ extension PDFView {
       let page = pdf.page(at: line.page) {
       let origin = historyPosition
       view.beginNavigation()
-      if view.currentPage !== page { view.go(to: page) }
-      view.go(to: line.bounds.insetBy(dx: -12, dy: -16), on: page)
-      self.page = line.page
+      // PDFKit's go(to:on:) first visits the page and refreshes annotations
+      // at the intermediate offset. In a laid-out continuous document we
+      // can scroll directly to the passage, just as the user would.
+      UIView.performWithoutAnimation {
+        let target = line.bounds.insetBy(dx: -12, dy: -16)
+        if displayMode == .continuous, let scroll = view.documentView?.enclosingScroll,
+           !scroll.bounds.isEmpty, !scroll.isZooming {
+          let content = CGRect(origin: .zero, size: scroll.contentSize)
+          var rect = view.convert(view.convert(target, from: page), to: scroll)
+          if !rect.isEmpty, content.intersects(rect) {
+            // Leave reading room below the first line. Scrolling just its
+            // bounds can put the excerpt behind the page badge at the foot.
+            rect.size.height = max(rect.height, scroll.bounds.height * 0.78)
+            scroll.scrollRectToVisible(rect.intersection(content), animated: false)
+            return
+          }
+        }
+        if view.currentPage !== page { view.go(to: page) }
+        view.go(to: target, on: page)
+      }
+      if self.page != line.page { self.page = line.page }
+      MapSelectionSample.navigate(card.id, view: view, page: page, rect: line.bounds)
       recordJump(from: origin)
     } else if let index = card.startPage {
       go(index)
@@ -1125,7 +1144,6 @@ struct Reader: View {
   @State private var linkedPassage: PassageJump?
   @State private var appliedStudyLayout = false
   @State private var loadedTopic: UUID?
-  @State private var pendingMapReveal: UUID?
 
   // Snapshot the last choice when entering from either shelf. Existing
   // windows, links and jumps to a specific passage keep their own layout.
@@ -1622,7 +1640,9 @@ struct Reader: View {
           selected = card.id
           mapActions.toolbarID = card.id
           locate(card.id)
-          pendingMapReveal = card.id
+          // The touch outline is already on screen. Submit the PDF jump
+          // and both map controls in the same update as the selection.
+          reveal(card)
         }
       },
       toolbarID: $mapActions.toolbarID, rowID: mapActions.rowID, edits: MapEdits(navigate: { card in
@@ -1943,16 +1963,6 @@ struct Reader: View {
         }
       }
       if !Task.isCancelled { loadedTopic = opening }
-    }
-    .task(id: pendingMapReveal) {
-      guard let id = pendingMapReveal else { return }
-      // Give the selected border a frame before asking PDFKit to render
-      // another page. A newer selection cancels any obsolete jump.
-      do { try await Task.sleep(for: .milliseconds(17)) } catch { return }
-      pendingMapReveal = nil
-      if selected == id, mapActions.toolbarID == id, let card = cards.first(where: { $0.id == id }) {
-        reveal(card)
-      }
     }
     .onChange(of: store.books) { _, catalog in
       // Another window can switch the PDF while this reader stays open.
