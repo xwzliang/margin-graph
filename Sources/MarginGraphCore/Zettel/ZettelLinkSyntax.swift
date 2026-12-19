@@ -50,7 +50,7 @@ public enum ZettelLinkSyntax {
 
     public static func links(in note: ZettelNote) -> [ZettelLink] {
         var seen = Set<String>()
-        return references(in: note.body).compactMap { reference in
+        return references(in: note.body + "\n" + note.excerpt).compactMap { reference in
             guard let id = reference.targetId, let kind = reference.targetKind,
                   kind == .card || id != note.id else { return nil }
             let link = ZettelLink(sourceId: note.id, targetId: id, targetKind: kind, label: reference.label)

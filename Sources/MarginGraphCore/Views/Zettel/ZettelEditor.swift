@@ -143,7 +143,7 @@ struct ZettelEditor: View {
                             ZettelTool("Insert Image", "photo", action: pickImage)
                         }
                         writingArea.frame(minHeight: 220)
-                        ZettelAttachments(store: store, text: draft.note.body + "\n" + draft.note.excerpt, openCard: openCard)
+                        ZettelAttachments(store: store, text: draft.note.body + "\n" + draft.note.excerpt)
                     }.padding(.horizontal, compact ? 16 : 24).padding(.vertical, 18)
                 }
             }
@@ -322,7 +322,6 @@ extension ZettelWorkspaceStore {
 private struct ZettelAttachments: View {
     let store: ZettelWorkspaceStore
     let text: String
-    let openCard: (UUID) -> Void
     @Environment(\.openURL) private var openURL
     @State private var links: [ZettelLinkSyntax.Reference] = []
     @State private var images: [String] = []
@@ -332,8 +331,7 @@ private struct ZettelAttachments: View {
             ForEach(links, id: \.range.location) { link in
                 Button {
                     switch DeepLinkHandler.parse(link.url) {
-                    case .openCard(let id): openCard(id)
-                    case .openZettel(let id): store.open(id)
+                    case .openCard(let id), .openZettel(let id): store.open(id)
                     default: openURL(link.url)
                     }
                 } label: {

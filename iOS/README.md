@@ -51,12 +51,14 @@ press **⇧⌘N** to capture and **⌘Return** to save.
   that use the card as a source or link to it in their text.
 - **Permanent** includes Literature by default. The eye hides or shows it.
   Search accepts space-separated regular expressions in any order. Use
-  the import button to choose a Romantic Note vault or its notes folder.
-  Import updates existing notes with matching IDs. Review the summary for
-  older abstracts that need editing.
+  **Import Vault…** to choose an Org-roam root containing `roam/` and
+  optionally `ebib/refs.bib`, or a Romantic Note vault or its notes folder.
+  Org-roam imports preserve existing notes and reuse Study cards by UUID.
+  Review the summary for missing attachments and legacy abstracts.
 - Open **Graph** in Permanent to explore links between saved Permanent
   and Literature notes offline. Blue nodes are Permanent and orange nodes
-  are Literature. Tap a node to open it. Switch between 2D and 3D or use
+  include Literature and connected Study cards. Tap a card to edit it in
+  Notes. Untitled excerpts open in Fleeting. Switch between 2D and 3D or use
   **Fit Graph** to recenter. On narrow screens the controls wrap to fit.
 - With OpenCloud connected, use the cloud button in Notes to sync
   **Zettelkasten Notes** as one vault. This includes Fleeting and Project

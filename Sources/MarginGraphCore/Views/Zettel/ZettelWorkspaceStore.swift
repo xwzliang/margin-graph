@@ -397,10 +397,13 @@ public final class ZettelWorkspaceStore {
     public func open(_ id: UUID) {
         guard id != draft?.id else { return }
         run {
-            guard let note = try database.getZettelNote(id: id) else {
+            if let note = try database.getZettelNote(id: id) {
+                present(note, saved: true)
+            } else if let study = try database.studyItems(ids: [id.uuidString]).first {
+                editStudy(study)
+            } else {
                 throw ZettelValidationError(message: "This note is unavailable in the current library.")
             }
-            present(note, saved: true)
         }
     }
 

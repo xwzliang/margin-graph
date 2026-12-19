@@ -3,11 +3,21 @@ import Foundation
 /// Run on a worker queue. Source files are read-only, including external BibTeX libraries.
 public struct RomanticNoteImporter {
     public struct ImportReport: Sendable {
-        public fileprivate(set) var importedNoteIDs = Set<UUID>()
-        public fileprivate(set) var legacyNotes = [UUID: String]()
-        public fileprivate(set) var bibliographies = [URL: [BibTeXEntry]]()
-        public fileprivate(set) var images = [URL: String]()
-        public fileprivate(set) var warnings = [String]()
+        public internal(set) var importedNoteIDs = Set<UUID>()
+        public internal(set) var legacyNotes = [UUID: String]()
+        public internal(set) var bibliographies = [URL: [BibTeXEntry]]()
+        public internal(set) var images = [URL: String]()
+        public internal(set) var deduplicatedStudyCards = 0
+        public internal(set) var matchedByLegacyURL = 0
+        public internal(set) var matchedReferences = Set<String>()
+        public internal(set) var newReferenceLinks = 0
+        public internal(set) var noteCounts = [String: Int]()
+        public internal(set) var files = 0
+        public internal(set) var missingCitationKeys = Set<String>()
+        public internal(set) var unresolvedIDs = Set<UUID>()
+        public internal(set) var cardLinks = 0
+        public internal(set) var zettelLinks = 0
+        public internal(set) var warnings = [String]()
     }
 
     private let database: Database
@@ -24,6 +34,9 @@ public struct RomanticNoteImporter {
     public func importVault(at directory: URL) throws -> ImportReport {
         let root = directory.standardizedFileURL.resolvingSymlinksInPath()
         let files = FileManager.default
+        if root.lastPathComponent == "roam" || files.fileExists(atPath: root.appendingPathComponent("roam").path) {
+            return try OrgRoamVaultImporter(database: database, mediaStorage: mediaStorage).importVault(at: root)
+        }
         let notes = root.lastPathComponent == "notes" ? root : root.appendingPathComponent("notes")
         var isDirectory: ObjCBool = false
         guard files.fileExists(atPath: notes.path, isDirectory: &isDirectory), isDirectory.boolValue,
@@ -92,17 +105,19 @@ public struct RomanticNoteImporter {
             note.excerpt = importImages(in: note.excerpt, file: file, root: root, report: &report)
             if let error = note.validationError { report.legacyNotes[note.id] = error }
             try database.saveZettelNote(note, validate: false)
-            report.importedNoteIDs.insert(note.id)
+            report.files += 1
+            if report.importedNoteIDs.insert(note.id).inserted { report.noteCounts[note.kind.rawValue, default: 0] += 1 }
         }
+        try database.reconcileZettelLinkTargets()
         return report
     }
 
     private static let image = try! NSRegularExpression(
-        pattern: #"\[\[(?:file:)?([^\]\n]+)\](?:\[[^\]\n]*\])?\]|!\[[^\]\n]*\]\(([^)\n]+)\)"#,
+        pattern: #"\[\[(?:file:)?([^\[\]\n]+)\](?:\[[^\[\]\n]*\])?\]|!\[[^\]\n]*\]\(([^)\n]+)\)"#,
         options: .caseInsensitive
     )
 
-    private func importImages(in text: String, file: URL, root: URL, report: inout ImportReport) -> String {
+    func importImages(in text: String, file: URL, root: URL, report: inout ImportReport) -> String {
         let source = text as NSString
         var result = ""
         var offset = 0

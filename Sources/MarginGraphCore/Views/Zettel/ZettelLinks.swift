@@ -46,7 +46,6 @@ struct ZettelLinkPicker: View {
 struct ZettelInspector: View {
     @Bindable var store: ZettelWorkspaceStore
     let draft: ZettelDraft
-    let openCard: (UUID) -> Void
     var drawer = false
     @State private var rows: [Row] = []
 
@@ -72,12 +71,12 @@ struct ZettelInspector: View {
                     ForEach(rows) { row in
                         Button {
                             if drawer { store.inspector = false }
-                            if row.card { openCard(row.id) } else { store.open(row.id) }
+                            store.open(row.id)
                         } label: {
                             Label(row.title, systemImage: row.card ? "arrow.triangle.branch" : "note.text")
                                 .multilineTextAlignment(.leading).lineLimit(3).padding(12)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain).appTooltip(row.card ? "Open in Study" : "Open Note").accessibilityLabel(row.title)
+                        }.buttonStyle(.plain).appTooltip(row.card ? "Open Study Card in Notes" : "Open Note").accessibilityLabel(row.title)
                         Divider()
                     }
                 }
@@ -97,12 +96,14 @@ struct ZettelInspector: View {
                     }
                     let links = try study ? ZettelLinkSyntax.links(in: note) :
                         back ? db.backlinks(forZettelId: id) : db.forwardLinks(forZettelId: id)
-                    return try links.map { link in
+                    var seen = Set<UUID>()
+                    return try links.compactMap { link -> Row? in
                         let target = back ? link.sourceId : link.targetId
-                        if link.targetKind == .card {
-                            return Row(id: target, title: link.label.isEmpty ? "Open in Study" : link.label, card: true)
-                        }
+                        guard seen.insert(target).inserted else { return nil }
                         let note = try db.getZettelNote(id: target)
+                        if note == nil, let card = try db.studyGraphNodes(ids: [target.uuidString]).first {
+                            return Row(id: target, title: card.label, card: true)
+                        }
                         let title = note?.title ?? link.label
                         return Row(id: target, title: title.isEmpty ? String((note?.body ?? "").prefix(100)) : title, card: false)
                     }

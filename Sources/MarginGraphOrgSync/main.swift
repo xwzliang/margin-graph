@@ -4,10 +4,38 @@ import MarginGraphCore
 private let usage = """
 Usage: margingraph-org-sync <command> [--json]
   sync [--db <path>] --dir <mirror-dir>
+  import-vault --db <path> --vault <path>
   import-file [--db <path>] --dir <mirror-dir> <file.org>
   export-note [--db <path>] --dir <mirror-dir> <uuid>
   validate <file.org>
 """
+
+private struct VaultSummary: Encodable {
+    let files, importedNotes: Int
+    let counts: [String: Int]
+    let deduplicatedStudyCards, matchedByLegacyURL, matchedReferences, newReferenceLinks: Int
+    let missingCitationKeys: [String]
+    let legacyNotes, images, bibliographyEntries, zettelLinks, cardLinks: Int
+    let unresolvedIDs, warnings: [String]
+
+    init(report: RomanticNoteImporter.ImportReport) {
+        files = report.files
+        importedNotes = report.importedNoteIDs.count
+        counts = report.noteCounts
+        deduplicatedStudyCards = report.deduplicatedStudyCards
+        matchedByLegacyURL = report.matchedByLegacyURL
+        matchedReferences = report.matchedReferences.count
+        newReferenceLinks = report.newReferenceLinks
+        missingCitationKeys = report.missingCitationKeys.sorted()
+        legacyNotes = report.legacyNotes.count
+        images = report.images.count
+        bibliographyEntries = report.bibliographies.values.reduce(0) { $0 + $1.count }
+        zettelLinks = report.zettelLinks
+        cardLinks = report.cardLinks
+        unresolvedIDs = report.unresolvedIDs.map(\.uuidString).sorted()
+        warnings = report.warnings
+    }
+}
 
 private struct Command {
     let json: Bool
@@ -32,7 +60,7 @@ private struct Command {
         var options = [String: String]()
         var operands = [String]()
         while let arg = args.popFirst() {
-            if arg == "--db" || arg == "--dir" {
+            if arg == "--db" || arg == "--dir" || (command == "import-vault" && arg == "--vault") {
                 guard options[arg] == nil, let value = args.popFirst(), !value.hasPrefix("--"), !value.isEmpty
                 else { throw invalid }
                 options[arg] = value
@@ -44,6 +72,21 @@ private struct Command {
             let report = try ZettelOrgSyncEngine.validateFile(at: url(operands[0]))
             try output(report, report.message ?? "Valid")
             return report.isValid ? 0 : 2
+        }
+        if command == "import-vault" {
+            guard let path = options["--db"], let vault = options["--vault"],
+                  options.count == 2, operands.isEmpty else { throw invalid }
+            let root = url(vault).standardizedFileURL.resolvingSymlinksInPath()
+            let destination = url(path).standardizedFileURL.resolvingSymlinksInPath()
+            guard !destination.path.hasPrefix(root.path + "/") else {
+                throw ZettelValidationError(message: "Choose a database outside the source vault.")
+            }
+            let db = try Database(path: destination.path, preserveJournalMode: true)
+            let report = try RomanticNoteImporter(database: db, mediaStorage: MediaStorage()).importVault(at: root)
+            let details = report.warnings + report.missingCitationKeys.sorted().map { "Missing bibliography entry \($0)" }
+            let summary = "\(report.importedNoteIDs.count) notes imported, \(report.deduplicatedStudyCards + report.matchedByLegacyURL) Study cards reused, \(report.matchedReferences.count) references matched."
+            try output(VaultSummary(report: report), ([summary] + details).joined(separator: "\n"))
+            return 0
         }
         guard let dir = options["--dir"], ["sync", "import-file", "export-note"].contains(command),
               operands.count == (command == "sync" ? 0 : 1) else { throw invalid }

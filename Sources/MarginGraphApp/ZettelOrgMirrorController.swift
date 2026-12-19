@@ -51,8 +51,10 @@ final class ZettelOrgMirrorController {
             self.notifyEmacsClient = UserDefaults.standard.bool(forKey: self.key + ".notify")
             for event in [Notification.Name.zettelDidChange, .zettelVaultDidRefresh] {
                 NotificationCenter.default.publisher(for: event)
-                    .filter { ($0.object as? Database) === db && $0.userInfo?["orgMirror"] == nil }
+                    // Vault imports post from a worker. Even the filter inherits
+                    // this controller's MainActor isolation.
                     .receive(on: DispatchQueue.main)
+                    .filter { ($0.object as? Database) === db && $0.userInfo?["orgMirror"] == nil }
                     .sink { [weak self] _ in
                         guard self?.database === db else { return }
                         self?.schedule()

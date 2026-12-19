@@ -52,7 +52,7 @@ public struct ZettelWorkspace: View {
                         editor(compact: false, splitInspector: splitInspector)
                         if splitInspector, store.inspector, store.supportsInspector, let draft = store.draft {
                             MarginNoteTheme.separatorColor.frame(width: 1)
-                            ZettelInspector(store: store, draft: draft, openCard: openCard)
+                            ZettelInspector(store: store, draft: draft)
                                 .frame(width: 260)
                         }
                     }
@@ -151,6 +151,10 @@ public struct ZettelWorkspace: View {
                     Text("\(report.importedNoteIDs.count) notes · \(report.images.count) images · \(report.bibliographies.count) bibliographies")
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
+                            if report.deduplicatedStudyCards + report.matchedByLegacyURL > 0 {
+                                Text("\(report.deduplicatedStudyCards + report.matchedByLegacyURL) Study cards reused · \(report.matchedReferences.count) references matched")
+                            }
+                            ForEach(report.missingCitationKeys.sorted(), id: \.self) { Text("Missing bibliography entry \($0)") }
                             if !report.legacyNotes.isEmpty {
                                 Text("Legacy abstracts to review").font(.headline)
                                 ForEach(report.legacyNotes.keys.sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
@@ -219,7 +223,7 @@ public struct ZettelWorkspace: View {
                 if store.importing {
                     ProgressView().controlSize(.small).frame(width: 44).accessibilityLabel("Importing vault")
                 } else {
-                    ZettelTool("Import Romantic Note Vault…", "square.and.arrow.down") { pick(true) }
+                    ZettelTool("Import Vault…", "square.and.arrow.down") { pick(true) }
                 }
             }
             if !compact, store.supportsInspector, store.draft != nil { inspectorButton }
@@ -248,7 +252,7 @@ public struct ZettelWorkspace: View {
                     VStack(spacing: 0) {
                         Button("Done") { store.inspector = false }.appTooltip("Done")
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing).padding(.horizontal)
-                        ZettelInspector(store: store, draft: draft, openCard: openCard, drawer: true)
+                        ZettelInspector(store: store, draft: draft, drawer: true)
                     }.zettelSheet(height: 420)
                 }
         } else {

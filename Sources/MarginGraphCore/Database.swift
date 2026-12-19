@@ -129,7 +129,7 @@ public final class Database: @unchecked Sendable {
         return try reader.transaction { try read(reader) }
     }
 
-    public init(path: String? = nil) throws {
+    public init(path: String? = nil, preserveJournalMode: Bool = false) throws {
         let resolvedPath: String
         if let path {
             resolvedPath = path
@@ -142,7 +142,7 @@ public final class Database: @unchecked Sendable {
         self.path = resolvedPath
 
         // If database is on a network volume (SMB/NFS), sanitize it to DELETE mode if needed before opening
-        if resolvedPath != ":memory:" {
+        if resolvedPath != ":memory:", !preserveJournalMode {
             Self.sanitizeDatabaseForNetworkVolumeIfNeeded(atPath: resolvedPath)
         }
 
@@ -156,7 +156,7 @@ public final class Database: @unchecked Sendable {
         do {
             try execute("PRAGMA foreign_keys = ON;")
             try execute("PRAGMA busy_timeout = 5000;")
-            if resolvedPath != ":memory:" {
+            if resolvedPath != ":memory:", !preserveJournalMode {
                 if Self.isNetworkVolume(path: resolvedPath) {
                     try? execute("PRAGMA journal_mode = DELETE;")
                 } else {

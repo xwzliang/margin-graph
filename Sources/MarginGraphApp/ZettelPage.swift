@@ -44,7 +44,10 @@ struct ZettelPage: View {
     }
 
     private func chooseFile(vault: Bool) {
-        guard let window = NSApp.keyWindow else { return }
+        // The Notes window can receive an accessibility action while the
+        // application is inactive and has no key window.
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow
+            ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
         let store = model.zettel
         let panel = NSOpenPanel()
         panel.canChooseDirectories = vault

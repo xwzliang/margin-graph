@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-public struct ReferenceStudyLink: Equatable, Sendable {
+public struct ReferenceStudyLink: Hashable, Sendable {
     public var topicID: UUID
     public var bookMD5: String?
 

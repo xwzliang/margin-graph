@@ -84,8 +84,8 @@ extension Database {
             """)
     }
 
-    private func zettelRows<T>(_ sql: String, _ values: [String] = [],
-                               decode: (OpaquePointer) throws -> T?) throws -> [T] {
+    func zettelRows<T>(_ sql: String, _ values: [String] = [],
+                       decode: (OpaquePointer) throws -> T?) throws -> [T] {
         try withStatement(sql) { statement in
             for (index, value) in values.enumerated() { bind(value, to: Int32(index + 1), in: statement) }
             var rows = [T]()
@@ -208,7 +208,15 @@ extension Database {
         try alongside()
         // Resolve target visibility on read, so import order and later conversions don't lose edges.
         guard !links.isEmpty else { return }
-        try withStatement("INSERT INTO zettel_links(source_id,target_id,target_kind,label) VALUES(?,?,?,?)") { statement in
+        // Org IDs share a namespace with Study. An explicit and an Org link
+        // to the same card must collapse to one edge, keeping the first label.
+        try withStatement("""
+            INSERT INTO zettel_links(source_id,target_id,target_kind,label)
+            VALUES(?1,?2,CASE WHEN EXISTS(SELECT 1 FROM zettel_notes WHERE id=?2) THEN 'zettel'
+                              WHEN EXISTS(SELECT 1 FROM cards WHERE id=?2) THEN 'card'
+                              ELSE ?3 END,?4)
+            ON CONFLICT(source_id,target_id,target_kind) DO NOTHING
+            """) { statement in
             bind(note.id.uuidString, to: 1, in: statement)
             for link in links {
                 bind(link.targetId.uuidString, to: 2, in: statement)
@@ -217,6 +225,22 @@ extension Database {
                 try requireDone(statement)
                 sqlite3_reset(statement)
             }
+        }
+    }
+
+    /// Resolve earlier references after a batch. OR REPLACE coalesces
+    /// previously distinct Org and app URLs with the same destination.
+    @discardableResult
+    public func reconcileZettelLinkTargets() throws -> Int {
+        try withStatement("""
+            UPDATE OR REPLACE zettel_links SET target_kind=CASE target_kind
+                WHEN 'card' THEN 'zettel' ELSE 'card' END
+            WHERE (target_kind='card' AND EXISTS(SELECT 1 FROM zettel_notes WHERE id=target_id))
+               OR (target_kind='zettel' AND NOT EXISTS(SELECT 1 FROM zettel_notes WHERE id=target_id)
+                   AND EXISTS(SELECT 1 FROM cards WHERE id=target_id))
+            """) { statement in
+            try requireDone(statement)
+            return Int(sqlite3_changes(sqlite3_db_handle(statement)))
         }
     }
 
@@ -260,9 +284,9 @@ extension Database {
 
     public func zettelNotesLinkedToCard(cardId: UUID) throws -> [ZettelNote] {
         try notes(where: """
-            source_card_id=?1 OR id IN (
+            kind<>'fleeting' AND (source_card_id=?1 OR id IN (
                 SELECT source_id FROM zettel_links WHERE target_id=?1 AND target_kind='card'
-            )
+            ))
             """, [cardId.uuidString])
     }
 
@@ -329,11 +353,20 @@ extension Database {
     }
 
     public func backlinks(forZettelId id: UUID) throws -> [ZettelLink] {
-        try zettelLinks(where: "l.target_id=? AND l.target_kind='zettel' AND s.kind<>'fleeting'", id: id)
+        let notes = try zettelLinks(where: "l.target_id=? AND l.target_kind='zettel' AND s.kind<>'fleeting'", id: id)
+        guard let kind = try getZettelNote(id: id)?.kind, kind == .permanent || kind == .literature else { return notes }
+        return try notes + studyLinks(to: [id])
     }
 
     public func backlinks(forCardId id: UUID) throws -> [ZettelLink] {
-        try zettelLinks(where: "l.target_id=? AND l.target_kind='card' AND s.kind<>'fleeting'", id: id)
+        try zettelRows("""
+            SELECT n.id,l.label FROM zettel_notes n LEFT JOIN zettel_links l
+              ON l.source_id=n.id AND l.target_kind='card' AND l.target_id=?1
+            WHERE n.kind<>'fleeting' AND (n.source_card_id=?1 OR l.source_id IS NOT NULL)
+            ORDER BY n.updated_at DESC,n.id
+            """, [id.uuidString]) { row in
+            try ZettelLink(sourceId: zettelID(row, 0), targetId: id, targetKind: .card, label: text(row, 1) ?? "")
+        }
     }
 
     public func fleetingMindMapExcerpts() throws -> [FleetingExcerptItem] {
@@ -507,22 +540,74 @@ extension Database {
     }
 
     func zettelGraphDataInSnapshot() throws -> ZettelGraphData {
-        let nodes: [ZettelGraphNode] = try zettelRows("""
+        var nodes: [ZettelGraphNode] = try zettelRows("""
             SELECT id,title,kind,citation_key FROM zettel_notes WHERE kind IN ('permanent','literature') ORDER BY id
             """) { row in
             guard let kind = text(row, 2).flatMap(ZettelNoteKind.init(rawValue:)) else { throw DatabaseError.encoding }
             return try ZettelGraphNode(id: zettelID(row, 0), label: text(row, 1) ?? "", kind: kind,
                                        group: kind == .permanent ? 1 : 2, citationKey: text(row, 3))
         }
-        let links: [ZettelGraphEdge] = try zettelRows("""
+        let visible = Set(nodes.map(\.id))
+        var links: [ZettelGraphEdge] = try zettelRows("""
             SELECT l.source_id,l.target_id FROM zettel_links l
-            JOIN zettel_notes s ON s.id=l.source_id JOIN zettel_notes t ON t.id=l.target_id
-            WHERE l.target_kind='zettel' AND s.kind IN ('permanent','literature') AND t.kind IN ('permanent','literature')
-            ORDER BY l.source_id,l.target_id
+            JOIN zettel_notes s ON s.id=l.source_id
+            WHERE s.kind IN ('permanent','literature') AND (
+                (l.target_kind='zettel' AND EXISTS (
+                    SELECT 1 FROM zettel_notes t WHERE t.id=l.target_id AND t.kind IN ('permanent','literature')))
+                OR (l.target_kind='card' AND EXISTS (SELECT 1 FROM cards WHERE id=l.target_id)))
+            UNION
+            SELECT n.id,c.id FROM zettel_notes n JOIN cards c ON c.id=n.source_card_id
+            WHERE n.kind IN ('permanent','literature') AND n.id<>c.id
+            ORDER BY 1,2
             """) { row in
             try ZettelGraphEdge(source: zettelID(row, 0), target: zettelID(row, 1))
         }
+        var cards = Set(links.map(\.target)).subtracting(visible)
+        for link in try studyLinks(to: visible) {
+            cards.insert(link.sourceId)
+            links.append(.init(source: link.sourceId, target: link.targetId))
+        }
+        let ids = cards.map(\.uuidString).sorted()
+        for start in stride(from: 0, to: ids.count, by: 500) {
+            nodes += try studyGraphNodes(ids: Array(ids[start...].prefix(500)))
+        }
         return ZettelGraphData(nodes: nodes, links: links)
+    }
+
+    private func studyLinks(to visible: Set<UUID>) throws -> [ZettelLink] {
+        guard !visible.isEmpty else { return [] }
+        // Study comments have no zettel_links source row. Use the trigram
+        // index to avoid loading every card and its geometry on graph open.
+        let comments: [(UUID, String)] = try zettelRows("""
+            SELECT id,notes_text FROM cards WHERE rowid IN (
+                SELECT rowid FROM study_notes_fts
+                WHERE study_notes_fts MATCH 'notes_text : ("[[id:" OR "margin-graph://zettel/")'
+            ) ORDER BY id
+            """) { row in try (zettelID(row, 0), text(row, 1) ?? "") }
+        var result = [ZettelLink]()
+        for (source, body) in comments {
+            let note = ZettelNote(id: source, kind: .literature, body: body)
+            for link in ZettelLinkSyntax.links(in: note) where visible.contains(link.targetId) {
+                result.append(link)
+            }
+        }
+        return result
+    }
+
+    func studyGraphNodes(ids: [String]) throws -> [ZettelGraphNode] {
+        let params = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        return try zettelRows("""
+            SELECT id,title,highlight_text,notes_text,coalesce(
+                (SELECT min(citation_key) FROM reference_study_links WHERE topic_id=c.topic_id AND book_md5=c.book_md5),
+                (SELECT min(citation_key) FROM reference_study_links WHERE topic_id=c.topic_id AND book_md5 IS NULL))
+            FROM cards c WHERE id IN (\(params)) ORDER BY id
+            """, ids) { row in
+            let preview = (1...3).lazy.compactMap { self.text(row, Int32($0))?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty } ?? "Study Card"
+            let label = preview.prefix(120).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return try ZettelGraphNode(id: zettelID(row, 0), label: label, kind: .literature,
+                                       group: 2, citationKey: text(row, 4))
+        }
     }
 
     private func decodeOrgState(_ row: OpaquePointer) throws -> ZettelOrgSyncState {

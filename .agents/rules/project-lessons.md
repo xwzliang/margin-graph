@@ -5240,3 +5240,28 @@ file integrity even when an older catalog has the wrong count.
   toolbar. Clamp those labels vertically in window coordinates so they
   still paint below the scrolling strip. Full-height containers can flip
   bottom controls above the button in local coordinates.
+
+### One-way Org-roam vault imports
+
+- **Trap** — Exported literature headings can repeat a Study UUID in a
+  property URL, or have only the URL. Counting every app URL as an Org
+  link inflated the link report. Inventory Org ID references separately
+  from drawer metadata. Resolve card identity before creating notes, and
+  reconcile stored targets in the same transaction as the import.
+- **Rule** — Preserve saved reference choices. A course can span many
+  notebooks, while one bibliography path and key can select only one.
+  Use the most exact child matches, breaking ties in source order.
+- **Trap** — URLs from a temporary vault can differ by the /private
+  prefix. Resolve both paths before dropping root components, including
+  when deciding a note's kind. Check media fixtures on iOS as well as Mac.
+  A corrupt PNG checksum passed the Mac byte-storage path but failed
+  when UIKit decoded and re-encoded the image.
+- **Trap** — The Mac picker ignored actions when the window was visible
+  but had no key status. Fall back to the main or visible document window.
+  Import commits post from a worker. In a MainActor Combine subscription
+  receive on the main queue before the first actor-isolated closure,
+  including filters. A switch after the filter crashed the app after the
+  successful commit. Verify the summary appears in the same app process.
+- **Test results** — A passing simulator run can leave only Staging in
+  its result bundle after a mkstemp error. Use a fresh explicit
+  `-resultBundlePath` and verify attachment export before visual review.

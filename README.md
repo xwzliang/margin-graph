@@ -87,5 +87,29 @@ copy the selection and return to panning. Press **Escape** or choose
    Re-export reuses the citation key, keeps previous attachments, and adds missing
    card IDs to the existing Org note while preserving its text and headings.
 
+### Import a vault into Notes
+
+Choose **Notes → Permanent → Import Vault…** and select the directory
+containing `roam/` and optionally `ebib/refs.bib`. The same picker accepts
+Romantic Note vaults with `notes/`. For a one-way import from Terminal, run
+
+```sh
+swift run margingraph-org-sync import-vault --db /path/to/MarginGraph.sqlite --vault /path/to/vault --json
+```
+
+The Org-roam importer reads the source without changing it. Top-level and
+wiki notes become Permanent, with a wiki tag on the latter. Fleeting notes
+and project folders keep their own sections. Literature headings reuse
+Study cards by UUID. Linked book roots, books with prose and books without
+matching cards keep their own notes. Existing local notes and saved
+reference choices are preserved. If a course spans multiple notebooks,
+the notebook and document with the most matching cards represent its key.
+Ties use the first match in the file.
+
+Review the summary for legacy titles, missing images and bibliography
+keys. An unresolved Org ID rolls back the database import. Select the same
+bibliography in **Reference** to use the Study links. The separate two-way
+Org-roam sync feature needs its own dedicated mirror directory.
+
 MarginGraph writes the selected bibliography directly. Save pending edits in Ebib
 before changing an entry in MarginGraph, and reload Ebib after an external edit.
