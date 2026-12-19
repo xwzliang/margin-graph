@@ -14,7 +14,7 @@ struct MapPaper: View {
     Group {
       if scheme == .dark {
         MindMapGrid(origin: origin, scale: position.scale, lineColor: .white.opacity(0.08))
-          .background(Color(uiColor: .secondarySystemBackground))
+          .background(MarginNoteTheme.canvasBackground)
       } else {
         MindMapGrid(origin: origin, scale: position.scale)
           .background(MarginNoteTheme.canvasBackground)
@@ -489,7 +489,6 @@ struct Study: View {
                   }
                   .modifier(MapSelectionAnchor(id: row.id, active: position.selecting))
                   .mapCardEmphasis(dragging: freeformDrag.cardID == row.id, dimmed: searching && !matchIDs.contains(row.id))
-                  .environment(\.colorScheme, .light)
                   .modifier(BranchDragSource(neighbors: neighbors[row.id], enabled: edits != nil && !editing && !freeform && !position.selecting, card: row.card, cards: visibleCards,
                                              frames: layout.frames, drag: drag, commit: { handlers.commit($0, $1) }))
                 }.equatable()
@@ -538,7 +537,6 @@ struct Study: View {
                 MindMapMatchRing(current: search.current == original.id).allowsHitTesting(false)
               }
             }
-            .environment(\.colorScheme, .light)
             .frame(width: r.width, height: r.height, alignment: .topLeading)
             .offset(x: r.minX, y: r.minY)
             .zIndex(2).id(original.id)
@@ -673,20 +671,20 @@ struct MapCardLabel: View {
                                 onCommit: { finish($0) }, onCancel: { finish(nil) })
         } else if !card.title.isEmpty {
           Text(card.title).font(.system(size: MapCardMetrics.title, weight: .semibold))
-            .foregroundStyle(Color(white: 0.12))
+            .foregroundStyle(MarginNoteTheme.Notes.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if untitled {
           Text("Untitled Note").font(.system(size: MapCardMetrics.text)).italic()
-            .foregroundStyle(Color(white: 0.45))
+            .foregroundStyle(MarginNoteTheme.subtleInk)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-          .foregroundStyle(Color(white: 0.35)).padding(.top, editing != nil ? 4.5 : 2)
+          .foregroundStyle(MarginNoteTheme.subtleInk).padding(.top, editing != nil ? 4.5 : 2)
       }
       .padding(.leading, editing != nil ? 5 : MapCardMetrics.side).padding(.trailing, 6)
       .padding(.vertical, editing != nil ? 5.5 : (!card.title.isEmpty || untitled ? MapCardMetrics.vertical : 4))
       .frame(maxWidth: .infinity, alignment: .topLeading)
-      .background(MarginNoteTheme.cardColors(for: card.colorIndex).accent)
+      .background(MarginNoteTheme.mapHeader(card.colorIndex))
 
       if let headerTap, editing == nil {
         header.contentShape(Rectangle()).gesture(
@@ -727,13 +725,13 @@ private struct MapCardBody: View, Equatable {
       if let badge = card.mapVideoBadge { MapVideoBadge(text: badge) }
       if excerpt {
         Text(NoteTextLinks.attributed(card.highlightText, emphasis: card.emphasisList))
-          .font(.system(size: MapCardMetrics.text)).foregroundStyle(Color(white: 0.20))
+          .font(.system(size: MapCardMetrics.text)).foregroundStyle(MarginNoteTheme.Notes.ink)
           .lineSpacing(2)
       }
       if notes {
         NotePreview(card: card, compact: true, mapLinks: true)
           .font(.system(size: MapCardMetrics.text, weight: .bold))
-          .foregroundStyle(Color(white: 0.32)).lineSpacing(2)
+          .foregroundStyle(MarginNoteTheme.subtleInk).lineSpacing(2)
       }
       if image {
         CardImage(key: card.highlightPicHash, topicID: card.topicId, limit: 120)
@@ -1758,9 +1756,9 @@ private struct MapExcerptDrawing: Sendable {
   let title, text: String
   let size: CGSize
   let scale: CGFloat
-  let accent, border, background: UIColor
+  let accent, border, background, ink: UIColor
 
-  @MainActor init?(_ card: NoteCard, frame: CGRect, scale: CGFloat) {
+  @MainActor init?(_ card: NoteCard, frame: CGRect, scale: CGFloat, traits: UITraitCollection) {
     guard !card.title.isEmpty, !card.highlightText.isEmpty, card.notesText.isEmpty,
           card.tags.isEmpty, card.emphasisList.isEmpty, (card.highlightPicHash ?? "").isEmpty,
           card.mapVideoBadge == nil, !MindMapLayers.isAnchor(card),
@@ -1771,9 +1769,10 @@ private struct MapExcerptDrawing: Sendable {
     size = frame.size
     self.scale = scale
     let tint = MarginNoteTheme.cardColors(for: card.colorIndex)
-    accent = UIColor(tint.accent)
-    border = UIColor(tint.border)
-    background = UIColor(MarginNoteTheme.cardBodyBackground)
+    accent = UIColor(MarginNoteTheme.mapHeader(card.colorIndex)).resolvedColor(with: traits)
+    border = UIColor(tint.border).resolvedColor(with: traits)
+    background = UIColor(MarginNoteTheme.cardBodyBackground).resolvedColor(with: traits)
+    ink = UIColor(MarginNoteTheme.Notes.ink).resolvedColor(with: traits)
   }
 
   func draw() -> MapExcerptSurface {
@@ -1783,13 +1782,13 @@ private struct MapExcerptDrawing: Sendable {
     format.preferredRange = .standard
     let header = NSAttributedString(string: title, attributes: [
       .font: UIFont.systemFont(ofSize: MapCardMetrics.title, weight: .semibold),
-      .foregroundColor: UIColor(white: 0.12, alpha: 1)
+      .foregroundColor: ink
     ])
     let style = NSMutableParagraphStyle()
     style.lineSpacing = 2
     let body = NSAttributedString(string: text, attributes: [
       .font: UIFont.systemFont(ofSize: MapCardMetrics.text), .paragraphStyle: style,
-      .foregroundColor: UIColor(white: 0.20, alpha: 1)
+      .foregroundColor: ink
     ])
     let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
     let headerWidth = size.width - 28
@@ -1810,7 +1809,7 @@ private struct MapExcerptDrawing: Sendable {
       chevron.move(to: CGPoint(x: size.width - 11, y: pad + 3))
       chevron.addLine(to: CGPoint(x: size.width - 7, y: pad + 7))
       chevron.addLine(to: CGPoint(x: size.width - 11, y: pad + 11))
-      UIColor(white: 0.35, alpha: 1).setStroke()
+      ink.withAlphaComponent(0.65).setStroke()
       chevron.stroke()
       border.setStroke()
       shape.lineWidth = 2
@@ -1973,7 +1972,7 @@ struct MapPaperOrigin: UIViewRepresentable {
       let work = projection.visible.compactMap { card -> (UUID, MapExcerptDrawing)? in
         guard card.id != id, needed.contains(card.id), let rect = frames[card.id],
               !projection.parents.contains(card.id),
-              let drawing = MapExcerptDrawing(card, frame: rect, scale: density) else { return nil }
+              let drawing = MapExcerptDrawing(card, frame: rect, scale: density, traits: traitCollection) else { return nil }
         return (card.id, drawing)
       }
       // Mount small groups of non-text rows alongside the selected card.
@@ -2015,7 +2014,7 @@ struct MapPaperOrigin: UIViewRepresentable {
         guard let frame = frames[card.id], !projection.parents.contains(card.id) else { continue }
         let cached = drawings.withLock { $0[card.id] }
         let scale = min(3, traitCollection.displayScale * mapScale)
-        guard let surface = cached ?? MapExcerptDrawing(card, frame: frame, scale: scale)?.draw() else { continue }
+        guard let surface = cached ?? MapExcerptDrawing(card, frame: frame, scale: scale, traits: traitCollection)?.draw() else { continue }
         let row = MapExcerptControl(card: card, surface: surface, paper: self)
         let scaled = frame.applying(CGAffineTransform(scaleX: mapScale, y: mapScale))
         row.frame = convert(scaled, to: scroll)
@@ -2145,6 +2144,10 @@ struct MapPaperOrigin: UIViewRepresentable {
 
   func makeUIView(context: Context) -> PaperView {
     let view = PaperView()
+    view.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: PaperView, _: UITraitCollection) in
+      view.discardDrawings()
+      view.clearNeighbors()
+    }
     view.isUserInteractionEnabled = false
     probe.view = view
     return view

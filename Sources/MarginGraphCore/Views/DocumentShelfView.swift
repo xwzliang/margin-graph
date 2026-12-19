@@ -909,7 +909,7 @@ public struct DocumentShelfView: View {
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 10)
-                .fill(Color(white: 0.98).opacity(0.96))
+                .fill(MarginNoteTheme.control.opacity(0.96))
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
                 .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
                 .overlay(

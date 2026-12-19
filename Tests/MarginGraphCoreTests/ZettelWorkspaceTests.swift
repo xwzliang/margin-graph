@@ -695,3 +695,30 @@ final class ZettelWorkspaceTests: XCTestCase {
         }
     }
 }
+
+extension ZettelWorkspaceTests {
+    func testEditorialContrastAcrossAppearances() {
+        for scheme in [ColorScheme.light, .dark] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+            func luminance(_ color: Color) -> Double {
+                let c = color.resolve(in: environment)
+                return 0.2126 * Double(c.linearRed) + 0.7152 * Double(c.linearGreen) + 0.0722 * Double(c.linearBlue)
+            }
+            func check(_ ink: Color, _ paper: Color) {
+                let a = luminance(ink), b = luminance(paper)
+                XCTAssertGreaterThanOrEqual((max(a,b) + 0.05) / (min(a,b) + 0.05), 4.5)
+            }
+            let ink = MarginNoteTheme.Notes.ink
+            for paper in [MarginNoteTheme.Notes.paper, MarginNoteTheme.shelfBackground,
+                          MarginNoteTheme.raised, MarginNoteTheme.quote] {
+                check(ink, paper)
+                check(MarginNoteTheme.Notes.teal, paper)
+                check(MarginNoteTheme.Notes.muted, paper)
+            }
+            check(ink, MarginNoteTheme.cardBodyBackground)
+            for index in MarginNoteTheme.cardPastels.indices { check(ink, MarginNoteTheme.mapHeader(index)) }
+            XCTAssertEqual(luminance(ink) > luminance(MarginNoteTheme.Notes.paper), scheme == .dark)
+        }
+    }
+}

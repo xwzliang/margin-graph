@@ -26,7 +26,7 @@ public struct QuickFleetingCapture: View {
             if let error { Text(error).foregroundStyle(.red) }
             TextEditor(text: $text).font(.body).scrollContentBackground(.hidden)
                 .focused($focused).accessibilityLabel("Fleeting thought")
-                .padding(8).background(.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+                .padding(8).background(MarginNoteTheme.raised.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
         }.padding(16).zettelSheet(height: 260)
             .interactiveDismissDisabled(!text.isEmpty)
             .onAppear { focused = true }
@@ -243,7 +243,7 @@ struct ZettelEditor: View {
             }
             if draft.saved != nil {
                 action(draft.study == nil ? "Delete Note" : "Delete Study Card", "trash") { deleting = true }
-                    .foregroundStyle(Color(red: 0.72, green: 0.23, blue: 0.16))
+                    .foregroundStyle(MarginNoteTheme.destructive)
             }
         }.padding(6)
     }
@@ -286,12 +286,12 @@ struct ZettelEditor: View {
                     .onChange(of: draft.note.title) { if focus == .title { editedTitle = true } }
             }
             .padding(compact ? 16 : 20)
-            .background(.white, in: shape)
+            .background(MarginNoteTheme.raised, in: shape)
             .overlay(shape.strokeBorder(focus == .title ? MarginNoteTheme.sidebarActiveIndicator.opacity(0.7)
                                         : MarginNoteTheme.separatorColor.opacity(0.8), lineWidth: 1))
             .shadow(color: .brown.opacity(0.07), radius: 6, y: 3)
             if let error = result.errorMessage, editedTitle || attemptedSave {
-                Text(error).font(.caption).foregroundStyle(Color(red: 0.64, green: 0.32, blue: 0.13))
+                Text(error).font(.caption).foregroundStyle(MarginNoteTheme.warning)
                     .padding(.horizontal, 6)
             }
         }
@@ -307,18 +307,18 @@ struct ZettelEditor: View {
                     .textFieldStyle(.plain).multilineTextAlignment(.center)
                     .accessibilityLabel("Page / Location")
                     .frame(width: 98).padding(.vertical, 5).padding(.horizontal, 4)
-                    .background(.white.opacity(0.7), in: Capsule())
+                    .background(MarginNoteTheme.raised.opacity(0.7), in: Capsule())
                     .focused($focus, equals: .location)
             }.font(.system(size: 12, weight: .medium))
             TextField("Excerpt", text: $draft.note.excerpt, axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: 15.5, design: .serif)).lineSpacing(5)
-                .foregroundStyle(Color(red: 45/255, green: 42/255, blue: 36/255))
+                .foregroundStyle(MarginNoteTheme.Notes.ink)
                 .focused($focus, equals: .excerpt).accessibilityLabel("Excerpt")
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.leading, 20).padding(.trailing, 14).padding(.top, 8).padding(.bottom, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(red: 245/255, green: 239/255, blue: 224/255), in: RoundedRectangle(cornerRadius: 10))
+        .background(MarginNoteTheme.quote, in: RoundedRectangle(cornerRadius: 10))
         .overlay(alignment: .leading) {
             Capsule().fill(Color(red: 0.75, green: 0.55, blue: 0.27)).frame(width: 3.5).padding(.vertical, 5)
         }
@@ -348,7 +348,7 @@ struct ZettelEditor: View {
             } label: {
                 Label(name, systemImage: "book.closed").lineLimit(1).truncationMode(.middle)
                     .padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(.white.opacity(0.56), in: Capsule())
+                    .background(MarginNoteTheme.raised.opacity(0.56), in: Capsule())
                     .frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
                 .appTooltip(!reference && draft.note.sourceCardId == nil ? "Edit Citation Key" : hint)
@@ -385,7 +385,7 @@ struct ZettelEditor: View {
                             .accessibilityLabel(fleeting ? "Quick Note" : project ? "Content" : "Detail")
                     }
                     .font(.system(size: 15.5)).lineSpacing(5)
-                    .padding(10).background(.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(10).background(MarginNoteTheme.raised.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }

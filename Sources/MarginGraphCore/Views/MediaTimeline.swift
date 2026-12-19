@@ -407,7 +407,7 @@ struct MediaTimeline: View {
                         // Time label matching MarginNote format (e.g. 3m20s)
                         Text(MediaDocumentHelper.formatRulerTime(t))
                             .font(.system(size: 8.5, weight: .regular, design: .monospaced))
-                            .foregroundStyle(Color(white: 0.35))
+                            .foregroundStyle(MarginNoteTheme.subtleInk)
                             .offset(x: max(2, min(totalW - 35, x - 12)), y: 1)
                     }
                 }

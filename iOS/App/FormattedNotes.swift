@@ -77,8 +77,7 @@ private struct TablePreview: UIViewRepresentable {
     view.isScrollEnabled = false
     view.textContainerInset = .zero
     view.textContainer.lineFragmentPadding = 0
-    view.backgroundColor = onMap ? .clear : .white
-    view.overrideUserInterfaceStyle = .light
+    view.backgroundColor = onMap ? .clear : .systemBackground
     view.addGestureRecognizer(UITapGestureRecognizer(target: view, action: #selector(Surface.tapped(_:))))
     return view
   }
@@ -118,9 +117,8 @@ private struct TablePreview: UIViewRepresentable {
     editingTable = card.richComments?.contains(where: FormattedNote.containsTable) == true
     view = editingTable ? UITextView(usingTextLayoutManager: false) : UITextView()
     super.init()
-    view.overrideUserInterfaceStyle = .light
-    view.backgroundColor = .white
-    view.textColor = .black
+    view.backgroundColor = .systemBackground
+    view.textColor = .label
     view.font = .preferredFont(forTextStyle: .body)
     view.textContainerInset = UIEdgeInsets(top: 16, left: 12, bottom: 16, right: 12)
     view.accessibilityLabel = "Note text"

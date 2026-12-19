@@ -13563,3 +13563,34 @@ extension MobileTests {
     tap("Done")
   }
 }
+
+extension MobileTests {
+  func testReadingSurfacesInBothAppearances() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    for mode in ["light", "dark"] {
+      app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleZettelConnections",
+                             "-TestAppearance", mode]
+      app.launch()
+      func tap(_ name: String) {
+        let item = app.buttons[name].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 10), name + app.debugDescription)
+        item.tap()
+      }
+      XCTAssertTrue(app.buttons["book-Field notes"].firstMatch.waitForExistence(timeout: 12))
+      captureNotebookShelf(mode + " shelf")
+      tap("library-Notes")
+      tap("Literature")
+      let river = app.buttons.matching(NSPredicate(format: "label CONTAINS 'River surveys'")).firstMatch
+      XCTAssertTrue(river.waitForExistence(timeout: 8))
+      river.tap()
+      tap("Preview Formatted Note")
+      XCTAssertTrue(app.staticTexts["Earlier surveys."].waitForExistence(timeout: 5))
+      captureNotebookShelf(mode + " note")
+      tap("More Actions")
+      XCTAssertTrue(app.buttons["Add to Review"].waitForExistence(timeout: 5))
+      captureNotebookShelf(mode + " actions")
+      app.terminate()
+    }
+  }
+}

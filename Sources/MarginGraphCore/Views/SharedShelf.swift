@@ -392,7 +392,6 @@ struct ShelfDocumentCover: View {
                             .lineLimit(3)
                             .padding(.horizontal, 10)
                     }
-                    .environment(\.colorScheme, .light)
                 }
             }
             .overlay(alignment: .topLeading) { format.badge }
@@ -499,7 +498,7 @@ struct ShelfFolderCover: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.8), in: Capsule())
+                    .background(MarginNoteTheme.raised.opacity(0.8), in: Capsule())
             }
         }
     }

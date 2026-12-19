@@ -170,7 +170,6 @@ public struct ZettelWorkspace: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { store.flushFleeting() }
         }
-        .environment(\.colorScheme, .light)
         .alert("Discard unsaved changes?", isPresented: $store.confirmingDiscard) {
             Button("Keep Editing", role: .cancel) { store.resolveDiscard(false) }
             Button("Discard", role: .destructive) { store.resolveDiscard(true) }
@@ -252,7 +251,7 @@ public struct ZettelWorkspace: View {
                         .foregroundStyle(store.mode == mode ? MarginNoteTheme.Notes.ink : MarginNoteTheme.Notes.muted)
                         .background {
                             if store.mode == mode {
-                                Capsule().fill(.white).shadow(color: .brown.opacity(0.15), radius: 2, y: 1)
+                                Capsule().fill(MarginNoteTheme.raised).shadow(color: .brown.opacity(0.15), radius: 2, y: 1)
                             }
                         }
                         .frame(height: 44).contentShape(Rectangle())
@@ -591,7 +590,7 @@ struct ZettelRow: View {
                 .font(.system(size: 13, weight: .medium)).frame(width: 16, height: 18)
                 .foregroundStyle(MarginNoteTheme.Notes.teal)
             VStack(alignment: .leading, spacing: 5) {
-                if let kind { Text(kind).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1) }
+                if let kind { Text(kind).font(.caption.weight(.medium)).foregroundStyle(MarginNoteTheme.Notes.muted).lineLimit(1) }
                 Text(preview.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(MarginNoteTheme.Notes.ink)
                     .lineLimit(2).multilineTextAlignment(.leading)
                 if !preview.detail.isEmpty {
@@ -676,7 +675,7 @@ extension View {
     }
 
     func zettelSheet(height: CGFloat) -> some View {
-        self.tooltipContainer().background(MarginNoteTheme.shelfBackground).environment(\.colorScheme, .light)
+        self.tooltipContainer().background(MarginNoteTheme.shelfBackground)
             #if os(macOS)
             .frame(width: 460, height: height)
             #else

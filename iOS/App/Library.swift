@@ -69,8 +69,8 @@ struct MobileApp: App {
   }
 
   private func root(_ window: NotebookWindow?) -> some View {
-    Shelf(window: window).environmentObject(store).tint(.teal)
-      .preferredColorScheme(.light)
+    Shelf(window: window).environmentObject(store).tint(MarginNoteTheme.Notes.teal)
+      .preferredColorScheme(MarginNoteTheme.testAppearance)
       .task { if store.db == nil { store.start() } }
       .task(id: "\(store.db.map { ObjectIdentifier($0) }.debugDescription)-\(store.busy)-\(phase)-\(store.library.name)") {
         guard phase == .active, !store.busy else { return }
@@ -1283,8 +1283,8 @@ struct Shelf: View {
           .onChange(of: tab) { _, _ in filter = "" }
       }
       .id(store.library.id)
-      .background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
-      .toolbarBackground(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.headerBarBackground, for: .navigationBar)
+      .background(MarginNoteTheme.shelfBackground)
+      .toolbarBackground(MarginNoteTheme.headerBarBackground, for: .navigationBar)
       .toolbarBackground(.visible, for: .navigationBar)
       .navigationBarTitleDisplayMode(.inline)
       .navigationDestination(isPresented: $showingHelp) {

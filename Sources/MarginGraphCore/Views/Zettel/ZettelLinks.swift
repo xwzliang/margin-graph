@@ -175,7 +175,7 @@ struct ZettelAttachments: View {
                         Image(systemName: link.reference.targetId == nil ? "arrow.up.right" : "chevron.right")
                             .font(.caption)
                     }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 44)
-                        .background(.white.opacity(0.7), in: RoundedRectangle(cornerRadius: 9))
+                        .background(MarginNoteTheme.raised.opacity(0.7), in: RoundedRectangle(cornerRadius: 9))
                         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(MarginNoteTheme.separatorColor))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
@@ -189,7 +189,7 @@ struct ZettelAttachments: View {
                             Button { preview = Attachment(id: name) } label: {
                                 ZettelThumbnail(media: store.media, name: name, pixels: 540)
                                     .frame(width: 144, height: 108)
-                                    .background(.white).clipShape(RoundedRectangle(cornerRadius: 9))
+                                    .background(MarginNoteTheme.raised).clipShape(RoundedRectangle(cornerRadius: 9))
                                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(MarginNoteTheme.separatorColor))
                             }.buttonStyle(.plain).appTooltip("Preview Image")
                         }

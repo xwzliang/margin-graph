@@ -103,7 +103,7 @@ private struct TooltipLabel: View {
             .padding(.vertical, 4.5)
             .background(
                 RoundedRectangle(cornerRadius: 4)
-                    .fill(Color(red: 0.22, green: 0.22, blue: 0.22).opacity(0.95))
+                    .fill(MarginNoteTheme.tooltip)
                     .shadow(color: Color.black.opacity(0.25), radius: 3, y: 1.5)
             )
             .clipped()

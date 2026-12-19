@@ -4,6 +4,48 @@ import AppKit
 #endif
 
 public struct MarginNoteTheme {
+    // Dynamic platform colors also resolve in AppKit and UIKit bridges.
+    static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        @Sendable func rgb(_ value: UInt32) -> (CGFloat, CGFloat, CGFloat) {
+            (CGFloat(value >> 16) / 255, CGFloat((value >> 8) & 255) / 255, CGFloat(value & 255) / 255)
+        }
+        #if os(macOS)
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            let (r,g,b) = rgb(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light)
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        })
+        #else
+        return Color(uiColor: UIColor { traits in
+            let (r,g,b) = rgb(traits.userInterfaceStyle == .dark ? dark : light)
+            return UIColor(red: r, green: g, blue: b, alpha: 1)
+        })
+        #endif
+    }
+
+    public static let raised = adaptive(0xFFFFFF, 0x373533)
+    public static let control = adaptive(0xF3F3F3, 0x302F2D)
+    public static let quote = adaptive(0xF5EFE0, 0x393329)
+    public static let warning = adaptive(0x914518, 0xF3B570)
+    public static let destructive = adaptive(0xAC302A, 0xFF9489)
+    public static let subtleInk = adaptive(0x595753, 0xC0BCB5)
+    public static let tooltip = adaptive(0x373635, 0x504C48)
+
+    public static var testAppearance: ColorScheme? {
+        #if DEBUG
+        #if os(macOS)
+        guard Bundle.main.bundleIdentifier == "local.margingraph.ui-test" else { return nil }
+        #else
+        guard CommandLine.arguments.contains("-isolatedStudyTest") else { return nil }
+        #endif
+        switch UserDefaults.standard.string(forKey: "TestAppearance") {
+        case "dark": return .dark
+        case "light": return .light
+        default: break
+        }
+        #endif
+        return nil
+    }
+
     // Navigation Sidebar
     public static let sidebarBackground = Color(red: 0.17, green: 0.18, blue: 0.20) // #2B2D32
     public static let sidebarActiveIndicator = Color(red: 0.18, green: 0.65, blue: 0.65) // #2EA6A6
@@ -13,10 +55,10 @@ public struct MarginNoteTheme {
     public static let sidebarWidth: CGFloat = 72.0
 
     // Shelf & Canvas
-    public static let shelfBackground = Color(red: 0.98, green: 0.965, blue: 0.935) // #FAF6EE
-    public static let canvasBackground = Color(red: 0.93, green: 0.91, blue: 0.86) // #EDE8DC
-    public static let headerBarBackground = Color(red: 0.98, green: 0.965, blue: 0.935)
-    public static let separatorColor = Color(red: 0.88, green: 0.85, blue: 0.79) // #E0D9C9
+    public static let shelfBackground = adaptive(0xFAF6EE, 0x222120)
+    public static let canvasBackground = adaptive(0xEDE8DC, 0x1F1F1D)
+    public static let headerBarBackground = adaptive(0xFAF6EE, 0x282725)
+    public static let separatorColor = adaptive(0xE0D9C9, 0x504C45)
     public static let topToolbarHeight: CGFloat = 44.0
     public static let documentTabHeight: CGFloat = 32
     public static let topToolbarButtonSpacing: CGFloat = 6
@@ -24,7 +66,7 @@ public struct MarginNoteTheme {
     /// The notebook's visible symbols and control frames on macOS.
     /// Touch layouts can include the gaps in adjacent hit targets.
     public enum Toolbar {
-        public static let selection = Color(red: 0.15, green: 0.45, blue: 0.85)
+        public static let selection = adaptive(0x2673D9, 0x80B9FF)
         public static let iconSize: CGFloat = 13
         public static let toolWidth: CGFloat = 30
         public static let studyInset: CGFloat = 8
@@ -44,16 +86,16 @@ public struct MarginNoteTheme {
     }
 
     enum Notes {
-        static let ink = Color(red: 31/255, green: 30/255, blue: 27/255)
-        static let paper = Color(red: 252/255, green: 249/255, blue: 242/255)
-        static let teal = Color(red: 0.10, green: 0.40, blue: 0.39)
-        static let muted = Color(red: 0.43, green: 0.40, blue: 0.35)
+        static let ink = adaptive(0x1F1E1B, 0xF4EFE6)
+        static let paper = adaptive(0xFCF9F2, 0x272624)
+        static let teal = adaptive(0x1A6663, 0x83D6CB)
+        static let muted = adaptive(0x655F54, 0xC2B9A9)
     }
 
     // Card Colors (Pastels strictly aligned with MarginNote 3)
-    public static let cardDefault = Color(red: 0.96, green: 0.94, blue: 0.86) // #f5efdc
-    public static let cardBodyBackground = Color(red: 245/255.0, green: 239/255.0, blue: 220/255.0) // #f5efdc
-    public static let cardBorder = Color(red: 0.84, green: 0.81, blue: 0.74)
+    public static let cardDefault = adaptive(0xF5EFDC, 0x37332E)
+    public static let cardBodyBackground = adaptive(0xF5EFDC, 0x37332E)
+    public static let cardBorder = adaptive(0xD6CFBD, 0x686052)
     public static let cursorBlue = Color(red: 18/255.0, green: 101/255.0, blue: 221/255.0) // #1265dd
     public static let cursorBlueHex = "#1265dd"
     private static let draft = (red: CGFloat(209)/255, green: CGFloat(220)/255,
@@ -72,7 +114,7 @@ public struct MarginNoteTheme {
                      blue: (draft.blue - white) / ink, opacity: draft.alpha * ink)
     }()
     #endif
-    public static let cardEditingBoxBackground = Color(white: 0.94).opacity(0.55)
+    public static let cardEditingBoxBackground = adaptive(0xEFEFEF, 0x383633)
 
     public static let cardPastels: [(background: Color, border: Color, accent: Color)] = [
         // MarginNote color indices 0...15:
@@ -145,14 +187,40 @@ public struct MarginNoteTheme {
         (235/255.0, 216/255.0, 183/255.0)
     ]
 
+    // Keep PDF highlight colors and exported artwork independent of map appearance.
+    private static let mapHeaders = paletteRGBValues.map { rgb in
+        func packed(_ factor: Double) -> UInt32 {
+            UInt32(rgb.r * factor) << 16 | UInt32(rgb.g * factor) << 8 | UInt32(rgb.b * factor)
+        }
+        return adaptive(packed(255), packed(82))
+    }
+
+    private static let mapBorders = cardPastels.map { palette in
+        #if os(macOS)
+        let light = NSColor(palette.border)
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? light.withAlphaComponent(0.42) : light
+        })
+        #else
+        let light = UIColor(palette.border)
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? light.withAlphaComponent(0.42) : light })
+        #endif
+    }
+
+    public static func mapHeader(_ index: Int) -> Color {
+        mapHeaders[((index % mapHeaders.count) + mapHeaders.count) % mapHeaders.count]
+    }
+
     public static func cardColors(for colorIndex: Int) -> (background: Color, border: Color, accent: Color) {
         let idx = ((colorIndex % cardPastels.count) + cardPastels.count) % cardPastels.count
-        return cardPastels[idx]
+        let palette = cardPastels[idx]
+        return (cardBodyBackground, mapBorders[idx], palette.accent)
     }
 
     // Badges
     public static let badgePDFRed = Color(red: 0.85, green: 0.25, blue: 0.20)
-    public static let badgeGray = Color(red: 0.72, green: 0.70, blue: 0.66)
+    public static let badgeGray = adaptive(0x706B63, 0xBFB9AE)
 }
 
 public extension Notification.Name {
@@ -181,7 +249,7 @@ public enum NotebookDivider {
     }
 
     @MainActor public static func surface<S: Shape>(_ shape: S) -> some View {
-        shape.fill(Color(white: 0.98).opacity(0.58))
+        shape.fill(MarginNoteTheme.control.opacity(0.58))
             .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
             .overlay(shape.stroke(Color.gray.opacity(0.22), lineWidth: 0.75))
     }
@@ -340,7 +408,7 @@ struct DocumentTabLabel: View {
 struct MindMapGrid: View {
     let origin: CGPoint
     let scale: CGFloat
-    var lineColor = Color(red: 0.88, green: 0.85, blue: 0.78).opacity(0.4)
+    var lineColor = MarginNoteTheme.separatorColor.opacity(0.4)
 
     var body: some View {
         Canvas { context, size in
@@ -400,7 +468,7 @@ struct MapCardTags: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
                     .background(cardColors.accent.opacity(0.35), in: RoundedRectangle(cornerRadius: 3))
-                    .foregroundStyle(Color(white: 0.20))
+                    .foregroundStyle(MarginNoteTheme.Notes.ink)
             }
         }
     }
@@ -419,7 +487,7 @@ struct MapVideoBadge: View {
         .padding(.horizontal, 5.5)
         .padding(.vertical, 2.5)
         .background(Color.black.opacity(0.07), in: RoundedRectangle(cornerRadius: 3))
-        .foregroundStyle(Color(white: 0.25))
+        .foregroundStyle(MarginNoteTheme.Notes.ink)
     }
 }
 

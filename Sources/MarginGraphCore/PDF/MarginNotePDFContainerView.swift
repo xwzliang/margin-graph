@@ -242,7 +242,7 @@ public struct MarginNotePDFContainerView: View {
                     } label: {
                         Image(systemName: hidesPageNumbers ? "number.circle.fill" : "number.circle")
                             .font(.system(size: 15))
-                            .foregroundStyle(hidesPageNumbers ? Color.accentColor : Color(white: 0.35))
+                            .foregroundStyle(hidesPageNumbers ? Color.accentColor : MarginNoteTheme.subtleInk)
                             .frame(width: MarginNoteTheme.Toolbar.pageNumberWidth, height: 28)
                             .background(RoundedRectangle(cornerRadius: 4)
                                 .fill(hidesPageNumbers ? Color.accentColor.opacity(0.12) : Color.clear))
@@ -264,7 +264,7 @@ public struct MarginNotePDFContainerView: View {
                     } label: {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 13, weight: isSearching ? .bold : .regular))
-                            .foregroundStyle(isSearching ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
+                            .foregroundStyle(isSearching ? MarginNoteTheme.Toolbar.selection : MarginNoteTheme.subtleInk)
                             .frame(width: 24, height: 24)
                             .background(
                                 RoundedRectangle(cornerRadius: 4)
@@ -288,7 +288,7 @@ public struct MarginNotePDFContainerView: View {
                     } label: {
                         Image(systemName: "list.bullet.rectangle")
                             .font(.system(size: 13, weight: showTableOfContentsPopover ? .semibold : .regular))
-                            .foregroundStyle(showTableOfContentsPopover ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
+                            .foregroundStyle(showTableOfContentsPopover ? MarginNoteTheme.Toolbar.selection : MarginNoteTheme.subtleInk)
                             .frame(width: 24, height: 24)
                             .background(
                                 RoundedRectangle(cornerRadius: 4)
@@ -326,7 +326,7 @@ public struct MarginNotePDFContainerView: View {
                         } label: {
                             Image(systemName: bookmarkedPages.contains(currentPageIndex) ? "bookmark.fill" : "bookmark")
                                 .font(.system(size: 13))
-                                .foregroundStyle(bookmarkedPages.contains(currentPageIndex) ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
+                                .foregroundStyle(bookmarkedPages.contains(currentPageIndex) ? MarginNoteTheme.Toolbar.selection : MarginNoteTheme.subtleInk)
                                 .frame(width: 20, height: 24)
                                 .enlargedHitTarget(width: MarginNoteTheme.Toolbar.bookmarkWidth, height: 28)
                         }
@@ -345,7 +345,7 @@ public struct MarginNotePDFContainerView: View {
                         } label: {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(Color(white: 0.45))
+                                .foregroundStyle(MarginNoteTheme.subtleInk)
                                 .frame(width: 12, height: 24)
                                 .enlargedHitTarget(width: MarginNoteTheme.Toolbar.disclosureWidth, height: 28)
                         }
@@ -376,7 +376,7 @@ public struct MarginNotePDFContainerView: View {
                         } label: {
                             Image(systemName: "textformat.size")
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(showTypographyPopover ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
+                                .foregroundStyle(showTypographyPopover ? MarginNoteTheme.Toolbar.selection : MarginNoteTheme.subtleInk)
                                 .frame(width: 26, height: 26)
                                 .background(
                                     RoundedRectangle(cornerRadius: 4)
@@ -410,7 +410,7 @@ public struct MarginNotePDFContainerView: View {
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 13))
-                            .foregroundStyle(showMoreOptionsPopover ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
+                            .foregroundStyle(showMoreOptionsPopover ? MarginNoteTheme.Toolbar.selection : MarginNoteTheme.subtleInk)
                             .frame(width: 26, height: 26)
                             .background(
                                 RoundedRectangle(cornerRadius: 4)
@@ -518,7 +518,7 @@ public struct MarginNotePDFContainerView: View {
                     }
                 )
                 .trackingHistory(history)
-                .background(Color(white: 0.94))
+                .background(MarginNoteTheme.control)
 
                 // Floating < > Navigation Pill (MarginNote 3 signature)
                 let trail = history.trail(for: manager)
@@ -742,8 +742,8 @@ public struct MarginNotePDFContainerView: View {
                         .frame(width: 65, height: 22)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color(white: 0.94), in: RoundedRectangle(cornerRadius: 4))
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(white: 0.82), lineWidth: 0.75))
+                        .background(MarginNoteTheme.control, in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(MarginNoteTheme.separatorColor, lineWidth: 0.75))
 
                         Text("/ \(totalCount)")
                             .font(.system(size: 11.5))
@@ -777,7 +777,7 @@ public struct MarginNotePDFContainerView: View {
                     .padding(.vertical, 9)
                     .background(
                         RoundedRectangle(cornerRadius: 8)
-                            .fill(Color(white: 0.98))
+                            .fill(MarginNoteTheme.control)
                             .shadow(color: Color.black.opacity(0.20), radius: 8, y: 3)
                             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.black.opacity(0.12), lineWidth: 0.8))
                     )
@@ -884,7 +884,7 @@ public struct MarginNotePDFContainerView: View {
             ZStack(alignment: .bottom) {
                 Image(systemName: tool.icon)
                     .font(.system(size: MarginNoteTheme.Toolbar.iconSize, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? MarginNoteTheme.Toolbar.selection : Color(white: 0.35))
+                    .foregroundStyle(isSelected ? MarginNoteTheme.Toolbar.selection : MarginNoteTheme.subtleInk)
                     .frame(width: 26, height: 26)
 
                 if tool == .highlighter {

@@ -173,7 +173,7 @@ private struct OrgMirrorSettings: View {
                 .background(MarginNoteTheme.shelfBackground, in: RoundedRectangle(cornerRadius: 14))
                 .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
             }
-        }.environment(\.colorScheme, .light)
+        }
     }
 
     private func choose() {

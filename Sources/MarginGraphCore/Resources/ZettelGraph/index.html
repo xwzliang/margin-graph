@@ -26,6 +26,13 @@
     button { font: 600 14px -apple-system, sans-serif; border: none; color: #196663;
       background: transparent; cursor: pointer; min-height: 44px; padding: 0; }
     #done { float: right; color: #6e6659; }
+    @media (prefers-color-scheme: dark) {
+      #label { color: #f4efe6; background: #272624; border: 1px solid #504c45; }
+      #kind { background: #234441; color: #83d6cb; }
+      #source { background: #393329; }
+      #source, #degrees, #done { color: #c2b9a9; }
+      button { color: #83d6cb; }
+    }
   </style>
   <script defer src="force-graph.min.js"></script>
   <script defer src="3d-force-graph.min.js"></script>

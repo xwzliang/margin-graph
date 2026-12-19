@@ -139,9 +139,9 @@ struct PDFHistoryControls: View {
         }
         .background {
             Capsule()
-                .fill(Color(white: 0.98))
+                .fill(MarginNoteTheme.control)
                 .shadow(color: .black.opacity(0.18), radius: 4, y: 1.5)
-                .overlay(Capsule().stroke(Color(white: 0.85), lineWidth: 0.75))
+                .overlay(Capsule().stroke(MarginNoteTheme.separatorColor, lineWidth: 0.75))
                 .frame(width: 53, height: 32)
                 .allowsHitTesting(false)
         }
@@ -151,7 +151,7 @@ struct PDFHistoryControls: View {
         Button { step(forward) } label: {
             Image(systemName: forward ? "chevron.right" : "chevron.left")
                 .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(enabled ? Color(white: 0.3) : Color(white: 0.65))
+                .foregroundStyle(enabled ? MarginNoteTheme.subtleInk : MarginNoteTheme.subtleInk.opacity(0.45))
                 .frame(width: 22, height: 28)
                 #if os(iOS)
                 // Extend the hit area outward, keeping both glyphs beside
@@ -178,7 +178,7 @@ struct PDFPageBadge: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: 4.5)
-                .fill(Color(white: 0.77).opacity(0.95))
+                .fill(MarginNoteTheme.tooltip.opacity(0.95))
                 .shadow(color: .black.opacity(0.08), radius: 2, y: 1))
     }
 

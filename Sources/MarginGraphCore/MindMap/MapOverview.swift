@@ -27,10 +27,10 @@ struct MapLayerLabel: View {
             Image(systemName: "chevron.down")
         }
         .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(Color.blue)
+        .foregroundStyle(MarginNoteTheme.Toolbar.selection)
         .padding(.horizontal, 11)
         .padding(.vertical, 6)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 6))
+        .background(MarginNoteTheme.raised, in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -43,12 +43,12 @@ struct MapModeLabel: View {
         let size = MapControlMetrics.modeDiameter
         Text(title)
             .font(.system(size: 11, weight: selected ? .bold : .regular))
-            .foregroundStyle(selected ? accent : Color(white: 0.35))
+            .foregroundStyle(selected ? accent : MarginNoteTheme.subtleInk)
             .lineLimit(1)
             .frame(width: size, height: size)
             .background {
                 Circle()
-                    .fill(Color(white: 0.98).opacity(0.95))
+                    .fill(MarginNoteTheme.control.opacity(0.95))
                     .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
                     .overlay(Circle().stroke(selected ? accent.opacity(0.35) : .black.opacity(0.08), lineWidth: 1))
             }
@@ -70,7 +70,7 @@ struct MapZoomControls: View {
             control("Map zoom percentage", "Reset Zoom (100%, ⌘0)", key: "0", action: reset) {
                 Text(scale < 0.01 ? "<1%" : "\(Int(scale * 100))%")
                     .font(.system(size: metrics.largeTargets ? 12 : 9.5, weight: .medium))
-                    .foregroundStyle(Color(white: 0.30))
+                    .foregroundStyle(MarginNoteTheme.subtleInk)
                     .lineLimit(1)
                     .frame(width: metrics.percentWidth, height: MapControlMetrics.zoomHeight)
             }
@@ -83,7 +83,7 @@ struct MapZoomControls: View {
         .buttonStyle(MapZoomButtonStyle())
         .background {
             Capsule()
-                .fill(Color(white: 0.98).opacity(0.95))
+                .fill(MarginNoteTheme.control.opacity(0.95))
                 .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
                 .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
                 .frame(height: MapControlMetrics.zoomHeight)
@@ -93,7 +93,7 @@ struct MapZoomControls: View {
     private func icon(_ name: String, small: Bool = false) -> some View {
         Image(systemName: name)
             .font(.system(size: metrics.largeTargets ? 11 : (small ? 8.5 : 9.5), weight: .bold))
-            .foregroundStyle(Color(white: 0.35))
+            .foregroundStyle(MarginNoteTheme.subtleInk)
             .frame(width: metrics.iconWidth, height: MapControlMetrics.zoomHeight)
     }
 
@@ -174,7 +174,7 @@ private struct MapScrollbar: View {
         let color: Color = scheme == .dark ? .white : .black
         #else
         let hit: CGFloat = 20
-        let color = Color.black
+        let color = Color.primary
         #endif
         let active = grabbed != nil
         let axis = grabbed ?? track
@@ -324,9 +324,9 @@ struct MapOverview: View {
                 OverviewCards(cards: cards, frames: frames, projection: projection).equatable()
             }
             .frame(width: OverviewProjection.size.width, height: OverviewProjection.size.height)
-            .background(Color(white: 0.96))
+            .background(MarginNoteTheme.control)
             .clipShape(shape)
-            .overlay(shape.stroke(Color(red: 0.80, green: 0.76, blue: 0.70), lineWidth: 0.8))
+            .overlay(shape.stroke(MarginNoteTheme.cardBorder, lineWidth: 0.8))
             .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
@@ -343,9 +343,9 @@ struct MapOverview: View {
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Color(white: 0.45))
+                        .foregroundStyle(MarginNoteTheme.subtleInk)
                         .frame(width: 16, height: 16)
-                        .background(Circle().fill(Color.white.opacity(0.85)))
+                        .background(Circle().fill(MarginNoteTheme.raised.opacity(0.95)))
                         .padding(4)
                         #if os(iOS)
                         .frame(width: 44, height: 44, alignment: .topTrailing)
@@ -374,7 +374,7 @@ struct ShowOverviewButton: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color(red: 0.15, green: 0.45, blue: 0.85))
                 .frame(width: 32, height: 32)
-                .background(Circle().fill(Color(white: 0.98).opacity(0.95))
+                .background(Circle().fill(MarginNoteTheme.control.opacity(0.95))
                     .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
                     .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 1)))
                 #if os(iOS)

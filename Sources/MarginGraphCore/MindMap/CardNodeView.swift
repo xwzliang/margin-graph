@@ -102,27 +102,27 @@ public struct CardNodeView: View {
                 } else if !card.title.isEmpty {
                     Text(card.title)
                         .font(.system(size: MapCardMetrics.title, weight: .semibold))
-                        .foregroundStyle(Color(white: 0.12))
+                        .foregroundStyle(MarginNoteTheme.Notes.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 } else if !hasExcerpt && !hasNotes && !hasImage {
                     Text("Untitled Note")
                         .font(.system(size: MapCardMetrics.text, weight: .regular))
                         .italic()
-                        .foregroundStyle(Color(white: 0.45))
+                        .foregroundStyle(MarginNoteTheme.subtleInk)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
 
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Color(white: 0.35))
+                    .foregroundStyle(MarginNoteTheme.subtleInk)
                     .padding(.top, isEditingTitle ? 4.5 : 2)
             }
             .padding(.leading, isEditingTitle ? 5 : MapCardMetrics.side)
             .padding(.trailing, 6)
             .padding(.vertical, (!card.title.isEmpty || isEditingTitle || (!hasExcerpt && !hasNotes && !hasImage)) ? (isEditingTitle ? 5.5 : MapCardMetrics.vertical) : 4)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(cardColors.accent)
+            .background(MarginNoteTheme.mapHeader(card.colorIndex))
 
             if isEditingTitle {
                 header
@@ -156,7 +156,7 @@ public struct CardNodeView: View {
                         if hasExcerpt && !hasImage {
                             Text(NoteTextLinks.attributed(card.highlightText, emphasis: card.emphasisList))
                                 .font(.system(size: MapCardMetrics.text, weight: .regular))
-                                .foregroundStyle(Color(white: 0.20))
+                                .foregroundStyle(MarginNoteTheme.Notes.ink)
                                 .lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -170,7 +170,7 @@ public struct CardNodeView: View {
                             } else {
                                 Text(NoteTextLinks.attributed(card.notesText))
                                     .font(.system(size: MapCardMetrics.text, weight: .bold))
-                                    .foregroundStyle(Color(white: 0.32))
+                                    .foregroundStyle(MarginNoteTheme.subtleInk)
                                     .lineSpacing(2)
                                     .fixedSize(horizontal: false, vertical: true)
                             }

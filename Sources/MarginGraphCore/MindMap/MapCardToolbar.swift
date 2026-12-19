@@ -298,7 +298,7 @@ struct MapCardDock: View {
             .accessibilityHidden(true)
         }
         #endif
-        .background(Color(white: 0.94))
+        .background(MarginNoteTheme.control)
     }
 
     private struct Item {

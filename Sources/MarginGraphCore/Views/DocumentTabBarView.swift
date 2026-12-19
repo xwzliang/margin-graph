@@ -110,7 +110,7 @@ public struct DocumentTabBarView: View {
             }
         }
         .frame(height: MarginNoteTheme.documentTabHeight)
-        .background(Color(white: 0.93))
+        .background(MarginNoteTheme.control)
         .overlay(
             Rectangle()
                 .frame(height: 0.5)
@@ -159,7 +159,7 @@ public struct DocumentTabBarView: View {
                     bottomTrailingRadius: 0,
                     topTrailingRadius: 5
                 )
-                .fill(isActive ? Color.white : (isHovered ? Color(white: 0.88) : Color.clear))
+                .fill(isActive ? MarginNoteTheme.raised : (isHovered ? MarginNoteTheme.separatorColor : Color.clear))
 
                 // Active tab top indicator accent line
                 if isActive {

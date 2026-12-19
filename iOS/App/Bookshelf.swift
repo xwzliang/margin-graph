@@ -257,7 +257,7 @@ struct ShelfGrid<Content: View>: View {
           }.padding(.horizontal, margin).padding(.top, topPadding).padding(.bottom, ShelfLayout.padding - footerInset)
         }
       }
-    }.background(scheme == .dark ? Color(uiColor: .systemBackground) : MarginNoteTheme.shelfBackground)
+    }.background(MarginNoteTheme.shelfBackground)
   }
 }
 
@@ -677,7 +677,6 @@ struct Bookshelf: View {
             } label: {
               VStack(spacing: 6) {
                 ShelfFolderCover(itemCount: counts[child.id, default: 0])
-                  .environment(\.colorScheme, .light)
                   .shelfSelection(enabled: selecting, selected: selectedFolders.contains(child.id), cornerRadius: 6)
                 ShelfTitle(title: searching ? tree.title(child.id) : child.name, folder: true)
               }.contentShape(Rectangle())

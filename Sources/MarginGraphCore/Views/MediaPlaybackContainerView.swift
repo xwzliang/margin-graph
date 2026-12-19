@@ -120,7 +120,7 @@ public struct MediaPlaybackContainerView: View {
             // 3. Filmstrip & Transport Controls Bar
             controlsBar
         }
-        .background(Color(white: 0.96))
+        .background(MarginNoteTheme.control)
         .documentChooser()
         .onAppear {
             setupPlayer()

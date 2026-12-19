@@ -94,7 +94,7 @@ public struct CardEditorSheet: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .background(Color(white: 0.96))
+            .background(MarginNoteTheme.control)
 
             Divider()
 
@@ -181,7 +181,6 @@ public struct CardEditorSheet: View {
         #else
         .frame(idealWidth: CardEditorLayout.plainSize.width, maxWidth: .infinity,
                idealHeight: CardEditorLayout.plainSize.height, maxHeight: .infinity)
-        .environment(\.colorScheme, .light)
         #endif
         .background(MarginNoteTheme.shelfBackground)
         .alert("Could not save", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {

@@ -3769,7 +3769,7 @@ struct StudyWorkspaceView: View {
                 .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(white: 0.95))
+            .background(MarginNoteTheme.control)
         }
     }
 }
@@ -4165,7 +4165,7 @@ struct MarginGraphApp: App {
                 }
                 model.referenceWorkspace.refreshCloud(url)
             }
-            .preferredColorScheme(.light)
+            .preferredColorScheme(MarginNoteTheme.testAppearance)
             .alert("Database Error", isPresented: Binding(
                 get: { model.databaseErrorMessage != nil },
                 set: { if !$0 { model.databaseErrorMessage = nil } }

@@ -5484,3 +5484,7 @@ file integrity even when an older catalog has the wrong count.
 - Attach the initial deck load to a stable container. A Group with
   no enrolled rows may never run its task. Verify the first enrollment
   appears on the shelf and survives a restart.
+
+### Appearance across drawing backends
+- Let the system choose appearance. Resolve the shared semantic colors in the current environment, including graph CSS, map controls and UIKit bitmap drawing. Invalidate prepared and adjacent map tiles on a style change.
+- Keep PDF ink independent of the map surface. Check linear-light WCAG contrast in both schemes and inspect the isolated shelf, reader, note and action menu. Only the debug test wrapper and isolated simulator fixture honor TestAppearance.
