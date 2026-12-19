@@ -5335,6 +5335,18 @@ file integrity even when an older catalog has the wrong count.
   direct `Data` objects and dictionary values (`dict["NS.data"]` first,
   then other `Data` values) inside `$objects`.
 
+### OpenCloud multi-GB blob post-processing (HTTP 425) and zero-disk verification
+
+- **Trap** — After a multi-GB `PUT` (e.g. 1.8–2.7 GiB lecture videos),
+  OpenCloud performs asynchronous CIFS post-processing and returns
+  `HTTP 425 Too Early` on immediate read-back `GET` for tens of seconds,
+  exceeding a short 6-retry (~9.45 s) loop. Downloading multi-GB blobs to
+  `/tmp` during `verifyDigest` also spikes local disk usage by gigabytes.
+- **Rule** — Give `HTTP 425` an extended capped retry window (up to 120
+  attempts capped at 3 s) in `OpenCloud`, and stream read-back SHA-256
+  verification directly through `URLSessionDataDelegate` without writing
+  temporary files to disk.
+
 ### Graph search and Study links
 
 - Apply kind filters before counting degree or hiding orphans. Search

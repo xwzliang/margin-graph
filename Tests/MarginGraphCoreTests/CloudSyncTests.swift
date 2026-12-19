@@ -887,4 +887,23 @@ extension CloudSyncTests {
         let restored = try await server.get(key)
         XCTAssertEqual(restored, Data(book.title.utf8))
     }
+
+    func testOpenCloudRetryPolicyExtendsWaitForHTTP425PostProcessing() {
+        // HTTP 425 Too Early gets an extended retry window capped at 3s for multi-GB CIFS blobs.
+        XCTAssertEqual(OpenCloud.retryDelayMilliseconds(status: 425, attempt: 0), 150)
+        XCTAssertEqual(OpenCloud.retryDelayMilliseconds(status: 425, attempt: 1), 300)
+        XCTAssertEqual(OpenCloud.retryDelayMilliseconds(status: 425, attempt: 5), 3_000)
+        XCTAssertEqual(OpenCloud.retryDelayMilliseconds(status: 425, attempt: 60), 3_000)
+        XCTAssertEqual(OpenCloud.retryDelayMilliseconds(status: 425, attempt: 119), 3_000)
+        XCTAssertNil(OpenCloud.retryDelayMilliseconds(status: 425, attempt: 120))
+
+        // Standard transient errors keep the 6-attempt exponential backoff.
+        XCTAssertEqual(OpenCloud.retryDelayMilliseconds(status: 503, attempt: 0), 150)
+        XCTAssertEqual(OpenCloud.retryDelayMilliseconds(status: 503, attempt: 5), 4_800)
+        XCTAssertNil(OpenCloud.retryDelayMilliseconds(status: 503, attempt: 6))
+
+        // Non-retryable client errors fail immediately.
+        XCTAssertNil(OpenCloud.retryDelayMilliseconds(status: 404, attempt: 0))
+        XCTAssertNil(OpenCloud.retryDelayMilliseconds(status: 401, attempt: 0))
+    }
 }

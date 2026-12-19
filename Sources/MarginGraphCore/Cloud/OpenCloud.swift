@@ -117,6 +117,7 @@ protocol CloudTransport: Sendable {
     func put(_ data: Data, at key: String) async throws
     func putFile(_ url: URL, at key: String) async throws
     func downloadFile(at key: String, to destination: URL) async throws
+    func verifyDigest(_ digest: String, at key: String) async throws -> Bool
 }
 
 extension CloudTransport {
@@ -139,10 +140,35 @@ extension CloudTransport {
 
 // An optional, explicitly configured pin is scoped to this session and its exact host.
 // Never forward the app token through redirects, even to another HTTPS location.
-private final class CloudTLS: NSObject, URLSessionTaskDelegate, Sendable {
+private final class CloudTLS: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private final class DigestStream {
+        var hasher = SHA256()
+        var statusCode = 0
+        var continuation: CheckedContinuation<(Int, String), Error>?
+    }
+
     let host: String
     let pin: String
+    private let lock = NSLock()
+    private var streams: [Int: DigestStream] = [:]
+
     init(host: String, pin: String) { self.host = host; self.pin = pin }
+
+    func streamDigest(session: URLSession, request: URLRequest) async throws -> (Int, String) {
+        let task = session.dataTask(with: request)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let stream = DigestStream()
+                stream.continuation = continuation
+                lock.lock()
+                streams[task.taskIdentifier] = stream
+                lock.unlock()
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
@@ -162,6 +188,42 @@ private final class CloudTLS: NSObject, URLSessionTaskDelegate, Sendable {
               SecTrustEvaluateWithError(trust, nil) else { return (.cancelAuthenticationChallenge, nil) }
         return (.useCredential, URLCredential(trust: trust))
     }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        lock.lock()
+        if let stream = streams[dataTask.taskIdentifier] {
+            stream.statusCode = status
+        }
+        lock.unlock()
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        if let stream = streams[dataTask.taskIdentifier], stream.statusCode == 200 {
+            stream.hasher.update(data: data)
+        }
+        lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let stream = streams.removeValue(forKey: task.taskIdentifier)
+        lock.unlock()
+        guard let stream, let continuation = stream.continuation else { return }
+        stream.continuation = nil
+        if let error {
+            continuation.resume(throwing: error)
+        } else {
+            let digest = stream.statusCode == 200
+                ? stream.hasher.finalize().map { String(format: "%02x", $0) }.joined()
+                : ""
+            continuation.resume(returning: (stream.statusCode, digest))
+        }
+    }
 }
 
 protocol CloudDAV: CloudTransport {
@@ -171,6 +233,7 @@ protocol CloudDAV: CloudTransport {
 
 final class OpenCloud: CloudDAV {
     private let session: URLSession
+    private let delegate: CloudTLS
     private let root: URL
     private let folder: URL
     private let auth: String
@@ -189,11 +252,23 @@ final class OpenCloud: CloudDAV {
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 300
         config.timeoutIntervalForResource = 3600
-        session = URLSession(configuration: config,
-                             delegate: CloudTLS(host: root.host ?? "", pin: account.pin), delegateQueue: nil)
+        let tls = CloudTLS(host: root.host ?? "", pin: account.pin)
+        delegate = tls
+        session = URLSession(configuration: config, delegate: tls, delegateQueue: nil)
     }
 
     deinit { session.finishTasksAndInvalidate() }
+
+    /// OpenCloud can acknowledge PUT before a large CIFS blob finishes asynchronous
+    /// post-processing, returning HTTP 425 Too Early for tens of seconds on multi-GB files.
+    static func retryDelayMilliseconds(status: Int, attempt: Int) -> Int? {
+        if status == 425 {
+            guard attempt < 120 else { return nil }
+            return min(3_000, 150 << min(attempt, 5))
+        }
+        guard attempt < 6, [423, 429, 502, 503, 504].contains(status) else { return nil }
+        return 150 << attempt
+    }
 
     private func send(_ method: String, to url: URL, upload: CloudAssetSource? = nil,
                       download: URL? = nil) async throws -> Data {
@@ -206,7 +281,9 @@ final class OpenCloud: CloudDAV {
             request.httpBody = Data(#"<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>"#.utf8)
         }
         if upload != nil { request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type") }
-        for retry in 0...6 {
+        var retry = 0
+        var networkRetries = 0
+        while true {
             try Task.checkCancellation()
             do {
                 let result: (Data, URLResponse)
@@ -229,18 +306,47 @@ final class OpenCloud: CloudDAV {
                 if (method == "PROPFIND" && status == 207) || (method == "GET" && status == 200)
                     || (method == "MKCOL" && [200, 201, 204, 405].contains(status))
                     || (method == "PUT" && [200, 201, 204].contains(status)) { return result.0 }
-                // OpenCloud can acknowledge PUT before a CIFS blob is readable.
-                guard retry < 6, [425, 423, 429, 502, 503, 504].contains(status) else {
+                guard let delayMs = Self.retryDelayMilliseconds(status: status, attempt: retry) else {
                     throw CloudError.http(status)
                 }
+                retry += 1
+                try await Task.sleep(for: .milliseconds(delayMs))
             } catch let error as URLError {
-                guard retry < 6, [.timedOut, .networkConnectionLost, .notConnectedToInternet,
-                                  .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code)
+                guard networkRetries < 6, [.timedOut, .networkConnectionLost, .notConnectedToInternet,
+                                           .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code)
                 else { throw error }
+                let delayMs = 150 << networkRetries
+                networkRetries += 1
+                try await Task.sleep(for: .milliseconds(delayMs))
             }
-            try await Task.sleep(for: .milliseconds(150 << retry))
         }
-        throw CloudError.changed
+    }
+
+    func verifyDigest(_ digest: String, at key: String) async throws -> Bool {
+        var request = URLRequest(url: try object(key))
+        request.httpMethod = "GET"
+        request.setValue(auth, forHTTPHeaderField: "Authorization")
+        var retry = 0
+        var networkRetries = 0
+        while true {
+            try Task.checkCancellation()
+            do {
+                let (status, actual) = try await delegate.streamDigest(session: session, request: request)
+                if status == 200 { return actual == digest }
+                guard let delayMs = Self.retryDelayMilliseconds(status: status, attempt: retry) else {
+                    throw CloudError.http(status)
+                }
+                retry += 1
+                try await Task.sleep(for: .milliseconds(delayMs))
+            } catch let error as URLError {
+                guard networkRetries < 6, [.timedOut, .networkConnectionLost, .notConnectedToInternet,
+                                           .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code)
+                else { throw error }
+                let delayMs = 150 << networkRetries
+                networkRetries += 1
+                try await Task.sleep(for: .milliseconds(delayMs))
+            }
+        }
     }
 
     func listSpaces() async throws -> CloudSpaceDirectory {
