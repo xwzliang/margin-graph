@@ -36,7 +36,19 @@ Open **More Actions** (•••) for conversions, source navigation, cancellati
 and deletion. Edit the location beside a quote to cite a printed page or
 a timestamp. Editing a Study card’s citation label leaves its actual
 PDF or media position intact. Clear the label to restore the original
-location. Tap a tag to remove it or **+ tag** to add one.
+location. Tap a tag to filter the list, its **×** to remove it from the
+note or **+ tag** to find or create a tag. The **×** above the list clears
+the filter. Use **Sort Notes** to order matches by date, title or links.
+
+- Tap **Search library → Quick Switcher** or press **⌘K**. Type a title,
+  citation or action and tap the result. **↑**, **↓**, **Return** and
+  **Escape** work with a hardware keyboard. Search **Help** for workflows.
+- Tap the eye or press **⇧⌘P** to preview formatted text and follow links.
+  Tap the pencil to continue editing the same draft.
+- Choose **More Actions → Add to Review** on a saved Permanent or
+  Literature note. Open **Review → Zettel Notes** to reveal and rate it.
+- Open **Project Outline** to link and reorder notes. The arrows support
+  Undo and Redo. Use **Project Actions** to save a Markdown or Org draft.
 
 - **Fleeting** holds quick notes and untitled reading excerpts. Quick notes
   autosave after a short pause. Convert one to Permanent or Literature,
@@ -84,8 +96,8 @@ location. Tap a tag to remove it or **+ tag** to add one.
   **Fit Graph** recenters the visible nodes in either 2D or 3D.
 - With OpenCloud connected, use the cloud button in Notes to sync
   **Zettelkasten Notes** as one vault. This includes Fleeting and Project
-  notes, projects and embedded images. Removing a download keeps the
-  cloud copy and any images shared with other library content.
+  notes, project outlines, review schedules and embedded images. Removing
+  a download keeps the cloud copy and images shared with other content.
 - **Projects** groups working notes. The title is optional if there is
   content. The link picker offers notes in the current project and
   Permanent and Literature notes.

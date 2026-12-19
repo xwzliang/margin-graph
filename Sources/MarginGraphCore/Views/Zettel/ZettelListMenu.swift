@@ -16,6 +16,7 @@ struct ZettelListMenu: View {
     let dismiss: () -> Void
     @State private var catalog: [VaultTag]?
     @State private var query = ""
+    @ScaledMetric(relativeTo: .callout) private var fieldHeight: CGFloat = 44
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -32,7 +33,7 @@ struct ZettelListMenu: View {
                                     Text(order.rawValue)
                                     Spacer()
                                     if store.sort == order { Image(systemName: "checkmark") }
-                                }.padding(.horizontal, 12).frame(height: 44).contentShape(Rectangle())
+                                }.padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityAddTraits(store.sort == order ? .isSelected : [])
                         }
                     }
@@ -43,9 +44,10 @@ struct ZettelListMenu: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .padding(6)
-        .font(.system(size: 14, weight: .medium))
+        .font(.callout.weight(.medium))
         .foregroundStyle(MarginNoteTheme.Notes.teal)
         .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, dismiss)
         .task(id: store.graphRevision) {
             guard menu != .sort else { return }
             #if os(macOS)
@@ -82,14 +84,14 @@ struct ZettelListMenu: View {
                     ZettelTool("Apply Tag", "checkmark") { choose(query) }
                         .disabled(VaultTag.clean(query).isEmpty)
                 }
-            }.padding(.horizontal, 10).frame(height: 44)
+            }.padding(.horizontal, 10).frame(height: max(44, fieldHeight))
             Divider()
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if catalog == nil { ProgressView().padding(8) }
                     else if matches.isEmpty {
                         Text(adding ? "Enter a new tag" : "No matching tags").foregroundStyle(.secondary)
-                            .font(.callout).frame(height: 44)
+                            .font(.callout).frame(minHeight: 44)
                     }
                     ForEach(matches) { tag in
                         Button { choose(tag.name) } label: {
@@ -98,13 +100,15 @@ struct ZettelListMenu: View {
                                 Spacer()
                                 if !adding && store.tag == tag.name { Image(systemName: "checkmark") }
                                 Text("\(tag.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            }.padding(.horizontal, 10).frame(height: 44).contentShape(Rectangle())
+                            }.padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                            .accessibilityLabel("#" + tag.name).accessibilityValue(String(tag.count))
+                            .accessibilityLabel("#" + tag.name)
+                            .accessibilityValue(tag.count == 1 ? "1 note" : "\(tag.count) notes")
+                            .accessibilityAddTraits(!adding && store.tag == tag.name ? .isSelected : [])
                             .accessibilityIdentifier((adding ? "suggest." : "filter.") + tag.name)
                     }
                 }
-            }.frame(height: min(max(0, height - 58), 44 * CGFloat(min(7, max(matches.count, 1)))))
+            }.frame(height: min(max(0, height - max(44, fieldHeight) - 14), 44 * CGFloat(min(7, max(matches.count, 1)))))
         }
     }
 

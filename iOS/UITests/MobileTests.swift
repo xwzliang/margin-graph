@@ -7525,6 +7525,10 @@ extension MobileTests {
     search.typeText("mirror")
     let result = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Set up a mirror'")).firstMatch
     XCTAssertTrue(result.waitForExistence(timeout: 5), app.debugDescription)
+    captureNotebookShelf("Workflow search")
+    search.typeText("\n")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(result.isHittable && app.frame.contains(result.frame), app.debugDescription)
     captureNotebookShelf("Workflow guide")
     help.buttons.firstMatch.tap()
     XCTAssertTrue(book.waitForExistence(timeout: 5))
@@ -13607,6 +13611,28 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testAccessibleQuickSwitcher() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleZettelConnections",
+                           "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+    app.launch()
+    XCTAssertTrue(app.buttons["book-Field notes"].firstMatch.waitForExistence(timeout: 12))
+    app.typeKey(.command, modifierFlags: [])
+    app.typeKey("k", modifierFlags: .command)
+    let search = app.textFields["Search library and actions"].firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 6), app.debugDescription)
+    let action = app.buttons["New Fleeting Note, Action"].firstMatch
+    XCTAssertTrue(action.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(action.isSelected && action.isHittable && app.frame.contains(action.frame))
+    let close = app.buttons["Close Quick Switcher"].firstMatch
+    XCTAssertTrue(close.isHittable && app.frame.contains(close.frame))
+    captureNotebookShelf("Quick Switcher with accessibility text")
+    close.tap()
+    XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+  }
+
   func testQuickSwitcher() {
     continueAfterFailure = false
     let app = XCUIApplication()

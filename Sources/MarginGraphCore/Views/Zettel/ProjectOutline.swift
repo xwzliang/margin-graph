@@ -207,14 +207,17 @@ struct ProjectOutline: View {
                     }
                 }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint(adding ? "Add to outline" : "Open in Notes")
+                .accessibilityValue(adding ? "" : "\(index + 1) of \(snapshot.notes.count)")
             if !adding {
                 HStack {
-                    Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
+                    Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary).accessibilityHidden(true)
                     Spacer()
-                    ZettelTool("Move Up", "arrow.up") { change(snapshot, .move(index, -1)) }.disabled(index == 0)
+                    ZettelTool("Move Up", "arrow.up") { change(snapshot, .move(index, -1)) }
+                        .accessibilityValue(preview.title).disabled(index == 0)
                     ZettelTool("Move Down", "arrow.down") { change(snapshot, .move(index, 1)) }
-                        .disabled(index + 1 == snapshot.notes.count)
+                        .accessibilityValue(preview.title).disabled(index + 1 == snapshot.notes.count)
                     ZettelTool("Remove from Project", "minus.circle") { change(snapshot, .remove(index)) }
+                        .accessibilityValue(preview.title)
                 }
             }
         }.padding(12).background(MarginNoteTheme.raised, in: RoundedRectangle(cornerRadius: 12))

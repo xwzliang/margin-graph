@@ -61,7 +61,16 @@ shares it with the currently displayed folder.
 Books, notebooks, decks, bibliography entries and Zettel vaults sync only
 within the chosen cloud library. Even the same citation key or vault ID
 in another folder has a separate history. Selecting the Zettel vault
-syncs all notes, projects and their images in the local library.
+syncs all notes, project outlines, embedded images and Zettel review
+schedules in the local library. Enroll a note with **Add to Review**.
+Sync the vault after rating it so other devices see the next due date.
+
+When a notebook references an image missing locally, **Sync Now** looks
+for a matching copy in the selected cloud library and checks its SHA-256
+digest before restoring it. If the error names a notebook and image,
+sync the device holding the original or restore the image from backup.
+Sync preserves the reference and rejects a corrupt download.
+
 Reserve `main` for personal use. Agent tests use the built-in `testing`
 library and its matching `testing/` folder or isolated disposable fixtures.
 
@@ -126,8 +135,10 @@ swift build --product margingraph-org-sync
 - By default an unreadable document stops the upload during preflight.
   With `--skip-missing-files`, the summary lists those paths under
   `skippedMissingFiles`. Related notebooks still upload. Restore the files
-  and rerun to include the books. Missing notebook images are separate
-  errors and require restoring the image.
+  and rerun to include the books. For a missing notebook image,
+  the uploader checks for a verified copy in the same cloud library.
+  If none is available, restore the image before retrying. The read-only
+  uploader does not repair the local notebook.
 - Progress goes to stderr. With `--json`, stdout contains the summary.
   Counts refer to catalog items, so all Zettel notes count as one vault.
   The command exits nonzero on failure. A failed batch and remaining

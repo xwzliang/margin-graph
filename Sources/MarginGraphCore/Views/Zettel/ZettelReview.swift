@@ -128,9 +128,10 @@ struct ZettelFlashcardReviewView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                Text("Zettel Notes").font(.headline)
+                Text("Zettel Notes").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("\(index) / \(queue.count)").monospacedDigit()
+                    .accessibilityLabel("\(index) of \(queue.count) reviewed")
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).frame(minHeight: 44)
             }
             Divider()
@@ -144,7 +145,7 @@ struct ZettelFlashcardReviewView: View {
                             Text(note.kind.rawValue.capitalized).zettelBadge()
                             if let key = note.citationKey { Text(key).lineLimit(1) }
                         }.font(.subheadline).foregroundStyle(MarginNoteTheme.Notes.teal)
-                        Text(note.title).font(.title2.weight(.semibold)).lineSpacing(4)
+                        Text(note.title).font(.title2.weight(.semibold)).lineSpacing(4).accessibilityAddTraits(.isHeader)
                         if revealed {
                             if !note.excerpt.isEmpty {
                                 Text(note.excerpt).font(.system(.body, design: .serif)).lineSpacing(5)
@@ -200,7 +201,7 @@ struct ZettelFlashcardReviewView: View {
                     index += 1
                 } catch { failure = error.localizedDescription }
             } label: {
-                Text(grade.title).frame(minWidth: 44, minHeight: 34)
+                Text(grade.title).frame(minWidth: 44, minHeight: 44)
             }.buttonStyle(.bordered).tint(grade == .again ? .red : MarginNoteTheme.Notes.teal)
         }
     }

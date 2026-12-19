@@ -28,6 +28,25 @@ On the shelves, use **⌘1** for Document, **⌘2** for Study, **⌘3** for Note
 in the **Workspace** menu. Inside a reader, **⌘1** through **⌘4** switch
 layouts. PDF zoom uses **⌘+**, **⌘−** and **⌘0** on Mac.
 
+Press **⌘K** to search documents, notebooks, notes, references and actions.
+Use **↑** and **↓** to select a result, **Return** to open it or **Esc** to
+close the switcher. Open **Help** and search **Shortcuts & Workflows**
+for a specific task, such as distilling a highlight or syncing an Org file.
+
+## Working with Notes
+
+- Click a tag to filter the current list. Combine it with search and use
+  **Sort Notes** to browse by update time, creation time, title or number
+  of links. Clear the active tag with **×** or **Esc**.
+- Press **⇧⌘P** to preview a draft with formatted prose, images and links.
+  Press the same keys again to continue editing.
+- Choose **More Actions → Add to Review** on a saved Permanent or Literature
+  note. Open **Review → Zettel Notes**, recall the details from the abstract,
+  then choose **Show Answer** and rate your recall.
+- Open **Project Outline** beside a project. Link notes with **+** and move
+  them with the arrows. **Project Actions** exports the ordered manuscript
+  as Markdown or Org. Removing an entry keeps the original note.
+
 ## Reading in Document Only
 
 In Split View or Three View, open the document’s three-dot menu and

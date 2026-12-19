@@ -399,7 +399,7 @@ public struct ZettelWorkspace: View {
                     HStack(spacing: 7) {
                         Text("#" + tag).lineLimit(1)
                         Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                    }.font(.system(size: 13, weight: .medium)).zettelBadge()
+                    }.font(.subheadline.weight(.medium)).zettelBadge()
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(.horizontal, 12).foregroundStyle(MarginNoteTheme.Notes.teal)
                     .accessibilityLabel("Clear #" + tag)
@@ -544,7 +544,7 @@ public struct ZettelWorkspace: View {
                     ForEach(Array(note.tags.prefix(2).enumerated()), id: \.offset) { _, value in
                         Button { store.filter(tag: value) } label: {
                             Text("#" + VaultTag.clean(value)).lineLimit(1)
-                                .font(.system(size: 12, weight: .medium)).zettelBadge()
+                                .font(.caption.weight(.medium)).zettelBadge()
                                 #if os(iOS)
                                 .frame(minWidth: 44, minHeight: 44)
                                 #else
@@ -552,6 +552,7 @@ public struct ZettelWorkspace: View {
                                 #endif
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
+                            .accessibilityHint("Filter notes by this tag")
                     }
                     Spacer(minLength: 0)
                 }.padding(.leading, 40).padding(.trailing, 12).padding(.bottom, 5)

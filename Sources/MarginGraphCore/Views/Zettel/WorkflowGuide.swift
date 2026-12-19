@@ -68,25 +68,35 @@ struct GuideTopic: Identifiable, Sendable {
 }
 
 public struct WorkflowGuide: View {
+    @State private var compact = false
     @State private var query = ""
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.dismiss) private var dismiss
 
     public init() {}
 
     public var body: some View {
         let results = GuideTopic.matching(query)
+        let stepLayout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
         VStack(spacing: 0) {
-            HStack {
-                Text("Shortcuts & Workflows").font(.system(.title2, design: .serif).weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                #if os(macOS)
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-                #endif
-            }.padding()
+            if !compact {
+                HStack {
+                    Text("Shortcuts & Workflows").font(.system(.title2, design: .serif).weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    #if os(macOS)
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                    #endif
+                }.padding()
+            }
             TextField("Search the guide", text: $query).focused($focused)
-                .textFieldStyle(.roundedBorder).padding(.horizontal).padding(.bottom, 12)
+                .textFieldStyle(.roundedBorder).padding(.horizontal).padding(.bottom, compact ? 4 : 12)
+                #if os(iOS)
+                .submitLabel(.search).onSubmit { focused = false }
+                #endif
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
@@ -100,9 +110,9 @@ public struct WorkflowGuide: View {
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(topic.steps) { step in
                                 VStack(alignment: .leading, spacing: 5) {
-                                    HStack(alignment: .firstTextBaseline) {
+                                    stepLayout {
                                         Text(step.id).font(.body.weight(.semibold))
-                                        Spacer()
+                                        if !textSize.isAccessibilitySize { Spacer() }
                                         if !step.keys.isEmpty {
                                             Text(step.keys).font(.callout.monospaced())
                                                 .padding(5).background(MarginNoteTheme.control, in: RoundedRectangle(cornerRadius: 5))
@@ -112,15 +122,16 @@ public struct WorkflowGuide: View {
                                         .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                                 }.accessibilityElement(children: .combine)
                             }
-                        }.padding(16).background(MarginNoteTheme.raised, in: RoundedRectangle(cornerRadius: 12))
+                        }.padding(compact ? 6 : 16).background(MarginNoteTheme.raised, in: RoundedRectangle(cornerRadius: 12))
                     }
-                }.padding()
+                }.padding(.horizontal).padding(.vertical, compact ? 4 : 16)
             }.id(query)
         }.foregroundStyle(MarginNoteTheme.Notes.ink).background(MarginNoteTheme.Notes.paper)
         #if os(macOS)
         .frame(width: 600, height: 570)
         .onAppear { focused = true }
         #else
+        .onGeometryChange(for: Bool.self) { $0.size.height < 260 } action: { compact = $0 }
         .scrollDismissesKeyboard(.interactively)
         #endif
     }

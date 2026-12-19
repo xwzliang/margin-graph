@@ -103,6 +103,7 @@ private struct QuickSwitcher: View {
     let references: @MainActor () async -> [BibTeXEntry]
     let perform: (QuickDestination) -> Void
     @Environment(\.marginCloud) private var cloud
+    @Environment(\.dynamicTypeSize) private var textSize
     @FocusState private var focused: Bool
     @State private var query = ""
     @State private var loadedQuery = ""
@@ -141,7 +142,7 @@ private struct QuickSwitcher: View {
                         Button { presented = false } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain).appTooltip("Close Quick Switcher (Esc)").keyboardShortcut(.cancelAction)
+                        }.buttonStyle(.plain).appTooltip("Close Quick Switcher", shortcut: "Esc").keyboardShortcut(.cancelAction)
                     }.padding(.leading, 16).padding(.trailing, 4).padding(.vertical, 5)
                     Divider()
                     results
@@ -151,6 +152,7 @@ private struct QuickSwitcher: View {
                 .background(MarginNoteTheme.Notes.paper)
                 .clipShape(RoundedRectangle(cornerRadius: 15)).shadow(color: .black.opacity(0.2), radius: 12)
                 .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape) { presented = false }
             }.frame(width: geometry.size.width, height: geometry.size.height)
         }
         .onAppear { focused = true }
@@ -177,7 +179,9 @@ private struct QuickSwitcher: View {
     private struct Search: Equatable { let query: String; let count: Int }
 
     private var results: some View {
-        ScrollViewReader { proxy in
+        let stacked = textSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 2) {
                     if matches.isEmpty {
@@ -186,25 +190,29 @@ private struct QuickSwitcher: View {
                     ForEach(matches.indices, id: \.self) { index in
                         let match = matches[index]
                         Button { choose(match) } label: {
-                            HStack {
+                            layout {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(match.title).font(.body.weight(.medium)).lineLimit(1)
+                                    Text(match.title).font(.body.weight(.medium)).lineLimit(stacked ? 2 : 1)
                                     if !match.subtitle.isEmpty {
                                         Text(match.subtitle).font(.callout).lineLimit(1)
                                             .foregroundStyle(MarginNoteTheme.Notes.muted)
                                     }
                                 }
-                                Spacer(minLength: 4)
+                                if !stacked { Spacer(minLength: 4) }
                                 Text(match.kind).font(.caption.weight(.medium))
                                     .foregroundStyle(MarginNoteTheme.Notes.teal)
                                     .padding(.horizontal, 8).padding(.vertical, 3)
                                     .background(MarginNoteTheme.Notes.teal.opacity(0.1), in: Capsule())
                             }
+                            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44)
                             .background(MarginNoteTheme.Notes.teal.opacity(selected == index ? 0.15 : 0),
                                         in: RoundedRectangle(cornerRadius: 8))
                             .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(selected == index ? .isSelected : [])
+                        }.buttonStyle(.plain)
+                            .accessibilityLabel(match.title + ", " + match.kind)
+                            .accessibilityValue(match.subtitle)
+                            .accessibilityAddTraits(selected == index ? .isSelected : [])
                     }
                 }.padding(7)
             }

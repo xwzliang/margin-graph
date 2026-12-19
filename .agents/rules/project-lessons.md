@@ -5500,3 +5500,9 @@ file integrity even when an older catalog has the wrong count.
 ### Help and compact reader controls
 - Keep the sidebar question mark, library menu and Help command connected to the same searchable guide. Check that a real query returns a workflow on both mobile sizes.
 - Reserve room for the zoom controls before placing the overview. If the preferred card toolbar top extends past the last legal origin, honor the bottom edge. Fit scrollable contents and bookmark lists to the reader pane.
+
+### Dynamic Type and VoiceOver in shared panels
+
+Keep the outer viewport bounded and scrollable. Give rows minimum heights so scaled text can wrap, and stack secondary labels at accessibility sizes. Use a stable action label for repeated controls such as Move Up and expose the affected title as the accessibility value. Exercise both touch and ⌘K in isolated simulator tests. In short landscape windows, scroll the shelf sidebar to reveal a control before checking its hit target and window bounds.
+
+- In a landscape phone window, XCTest can find a guide result underneath the keyboard. Use the available height to reclaim header space, dismiss the keyboard on Search, and check result visibility after submission.

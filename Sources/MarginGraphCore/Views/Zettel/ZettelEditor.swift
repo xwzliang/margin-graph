@@ -65,6 +65,7 @@ struct ZettelEditor: View {
 
     @State private var menuHeight: CGFloat = 0
     @Binding var menu: NotesMenu?
+    @ScaledMetric(relativeTo: .body) private var proseSize: CGFloat = 15.5
     let filterTag: (String) -> Void
     @State private var attemptedSave = false
     @State private var editedTitle = false
@@ -311,7 +312,7 @@ struct ZettelEditor: View {
                     .focused($focus, equals: .location)
             }.font(.system(size: 12, weight: .medium))
             TextField("Excerpt", text: $draft.note.excerpt, axis: .vertical)
-                .textFieldStyle(.plain).font(.system(size: 15.5, design: .serif)).lineSpacing(5)
+                .textFieldStyle(.plain).font(.system(size: proseSize, design: .serif)).lineSpacing(5)
                 .foregroundStyle(MarginNoteTheme.Notes.ink)
                 .focused($focus, equals: .excerpt).accessibilityLabel("Excerpt")
                 .fixedSize(horizontal: false, vertical: true)
@@ -384,7 +385,7 @@ struct ZettelEditor: View {
                             .focused($focus, equals: .body)
                             .accessibilityLabel(fleeting ? "Quick Note" : project ? "Content" : "Detail")
                     }
-                    .font(.system(size: 15.5)).lineSpacing(5)
+                    .font(.system(size: proseSize)).lineSpacing(5)
                     .padding(10).background(MarginNoteTheme.raised.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
             }
         }
@@ -414,7 +415,7 @@ struct ZettelEditor: View {
             }.buttonStyle(.plain).accessibilityLabel("Add tag")
                 .anchorPreference(key: NotesMenuAnchor.self, value: .bounds) { menu == .addTag ? $0 : nil }
             Spacer(minLength: 0)
-        }.font(.system(size: 12, weight: .medium)).foregroundStyle(MarginNoteTheme.Notes.teal)
+        }.font(.caption.weight(.medium)).foregroundStyle(MarginNoteTheme.Notes.teal)
     }
 }
 
