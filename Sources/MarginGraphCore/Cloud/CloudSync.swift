@@ -68,6 +68,7 @@ actor CloudSync {
     private var state: Subscriptions
     private var running = false
     private let stateURL: URL
+    nonisolated var storage: URL { stateURL.deletingLastPathComponent() }
 
     init(library: CloudLibrary, transport: any CloudTransport) throws {
         var library = library

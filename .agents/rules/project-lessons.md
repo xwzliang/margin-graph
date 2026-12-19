@@ -4881,6 +4881,20 @@ file integrity even when an older catalog has the wrong count.
 
 ## Selective OpenCloud sync
 
+- A DAV response can include owner hrefs and multiple property statuses.
+  Request `resourcetype`, pair it with the direct response href and split
+  the encoded path before decoding a single child. A collection may lack
+  a trailing slash. Never feed collection names to the object catalog.
+- A new sync writes `subscriptions.json` even with no selections. Resolve
+  the binding before creating an engine. Only an existing local root state
+  permits automatic legacy binding. Keep the database identity stable
+  across alias changes and scope both the transport and merge bases to
+  the chosen folder. Compare managed bibliography URLs by path because
+  every space uses the same filename.
+- A UI-test wrapper can remember a personal startup library even when the
+  built-in catalog is available. Check its defaults before launch and use
+  the built-in testing snapshot for automated layout checks.
+
 - Write changed `card.<UUID>.title` fields as JSON bytes in one Automerge
   register assignment. Continue reading legacy Text values without
   rewriting untouched cards. Test both peer orders and verify the

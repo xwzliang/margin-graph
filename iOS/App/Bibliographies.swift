@@ -158,6 +158,13 @@ struct BibliographyFile: Sendable {
     return (target, loaded)
   }
 
+  // Separate cloud libraries each have a file named OpenCloud.bib.
+  func contains(_ url: URL) -> Bool {
+    tabs.contains { tab in
+      (try? tab.resolve(urls[tab.id]).standardizedFileURL) == url.standardizedFileURL
+    }
+  }
+
   func open(_ url: URL, replacing id: UUID? = nil) async throws {
     let (target, loaded) = try await loadTab(url, replacing: id)
     active = target

@@ -31,6 +31,49 @@ Treat the file as a password. Only import profiles you trust.
    blank. The app rejects redirects. Check Local Network permissions and
    name resolution if the service works in Terminal but the app times out.
 
+## Choose a cloud library
+
+Use one connection per device. Point it at the common WebDAV root, for
+example `https://daily.local:9200/remote.php/dav/files/margin-graph/margin-graph/`.
+Each cloud library has its own subfolder, such as `main/` or `testing/`.
+
+1. Open the local library on the Mac, iPhone or iPad. In **Document**,
+   open the cloud button. **Choose Cloud Library** lists existing folders.
+   **Recommended** means the folder matches the local display name,
+   ignoring case. No folder is selected automatically for a new library.
+2. Choose the matching folder or enter a name under **Create New Cloud
+   Library** and choose **Create & Use**. Use **Refresh** to find folders
+   another device created. Opening the panel from an item brings you back
+   to that item after you choose the folder.
+3. On each other device, open a separate local library for the same
+   collection and select the same cloud folder. Use **Cloud Only** to
+   choose downloads. Repeat for each local library. Renaming a local
+   library leaves its binding intact.
+
+The **Cloud Library** bar identifies the active folder. **Switch…** changes
+the binding for this local library. Each folder keeps its own subscriptions,
+catalog, merge history and downloaded bibliography. Switching keeps local
+files and remote copies. Returning to a folder resumes its selections.
+The local database still contains your existing items, so keep separate
+local libraries for separate collections. Selecting an item for sync
+shares it with the currently displayed folder.
+
+Books, notebooks, decks, bibliography entries and Zettel vaults sync only
+within the chosen cloud library. Even the same citation key or vault ID
+in another folder has a separate history. Selecting the Zettel vault
+syncs all notes, projects and their images in the local library.
+Reserve `main` for personal use. Agent tests use the built-in `testing`
+library and its matching `testing/` folder or isolated disposable fixtures.
+
+### Existing single-folder installations
+
+A local library with an existing root-level `subscriptions.json` keeps
+**Root (Legacy)** on upgrade. Its selections, merge bases and downloads
+stay in place without a new download. New devices see this option only
+if the root contains legacy sync objects. Choose it explicitly to join
+that older collection. Switching to a named folder leaves the old
+collection intact. Unbound libraries do no background sync.
+
 ## Choose what to sync
 
 - Use the arrow under a cover and choose **Sync to Cloud**. Each local
@@ -110,7 +153,9 @@ created notebooks with the same title are distinct.
 Run `swift test --filter CloudSyncTests` for the in-memory tests. To include
 network tests set `MG_DAV_TEST_PROFILE` to a connection file targeting a
 new, empty, disposable WebDAV subfolder. The tests leave sample objects
-in that folder. For the simulator-only `StudyTests/testOpenCloudFromMac`,
+in that folder and create a disposable child folder for the named-space
+round trip. Never use personal credentials or the personal cloud library.
+For the simulator-only `StudyTests/testOpenCloudFromMac`,
 copy that same profile to the installed app's `Library/Caches/CloudStudyTest.json`
 after running the Mac tests. The debug simulator launch arguments
 `-isolatedStudyTest -emptyShelf -cloudStudyTest` use the fixture with a

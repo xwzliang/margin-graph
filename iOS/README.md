@@ -4,6 +4,24 @@ Open `iOS/MarginGraph.xcodeproj` in Xcode and choose the MarginGraph scheme.
 The app targets iOS and iPadOS 17 or later. Select your development team for
 device builds. The Mac app still builds through Swift Package Manager.
 
+## OpenCloud libraries
+
+Connect once per device to the same WebDAV root as the Mac. Open each
+local library and tap the cloud in **Document**. In **Choose Cloud
+Library**, select its matching subfolder or enter a new name and tap
+**Create & Use**. **Recommended** follows the local display name.
+New libraries stay idle until you choose. **Cloud Only** lets you
+download individual items from that folder.
+
+Keep separate local libraries for separate cloud libraries. Personal
+`main` belongs with `main/`. Agent tests use `testing` with `testing/`
+or isolated fixtures. Books, notebooks, decks, bibliographies and Zettel
+vaults stay isolated by cloud folder. **Switch…** keeps local files and
+cloud copies and restores the selected folder’s subscriptions. Existing
+single-folder installations keep **Root (Legacy)** and their downloads.
+On a new device, choose that option only to join an existing root catalog.
+See [OpenCloud setup and switching](../docs/opencloud.md).
+
 ## Notes
 
 Tap the bolt on the shelf or **Quick Fleeting Capture** in Notebook

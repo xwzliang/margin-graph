@@ -298,9 +298,7 @@ final class MindMapTests: XCTestCase {
 
     @MainActor
     func testAhrensRenderedCardsFitReservedLayout() throws {
-        let url = URL(fileURLWithPath: "/Volumes/omv/backups/marginnote/main/MarginGraph.sqlite")
-        guard FileManager.default.fileExists(atPath: url.path) else { throw XCTSkip("Main library unavailable") }
-        let db = try Database.testSnapshot(of: url)
+        let db = try Database.testCatalog()
         let cards = NoteCard.filterMarginNoteDocumentRootCard(from: try db.cardsForTopic(id: UUID(uuidString: "98F0B1A7-DC0E-4CF3-8888-9649AC9F3E94")!))
         guard !cards.isEmpty else { throw XCTSkip("Ahrens notebook unavailable") }
         for card in cards where card.highlightPicHash == nil {
@@ -1363,23 +1361,18 @@ final class MindMapTests: XCTestCase {
                 }
             }
         }
-        // Test ALL topics in OMV and local database for layout overlaps
-        let omvURL = URL(fileURLWithPath: "/Volumes/omv/backups/marginnote/main/MarginGraph.sqlite")
-        let dbsToTest = [dbURL, omvURL].filter { FileManager.default.fileExists(atPath: $0.path) }
-        for dbPath in dbsToTest {
-            let currentDB = try Database.testSnapshot(of: dbPath)
-            let allTopics = try currentDB.allTopics()
-            for t in allTopics {
-                let topicCards = try currentDB.cardsForTopic(id: t.id)
-                guard topicCards.count > 1 else { continue }
-                let filteredCards = NoteCard.filterMarginNoteDocumentRootCard(from: topicCards)
-                let res = TreeLayout.layout(cards: filteredCards)
-                let frames = res.visibleCardIDs.compactMap { res.frames[$0] }
-                for i in 0..<frames.count {
-                    for j in (i + 1)..<frames.count {
-                        if frames[i].intersects(frames[j]) {
-                            XCTFail("Overlap in DB \(dbPath.lastPathComponent), topic '\(t.title)' (\(t.id)): \(frames[i]) intersects \(frames[j])")
-                        }
+        // Exercise every topic in the built-in testing snapshot.
+        let allTopics = try db.allTopics()
+        for t in allTopics {
+            let topicCards = try db.cardsForTopic(id: t.id)
+            guard topicCards.count > 1 else { continue }
+            let filteredCards = NoteCard.filterMarginNoteDocumentRootCard(from: topicCards)
+            let res = TreeLayout.layout(cards: filteredCards)
+            let frames = res.visibleCardIDs.compactMap { res.frames[$0] }
+            for i in 0..<frames.count {
+                for j in (i + 1)..<frames.count {
+                    if frames[i].intersects(frames[j]) {
+                        XCTFail("Overlap in DB \(dbURL.lastPathComponent), topic '\(t.title)' (\(t.id)): \(frames[i]) intersects \(frames[j])")
                     }
                 }
             }
@@ -1572,39 +1565,33 @@ final class MindMapTests: XCTestCase {
             }
         }
 
-        // 2. Real Ahrens topic verification (from local and/or OMV external library)
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let localDBURL = appSupport.appendingPathComponent("MarginGraph/MarginGraph.sqlite")
-        let omvDBURL = URL(fileURLWithPath: "/Volumes/omv/backups/marginnote/main/MarginGraph.sqlite")
+        // 2. Real Ahrens topic in the built-in testing snapshot, when available.
+        let snapshot = try Database.testCatalog()
+        let ahrensTopicID = UUID(uuidString: "98F0B1A7-DC0E-4CF3-8888-9649AC9F3E94")!
+        let ahrensCards = try snapshot.cardsForTopic(id: ahrensTopicID)
+        guard !ahrensCards.isEmpty else { return }
 
-        for dbURL in [localDBURL, omvDBURL] where FileManager.default.fileExists(atPath: dbURL.path) {
-            let db = try Database.testSnapshot(of: dbURL)
-            let ahrensTopicID = UUID(uuidString: "98F0B1A7-DC0E-4CF3-8888-9649AC9F3E94")!
-            let cards = try db.cardsForTopic(id: ahrensTopicID)
-            guard !cards.isEmpty else { continue }
+        let filteredAhrens = NoteCard.filterMarginNoteDocumentRootCard(from: ahrensCards)
+        let rootUUID = UUID(uuidString: "58A37CCB-B508-4F34-8109-F0FA6F679895")!
+        XCTAssertFalse(filteredAhrens.contains(where: { $0.id == rootUUID }), "Ahrens root card must be ignored in testing")
 
-            let filteredAhrens = NoteCard.filterMarginNoteDocumentRootCard(from: cards)
-            let rootUUID = UUID(uuidString: "58A37CCB-B508-4F34-8109-F0FA6F679895")!
-            XCTAssertFalse(filteredAhrens.contains(where: { $0.id == rootUUID }), "Ahrens root card must be ignored in DB \(dbURL.lastPathComponent)")
+        let ahrensLayout = TreeLayout.layout(cards: filteredAhrens)
+        let visible = ahrensLayout.visibleCardIDs.compactMap { ahrensLayout.frames[$0] }
+        XCTAssertGreaterThan(visible.count, 500, "Ahrens topic must have > 500 visible cards in mindmap")
 
-            let ahrensLayout = TreeLayout.layout(cards: filteredAhrens)
-            let visible = ahrensLayout.visibleCardIDs.compactMap { ahrensLayout.frames[$0] }
-            XCTAssertGreaterThan(visible.count, 500, "Ahrens topic must have > 500 visible cards in mindmap")
+        var links = try snapshot.linksForTopic(id: ahrensTopicID)
+        let filteredIDs = Set(filteredAhrens.map(\.id))
+        links.removeAll { !filteredIDs.contains($0.sourceCardId) || !filteredIDs.contains($0.targetCardId) }
 
-            var links = try db.linksForTopic(id: ahrensTopicID)
-            let filteredIDs = Set(filteredAhrens.map(\.id))
-            links.removeAll { !filteredIDs.contains($0.sourceCardId) || !filteredIDs.contains($0.targetCardId) }
-
-            var overlapCount = 0
-            for i in 0..<visible.count {
-                for j in (i + 1)..<visible.count {
-                    if visible[i].intersects(visible[j]) {
-                        overlapCount += 1
-                    }
+        var overlapCount = 0
+        for i in 0..<visible.count {
+            for j in (i + 1)..<visible.count {
+                if visible[i].intersects(visible[j]) {
+                    overlapCount += 1
                 }
             }
-            XCTAssertEqual(overlapCount, 0, "Found \(overlapCount) overlapping card pairs in Ahrens topic mindmap in \(dbURL.lastPathComponent)!")
         }
+        XCTAssertEqual(overlapCount, 0, "Found \(overlapCount) overlapping card pairs in Ahrens topic mindmap in testing!")
     }
 }
 

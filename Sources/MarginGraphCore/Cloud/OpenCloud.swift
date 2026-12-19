@@ -46,6 +46,49 @@ public struct CloudAccount: Codable, Equatable, Sendable {
     }
 }
 
+enum CloudLibrarySpace: Codable, Hashable, Sendable {
+    case named(String)
+    case legacyRoot
+
+    var title: String {
+        switch self {
+        case .named(let name): name
+        case .legacyRoot: "Root (Legacy)"
+        }
+    }
+
+    static func validatedName(_ raw: String) throws -> String {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 64, !name.hasPrefix("."), !name.contains(".."),
+              !name.lowercased().hasPrefix("mg1-"),
+              raw.rangeOfCharacter(from: .controlCharacters.union(CharacterSet(charactersIn: "/\\:"))) == nil else {
+            throw CloudError.invalid("Use 1–64 characters. Avoid /, \\, :, .., control characters and names starting with . or mg1-.")
+        }
+        return name
+    }
+
+    static func suggestedName(from localLibraryName: String) -> String {
+        if let valid = try? validatedName(localLibraryName) { return valid }
+        let parts = localLibraryName.components(separatedBy: .controlCharacters.union(CharacterSet(charactersIn: "/\\:.")))
+        var name = parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: "-")
+        if name.lowercased().hasPrefix("mg1-") { name = "Library-" + name }
+        return (try? validatedName(String(name.prefix(64)))) ?? "Library"
+    }
+
+    func validated() throws -> Self {
+        switch self {
+        case .legacyRoot: .legacyRoot
+        case .named(let name): .named(try Self.validatedName(name))
+        }
+    }
+}
+
+struct CloudSpaceDirectory: Equatable, Sendable {
+    var names: [String] = []
+    var hasLegacyObjects = false
+}
+
 protocol CloudTransport: Sendable {
     func list() async throws -> Set<String>
     func get(_ key: String) async throws -> Data
@@ -79,13 +122,24 @@ private final class CloudTLS: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
-final class OpenCloud: CloudTransport {
+protocol CloudDAV: CloudTransport {
+    func listSpaces() async throws -> CloudSpaceDirectory
+    func createSpace(_ name: String) async throws
+}
+
+final class OpenCloud: CloudDAV {
     private let session: URLSession
     private let root: URL
+    private let folder: URL
     private let auth: String
 
-    init(_ account: CloudAccount) throws {
-        root = try account.validatedURL()
+    init(_ account: CloudAccount, space: CloudLibrarySpace = .legacyRoot) throws {
+        let url = try account.validatedURL()
+        root = url.hasDirectoryPath ? url : url.appendingPathComponent("", isDirectory: false)
+        switch try space.validated() {
+        case .legacyRoot: folder = root
+        case .named(let name): folder = root.appendingPathComponent(name, isDirectory: true)
+        }
         auth = "Basic " + Data((account.username + ":" + account.token).utf8).base64EncodedString()
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
@@ -98,15 +152,14 @@ final class OpenCloud: CloudTransport {
 
     deinit { session.finishTasksAndInvalidate() }
 
-    private func send(_ method: String, key: String = "", data: Data? = nil) async throws -> Data {
-        guard !key.contains("/"), key != "..", key != "." else { throw CloudError.invalid("Invalid cloud object name.") }
-        var request = URLRequest(url: key.isEmpty ? root : root.appendingPathComponent(key))
+    private func send(_ method: String, to url: URL, data: Data? = nil) async throws -> Data {
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue(auth, forHTTPHeaderField: "Authorization")
         if method == "PROPFIND" {
             request.setValue("1", forHTTPHeaderField: "Depth")
             request.setValue("application/xml", forHTTPHeaderField: "Content-Type")
-            request.httpBody = Data(#"<propfind xmlns="DAV:"><prop><getetag/></prop></propfind>"#.utf8)
+            request.httpBody = Data(#"<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>"#.utf8)
         }
         for retry in 0...6 {
             let result: (Data, URLResponse)
@@ -124,6 +177,7 @@ final class OpenCloud: CloudTransport {
             }
             let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
             if (method == "PROPFIND" && status == 207) || (method == "GET" && status == 200)
+                || (method == "MKCOL" && [200, 201, 204, 405].contains(status))
                 || (method == "PUT" && [200, 201, 204].contains(status)) { return result.0 }
             // OpenCloud acknowledges PUT before the blob becomes readable on CIFS.
             guard [425, 423, 429, 503].contains(status), retry < 6 else { throw CloudError.http(status) }
@@ -132,32 +186,112 @@ final class OpenCloud: CloudTransport {
         throw CloudError.changed
     }
 
-    func list() async throws -> Set<String> {
-        let parser = XMLParser(data: try await send("PROPFIND"))
-        let listing = Listing()
-        parser.shouldProcessNamespaces = true
-        parser.delegate = listing
-        guard parser.parse(), listing.multistatus else { throw CloudError.invalid("Expected a WebDAV folder listing.") }
-        return listing.files
+    func listSpaces() async throws -> CloudSpaceDirectory {
+        try await listing(at: root).directory
     }
 
-    func get(_ key: String) async throws -> Data { try await send("GET", key: key) }
-    func put(_ data: Data, at key: String) async throws { _ = try await send("PUT", key: key, data: data) }
+    func createSpace(_ name: String) async throws {
+        let url = root.appendingPathComponent(try CloudLibrarySpace.validatedName(name), isDirectory: true)
+        _ = try await send("MKCOL", to: url)
+    }
 
-    private final class Listing: NSObject, XMLParserDelegate {
-        var files = Set<String>()
-        var multistatus = false
-        var current: String?
+    func list() async throws -> Set<String> { try await listing(at: folder).files }
+
+    private func listing(at url: URL) async throws -> Listing {
+        try Listing(data: await send("PROPFIND", to: url), folder: url)
+    }
+
+    private func object(_ key: String) throws -> URL {
+        try CloudLibrary.checkName(key)
+        return folder.appendingPathComponent(key, isDirectory: false)
+    }
+
+    func get(_ key: String) async throws -> Data { try await send("GET", to: object(key)) }
+    func put(_ data: Data, at key: String) async throws { _ = try await send("PUT", to: object(key), data: data) }
+
+    // A response can contain several propstats and even nested hrefs (e.g. owner).
+    // Only the response's own href and successful resource type describe its child.
+    final class Listing: NSObject, XMLParserDelegate {
+        private(set) var files = Set<String>()
+        private var folders = Set<String>()
+        private let folder: URL
+        private var path: [String] = []
+        private var multistatus = false
+        private var href = ""
+        private var status = ""
+        private var collection = false
+        private var resourceType = false
+        private var typeIsCollection: Bool?
+
+        var directory: CloudSpaceDirectory {
+            let names = folders.sorted {
+                let order = $0.caseInsensitiveCompare($1)
+                return order == .orderedSame ? $0 < $1 : order == .orderedAscending
+            }
+            return CloudSpaceDirectory(names: names, hasLegacyObjects: files.contains { $0.hasPrefix("mg1-") })
+        }
+
+        init(data: Data, folder: URL) throws {
+            self.folder = folder
+            super.init()
+            let parser = XMLParser(data: data)
+            parser.shouldProcessNamespaces = true
+            parser.delegate = self
+            guard parser.parse(), multistatus else { throw CloudError.invalid("Expected a WebDAV folder listing.") }
+        }
+
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
                     qualifiedName: String?, attributes: [String: String]) {
-            if name == "multistatus", namespaceURI == "DAV:" { multistatus = true }
-            if name == "href" { current = "" }
+            path.append(namespaceURI == "DAV:" ? name : "")
+            switch path {
+            case ["multistatus"]: multistatus = true
+            case ["multistatus", "response"]:
+                href = ""
+                typeIsCollection = nil
+            case ["multistatus", "response", "propstat"]:
+                status = ""
+                collection = false
+                resourceType = false
+            case ["multistatus", "response", "propstat", "prop", "resourcetype"]: resourceType = true
+            case ["multistatus", "response", "propstat", "prop", "resourcetype", "collection"]: collection = true
+            default: break
+            }
         }
-        func parser(_ parser: XMLParser, foundCharacters string: String) { current?.append(string) }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            switch path {
+            case ["multistatus", "response", "href"]: href += string
+            case ["multistatus", "response", "propstat", "status"]: status += string
+            default: break
+            }
+        }
+
         func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
-            if name == "href", let value = current {
-                if !value.hasSuffix("/"), let url = URL(string: value) { files.insert(url.lastPathComponent) }
-                current = nil
+            defer { path.removeLast() }
+            switch path {
+            case ["multistatus", "response", "propstat"]:
+                if resourceType, status.isEmpty || status.split(separator: " ").dropFirst().first == "200" {
+                    typeIsCollection = collection
+                }
+            case ["multistatus", "response"]: addChild()
+            default: break
+            }
+        }
+
+        private func addChild() {
+            guard let typeIsCollection,
+                  let url = URL(string: href.trimmingCharacters(in: .whitespacesAndNewlines), relativeTo: folder)?.absoluteURL,
+                  url.query == nil, url.fragment == nil else { return }
+            // Split before decoding so %2F cannot turn a nested path into a sibling.
+            let parts = url.path(percentEncoded: true).split(separator: "/")
+            let parent = folder.path(percentEncoded: true).split(separator: "/")
+            guard parts.count == parent.count + 1,
+                  zip(parts, parent).allSatisfy({ $0.removingPercentEncoding == $1.removingPercentEncoding }),
+                  let name = parts.last?.removingPercentEncoding else { return }
+            if typeIsCollection {
+                if (try? CloudLibrarySpace.validatedName(name)) == name { folders.insert(name) }
+            } else if !url.hasDirectoryPath, (try? CloudLibrary.checkName(name)) != nil {
+                files.insert(name)
             }
         }
     }

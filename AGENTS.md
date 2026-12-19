@@ -38,7 +38,31 @@ test result bundles and inactive, rebuildable project caches.
 
 ## Live UI Testing with Computer Use
 
-Use this workflow for mandatory post-implementation UI verification:
+### Library Separation: `testing` vs. Personal `main`
+
+- **Use the built-in library aliased `testing` for all agent tests, benchmark
+  reproduction and live UI verification.** Use only the matching OpenCloud
+  library `testing` for cloud testing. In-memory fixtures and disposable
+  temporary libraries are also safe for isolated tests.
+- **Personal `main` is for the user only.** This includes
+  `/Volumes/omv/backups/marginnote/main/MarginGraph.sqlite`, its files and
+  the OpenCloud library `main`. Never modify them, sync `testing` into
+  OpenCloud `main`, or run the app or live UI tests against personal `main`.
+- When realistic samples are needed, agents may read or copy documents,
+  notebooks or sample data from `main` into `testing` or a disposable library.
+  Run tests only on the copies. Respect stricter task-specific limits on reads.
+- **Before launch**, confirm that `local.margingraph.ui-test` has the built-in
+  `testing` library as its startup default. The wrapper has separate preferences
+  from the bare executable. Use an isolated account fixture if the saved
+  cloud binding is unknown. Confirm the displayed library again in the app.
+  For the debug wrapper, `defaults write local.margingraph.ui-test CloudPickerTest -bool true`
+  enables a temporary read-only cloud catalog without Keychain or network
+  access. Quit the wrapper before enabling it. Restore the prior setting
+  after quitting, removing the key if it was previously absent.
+
+### Verification workflow
+
+Use this workflow for mandatory post-implementation UI verification.
 
 1. Run `bash scripts/prepare-ui-test-app.sh` from the repository. It runs `swift build --product MarginGraphApp` and creates `.build/UITesting/MarginGraph.app`. Re-run it after source changes: the bundle contains a copied executable, which otherwise becomes stale. If the sandbox blocks Swift compiler cache access, request the normal tool escalation for this build command.
 2. Use `mcp__cua_repl.js` to launch/select the bundle by its **absolute path** (substitute the current checkout path when working elsewhere):
@@ -50,7 +74,7 @@ Use this workflow for mandatory post-implementation UI verification:
 4. At minimum, open an existing bookshelf document, verify the PDF and mind map render, and open/dismiss the reader's More menu. Inspect a screenshot to confirm that menu stays within the application window. These interactions have been verified with this setup. Also exercise the specific functionality changed, including relevant card clicks, scrolling, pane collapse/restore, or edge-positioned controls; a successful launch alone is insufficient.
 5. Use non-destructive interactions with existing library content. Avoid imports, edits, or deletions unless required by the task and authorized. Quit the test app before rebuilding/relaunching when needed so an older running process is not mistaken for the new build. Report exactly what was verified and any concrete blocker.
 
-The wrapper's `local.margingraph.ui-test` bundle identifier uses separate app preferences from the bare `MarginGraphApp` executable. Confirm the active library before reproducing a bug; aliases and startup defaults may differ. For the external library aliased `main`, the existing working database is `/Volumes/omv/backups/marginnote/main/MarginGraph.sqlite`; it can be opened through Manage Libraries → Add Library without importing the backup again. Compare performance using the same library and document, including a first open after restart and a subsequent reopen. Computer-use click/observation timings include tool overhead; a timeout followed by recovery bounds the freeze but does not provide an exact app-only duration. Use a CPU sample spanning the click to identify the blocked work.
+Compare performance using the same document in `testing`, including a first open after restart and a subsequent reopen. Computer-use click/observation timings include tool overhead; a timeout followed by recovery bounds the freeze but does not provide an exact app-only duration. Use a CPU sample spanning the click to identify the blocked work.
 
 Use `cua_repl` for UI interaction and screenshots. The bundle workflow satisfies the live-app launch requirement below. Automated tests remain necessary where applicable; UI smoke testing does not replace the mandatory pre-commit benchmark and layout tests.
 

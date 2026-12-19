@@ -1,6 +1,16 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private extension View {
+    func cloudHelp(_ text: String) -> some View {
+        #if os(macOS)
+        marginNoteTooltip(text).help(text)
+        #else
+        frame(minWidth: 44, minHeight: 44).accessibilityHint(text)
+        #endif
+    }
+}
+
 struct CloudToolbarButton: View {
     @Environment(\.marginCloud) private var cloud
 
@@ -79,6 +89,7 @@ public struct CloudCitationButton: View {
                 Label("OpenCloud…", systemImage: cloud.overview.active.contains(id) &&
                     cloud.overview.verified.contains(id) ? "icloud.fill" : "icloud")
             }
+            .cloudHelp("Manage OpenCloud sync for this citation")
         }
     }
 }
@@ -86,6 +97,7 @@ public struct CloudCitationButton: View {
 struct CloudPanel: View {
     @Bindable var controller: CloudController
     @State private var account = CloudAccount(folder: "", username: "", token: "")
+    @State private var newName = ""
     @State private var search = ""
     @State private var confirming: CloudID?
     @State private var settings = false
@@ -105,8 +117,10 @@ struct CloudPanel: View {
                         settings.toggle()
                         account = controller.account ?? account
                     }.disabled(controller.busy)
+                    .cloudHelp(settings ? "Return to the library" : "Manage the OpenCloud account")
                 }
                 Button("Done") { controller.presented = false }.keyboardShortcut(.cancelAction)
+                    .cloudHelp("Close OpenCloud")
             }
             .padding(.horizontal, 16).frame(minHeight: 52)
             Divider()
@@ -116,9 +130,18 @@ struct CloudPanel: View {
             }
             if connecting {
                 connection
+            } else if controller.choosingSpace || controller.boundSpace == nil {
+                spacePicker
             } else {
                 library
             }
+        }
+        .tooltipContainer()
+        .onChange(of: controller.boundSpace) { _, _ in
+            confirming = nil
+            search = ""
+            filter = 0
+            newName = ""
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             do {
@@ -146,9 +169,11 @@ struct CloudPanel: View {
                 Text("Certificate SHA-256 · optional for trusted HTTPS").font(.caption.bold())
                 TextField("Fingerprint from your administrator", text: $account.fingerprint)
                 Button("Import Connection…") { importing = true }
+                    .cloudHelp("Choose an OpenCloud connection file")
                 HStack {
                     if controller.account != nil {
                         Button("Disconnect", role: .destructive) { controller.disconnect(); settings = false; account.token = "" }
+                            .cloudHelp("Remove the account from this device and keep both copies")
                     }
                     Spacer()
                     Button("Connect") {
@@ -157,6 +182,7 @@ struct CloudPanel: View {
                             if controller.error == nil { settings = false }
                         }
                     }.buttonStyle(.borderedProminent)
+                    .cloudHelp("Verify the WebDAV folder and save this connection")
                 }
                 Text("The app saves credentials in this device’s Keychain. Disconnecting keeps your local and cloud copies.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -178,20 +204,124 @@ struct CloudPanel: View {
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
+    private var spacePicker: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Choose Cloud Library").font(.title3.bold())
+                    Spacer(minLength: 4)
+                    Button("Refresh") { Task { await controller.refreshSpaces() } }
+                        .cloudHelp("Check OpenCloud for library folders")
+                }
+                Text("Choose which OpenCloud library folder “\(controller.localLibraryName)” syncs with. Each library stays isolated.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 0) {
+                    ForEach(controller.availableSpaces, id: \.self) { name in
+                        spaceButton(.named(name))
+                    }
+                    if controller.hasLegacyRoot { spaceButton(.legacyRoot) }
+                }
+                Divider()
+                Text("Create New Cloud Library").font(.headline)
+                TextField("Library name", text: $newName)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                HStack {
+                    if controller.boundSpace != nil {
+                        Button("Cancel") { controller.choosingSpace = false }
+                            .cloudHelp("Keep the current cloud library")
+                    }
+                    Spacer(minLength: 4)
+                    Button("Create & Use") {
+                        let name = newName
+                        Task { await controller.selectSpace(.named(name)) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .cloudHelp("Create this folder and use it for this library")
+                }
+            }
+            .disabled(controller.busy)
+            .padding(18)
+        }
+        .task {
+            await controller.refreshSpaces()
+            let suggested = CloudLibrarySpace.suggestedName(from: controller.localLibraryName)
+            guard newName.isEmpty, !Task.isCancelled else { return }
+            if !controller.availableSpaces.contains(where: { $0.caseInsensitiveCompare(suggested) == .orderedSame }) {
+                newName = suggested
+            }
+        }
+    }
+
+    private func spaceButton(_ space: CloudLibrarySpace) -> some View {
+        Button {
+            Task { await controller.selectSpace(space) }
+        } label: {
+            HStack {
+                Image(systemName: "folder").foregroundStyle(Color.accentColor)
+                Text(space.title).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                if case .named(let name) = space,
+                   name.caseInsensitiveCompare(controller.localLibraryName) == .orderedSame {
+                    Text("Recommended").font(.caption.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.1), in: Capsule())
+                }
+                Image(systemName: controller.boundSpace == space ? "checkmark" : "chevron.right")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(space.title)
+        .cloudHelp(space == .legacyRoot ? "Use the original WebDAV folder" : "Use this OpenCloud library")
+    }
+
+    private var syncControls: some View {
+        HStack {
+            Button("Switch…") { controller.changeSpace() }
+                .cloudHelp("Choose another cloud library")
+            Button("Sync Now") { Task { await controller.run() } }
+                .cloudHelp("Check for changes in this cloud library")
+        }.disabled(controller.busy)
+    }
+
+    private var libraryTitle: some View {
+        Text("Cloud Library: " + (controller.boundSpace?.title ?? ""))
+            .font(.headline).lineLimit(2).truncationMode(.middle)
+    }
+
     private var library: some View {
         VStack(spacing: 10) {
-            HStack {
-                if let last = controller.lastSync {
-                    Text("Last sync \(last.formatted(date: .abbreviated, time: .shortened))").font(.caption)
-                }
-                Spacer()
-                Button("Sync Now") { Task { await controller.run() } }.disabled(controller.busy)
+            ViewThatFits(in: .horizontal) {
+                HStack { libraryTitle.fixedSize(); Spacer(minLength: 8); syncControls }
+                VStack(alignment: .leading, spacing: 2) {
+                    libraryTitle
+                    syncControls
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }.padding(.horizontal, 16)
+            if let last = controller.lastSync {
+                Text("Last sync \(last.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
+            }
             if let focus = controller.focus {
                 ScrollView {
                     VStack(spacing: 4) {
-                        item(controller.overview.all[focus.id] ?? focus, file: controller.file)
-                        Button("Show All Items") { controller.focus = nil; controller.file = nil }.padding()
+                        if controller.belongsToAnotherSpace(controller.file) {
+                            Text("This bibliography belongs to another cloud library. Switch back to manage it.")
+                                .padding()
+                        } else {
+                            item(controller.overview.all[focus.id] ?? focus, file: controller.file)
+                        }
+                        Button("Show All Items") { controller.focus = nil; controller.file = nil }
+                            .cloudHelp("Show the complete local and cloud catalog").padding()
                     }
                 }
             } else {
@@ -240,11 +370,11 @@ struct CloudPanel: View {
                 Text("Remove this download and its unshared downloads here? The cloud copy will stay available.")
                     .font(.callout)
                 HStack {
-                    Button("Cancel") { confirming = nil }
+                    Button("Cancel") { confirming = nil }.cloudHelp("Keep this download")
                     Button("Remove Download", role: .destructive) {
                         confirming = nil
                         Task { await controller.run(.remove(id)) }
-                    }
+                    }.cloudHelp("Verify changes and remove the local download")
                 }
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -262,11 +392,14 @@ struct CloudPanel: View {
     @ViewBuilder private func actions(_ id: CloudID, active: Bool, local: Bool, downloaded: Bool, file: URL?) -> some View {
         if active {
             Button("Stop Syncing") { Task { await controller.run(.stop(id)) } }
+                .cloudHelp("Stop syncing this item and keep both copies")
         } else {
             Button(local ? "Sync to Cloud" : "Download & Sync") { Task { await controller.run(.select(id, file)) } }
+                .cloudHelp(local ? "Sync this item to the selected cloud library" : "Download this item and keep it in sync")
         }
         if downloaded && local {
             Button("Remove Download…") { confirming = id }
+                .cloudHelp("Review removal of this local download")
         }
     }
 }

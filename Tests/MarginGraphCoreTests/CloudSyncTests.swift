@@ -3,12 +3,35 @@ import PDFKit
 @testable import MarginGraphCore
 
 final class CloudSyncTests: XCTestCase {
-    func liveTransport() throws -> OpenCloud {
+    func liveAccount() throws -> CloudAccount {
         guard let path = ProcessInfo.processInfo.environment["MG_DAV_TEST_PROFILE"] else {
             throw XCTSkip("Point MG_DAV_TEST_PROFILE at a profile for a disposable WebDAV folder.")
         }
         let account = try JSONDecoder().decode(CloudAccount.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
-        return try OpenCloud(account)
+        return account
+    }
+
+    func liveTransport() throws -> OpenCloud { try OpenCloud(liveAccount()) }
+
+    func testLiveNamedSpaceRoundTrip() async throws {
+        let account = try liveAccount()
+        let name = "Study 书 " + UUID().uuidString
+        let root = try OpenCloud(account)
+        try await root.createSpace(name)
+        try await root.createSpace(name)
+        let child = try OpenCloud(account, space: .named(name))
+        let key = "mg-test-" + UUID().uuidString
+        let data = Data(name.utf8)
+        try await child.put(data, at: key)
+        let value = try await child.get(key)
+        let childFiles = try await child.list()
+        let rootFiles = try await root.list()
+        let directory = try await child.listSpaces()
+        XCTAssertEqual(value, data)
+        XCTAssertEqual(childFiles, [key])
+        XCTAssertFalse(rootFiles.contains(key))
+        XCTAssertFalse(rootFiles.contains(name))
+        XCTAssertTrue(directory.names.contains(name))
     }
 
     func testLiveOpenCloudRoundTrip() async throws {
@@ -24,17 +47,23 @@ final class CloudSyncTests: XCTestCase {
     }
 }
 
-private actor MemoryCloud: CloudTransport {
+private actor MemoryCloud: CloudDAV {
+    var lists = 0
+    var objectReads = 0
+    func listSpaces() -> CloudSpaceDirectory { CloudSpaceDirectory(names: ["main", "testing"]) }
+    func createSpace(_ name: String) throws { _ = try CloudLibrarySpace.validatedName(name) }
     var files: [String: Data] = [:]
     var fail = false
     var loseReply = false
     var corrupt = false
     var writes = 0
     func list() throws -> Set<String> {
+        lists += 1
         if fail { throw CloudError.http(503) }
         return Set(files.keys)
     }
     func get(_ key: String) throws -> Data {
+        if !key.hasSuffix(".json") { objectReads += 1 }
         guard let bytes = files[key] else { throw CloudError.http(404) }
         if corrupt, !key.hasSuffix(".json") { return bytes + Data([0]) }
         return bytes
@@ -385,5 +414,198 @@ extension CloudSyncTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
         XCTAssertTrue(result.local.isEmpty)
         XCTAssertEqual(result.remote.count, 2)
+    }
+}
+
+extension CloudSyncTests {
+    func testCloudLibraryNames() throws {
+        for name in ["", "  ", "..", "a..b", ".hidden", "A/Book", "a\\b", "c:d", "mg1-header",
+                     " MG1-object", "a\nb", "a\t", "a\u{0}b", String(repeating: "书", count: 65)] {
+            XCTAssertThrowsError(try CloudLibrarySpace.validatedName(name), name)
+            let suggestion = CloudLibrarySpace.suggestedName(from: name)
+            XCTAssertEqual(try CloudLibrarySpace.validatedName(suggestion), suggestion)
+        }
+        for name in ["Default Library", "testing", "main", "资料 42", "Book.2", String(repeating: "书", count: 64)] {
+            XCTAssertEqual(try CloudLibrarySpace.validatedName("  " + name + " "), name)
+            XCTAssertEqual(CloudLibrarySpace.suggestedName(from: name), name)
+        }
+        XCTAssertThrowsError(try OpenCloud(fixtureAccount, space: .named("../testing")))
+    }
+
+    func testSpaceDirectoryOnlyUsesDirectDAVChildren() throws {
+        let root = try XCTUnwrap(URL(string: "https://host/dav/My%20Files/"))
+        func response(_ href: String, folder: Bool = true, status: Int = 200) -> String {
+            """
+            <d:response>
+              <d:href>\(href)</d:href>
+              <d:propstat><d:prop>
+                <d:owner><d:href>/dav/My%20Files/mg1-owner</d:href></d:owner>
+                <d:resourcetype>\(folder ? "<d:collection/>" : "")</d:resourcetype>
+              </d:prop><d:status>HTTP/1.1 \(status) Status</d:status></d:propstat>
+            </d:response>
+            """
+        }
+        func listing(_ children: String) throws -> OpenCloud.Listing {
+            let xml = #"<d:multistatus xmlns:d="DAV:">"# + children + "</d:multistatus>"
+            return try OpenCloud.Listing(data: Data(xml.utf8), folder: root)
+        }
+        let children = [
+            response("/dav/My%20Files/"), response("/dav/My%20Files/testing"),
+            response("https://host/dav/My%20Files/main/"), response("A%20B/"), response("Zoo/"),
+            response("%E4%B9%A6/"), response(".hidden/"), response("test%2Fbad/"),
+            response("testing/nested/"), response("/different/main/"), response("mg1-folder"),
+            response("missing", status: 404), response("notes.txt", folder: false)
+        ].joined()
+        let catalog = try listing(children)
+        XCTAssertEqual(catalog.directory.names, ["A B", "main", "testing", "Zoo", "书"])
+        XCTAssertFalse(catalog.directory.hasLegacyObjects)
+        XCTAssertEqual(catalog.files, ["notes.txt"])
+        let mixed = try listing(children + response("mg1-legacy.json", folder: false))
+        XCTAssertTrue(mixed.directory.hasLegacyObjects)
+        XCTAssertEqual(mixed.files, ["notes.txt", "mg1-legacy.json"])
+        XCTAssertThrowsError(try OpenCloud.Listing(data: Data("<html/>".utf8), folder: root))
+    }
+
+    private var fixtureAccount: CloudAccount {
+        CloudAccount(folder: "https://example.invalid/dav/", username: "reader", token: "mock")
+    }
+
+    @MainActor
+    private func controller(_ local: CloudLibrary, name: String, server: [CloudLibrarySpace: MemoryCloud],
+                            support: URL) -> CloudController {
+        let controller = CloudController(fixture: .init(account: fixtureAccount, support: support) { server[$0]! })
+        controller.attach(database: local.db, libraryName: name, media: local.media, image: { _ in nil }) { _, _ in }
+        return controller
+    }
+
+    @MainActor
+    func testExplicitBindingAndSelectiveDownloadsAcrossDevices() async throws {
+        let main = try fixture(), testing = try fixture(), phone = try fixture()
+        let root = MemoryCloud()
+        let server: [CloudLibrarySpace: MemoryCloud] = [.legacyRoot: root, .named("main"): MemoryCloud(),
+                                                        .named("testing"): MemoryCloud()]
+        let support = try fixture().storage
+        let one = controller(main, name: "main", server: server, support: support)
+        let two = controller(testing, name: "testing", server: server, support: support)
+        var expected: [String: Set<CloudID>] = [:]
+        for (local, device) in [(main, one), (testing, two)] {
+            let name = device.localLibraryName
+            let book = try addBook(name, to: local)
+            let topic = Topic(title: name + " notes", bookMD5List: [book.md5])
+            try local.db.insertTopic(topic)
+            let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: name)
+            try local.db.insertCard(card)
+            let deck = try local.db.createDeck(title: name)
+            try local.db.addCardsToDeck(cardIds: [card.id], deckId: deck.id)
+            let bib = local.storage.appendingPathComponent("source.bib")
+            try "@book{key,title={\(name)}}".write(to: bib, atomically: true, encoding: .utf8)
+            try local.db.saveZettelNote(ZettelNote(kind: .fleeting, body: name))
+            let id = CloudID.book(book)
+            device.show(CloudEntry(id: id, title: name))
+            await device.run()
+            await device.run(.select(id, nil))
+            XCTAssertNil(device.boundSpace)
+            XCTAssertNil(device.lastSync)
+            XCTAssertTrue(device.overview.active.isEmpty)
+            await device.refreshSpaces()
+            XCTAssertEqual(device.availableSpaces, ["main", "testing"])
+            await device.selectSpace(.named(name))
+            XCTAssertEqual(device.focus?.id, id)
+            XCTAssertEqual(device.boundSpace, .named(name))
+            XCTAssertTrue(device.overview.remote.isEmpty)
+            XCTAssertTrue(device.overview.active.isEmpty)
+            await device.run(.select(id, nil))
+            await device.run(.select(.zettelVault, nil))
+            await device.run(.select(.init(.deck, deck.id), nil))
+            await device.run(.select(.citation("key"), bib))
+            XCTAssertNil(device.error)
+            expected[name] = [id, .init(.notebook, topic.id), .zettelVault, .init(.deck, deck.id), .citation("key")]
+        }
+        for (device, local) in [(one, main), (two, testing)] {
+            await device.run()
+            let name = device.localLibraryName
+            XCTAssertEqual(Set(device.overview.remote.keys), expected[name])
+            XCTAssertEqual(try local.db.allZettelNotes().map(\.body), [name])
+        }
+        let writes = await root.writes
+        let lists = await root.lists
+        XCTAssertEqual(writes, 0)
+        XCTAssertEqual(lists, 0)
+        let mobile = controller(phone, name: "On my iPhone", server: server, support: support)
+        await mobile.selectSpace(.named("main"))
+        XCTAssertTrue(mobile.overview.local.isEmpty)
+        XCTAssertEqual(Set(mobile.overview.remote.keys), expected["main"])
+        let book = try XCTUnwrap(mobile.overview.remote.keys.first { $0.kind == .document })
+        await mobile.run(.select(book, nil))
+        XCTAssertEqual(try phone.db.allDocuments().map(\.title), ["main"])
+        XCTAssertEqual(try phone.db.allTopics().map(\.title), ["main notes"])
+        XCTAssertTrue(try phone.db.allZettelNotes().isEmpty)
+        XCTAssertTrue(try phone.db.allDecks().isEmpty)
+        await mobile.run(.select(.zettelVault, nil))
+        XCTAssertEqual(try phone.db.allZettelNotes().map(\.body), ["main"])
+        await mobile.run(.select(.citation("key"), nil))
+        XCTAssertEqual(mobile.overview.local[.citation("key")]?.title, "key · main")
+        XCTAssertNil(mobile.error)
+        let binding = CloudBinding(support: support, account: fixtureAccount, identifier: phone.media.path)
+        let mainBib = try binding.storage(for: .named("main")).appendingPathComponent("OpenCloud.bib")
+        let original = try Data(contentsOf: mainBib)
+        await mobile.selectSpace(.named("testing"))
+        XCTAssertTrue(mobile.overview.active.isEmpty)
+        XCTAssertTrue(mobile.belongsToAnotherSpace(mainBib))
+        await mobile.run(.select(.citation("key"), mainBib))
+        XCTAssertNotNil(mobile.error)
+        XCTAssertTrue(mobile.overview.active.isEmpty)
+        await mobile.run(.select(.citation("key"), nil))
+        XCTAssertEqual(mobile.overview.local[.citation("key")]?.title, "key · testing")
+        XCTAssertEqual(try Data(contentsOf: mainBib), original)
+        XCTAssertNil(mobile.error)
+    }
+
+    @MainActor
+    func testLegacyMigrationAndSwitchingKeepSeparateSubscriptionsAndBases() async throws {
+        let local = try fixture()
+        let server: [CloudLibrarySpace: MemoryCloud] = [.legacyRoot: MemoryCloud(), .named("one"): MemoryCloud(),
+                                                        .named("two"): MemoryCloud()]
+        let support = local.storage
+        let binding = CloudBinding(support: support, account: fixtureAccount, identifier: local.media.path)
+        XCTAssertNil(try binding.load())
+        let legacy = CloudLibrary(db: local.db, storage: binding.root, media: local.media)
+        let original = try CloudSync(library: legacy, transport: server[.legacyRoot]!)
+        let book = try addBook("Legacy", to: local)
+        let id = CloudID.book(book)
+        try await original.select(id)
+        _ = try await original.sync()
+        let base = binding.root.appendingPathComponent(id.id + ".base")
+        let saved = try Data(contentsOf: base)
+        let device = controller(local, name: "one", server: server, support: support)
+        XCTAssertEqual(device.boundSpace, .legacyRoot)
+        let file = binding.root.appendingPathComponent("space.json")
+        XCTAssertEqual(try JSONDecoder().decode(CloudLibrarySpace.self, from: Data(contentsOf: file)), .legacyRoot)
+        let oldReads = await server[.legacyRoot]!.objectReads
+        await device.run()
+        let newReads = await server[.legacyRoot]!.objectReads
+        XCTAssertEqual(oldReads, newReads)
+        XCTAssertEqual(device.overview.verified, [id])
+        for name in ["one", "two"] {
+            device.changeSpace()
+            await device.selectSpace(.named(name))
+            XCTAssertNil(device.error)
+            XCTAssertTrue(device.overview.selected.isEmpty)
+            XCTAssertTrue(device.overview.remote.isEmpty)
+            XCTAssertEqual(try binding.load(), .named(name))
+            let path = try binding.storage(for: .named(name))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: path.appendingPathComponent(id.id + ".base").path))
+            if name == "one" { await device.run(.select(id, nil)) }
+        }
+        XCTAssertEqual(try Data(contentsOf: base), saved)
+        let resumed = controller(local, name: "Renamed", server: server, support: support)
+        XCTAssertEqual(resumed.boundSpace, .named("two"))
+        await resumed.selectSpace(.named("one"))
+        XCTAssertEqual(resumed.overview.verified, [id])
+        XCTAssertEqual(try local.db.allDocuments().count, 1)
+        let other = CloudBinding(support: support, account: fixtureAccount, identifier: "another library")
+        XCTAssertNil(try other.load())
+        try Data("broken".utf8).write(to: file)
+        XCTAssertThrowsError(try binding.load(), "A corrupt binding must never fall back to legacy sync.")
     }
 }

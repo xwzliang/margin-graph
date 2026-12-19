@@ -70,7 +70,7 @@ struct MobileApp: App {
     Shelf(window: window).environmentObject(store).tint(.teal)
       .preferredColorScheme(.light)
       .task { if store.db == nil { store.start() } }
-      .task(id: "\(store.db.map { ObjectIdentifier($0) }.debugDescription)-\(store.busy)-\(phase)") {
+      .task(id: "\(store.db.map { ObjectIdentifier($0) }.debugDescription)-\(store.busy)-\(phase)-\(store.library.name)") {
         guard phase == .active, !store.busy else { return }
         store.attachCloud()
         while !Task.isCancelled {
@@ -94,13 +94,13 @@ struct MobileApp: App {
   let cloud = CloudController()
 
   func attachCloud() {
-    cloud.attach(database: db, media: library.media, image: { _ in nil }) { [weak self] file, topics in
+    cloud.attach(database: db, libraryName: library.name, media: library.media, image: { _ in nil }) { [weak self] file, topics in
       guard let self else { return }
       self.run { try self.refresh() }
       for id in topics { self.notebookChanges.send((id, ObjectIdentifier(self))) }
       Task {
         do {
-          if let file, !self.bibliographies.tabs.contains(where: { $0.name == file.lastPathComponent }) {
+          if let file, !self.bibliographies.contains(file) {
             try await self.bibliographies.open(file)
           } else if let current = self.bibliographies.file {
             try await self.bibliographies.open(current.url)
@@ -111,7 +111,7 @@ struct MobileApp: App {
   }
 
   private func scheduleRefresh() {
-    guard !isolated, cloud.account != nil else { return }
+    guard !isolated, cloud.boundSpace != nil else { return }
     let request = BGAppRefreshTaskRequest(identifier: Self.refreshID)
     request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
     // A denied background refresh must not prevent normal foreground sync.
@@ -127,7 +127,7 @@ struct MobileApp: App {
   }
 
   func finishSync() {
-    guard !isolated, cloud.account != nil else { return }
+    guard !isolated, cloud.boundSpace != nil else { return }
     scheduleRefresh()
     guard !busy else { return }
     let attempt = Task {

@@ -4137,7 +4137,10 @@ struct MarginGraphApp: App {
             }
             .frame(minWidth: 1050, maxWidth: .infinity, minHeight: 680, maxHeight: .infinity)
             .tooltipContainer()
-            .cloudLibrary(model.database, media: model.mediaStorage.directoryURL,
+            .cloudLibrary(model.database, libraryName: libraryManager.libraries.first {
+                guard let path = model.activeDatabaseURL?.path else { return $0.isBuiltIn }
+                return $0.path == path || $0.workingFolderPath == path
+            }?.displayName ?? model.activeDatabaseName, media: model.mediaStorage.directoryURL,
                           paused: model.isOpeningDatabase || model.isImportingMarginNote,
                           image: { [media = model.mediaStorage] in media.loadImage(hash: $0) }) { url, notebooks in
                 model.reloadLibrary()
