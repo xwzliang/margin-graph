@@ -1,6 +1,11 @@
 import SwiftUI
 import Security
 
+public extension Notification.Name {
+    /// Posted on the main actor after a committed vault refresh, with its Database as object.
+    static let zettelVaultDidRefresh = Notification.Name("MarginGraph.zettelVaultDidRefresh")
+}
+
 private enum AccountStore {
     static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -180,6 +185,9 @@ final class CloudController {
 
     private func reload() {
         let url = bibliography.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        if overview.refreshedZettel, let db {
+            NotificationCenter.default.post(name: .zettelVaultDidRefresh, object: db)
+        }
         refresh?(url, overview.refreshedNotebooks)
     }
 

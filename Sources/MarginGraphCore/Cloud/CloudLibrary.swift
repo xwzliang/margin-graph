@@ -57,8 +57,15 @@ struct CloudLibrary: Sendable {
         return try BibTeXLibrary(source: String(contentsOf: url, encoding: .utf8)).entries
     }
 
-    func catalog() throws -> [CloudID: CloudEntry] {
+    func catalog(includeEmptyVault: Bool = false) throws -> [CloudID: CloudEntry] {
         var result: [CloudID: CloudEntry] = [:]
+        let hasVault = try db.withStatement("""
+            SELECT EXISTS(SELECT 1 FROM zettel_notes) OR EXISTS(SELECT 1 FROM zettel_projects)
+            """) { row in
+            guard sqlite3_step(row) == SQLITE_ROW else { throw DatabaseError.encoding }
+            return sqlite3_column_int(row, 0) != 0
+        }
+        if hasVault || includeEmptyVault { result[.zettelVault] = .zettelVault }
         let books = try db.allDocuments()
         let topics = try db.allTopics()
         let folders = try db.allFolders()
@@ -120,7 +127,7 @@ struct CloudLibrary: Sendable {
         return result
     }
 
-    func capture(_ id: CloudID, catalog: [CloudID: CloudEntry]) throws -> CloudSnapshot? {
+    func capture(_ id: CloudID, catalog: [CloudID: CloudEntry], inTransaction: Bool = false) throws -> CloudSnapshot? {
         guard let entry = catalog[id] else { return nil }
         var snapshot = CloudSnapshot()
         for child in entry.includes { try snapshot.record.set(child, "include." + child.id) }
@@ -172,6 +179,31 @@ struct CloudLibrary: Sendable {
             try snapshot.record.row(deck, "deck." + id.uuid.uuidString)
             for card in try db.reviewDeckMembers(id.uuid) { try snapshot.record.set(card, "member." + card.uuidString) }
             if let date = try db.allDeckReviews()[id.uuid] { try snapshot.record.set(date, "lastReview") }
+        case .zettel:
+            guard id == .zettelVault else { throw CloudError.changed }
+            func rows(_ reader: Database) throws -> ([ZettelProject], [ZettelNote]) {
+                try (reader.zettelProjects(), reader.allZettelNotes())
+            }
+            // During apply, use the writer so recapture sees uncommitted changes.
+            let (projects, notes) = try inTransaction ? rows(db) : db.withReadSnapshot(rows)
+            for project in projects {
+                try snapshot.record.row(project, "zettelProject." + project.id.uuidString)
+            }
+            for note in notes {
+                try snapshot.record.row(note, "zettelNote." + note.id.uuidString)
+            }
+            for name in Self.zettelImages(notes) {
+                let url = media.appendingPathComponent(name)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                    guard info.isRegularFile == true, info.isSymbolicLink != true else {
+                        throw CloudError.invalid("Invalid note image.")
+                    }
+                    try snapshot.attach(url, name: "image-" + name)
+                } else if let bytes = readImage(name) {
+                    try snapshot.attach(bytes, suffix: url.pathExtension, name: "image-" + name)
+                }
+            }
         case .bibliography:
             guard let row = try entries(at: bibliography(id)).first(where: { CloudID.citation($0.key) == id }) else {
                 throw CloudError.changed
@@ -183,6 +215,20 @@ struct CloudLibrary: Sendable {
             }
         }
         return snapshot
+    }
+
+    // Imported Org and Markdown images can occur in either the detail or excerpt.
+    static func zettelImages(_ notes: [ZettelNote]) -> Set<String> {
+        var names = Set<String>()
+        for note in notes {
+            for text in [note.body, note.excerpt] {
+                for match in text.matches(of: /(?:\[\[(?:file:)?|\]\()media\/([^\]\/\\\n\r)]+)[\]\)]/) {
+                    let name = String(match.1)
+                    if (try? checkName(name)) != nil { names.insert(name) }
+                }
+            }
+        }
+        return names
     }
 
     struct OrderedHash: Codable { let order: Int; let hash: String }

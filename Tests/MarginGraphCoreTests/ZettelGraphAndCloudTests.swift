@@ -1,0 +1,189 @@
+import XCTest
+@preconcurrency import WebKit
+#if os(iOS)
+@testable import MarginGraph
+#else
+@testable import MarginGraphCore
+#endif
+
+private actor VaultCloud: CloudTransport {
+    var files: [String: Data] = [:]
+    var offline = false
+    func setOffline(_ value: Bool) { offline = value }
+    func list() throws -> Set<String> {
+        if offline { throw CloudError.http(503) }
+        return Set(files.keys)
+    }
+    func get(_ key: String) throws -> Data {
+        guard let bytes = files[key] else { throw CloudError.http(404) }
+        return bytes
+    }
+    func put(_ data: Data, at key: String) { files[key] = data }
+}
+
+final class ZettelGraphAndCloudTests: XCTestCase {
+    private func peer(_ server: VaultCloud) throws -> (CloudLibrary, CloudSync) {
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let media = directory.appendingPathComponent("Media")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let library = CloudLibrary(db: try Database(inMemory: true), storage: directory, media: media)
+        return (library, try CloudSync(library: library, transport: server))
+    }
+
+    func testVaultRoundTripAndConcurrentEdits() async throws {
+        let server = VaultCloud()
+        let (a, one) = try peer(server), (b, two) = try peer(server)
+        let project = ZettelProject(name: "Research")
+        try a.db.saveZettelProject(project)
+        XCTAssertEqual(try a.catalog()[.zettelVault]?.title, "Zettelkasten Notes")
+        let bytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let name = bytes.cloudDigest + ".png"
+        try bytes.write(to: a.media.appendingPathComponent(name))
+        let book = ZettelNote(kind: .literature, title: "旧标题", body: "[[file:media/\(name)]]",
+                              citationKey: "author", pageOrLocation: "page 7", sourceCardId: UUID(),
+                              sourceBookMD5: "source", extraOrgMetadata: ":CUSTOM: preserved")
+        let link = ZettelLinkSyntax.orgLink(id: book.id, label: "原文")
+        let idea = ZettelNote(kind: .permanent, title: "Close reading makes connections visible",
+                              body: "first\n\(link)\nlast", tags: ["ideas", "阅读"], excerpt: "one two three")
+        let inbox = ZettelNote(kind: .fleeting, body: "Something to revisit")
+        let work = ZettelNote(kind: .project, body: link, projectId: project.id)
+        for note in [book, idea, inbox, work] { try a.db.saveZettelNote(note, validate: false) }
+        try await one.select(.zettelVault)
+        _ = try await one.sync()
+        let catalog = try await two.sync()
+        XCTAssertNil(catalog.local[.zettelVault])
+        XCTAssertNotNil(catalog.remote[.zettelVault])
+        try await two.select(.zettelVault)
+        let download = try await two.sync()
+        XCTAssertTrue(download.refreshedZettel)
+        XCTAssertTrue(download.downloaded.contains(.zettelVault))
+        XCTAssertEqual(try b.db.zettelProjects(), try a.db.zettelProjects())
+        XCTAssertEqual(try b.db.allZettelNotes(), try a.db.allZettelNotes())
+        XCTAssertEqual(try b.db.forwardLinks(forZettelId: idea.id), try a.db.forwardLinks(forZettelId: idea.id))
+        XCTAssertEqual(try b.db.backlinks(forZettelId: book.id), try a.db.backlinks(forZettelId: book.id))
+        XCTAssertEqual(try Data(contentsOf: b.media.appendingPathComponent(name)), bytes)
+        try FileManager.default.removeItem(at: b.media.appendingPathComponent(name))
+        let repaired = try await two.sync()
+        XCTAssertTrue(repaired.refreshedZettel)
+        XCTAssertEqual(try Data(contentsOf: b.media.appendingPathComponent(name)), bytes)
+        let mirror = ZettelOrgSyncState(noteId: idea.id, relativePath: "idea.org", lastSyncedDBHash: "base",
+                                        lastSyncedOrgHash: "org", lastSyncedOrgText: "previous")
+        try b.db.saveZettelOrgSyncState(mirror)
+        var left = idea, right = idea
+        left.body = "opening\n\(link)\nlast"
+        right.body = "first\n\(link)\nconclusion"
+        left.excerpt = "ONE two three"
+        right.excerpt = "one two THREE"
+        left.title = "Authors reveal their assumptions gradually"
+        right.title = "Readers question their assumptions carefully"
+        try a.db.saveZettelNote(left)
+        try b.db.saveZettelNote(right)
+        _ = try await one.sync()
+        _ = try await two.sync()
+        _ = try await one.sync()
+        let result = try XCTUnwrap(a.db.getZettelNote(id: idea.id))
+        XCTAssertEqual(result, try b.db.getZettelNote(id: idea.id))
+        XCTAssertEqual(result.body, "opening\n\(link)\nconclusion")
+        XCTAssertEqual(result.excerpt, "ONE two THREE")
+        XCTAssertTrue([left.title, right.title].contains(result.title))
+        XCTAssertEqual(try b.db.zettelOrgSyncState(noteId: idea.id)?.lastSyncedDBHash, "base")
+        for db in [a.db, b.db] {
+            XCTAssertEqual(try db.searchZettelNotes(query: "opening conclusion").map(\.id), [idea.id])
+            XCTAssertTrue(try db.searchZettelNotes(query: "first").isEmpty)
+        }
+        try a.db.deleteZettelProject(id: project.id)
+        try a.db.deleteZettelNote(id: idea.id)
+        _ = try await one.sync()
+        _ = try await two.sync()
+        XCTAssertTrue(try b.db.zettelProjects().isEmpty)
+        XCTAssertNil(try b.db.getZettelNote(id: work.id))
+        XCTAssertTrue(try b.db.backlinks(forZettelId: book.id).isEmpty)
+        XCTAssertTrue(try b.db.searchZettelNotes(query: "conclusion").isEmpty)
+    }
+
+    func testVerifiedEvictionRedownloadAndLastDeletion() async throws {
+        let server = VaultCloud()
+        let (a, one) = try peer(server), (b, two) = try peer(server)
+        var note = ZettelNote(kind: .fleeting, body: "Original")
+        try a.db.saveZettelNote(note)
+        try await one.select(.zettelVault)
+        _ = try await one.sync()
+        try await two.select(.zettelVault)
+        _ = try await two.sync()
+        note.body = "Offline edit"
+        try b.db.saveZettelNote(note)
+        await server.setOffline(true)
+        do { _ = try await two.removeDownload(.zettelVault); XCTFail("Eviction requires verification") }
+        catch CloudError.http(503) {}
+        XCTAssertEqual(try b.db.getZettelNote(id: note.id)?.body, note.body)
+        await server.setOffline(false)
+        let removed = try await two.removeDownload(.zettelVault)
+        XCTAssertTrue(removed.refreshedZettel)
+        XCTAssertNil(removed.local[.zettelVault])
+        XCTAssertNotNil(removed.remote[.zettelVault])
+        XCTAssertTrue(try b.db.allZettelNotes().isEmpty)
+        _ = try await one.sync()
+        XCTAssertEqual(try a.db.getZettelNote(id: note.id)?.body, note.body)
+        try await two.select(.zettelVault)
+        _ = try await two.sync()
+        XCTAssertEqual(try b.db.getZettelNote(id: note.id)?.body, note.body)
+        try b.db.deleteZettelNote(id: note.id)
+        _ = try await two.sync()
+        let empty = try await one.sync()
+        XCTAssertTrue(empty.refreshedZettel)
+        XCTAssertTrue(empty.verified.contains(.zettelVault))
+        XCTAssertTrue(try a.db.allZettelNotes().isEmpty)
+        let unchanged = try await two.sync()
+        XCTAssertFalse(unchanged.changed)
+        XCTAssertTrue(try b.db.allZettelNotes().isEmpty)
+    }
+}
+
+#if os(macOS)
+extension ZettelGraphAndCloudTests {
+    @MainActor func testRefreshUpdatesCleanEditorAndPreservesDraftInActiveLibrary() async throws {
+        let (library, _) = try peer(VaultCloud())
+        let db = library.db
+        let store = try ZettelWorkspaceStore(database: db, media: MediaStorage(directoryURL: library.media))
+        var note = ZettelNote(kind: .permanent, title: "Ideas grow through repeated revision")
+        try db.saveZettelNote(note)
+        store.open(note.id)
+        await store.refresh().value
+        NotificationCenter.default.post(name: .zettelVaultDidRefresh, object: try Database(inMemory: true))
+        XCTAssertEqual(store.graphRevision, 0)
+        note.body = "First remote edit"
+        try db.saveZettelNote(note)
+        NotificationCenter.default.post(name: .zettelVaultDidRefresh, object: db)
+        for _ in 0..<100 where store.notes.first?.body != note.body {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(store.graphRevision, 1)
+        XCTAssertEqual(store.draft?.note.body, note.body)
+        store.draft?.note.body = "Local draft"
+        note.body = "Another remote edit"
+        try db.saveZettelNote(note)
+        await store.refresh(afterSync: true).value
+        XCTAssertEqual(store.notes.first?.body, note.body)
+        XCTAssertEqual(store.draft?.note.body, "Local draft")
+    }
+
+    func testVaultMergeKeepsProjectsCreatedOfflineWithTheSameName() async throws {
+        let cloud = VaultCloud()
+        let (a, one) = try peer(cloud), (b, two) = try peer(cloud)
+        for library in [a, b] {
+            let project = ZettelProject(name: "Reading")
+            try library.db.saveZettelProject(project)
+            try library.db.saveZettelNote(ZettelNote(kind: .project, body: "A draft", projectId: project.id))
+        }
+        try await one.select(.zettelVault)
+        try await two.select(.zettelVault)
+        _ = try await one.sync()
+        _ = try await two.sync()
+        _ = try await one.sync()
+        XCTAssertEqual(try a.db.zettelProjects(), try b.db.zettelProjects())
+        XCTAssertEqual(try a.db.zettelProjectCounts().count, 2)
+        XCTAssertEqual(try a.db.allZettelNotes(), try b.db.allZettelNotes())
+    }
+}
+#endif

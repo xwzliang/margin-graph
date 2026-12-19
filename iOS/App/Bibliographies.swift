@@ -185,6 +185,25 @@ struct BibliographyFile: Sendable {
     if !failures.isEmpty { message = failures.joined(separator: "\n") }
   }
 
+  func openCitation(_ key: String) async throws {
+    let match = await Task.detached(priority: .userInitiated) { [tabs, active, urls] () -> (UUID, BibliographyFile)? in
+      let ordered = tabs.filter { $0.id == active } + tabs.filter { $0.id != active }
+      for tab in ordered {
+        guard let url = try? tab.resolve(urls[tab.id]), let file = try? BibliographyFile.open(url),
+              file.entries.contains(where: { $0.key == key }) else { continue }
+        return (tab.id, file)
+      }
+      return nil
+    }.value
+    guard let (id, loaded) = match else {
+      message = "Could not find “\(key)” in the open bibliographies."
+      return
+    }
+    active = id
+    file = loaded
+    selectedKey = key
+  }
+
   func select(_ id: UUID?) async throws {
     active = id
     file = nil

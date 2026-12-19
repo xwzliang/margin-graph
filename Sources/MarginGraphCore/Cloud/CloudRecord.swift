@@ -2,7 +2,7 @@ import Foundation
 import Automerge
 
 public enum CloudKind: String, Codable, CaseIterable, Sendable {
-    case folder, document, notebook, deck, bibliography
+    case folder, document, notebook, deck, bibliography, zettel
 }
 
 public struct CloudID: Hashable, Codable, Comparable, Sendable, Identifiable {
@@ -12,6 +12,7 @@ public struct CloudID: Hashable, Codable, Comparable, Sendable, Identifiable {
     public init(_ kind: CloudKind, _ uuid: UUID) { self.kind = kind; self.uuid = uuid }
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.id < rhs.id }
     public static func book(_ book: Document) -> Self { Self(.document, Document.stableUUID(book.md5)) }
+    public static let zettelVault = CloudID(.zettel, Document.stableUUID("zettel-vault"))
     public static func citation(_ key: String) -> Self { Self(.bibliography, Document.stableUUID("bib:" + key)) }
 }
 
@@ -21,6 +22,8 @@ struct CloudEntry: Codable, Equatable, Identifiable, Sendable {
     var includes: [CloudID] = []
     var digest = ""
     var generation = 0
+
+    static let zettelVault = CloudEntry(id: .zettelVault, title: "Zettelkasten Notes")
 }
 
 struct CloudAsset: Codable, Equatable, Sendable {
@@ -110,8 +113,10 @@ struct CloudRecord: Codable, Equatable, Sendable {
             // Replace a legacy card title's Text object only when the title changes.
             // One register assignment gives concurrent edits a deterministic whole
             // winner and keeps the other values in Automerge's change history.
-            let otherTitle = key.hasSuffix(".title") && !key.hasPrefix("card.")
-            if key.hasSuffix(".notesText") || otherTitle || key.hasSuffix(".highlightText") {
+            let zettel = key.hasPrefix("zettelNote.")
+            let otherTitle = key.hasSuffix(".title") && !key.hasPrefix("card.") && !zettel
+            let zettelText = zettel && (key.hasSuffix(".body") || key.hasSuffix(".excerpt"))
+            if zettelText || key.hasSuffix(".notesText") || otherTitle || key.hasSuffix(".highlightText") {
                 let obj: ObjId
                 if case .Object(let text, .Text) = try doc.get(obj: .ROOT, key: key) {
                     obj = text

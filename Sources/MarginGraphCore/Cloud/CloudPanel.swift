@@ -54,6 +54,16 @@ struct CloudItemButton: View {
     }
 }
 
+struct CloudZettelButton: View {
+    @Environment(\.marginCloud) private var cloud
+
+    var body: some View {
+        if cloud?.account != nil {
+            CloudItemButton(id: .zettelVault, title: CloudEntry.zettelVault.title)
+        }
+    }
+}
+
 public struct CloudCitationButton: View {
     let entry: BibTeXEntry
     let url: URL
@@ -213,8 +223,13 @@ struct CloudPanel: View {
         let status = active ? (info.verified.contains(id) && controller.error == nil ? "Synced" : "Pending") :
             local ? "On device" : "Cloud only"
         return VStack(alignment: .leading, spacing: 6) {
-            Text(entry.title).font(.body.weight(.medium)).lineLimit(3)
-            Text(id.kind.rawValue.capitalized + " · " + status).font(.caption).foregroundStyle(.secondary)
+            if id == .zettelVault {
+                Label(CloudEntry.zettelVault.title, systemImage: "note.text").font(.body.weight(.medium))
+                Text("All notes, projects and images · " + status).font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(entry.title).font(.body.weight(.medium)).lineLimit(3)
+                Text(id.kind.rawValue.capitalized + " · " + status).font(.caption).foregroundStyle(.secondary)
+            }
             if !entry.includes.isEmpty {
                 Text(id.kind == .folder ? "Includes nested folders, books and related notebooks." :
                      entry.includes.count == 1 ? "Includes one related notebook and all its cards." :

@@ -8,6 +8,7 @@ struct CloudOverview: Sendable {
     var verified: Set<CloudID> = []
     var downloaded: Set<CloudID> = []
     var changed = false
+    var refreshedZettel = false
     var refreshedNotebooks: Set<UUID> = []
 
     var all: [CloudID: CloudEntry] { remote.merging(local) { _, here in here } }
@@ -81,8 +82,16 @@ actor CloudSync {
         self.library = library
     }
 
+    // An empty subscribed vault is a real snapshot (including deletion of
+    // the last note). An empty device without a base still needs a download.
+    private func localCatalog(remote: [CloudID: CloudEntry]) throws -> [CloudID: CloudEntry] {
+        let localVault = state.selected.contains(.zettelVault) &&
+            (remote[.zettelVault] == nil || FileManager.default.fileExists(atPath: baseURL(.zettelVault).path))
+        return try library.catalog(includeEmptyVault: localVault)
+    }
+
     func overview() throws -> CloudOverview {
-        let local = try library.catalog()
+        let local = try localCatalog(remote: state.remote)
         var result = CloudOverview(local: local, remote: state.remote, selected: state.selected,
                                    verified: state.verified, downloaded: state.downloaded)
         result.active = CloudOverview.expand(state.selected, in: result.all, skipping: state.excluded)
@@ -162,7 +171,7 @@ actor CloudSync {
         }
         let previous = own
         var remote = peers.compactMapValues { $0.max { $0.generation < $1.generation } }
-        let local = try library.catalog()
+        let local = try localCatalog(remote: remote)
         var graph = remote.merging(local) { there, here in
             var merged = here
             merged.includes = Array(Set(there.includes + here.includes)).sorted()
@@ -180,6 +189,20 @@ actor CloudSync {
             if snapshot == nil, state.references[id] != nil {
                 throw CloudError.invalid("A selected bibliography entry is unavailable. Reopen its file or stop syncing the entry.")
             }
+            // A missing local image is not a request to delete a still-linked
+            // cloud asset. Keep its register and let the normal download repair it.
+            if id == .zettelVault, let base, let snapshot {
+                let missing = base.baseline.fields.keys.filter {
+                    $0.hasPrefix("asset.image-") && snapshot.record.fields[$0] == nil
+                }
+                if !missing.isEmpty {
+                    let notes = try snapshot.record.rows("zettelNote", as: ZettelNote.self)
+                    let images = CloudLibrary.zettelImages(notes)
+                    for key in missing where images.contains(String(key.dropFirst("asset.image-".count))) {
+                        projection?.fields[key] = base.baseline.fields[key]
+                    }
+                }
+            }
             // Evicting or excluding a child locally must not remove its link from the cloud folder.
             if let base, snapshot != nil {
                 for child in try base.baseline.values("include", as: CloudID.self)
@@ -194,7 +217,8 @@ actor CloudSync {
             }
             let known = base?.seen ?? []
             let dirty = projection != nil && projection != base?.baseline
-            if let base, !base.pending, !dirty, snapshot != nil, !verify, !versions.isEmpty, versions.isSubset(of: known) {
+            if let base, !base.pending, !dirty, let snapshot, !verify, !versions.isEmpty,
+               (id != .zettelVault || snapshot.record == projection), versions.isSubset(of: known) {
                 pending += item.includes
                 continue
             }
@@ -252,9 +276,9 @@ actor CloudSync {
         var observed: [CloudID: CloudRecord] = [:]
         if !updates.isEmpty {
             try library.db.transaction(immediate: true) {
-                let now = try library.catalog()
+                let now = try library.catalog(includeEmptyVault: local[.zettelVault] != nil)
                 for plan in updates {
-                    guard try library.capture(plan.id, catalog: now)?.record == plan.local?.record else { throw CloudError.changed }
+                    guard try library.capture(plan.id, catalog: now, inTransaction: true)?.record == plan.local?.record else { throw CloudError.changed }
                 }
                 // Folders precede books, and cards precede deck membership.
                 let folders = Set(now.keys.filter { $0.kind == .folder }.map(\.uuid))
@@ -279,14 +303,14 @@ actor CloudSync {
                 }
                 // Local projections may intentionally omit a parent that is
                 // cloud-only. Do not interpret that as a move on the next pass.
-                let catalog = try library.catalog()
+                let catalog = try library.catalog(includeEmptyVault: processed.contains(.zettelVault))
                 for plan in updates {
-                    guard let saved = try library.capture(plan.id, catalog: catalog) else { throw CloudError.changed }
+                    guard let saved = try library.capture(plan.id, catalog: catalog, inTransaction: true) else { throw CloudError.changed }
                     observed[plan.id] = saved.record
                 }
             }
         }
-        let final = try library.catalog()
+        let final = try library.catalog(includeEmptyVault: processed.contains(.zettelVault))
         for plan in plans {
             var next = plan.base
             if plan.local == nil { state.downloaded.insert(plan.id) }
@@ -299,6 +323,7 @@ actor CloudSync {
         try save()
         var result = try overview()
         result.changed = !updates.isEmpty
+        result.refreshedZettel = updates.contains { $0.id == .zettelVault }
         result.refreshedNotebooks = Set(updates.compactMap {
             $0.id.kind == .notebook && !$0.topicOnly ? $0.id.uuid : nil
         })
@@ -336,10 +361,10 @@ extension CloudSync {
         guard remove.contains(id) else { throw CloudError.invalid("Another local item still needs this download.") }
         var retired: [URL] = []
         try library.db.transaction(immediate: true) {
-            let now = try library.catalog()
+            let now = try localCatalog(remote: state.remote)
             guard now == current.local else { throw CloudError.changed }
             for key in remove {
-                guard let original = try base(key), let snapshot = try library.capture(key, catalog: now),
+                guard let original = try base(key), let snapshot = try library.capture(key, catalog: now, inTransaction: true),
                       snapshot.record == original.baseline else { throw CloudError.changed }
             }
             for key in remove {
@@ -368,6 +393,10 @@ extension CloudSync {
                 case .notebook: try library.db.deleteTopic(id: key.uuid)
                 case .folder: try library.db.deleteFolder(id: key.uuid)
                 case .deck: try library.db.deleteDeck(id: key.uuid)
+                case .zettel:
+                    guard key == .zettelVault else { throw CloudError.changed }
+                    // Images can be shared with notebook cards and other libraries.
+                    try library.db.execute("DELETE FROM zettel_notes; DELETE FROM zettel_projects;")
                 case .bibliography:
                     guard state.references[key] == nil else { throw CloudError.changed }
                     let file = library.bibliography(key)
@@ -387,6 +416,8 @@ extension CloudSync {
         for url in retired { try FileManager.default.removeItem(at: url) }
         var result = try overview()
         result.changed = true
+        result.refreshedNotebooks = current.refreshedNotebooks
+        result.refreshedZettel = current.refreshedZettel || remove.contains(.zettelVault)
         return result
     }
 }

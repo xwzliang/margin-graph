@@ -20,6 +20,8 @@
 		135BA5F530A948C8BBBB6B1E /* RomanticNoteImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00C343C9C1EF4CC38B32D96C /* RomanticNoteImporter.swift */; };
 		7174D39C09AE4D4A95137149 /* ZettelLinkSyntax.swift in Sources */ = {isa = PBXBuildFile; fileRef = 654F709A5EA24BAEA56B9153 /* ZettelLinkSyntax.swift */; };
 		AA18B5AF7E7945498F2A1370 /* ZettelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E57B2F5C15744899C1EDCDB /* ZettelModels.swift */; };
+		FBA5BFCE4BD14371B10337C8 /* ZettelStudyBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C89B8273818473DBC2413C5 /* ZettelStudyBridge.swift */; };
+		23325C49FCA84018835D79B6 /* ZettelWorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A724B97BF2214B44A9D9B3DA /* ZettelWorkspaceStore.swift */; };
 		66058DE0923C41DB857A0747 /* ZettelOrgCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = C181ED7D4E914347828EBA95 /* ZettelOrgCodec.swift */; };
 		DE37E4AFF4404DCD955AE86F /* ZettelSearchMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE33AFB156A74D8E8609E7DF /* ZettelSearchMatcher.swift */; };
 		340101AB04133E44AB10C004 /* ClozeParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 467D2531D4FD3097EA3D619B /* ClozeParser.swift */; };
@@ -39,6 +41,8 @@
 		CB2000000000000000000001 /* ComicPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2000000000000000000002 /* ComicPublication.swift */; };
 		BF2000000000000000000001 /* RichTextPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF2000000000000000000002 /* RichTextPublication.swift */; };
 		4CFAA780F8FE7EB5ADFF4F5E /* StudyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BF7BD26FF47843B1509C895 /* StudyTests.swift */; };
+		543718B58998462A94AC6E61 /* ZettelStudyBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51364C833CDD4794BBA0B41F /* ZettelStudyBridgeTests.swift */; };
+		6E50D630D2B942A8B2264F38 /* ZettelGraphAndCloudTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DC6DC14BBBD410883BA04D2 /* ZettelGraphAndCloudTests.swift */; };
 		50413432DF23FE96AD4EFB10 /* Database.swift in Sources */ = {isa = PBXBuildFile; fileRef = C72A3EA251B867E7EB1ADBAB /* Database.swift */; };
 		5B96ACF1399046C285FA0678 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A07B208A9A1F0EEA701DAE46 /* Foundation.framework */; };
 		AD2B955670CD412EA8487411 /* AnkiExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B521D6AC681C4D87BA1B6173 /* AnkiExporter.swift */; };
@@ -239,6 +243,8 @@
 		B521D6AC681C4D87BA1B6173 /* AnkiExporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AnkiExporter.swift; path = ../Sources/MarginGraphCore/Export/AnkiExporter.swift; sourceTree = "<group>"; };
 		5962F0B2B8717105D8263386 /* OPMLExporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OPMLExporter.swift; path = ../Sources/MarginGraphCore/Export/OPMLExporter.swift; sourceTree = "<group>"; };
 		5BF7BD26FF47843B1509C895 /* StudyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudyTests.swift; path = Tests/StudyTests.swift; sourceTree = "<group>"; };
+		51364C833CDD4794BBA0B41F /* ZettelStudyBridgeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelStudyBridgeTests.swift; path = ../Tests/MarginGraphCoreTests/ZettelStudyBridgeTests.swift; sourceTree = "<group>"; };
+		3DC6DC14BBBD410883BA04D2 /* ZettelGraphAndCloudTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelGraphAndCloudTests.swift; path = ../Tests/MarginGraphCoreTests/ZettelGraphAndCloudTests.swift; sourceTree = "<group>"; };
 		5F43AF2C17D2798C9D79B22A /* BibTeXLibrary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BibTeXLibrary.swift; path = ../Sources/MarginGraphCore/Reference/BibTeXLibrary.swift; sourceTree = "<group>"; };
 		1D211268918247EA9A178091 /* MarginNoteTheme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MarginNoteTheme.swift; path = ../Sources/MarginGraphCore/Views/MarginNoteTheme.swift; sourceTree = "<group>"; };
 		EE7246A8E16E4118A1E65DCB /* OutlineSidebarView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OutlineSidebarView.swift; path = ../Sources/MarginGraphCore/Views/OutlineSidebarView.swift; sourceTree = "<group>"; };
@@ -306,6 +312,8 @@
 		00C343C9C1EF4CC38B32D96C /* RomanticNoteImporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RomanticNoteImporter.swift; path = ../Sources/MarginGraphCore/Zettel/RomanticNoteImporter.swift; sourceTree = "<group>"; };
 		654F709A5EA24BAEA56B9153 /* ZettelLinkSyntax.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelLinkSyntax.swift; path = ../Sources/MarginGraphCore/Zettel/ZettelLinkSyntax.swift; sourceTree = "<group>"; };
 		8E57B2F5C15744899C1EDCDB /* ZettelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelModels.swift; path = ../Sources/MarginGraphCore/Zettel/ZettelModels.swift; sourceTree = "<group>"; };
+		9C89B8273818473DBC2413C5 /* ZettelStudyBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelStudyBridge.swift; path = ../Sources/MarginGraphCore/Zettel/ZettelStudyBridge.swift; sourceTree = "<group>"; };
+		A724B97BF2214B44A9D9B3DA /* ZettelWorkspaceStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelWorkspaceStore.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelWorkspaceStore.swift; sourceTree = "<group>"; };
 		C181ED7D4E914347828EBA95 /* ZettelOrgCodec.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelOrgCodec.swift; path = ../Sources/MarginGraphCore/Zettel/ZettelOrgCodec.swift; sourceTree = "<group>"; };
 		EE33AFB156A74D8E8609E7DF /* ZettelSearchMatcher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelSearchMatcher.swift; path = ../Sources/MarginGraphCore/Zettel/ZettelSearchMatcher.swift; sourceTree = "<group>"; };
 		C72A3EA251B867E7EB1ADBAB /* Database.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Database.swift; path = ../Sources/MarginGraphCore/Database.swift; sourceTree = "<group>"; };
@@ -385,6 +393,8 @@
 			children = (
 				11C8759A4CF5BA8211C38BF7 /* MobileTests.swift */,
 				5BF7BD26FF47843B1509C895 /* StudyTests.swift */,
+				51364C833CDD4794BBA0B41F /* ZettelStudyBridgeTests.swift */,
+				3DC6DC14BBBD410883BA04D2 /* ZettelGraphAndCloudTests.swift */,
 				CF00D0C00000000000000005 /* Tide survey.docx */,
 				EF89DAA10000000000000005 /* Color bars.mp4 */,
 			);
@@ -548,6 +558,8 @@
 				00C343C9C1EF4CC38B32D96C /* RomanticNoteImporter.swift */,
 				654F709A5EA24BAEA56B9153 /* ZettelLinkSyntax.swift */,
 				8E57B2F5C15744899C1EDCDB /* ZettelModels.swift */,
+				9C89B8273818473DBC2413C5 /* ZettelStudyBridge.swift */,
+				A724B97BF2214B44A9D9B3DA /* ZettelWorkspaceStore.swift */,
 				C181ED7D4E914347828EBA95 /* ZettelOrgCodec.swift */,
 				EE33AFB156A74D8E8609E7DF /* ZettelSearchMatcher.swift */,
 			);
@@ -689,6 +701,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				4CFAA780F8FE7EB5ADFF4F5E /* StudyTests.swift in Sources */,
+				543718B58998462A94AC6E61 /* ZettelStudyBridgeTests.swift in Sources */,
+				6E50D630D2B942A8B2264F38 /* ZettelGraphAndCloudTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -831,6 +845,8 @@
 				135BA5F530A948C8BBBB6B1E /* RomanticNoteImporter.swift in Sources */,
 				7174D39C09AE4D4A95137149 /* ZettelLinkSyntax.swift in Sources */,
 				AA18B5AF7E7945498F2A1370 /* ZettelModels.swift in Sources */,
+				FBA5BFCE4BD14371B10337C8 /* ZettelStudyBridge.swift in Sources */,
+				23325C49FCA84018835D79B6 /* ZettelWorkspaceStore.swift in Sources */,
 				66058DE0923C41DB857A0747 /* ZettelOrgCodec.swift in Sources */,
 				DE37E4AFF4404DCD955AE86F /* ZettelSearchMatcher.swift in Sources */,
 			);

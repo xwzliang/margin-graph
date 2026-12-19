@@ -55,6 +55,9 @@ extension CloudLibrary {
                 db.bind(deck.id.uuidString, to: 4, in: s)
                 try db.requireDone(s)
             }
+        case .zettel:
+            guard id == .zettelVault else { throw CloudError.changed }
+            try applyVault(record, assets)
         case .bibliography:
             let key: String = try record.read("key")
             guard CloudID.citation(key) == id else { throw CloudError.changed }
@@ -75,6 +78,49 @@ extension CloudLibrary {
             }
             try BibTeXLibrary.save(draft.entry(), replacing: entry, in: url)
         }
+    }
+
+    // CloudSync holds BEGIN IMMEDIATE across the checks, writes and new baseline.
+    private func applyVault(_ record: CloudRecord, _ files: [String: Data]) throws {
+        var projects = try record.rows("zettelProject", as: ZettelProject.self)
+        let notes = try record.rows("zettelNote", as: ZettelNote.self)
+        for name in Self.zettelImages(notes) {
+            let key = "asset.image-" + name
+            if record.fields[key] != nil {
+                try install(record.read(key), files: files, to: media.appendingPathComponent(name))
+            }
+        }
+
+        // Concurrent creation in a deleted project must not orphan its new notes.
+        let missing = Set(notes.compactMap(\.projectId)).subtracting(projects.map(\.id))
+        for id in missing.sorted() {
+            projects.append(ZettelProject(id: id, name: "Recovered \(id)", createdAt: .distantPast))
+        }
+        // Peers can create the same name offline. Keep both IDs, deterministically.
+        var names = Set<String>()
+        for index in projects.indices {
+            while !names.insert(projects[index].name).inserted {
+                projects[index].name += " (\(projects[index].id))"
+            }
+        }
+        let oldProjects = try db.zettelProjects()
+        if Set(oldProjects) != Set(projects) {
+            // Release unique names before swaps. Deleting a surviving project
+            // would cascade through its notes and their local Org sync state.
+            for var old in oldProjects {
+                old.name = UUID().uuidString
+                try db.saveZettelProject(old)
+            }
+            for project in projects { try db.saveZettelProject(project) }
+        }
+        let previous = Dictionary(uniqueKeysWithValues: try db.allZettelNotes().map { ($0.id, $0) })
+        let ids = Set(notes.map(\.id))
+        for id in previous.keys where !ids.contains(id) { try db.deleteZettelNote(id: id) }
+        for note in notes where previous[note.id] != note {
+            try db.writeZettelNote(note, validate: false)
+        }
+        let retained = Set(projects.map(\.id))
+        for old in oldProjects where !retained.contains(old.id) { try db.deleteZettelProject(id: old.id) }
     }
 
     private func applyBook(_ id: CloudID, _ record: CloudRecord, _ files: [String: Data]) throws {
