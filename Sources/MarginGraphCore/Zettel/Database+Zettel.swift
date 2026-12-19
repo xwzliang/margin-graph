@@ -1,0 +1,440 @@
+import Foundation
+import SQLite3
+
+public extension Notification.Name {
+    static let zettelDidChange = Notification.Name("MarginGraph.zettelDidChange")
+}
+
+extension Database {
+    func createZettelSchema() throws {
+        try execute("""
+            CREATE TABLE IF NOT EXISTS zettel_projects(
+                id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at REAL NOT NULL, updated_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS zettel_notes(
+                id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('fleeting','literature','permanent','project')),
+                title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
+                citation_key TEXT, page_or_location TEXT, excerpt TEXT NOT NULL DEFAULT '',
+                project_id TEXT REFERENCES zettel_projects(id) ON DELETE CASCADE,
+                source_card_id TEXT, source_book_md5 TEXT, extra_org_metadata TEXT,
+                created_at REAL NOT NULL, updated_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_zettel_notes_kind ON zettel_notes(kind, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_zettel_notes_citation ON zettel_notes(citation_key, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_zettel_notes_project ON zettel_notes(project_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_zettel_notes_source_card ON zettel_notes(source_card_id);
+            CREATE INDEX IF NOT EXISTS idx_reference_study_topic_book ON reference_study_links(topic_id, book_md5, citation_key);
+            CREATE TABLE IF NOT EXISTS zettel_links(
+                source_id TEXT NOT NULL REFERENCES zettel_notes(id) ON DELETE CASCADE,
+                target_id TEXT NOT NULL, target_kind TEXT NOT NULL DEFAULT 'zettel' CHECK(target_kind IN ('zettel','card')),
+                label TEXT NOT NULL DEFAULT '', PRIMARY KEY(source_id, target_id, target_kind)
+            );
+            CREATE INDEX IF NOT EXISTS idx_zettel_links_target ON zettel_links(target_id, target_kind);
+            CREATE VIRTUAL TABLE IF NOT EXISTS zettel_notes_fts USING fts5(
+                title, body, excerpt, tags, content='zettel_notes', content_rowid='rowid', tokenize='trigram'
+            );
+            CREATE TRIGGER IF NOT EXISTS zettel_ai AFTER INSERT ON zettel_notes BEGIN
+                INSERT INTO zettel_notes_fts(rowid,title,body,excerpt,tags)
+                VALUES(new.rowid,new.title,new.body,new.excerpt,new.tags);
+            END;
+            CREATE TRIGGER IF NOT EXISTS zettel_ad AFTER DELETE ON zettel_notes BEGIN
+                INSERT INTO zettel_notes_fts(zettel_notes_fts,rowid,title,body,excerpt,tags)
+                VALUES('delete',old.rowid,old.title,old.body,old.excerpt,old.tags);
+            END;
+            CREATE TRIGGER IF NOT EXISTS zettel_au AFTER UPDATE ON zettel_notes BEGIN
+                INSERT INTO zettel_notes_fts(zettel_notes_fts,rowid,title,body,excerpt,tags)
+                VALUES('delete',old.rowid,old.title,old.body,old.excerpt,old.tags);
+                INSERT INTO zettel_notes_fts(rowid,title,body,excerpt,tags)
+                VALUES(new.rowid,new.title,new.body,new.excerpt,new.tags);
+            END;
+            CREATE TABLE IF NOT EXISTS zettel_org_sync_state(
+                note_id TEXT PRIMARY KEY REFERENCES zettel_notes(id) ON DELETE CASCADE,
+                relative_path TEXT NOT NULL UNIQUE, last_synced_db_hash TEXT NOT NULL,
+                last_synced_org_hash TEXT NOT NULL, last_synced_org_text TEXT NOT NULL, last_synced_at REAL NOT NULL
+            );
+            """)
+    }
+
+    private func zettelRows<T>(_ sql: String, _ values: [String] = [],
+                               decode: (OpaquePointer) throws -> T?) throws -> [T] {
+        try withStatement(sql) { statement in
+            for (index, value) in values.enumerated() { bind(value, to: Int32(index + 1), in: statement) }
+            var rows = [T]()
+            while true {
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW:
+                    if let row = try decode(statement) { rows.append(row) }
+                case SQLITE_DONE: return rows
+                default: throw DatabaseError.sqlite(String(cString: sqlite3_errmsg(sqlite3_db_handle(statement))))
+                }
+            }
+        }
+    }
+
+    private func zettelDelete(_ sql: String, id: UUID) throws {
+        try withStatement(sql) { statement in
+            bind(id.uuidString, to: 1, in: statement)
+            try requireDone(statement)
+        }
+    }
+
+    private func zettelID(_ row: OpaquePointer, _ column: Int32) throws -> UUID {
+        guard let id = text(row, column).flatMap(UUID.init(uuidString:)) else { throw DatabaseError.encoding }
+        return id
+    }
+
+    private func zettelDate(_ row: OpaquePointer, _ column: Int32) -> Date {
+        Date(timeIntervalSince1970: sqlite3_column_double(row, column))
+    }
+
+    public func saveZettelProject(_ project: ZettelProject) throws {
+        try withStatement("""
+            INSERT INTO zettel_projects(id,name,created_at,updated_at) VALUES(?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at
+            """) { statement in
+            bind(project.id.uuidString, to: 1, in: statement)
+            bind(project.name, to: 2, in: statement)
+            bind(project.createdAt.timeIntervalSince1970, to: 3, in: statement)
+            bind(project.updatedAt.timeIntervalSince1970, to: 4, in: statement)
+            try requireDone(statement)
+        }
+        NotificationCenter.default.post(name: .zettelDidChange, object: self)
+    }
+
+    private func decodeProject(_ row: OpaquePointer) throws -> ZettelProject {
+        try ZettelProject(id: zettelID(row, 0), name: text(row, 1) ?? "",
+                          createdAt: zettelDate(row, 2), updatedAt: zettelDate(row, 3))
+    }
+
+    public func getZettelProject(id: UUID) throws -> ZettelProject? {
+        try zettelRows("SELECT * FROM zettel_projects WHERE id=?", [id.uuidString], decode: decodeProject).first
+    }
+
+    public func zettelProjects() throws -> [ZettelProject] {
+        try zettelRows("SELECT * FROM zettel_projects ORDER BY name COLLATE NOCASE", decode: decodeProject)
+    }
+
+    public func zettelProjectCounts() throws -> [UUID: Int] {
+        let rows: [(UUID, Int)] = try zettelRows("""
+            SELECT project_id, count(*) FROM zettel_notes WHERE project_id IS NOT NULL GROUP BY project_id
+            """) { row in
+            try (zettelID(row, 0), Int(sqlite3_column_int64(row, 1)))
+        }
+        return Dictionary(uniqueKeysWithValues: rows)
+    }
+
+    public func deleteZettelProject(id: UUID) throws {
+        try zettelDelete("DELETE FROM zettel_projects WHERE id=?", id: id)
+        NotificationCenter.default.post(name: .zettelDidChange, object: self)
+    }
+
+    public func saveZettelNote(_ note: ZettelNote, validate: Bool = true) throws {
+        try saveZettelNote(note, validate: validate, alongside: {})
+    }
+
+    // Keep related Study writes under the same BEGIN IMMEDIATE as the note and its links.
+    func saveZettelNote(_ note: ZettelNote, validate: Bool, expected: ZettelNote? = nil, alongside: () throws -> Void) throws {
+        try transaction(immediate: true) {
+            // The editor can hold an unsaved draft while the CLI or cloud commits
+            // another version. Recheck inside the same transaction as the write.
+            if let expected {
+                guard let current = try getZettelNote(id: note.id),
+                      try ZettelOrgCodec.dbHash(current) == ZettelOrgCodec.dbHash(expected) else {
+                    throw ZettelValidationError(message: "This note changed elsewhere. Copy your draft, then reopen the note to merge your changes.")
+                }
+            }
+            try writeZettelNote(note, validate: validate, alongside: alongside)
+        }
+        NotificationCenter.default.post(name: .zettelDidChange, object: self)
+    }
+
+    // The caller owns the transaction, including during a multi-note cloud merge.
+    func writeZettelNote(_ note: ZettelNote, validate: Bool, alongside: () throws -> Void = {}) throws {
+        if validate, let message = note.validationError { throw ZettelValidationError(message: message) }
+        let tags = String(decoding: try JSONEncoder().encode(note.tags), as: UTF8.self)
+        let links = ZettelLinkSyntax.links(in: note)
+        try withStatement("""
+            INSERT INTO zettel_notes(id,kind,title,body,tags,citation_key,page_or_location,excerpt,
+                project_id,source_card_id,source_book_md5,extra_org_metadata,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,body=excluded.body,
+                tags=excluded.tags,citation_key=excluded.citation_key,page_or_location=excluded.page_or_location,
+                excerpt=excluded.excerpt,project_id=excluded.project_id,source_card_id=excluded.source_card_id,
+                source_book_md5=excluded.source_book_md5,extra_org_metadata=excluded.extra_org_metadata,
+                updated_at=excluded.updated_at
+            """) { statement in
+            let fields: [String?] = [note.id.uuidString, note.kind.rawValue, note.title, note.body, tags,
+                note.citationKey, note.pageOrLocation, note.excerpt, note.projectId?.uuidString,
+                note.sourceCardId?.uuidString, note.sourceBookMD5, note.extraOrgMetadata]
+            for (index, value) in fields.enumerated() { bind(value, to: Int32(index + 1), in: statement) }
+            bind(note.createdAt.timeIntervalSince1970, to: 13, in: statement)
+            bind(note.updatedAt.timeIntervalSince1970, to: 14, in: statement)
+            try requireDone(statement)
+        }
+        try zettelDelete("DELETE FROM zettel_links WHERE source_id=?", id: note.id)
+        try alongside()
+        // Resolve target visibility on read, so import order and later conversions don't lose edges.
+        guard !links.isEmpty else { return }
+        try withStatement("INSERT INTO zettel_links(source_id,target_id,target_kind,label) VALUES(?,?,?,?)") { statement in
+            bind(note.id.uuidString, to: 1, in: statement)
+            for link in links {
+                bind(link.targetId.uuidString, to: 2, in: statement)
+                bind(link.targetKind.rawValue, to: 3, in: statement)
+                bind(link.label, to: 4, in: statement)
+                try requireDone(statement)
+                sqlite3_reset(statement)
+            }
+        }
+    }
+
+    public func deleteZettelNote(id: UUID) throws {
+        try zettelDelete("DELETE FROM zettel_notes WHERE id=?", id: id)
+        NotificationCenter.default.post(name: .zettelDidChange, object: self)
+    }
+
+    private func notes(where predicate: String, _ values: [String] = []) throws -> [ZettelNote] {
+        let decoder = JSONDecoder()
+        return try zettelRows("""
+            SELECT id,kind,title,body,tags,citation_key,page_or_location,excerpt,project_id,source_card_id,
+                   source_book_md5,extra_org_metadata,created_at,updated_at
+            FROM zettel_notes WHERE \(predicate) ORDER BY updated_at DESC, id
+            """, values) { row in
+            guard let kind = text(row, 1).flatMap(ZettelNoteKind.init(rawValue:)),
+                  let tags = text(row, 4) else { throw DatabaseError.encoding }
+            return try ZettelNote(id: zettelID(row, 0), kind: kind, title: text(row, 2) ?? "", body: text(row, 3) ?? "",
+                tags: decoder.decode([String].self, from: Data(tags.utf8)), citationKey: text(row, 5),
+                pageOrLocation: text(row, 6), excerpt: text(row, 7) ?? "",
+                projectId: text(row, 8).flatMap(UUID.init(uuidString:)),
+                sourceCardId: text(row, 9).flatMap(UUID.init(uuidString:)),
+                sourceBookMD5: text(row, 10), extraOrgMetadata: text(row, 11),
+                createdAt: zettelDate(row, 12), updatedAt: zettelDate(row, 13))
+        }
+    }
+
+    public func getZettelNote(id: UUID) throws -> ZettelNote? {
+        try notes(where: "id=?", [id.uuidString]).first
+    }
+
+    func allZettelNotes() throws -> [ZettelNote] { try notes(where: "1") }
+
+    public func zettelNotes(kind: ZettelNoteKind) throws -> [ZettelNote] {
+        try notes(where: "kind=?", [kind.rawValue])
+    }
+
+    public func zettelNotes(citationKey: String) throws -> [ZettelNote] {
+        try notes(where: "citation_key=?", [citationKey])
+    }
+
+    public func zettelNotesLinkedToCard(cardId: UUID) throws -> [ZettelNote] {
+        try notes(where: """
+            source_card_id=?1 OR id IN (
+                SELECT source_id FROM zettel_links WHERE target_id=?1 AND target_kind='card'
+            )
+            """, [cardId.uuidString])
+    }
+
+    public func zettelNotes(projectId: UUID) throws -> [ZettelNote] {
+        try notes(where: "project_id=?", [projectId.uuidString])
+    }
+
+    public func permanentAndLiteratureZettelNotes(includeLiterature: Bool = true) throws -> [ZettelNote] {
+        try notes(where: includeLiterature ? "kind IN ('permanent','literature')" : "kind='permanent'")
+    }
+
+    public func linkableZettelNotes(for note: ZettelNote, projectId: UUID? = nil) throws -> [ZettelNote] {
+        if note.kind == .project, let project = note.projectId ?? projectId {
+            return try notes(where: "id<>? AND (kind IN ('permanent','literature') OR (kind='project' AND project_id=?))",
+                             [note.id.uuidString, project.uuidString])
+        }
+        return try notes(where: "id<>? AND kind IN ('permanent','literature')", [note.id.uuidString])
+    }
+
+    public func searchZettelNotes(query: String, scope: ZettelSearchScope = .all) throws -> [ZettelNote] {
+        let matcher = ZettelSearchMatcher(query: query)
+        var predicate = "kind<>'fleeting'"
+        var values = [String]()
+        switch scope {
+        case .all: break
+        case .kind(let kind):
+            predicate += " AND kind=?"
+            values.append(kind.rawValue)
+        case .permanent(let literature):
+            predicate += literature ? " AND kind IN ('permanent','literature')" : " AND kind='permanent'"
+        case .project(let id):
+            predicate += " AND kind='project' AND project_id=?"
+            values.append(id.uuidString)
+        }
+        if let fts = matcher.ftsQuery {
+            predicate += " AND rowid IN (SELECT rowid FROM zettel_notes_fts WHERE zettel_notes_fts MATCH ?)"
+            values.append(fts)
+        }
+        return try notes(where: predicate, values).filter(matcher.matches)
+    }
+
+    private func zettelLinks(where predicate: String, id: UUID) throws -> [ZettelLink] {
+        try zettelRows("""
+            SELECT l.source_id,l.target_id,l.target_kind,l.label FROM zettel_links l
+            JOIN zettel_notes s ON s.id=l.source_id
+            LEFT JOIN zettel_notes t ON l.target_kind='zettel' AND t.id=l.target_id
+            WHERE \(predicate) AND (l.target_kind='card' OR t.kind IN ('permanent','literature')
+                OR (t.kind='project' AND s.kind='project' AND s.project_id=t.project_id))
+            ORDER BY s.updated_at DESC,l.rowid
+            """, [id.uuidString]) { row in
+            guard let kind = text(row, 2).flatMap(ZettelLinkTargetKind.init(rawValue:)) else { throw DatabaseError.encoding }
+            return try ZettelLink(sourceId: zettelID(row, 0), targetId: zettelID(row, 1), targetKind: kind,
+                                  label: text(row, 3) ?? "")
+        }
+    }
+
+    public func forwardLinks(forZettelId id: UUID) throws -> [ZettelLink] {
+        try zettelLinks(where: "l.source_id=?", id: id)
+    }
+
+    public func backlinks(forZettelId id: UUID) throws -> [ZettelLink] {
+        try zettelLinks(where: "l.target_id=? AND l.target_kind='zettel' AND s.kind<>'fleeting'", id: id)
+    }
+
+    public func backlinks(forCardId id: UUID) throws -> [ZettelLink] {
+        try zettelLinks(where: "l.target_id=? AND l.target_kind='card' AND s.kind<>'fleeting'", id: id)
+    }
+
+    public func fleetingMindMapExcerpts() throws -> [FleetingExcerptItem] {
+        try fleetingMindMapExcerpts(offset: 0, limit: -1).items
+    }
+
+    // Page candidate IDs before fetching large map payloads. Count SQL rows
+    // before decoding since an empty segment may not be a real excerpt.
+    func fleetingMindMapExcerpts(offset: Int, limit: Int) throws -> (items: [FleetingExcerptItem], next: Int?) {
+        // Prefer a document-specific citation, then a notebook citation. Each lookup
+        // hits the covering index and cannot multiply cards with multiple citations.
+        let whitespace = "\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{200b}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
+        var consumed = 0
+        let items: [FleetingExcerptItem] = try zettelRows("""
+            WITH batch AS (
+                SELECT id FROM cards
+                WHERE trim(title,?1)='' AND (trim(highlight_text,?1)<>'' OR excerpt_segments<>'[]'
+                    OR highlight_pic_hash<>'' OR media_type IN ('audio','video') OR video_start_time IS NOT NULL)
+                ORDER BY updated_at DESC, id LIMIT ?2 OFFSET ?3
+            )
+            SELECT c.*,t.title,d.title,coalesce(
+                (SELECT min(citation_key) FROM reference_study_links WHERE topic_id=c.topic_id AND book_md5=c.book_md5),
+                (SELECT min(citation_key) FROM reference_study_links WHERE topic_id=c.topic_id AND book_md5 IS NULL))
+            FROM batch b JOIN cards c ON c.id=b.id JOIN topics t ON t.id=c.topic_id
+            LEFT JOIN documents d ON d.md5=c.book_md5
+            ORDER BY c.updated_at DESC, c.id
+            """, [whitespace, String(limit), String(offset)]) { row in
+            consumed += 1
+            guard let card = try decodeCard(row), card.isFleetingExcerpt else { return nil }
+            let start = sqlite3_column_count(row) - 3
+            return FleetingExcerptItem(card: card, topicTitle: text(row, start) ?? "",
+                                       documentTitle: text(row, start + 1), citationKey: text(row, start + 2))
+        }
+        return (items, consumed == limit ? offset + consumed : nil)
+    }
+
+    public func zettelGraphData() throws -> ZettelGraphData {
+        try transaction { try zettelGraphDataInSnapshot() }
+    }
+
+    func zettelGraphDataInSnapshot() throws -> ZettelGraphData {
+        let nodes: [ZettelGraphNode] = try zettelRows("""
+            SELECT id,title,kind,citation_key FROM zettel_notes WHERE kind IN ('permanent','literature') ORDER BY id
+            """) { row in
+            guard let kind = text(row, 2).flatMap(ZettelNoteKind.init(rawValue:)) else { throw DatabaseError.encoding }
+            return try ZettelGraphNode(id: zettelID(row, 0), label: text(row, 1) ?? "", kind: kind,
+                                       group: kind == .permanent ? 1 : 2, citationKey: text(row, 3))
+        }
+        let links: [ZettelGraphEdge] = try zettelRows("""
+            SELECT l.source_id,l.target_id FROM zettel_links l
+            JOIN zettel_notes s ON s.id=l.source_id JOIN zettel_notes t ON t.id=l.target_id
+            WHERE l.target_kind='zettel' AND s.kind IN ('permanent','literature') AND t.kind IN ('permanent','literature')
+            ORDER BY l.source_id,l.target_id
+            """) { row in
+            try ZettelGraphEdge(source: zettelID(row, 0), target: zettelID(row, 1))
+        }
+        return ZettelGraphData(nodes: nodes, links: links)
+    }
+
+    private func decodeOrgState(_ row: OpaquePointer) throws -> ZettelOrgSyncState {
+        try ZettelOrgSyncState(noteId: zettelID(row, 0), relativePath: text(row, 1) ?? "",
+            lastSyncedDBHash: text(row, 2) ?? "", lastSyncedOrgHash: text(row, 3) ?? "",
+            lastSyncedOrgText: text(row, 4) ?? "", lastSyncedAt: zettelDate(row, 5))
+    }
+
+    public func zettelOrgSyncState(noteId: UUID) throws -> ZettelOrgSyncState? {
+        try zettelRows("SELECT * FROM zettel_org_sync_state WHERE note_id=?", [noteId.uuidString], decode: decodeOrgState).first
+    }
+
+    public func allZettelOrgSyncStates() throws -> [ZettelOrgSyncState] {
+        try zettelRows("SELECT * FROM zettel_org_sync_state ORDER BY relative_path", decode: decodeOrgState)
+    }
+
+    public func saveZettelOrgSyncState(_ state: ZettelOrgSyncState) throws {
+        try withStatement("""
+            INSERT INTO zettel_org_sync_state(note_id,relative_path,last_synced_db_hash,last_synced_org_hash,
+                last_synced_org_text,last_synced_at) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(note_id) DO UPDATE SET relative_path=excluded.relative_path,
+                last_synced_db_hash=excluded.last_synced_db_hash,last_synced_org_hash=excluded.last_synced_org_hash,
+                last_synced_org_text=excluded.last_synced_org_text,last_synced_at=excluded.last_synced_at
+            """) { statement in
+            bind(state.noteId.uuidString, to: 1, in: statement)
+            bind(state.relativePath, to: 2, in: statement)
+            bind(state.lastSyncedDBHash, to: 3, in: statement)
+            bind(state.lastSyncedOrgHash, to: 4, in: statement)
+            bind(state.lastSyncedOrgText, to: 5, in: statement)
+            bind(state.lastSyncedAt.timeIntervalSince1970, to: 6, in: statement)
+            try requireDone(statement)
+        }
+    }
+
+    public func deleteZettelOrgSyncState(noteId: UUID) throws {
+        try zettelDelete("DELETE FROM zettel_org_sync_state WHERE note_id=?", id: noteId)
+    }
+
+    // The v19 FK cascades on note and project deletion, including cloud deletes.
+    // Keep a local baseline until the mirror has acknowledged that deletion.
+    func prepareOrgMirror(identity: String) throws {
+        try transaction(immediate: true) {
+            try execute("""
+                CREATE TABLE IF NOT EXISTS zettel_org_mirror(identity TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS zettel_org_deleted(
+                    note_id TEXT PRIMARY KEY, relative_path TEXT NOT NULL, last_synced_db_hash TEXT NOT NULL,
+                    last_synced_org_hash TEXT NOT NULL, last_synced_org_text TEXT NOT NULL, last_synced_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS zettel_org_deleted_path ON zettel_org_deleted(relative_path);
+                CREATE TRIGGER IF NOT EXISTS zettel_org_before_delete BEFORE DELETE ON zettel_notes BEGIN
+                    INSERT OR REPLACE INTO zettel_org_deleted SELECT * FROM zettel_org_sync_state WHERE note_id=old.id;
+                END;
+                """)
+            let prior = try zettelRows("SELECT identity FROM zettel_org_mirror") { text($0, 0) }.first
+            guard prior != identity else { return }
+            if prior != nil {
+                // A new or replaced directory is not evidence of file deletions.
+                try execute("DELETE FROM zettel_org_sync_state; DELETE FROM zettel_org_deleted; DELETE FROM zettel_org_mirror;")
+            }
+            try withStatement("INSERT INTO zettel_org_mirror VALUES(?)") { statement in
+                bind(identity, to: 1, in: statement)
+                try requireDone(statement)
+            }
+        }
+    }
+
+    func orgDeletion(id: UUID) throws -> ZettelOrgSyncState? {
+        try zettelRows("SELECT * FROM zettel_org_deleted WHERE note_id=?", [id.uuidString], decode: decodeOrgState).first
+    }
+
+    func orgMirrorIDs() throws -> [UUID] {
+        try zettelRows("SELECT id FROM zettel_notes UNION SELECT note_id FROM zettel_org_deleted") { try zettelID($0, 0) }
+    }
+
+    func orgPathOwner(_ path: String) throws -> UUID? {
+        try zettelRows("""
+            SELECT note_id FROM zettel_org_sync_state WHERE relative_path=?1
+            UNION SELECT note_id FROM zettel_org_deleted WHERE relative_path=?1
+            """, [path]) { try zettelID($0, 0) }.first
+    }
+
+    func clearOrgDeletion(id: UUID) throws {
+        try zettelDelete("DELETE FROM zettel_org_deleted WHERE note_id=?", id: id)
+    }
+}

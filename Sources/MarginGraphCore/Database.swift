@@ -118,9 +118,14 @@ public final class Database: @unchecked Sendable {
         sqlite3_exec(db, "PRAGMA trusted_schema=OFF", nil, nil, nil)
     }
 
-    func withReadSnapshot<T>(_ read: (Database) throws -> T) throws -> T {
+    func withReadSnapshot<T>(cancellable: Bool = false, _ read: (Database) throws -> T) throws -> T {
         if isInMemory { return try read(self) }
         let reader = try Database(readOnlyPath: path)
+        if cancellable {
+            // Only interrupt this private connection. On rollback-journal volumes
+            // a cancelled scan can otherwise hold a shared lock until its sort ends.
+            sqlite3_progress_handler(reader.db, 500, { _ in Task.isCancelled ? 1 : 0 }, nil)
+        }
         return try reader.transaction { try read(reader) }
     }
 
@@ -254,7 +259,7 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 18
+    private static let currentSchemaVersion: Int32 = 19
 
     func initializeSchema() throws {
         var version: Int32 = 0
@@ -317,6 +322,7 @@ public final class Database: @unchecked Sendable {
                     deck_id TEXT NOT NULL UNIQUE REFERENCES card_decks(id) ON DELETE CASCADE
                 );
                 """)
+            if version < 19 { try createZettelSchema() }
             try execute("PRAGMA user_version = \(Self.currentSchemaVersion);")
         }
     }
