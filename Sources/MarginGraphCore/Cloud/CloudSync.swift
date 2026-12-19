@@ -1,5 +1,12 @@
 import Foundation
 
+public struct CloudSyncProgress: Equatable, Sendable {
+    public let completed: Int
+    public let total: Int
+    public let currentItem: String
+    public let phase: String
+}
+
 struct CloudOverview: Sendable {
     var local: [CloudID: CloudEntry] = [:]
     var remote: [CloudID: CloudEntry] = [:]
@@ -43,19 +50,21 @@ private struct MergeBase: Codable {
     var baseline: CloudRecord
     var seen: Set<String>
     var pending: Bool
+    var stamps: [String: CloudFileStamp]?
+    var uploadRevision: String?
 }
 
 private struct Plan {
     let id: CloudID
-    let local: CloudSnapshot?
+    let local: CloudRecord?
     var base: MergeBase
     let merged: CloudRecord
-    let assets: [String: Data]
+    let assets: [String: CloudAssetSource]
 
     // A remote pan or zoom should neither rewrite hundreds of cards nor
     // move an active reader. Check deletions as well as inserted fields.
     var topicOnly: Bool {
-        guard id.kind == .notebook, let before = local?.record.fields else { return false }
+        guard id.kind == .notebook, let before = local?.fields else { return false }
         let after = merged.fields
         return before.allSatisfy { $0.key.hasPrefix("topic.") || after[$0.key] == $0.value }
             && after.keys.allSatisfy { $0.hasPrefix("topic.") || before[$0] != nil }
@@ -88,7 +97,12 @@ actor CloudSync {
     private func localCatalog(remote: [CloudID: CloudEntry]) throws -> [CloudID: CloudEntry] {
         let localVault = state.selected.contains(.zettelVault) &&
             (remote[.zettelVault] == nil || FileManager.default.fileExists(atPath: baseURL(.zettelVault).path))
-        return try library.catalog(includeEmptyVault: localVault)
+        var local = try library.catalog(includeEmptyVault: localVault)
+        // An intentionally skipped document has no version for other devices to download.
+        for id in local.keys where id.kind == .folder {
+            local[id]?.includes.removeAll { state.excluded.contains($0) && remote[$0] == nil }
+        }
+        return local
     }
 
     func overview() throws -> CloudOverview {
@@ -146,19 +160,36 @@ actor CloudSync {
         return bytes
     }
 
-    private func publish(_ bytes: Data, digest: String, known: Set<String>) async throws {
-        guard !known.contains("mg1-" + digest) else { return }
-        guard bytes.cloudDigest == digest else { throw CloudError.changed }
-        try await verifiedPut(bytes, key: "mg1-" + digest)
+    private func publish(_ source: CloudAssetSource, digest: String, known: Set<String>,
+                         verifyExisting: Bool = false) async throws {
+        let key = "mg1-" + digest
+        if !known.contains(key) {
+            switch source {
+            case .file(let url): try await transport.putFile(url, at: key)
+            case .data(let data):
+                guard data.cloudDigest == digest else { throw CloudError.changed }
+                return try await verifiedPut(data, key: key)
+            }
+        } else if !verifyExisting { return }
+        guard try await transport.verifyDigest(digest, at: key) else {
+            throw CloudError.invalid("Upload verification failed. Local files were kept.")
+        }
     }
 
-    // Each installation writes its own catalog. Immutable content is published
-    // first. Losing a connection mid-upload leaves the previous catalog usable.
-    func sync(verify: Bool = false) async throws -> CloudOverview {
-        guard !running else { throw CloudError.changed }
-        running = true
-        defer { running = false }
-        try save()
+    private func download(_ digest: String, to directory: URL) async throws -> CloudAssetSource {
+        guard digest.count == 64, digest.allSatisfy(\.isHexDigit) else { throw CloudError.invalid("Invalid cloud checksum.") }
+        let file = directory.appendingPathComponent(digest)
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try await transport.downloadFile(at: "mg1-" + digest, to: file)
+            guard try CloudAssetSource.file(file).digest() == digest else {
+                throw CloudError.invalid("Cloud checksum mismatch. Local files were kept.")
+            }
+        }
+        return .file(file)
+    }
+
+    private func catalogs() async throws -> (Set<String>, [CloudID: [CloudEntry]], [CloudID: CloudEntry]) {
         let names = try await transport.list()
         var peers: [CloudID: [CloudEntry]] = [:]
         var own: [CloudID: CloudEntry] = [:]
@@ -170,22 +201,46 @@ actor CloudSync {
                 if name == state.header { own[entry.id] = entry }
             }
         }
-        let previous = own
+        return (names, peers, own)
+    }
+
+    // Each installation writes its own catalog. Immutable content is published
+    // first. Losing a connection mid-upload leaves the previous catalog usable.
+    func sync(verify: Bool = false, progress: (@Sendable (CloudSyncProgress) -> Void)? = nil) async throws -> CloudOverview {
+        guard !running else { throw CloudError.changed }
+        running = true
+        defer { running = false }
+        let staging = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        var completed = 0
+        var total = 0
+        func report(_ phase: String, _ item: String = "") {
+            progress?(CloudSyncProgress(completed: completed, total: total, currentItem: item, phase: phase))
+        }
+        report("Checking catalog…")
+        try save()
+        let (names, peers, previous) = try await catalogs()
+        var own = previous
         var remote = peers.compactMapValues { $0.max { $0.generation < $1.generation } }
         let local = try localCatalog(remote: remote)
+        let source = try state.selected.isEmpty ? library : library.indexedForCapture()
         var graph = remote.merging(local) { there, here in
             var merged = here
             merged.includes = Array(Set(there.includes + here.includes)).sorted()
             return merged
         }
+        total = CloudOverview.expand(state.selected, in: graph, skipping: state.excluded).count
         var plans: [Plan] = []
         var processed = Set<CloudID>()
         var pending = Array(state.selected)
         while let id = pending.popLast() {
             try Task.checkCancellation()
             guard !state.excluded.contains(id), processed.insert(id).inserted else { continue }
+            total = max(total, processed.count)
+            let title = graph[id]?.title ?? ""
+            report("Checking…", title)
             let base = try base(id)
-            let snapshot = try library.capture(id, catalog: local)
+            let snapshot = try source.capture(id, catalog: local, cached: verify ? [:] : base?.stamps ?? [:])
             var projection = snapshot?.record
             if snapshot == nil, state.references[id] != nil {
                 throw CloudError.invalid("A selected bibliography entry is unavailable. Reopen its file or stop syncing the entry.")
@@ -220,24 +275,35 @@ actor CloudSync {
             let dirty = projection != nil && projection != base?.baseline
             if let base, !base.pending, !dirty, let snapshot, !verify, !versions.isEmpty,
                (id != .zettelVault || snapshot.record == projection), versions.isSubset(of: known) {
+                if base.stamps != snapshot.stamps {
+                    var refreshed = base
+                    refreshed.stamps = snapshot.stamps
+                    try save(refreshed, id: id)
+                }
                 pending += item.includes
+                completed += 1
                 continue
             }
             var changes: [Data] = []
             for digest in versions.sorted() where verify || !known.contains(digest) {
+                report("Downloading…", title)
                 let bytes = try await fetch(digest)
                 if !known.contains(digest) { changes.append(bytes) }
             }
             let merged = try CloudMerge(base: base?.bytes, baseline: base?.baseline,
                                         local: projection, peers: changes)
-            var assets: [String: Data] = [:]
+            let priorAssets = Set(try base?.baseline.values("asset", as: CloudAsset.self).map(\.digest) ?? [])
+            var assets: [String: CloudAssetSource] = [:]
             for asset in try merged.record.values("asset", as: CloudAsset.self) {
                 if let data = snapshot?.files[asset.digest] {
-                    try await publish(data, digest: asset.digest, known: names)
-                    if verify { _ = try await fetch(asset.digest) }
+                    let verifyExisting = verify || !priorAssets.contains(asset.digest)
+                    if !names.contains("mg1-" + asset.digest) { report("Uploading…", title) }
+                    else if verifyExisting { report("Verifying…", title) }
+                    try await publish(data, digest: asset.digest, known: names, verifyExisting: verifyExisting)
                     assets[asset.digest] = data
                 } else {
-                    assets[asset.digest] = try await fetch(asset.digest)
+                    report("Downloading…", title)
+                    assets[asset.digest] = try await download(asset.digest, to: staging)
                 }
             }
             var entry = item
@@ -255,31 +321,38 @@ actor CloudSync {
             }
             let needsWrite = merged.upload || base?.pending == true || versions.isEmpty
             var next = MergeBase(bytes: merged.bytes, baseline: projection ?? merged.record,
-                                 seen: versions, pending: needsWrite)
+                                 seen: versions, pending: needsWrite, stamps: snapshot?.stamps)
             if needsWrite {
                 entry.digest = merged.bytes.cloudDigest
                 entry.generation = (remote[id]?.generation ?? 0) + 1
                 next.seen.insert(entry.digest)
                 // Keep the precise Automerge operations across a lost acknowledgement.
                 try save(next, id: id)
-                try await publish(merged.bytes, digest: entry.digest, known: names)
+                report("Uploading…", title)
+                try await publish(.data(merged.bytes), digest: entry.digest, known: names, verifyExisting: true)
                 own[id] = entry
                 remote[id] = entry
             }
-            plans.append(Plan(id: id, local: snapshot, base: next, merged: merged.record, assets: assets))
+            plans.append(Plan(id: id, local: snapshot?.record, base: next, merged: merged.record,
+                              assets: snapshot?.record == merged.record ? [:] : assets))
+            completed += 1
         }
+        total = completed
         if previous != own {
+            report("Publishing catalog…")
             let data = try CloudRecord.encode(own.values.sorted { $0.id < $1.id })
             try await verifiedPut(data, key: state.header)
         }
         try Task.checkCancellation()
-        let updates = plans.filter { $0.local?.record != $0.merged }
+        report("Applying changes…")
+        let updates = plans.filter { $0.local != $0.merged }
         var observed: [CloudID: CloudRecord] = [:]
+        var installed: [CloudID: [String: CloudFileStamp]] = [:]
         if !updates.isEmpty {
             try library.db.transaction(immediate: true) {
                 let now = try library.catalog(includeEmptyVault: local[.zettelVault] != nil)
                 for plan in updates {
-                    guard try library.capture(plan.id, catalog: now, inTransaction: true)?.record == plan.local?.record else { throw CloudError.changed }
+                    guard try library.capture(plan.id, catalog: now, inTransaction: true)?.record == plan.local else { throw CloudError.changed }
                 }
                 // Folders precede books, and cards precede deck membership.
                 let folders = Set(now.keys.filter { $0.kind == .folder }.map(\.uuid))
@@ -308,6 +381,7 @@ actor CloudSync {
                 for plan in updates {
                     guard let saved = try library.capture(plan.id, catalog: catalog, inTransaction: true) else { throw CloudError.changed }
                     observed[plan.id] = saved.record
+                    installed[plan.id] = saved.stamps
                 }
             }
         }
@@ -316,6 +390,7 @@ actor CloudSync {
             var next = plan.base
             if plan.local == nil { state.downloaded.insert(plan.id) }
             next.baseline = observed[plan.id] ?? plan.merged
+            next.stamps = installed[plan.id] ?? next.stamps
             next.pending = false
             try save(next, id: plan.id)
         }
@@ -335,7 +410,7 @@ actor CloudSync {
 extension CloudSync {
     // An eviction never issues DAV DELETE. Protect other subscribed roots as
     // well as local-only notebooks, documents and decks sharing the same cards.
-    func removeDownload(_ id: CloudID) async throws -> CloudOverview {
+    func removeDownload(_ id: CloudID, progress: (@Sendable (CloudSyncProgress) -> Void)? = nil) async throws -> CloudOverview {
         guard state.downloaded.contains(id), !running else { throw CloudError.changed }
         let wasSelected = state.selected.contains(id)
         let wasExcluded = state.excluded.contains(id)
@@ -349,7 +424,7 @@ extension CloudSync {
                 try? save()
             }
         }
-        let current = try await sync(verify: true)
+        let current = try await sync(verify: true, progress: progress)
         guard current.verified.contains(id) else { throw CloudError.changed }
         let branch = CloudOverview.expand([id], in: current.local, skipping: state.excluded)
             .intersection(state.downloaded).intersection(current.verified)
@@ -422,3 +497,135 @@ extension CloudSync {
         return result
     }
 }
+
+#if os(macOS)
+extension CloudSync {
+    // Unlike a two-way sync, seed only explicit local rows. Expanding a folder
+    // here could make a single batch include the whole library or a missing book.
+    func uploadCatalog(_ local: [CloudID: CloudEntry], references: [CloudID: URL], missing: Set<CloudID>,
+                       revision: String?, batchSize: Int, progress: (@Sendable (CloudSyncProgress) -> Void)?) async throws
+        -> CloudBatchUploader.Summary {
+        guard !running else { throw CloudError.changed }
+        running = true
+        defer { running = false }
+        let (listed, peers, previous) = try await catalogs()
+        var names = listed
+        var own = previous
+        var remote = peers.compactMapValues { $0.max { $0.generation < $1.generation } }
+        var local = local
+        for id in local.keys where id.kind == .folder {
+            local[id]?.includes.removeAll { missing.contains($0) && remote[$0] == nil }
+        }
+        library.references.merge(references) { _, new in new }
+        state.references = library.references
+        state.selected.subtract(missing)
+        state.excluded.formUnion(missing)
+        state.verified.subtract(missing)
+        try save() // Persist the writer UUID before a possibly lost first acknowledgement.
+
+        // Publish dependencies first so a partially uploaded folder or deck can be opened.
+        var order: [CloudID] = []
+        var visited = Set<CloudID>()
+        func visit(_ id: CloudID) {
+            guard let item = local[id], visited.insert(id).inserted else { return }
+            for child in item.includes { visit(child) }
+            order.append(id)
+        }
+        for id in local.keys.sorted() { visit(id) }
+
+        var result = CloudBatchUploader.Summary()
+        var batch: [CloudID] = []
+        func report(_ id: CloudID, _ phase: String) {
+            progress?(CloudSyncProgress(completed: result.uploaded + result.alreadyVerified,
+                                        total: order.count, currentItem: local[id]?.title ?? "", phase: phase))
+        }
+        do {
+            for (index, id) in order.enumerated() {
+                try Task.checkCancellation()
+                guard var entry = local[id] else { throw CloudError.changed }
+                let prior = try base(id)
+                let versions = Set((peers[id] ?? []).map(\.digest))
+                guard versions.isSubset(of: prior?.seen ?? []) else {
+                    throw CloudError.invalid("Unmerged cloud changes for “" + entry.title + "”. Sync in the app before resuming.")
+                }
+                let assets = try prior?.baseline.values("asset", as: CloudAsset.self) ?? []
+                let intact = prior?.pending == false && !versions.isEmpty &&
+                    versions.allSatisfy { names.contains("mg1-" + $0) } &&
+                    assets.allSatisfy { names.contains("mg1-" + $0.digest) }
+                // A stable database and unchanged media avoid decoding every card
+                // on restart. Files and external bibliographies can change independently.
+                let canReuse = intact && revision != nil && prior?.uploadRevision == revision &&
+                    [.notebook, .deck, .zettel].contains(id.kind) &&
+                    prior?.stamps?.values.allSatisfy { (try? CloudFileStamp(URL(fileURLWithPath: $0.path))) == $0 } == true
+                let snapshot = canReuse ? nil : try library.capture(id, catalog: local, cached: prior?.stamps ?? [:])
+                if intact && (canReuse || snapshot?.record == prior?.baseline) {
+                    if var refreshed = prior, let snapshot,
+                       refreshed.stamps != snapshot.stamps || refreshed.uploadRevision != revision {
+                        refreshed.stamps = snapshot.stamps
+                        refreshed.uploadRevision = revision
+                        try save(refreshed, id: id)
+                    }
+                    state.selected.insert(id)
+                    state.excluded.remove(id)
+                    state.verified.insert(id)
+                    result.alreadyVerified += 1
+                    report(id, "Already verified")
+                } else {
+                    guard let snapshot else { throw CloudError.changed }
+                    report(id, "Uploading")
+                    for (digest, source) in snapshot.files {
+                        try await publish(source, digest: digest, known: names, verifyExisting: true)
+                        names.insert("mg1-" + digest)
+                    }
+                    let merged = try CloudMerge(base: prior?.bytes, baseline: prior?.baseline,
+                                                local: snapshot.record, peers: [])
+                    guard merged.record == snapshot.record else {
+                        throw CloudError.invalid("Sync “" + entry.title + "” in the app before uploading.")
+                    }
+                    entry.digest = merged.bytes.cloudDigest
+                    entry.generation = (remote[id]?.generation ?? 0) + 1
+                    let next = MergeBase(bytes: merged.bytes, baseline: snapshot.record,
+                                         seen: versions.union([entry.digest]), pending: true,
+                                         stamps: snapshot.stamps, uploadRevision: revision)
+                    try save(next, id: id)
+                    try await publish(.data(merged.bytes), digest: entry.digest, known: names, verifyExisting: true)
+                    names.insert("mg1-" + entry.digest)
+                    own[id] = entry
+                    remote[id] = entry
+                    batch.append(id)
+                }
+
+                if batch.count == batchSize || (index == order.count - 1 && !batch.isEmpty) {
+                    guard try library.uploadRevision() == revision else { throw CloudError.changed }
+                    let header = try CloudRecord.encode(own.values.sorted { $0.id < $1.id })
+                    try await verifiedPut(header, key: state.header)
+                    for key in batch {
+                        guard var saved = try base(key) else { throw CloudError.changed }
+                        saved.pending = false
+                        try save(saved, id: key)
+                    }
+                    state.selected.formUnion(batch)
+                    state.excluded.subtract(batch)
+                    state.verified.formUnion(batch)
+                    state.remote = remote
+                    try save()
+                    for key in batch {
+                        result.uploaded += 1
+                        report(key, "Synced")
+                    }
+                    batch.removeAll()
+                }
+            }
+            guard try library.uploadRevision() == revision else { throw CloudError.changed }
+            state.remote = remote
+            try save()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            result.failed = order.count - result.uploaded - result.alreadyVerified
+            result.error = error.localizedDescription
+        }
+        return result
+    }
+}
+#endif

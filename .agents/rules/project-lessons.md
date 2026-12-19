@@ -4881,6 +4881,27 @@ file integrity even when an older catalog has the wrong count.
 
 ## Selective OpenCloud sync
 
+- On macOS, a checkpointed WAL database without sidecars returned
+  SQLITE_CANTOPEN on the first read through SQLITE_OPEN_READONLY. For
+  a closed upload source, check both WAL header bytes and the absence
+  of journal, WAL and shared-memory files before using an immutable
+  file URI. Preserve that choice for nested read snapshots. Never
+  ignore a live WAL. Recheck the source revision before publishing.
+
+- A normal sync recursively expands subscriptions. Calling it once per
+  upload batch revisits earlier books and can include a missing child.
+  Seed from an explicit dependency-ordered catalog with a read-only SQLite
+  connection. Use the app's CloudBinding and writer UUID. Save pending
+  Automerge operations before publication and mark a batch verified only
+  after reading back the writer catalog. A listed object can be an orphan
+  from a failed PUT, so verify it before reusing it in a new upload.
+- Keep book and media bytes file-backed through hashing, upload, read-back
+  and installation. Remove verification files immediately and retain staged
+  downloads through the apply transaction. Cache local file stamps only in
+  merge bases. Recapture installed stamps after download and bypass the
+  cache for destructive verification. Keep the panel's progress slot at
+  a stable height and coalesce updates before publishing to SwiftUI.
+
 - A DAV response can include owner hrefs and multiple property statuses.
   Request `resourcetype`, pair it with the direct response href and split
   the encoded path before decoding a single child. A collection may lack

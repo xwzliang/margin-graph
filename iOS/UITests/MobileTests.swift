@@ -1659,6 +1659,34 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testCloudUploadProgressStaysInsidePanel() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-largeStudy", "-sampleShelfFolders", "-cloudPickerTest"]
+    app.launch()
+    let open = app.buttons["Cloud options for Field notes"].firstMatch
+    XCTAssertTrue(open.waitForExistence(timeout: 10))
+    open.tap()
+    let space = app.buttons["testing"].firstMatch
+    XCTAssertTrue(space.waitForExistence(timeout: 6))
+    space.tap()
+    let sync = app.buttons["Sync to Cloud"].firstMatch
+    XCTAssertTrue(sync.waitForExistence(timeout: 6))
+    let original = sync.frame
+    sync.tap()
+    let progress = app.progressIndicators["Sync progress"].firstMatch
+    XCTAssertTrue(progress.waitForExistence(timeout: 4), app.debugDescription)
+    let caption = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Uploading'")).firstMatch
+    XCTAssertTrue(caption.waitForExistence(timeout: 2))
+    XCTAssertTrue(app.frame.contains(progress.frame) && app.frame.contains(caption.frame))
+    XCTAssertEqual(sync.frame.minY, original.minY, accuracy: 1)
+    captureNotebookShelf("OpenCloud upload progress")
+    XCTAssertTrue(progress.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["Done"].isHittable)
+    app.buttons["Done"].tap()
+  }
+
   func testCloudLibraryPickerPreservesFocus() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait

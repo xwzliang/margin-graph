@@ -1094,22 +1094,7 @@ final class AppModel: ObservableObject {
                     do {
                         let newDb = try Database(url: url)
                         self.database = newDb
-                        // Working databases retain document paths into their source backup.
-                        // Restore attachment lookup from those roots when opened directly.
-                        let roots = Set(((try? newDb.allDocuments()) ?? []).compactMap { document -> URL? in
-                            let source = URL(fileURLWithPath: document.filePath)
-                            return source.pathComponents.indices.reversed().compactMap { index -> URL? in
-                                let component = source.pathComponents[index]
-                                guard ["marginbackupall", "marginbackup", "marginpkg"].contains((component as NSString).pathExtension.lowercased()) else { return nil }
-                                return URL(fileURLWithPath: NSString.path(withComponents: Array(source.pathComponents[...index])))
-                            }.first
-                        })
-                        let backups = roots.sorted { $0.path < $1.path }
-                        self.mediaStorage.configureFallbacks(
-                            workingDatabase: url,
-                            backupDirectories: backups.map { $0.appendingPathComponent("MarginNotes.sqlite.files") },
-                            backupDatabase: backups.first?.appendingPathComponent("MarginNotes.sqlite")
-                        )
+                        self.mediaStorage.configureFallbacks(workingDatabase: url, documents: (try? newDb.allDocuments()) ?? [])
                         self.activeDatabaseName = url.lastPathComponent
                         self.activeDatabaseURL = url
                         self.externalLibraryDirectory = url.deletingLastPathComponent()

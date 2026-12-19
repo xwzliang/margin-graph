@@ -102,6 +102,51 @@ collection intact. Unbound libraries do no background sync.
   background refresh. iOS controls when it runs. Changes saved offline
   or while the account is inaccessible retry on the next successful sync.
 
+## Upload a whole library from the Mac
+
+Quit MarginGraph and keep the source library and its files available until
+the upload finishes. Run the following from the checkout, using the same
+SQLite path and WebDAV account that the app uses. Choose a dedicated named
+space. This command selects **all** readable items, including the entire
+Zettel vault, for continued sync on this Mac.
+
+```sh
+swift build --product margingraph-org-sync
+.build/debug/margingraph-org-sync cloud-upload \
+  --db "/path/to/MarginGraph.sqlite" --space "Library name" \
+  --bib "/path/to/refs.bib" --batch-size 10 --skip-missing-files --json
+```
+
+- The default Keychain service is `com.broliang.MarginGraph.OpenCloud`
+  with account `WebDAV`. Override it with `--keychain-service <service>`
+  or supply `--profile <private-json-path>`. A profile does not update
+  Keychain. Connect the app to that same account to see the binding.
+- Omit `--bib` to leave external references out of the upload. Citation
+  keys must be unique. The local BibTeX `file` field stays private.
+- By default an unreadable document stops the upload during preflight.
+  With `--skip-missing-files`, the summary lists those paths under
+  `skippedMissingFiles`. Related notebooks still upload. Restore the files
+  and rerun to include the books. Missing notebook images are separate
+  errors and require restoring the image.
+- Progress goes to stderr. With `--json`, stdout contains the summary.
+  Counts refer to catalog items, so all Zettel notes count as one vault.
+  The command exits nonzero on failure. A failed batch and remaining
+  items count as unfinished. Rerun with the same arguments to resume.
+- The uploader opens SQLite read-only. It never migrates the source or
+  applies remote edits. It creates the named folder if necessary, saves
+  the app's binding, and publishes the writer catalog after each batch
+  of ten new or changed items by default. If a peer has unmerged changes
+  to an item, reconcile them in the app before resuming. Avoid running
+  the app or a second uploader against this library during the upload.
+
+Each new asset is read back and checked against its SHA-256 digest.
+Allow temporary disk space for the largest single file during upload.
+A resumed run checks the catalog, local merge bases and object listing.
+It reuses unchanged file digests and does not redownload verified assets.
+In the app, the OpenCloud panel shows the current phase, completed items
+and active title while syncing. A single large file can take time before
+the item count advances.
+
 ## Finish a book
 
 **Stop Syncing** keeps the local copy. Items included by another active

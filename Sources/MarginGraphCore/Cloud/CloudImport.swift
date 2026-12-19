@@ -2,21 +2,24 @@ import Foundation
 import SQLite3
 
 extension CloudLibrary {
-    private func install(_ asset: CloudAsset, files: [String: Data], to url: URL) throws {
-        guard let data = files[asset.digest], data.cloudDigest == asset.digest else {
+    private func install(_ asset: CloudAsset, files: [String: CloudAssetSource], to url: URL) throws {
+        guard let data = files[asset.digest], try data.digest() == asset.digest else {
             throw CloudError.invalid("Missing or damaged cloud file.")
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if FileManager.default.fileExists(atPath: url.path) {
-            guard try Data(contentsOf: url, options: .mappedIfSafe).cloudDigest == asset.digest else {
+            guard try CloudAssetSource.file(url).digest() == asset.digest else {
                 throw CloudError.invalid("A different file is already stored at \(url.lastPathComponent).")
             }
         } else {
-            try data.write(to: url, options: .withoutOverwriting)
+            switch data {
+            case .data(let bytes): try bytes.write(to: url, options: .withoutOverwriting)
+            case .file(let source): try FileManager.default.copyItem(at: source, to: url)
+            }
         }
     }
 
-    func apply(_ id: CloudID, record: CloudRecord, assets: [String: Data], folders available: Set<UUID>) throws {
+    func apply(_ id: CloudID, record: CloudRecord, assets: [String: CloudAssetSource], folders available: Set<UUID>) throws {
         switch id.kind {
         case .folder:
             var folder = try record.value("folder", as: DocumentFolder.self)
@@ -81,7 +84,7 @@ extension CloudLibrary {
     }
 
     // CloudSync holds BEGIN IMMEDIATE across the checks, writes and new baseline.
-    private func applyVault(_ record: CloudRecord, _ files: [String: Data]) throws {
+    private func applyVault(_ record: CloudRecord, _ files: [String: CloudAssetSource]) throws {
         var projects = try record.rows("zettelProject", as: ZettelProject.self)
         let notes = try record.rows("zettelNote", as: ZettelNote.self)
         for name in Self.zettelImages(notes) {
@@ -123,7 +126,7 @@ extension CloudLibrary {
         for old in oldProjects where !retained.contains(old.id) { try db.deleteZettelProject(id: old.id) }
     }
 
-    private func applyBook(_ id: CloudID, _ record: CloudRecord, _ files: [String: Data]) throws {
+    private func applyBook(_ id: CloudID, _ record: CloudRecord, _ files: [String: CloudAssetSource]) throws {
         var book = try record.value("book", as: Document.self)
         guard CloudID.book(book) == id, book.id == id.uuid, !book.md5.isEmpty else { throw CloudError.changed }
         let existing = try db.getDocumentByMD5(md5: book.md5)
@@ -133,7 +136,7 @@ extension CloudLibrary {
         try Self.checkName(suffix)
         guard suffix.allSatisfy({ $0.isLetter || $0.isNumber }) else { throw CloudError.invalid("Invalid file extension.") }
         let old = existing.map(source)
-        let keep = try old.map { try Data(contentsOf: $0, options: .mappedIfSafe).cloudDigest == asset.digest } ?? false
+        let keep = try old.map { try CloudAssetSource.file($0).digest() == asset.digest } ?? false
         let local: URL
         #if os(iOS)
         let name = book.isMedia ? book.id.uuidString + "." + suffix : book.id.uuidString + "-" + UUID().uuidString + ".pdf"
@@ -182,7 +185,7 @@ extension CloudLibrary {
         return topic
     }
 
-    private func applyNotebook(_ id: CloudID, _ record: CloudRecord, _ files: [String: Data]) throws {
+    private func applyNotebook(_ id: CloudID, _ record: CloudRecord, _ files: [String: CloudAssetSource]) throws {
         let topic = try decodedTopic(id, record)
         let old = (cards: try db.cardsForTopic(id: topic.id), links: try db.linksForTopic(id: topic.id))
         let cards = try record.rows("card", as: NoteCard.self)

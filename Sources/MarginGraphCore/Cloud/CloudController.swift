@@ -6,15 +6,16 @@ public extension Notification.Name {
     static let zettelVaultDidRefresh = Notification.Name("MarginGraph.zettelVaultDidRefresh")
 }
 
-private enum AccountStore {
+enum AccountStore {
     static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "MarginGraph") + ".OpenCloud",
          kSecAttrAccount as String: "WebDAV"]
     }
 
-    static func load() throws -> CloudAccount? {
+    static func load(service: String? = nil) throws -> CloudAccount? {
         var request = query
+        if let service { request[kSecAttrService as String] = service }
         request[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &result)
@@ -106,7 +107,12 @@ private struct PickerFixture: CloudDAV {
     func createSpace(_ name: String) async throws {}
     func list() async throws -> Set<String> { [] }
     func get(_ key: String) async throws -> Data { throw CloudError.http(404) }
-    func put(_ data: Data, at key: String) async throws { throw CloudError.http(403) }
+    // Keep the progress banner observable before this read-only fixture rejects writes.
+    func put(_ data: Data, at key: String) async throws {
+        try await Task.sleep(for: .seconds(5))
+        throw CloudError.http(403)
+    }
+    func putFile(_ url: URL, at key: String) async throws { try await put(Data(), at: key) }
 }
 #endif
 
@@ -124,6 +130,7 @@ final class CloudController {
     var file: URL?
     var error: String?
     var busy = false
+    private(set) var progress: CloudSyncProgress?
     var lastSync: Date?
     private var engine: CloudSync?
     private var db: Database?
@@ -177,6 +184,7 @@ final class CloudController {
         hasLegacyRoot = false
         overview = CloudOverview()
         lastSync = nil
+        progress = nil
         busy = false
         error = nil
     }
@@ -255,6 +263,7 @@ final class CloudController {
         boundSpace = space
         overview = CloudOverview()
         lastSync = nil
+        progress = nil
         choosingSpace = false
         error = nil
     }
@@ -365,7 +374,21 @@ final class CloudController {
     func run(_ action: Action = .sync) async {
         guard let engine, !busy, !(presented && choosingSpace) else { return }
         busy = true
-        defer { if engine === self.engine { busy = false } }
+        // Buffer only the newest item while the UI is waiting for its next frame.
+        let (events, sink) = AsyncStream<CloudSyncProgress>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let report: @Sendable (CloudSyncProgress) -> Void = { sink.yield($0) }
+        let display = Task {
+            for await value in events {
+                guard !Task.isCancelled, engine === self.engine else { return }
+                progress = value
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+        }
+        defer {
+            sink.finish()
+            display.cancel()
+            if engine === self.engine { progress = nil; busy = false }
+        }
         do {
             let result: CloudOverview
             switch action {
@@ -374,10 +397,10 @@ final class CloudController {
                     throw CloudError.invalid("This bibliography belongs to another cloud library.")
                 }
                 try await engine.select(id, file: file?.standardizedFileURL == bibliography?.standardizedFileURL ? nil : file)
-                result = try await engine.sync()
-            case .sync: result = try await engine.sync()
+                result = try await engine.sync(progress: report)
+            case .sync: result = try await engine.sync(progress: report)
             case .stop(let id): result = try await engine.stop(id)
-            case .remove(let id): result = try await engine.removeDownload(id)
+            case .remove(let id): result = try await engine.removeDownload(id, progress: report)
             }
             guard engine === self.engine else { return }
             overview = result

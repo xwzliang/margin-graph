@@ -1,18 +1,52 @@
 import Foundation
 import SQLite3
 
+// Cache only local file identities. These paths never enter an Automerge record.
+// Explicit verification and destructive operations bypass this cache.
+struct CloudFileStamp: Codable, Equatable, Sendable {
+    let path: String
+    let size, inode, modified, modifiedNanos, changed, changedNanos: Int64
+
+    init(_ url: URL) throws {
+        path = url.path
+        var info = stat()
+        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw CloudError.invalid("Cannot read file at " + path)
+        }
+        size = info.st_size
+        inode = Int64(bitPattern: info.st_ino)
+        modified = Int64(info.st_mtimespec.tv_sec)
+        modifiedNanos = Int64(info.st_mtimespec.tv_nsec)
+        changed = Int64(info.st_ctimespec.tv_sec)
+        changedNanos = Int64(info.st_ctimespec.tv_nsec)
+    }
+}
+
 struct CloudSnapshot: Equatable, Sendable {
     var record = CloudRecord()
-    var files: [String: Data] = [:]
+    var files: [String: CloudAssetSource] = [:]
+    var stamps: [String: CloudFileStamp] = [:]
 
     mutating func attach(_ data: Data, suffix: String, name: String) throws {
         let digest = data.cloudDigest
         try record.set(CloudAsset(digest: digest, suffix: suffix), "asset." + name)
-        files[digest] = data
+        files[digest] = .data(data)
     }
 
-    mutating func attach(_ url: URL, name: String) throws {
-        try attach(Data(contentsOf: url, options: .mappedIfSafe), suffix: url.pathExtension, name: name)
+    mutating func attach(_ url: URL, name: String, suffix: String? = nil,
+                         cached: [String: CloudFileStamp] = [:]) throws {
+        let source = CloudAssetSource.file(url)
+        let stamp = try CloudFileStamp(url)
+        let digest: String
+        if let match = cached.first(where: { $0.value == stamp }) {
+            digest = match.key
+        } else {
+            digest = try source.digest()
+            guard try CloudFileStamp(url) == stamp else { throw CloudError.changed }
+        }
+        try record.set(CloudAsset(digest: digest, suffix: suffix ?? url.pathExtension), "asset." + name)
+        files[digest] = source
+        stamps[digest] = stamp
     }
 }
 
@@ -22,6 +56,26 @@ struct CloudLibrary: Sendable {
     let media: URL
     var references: [CloudID: URL] = [:]
     var readImage: @Sendable (String) -> Data? = { _ in nil }
+
+    // Snapshot indexes are used only during planning. Apply and eviction
+    // always recapture from the live library inside the database transaction.
+    var indexedBooks: [CloudID: Document]?
+    var indexedCitations: [CloudID: BibTeXEntry]?
+
+    func indexedForCapture() throws -> Self {
+        var copy = self
+        let books = try db.allDocuments()
+        copy.indexedBooks = Dictionary(books.map { (CloudID.book($0), $0) }, uniquingKeysWith: { first, _ in first })
+        var citations: [CloudID: BibTeXEntry] = [:]
+        for file in Set(references.values).union([storage.appendingPathComponent("OpenCloud.bib")]) {
+            for entry in (try? entries(at: file)) ?? [] {
+                let id = CloudID.citation(entry.key)
+                if bibliography(id) == file { citations[id] = entry }
+            }
+        }
+        copy.indexedCitations = citations
+        return copy
+    }
 
     var root: URL {
         db.isInMemory ? media.deletingLastPathComponent() : URL(fileURLWithPath: db.path).deletingLastPathComponent()
@@ -127,7 +181,8 @@ struct CloudLibrary: Sendable {
         return result
     }
 
-    func capture(_ id: CloudID, catalog: [CloudID: CloudEntry], inTransaction: Bool = false) throws -> CloudSnapshot? {
+    func capture(_ id: CloudID, catalog: [CloudID: CloudEntry], inTransaction: Bool = false,
+                 cached: [String: CloudFileStamp] = [:]) throws -> CloudSnapshot? {
         guard let entry = catalog[id] else { return nil }
         var snapshot = CloudSnapshot()
         for child in entry.includes { try snapshot.record.set(child, "include." + child.id) }
@@ -136,9 +191,9 @@ struct CloudLibrary: Sendable {
             guard let folder = try db.allFolders().first(where: { $0.id == id.uuid }) else { throw CloudError.changed }
             try snapshot.record.row(folder, "folder." + folder.id.uuidString)
         case .document:
-            guard var book = try db.allDocuments().first(where: { CloudID.book($0) == id }) else { throw CloudError.changed }
-            try snapshot.attach(source(book), name: "book")
-            if let other = original(book), other != source(book) { try snapshot.attach(other, name: "original") }
+            guard var book = try indexedBooks?[id] ?? db.allDocuments().first(where: { CloudID.book($0) == id }) else { throw CloudError.changed }
+            try snapshot.attach(source(book), name: "book", cached: cached)
+            if let other = original(book), other != source(book) { try snapshot.attach(other, name: "original", cached: cached) }
             book.id = id.uuid
             book.filePath = ""
             try snapshot.record.row(book, "book." + id.uuid.uuidString)
@@ -165,10 +220,13 @@ struct CloudLibrary: Sendable {
                 try Self.checkName(hash)
                 let possible = [hash] + ["png","jpg","jpeg","heic","gif","webp"].map { hash + "." + $0 }
                 let onDisk = possible.map { media.appendingPathComponent($0) }.first { FileManager.default.fileExists(atPath: $0.path) }
-                guard let data = try onDisk.map({ try Data(contentsOf: $0) }) ?? readImage(hash) else {
+                if let onDisk {
+                    try snapshot.attach(onDisk, name: "image-" + hash, suffix: "", cached: cached)
+                } else if let data = readImage(hash) {
+                    try snapshot.attach(data, suffix: "", name: "image-" + hash)
+                } else {
                     throw CloudError.invalid("A notebook image is missing. Restore it before syncing.")
                 }
-                try snapshot.attach(data, suffix: "", name: "image-" + hash)
             }
             try db.withStatement("SELECT source FROM notebook_citations WHERE topic_id=?") { s in
                 db.bind(id.uuid.uuidString, to: 1, in: s)
@@ -199,13 +257,13 @@ struct CloudLibrary: Sendable {
                     guard info.isRegularFile == true, info.isSymbolicLink != true else {
                         throw CloudError.invalid("Invalid note image.")
                     }
-                    try snapshot.attach(url, name: "image-" + name)
+                    try snapshot.attach(url, name: "image-" + name, cached: cached)
                 } else if let bytes = readImage(name) {
                     try snapshot.attach(bytes, suffix: url.pathExtension, name: "image-" + name)
                 }
             }
         case .bibliography:
-            guard let row = try entries(at: bibliography(id)).first(where: { CloudID.citation($0.key) == id }) else {
+            guard let row = try indexedCitations?[id] ?? entries(at: bibliography(id)).first(where: { CloudID.citation($0.key) == id }) else {
                 throw CloudError.changed
             }
             try snapshot.record.set(row.key, "key")

@@ -3,6 +3,8 @@ import MarginGraphCore
 
 private let usage = """
 Usage: margingraph-org-sync <command> [--json]
+  cloud-upload --db <sqlite-path> --space <space-name> [--profile <json-path> | --keychain-service <service>]
+               [--bib <refs.bib>] [--batch-size <N>] [--skip-missing-files] [--json]
   sync [--db <path>] --dir <mirror-dir>
   import-vault --db <path> --vault <path>
   import-file [--db <path>] --dir <mirror-dir> <file.org>
@@ -54,18 +56,50 @@ private struct Command {
         URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
     }
 
-    func run() throws -> Int32 {
+    private func upload(_ options: [String: String]) async throws -> Int32 {
+        guard let path = options["--db"], let space = options["--space"],
+              options["--profile"] == nil || options["--keychain-service"] == nil,
+              let size = Int(options["--batch-size"] ?? "10"), size > 0 else { throw invalid }
+        let uploader = try CloudBatchUploader(database: url(path), space: space,
+                                              profile: options["--profile"].map(url),
+                                              keychainService: options["--keychain-service"])
+        let summary = try await uploader.upload(bibliography: options["--bib"].map(url), batchSize: size,
+                                                skipMissingFiles: options["--skip-missing-files"] != nil) { event in
+            let title = event.currentItem.components(separatedBy: .controlCharacters).joined(separator: " ")
+            let line = "[\(event.completed)/\(event.total)] \(event.phase): \(title)\n"
+            FileHandle.standardError.write(Data(line.utf8))
+        }
+        for path in summary.skippedMissingFiles {
+            FileHandle.standardError.write(Data("Skipped missing file: \(path)\n".utf8))
+        }
+        let seconds = String(format: "%.1f", summary.elapsedSeconds)
+        let counts = "Uploaded \(summary.uploaded), already verified \(summary.alreadyVerified), skipped missing \(summary.skippedMissing), failed \(summary.failed) in \(seconds)s."
+        try output(summary, counts + (summary.error.map { "\n" + $0 } ?? ""))
+        return summary.error == nil ? 0 : 1
+    }
+
+    func run() async throws -> Int32 {
         var args = arguments[...]
         guard let command = args.popFirst() else { throw invalid }
         var options = [String: String]()
         var operands = [String]()
+        let values: Set<String> = command == "cloud-upload"
+            ? ["--db", "--space", "--profile", "--keychain-service", "--bib", "--batch-size"]
+            : command == "import-vault" ? ["--db", "--dir", "--vault"] : ["--db", "--dir"]
         while let arg = args.popFirst() {
-            if arg == "--db" || arg == "--dir" || (command == "import-vault" && arg == "--vault") {
+            if command == "cloud-upload" && arg == "--skip-missing-files" {
+                guard options[arg] == nil else { throw invalid }
+                options[arg] = "true"
+            } else if values.contains(arg) {
                 guard options[arg] == nil, let value = args.popFirst(), !value.hasPrefix("--"), !value.isEmpty
                 else { throw invalid }
                 options[arg] = value
             } else if arg.hasPrefix("-") { throw invalid }
             else { operands.append(arg) }
+        }
+        if command == "cloud-upload" {
+            guard operands.isEmpty else { throw invalid }
+            return try await upload(options)
         }
         if command == "validate" {
             guard options.isEmpty, operands.count == 1 else { throw invalid }
@@ -119,7 +153,7 @@ private struct Command {
 private let args = CommandLine.arguments.dropFirst()
 private let command = Command(json: args.contains("--json"), arguments: args.filter { $0 != "--json" })
 do {
-    exit(try command.run())
+    exit(try await command.run())
 } catch let error as ZettelValidationError {
     try command.output(["status": "validationFailed", "message": error.message], error.message)
     exit(2)

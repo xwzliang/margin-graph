@@ -107,9 +107,13 @@ public final class Database: @unchecked Sendable {
 
     // Background archive reads must not take the reader's connection lock
     // for the duration of a large ZIP extraction or initialize a new catalog.
-    private init(readOnlyPath: String) throws {
+    private var immutableSource = false
+    internal init(readOnlyPath: String, immutable: Bool = false) throws {
         path = readOnlyPath
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+        immutableSource = immutable
+        let source = immutable ? URL(fileURLWithPath: path).absoluteString + "?immutable=1" : path
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX | (immutable ? SQLITE_OPEN_URI : 0)
+        guard sqlite3_open_v2(source, &db, flags, nil) == SQLITE_OK else {
             let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "Cannot read library"
             sqlite3_close(db)
             db = nil
@@ -120,7 +124,7 @@ public final class Database: @unchecked Sendable {
 
     func withReadSnapshot<T>(cancellable: Bool = false, _ read: (Database) throws -> T) throws -> T {
         if isInMemory { return try read(self) }
-        let reader = try Database(readOnlyPath: path)
+        let reader = try Database(readOnlyPath: path, immutable: immutableSource)
         if cancellable {
             // Only interrupt this private connection. On rollback-journal volumes
             // a cancelled scan can otherwise hold a shared lock until its sort ends.

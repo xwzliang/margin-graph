@@ -20,6 +20,28 @@ extension Data {
     var cloudDigest: String { SHA256.hash(data: self).map { String(format: "%02x", $0) }.joined() }
 }
 
+enum CloudAssetSource: Equatable, Sendable {
+    case data(Data)
+    case file(URL)
+
+    func digest() throws -> String {
+        switch self {
+        case .data(let bytes): return bytes.cloudDigest
+        case .file(let url):
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            var hash = SHA256()
+            while true {
+                try Task.checkCancellation()
+                let chunk = try autoreleasepool { try handle.read(upToCount: 1 << 20) }
+                guard let chunk, !chunk.isEmpty else { break }
+                hash.update(data: chunk)
+            }
+            return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        }
+    }
+}
+
 public struct CloudAccount: Codable, Equatable, Sendable {
     public var folder: String
     public var username: String
@@ -93,6 +115,26 @@ protocol CloudTransport: Sendable {
     func list() async throws -> Set<String>
     func get(_ key: String) async throws -> Data
     func put(_ data: Data, at key: String) async throws
+    func putFile(_ url: URL, at key: String) async throws
+    func downloadFile(at key: String, to destination: URL) async throws
+}
+
+extension CloudTransport {
+    // Small in-memory transports need only implement get and put.
+    func putFile(_ url: URL, at key: String) async throws {
+        try await put(Data(contentsOf: url), at: key)
+    }
+
+    func downloadFile(at key: String, to destination: URL) async throws {
+        try await get(key).write(to: destination, options: .withoutOverwriting)
+    }
+
+    func verifyDigest(_ digest: String, at key: String) async throws -> Bool {
+        let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try await downloadFile(at: key, to: file)
+        return try CloudAssetSource.file(file).digest() == digest
+    }
 }
 
 // An optional, explicitly configured pin is scoped to this session and its exact host.
@@ -145,14 +187,16 @@ final class OpenCloud: CloudDAV {
         config.urlCache = nil
         config.urlCredentialStorage = nil
         config.httpShouldSetCookies = false
-        config.timeoutIntervalForRequest = 45
+        config.timeoutIntervalForRequest = 300
+        config.timeoutIntervalForResource = 3600
         session = URLSession(configuration: config,
                              delegate: CloudTLS(host: root.host ?? "", pin: account.pin), delegateQueue: nil)
     }
 
     deinit { session.finishTasksAndInvalidate() }
 
-    private func send(_ method: String, to url: URL, data: Data? = nil) async throws -> Data {
+    private func send(_ method: String, to url: URL, upload: CloudAssetSource? = nil,
+                      download: URL? = nil) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue(auth, forHTTPHeaderField: "Authorization")
@@ -161,26 +205,39 @@ final class OpenCloud: CloudDAV {
             request.setValue("application/xml", forHTTPHeaderField: "Content-Type")
             request.httpBody = Data(#"<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>"#.utf8)
         }
+        if upload != nil { request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type") }
         for retry in 0...6 {
-            let result: (Data, URLResponse)
-            if let data {
-                request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                result = try await session.upload(for: request, from: data)
-            } else if method == "GET" {
-                // A folder may contain many large PDFs. Keep their verified bytes
-                // file-backed until the database commits the whole selection.
-                let (url, response) = try await session.download(for: request)
-                defer { try? FileManager.default.removeItem(at: url) }
-                result = (try Data(contentsOf: url, options: .alwaysMapped), response)
-            } else {
-                result = try await session.data(for: request)
+            try Task.checkCancellation()
+            do {
+                let result: (Data, URLResponse)
+                switch upload {
+                case .data(let bytes): result = try await session.upload(for: request, from: bytes)
+                case .file(let file): result = try await session.upload(for: request, fromFile: file)
+                case nil:
+                    if let download {
+                        let (temp, response) = try await session.download(for: request)
+                        defer { try? FileManager.default.removeItem(at: temp) }
+                        if (response as? HTTPURLResponse)?.statusCode == 200 {
+                            try FileManager.default.moveItem(at: temp, to: download)
+                        }
+                        result = (Data(), response)
+                    } else {
+                        result = try await session.data(for: request)
+                    }
+                }
+                let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+                if (method == "PROPFIND" && status == 207) || (method == "GET" && status == 200)
+                    || (method == "MKCOL" && [200, 201, 204, 405].contains(status))
+                    || (method == "PUT" && [200, 201, 204].contains(status)) { return result.0 }
+                // OpenCloud can acknowledge PUT before a CIFS blob is readable.
+                guard retry < 6, [425, 423, 429, 502, 503, 504].contains(status) else {
+                    throw CloudError.http(status)
+                }
+            } catch let error as URLError {
+                guard retry < 6, [.timedOut, .networkConnectionLost, .notConnectedToInternet,
+                                  .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code)
+                else { throw error }
             }
-            let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
-            if (method == "PROPFIND" && status == 207) || (method == "GET" && status == 200)
-                || (method == "MKCOL" && [200, 201, 204, 405].contains(status))
-                || (method == "PUT" && [200, 201, 204].contains(status)) { return result.0 }
-            // OpenCloud acknowledges PUT before the blob becomes readable on CIFS.
-            guard [425, 423, 429, 503].contains(status), retry < 6 else { throw CloudError.http(status) }
             try await Task.sleep(for: .milliseconds(150 << retry))
         }
         throw CloudError.changed
@@ -207,7 +264,13 @@ final class OpenCloud: CloudDAV {
     }
 
     func get(_ key: String) async throws -> Data { try await send("GET", to: object(key)) }
-    func put(_ data: Data, at key: String) async throws { _ = try await send("PUT", to: object(key), data: data) }
+    func put(_ data: Data, at key: String) async throws { _ = try await send("PUT", to: object(key), upload: .data(data)) }
+    func putFile(_ url: URL, at key: String) async throws {
+        _ = try await send("PUT", to: object(key), upload: .file(url))
+    }
+    func downloadFile(at key: String, to destination: URL) async throws {
+        _ = try await send("GET", to: object(key), download: destination)
+    }
 
     // A response can contain several propstats and even nested hrefs (e.g. owner).
     // Only the response's own href and successful resource type describe its child.

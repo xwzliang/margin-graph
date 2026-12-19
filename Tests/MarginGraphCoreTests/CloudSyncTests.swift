@@ -1,5 +1,7 @@
 import XCTest
 import PDFKit
+import SQLite3
+import os
 @testable import MarginGraphCore
 
 final class CloudSyncTests: XCTestCase {
@@ -51,7 +53,11 @@ private actor MemoryCloud: CloudDAV {
     var lists = 0
     var objectReads = 0
     func listSpaces() -> CloudSpaceDirectory { CloudSpaceDirectory(names: ["main", "testing"]) }
-    func createSpace(_ name: String) throws { _ = try CloudLibrarySpace.validatedName(name) }
+    var spacesCreated: [String] = []
+    func createSpace(_ name: String) throws { spacesCreated.append(try CloudLibrarySpace.validatedName(name)) }
+    var headerSizes: [Int] = []
+    private var failAfterHeaders: Int?
+    func interrupt(after headers: Int) { failAfterHeaders = headers }
     var files: [String: Data] = [:]
     var fail = false
     var loseReply = false
@@ -71,6 +77,13 @@ private actor MemoryCloud: CloudDAV {
     func dropNextReply() { loseReply = true }
     func simulateCorruption(_ enabled: Bool) { corrupt = enabled }
     func put(_ data: Data, at key: String) throws {
+        if key.hasSuffix(".json") {
+            if headerSizes.count == failAfterHeaders {
+                failAfterHeaders = nil
+                throw URLError(.networkConnectionLost)
+            }
+            headerSizes.append(try JSONDecoder().decode([CloudEntry].self, from: data).count)
+        }
         files[key] = data
         writes += 1
         if key.hasSuffix(".json") && loseReply {
@@ -79,6 +92,7 @@ private actor MemoryCloud: CloudDAV {
         }
     }
     func setOffline(_ value: Bool) { fail = value }
+    func removeObject(_ key: String) { files.removeValue(forKey: key) }
 }
 
 extension CloudSyncTests {
@@ -607,5 +621,270 @@ extension CloudSyncTests {
         XCTAssertNil(try other.load())
         try Data("broken".utf8).write(to: file)
         XCTAssertThrowsError(try binding.load(), "A corrupt binding must never fall back to legacy sync.")
+    }
+}
+
+// Fail if a media object ever takes the in-memory metadata path.
+private actor FileCloud: CloudTransport {
+    let directory: URL
+    var objects: [String: Data] = [:]
+    var files = Set<String>()
+    var transfers: [URL] = []
+    var puts = 0
+    init(_ directory: URL) { self.directory = directory }
+    func list() -> Set<String> { files.union(objects.keys) }
+    func get(_ key: String) throws -> Data {
+        guard let data = objects[key] else { throw CloudError.http(404) }
+        return data
+    }
+    func put(_ data: Data, at key: String) {
+        XCTAssertLessThan(data.count, 1 << 20)
+        objects[key] = data
+    }
+    func putFile(_ url: URL, at key: String) throws {
+        try FileManager.default.copyItem(at: url, to: directory.appendingPathComponent(key))
+        files.insert(key)
+        puts += 1
+    }
+    func downloadFile(at key: String, to destination: URL) throws {
+        transfers.append(destination)
+        try FileManager.default.copyItem(at: directory.appendingPathComponent(key), to: destination)
+    }
+}
+
+extension CloudSyncTests {
+    func testStreamingAssetDigestReadBackRestoreAndCleanup() async throws {
+        let source = try fixture(), target = try fixture(), server = FileCloud(try fixture().storage)
+        let book = try addBook("Multi-chunk video", to: source)
+        let file = source.source(book)
+        let handle = try FileHandle(forWritingTo: file)
+        let block = Data(repeating: 42, count: 1 << 20)
+        for _ in 0..<24 { try handle.write(contentsOf: block) }
+        try handle.write(contentsOf: Data("tail".utf8))
+        try handle.close()
+        let digest = "36ba0d07fc09e4d0ab03dbdc785acc7ee4630794327f029168ccf634c3d7f773"
+        let id = CloudID.book(book)
+        let snapshot = try XCTUnwrap(source.capture(id, catalog: source.catalog()))
+        XCTAssertEqual(snapshot.files[digest], .file(file))
+        let sender = try CloudSync(library: source, transport: server)
+        try await sender.select(id)
+        _ = try await sender.sync()
+        let receiver = try CloudSync(library: target, transport: server)
+        try await receiver.select(id)
+        _ = try await receiver.sync()
+        let restored = try XCTUnwrap(target.db.getDocumentByMD5(md5: book.md5))
+        XCTAssertEqual(try CloudAssetSource.file(target.source(restored)).digest(), digest)
+        let transfers = await server.transfers
+        XCTAssertEqual(transfers.count, 2)
+        XCTAssertTrue(transfers.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        try Data("replacement".utf8).write(to: file, options: .atomic)
+        _ = try await sender.sync()
+        let puts = await server.puts
+        XCTAssertEqual(puts, 2, "Replacing a source invalidates the local digest cache")
+        let stored = server.directory.appendingPathComponent("mg1-" + Data("replacement".utf8).cloudDigest)
+        try Data("damaged".utf8).write(to: stored)
+        do { _ = try await receiver.sync(); XCTFail("A damaged download must not be installed") }
+        catch CloudError.invalid {}
+        let rejected = await server.transfers
+        XCTAssertTrue(rejected.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: restored.filePath))
+    }
+
+    func testProgressIncludesDependenciesAndUnchangedItems() async throws {
+        let local = try fixture(), server = MemoryCloud()
+        let folder = DocumentFolder(name: "Reading")
+        try local.db.insertFolder(folder)
+        let book = try addBook("First", to: local, folder: folder.id)
+        try addBook("Second", to: local, folder: folder.id)
+        try local.db.insertTopic(Topic(title: "Notes", bookMD5List: [book.md5]))
+        let sender = try CloudSync(library: local, transport: server)
+        let reader = try CloudSync(library: fixture(), transport: server)
+        for (engine, phase) in [(sender, "Uploading…"), (reader, "Downloading…"), (reader, "Checking…")] {
+            try await engine.select(.init(.folder, folder.id))
+            let events = OSAllocatedUnfairLock(initialState: [CloudSyncProgress]())
+            _ = try await engine.sync { value in events.withLock { $0.append(value) } }
+            let log = events.withLock { $0 }
+            XCTAssertEqual(log.first?.phase, "Checking catalog…")
+            XCTAssertTrue(log.contains { $0.phase == phase && !$0.currentItem.isEmpty })
+            XCTAssertEqual(log.map(\.completed), log.map(\.completed).sorted())
+            XCTAssertEqual(Set(log.map(\.completed)), Set(0...4))
+            XCTAssertTrue(log.dropFirst().allSatisfy { $0.total == 4 })
+            XCTAssertEqual(log.last?.completed, 4)
+            XCTAssertEqual(log.last?.phase, "Applying changes…")
+        }
+    }
+
+    @MainActor
+    func testUploadResumesAtPublishedBatchAndAppRecognizesAllKinds() async throws {
+        let local = try fixture(), support = try fixture().storage
+        let folder = DocumentFolder(name: "Science")
+        try local.db.insertFolder(folder)
+        let book = try addBook("Biology", to: local, folder: folder.id)
+        let topic = Topic(title: "Notebook", bookMD5List: [book.md5])
+        try local.db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, title: "Cell")
+        try local.db.insertCard(card)
+        let deck = try local.db.createDeck(title: "Review")
+        try local.db.addCardsToDeck(cardIds: [card.id], deckId: deck.id)
+        try local.db.saveZettelNote(ZettelNote(kind: .fleeting, body: "Thought"))
+        let bib = support.appendingPathComponent("refs.bib")
+        try "@book{one,title={Sample}}".write(to: bib, atomically: true, encoding: .utf8)
+        let server = MemoryCloud(), other = MemoryCloud()
+        let spaces: [CloudLibrarySpace: MemoryCloud] = [.named("main"): server, .named("testing"): other]
+        let account = fixtureAccount
+        func uploader() throws -> CloudBatchUploader {
+            try CloudBatchUploader(db: local.db, media: local.media, account: account, support: support,
+                                   space: "main", transport: server)
+        }
+        try local.db.execute("PRAGMA query_only = ON")
+        await server.interrupt(after: 1)
+        let first = try await uploader().upload(bibliography: bib, batchSize: 2)
+        XCTAssertEqual(first.uploaded, 2)
+        XCTAssertEqual(first.failed, 4)
+        let resumed = try await uploader().upload(bibliography: bib, batchSize: 2)
+        XCTAssertNil(resumed.error)
+        XCTAssertEqual(resumed.alreadyVerified, 2)
+        XCTAssertEqual(resumed.uploaded, 4)
+        let sizes = await server.headerSizes
+        XCTAssertEqual(sizes, [2, 4, 6])
+        let headers = await server.files.keys.filter { $0.hasSuffix(".json") }
+        XCTAssertEqual(headers.count, 1)
+        let created = await server.spacesCreated
+        XCTAssertEqual(created, ["main", "main"])
+        let oldReads = await server.objectReads
+        let writes = await server.writes
+        let rerun = try await uploader().upload(bibliography: bib)
+        XCTAssertEqual(rerun.alreadyVerified, 6)
+        XCTAssertEqual(rerun.uploaded, 0)
+        let reads = await server.objectReads
+        XCTAssertEqual(reads, oldReads)
+        let binding = CloudBinding(support: support, account: account, identifier: local.media.path)
+        XCTAssertEqual(try binding.load(), .named("main"))
+        let storage = try binding.storage(for: .named("main"))
+        let ids = Set(try local.catalog().keys).union([.citation("one")])
+        XCTAssertEqual(Set(ids.map(\.kind)), Set(CloudKind.allCases))
+        for file in ["subscriptions.json"] + ids.map({ $0.id + ".base" }) {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: storage.appendingPathComponent(file).path))
+        }
+        let app = controller(local, name: "main", server: spaces, support: support)
+        XCTAssertEqual(app.boundSpace, .named("main"))
+        await app.run()
+        XCTAssertNil(app.error)
+        XCTAssertEqual(app.overview.selected, ids)
+        XCTAssertEqual(app.overview.verified, ids)
+        XCTAssertEqual(Set(app.overview.remote.keys), ids)
+        let after = await server.writes, unrelated = await other.writes
+        XCTAssertEqual(after, writes)
+        XCTAssertEqual(unrelated, 0)
+    }
+
+    func testUploadSkipsMissingFolderChildAndReselectsWhenRestored() async throws {
+        let source = try fixture(), support = try fixture().storage, server = MemoryCloud()
+        let folder = DocumentFolder(name: "Folder")
+        try source.db.insertFolder(folder)
+        let lost = try addBook("Unavailable", to: source, folder: folder.id)
+        let kept = try addBook("Available", to: source, folder: folder.id)
+        try FileManager.default.removeItem(at: source.source(lost))
+        let topic = Topic(title: "Unlinked notes", bookMD5List: [lost.md5])
+        try source.db.insertTopic(topic)
+        let uploader = try CloudBatchUploader(db: source.db, media: source.media, account: fixtureAccount,
+                                              support: support, space: "main", transport: server)
+        do { _ = try await uploader.upload(); XCTFail("Missing files must be explicitly skipped") }
+        catch CloudError.invalid {}
+        let result = try await uploader.upload(batchSize: 1, skipMissingFiles: true)
+        XCTAssertEqual(result.skippedMissingFiles, [lost.filePath])
+        XCTAssertEqual(result.skippedMissing, 1)
+        XCTAssertEqual(result.uploaded, 3)
+        XCTAssertNil(result.error)
+        let reader = try CloudSync(library: fixture(), transport: server)
+        let root = CloudID(.folder, folder.id)
+        try await reader.select(root)
+        let index = try await reader.sync()
+        XCTAssertEqual(index.remote[root]?.includes, [.book(kept)])
+        XCTAssertNotNil(index.remote[.init(.notebook, topic.id)])
+        XCTAssertNil(index.remote[.book(lost)])
+        try Data("Recovered".utf8).write(to: source.source(lost))
+        let retry = try await uploader.upload()
+        XCTAssertEqual(retry.uploaded, 2)
+        let final = try await reader.sync()
+        XCTAssertNotNil(final.local[.book(lost)])
+    }
+}
+
+extension CloudSyncTests {
+    func testReadOnlyUploadUsesExactDiskPathAndRejectsUnmergedPeerChanges() async throws {
+        let source = try fixture(), server = MemoryCloud(), support = try fixture().storage
+        let topic = Topic(title: "Original")
+        try source.db.insertTopic(topic)
+        try source.db.saveZettelNote(ZettelNote(kind: .fleeting, body: "Read snapshot"))
+        let file = source.storage.appendingPathComponent("Closed WAL #1.sqlite")
+        try source.db.execute("VACUUM INTO '\(file.path.replacingOccurrences(of: "'", with: "''"))'")
+        var setup: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(file.path, &setup), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(setup, "PRAGMA journal_mode=WAL", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(setup), SQLITE_OK)
+        let bytes = try Data(contentsOf: file)
+        XCTAssertEqual(Array(bytes[18...19]), [2, 2])
+        let db = try CloudBatchUploader.openSource(file)
+        XCTAssertThrowsError(try db.execute("DELETE FROM topics"))
+        let uploader = try CloudBatchUploader(db: db, media: source.media, account: fixtureAccount,
+                                              support: support, space: "main", transport: server)
+        await server.dropNextReply()
+        let interrupted = try await uploader.upload()
+        XCTAssertEqual(interrupted.failed, 2)
+        let resumed = try await uploader.upload()
+        XCTAssertNil(resumed.error)
+        let repeated = try await uploader.upload()
+        XCTAssertEqual(repeated.alreadyVerified, 2)
+        let root = support.appendingPathComponent("MarginGraph/Cloud")
+            .appendingPathComponent(fixtureAccount.identity).appendingPathComponent(Data(file.path.utf8).cloudDigest)
+        let binding = try Data(contentsOf: root.appendingPathComponent("space.json"))
+        XCTAssertEqual(try JSONDecoder().decode(CloudLibrarySpace.self, from: binding), .named("main"))
+        let space = root.appendingPathComponent("spaces").appendingPathComponent(Data("main".utf8).cloudDigest)
+        let id = CloudID(.notebook, topic.id)
+        for name in ["subscriptions.json", id.id + ".base"] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: space.appendingPathComponent(name).path))
+        }
+        let other = try fixture()
+        let peer = try CloudSync(library: other, transport: server)
+        try await peer.select(id)
+        _ = try await peer.sync()
+        var edited = topic
+        edited.title = "Remote edit"
+        try other.db.insertTopic(edited)
+        _ = try await peer.sync()
+        let writes = await server.writes
+        let blocked = try await uploader.upload()
+        XCTAssertEqual(blocked.failed, 2)
+        XCTAssertEqual(blocked.alreadyVerified, 0)
+        XCTAssertTrue(blocked.error?.contains("Unmerged") == true)
+        let after = await server.writes
+        XCTAssertEqual(after, writes)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+        for suffix in ["-wal", "-shm"] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + suffix))
+        }
+    }
+
+    func testBatchUploadRejectsUnverifiedAssetsAndRepairsMissingBlobs() async throws {
+        let source = try fixture(), server = MemoryCloud()
+        let book = try addBook("Checksum", to: source)
+        let uploader = try CloudBatchUploader(db: source.db, media: source.media, account: fixtureAccount,
+                                              support: source.storage, space: "testing", transport: server)
+        await server.simulateCorruption(true)
+        let bad = try await uploader.upload()
+        XCTAssertEqual(bad.failed, 1)
+        let sizes = await server.headerSizes
+        XCTAssertTrue(sizes.isEmpty)
+        await server.simulateCorruption(false)
+        let first = try await uploader.upload()
+        XCTAssertEqual(first.uploaded, 1)
+        let key = "mg1-" + Data(book.title.utf8).cloudDigest
+        await server.removeObject(key)
+        let repair = try await uploader.upload()
+        XCTAssertEqual(repair.uploaded, 1)
+        XCTAssertEqual(repair.alreadyVerified, 0)
+        let restored = try await server.get(key)
+        XCTAssertEqual(restored, Data(book.title.utf8))
     }
 }

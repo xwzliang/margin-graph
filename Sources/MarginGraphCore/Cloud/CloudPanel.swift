@@ -110,7 +110,7 @@ struct CloudPanel: View {
         VStack(spacing: 0) {
             HStack {
                 Label("OpenCloud", systemImage: "icloud").font(.headline)
-                if controller.busy { ProgressView().controlSize(.small) }
+                if controller.busy && (connecting || controller.choosingSpace || controller.boundSpace == nil) { ProgressView().controlSize(.small) }
                 Spacer()
                 if controller.account != nil {
                     Button(settings ? "Back" : "Account") {
@@ -306,11 +306,7 @@ struct CloudPanel: View {
                     syncControls
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.padding(.horizontal, 16)
-            if let last = controller.lastSync {
-                Text("Last sync \(last.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
-            }
+            CloudSyncStatus(controller: controller).padding(.horizontal, 16)
             if let focus = controller.focus {
                 ScrollView {
                     VStack(spacing: 4) {
@@ -401,5 +397,31 @@ struct CloudPanel: View {
             Button("Remove Download…") { confirming = id }
                 .cloudHelp("Review removal of this local download")
         }
+    }
+}
+
+
+// Keep the status slot stable as items change and isolate frequent updates
+// from the sorted catalog and its rows.
+private struct CloudSyncStatus: View {
+    let controller: CloudController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if controller.busy, let progress = controller.progress {
+                let phase = progress.phase.trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+                let count = progress.total > 0 ? " \(progress.completed) / \(progress.total)" : "…"
+                let item = progress.currentItem.isEmpty ? "" : " · " + progress.currentItem
+                Text(phase + count + item).monospacedDigit().lineLimit(1).truncationMode(.tail)
+                ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total)))
+                    .progressViewStyle(.linear).controlSize(.small).accessibilityLabel("Sync progress")
+            } else if let last = controller.lastSync {
+                Text("Last sync \(last.formatted(date: .abbreviated, time: .shortened))").lineLimit(1)
+            } else {
+                Text("Ready to sync")
+            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
     }
 }
