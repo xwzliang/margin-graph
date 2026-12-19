@@ -31,6 +31,25 @@ final class ZettelCoreTests: XCTestCase {
         XCTAssertFalse(NoteAbstractValidator.validateAbstract(" \n ").isValid)
     }
 
+    func testSingleSentenceAcrossScriptsAndNamedExcerptEdits() throws {
+        for title in ["　中文只有一句话。　", "日本語の題名です！？", "We use e.g. v2.0 and 3.14.",
+                      "Dr. Smith found five new examples.", "Examples include i.e. three distinct versions"] {
+            XCTAssertTrue(NoteAbstractValidator.validateAbstract(title).isValid, title)
+        }
+        for title in ["中文第一句。第二句", "中文第一句！ 第二句", "一つ目です？「次です」",
+                      "One short sentence.\nAnother follows.", "Does this work? Yes it does."] {
+            XCTAssertEqual(NoteAbstractValidator.validateAbstract(title).errorMessage,
+                           "Use a single sentence for the title.", title)
+        }
+        var card = NoteCard(topicId: UUID(), title: title, highlightText: "Excerpt")
+        let named = card
+        card.title = "\t　"
+        XCTAssertThrowsError(try card.validateEditedTitle(previous: named))
+        XCTAssertNoThrow(try card.validateEditedTitle(previous: card))
+        XCTAssertNil(ZettelNote(kind: .fleeting, body: "Thought").validationError)
+        XCTAssertNotNil(ZettelNote(kind: .permanent, title: "　").validationError)
+    }
+
     func testCardAndProjectExceptions() {
         for hasExcerpt in [true, false] {
             XCTAssertEqual(NoteAbstractValidator.validateMindMapCardTitle(" \n", hasExcerpt: hasExcerpt).isValid, hasExcerpt)
@@ -408,10 +427,16 @@ final class ZettelCoreTests: XCTestCase {
         try write("refs.bib", "@book{Key,title={Reading}}")
         let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
         try png.write(to: root.appendingPathComponent("image.png"))
-        for _ in 0..<2 {
+        for pass in 0..<2 {
+            if pass == 1 {
+                var local = try XCTUnwrap(db.getZettelNote(id: d))
+                local.body = "Edited locally"
+                try db.saveZettelNote(local)
+            }
             let report = try importer.importVault(at: root)
-            XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
-            XCTAssertEqual(report.importedNoteIDs, [a,b,c,d])
+            XCTAssertEqual(report.warnings.count, pass, "\(report.warnings)")
+            XCTAssertEqual(report.importedNoteIDs, pass == 0 ? [a,b,c,d] : [])
+            XCTAssertEqual(try db.getZettelNote(id: d)?.body, pass == 0 ? "Capture" : "Edited locally")
             XCTAssertEqual(Set(report.legacyNotes.keys), [a])
             XCTAssertEqual(report.bibliographies.values.first?.first?.key, "Key")
             let image = try XCTUnwrap(report.images.values.first)

@@ -83,7 +83,7 @@ public struct CardNodeView: View {
                     InlineTitleEditorView(
                         text: $editingTitleText,
                         placeholder: "Untitled Note",
-                        allowsEmptyTitle: card.hasExcerptContent,
+                        allowsEmptyTitle: card.isFleetingExcerpt,
                         onCommit: { newTitle in
                             onCommitTitle?(newTitle)
                         },

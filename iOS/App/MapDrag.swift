@@ -164,8 +164,9 @@ struct MapTitleEdit {
             current.title == (forward ? original : replacement), !MindMapLayers.isAnchor(current) else {
         throw DatabaseError.open("The title changed. Reopen the card to review it.")
       }
+      let previous = current
       current.title = forward ? replacement : original
-      if forward { try current.validateEditedTitle() }
+      if forward { try current.validateEditedTitle(previous: previous) }
       guard !MindMapLayers.isAnchor(current) else {
         throw DatabaseError.open("Use Mind maps to create a child map.")
       }

@@ -111,6 +111,13 @@ public enum ZettelOrgSyncEngine {
            try mirror.exists(state.relativePath) {
             file = try mirror.read(state.relativePath)
             guard file?.id == id else { throw ZettelOrgSyncError.invalid("Missing or changed Org ID.") }
+        } else {
+            // A rename can race an explicit CLI export before the watcher runs.
+            // Locate the UUID before creating a second file for the same note.
+            let inventory = try mirror.inventory()
+            guard !inventory.blocked.contains(id) else { throw ZettelOrgSyncError.invalid("Duplicate or changed Org ID.") }
+            file = inventory.files[id]
+            mirror.report.validationIssues.removeAll() // Unrelated files are outside this single-note operation.
         }
         try mirror.reconcile(id: id, file: file, action: .export)
         if let path = mirror.report.conflicts.first { throw ZettelOrgSyncError.conflict(path) }
@@ -212,7 +219,7 @@ public enum ZettelOrgSyncEngine {
             }
         }
 
-        func scan() throws {
+        func inventory() throws -> (files: [UUID: File], blocked: Set<UUID>) {
             var failure: Error?
             guard let entries = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
                 options: [.skipsHiddenFiles], errorHandler: { _, error in failure = error; return false })
@@ -240,6 +247,11 @@ public enum ZettelOrgSyncEngine {
             }
             // An incomplete inventory must never imply deletions.
             if let failure { throw failure }
+            return (files, blocked)
+        }
+
+        func scan() throws {
+            let (files, blocked) = try inventory()
             let ids = try Set(db.orgMirrorIDs()).union(files.keys).subtracting(blocked)
             for id in ids.sorted(by: { $0.uuidString < $1.uuidString }) {
                 try Task.checkCancellation()
@@ -373,7 +385,7 @@ public enum ZettelOrgSyncEngine {
                 let value = (note.kind == .project ? project : note.citationKey) ?? ""
                 let safe = value.split { !$0.isLetter && !$0.isNumber && !"-_".contains($0) }
                     .joined(separator: "_").prefix(48)
-                directory += "/" + (safe.isEmpty ? "Unfiled" : String(safe))
+                directory += "/" + (safe.isEmpty || safe.utf8.count > 240 ? "Unfiled" : String(safe))
             }
             var filename = ZettelOrgCodec.filename(for: note)
             if alternate || filename.hasPrefix(note.id.uuidString.lowercased()) || filename.utf8.count > 210 {
@@ -399,7 +411,8 @@ public enum ZettelOrgSyncEngine {
         private func conflict(_ file: File, _ text: String) throws {
             let original = try url(file.path)
             let folder = original.deletingLastPathComponent()
-            let prefix = original.deletingPathExtension().lastPathComponent + ".conflict-"
+            let stem = original.deletingPathExtension().lastPathComponent
+            let prefix = (stem.utf8.count > 220 ? file.id.uuidString : stem) + ".conflict-"
             // Do not let org-roam index duplicate file/subtree IDs from the recovery copy.
             let copy = "# MarginGraph database version. Original Org file left unchanged.\n" +
                 text.replacingOccurrences(of: #"(?im)^([ \t]*):ID:"#,

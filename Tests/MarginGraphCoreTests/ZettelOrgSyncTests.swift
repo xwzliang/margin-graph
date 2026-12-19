@@ -36,6 +36,57 @@ final class ZettelOrgSyncTests: XCTestCase {
         try ZettelOrgSyncEngine.importFile(at: file, mirrorRoot: root, database: db)
     }
 
+    func testUnicodeTagsAndMixedOrgIDsSurviveAnExternalEdit() throws {
+        let topic = Topic(title: "読書")
+        try db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, title: "日本語のカードです")
+        try db.insertCard(card)
+        let other = ZettelNote(kind: .permanent, title: "日本語の引用 *原文* [資料]")
+        try db.saveZettelNote(other)
+        note.title = #"中文：「星*」 / [引文] "标题": 研究"#
+        note.tags = ["#wiki", "项目/子项", "注:釈", "two words", #"[書] "本" *"#, "MG%a%3Ab"]
+        note.body = "[[id:\(card.id.uuidString.lowercased())][引用 [原文] 内容]] \(other.orgLink)"
+        note.excerpt = ""
+        try db.saveZettelNote(note)
+        XCTAssertEqual(try sync().exported.count, 2)
+        let path = try XCTUnwrap(db.zettelOrgSyncState(noteId: note.id)?.relativePath)
+        XCTAssertEqual(path.split(separator: "/").count, 2)
+        let file = root.appendingPathComponent(path)
+        try edit(file, note.body, note.body + "\nNew external keyword")
+        XCTAssertEqual(try single(file), .imported)
+        let saved = try XCTUnwrap(db.getZettelNote(id: note.id))
+        XCTAssertEqual(saved.title, note.title)
+        XCTAssertEqual(saved.tags, note.tags)
+        XCTAssertEqual(saved.body, note.body + "\nNew external keyword")
+        let links = try db.forwardLinks(forZettelId: note.id)
+        XCTAssertEqual(links.map(\.targetId), [card.id, other.id])
+        XCTAssertEqual(links.map(\.targetKind), [.card, .zettel])
+        XCTAssertEqual(links.map(\.label), ["引用 [原文] 内容", other.title])
+        XCTAssertEqual(try db.backlinks(forCardId: card.id).map(\.sourceId), [note.id])
+        XCTAssertEqual(try db.searchZettelNotes(query: "external").map(\.id), [note.id])
+        XCTAssertEqual(try single(file), .unchanged)
+        XCTAssertTrue(try sync().exported.isEmpty)
+    }
+
+    func testRepeatedIDBlocksDeletionAndLongConflictNameIsSafe() throws {
+        let file = try exported()
+        let original = try Data(contentsOf: file)
+        try edit(file, ":END:", ":ID: \(UUID())\n:END:")
+        XCTAssertEqual(try sync().validationIssues.count, 1)
+        XCTAssertEqual(try db.allZettelNotes().map(\.id), [note.id])
+        let moved = root.appendingPathComponent(String(repeating: "注", count: 80) + ".org")
+        try fm.moveItem(at: file, to: moved)
+        try original.write(to: moved, options: .atomic)
+        XCTAssertEqual(try single(moved), .unchanged)
+        note.body = "Local"
+        try db.saveZettelNote(note)
+        try edit(moved, "First draft", "External")
+        let recovery = try XCTUnwrap(sync().conflicts.first)
+        XCTAssertEqual(try sync().conflicts, [recovery])
+        XCTAssertTrue(try String(contentsOf: moved, encoding: .utf8).contains("External"))
+        XCTAssertTrue(try String(contentsOf: root.appendingPathComponent(recovery), encoding: .utf8).contains("Local"))
+    }
+
     func testCreatesEditsAndMetadata() throws {
         let file = try exported()
         XCTAssertTrue(file.path.contains("/permanent/"))
@@ -206,6 +257,22 @@ final class ZettelOrgSyncTests: XCTestCase {
         XCTAssertThrowsError(try store.save(draft))
         XCTAssertEqual(draft.note.body, "Local unsaved")
         XCTAssertEqual(try db.getZettelNote(id: note.id)?.body, "Saved by Emacs")
+    }
+
+    func testExportAfterExternalRenameDetectsConflictWithoutDuplicatingID() throws {
+        let old = try exported()
+        let moved = root.appendingPathComponent("移动.org")
+        try fm.moveItem(at: old, to: moved)
+        try edit(moved, note.body, "External revision")
+        note.body = "Local revision"
+        try db.saveZettelNote(note)
+        XCTAssertThrowsError(try ZettelOrgSyncEngine.exportNote(id: note.id, mirrorRoot: root, database: db)) {
+            guard case ZettelOrgSyncError.conflict = $0 else { return XCTFail("\($0)") }
+        }
+        XCTAssertFalse(fm.fileExists(atPath: old.path))
+        XCTAssertEqual(try sync().conflicts.count, 1)
+        XCTAssertEqual(try db.getZettelNote(id: note.id)?.body, note.body)
+        XCTAssertTrue(try String(contentsOf: moved, encoding: .utf8).contains("External revision"))
     }
 
     func testExternalMoveWithStableID() throws {

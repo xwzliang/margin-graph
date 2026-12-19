@@ -51,13 +51,26 @@
 (defun margin-graph-roam--trim (text)
   (string-trim text margin-graph-roam--space margin-graph-roam--space))
 
+(defun margin-graph-roam--multiple-sentences-p (title)
+  "Match sentence boundaries using the same exceptions as the Swift validator."
+  (let* ((case-fold-search t)
+         (text (replace-regexp-in-string
+                "\\b\\(?:e\\.g\\|i\\.e\\|mr\\|mrs\\|ms\\|dr\\|prof\\|vs\\|etc\\)\\."
+                "abbr" title))
+         (space (substring margin-graph-roam--space 1 -2))
+         (close (concat "]\"'”’」』】）)" space)))
+    (string-match-p
+     (concat "\\(?:[。！？!?]\\|\\.[" close "]\\)[" close "。！？!?.]*[^" close "。！？!?.]")
+     text)))
+
 (defun margin-graph-roam-validate-title (title)
   "Return non-nil if TITLE is a valid atomic abstract."
   (let* ((text (margin-graph-roam--trim title))
          (count (length (ucs-normalize-NFC-string text))))
-    (if (string-match-p "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]" text)
-        (<= 6 count 140)
-      (and (<= count 250)
+    (and (<= count 250)
+         (not (margin-graph-roam--multiple-sentences-p text))
+         (if (string-match-p "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]" text)
+             (<= 6 count 140)
            (>= (length (split-string text margin-graph-roam--space t)) 5)))))
 
 (defun margin-graph-roam--mirror-p (file)
@@ -110,7 +123,7 @@
                                     (margin-graph-roam--header-end) (point-max)))))
          "Enter a project title or some content."))
       (_ (unless (margin-graph-roam-validate-title title)
-           "Use 6–140 CJK characters or at least 5 words in at most 250 characters.")))))
+           "Use one sentence with 6–140 CJK characters or at least 5 words in at most 250 characters.")))))
 
 (defun margin-graph-roam--run (command &optional file)
   (let ((buffer (generate-new-buffer " *MarginGraph sync*"))
@@ -200,7 +213,7 @@
            (title (read-string "Atomic abstract: "))
            (margin-graph-roam-auto-sync nil))
       (while (not (margin-graph-roam-validate-title title))
-        (setq title (read-string "Use 6–140 CJK chars or 5+ words, ≤250 chars: " title)))
+        (setq title (read-string "Use one sentence with 6–140 CJK chars or 5+ words, ≤250 chars: " title)))
       (when (or (file-symlink-p (directory-file-name dir)) (file-exists-p target)
                 (file-symlink-p target))
         (user-error "Unsafe or occupied destination: %s" target))
@@ -208,9 +221,14 @@
       (unless (verify-visited-file-modtime (current-buffer))
         (user-error "The file changed on disk.  Review changes before promoting"))
       (atomic-change-group
-        (margin-graph-roam--keyword "title" (margin-graph-roam--trim title))
+        (margin-graph-roam--keyword "title"
+                                    (replace-regexp-in-string "[\r\n]+" " " (margin-graph-roam--trim title)))
         (margin-graph-roam--keyword "nodeType" "permanent")
-        (margin-graph-roam--keyword "filetags" ":permanent:"))
+        (let* ((value (or (margin-graph-roam--keyword "filetags") ""))
+               (tags (split-string value (if (string-prefix-p ":" value) ":" "[: \t]+") t))
+               (kept (seq-remove (lambda (tag) (member (downcase tag) '("fleeting" "permanent"))) tags)))
+          (margin-graph-roam--keyword "filetags"
+                                      (concat ":permanent:" (mapconcat (lambda (tag) (concat tag ":")) kept "")))))
       (rename-file buffer-file-name target)
       (set-visited-file-name target t t)
       (save-buffer)

@@ -89,10 +89,10 @@ public struct DocumentTabBarView: View {
                 .onAppear {
                     scrollToActiveTab(proxy: proxy)
                 }
-                .onChange(of: activeDocument?.id) { _ in
+                .onChange(of: activeDocument?.id) {
                     scrollToActiveTab(proxy: proxy)
                 }
-                .onChange(of: activeDocument?.md5) { _ in
+                .onChange(of: activeDocument?.md5) {
                     scrollToActiveTab(proxy: proxy)
                 }
             }

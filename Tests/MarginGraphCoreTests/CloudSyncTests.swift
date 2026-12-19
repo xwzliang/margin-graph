@@ -113,6 +113,101 @@ extension CloudSyncTests {
         return book
     }
 
+    func testVaultBeforeNotebookAndConcurrentIndependentFields() async throws {
+        let server = MemoryCloud()
+        let a = try fixture(), b = try fixture()
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        let topic = Topic(title: "Research")
+        try a.db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, highlightText: "Original", startPage: 2)
+        try a.db.insertCard(card)
+        let id = CloudID(.notebook, topic.id)
+        let note = ZettelNote(kind: .permanent, title: "Fresh evidence supports the hypothesis",
+                              body: "[[id:\(card.id)][original]]")
+        let sibling = ZettelNote(kind: .fleeting, body: "Delete me")
+        try a.db.saveZettelNote(note)
+        try a.db.saveZettelNote(sibling)
+        try await one.select(id)
+        try await one.select(.zettelVault)
+        _ = try await one.sync()
+        try await two.select(.zettelVault)
+        _ = try await two.sync()
+        XCTAssertNil(try b.db.getCard(id: card.id))
+        try await two.select(id)
+        _ = try await two.sync()
+        XCTAssertEqual(try b.db.backlinks(forCardId: card.id).map(\.sourceId), [note.id])
+
+        var left = note, right = note
+        left.body += "\nEvidence"
+        right.tags = ["#wiki", "project/日本語"]
+        try a.db.saveZettelNote(left)
+        try b.db.saveZettelNote(right)
+        try a.db.deleteZettelNote(id: sibling.id)
+        var first = card, second = card
+        first.notesText = "Peer comment"
+        second.citationLocation = "Preface, iv"
+        try a.db.updateCard(first)
+        try b.db.updateCard(second)
+        _ = try await one.sync()
+        _ = try await two.sync()
+        _ = try await one.sync()
+        for db in [a.db, b.db] {
+            XCTAssertNil(try db.getZettelNote(id: sibling.id))
+            XCTAssertEqual(try db.getZettelNote(id: note.id)?.body, left.body)
+            XCTAssertEqual(try db.getZettelNote(id: note.id)?.tags, right.tags)
+            XCTAssertEqual(try db.getCard(id: card.id)?.notesText, first.notesText)
+            XCTAssertEqual(try db.getCard(id: card.id)?.citationLocation, second.citationLocation)
+            XCTAssertEqual(try db.backlinks(forCardId: card.id).first?.label, "original")
+        }
+    }
+
+    func testFolderEvictionKeepsSubscribedDeckAndLocalOnlyReferences() async throws {
+        let server = MemoryCloud()
+        let a = try fixture(), b = try fixture()
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        let folder = DocumentFolder(name: "Shared")
+        try a.db.insertFolder(folder)
+        let book = try addBook("Course", to: a, folder: folder.id)
+        let image = Data("Shared media".utf8)
+        try FileManager.default.createDirectory(at: a.media, withIntermediateDirectories: true)
+        try image.write(to: a.media.appendingPathComponent(image.cloudDigest))
+        var cards = [NoteCard]()
+        for index in 0..<4 {
+            let topic = Topic(title: "Part \(index)", bookMD5List: [book.md5])
+            try a.db.insertTopic(topic)
+            var card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Section \(index)")
+            card.highlightPicHash = image.cloudDigest
+            try a.db.insertCard(card)
+            cards.append(card)
+        }
+        let deck = try a.db.createDeck(title: "Cloud")
+        try a.db.addCardsToDeck(cardIds: [cards[0].id], deckId: deck.id)
+        let root = CloudID(.folder, folder.id)
+        for sync in [one, two] {
+            try await sync.select(root)
+            try await sync.select(.init(.deck, deck.id))
+            _ = try await sync.sync()
+        }
+        let local = try b.db.createDeck(title: "Local")
+        try b.db.addCardsToDeck(cardIds: [cards[1].id], deckId: local.id)
+        try b.db.saveZettelNote(ZettelNote(kind: .permanent, title: "A locally linked study card",
+                                           body: "[[id:\(cards[2].id)]]"))
+        _ = try await two.removeDownload(root)
+        XCTAssertNil(try b.db.getDocumentByMD5(md5: book.md5))
+        XCTAssertNil(try b.db.getCard(id: cards[3].id))
+        for card in cards.prefix(3) { XCTAssertNotNil(try b.db.getCard(id: card.id)) }
+        XCTAssertEqual(try b.db.reviewDeckMembers(deck.id), [cards[0].id])
+        XCTAssertEqual(try b.db.reviewDeckMembers(local.id), [cards[1].id])
+        XCTAssertEqual(try Data(contentsOf: b.media.appendingPathComponent(image.cloudDigest)), image)
+        do {
+            _ = try await two.removeDownload(.init(.notebook, cards[2].topicId))
+            XCTFail("A local note still needs this card")
+        } catch CloudError.invalid { }
+        XCTAssertNotNil(try b.db.getCard(id: cards[2].id))
+    }
+
     func testFolderDeckNotebookAndConcurrentEditing() async throws {
         let server = MemoryCloud()
         let a = try fixture(), b = try fixture()
@@ -575,6 +670,44 @@ extension CloudSyncTests {
         XCTAssertNil(mobile.error)
     }
 
+    func testSpaceSwitchKeepsDownloadedBytesAndSnapshotsSeparate() async throws {
+        let local = try fixture()
+        let binding = CloudBinding(support: local.storage, account: fixtureAccount, identifier: local.media.path)
+        let spaces: [CloudLibrarySpace] = [.legacyRoot, .named("main"), .named("testing")]
+        var saved = [URL: Data]()
+        for space in spaces {
+            let server = MemoryCloud(), origin = try fixture()
+            let book = try addBook(space.title, to: origin)
+            let source = try CloudSync(library: origin, transport: server)
+            try await source.select(.book(book))
+            _ = try await source.sync()
+            try binding.save(space)
+            let storage = try binding.storage(for: XCTUnwrap(binding.load()))
+            let destination = CloudLibrary(db: local.db, storage: storage, media: local.media)
+            let receiver = try CloudSync(library: destination, transport: server)
+            let before = try await receiver.overview()
+            XCTAssertTrue(before.selected.isEmpty)
+            XCTAssertTrue(before.downloaded.isEmpty)
+            try await receiver.select(.book(book))
+            let downloaded = try await receiver.sync()
+            XCTAssertEqual(downloaded.downloaded, [.book(book)])
+            let file = try XCTUnwrap(local.db.getDocumentByMD5(md5: book.md5))
+            let path = destination.source(file)
+            XCTAssertTrue(path.path.hasPrefix(storage.appendingPathComponent("Downloads").path + "/"))
+            XCTAssertEqual(try Data(contentsOf: path), Data(space.title.utf8))
+            for url in [path, storage.appendingPathComponent("subscriptions.json"),
+                        storage.appendingPathComponent(CloudID.book(book).id + ".base")] {
+                saved[url] = try Data(contentsOf: url)
+            }
+        }
+        XCTAssertEqual(saved.count, 9)
+        for space in spaces.reversed() {
+            try binding.save(space)
+            XCTAssertEqual(try binding.load(), space)
+            for (file, bytes) in saved { XCTAssertEqual(try Data(contentsOf: file), bytes) }
+        }
+    }
+
     @MainActor
     func testLegacyMigrationAndSwitchingKeepSeparateSubscriptionsAndBases() async throws {
         let local = try fixture()
@@ -864,6 +997,34 @@ extension CloudSyncTests {
         for suffix in ["-wal", "-shm"] {
             XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + suffix))
         }
+    }
+
+    func testBatchUploadRetainsLinkedImageWhileLocalMediaIsAbsent() async throws {
+        let local = try fixture(), peer = try fixture()
+        let server = MemoryCloud()
+        let uploader = try CloudBatchUploader(db: local.db, media: local.media, account: fixtureAccount,
+                                              support: local.storage, space: "testing", transport: server)
+        let bytes = Data("Original image".utf8)
+        let name = bytes.cloudDigest + ".png"
+        let url = local.media.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: local.media, withIntermediateDirectories: true)
+        try bytes.write(to: url)
+        var note = ZettelNote(kind: .fleeting, body: "First", excerpt: "[[file:media/\(name)]]")
+        try local.db.saveZettelNote(note)
+        let first = try await uploader.upload()
+        XCTAssertEqual(first.uploaded, 1)
+        try FileManager.default.removeItem(at: url)
+        note.body = "Edited offline"
+        try local.db.saveZettelNote(note)
+        let edit = try await uploader.upload()
+        XCTAssertNil(edit.error)
+        XCTAssertEqual(edit.uploaded, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let download = try CloudSync(library: peer, transport: server)
+        try await download.select(.zettelVault)
+        _ = try await download.sync()
+        XCTAssertEqual(try peer.db.getZettelNote(id: note.id)?.body, note.body)
+        XCTAssertEqual(try Data(contentsOf: peer.media.appendingPathComponent(name)), bytes)
     }
 
     func testBatchUploadRejectsUnverifiedAssetsAndRepairsMissingBlobs() async throws {

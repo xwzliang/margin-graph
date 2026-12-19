@@ -5423,3 +5423,28 @@ file integrity even when an older catalog has the wrong count.
   overlap after filtering document roots. Keep byte costs on both encoded
   media and decoded images. Bound bibliography reuse by input bytes and
   check exact file content so external edits cannot reuse stale ranges.
+
+### Org mirror identity, Study titles and selective downloads
+
+- An explicit export can run between an Emacs rename and the watcher
+  event. If the tracked path is absent, look for the file UUID before
+  creating a replacement. Inventory recovery files and lock files as
+  noise in the one-way importer too. A rename-only test must reuse the
+  exported bytes. Re-encoding dates before SQLite has rounded them can
+  turn the test into an external edit.
+- Org descriptions can include a single closing bracket. Emacs inserts
+  U+200B to separate adjacent closing brackets, including at the end of
+  a label. Preserve the source text and remove the separator from the
+  parsed label. Escape tag delimiters per tag before joining filetags.
+  Promotion keeps user tags. Keep Swift and ERT sentence cases paired.
+- Use the opening card to decide whether the title may stay empty.
+  An edited empty string cannot distinguish an untitled excerpt from a
+  named card. Replay history from the saved rows, including legacy titles.
+  A saved citation override can equal the current source label. Preserve
+  it on unrelated edits.
+- Downloading a notebook after its vault can turn an unresolved Org ID
+  into a Study target. Reconcile after applying both kinds in the same
+  transaction. Check local note sources and links before evicting a
+  notebook, even when the vault is unsubscribed. Keep still-referenced
+  image registers in both the batch uploader and interactive sync.
+  Test the batch result with a fresh peer that has no cached media.

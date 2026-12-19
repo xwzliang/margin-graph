@@ -4045,9 +4045,12 @@ extension StudyTests {
       try MapCardEdit.save(draft, replacing: card, layer: nil, links: LinkDraft(card: card, links: []), deck: nil, in: db)
     })
     let clear = MapTitleEdit(id: card.id, topic: topic.id, original: card.title, replacement: "")
-    try clear.apply(in: db, forward: true)
-    XCTAssertEqual(try db.getCard(id: card.id)?.title, "")
-    try clear.apply(in: db, forward: false)
+    XCTAssertThrowsError(try clear.apply(in: db, forward: true))
+    let rename = MapTitleEdit(id: card.id, topic: topic.id, original: card.title,
+                              replacement: "A named excerpt needs an abstract")
+    try rename.apply(in: db, forward: true)
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, rename.replacement)
+    try rename.apply(in: db, forward: false)
     XCTAssertEqual(try db.getCard(id: card.id)?.title, "Old")
   }
 

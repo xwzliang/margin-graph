@@ -71,7 +71,7 @@ public struct RomanticNoteImporter {
                 } catch { report.warnings.append("\(file.path): \(error.localizedDescription)") }
                 continue
             }
-            guard file.path.hasPrefix(notes.path + "/") else { continue }
+            guard ZettelOrgSyncEngine.isNoteFile(file), file.path.hasPrefix(notes.path + "/") else { continue }
             let path = file.pathComponents.dropFirst(notes.pathComponents.count)
             guard path.count >= 2, let folder = path.first, let kind = ZettelNoteKind(rawValue: folder) else { continue }
             let subtype = path.count >= 3 ? path.dropFirst().first : nil
@@ -104,11 +104,21 @@ public struct RomanticNoteImporter {
             note.body = importImages(in: note.body, file: file, root: root, report: &report)
             note.excerpt = importImages(in: note.excerpt, file: file, root: root, report: &report)
             if let error = note.validationError { report.legacyNotes[note.id] = error }
-            try database.saveZettelNote(note, validate: false)
             report.files += 1
-            if report.importedNoteIDs.insert(note.id).inserted { report.noteCounts[note.kind.rawValue, default: 0] += 1 }
+            try database.transaction(immediate: true) {
+                if let prior = try database.getZettelNote(id: note.id) {
+                    if try ZettelOrgCodec.dbHash(prior) != ZettelOrgCodec.dbHash(note) {
+                        report.warnings.append("Kept existing note \(note.id) from \(file.lastPathComponent)")
+                    }
+                    return
+                }
+                try database.writeZettelNote(note, validate: false)
+                report.importedNoteIDs.insert(note.id)
+                report.noteCounts[note.kind.rawValue, default: 0] += 1
+            }
         }
         try database.reconcileZettelLinkTargets()
+        NotificationCenter.default.post(name: .zettelDidChange, object: database)
         return report
     }
 

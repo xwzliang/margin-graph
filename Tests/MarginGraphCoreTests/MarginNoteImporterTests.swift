@@ -1126,7 +1126,7 @@ final class MarginNoteImporterTests: XCTestCase {
         sqlite3_prepare_v2(db, "INSERT INTO ZMEDIA (Z_PK, ZMD5, ZDATA) VALUES (1, ?, ?);", -1, &stmt, nil)
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_text(stmt, 1, "test_hash_123", -1, transient)
-        bplistData.withUnsafeBytes { rawBuf in
+        _ = bplistData.withUnsafeBytes { rawBuf in
             sqlite3_bind_blob(stmt, 2, rawBuf.baseAddress, Int32(bplistData.count), transient)
         }
         sqlite3_step(stmt)

@@ -125,6 +125,21 @@ struct CloudLibrary: Sendable {
         }
     }
 
+    func notebooksReferencedByNotes() throws -> Set<CloudID> {
+        var result = Set<CloudID>()
+        try rows("""
+            SELECT DISTINCT topic_id FROM cards WHERE id IN (
+                SELECT source_card_id FROM zettel_notes WHERE source_card_id IS NOT NULL
+                UNION SELECT target_id FROM zettel_links WHERE target_kind='card'
+            )
+            """) { row in
+            if let topic = db.text(row, 0).flatMap(UUID.init(uuidString:)) {
+                result.insert(CloudID(.notebook, topic))
+            }
+        }
+        return result
+    }
+
     func catalog(includeEmptyVault: Bool = false) throws -> [CloudID: CloudEntry] {
         var result: [CloudID: CloudEntry] = [:]
         let hasVault = try db.withStatement("""

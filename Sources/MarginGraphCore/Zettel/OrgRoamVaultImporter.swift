@@ -96,7 +96,7 @@ public struct OrgRoamVaultImporter {
             if heading && index == 0 {
                 var title = String(line.drop(while: { $0 == "*" })).trimmingCharacters(in: .whitespaces)
                 if let tags = title.firstMatch(of: /\s+(:[^\s:]+(?::[^\s:]+)*:)$/) {
-                    section.tags = tags.1.split(separator: ":").map(String.init)
+                    section.tags = ZettelOrgCodec.fileTags(String(tags.1))
                     title.removeSubrange(tags.range)
                 }
                 section.title = decode(title)
@@ -115,7 +115,7 @@ public struct OrgRoamVaultImporter {
             } else if !heading && line.lowercased().hasPrefix("#+title:") {
                 section.title = decode(line.dropFirst(8).trimmingCharacters(in: .whitespaces))
             } else if !heading && line.lowercased().hasPrefix("#+filetags:") {
-                section.tags += line.dropFirst(11).split { $0 == ":" || $0.isWhitespace }.map(String.init)
+                section.tags += ZettelOrgCodec.fileTags(String(line.dropFirst(11)))
             } else {
                 body.append(raw)
             }
@@ -134,7 +134,7 @@ public struct OrgRoamVaultImporter {
                 return false
             }) else { throw CocoaError(.fileReadNoSuchFile) }
         var files = [File]()
-        for case let url as URL in entries where url.pathExtension.lowercased() == "org" {
+        for case let url as URL in entries where ZettelOrgSyncEngine.isNoteFile(url) {
             try Task.checkCancellation()
             let attrs = try url.resourceValues(forKeys: Set(keys))
             guard attrs.isRegularFile == true, attrs.isSymbolicLink != true,
@@ -154,7 +154,7 @@ public struct OrgRoamVaultImporter {
                     targets.append(id)
                 }
             }
-            let lines = source.components(separatedBy: "\n")
+            let lines = String(source.drop(while: { $0 == "\u{feff}" })).components(separatedBy: "\n")
             let starts = lines.indices.filter { lines[$0].first == "*" && lines[$0].drop(while: { $0 == "*" }).first?.isWhitespace == true }
             let end = starts.first ?? lines.endIndex
             let root = try parseSection(lines[..<end], heading: false, file: url)

@@ -376,7 +376,7 @@ public struct DocumentShelfView: View {
                 isSearchFieldFocused = true
             }
         }
-        .onChange(of: isSearchPresented) { presented in
+        .onChange(of: isSearchPresented) { _, presented in
             if presented {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     isSearchFieldFocused = true

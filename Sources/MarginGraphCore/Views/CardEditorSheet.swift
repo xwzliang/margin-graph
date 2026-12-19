@@ -62,7 +62,7 @@ public struct CardEditorSheet: View {
     }
 
     private var titleValidation: NoteAbstractValidator.ValidationResult {
-        NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: card.hasExcerptContent)
+        NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: card.isFleetingExcerpt)
     }
 
     public var body: some View {

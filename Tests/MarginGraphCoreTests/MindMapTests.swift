@@ -532,7 +532,7 @@ final class MindMapTests: XCTestCase {
 
     func testCardReparentingBecomesChildAndPlacesToRight() throws {
         let topicId = UUID()
-        var parentCard = NoteCard(
+        let parentCard = NoteCard(
             id: UUID(),
             topicId: topicId,
             title: "Parent Note",

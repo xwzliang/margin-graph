@@ -63,12 +63,23 @@ Org-roam index if loaded. Unsaved buffers stay intact. Org-roam is optional.
 - Save a UTF-8 Org file with a file-level `:ID:` UUID and `#+nodeType:` of
   `fleeting`, `permanent`, `literature` or `project`. Keep its UUID when moving it.
   Set `#+nodeSubType:` to the project name for project notes.
-- Permanent and Literature abstracts need 6–140 trimmed characters when
-  they contain CJK, or at least five words and at most 250 characters
+- Write Permanent and Literature abstracts as a single sentence. A final
+  stop is optional. A second sentence after 。, ！, ？, !, ? or a period
+  followed by whitespace fails validation. Decimals, versions and common
+  abbreviations such as e.g. and i.e. are allowed. Use 6–140 trimmed
+  characters for CJK, or at least five words and at most 250 characters
   otherwise. Projects need a title or body. Fleeting notes need no title.
   Invalid saves remain on disk. Correct the file and save again.
 - `M-x margin-graph-roam-convert-fleeting-to-permanent` prompts for a
-  valid abstract, moves the current file and syncs the mirror.
+  valid abstract, keeps your other tags, moves the current file and syncs
+  the mirror. Ordinary tags such as `#wiki` and `project/reading` stay
+  readable. The mirror prefixes tags containing colons or whitespace
+  with `MG%` and percent-encodes the tag. It also escapes literal tags
+  starting with that prefix. Keep these tokens intact in Emacs.
+- Use `[[id:UUID][description]]` for both Study and Zettel links. Org
+  inserts a zero-width space between adjacent closing brackets within a
+  description, including a bracket at the end. MarginGraph removes that
+  separator when displaying link labels.
 - `M-x margin-graph-roam-open-in-app` opens the note on Mac.
 - `M-x margin-graph-roam-sync-all` checks both sides and refreshes
   Org-roam. Set `margin-graph-roam-auto-sync` to nil to disable the

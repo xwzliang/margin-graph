@@ -193,12 +193,16 @@ extension Database {
                 card.tags = draft.tags
                 card.highlightText = draft.excerpt
                 let location = draft.pageOrLocation?.trimmingCharacters(in: .whitespacesAndNewlines)
-                card.citationLocation = location == ZettelStudyBridge.sourceLocation(for: card) || location == "" ? nil : location
+                // An explicit printed label may happen to match the PDF page.
+                // Editing unrelated fields must not silently clear that override.
+                if draft.pageOrLocation != ZettelStudyBridge.location(for: expected) {
+                    card.citationLocation = location == ZettelStudyBridge.sourceLocation(for: card) || location == "" ? nil : location
+                }
                 if card.notesText != draft.body {
                     card.notesText = draft.body
                     card.richComments = RichNoteComment.matching(card.richComments ?? [], in: draft.body)
                 }
-                if draft.kind == .literature || !card.title.isEmpty {
+                if !expected.isFleetingExcerpt || draft.kind != .fleeting || !card.title.isEmpty {
                     if let error = NoteAbstractValidator.validateAbstract(card.title).errorMessage {
                         throw ZettelValidationError(message: error)
                     }

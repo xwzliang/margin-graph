@@ -13,13 +13,17 @@ public enum ZettelLinkSyntax {
         let uuid = #"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"#
         let app = #"margin-graph://(?:zettel|note)/"# + uuid
         return try! NSRegularExpression(pattern:
-            #"\[\[(id:\#(uuid)|https?://[^\]\s]+)\](?:\[([^\]\n]*)\])?\]"#
+            #"\[\[(id:\#(uuid)|https?://[^\]\s]+)\](?:\[([^\n]*?)\])?\](?!\])"#
             + #"|\[([^\[\]\n]*)\]\((\#(app)|https?://[^\s)]+)\)"#
             + #"|(\#(app)\b|https?://[^\s\]<>]+(?<![.,;:!?)]))"#, options: .caseInsensitive)
     }()
 
     public static func orgLink(id: UUID, label: String) -> String {
-        "[[id:\(id.uuidString)][\(label)]]"
+        // Match org-link-make-string: separate consecutive closing
+        // brackets and a final bracket from the link terminator.
+        let description = label.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .replacingOccurrences(of: #"\](?=\]|$)"#, with: "]\u{200B}", options: .regularExpression)
+        return "[[id:\(id.uuidString)][\(description)]]"
     }
 
     public static func cardLink(id: UUID, label: String) -> String {
@@ -34,7 +38,7 @@ public enum ZettelLinkSyntax {
                 return range.location == NSNotFound ? nil : source.substring(with: range)
             }
             guard let raw = capture(1) ?? capture(4) ?? capture(5) else { return nil }
-            let label = capture(2) ?? capture(3) ?? ""
+            let label = capture(2)?.replacingOccurrences(of: "]\u{200B}", with: "]") ?? capture(3) ?? ""
             let lower = raw.lowercased()
             if lower.hasPrefix("id:") || lower.hasPrefix("margin-graph:") {
                 let card = lower.hasPrefix("margin-graph://note/")
@@ -77,7 +81,6 @@ public enum ZettelLinkSyntax {
 extension ZettelNote {
     var orgLink: String {
         let label = (title.isEmpty ? String(body.prefix(64)) : title)
-            .replacingOccurrences(of: "]", with: "）")
             .split(whereSeparator: \.isNewline).joined(separator: " ")
         return ZettelLinkSyntax.orgLink(id: id, label: label)
     }

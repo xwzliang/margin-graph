@@ -669,7 +669,7 @@ struct MapCardLabel: View {
           Image(systemName: "square.3.layers.3d").font(.system(size: 11))
         }
         if let editing {
-          InlineTitleEditorView(text: .constant(editing), allowsEmptyTitle: card.hasExcerptContent,
+          InlineTitleEditorView(text: .constant(editing), allowsEmptyTitle: card.isFleetingExcerpt,
                                 onCommit: { finish($0) }, onCancel: { finish(nil) })
         } else if !card.title.isEmpty {
           Text(card.title).font(.system(size: MapCardMetrics.title, weight: .semibold))
@@ -892,7 +892,7 @@ struct Editor: View {
     return cards.filter { !excluded.contains($0.id) }
   }
   private var titleValidation: NoteAbstractValidator.ValidationResult {
-    NoteAbstractValidator.validateMindMapCardTitle(card.title, hasExcerpt: card.hasExcerptContent)
+    NoteAbstractValidator.validateMindMapCardTitle(card.title, hasExcerpt: card.hasExcerptContent && (original?.isFleetingExcerpt ?? true))
   }
   private var canSave: Bool {
     // Link-only and map-anchor sheets have no editable title.

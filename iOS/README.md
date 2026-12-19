@@ -42,6 +42,10 @@ location. Tap a tag to remove it or **+ tag** to add one.
   autosave after a short pause. Convert one to Permanent or Literature,
   enter a valid abstract and save. Under **Reading Excerpts**, open the
   source in Study, distill a Literature Note or promote a Permanent Note.
+- Write a single sentence for a Permanent or Literature abstract or a
+  named Study card. Use 6–140 characters for CJK, or at least five words
+  and at most 250 characters otherwise. Fleeting notes and unpromoted
+  excerpts may stay untitled. Undo can restore an older title.
 - **Literature** shows literature notes and titled Study cards together.
   Edit a Study card here or open an untitled Reading Excerpt in Fleeting.
   Saving a valid abstract on an excerpt moves it into Literature. A

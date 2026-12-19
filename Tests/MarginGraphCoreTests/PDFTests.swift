@@ -599,10 +599,7 @@ final class PDFTests: XCTestCase {
         )
 
         let manager = try PDFDocumentManager(url: url, md5: "testmd5")
-        let reader = PDFReaderView(
-            manager: manager,
-            cards: [card]
-        )
+        _ = PDFReaderView(manager: manager, cards: [card])
         let view = InteractivePDFView()
         view.document = document
         view.cards = [card]
@@ -765,15 +762,6 @@ final class PDFTests: XCTestCase {
 
         let phrase = "It is not so important who you are, but what you do. Doing the work required and doing it in a smart way leads, somehow unsurprisingly, to success. At first glance, this is both good and bad news. The good news is that we wouldn’t be able to do much about our IQ anyway, while it seems to be within our control to have more self-discipline with a little bit of willpower. The bad news is that we do not have this kind of control over ourselves. Self-discipline or self-control is not that easy to achieve with willpower alone. Willpower is, as far as we know today, [2] a limited resource that depletes quickly and is also not that much up for improvement over the long term (Baumeister, Bratslavsky, Muraven, and Tice, 1998; Muraven, Tice, and Baumeister, 1998; Schmeichel, Vohs, and Baumeister, 2003; Moller, 2006). And who would want to flog oneself to work,"
         
-        let card = NoteCard(
-            topicId: UUID(),
-            title: "Willpower",
-            highlightText: phrase,
-            startPage: 9,
-            endPage: 10,
-            emphasisList: [phrase]
-        )
-
         if let p9 = doc.page(at: 9), let str1 = p9.string,
            let p10 = doc.page(at: 10), let str2 = p10.string {
             let tokens = phrase.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
@@ -1682,13 +1670,6 @@ final class PDFTests: XCTestCase {
         pdfView.document = doc
         pdfView.displayMode = .singlePageContinuous
         pdfView.layoutDocumentView()
-
-        var reportedPage: Int?
-        var reportedOffset: CGFloat?
-        pdfView.onPositionChanged = { page, offset in
-            reportedPage = page
-            reportedOffset = offset
-        }
 
         // Restore to page 2, offset 150
         pdfView.restorePosition(pageIndex: 2, pageOffsetY: 150)

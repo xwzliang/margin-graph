@@ -8,11 +8,12 @@ public enum ZettelOrgCodec {
     }
 
     public enum ParseError: LocalizedError {
-        case missingID, unknownKind(String)
+        case missingID, repeatedID, unknownKind(String)
 
         public var errorDescription: String? {
             switch self {
             case .missingID: "Missing or invalid file-level Org UUID."
+            case .repeatedID: "Repeated file-level Org UUID."
             case .unknownKind(let kind): "Unknown Org node type '\(kind)'."
             }
         }
@@ -40,7 +41,7 @@ public enum ZettelOrgCodec {
         lines += [":END:", "#+title: \(singleLine(note.title))", "#+nodeType: \(note.kind.rawValue)"]
         let subtype = note.kind == .project ? projectName : note.kind == .literature ? note.citationKey : nil
         if let subtype { lines.append("#+nodeSubType: \(singleLine(subtype))") }
-        if !note.tags.isEmpty { lines.append("#+filetags: :\(note.tags.map(singleLine).joined(separator: ":")):") }
+        if !note.tags.isEmpty { lines.append("#+filetags: :\(note.tags.map(encodeTag).joined(separator: ":")):") }
         lines += extra.dropFirst(properties.count)
         lines.append("")
         if note.kind == .literature {
@@ -59,6 +60,24 @@ public enum ZettelOrgCodec {
             lines.append(note.body)
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    // Colons delimit tags and whitespace separates unwrapped filetags.
+    // Mark escaped values explicitly so ordinary percent literals survive.
+    private static func encodeTag(_ tag: String) -> String {
+        guard tag.hasPrefix("MG%") || tag.contains(where: { $0 == ":" || $0.isWhitespace }) else { return tag }
+        return "MG%" + (tag.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? tag)
+    }
+
+    static func fileTags(_ value: String) -> [String] {
+        let wrapped = value.trimmingCharacters(in: .whitespaces).hasPrefix(":")
+        return value.split { $0 == ":" || (!wrapped && $0.isWhitespace) }.compactMap { token in
+            let tag = token.trimmingCharacters(in: .whitespaces)
+            if tag.isEmpty { return nil }
+            if tag.hasPrefix("MG%"), let decoded = tag.dropFirst(3).removingPercentEncoding,
+               encodeTag(decoded) == tag { return decoded }
+            return tag
+        }
     }
 
     private static func singleLine(_ value: String) -> String {
@@ -80,6 +99,7 @@ public enum ZettelOrgCodec {
         if lines.last == "" { lines.removeLast() }
         var properties = [String: String]()
         var keywords = [String: String]()
+        var tags = [String]()
         var extraProperties = [String]()
         var extraHeaders = [String]()
         var index = 0
@@ -98,11 +118,12 @@ public enum ZettelOrgCodec {
                 switch key {
                 case "NODESUBTYPE":
                     // Romantic Note can concatenate filetags onto the subtype line.
-                    if let tags = value.range(of: "#+filetags:", options: .caseInsensitive) {
-                        keywords[key] = String(value[..<tags.lowerBound]).trimmingCharacters(in: .whitespaces)
-                        keywords["FILETAGS"] = value[tags.upperBound...].trimmingCharacters(in: .whitespaces)
+                    if let marker = value.range(of: "#+filetags:", options: .caseInsensitive) {
+                        keywords[key] = String(value[..<marker.lowerBound]).trimmingCharacters(in: .whitespaces)
+                        tags += fileTags(String(value[marker.upperBound...]))
                     } else { keywords[key] = value }
-                case "TITLE", "NODETYPE", "FILETAGS": keywords[key] = value
+                case "FILETAGS": tags += fileTags(value)
+                case "TITLE", "NODETYPE": keywords[key] = value
                 default: extraHeaders.append(line)
                 }
                 index += 1
@@ -111,6 +132,7 @@ public enum ZettelOrgCodec {
                 if trimmed.uppercased() == ":PROPERTIES:" {
                     for property in lines[(index + 1)..<end] {
                         guard let (key, value) = field(property, prefix: ":") else { extraProperties.append(property); continue }
+                        if key == "ID", properties[key] != nil { throw ParseError.repeatedID }
                         switch key {
                         case "ID", "CITATION_KEY", "PROJECT_ID", "SOURCE_CARD_ID", "SOURCE_BOOK_MD5", "MG_CREATED_AT", "MG_UPDATED_AT":
                             properties[key] = value
@@ -128,7 +150,6 @@ public enum ZettelOrgCodec {
         let type = keywords["NODETYPE"]?.lowercased() ?? defaultKind.rawValue
         guard let kind = ZettelNoteKind(rawValue: type) else { throw ParseError.unknownKind(type) }
         let subtype = keywords["NODESUBTYPE"]
-        let tags = (keywords["FILETAGS"] ?? "").split(separator: ":").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         var body = lines[index...]
         var excerpt = ""
         var location: String?
@@ -192,7 +213,7 @@ public enum ZettelOrgCodec {
 
     public static func filename(for note: ZettelNote) -> String {
         let slug = note.title.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "_").prefix(60)
-        guard !slug.isEmpty else { return "\(note.id.uuidString.lowercased()).org" }
+        guard !slug.isEmpty, slug.utf8.count <= 190 else { return "\(note.id.uuidString.lowercased()).org" }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)

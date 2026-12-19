@@ -132,7 +132,9 @@ final class MarginPackageExporterTests: XCTestCase {
         XCTAssertEqual(sqlite3_step(highlightStatement), SQLITE_ROW)
         let blob = try XCTUnwrap(sqlite3_column_blob(highlightStatement, 0))
         let archive = Data(bytes: blob, count: Int(sqlite3_column_bytes(highlightStatement, 0)))
-        let nativeHighlights = try XCTUnwrap(NSKeyedUnarchiver.unarchiveTopLevelObjectWithData(archive) as? [[String: Any]])
+        let nativeHighlights = try XCTUnwrap(NSKeyedUnarchiver.unarchivedObject(
+            ofClasses: [NSArray.self, NSDictionary.self, NSString.self, NSNumber.self, NSData.self],
+            from: archive) as? [[String: Any]])
         XCTAssertEqual(nativeHighlights.count, 2)
         XCTAssertEqual(nativeHighlights[0]["highlight_text"] as? String, "First selection")
         XCTAssertEqual(nativeHighlights[1]["highlight_text"] as? String, "Second selection")

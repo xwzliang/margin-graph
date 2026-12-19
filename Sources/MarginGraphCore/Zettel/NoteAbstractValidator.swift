@@ -17,6 +17,21 @@ public enum NoteAbstractValidator {
         pattern: #"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]"#
     )
 
+    // A title may omit its final stop. Ignore periods inside tokens and
+    // common abbreviations, but CJK sentences need no space between them.
+    private static let abbreviations = try! NSRegularExpression(
+        pattern: #"(?i)\b(?:e\.g|i\.e|mr|mrs|ms|dr|prof|vs|etc)\."#
+    )
+    private static let sentenceBreak = try! NSRegularExpression(
+        pattern: #"(?:[。！？!?]|\.(?=[\s"'”’」』】）)\]]))[。！？!?.\s"'”’」』】）)\]]*[^\s。！？!?."'”’」』】）)\]]"#
+    )
+
+    private static func hasMultipleSentences(_ title: String) -> Bool {
+        let text = abbreviations.stringByReplacingMatches(in: title, range: NSRange(title.startIndex..., in: title),
+                                                         withTemplate: "abbr")
+        return sentenceBreak.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
     public static func validateAbstract(_ title: String) -> ValidationResult {
         validateMindMapCardTitle(title, hasExcerpt: false)
     }
@@ -27,7 +42,9 @@ public enum NoteAbstractValidator {
         let count = trimmed.count
         let words = trimmed.split(whereSeparator: \.isWhitespace).count
         let error: String?
-        if isCJK {
+        if count <= 250 && hasMultipleSentences(trimmed) {
+            error = "Use a single sentence for the title."
+        } else if isCJK {
             error = (6...140).contains(count) ? nil : "\(count) chars. Use 6–140."
         } else if count == 0 && hasExcerpt {
             error = nil
@@ -55,8 +72,9 @@ public extension NoteCard {
             || videoStartTime != nil
     }
 
-    func validateEditedTitle() throws {
-        if let message = NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: hasExcerptContent).errorMessage {
+    func validateEditedTitle(previous: NoteCard? = nil) throws {
+        let allowsEmpty = hasExcerptContent && (previous?.isFleetingExcerpt ?? true)
+        if let message = NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: allowsEmpty).errorMessage {
             throw ZettelValidationError(message: message)
         }
     }

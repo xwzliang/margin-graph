@@ -54,6 +54,20 @@ private struct MergeBase: Codable {
     var uploadRevision: String?
 }
 
+private extension CloudRecord {
+    // Missing bytes are not an unlink. Both the live sync and read-only
+    // uploader must preserve the register until the last reference is gone.
+    mutating func retainLinkedImages(from baseline: CloudRecord) throws {
+        let prefix = "asset.image-"
+        let missing = baseline.fields.keys.filter { $0.hasPrefix(prefix) && fields[$0] == nil }
+        guard !missing.isEmpty else { return }
+        let images = CloudLibrary.zettelImages(try rows("zettelNote", as: ZettelNote.self))
+        for key in missing where images.contains(String(key.dropFirst(prefix.count))) {
+            fields[key] = baseline.fields[key]
+        }
+    }
+}
+
 private struct Plan {
     let id: CloudID
     let local: CloudRecord?
@@ -245,19 +259,8 @@ actor CloudSync {
             if snapshot == nil, state.references[id] != nil {
                 throw CloudError.invalid("A selected bibliography entry is unavailable. Reopen its file or stop syncing the entry.")
             }
-            // A missing local image is not a request to delete a still-linked
-            // cloud asset. Keep its register and let the normal download repair it.
-            if id == .zettelVault, let base, let snapshot {
-                let missing = base.baseline.fields.keys.filter {
-                    $0.hasPrefix("asset.image-") && snapshot.record.fields[$0] == nil
-                }
-                if !missing.isEmpty {
-                    let notes = try snapshot.record.rows("zettelNote", as: ZettelNote.self)
-                    let images = CloudLibrary.zettelImages(notes)
-                    for key in missing where images.contains(String(key.dropFirst("asset.image-".count))) {
-                        projection?.fields[key] = base.baseline.fields[key]
-                    }
-                }
+            if id == .zettelVault, let base {
+                try projection?.retainLinkedImages(from: base.baseline)
             }
             // Evicting or excluding a child locally must not remove its link from the cloud folder.
             if let base, snapshot != nil {
@@ -366,6 +369,10 @@ actor CloudSync {
                         }
                     }
                 }
+                // The vault can arrive before the notebook that owns an Org ID.
+                if updates.contains(where: { $0.id.kind == .notebook && !$0.topicOnly || $0.id == .zettelVault }) {
+                    try library.db.reconcileZettelLinkTargets()
+                }
                 // Reattach previously downloaded books when their cloud folder
                 // arrives later. A local move to a different folder wins here.
                 let newFolders = updates.filter { $0.id.kind == .folder && $0.local == nil }
@@ -447,6 +454,12 @@ extension CloudSync {
         try library.db.transaction(immediate: true) {
             let now = try localCatalog(remote: state.remote)
             guard now == current.local else { throw CloudError.changed }
+            // Local notes can depend on a card without subscribing to its
+            // notebook. Check under the writer lock, including late edits.
+            if remove.contains(where: { $0.kind == .notebook }) {
+                remove.subtract(try library.notebooksReferencedByNotes())
+                guard remove.contains(id) else { throw CloudError.invalid("A local note still needs this notebook.") }
+            }
             for key in remove {
                 guard let original = try base(key), let snapshot = try library.capture(key, catalog: now, inTransaction: true),
                       snapshot.record == original.baseline else { throw CloudError.changed }
@@ -488,6 +501,13 @@ extension CloudSync {
                         try BibTeXLibrary.delete(entry, from: file)
                     }
                 }
+            }
+            if !retired.isEmpty {
+                let retained = try library.db.allDocuments().flatMap { book in
+                    [library.source(book), library.original(book)].compactMap { $0?.standardizedFileURL }
+                }
+                let shared = Set(retained)
+                retired = Array(Set(retired)).filter { !shared.contains($0.standardizedFileURL) }
             }
         }
         state.selected.remove(id)
@@ -565,7 +585,10 @@ extension CloudSync {
                 let canReuse = intact && revision != nil && prior?.uploadRevision == revision &&
                     [.notebook, .deck, .zettel].contains(id.kind) &&
                     prior?.stamps?.values.allSatisfy { (try? CloudFileStamp(URL(fileURLWithPath: $0.path))) == $0 } == true
-                let snapshot = canReuse ? nil : try library.capture(id, catalog: local, cached: prior?.stamps ?? [:])
+                var snapshot = canReuse ? nil : try library.capture(id, catalog: local, cached: prior?.stamps ?? [:])
+                if id == .zettelVault, let prior {
+                    try snapshot?.record.retainLinkedImages(from: prior.baseline)
+                }
                 if intact && (canReuse || snapshot?.record == prior?.baseline) {
                     if var refreshed = prior, let snapshot,
                        refreshed.stamps != snapshot.stamps || refreshed.uploadRevision != revision {
@@ -584,6 +607,15 @@ extension CloudSync {
                     for (digest, source) in snapshot.files {
                         try await publish(source, digest: digest, known: names, verifyExisting: true)
                         names.insert("mg1-" + digest)
+                    }
+                    if id == .zettelVault {
+                        for asset in try snapshot.record.values("asset", as: CloudAsset.self)
+                            where snapshot.files[asset.digest] == nil {
+                            guard names.contains("mg1-" + asset.digest),
+                                  try await transport.verifyDigest(asset.digest, at: "mg1-" + asset.digest) else {
+                                throw CloudError.invalid("Restore the missing note image before uploading.")
+                            }
+                        }
                     }
                     let merged = try CloudMerge(base: prior?.bytes, baseline: prior?.baseline,
                                                 local: snapshot.record, peers: [])

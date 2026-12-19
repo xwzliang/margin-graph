@@ -66,7 +66,7 @@ struct MapCardEdit {
       if original == draft { try checkUnchanged(original, stored: stored) }
       card = try merging(baseline, with: card, into: stored, in: db)
       if stored.title != card.title || (stored.hasExcerptContent && !card.hasExcerptContent) {
-        try card.validateEditedTitle()
+        try card.validateEditedTitle(previous: stored)
       }
       before = stored
       if stored == card {

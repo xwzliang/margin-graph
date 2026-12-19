@@ -14,6 +14,14 @@
   (should (margin-graph-roam-validate-title "abcdeあ"))
   (should-not (margin-graph-roam-validate-title " abcｦ ")))
 
+(ert-deftest margin-graph-roam-atomic-sentences ()
+  (dolist (title '("　中文只有一句话。　" "日本語の題名です！？" "We use e.g. v2.0 and 3.14."
+                   "Dr. Smith found five new examples."))
+    (should (margin-graph-roam-validate-title title)))
+  (dolist (title '("中文第一句。第二句" "中文第一句！ 第二句" "一つ目です？「次です」"
+                   "One short sentence. Another follows." "Does this work? Yes it does."))
+    (should-not (margin-graph-roam-validate-title title))))
+
 (ert-deftest margin-graph-roam-project-header ()
   (with-temp-buffer
     (insert ":PROPERTIES:\n:ID: 42\n:END:\n#+nodeType: project\n#+title:\n\n")
@@ -30,7 +38,7 @@
     (unwind-protect
         (progn
           (make-directory (file-name-directory source))
-          (with-temp-file source (insert ":PROPERTIES:\n:ID: 42\n:END:\n#+nodeType: fleeting\n\nDraft\n"))
+          (with-temp-file source (insert ":PROPERTIES:\n:ID: 42\n:END:\n#+nodeType: fleeting\n#+filetags: :fleeting:#wiki:项目/二:MG%a%3Ab:\n\nDraft\n"))
           (dolist (name '(".#temp.org" "#temp.org#" "copy.org~" "item.conflict-1.org"))
             (should-not (margin-graph-roam--mirror-p (expand-file-name name margin-graph-roam-directory))))
           (with-current-buffer (find-file-noselect source)
@@ -40,7 +48,7 @@
             (should (= 1 calls))
             (should (equal (margin-graph-roam--keyword "nodeType") "permanent"))
             (should (equal (margin-graph-roam--keyword "title") "This abstract contains five words"))
-            (should (equal (margin-graph-roam--keyword "filetags") ":permanent:"))
+            (should (equal (margin-graph-roam--keyword "filetags") ":permanent:#wiki:项目/二:MG%a%3Ab:"))
             (should (file-exists-p target))
             (should-not (file-exists-p source))
             (with-temp-file target (insert "External\n"))
@@ -64,3 +72,29 @@
         (insert ":PROPERTIES:\n:ID: " id "\n:END:\n")
         (margin-graph-roam-open-in-app)
         (should (equal opened (concat "margin-graph://zettel/" id)))))))
+
+(ert-deftest margin-graph-roam-after-save-uses-file-header-and-keeps-source ()
+  (let* ((margin-graph-roam-directory (make-temp-file "mg-test-" t))
+         (file (expand-file-name "読書.org" margin-graph-roam-directory))
+         (margin-graph-roam-auto-sync t)
+         (margin-graph-roam-strict-title-validation t)
+         calls)
+    (unwind-protect
+        (with-temp-buffer
+          (setq buffer-file-name file)
+          (insert ":PROPERTIES:\n:ID: e78af68e-b61b-42d7-83fe-e7c9d1b4249f\n:END:\n"
+                  "#+nodeType: permanent\n#+title: 第一段話。还有一句！\n"
+                  "#+filetags: :#wiki:项目/研究:\n\n* Child\n#+title: Wrong heading\n")
+          (write-region (point-min) (point-max) file nil 'silent)
+          (cl-letf (((symbol-function 'margin-graph-roam--run)
+                     (lambda (cmd path) (push (list cmd path) calls))))
+            (save-restriction
+              (narrow-to-region (- (point-max) 4) (point-max))
+              (margin-graph-roam--after-save))
+            (should-not calls)
+            (margin-graph-roam--keyword "title" "日本語の題名: [引用] \"本\" *強調*")
+            (let ((source (buffer-string)))
+              (margin-graph-roam--after-save)
+              (should (equal calls (list (list "import-file" file))))
+              (should (equal (buffer-string) source)))))
+      (delete-directory margin-graph-roam-directory t))))

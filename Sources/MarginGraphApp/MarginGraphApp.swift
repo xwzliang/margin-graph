@@ -2247,7 +2247,7 @@ final class AppModel: ObservableObject {
 
     func setCardTitleFromSelection(cardID: UUID, text: String) {
         guard let oldCard = try? database.getCard(id: cardID) else { return }
-        if let message = NoteAbstractValidator.validateMindMapCardTitle(text, hasExcerpt: oldCard.hasExcerptContent).errorMessage {
+        if let message = NoteAbstractValidator.validateMindMapCardTitle(text, hasExcerpt: oldCard.isFleetingExcerpt).errorMessage {
             NSAlert(error: ZettelValidationError(message: message)).runModal()
             return
         }
@@ -2740,7 +2740,7 @@ final class AppModel: ObservableObject {
     func updateCardTitle(cardID: UUID, title: String) {
         guard var card = mindMapCards.first(where: { $0.id == cardID }) ?? (try? database.getCard(id: cardID)) else { return }
         guard card.title != title,
-              NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: card.hasExcerptContent).isValid else { return }
+              NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: card.isFleetingExcerpt).isValid else { return }
         card.title = title
         updateCard(card)
     }

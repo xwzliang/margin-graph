@@ -187,6 +187,30 @@ final class OrgRoamVaultImporterTests: XCTestCase {
         XCTAssertEqual(try db.referenceStudyLink(bibliography: bib, key: "Saved")?.topicID, preferred.id)
     }
 
+    func testUnicodeVaultIgnoresRecoveryFilesAndPreservesLocalChanges() throws {
+        let db = try Database(inMemory: true)
+        let importer = try OrgRoamVaultImporter(database: db, mediaStorage: media())
+        let idea = UUID(), peer = UUID()
+        let title = #"日本語の題名: [実例] "引用" *強調*"#
+        try write("roam/项目/笔记.org", "\u{feff}" + file(idea, title: title) +
+                  "#+filetags: :#wiki:项目/研究:\n[[id:\(peer)][参考 [書籍] 資料]]")
+        try write("roam/文献.org", file(peer))
+        try write("roam/文献.conflict-123.org", ":MG_CONFLICT_ID: \(peer)")
+        try write("roam/#temp.org", "Incomplete buffer")
+        XCTAssertEqual(try importer.importVault(at: vault).importedNoteIDs, [idea, peer])
+        var saved = try XCTUnwrap(db.getZettelNote(id: idea))
+        XCTAssertEqual(saved.title, title)
+        XCTAssertEqual(saved.tags, ["#wiki", "项目/研究"])
+        XCTAssertEqual(try db.backlinks(forZettelId: peer).first?.label, "参考 [書籍] 資料")
+        saved.body += "\nLocalchanges"
+        try db.saveZettelNote(saved)
+        let repeated = try importer.importVault(at: vault)
+        XCTAssertTrue(repeated.importedNoteIDs.isEmpty)
+        XCTAssertEqual(repeated.warnings.count, 1)
+        XCTAssertEqual(try db.allZettelNotes().count, 2)
+        XCTAssertEqual(try db.searchZettelNotes(query: "Localchanges").map(\.id), [idea])
+    }
+
     func testMissingTargetDoesNotCommitBrokenLinks() throws {
         let db = try Database(inMemory: true)
         let missing = UUID()

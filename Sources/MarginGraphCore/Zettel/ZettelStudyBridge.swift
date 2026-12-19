@@ -44,7 +44,7 @@ public enum ZettelStudyBridge {
         if let literature = try database.zettelNotesLinkedToCard(cardId: card.id).first(where: {
             $0.kind == .literature && $0.sourceCardId == card.id
         }) {
-            link = ZettelLinkSyntax.orgLink(id: literature.id, label: label(literature.title))
+            link = ZettelLinkSyntax.orgLink(id: literature.id, label: literature.title)
         } else {
             link = ZettelLinkSyntax.cardLink(id: card.id, label: label(String(card.heading.prefix(100))))
         }

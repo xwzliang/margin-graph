@@ -619,6 +619,44 @@ final class ZettelWorkspaceTests: XCTestCase {
         XCTAssertEqual(links.map(\.icon), ["bolt.fill", "arrow.triangle.branch", "globe"])
     }
 
+    func testRapidStudyHistoryKeepsOverrideBacklinksAndSearch() async throws {
+        let store = try workspace()
+        let db = store.database
+        let topic = Topic(title: "History")
+        try db.insertTopic(topic)
+        let target = ZettelNote(kind: .permanent, title: "The original words have meaning")
+        try db.saveZettelNote(target)
+        var card = NoteCard(topicId: topic.id, title: "A passage illustrates this argument",
+                            highlightText: "Study passage", startPage: 7)
+        card.citationLocation = "p. 8"
+        try db.insertCard(card)
+        let source = ZettelNote(kind: .permanent, title: "Another note links to the passage",
+                                body: "[[id:\(card.id)][source]]")
+        try db.saveZettelNote(source)
+        store.editStudy(try XCTUnwrap(db.studyItems(ids: [card.id.uuidString]).first))
+        let draft = try XCTUnwrap(store.draft)
+        for index in 0..<12 {
+            draft.note.body = "Revision\(index) \(target.orgLink)"
+            draft.note.tags = ["tag\(index)"]
+            try store.save(draft)
+        }
+        let saved = try XCTUnwrap(db.getCard(id: card.id))
+        XCTAssertEqual(saved.citationLocation, "p. 8")
+        for _ in 0..<12 { store.undo() }
+        XCTAssertEqual(try db.getCard(id: card.id)?.notesText, "")
+        for _ in 0..<12 { store.redo() }
+        XCTAssertEqual(try db.getCard(id: card.id), saved)
+        try store.deleteNote()
+        XCTAssertTrue(try db.studyLiteratureCards(offset: 0, limit: 10, query: "Revision11").items.isEmpty)
+        XCTAssertTrue(try db.backlinks(forZettelId: target.id).isEmpty)
+        store.undo()
+        XCTAssertNil(store.error)
+        XCTAssertEqual(try db.getCard(id: card.id), saved)
+        XCTAssertEqual(try db.backlinks(forCardId: card.id).map(\.sourceId), [source.id])
+        XCTAssertEqual(try db.backlinks(forZettelId: target.id).map(\.sourceId), [card.id])
+        XCTAssertEqual(try db.studyLiteratureCards(offset: 0, limit: 10, query: "Revision11").items.map(\.id), [card.id])
+    }
+
     func testCitationOverrideUpgradesWithoutMovingSourceAnchor() throws {
         let store = try workspace()
         let db = store.database
