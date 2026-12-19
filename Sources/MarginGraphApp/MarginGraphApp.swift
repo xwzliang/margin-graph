@@ -3408,7 +3408,7 @@ struct StudyWorkspaceView: View {
                     .enlargedHitTarget(width: 20, height: 26)
             }
             .buttonStyle(.plain)
-            .hoverHint("Collapse MindMap (Document Only)")
+            .appTooltip("Collapse MindMap", shortcut: "⌘1")
         } trailing: {
             Button {
                 guard !isDraggingSplitDivider else { return }
@@ -3421,7 +3421,7 @@ struct StudyWorkspaceView: View {
                     .enlargedHitTarget(width: 20, height: 26)
             }
             .buttonStyle(.plain)
-            .hoverHint("Collapse Document (MindMap Only)")
+            .appTooltip("Collapse Document", shortcut: "⌘4")
         }
         .onHover { inside in
             if inside {
@@ -3453,7 +3453,7 @@ struct StudyWorkspaceView: View {
         }
         .buttonStyle(.plain)
         .enlargedHitTarget(width: 32, height: 34)
-        .hoverHint("Restore Split View")
+        .appTooltip("Restore Split View", shortcut: "⌘2")
         .onHover { inside in
             if inside {
                 NSCursor.pointingHand.set()
@@ -4296,33 +4296,46 @@ struct MarginGraphApp: App {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
             }
 
-            CommandMenu("View") {
-                Button(NotebookViewMode.document.rawValue) {
-                    model.selectWorkspaceMode(.readerOnly)
-                }
-                .keyboardShortcut(NotebookViewMode.document.shortcut)
+            CommandMenu("Workspace") {
+                if !model.isInStudyWorkspace {
+                    ForEach(MainNavigationTab.allCases) { tab in
+                        Button(tab.rawValue) {
+                            guard let window = NSApp.keyWindow, window.attachedSheet == nil,
+                                  window.sheetParent == nil,
+                                  (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return }
+                            isShowingSidebarMenu = false
+                            model.isShelfSearchPresented = false
+                            model.selectedMainTab = tab
+                        }.keyboardShortcut(tab.shortcut)
+                    }
+                } else {
+                    Button(NotebookViewMode.document.rawValue) {
+                        model.selectWorkspaceMode(.readerOnly)
+                    }
+                    .keyboardShortcut(NotebookViewMode.document.shortcut)
 
-                Button(NotebookViewMode.split.rawValue) {
-                    model.selectWorkspaceMode(.splitView)
-                }
-                .keyboardShortcut(NotebookViewMode.split.shortcut)
+                    Button(NotebookViewMode.split.rawValue) {
+                        model.selectWorkspaceMode(.splitView)
+                    }
+                    .keyboardShortcut(NotebookViewMode.split.shortcut)
 
-                Button(NotebookViewMode.three.rawValue) {
-                    model.selectWorkspaceMode(.threeView)
-                }
-                .keyboardShortcut(NotebookViewMode.three.shortcut)
+                    Button(NotebookViewMode.three.rawValue) {
+                        model.selectWorkspaceMode(.threeView)
+                    }
+                    .keyboardShortcut(NotebookViewMode.three.shortcut)
 
-                Button(NotebookViewMode.map.rawValue) {
-                    model.selectWorkspaceMode(.mindMapOnly)
-                }
-                .keyboardShortcut(NotebookViewMode.map.shortcut)
+                    Button(NotebookViewMode.map.rawValue) {
+                        model.selectWorkspaceMode(.mindMapOnly)
+                    }
+                    .keyboardShortcut(NotebookViewMode.map.shortcut)
 
-                Divider()
+                    Divider()
 
-                Button(model.isOutlineVisible ? "Hide Outline" : "Show Outline") {
-                    model.toggleOutline()
+                    Button(model.isOutlineVisible ? "Hide Outline" : "Show Outline") {
+                        model.toggleOutline()
+                    }
+                    .keyboardShortcut(NotebookViewMode.outlineShortcut)
                 }
-                .keyboardShortcut(NotebookViewMode.outlineShortcut)
 
                 Divider()
 

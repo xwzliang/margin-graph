@@ -317,19 +317,6 @@ struct ReviewLibrary: View {
   }
 }
 
-private struct ReviewProgressStyle: ProgressViewStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    GeometryReader { geometry in
-      let progress = configuration.fractionCompleted ?? 0
-      Capsule().fill(Color.primary.opacity(0.06))
-        .overlay(alignment: .leading) {
-          Capsule().fill(.tint)
-            .frame(width: min(geometry.size.width, max(geometry.size.height, geometry.size.width * progress)))
-        }
-    }.frame(height: 6)
-  }
-}
-
 struct Review: View {
   let topic: UUID?
   let deck: UUID?
@@ -466,7 +453,7 @@ struct Review: View {
         dismiss()
       }.buttonStyle(ShelfButtonStyle())
     }
-    Button("Preview source") { source = book }.buttonStyle(ShelfButtonStyle(kind: .link))
+    Button("Preview source") { source = book }.buttonStyle(ShelfButtonStyle(kind: .link, accent: MarginNoteTheme.Notes.teal))
   }
 
   private func grades(_ current: ReviewItem) -> some View {
@@ -475,7 +462,7 @@ struct Review: View {
         let days = SRSEngine.calculate(item: current, quality: rating.rawValue).intervalDays
         let interval = days == 1 ? "1 day" : "\(days) days"
         Button(rating.title) { grade(rating) }
-          .buttonStyle(ShelfButtonStyle(kind: .prominent, interval: interval))
+          .buttonStyle(ShelfButtonStyle(kind: .prominent, interval: interval, accent: MarginNoteTheme.Notes.teal))
           .accessibilityLabel(rating.title).accessibilityValue(interval)
           .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
       }
@@ -501,7 +488,7 @@ struct Review: View {
         Spacer(minLength: 8)
         if revealed, let current { grades(current) }
         else {
-          Button("Show Answer") { revealed = true }.buttonStyle(ShelfButtonStyle(kind: .prominent))
+          Button("Show Answer") { revealed = true }.buttonStyle(ShelfButtonStyle(kind: .prominent, accent: MarginNoteTheme.Notes.teal))
             .keyboardShortcut(.space, modifiers: [])
         }
       }
@@ -544,10 +531,10 @@ struct Review: View {
 
   private var undoButton: some View {
     Button("Undo last grade", systemImage: "arrow.uturn.backward", action: undo)
-      .buttonStyle(ShelfButtonStyle(kind: .link))
+      .buttonStyle(ShelfButtonStyle(kind: .link, accent: MarginNoteTheme.Notes.teal))
   }
 
-  private var closeButton: some View { Button("Close") { dismiss() }.buttonStyle(ShelfButtonStyle()) }
+  private var closeButton: some View { Button("Close") { dismiss() }.buttonStyle(ShelfButtonStyle()).keyboardShortcut(.cancelAction) }
 
   var body: some View {
     GeometryReader { geometry in
@@ -561,8 +548,8 @@ struct Review: View {
           .frame(maxWidth: .infinity, minHeight: geometry.size.height)
           .padding(.horizontal, inset)
       }.scrollBounceBehavior(.basedOnSize).accessibilityIdentifier("Review session").id(card?.id)
-    }.background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.915))
-      .tint(scheme == .dark ? Color(uiColor: .systemBlue) : ShelfButtonStyle.blue)
+    }.background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.shelfBackground)
+      .tint(scheme == .dark ? Color(uiColor: .systemBlue) : MarginNoteTheme.Notes.teal)
       .toolbar(.hidden, for: .navigationBar)
       .sheet(item: $source) { book in
         if let card { ReviewSource(book: book, card: card) }

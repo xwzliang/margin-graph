@@ -73,7 +73,7 @@ public struct ReaderNavigation: View {
                     .enlargedHitTarget(width: 34, height: 32)
             }
             .accessibilityLabel("Restore Split View")
-            .marginNoteTooltip("Restore Split View")
+            .marginNoteTooltip("Restore Split View (⌘2)")
             Divider().frame(height: 16)
         }
         .foregroundStyle(.secondary)

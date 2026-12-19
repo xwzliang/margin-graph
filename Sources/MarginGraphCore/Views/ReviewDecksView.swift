@@ -67,7 +67,7 @@ private struct ReviewTile: View {
                     Image(systemName: deck.deckId == nil ? "book.closed" : "rectangle.stack").foregroundStyle(.secondary)
                     Text(verbatim: deck.title).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer()
-                    Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(verbatim: detail).font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                 }.frame(minHeight: 44).contentShape(Rectangle())
             } else {
                 VStack(spacing: 6) {
@@ -90,7 +90,7 @@ private struct ReviewTile: View {
                     CloudItemButton(id: cloudID, title: deck.title)
                     Button(action: manage) {
                         Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel(Text(verbatim: label))
+                    }.buttonStyle(.plain).appTooltip(label)
                 }
             }.font(.system(size: 13)).overlay(alignment: .bottom) { Divider() }
         } else {
@@ -180,8 +180,19 @@ struct ReviewBrowser<Tools: View>: View {
         } tile: { tile($0) } empty: {
             VStack(spacing: 12) {
                 Image(systemName: "rectangle.stack").font(.system(size: 44))
-                Text(emptyTitle).font(.headline)
-            }.foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 150)
+                Text(emptyTitle).font(.headline).foregroundStyle(Color.primary)
+                Group {
+                    if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Try another deck name or clear the search.")
+                    } else if filter == .due {
+                        Text("Choose All to review cards early.")
+                    } else if filter == .notebooks {
+                        Text("Add a card in Study to see its notebook here.")
+                    } else {
+                        Text("Choose New to build a deck from your Study cards.")
+                    }
+                }.font(.callout).multilineTextAlignment(.center)
+            }.foregroundStyle(.secondary).padding(.horizontal).frame(maxWidth: .infinity, minHeight: 220)
         } batch: {
             ShelfSelectionBar(shown: shown, selected: $selected, label: "Delete selected decks") {
                 removal = Removal(decks: customDecks.filter { selected.contains($0.id) },

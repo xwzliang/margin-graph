@@ -5,6 +5,7 @@ public struct ZettelWorkspace: View {
     @Binding var isSearchPresented: Bool
     @Binding var searchQuery: String
     @FocusState private var searchFocused: Bool
+    @FocusState private var filterFocused: Bool
     @State private var contextItem: ZettelListItem?
     @State private var deleting: ZettelListItem?
     let openCard: (UUID) -> Void
@@ -54,6 +55,12 @@ public struct ZettelWorkspace: View {
                             MarginNoteTheme.separatorColor.frame(width: 1)
                             ZettelInspector(store: store, draft: draft)
                                 .frame(width: 260)
+                                .background {
+                                    if !isSearchPresented && contextItem == nil && !store.showingActions {
+                                        Button("Close Links Inspector") { store.inspector = false }
+                                            .keyboardShortcut(.cancelAction).hidden()
+                                    }
+                                }
                         }
                     }
                 }
@@ -78,9 +85,10 @@ public struct ZettelWorkspace: View {
                                 .offset(x: min(max(8, row.midX - width / 2), proxy.size.width - width - 8),
                                         y: max(8, min(row.midY, proxy.size.height - 52)))
                         }
-                        #if os(macOS)
-                        .onExitCommand { self.contextItem = nil }
-                        #endif
+                        .background {
+                            Button("Dismiss") { self.contextItem = nil }
+                                .keyboardShortcut(.cancelAction).hidden()
+                        }
                     }
                 }
             }
@@ -136,6 +144,8 @@ public struct ZettelWorkspace: View {
             if store.mode == .projects && store.projectID == nil { project = ZettelProject(name: "") }
             else { store.newNote() }
         }
+        #else
+        .preference(key: WorkspaceDismissal.self, value: dismissOverlay)
         #endif
         .onAppear { store.refresh(afterSync: true) }
         .onDisappear { store.cancelPreparation(); store.suspendReads(); store.flushFleeting() }
@@ -186,6 +196,17 @@ public struct ZettelWorkspace: View {
         }
     }
 
+    #if os(iOS)
+    private var dismissOverlay: (() -> Void)? {
+        if showingGraph { return { showingGraph = false } }
+        if contextItem != nil { return { contextItem = nil } }
+        if store.showingActions { return { store.showingActions = false } }
+        if isSearchPresented { return { isSearchPresented = false } }
+        if store.inspector { return { store.inspector = false } }
+        return nil
+    }
+    #endif
+
     private var rule: some View { MarginNoteTheme.separatorColor.frame(height: 1) }
 
     private func header(compact: Bool, width: CGFloat) -> some View {
@@ -235,6 +256,9 @@ public struct ZettelWorkspace: View {
             ZettelTool("Search All Notes", isSearchPresented ? "magnifyingglass.circle.fill" : "magnifyingglass", shortcut: "⌘F") {
                 isSearchPresented.toggle()
             }
+            #if os(iOS)
+            .keyboardShortcut("f", modifiers: .command)
+            #endif
             ZettelHistoryTools(store: store)
             mirrorButton?(condensed)
             CloudZettelButton()
@@ -265,7 +289,7 @@ public struct ZettelWorkspace: View {
                     set: { if !$0 && !splitInspector { store.inspector = false } }
                 )) {
                     VStack(spacing: 0) {
-                        Button("Done") { store.inspector = false }
+                        Button("Done") { store.inspector = false }.keyboardShortcut(.cancelAction)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing).padding(.horizontal)
                         ZettelInspector(store: store, draft: draft, drawer: true)
                     }.zettelSheet(height: 420)
@@ -290,7 +314,7 @@ public struct ZettelWorkspace: View {
                 ZettelTool("Clear Search", "xmark.circle.fill") { searchQuery = ""; searchFocused = true }
             }
             ZettelTool("Close Search", "xmark", shortcut: "Esc") { isSearchPresented = false }
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(contextItem == nil && !store.showingActions ? .cancelAction : nil)
         }.padding(.leading, 12)
             .onAppear { searchFocused = true }
     }
@@ -307,7 +331,12 @@ public struct ZettelWorkspace: View {
                 }
                 if !isSearchPresented && (store.mode == .permanent || store.projectID != nil) {
                     TextField("Search notes · regex", text: Binding(get: { store.query }, set: { store.search($0) }))
-                        .textFieldStyle(.roundedBorder).padding(12)
+                        .textFieldStyle(.roundedBorder).padding(12).focused($filterFocused)
+                        #if os(macOS)
+                        .onExitCommand { store.search(""); filterFocused = false }
+                        #else
+                        .onKeyPress(.escape) { store.search(""); filterFocused = false; return .handled }
+                        #endif
                 }
             }
             if !store.searching && store.mode == .projects && store.projectID == nil {
@@ -428,7 +457,7 @@ public struct ZettelWorkspace: View {
         let study = item.study
         let project = store.projects.first { $0.id == note.projectId }?.name
         let kind = project.map { "Project · " + $0 } ?? note.kind.rawValue.capitalized
-        let title = note.title.isEmpty ? String((study?.preview ?? note.body).prefix(100)) : note.title
+        let preview = store.previews[item.id] ?? ZettelRowPreview(item)
         VStack(spacing: 0) {
             Button {
                 #if os(iOS)
@@ -438,9 +467,10 @@ public struct ZettelWorkspace: View {
                 searchFocused = false
                 if let study { store.editStudy(study) } else { store.show(.existing(note)) }
             } label: {
-                ZettelRow(note: note, study: study, kind: store.searching ? kind : nil, selected: store.draft?.id == note.id)
+                ZettelRow(note: note, study: study, preview: preview, kind: store.searching ? kind : nil, selected: store.draft?.id == note.id)
             }.buttonStyle(.plain)
-                .accessibilityLabel(kind + " · " + title)
+                .accessibilityLabel(kind + " · " + preview.title)
+                .accessibilityValue(preview.detail)
                 #if os(macOS)
                 .overlay { SecondaryClick { contextItem = item } }
                 #else
@@ -484,24 +514,23 @@ extension ZettelNoteKind {
 struct ZettelRow: View {
     let note: ZettelNote
     var study: FleetingExcerptItem?
+    var preview: ZettelRowPreview
     var kind: String?
     var selected = false
     @State private var hovered = false
 
     var body: some View {
         let source = note.citationKey ?? study?.documentTitle ?? study?.topicTitle
-        let preview = study?.preview ?? (note.kind == .literature && !note.excerpt.isEmpty ? note.excerpt : note.body)
-        let title = note.title.isEmpty ? String((study?.preview ?? note.body).prefix(160)) : note.title
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: study == nil ? note.kind.symbol : "book.closed")
                 .font(.system(size: 13, weight: .medium)).frame(width: 16, height: 18)
                 .foregroundStyle(MarginNoteTheme.Notes.teal)
             VStack(alignment: .leading, spacing: 5) {
                 if let kind { Text(kind).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1) }
-                Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(MarginNoteTheme.Notes.ink)
+                Text(preview.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(MarginNoteTheme.Notes.ink)
                     .lineLimit(2).multilineTextAlignment(.leading)
-                if !note.title.isEmpty && !preview.isEmpty {
-                    Text(preview.prefix(180).split(whereSeparator: \.isNewline).joined(separator: " "))
+                if !preview.detail.isEmpty {
+                    Text(preview.detail)
                         .font(.system(size: 12.5)).lineLimit(1)
                 }
                 HStack(spacing: 6) {

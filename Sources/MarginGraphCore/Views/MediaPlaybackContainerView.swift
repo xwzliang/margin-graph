@@ -19,6 +19,7 @@ public struct MediaPlaybackContainerView: View {
     private let navigation: ReaderNavigation?
 
     @StateObject private var coordinator = MediaPlaybackCoordinator()
+    @State private var showingDocuments = false
     @State private var markInTime: Double? = nil
 
     private var player: AVPlayer? { coordinator.player }
@@ -120,6 +121,7 @@ public struct MediaPlaybackContainerView: View {
             controlsBar
         }
         .background(Color(white: 0.96))
+        .documentChooser()
         .onAppear {
             setupPlayer()
             if let selectedCardID {
@@ -151,30 +153,17 @@ public struct MediaPlaybackContainerView: View {
     private var headerBar: some View {
         HStack(spacing: 8) {
             navigation
-            // Document Switcher Menu
-            Menu {
-                ForEach(studyDocuments, id: \.id) { doc in
-                    Button {
-                        onSwitchDocument?(doc)
-                    } label: {
-                        HStack {
-                            if doc.id == document.id {
-                                Image(systemName: "checkmark")
-                            }
-                            Text(doc.title)
-                        }
-                    }
-                }
-                Divider()
-                Button("Manage Documents…") {
-                    onManageDocuments?()
-                }
-            } label: {
+            Button { showingDocuments = true } label: {
                 MediaDocumentLabel(document: document)
             }
-            .menuStyle(.borderlessButton)
+            .buttonStyle(.plain)
             .frame(maxWidth: MediaDocumentLabel.maximumWidth, alignment: .leading)
-            .marginNoteTooltip("Switch Document")
+            .anchorPreference(key: DocumentChooser.self, value: .bounds) { anchor in
+                guard showingDocuments else { return nil }
+                return DocumentChooser.Request(anchor: anchor, documents: studyDocuments, active: document,
+                                               select: { onSwitchDocument?($0) }, dismiss: { showingDocuments = false },
+                                               manage: onManageDocuments)
+            }
 
             Spacer()
 
@@ -189,7 +178,6 @@ public struct MediaPlaybackContainerView: View {
                 QuickMediaExcerptLabel()
             }
             .buttonStyle(.plain)
-            .marginNoteTooltip("Create note card covering the current 30 seconds")
         }
         .padding(.horizontal, 12)
         .frame(height: MarginNoteTheme.topToolbarHeight)

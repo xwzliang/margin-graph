@@ -225,6 +225,17 @@ public enum MainNavigationTab: String, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
 
+    public var shortcut: KeyboardShortcut {
+        let digit: KeyEquivalent = switch self {
+        case .document: "1"
+        case .study: "2"
+        case .notes: "3"
+        case .review: "4"
+        case .reference: "5"
+        }
+        return KeyboardShortcut(digit, modifiers: .command)
+    }
+
     public var icon: String {
         switch self {
         case .document: return "doc.text.fill"
@@ -272,9 +283,11 @@ struct EmptyDocumentShelf: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             Text(searching ? "No Documents Found" : folderName ?? "No Documents")
-                .font(.headline)
-                .foregroundStyle(searching || folderName == nil ? Color.secondary : Color.primary)
-            if !searching {
+                .font(.headline).foregroundStyle(.primary)
+            if searching {
+                Text("Try a different title or clear the search.")
+                    .font(.system(size: detailSize)).foregroundStyle(.secondary)
+            } else {
                 if folderName != nil {
                     Text(instructions)
                         .font(.system(size: detailSize))
@@ -386,7 +399,7 @@ struct ShelfDocumentCover: View {
             .overlay(alignment: .topTrailing) {
                 if cardCount > 0 {
                     Text(String(cardCount))
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(.white)
                         .padding(.horizontal, 5).padding(.vertical, 3)
                         .background(MarginNoteTheme.badgeGray.opacity(0.85), in: RoundedRectangle(cornerRadius: 2))
@@ -699,9 +712,34 @@ struct ShelfDeckCover: View {
     }
 }
 
+#if os(macOS)
+private struct CoverHover: ViewModifier {
+    let radius: CGFloat
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(Color.accentColor.opacity(hovering ? 0.45 : 0), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: .black.opacity(hovering ? 0.13 : 0), radius: 6, y: 4)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
+            .onHover { hovering = $0 }
+            .onDisappear { hovering = false }
+    }
+}
+#endif
+
 extension View {
     func shelfSelection(enabled: Bool, selected: Bool, cornerRadius: CGFloat) -> some View {
-        overlay(alignment: .bottomTrailing) {
+        self
+        #if os(macOS)
+        .modifier(CoverHover(radius: cornerRadius))
+        #endif
+        .overlay(alignment: .bottomTrailing) {
             if enabled {
                 ZStack {
                     Circle()
@@ -906,6 +944,8 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
         .onAppear { typing = true }
         #if os(macOS)
         .onExitCommand(perform: toggleSearch)
+        #else
+        .onKeyPress(.escape) { toggleSearch(); return .handled }
         #endif
     }
 
@@ -955,7 +995,7 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                                 } label: {
                                     ViewThatFits(in: .horizontal) {
                                         Label("Review by Tag", systemImage: "tag").fixedSize()
-                                        Label("Tags", systemImage: "tag").fixedSize().hoverHint("Review by Tag")
+                                        Label("Tags", systemImage: "tag").fixedSize()
                                         Image(systemName: "tag").hoverHint("Review by Tag")
                                     }
                                     .font(.system(size: 13, weight: .medium))

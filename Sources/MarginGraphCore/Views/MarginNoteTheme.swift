@@ -378,7 +378,7 @@ extension View {
                     shape.strokeBorder(MarginNoteTheme.cursorBlue, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                         .allowsHitTesting(false)
                 } else {
-                    shape.stroke(border, lineWidth: 1).allowsHitTesting(false)
+                    shape.strokeBorder(border, lineWidth: 1).allowsHitTesting(false)
                 }
             }
             .shadow(color: selected ? Color(red: 0.10, green: 0.40, blue: 0.85).opacity(0.20) : .black.opacity(0.14),

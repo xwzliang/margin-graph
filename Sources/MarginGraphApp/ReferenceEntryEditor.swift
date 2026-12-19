@@ -372,8 +372,7 @@ struct ReferenceEntryEditor: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel(field.name.isEmpty ? "Remove field" : "Remove \(field.name)")
-                    .hoverHint(field.name.isEmpty ? "Remove field" : "Remove \(field.name)")
+                    .appTooltip(field.name.isEmpty ? "Remove field" : "Remove \(field.name)")
                 }
                 .id(field.id)
             }

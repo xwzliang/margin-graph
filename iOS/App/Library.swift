@@ -13,6 +13,7 @@ struct ShelfButtonStyle: ButtonStyle {
   var kind: Kind = .standard
   var interval: String?
   var compact = false
+  var accent = Self.blue
   @Environment(\.isEnabled) private var enabled
   @Environment(\.colorScheme) private var scheme
   @ScaledMetric(relativeTo: .body) private var size: CGFloat = 13
@@ -25,10 +26,11 @@ struct ShelfButtonStyle: ButtonStyle {
     VStack(spacing: 3) {
       configuration.label
         .font(.system(size: kind == .small ? caption : size, weight: large ? .medium : .regular))
-        .foregroundStyle(prominent ? Color.white : kind == .link ? (scheme == .dark ? .blue : Self.blue) : .primary)
+        .foregroundStyle(prominent ? Color.white : kind == .link ? (scheme == .dark ? .blue : accent) : .primary)
         .padding(.horizontal, kind == .link ? 0 : 8)
         .padding(.vertical, large ? 6 : 2)
-        .background(prominent ? Self.blue : kind == .link ? .clear : fill,
+        .frame(maxWidth: interval == nil ? nil : .infinity, minHeight: interval == nil ? nil : 28)
+        .background(prominent ? accent : kind == .link ? .clear : fill,
                     in: RoundedRectangle(cornerRadius: large ? 6 : 5))
         .shadow(color: kind == .standard || kind == .small ? .black.opacity(0.18) : .clear, radius: 1, y: 0.5)
       if let interval {
@@ -1077,6 +1079,7 @@ struct Shelf: View {
             .frame(minHeight: 44)
             .fixedSize(horizontal: false, vertical: short)
         }.frame(width: bottomBarWidth.map { Self.tabWidth(item, width: $0) })
+          .keyboardShortcut(path.isEmpty && !showingShelfMenu ? item.shortcut : nil)
           .accessibilityLabel(item.rawValue).accessibilityIdentifier("library-" + item.rawValue)
           .accessibilityShowsLargeContentViewer { Label(item.rawValue, systemImage: item.icon) }
           .accessibilityAddTraits(tab == item ? .isSelected : []).padding(.vertical, wide && !short ? 3 : 0)
@@ -1744,6 +1747,7 @@ private struct ZettelMatches: View {
   let db: Database
   let query: String
   @Environment(\.zettelNavigation) private var navigation
+  @State private var previews: [String: ZettelRowPreview] = [:]
   @State private var matches: [ZettelNote] = []
   @State private var offset = 0
   @State private var next: Int?
@@ -1759,7 +1763,7 @@ private struct ZettelMatches: View {
       if let error { Text(error).foregroundStyle(.red) }
       ForEach(matches) { note in
         Button { navigation?.open(.existing(note)) } label: {
-          ZettelRow(note: note, kind: note.kind.rawValue.capitalized)
+          ZettelRow(note: note, preview: previews[ZettelListItem.note(note).id] ?? ZettelRowPreview(.note(note)), kind: note.kind.rawValue.capitalized)
         }.buttonStyle(.plain).accessibilityIdentifier("zettelMatch." + note.id.uuidString)
       }
       if let next { Button("Show more notes") { offset = next } }
@@ -1773,10 +1777,13 @@ private struct ZettelMatches: View {
       do {
         let start = offset
         if start == 0 { try await Task.sleep(for: .milliseconds(150)) }
-        let page = try await db.zettelRead { [query] in
-          try $0.notesPage(.zettels, offset: start, limit: 40, query: query)
+        let (page, rows) = try await db.zettelRead { [query] in
+          let page = try $0.notesPage(.zettels, offset: start, limit: 40, query: query)
+          return (page, try $0.rowPreviews(page.items))
         }
-        if start == 0 { matches = [] }
+        guard !Task.isCancelled else { return }
+        if start == 0 { matches = []; previews = [:] }
+        previews.merge(rows) { _, new in new }
         matches += page.items.map(\.note)
         next = page.next
         error = nil

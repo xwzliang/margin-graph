@@ -74,6 +74,44 @@ extension FleetingExcerptItem {
     }
 }
 
+struct ZettelRowPreview: Sendable {
+    let title: String
+    let detail: String
+
+    static func source(_ item: ZettelListItem) -> String {
+        let note = item.note
+        if let study = item.study { return study.preview }
+        return note.kind == .literature && !note.excerpt.isEmpty ? note.excerpt : note.body
+    }
+
+    private static let media = try! NSRegularExpression(
+        pattern: #"\[\[file:(?:\./)?media/[^\]\n]+\](?:\[[^\]\n]*\])?\]"#, options: .caseInsensitive)
+
+    // Resolve whole tokens before taking a display prefix, including in untitled captures.
+    static func prose(_ text: String, titles: [UUID: String] = [:]) -> String {
+        var value = text
+        if text.contains("[[") || text.contains("://") {
+            value = media.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
+                                                   withTemplate: "[image]")
+            let edits = ZettelLinkSyntax.references(in: value).compactMap { ref -> (NSRange, String)? in
+                let label = ref.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !label.isEmpty { return (ref.range, label) }
+                guard let id = ref.targetId else { return nil }
+                return (ref.range, titles[id] ?? "Linked note")
+            }
+            value = NoteTextLinks.replacing(in: value, edits: edits)
+        }
+        return value.prefix(180).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    init(_ item: ZettelListItem, titles: [UUID: String] = [:]) {
+        let note = item.note
+        let text = Self.prose(Self.source(item), titles: titles)
+        title = note.title.isEmpty ? text : Self.prose(note.title, titles: titles)
+        detail = note.title.isEmpty ? "" : text
+    }
+}
+
 public enum ZettelDestination: Sendable {
     case existing(ZettelNote)
     case linked(UUID)
@@ -107,6 +145,7 @@ public final class ZettelWorkspaceStore {
     var canRedo: Bool { !history.redo.isEmpty }
     var undoTitle: String { history.undo.last.map { "Undo " + $0.name } ?? "Undo" }
     var redoTitle: String { history.redo.last.map { "Redo " + $0.name } ?? "Redo" }
+    private(set) var previews: [String: ZettelRowPreview] = [:]
     private(set) var loaded = false
     private(set) var importing = false
     var report: RomanticNoteImporter.ImportReport?
@@ -169,6 +208,7 @@ public final class ZettelWorkspaceStore {
                         let page = try database.notesPage(globalQuery.isEmpty ? .literature : .all,
                                                           offset: 0, limit: 64, query: globalQuery)
                         list.results = page.items
+                        list.previews = try database.rowPreviews(page.items)
                         list.next = page.next
                         return list
                     }
@@ -189,6 +229,7 @@ public final class ZettelWorkspaceStore {
                             list.counts = try database.zettelProjectCounts()
                         }
                     }
+                    list.previews = try database.rowPreviews(list.notes.map(ZettelListItem.note))
                     return list
                 }
                 guard !Task.isCancelled, let self else { return }
@@ -203,6 +244,7 @@ public final class ZettelWorkspaceStore {
                         self.inspector = false
                     }
                 }
+                self.previews = list.previews
                 self.results = list.results
                 self.nextExcerpt = list.next
                 self.notes = list.notes
@@ -226,6 +268,7 @@ public final class ZettelWorkspaceStore {
     }
 
     private struct Snapshot: Sendable {
+        var previews: [String: ZettelRowPreview] = [:]
         var saved: ZettelNote?
         var study: FleetingExcerptItem?
         var results: [ZettelListItem] = []
@@ -242,10 +285,12 @@ public final class ZettelWorkspaceStore {
         let scope: Database.NotesList = searching ? .all : mode == .literature ? .literature : .excerpts
         let task = Task { [weak self, database, globalQuery] in
             do {
-                let page = try await database.zettelRead {
-                    try $0.notesPage(scope, offset: offset, limit: 64, query: globalQuery)
+                let (page, previews) = try await database.zettelRead {
+                    let page = try $0.notesPage(scope, offset: offset, limit: 64, query: globalQuery)
+                    return (page, try $0.rowPreviews(page.items))
                 }
                 guard !Task.isCancelled, let self else { return }
+                self.previews.merge(previews) { _, new in new }
                 let cards = page.items.compactMap(\.study)
                 if offset == 0 { excerpts = cards } else { excerpts += cards }
                 if scope != .excerpts {
@@ -555,6 +600,21 @@ public final class ZettelWorkspaceStore {
         }
     }
 
+    // Updating one capture must not reset already paged Reading Excerpts.
+    private func refreshCapturePreview(_ note: ZettelNote) {
+        let item = ZettelListItem.note(note)
+        previews[item.id] = nil
+        guard note.body.contains("[[") || note.body.contains("://") else { return }
+        Task { [weak self, database] in
+            do {
+                let rows = try await database.zettelRead { try $0.rowPreviews([item]) }
+                guard let self, mode == .fleeting, !searching,
+                      notes.contains(where: { $0.id == note.id && $0.body == note.body }) else { return }
+                previews[item.id] = rows[item.id]
+            } catch { if !Task.isCancelled { self?.error = error.localizedDescription } }
+        }
+    }
+
     @discardableResult
     func capture(_ body: String) throws -> ZettelNote {
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -566,6 +626,7 @@ public final class ZettelWorkspaceStore {
         if mode == .fleeting && !searching {
             if loaded { notes.insert(saved, at: 0) }
             if loading != nil { refresh() }
+            else if loaded { refreshCapturePreview(saved) }
         }
         return saved
     }
@@ -615,6 +676,7 @@ public final class ZettelWorkspaceStore {
             notes.removeAll { $0.id == note.id }
             notes.insert(draft.note, at: 0)
             if !loaded || loading != nil { refresh() }
+            else { refreshCapturePreview(draft.note) }
         } else { refresh() }
     }
 

@@ -47,6 +47,18 @@ struct ReviewGradeRow: Layout {
     }
 }
 
+struct ReviewProgressStyle: ProgressViewStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        GeometryReader { geometry in
+            Capsule().fill(Color.primary.opacity(0.09))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(.tint)
+                        .frame(width: geometry.size.width * min(1, max(0, configuration.fractionCompleted ?? 0)))
+                }
+        }.frame(height: 6)
+    }
+}
+
 struct ReviewCardFace<Picture: View, Answer: View>: View {
     let title: String
     let passage: String
@@ -59,21 +71,22 @@ struct ReviewCardFace<Picture: View, Answer: View>: View {
     var body: some View {
         VStack(spacing: 18) {
             Text(title.isEmpty ? "Flashcard" : title)
-                .font(.system(size: titleSize, weight: .bold))
+                .font(.system(size: titleSize, weight: .semibold, design: .serif))
+                .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.center)
             picture()
             if !passage.isEmpty {
                 Text(passage)
-                    .font(.system(size: passageSize))
+                    .font(.system(size: passageSize)).lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.center)
                     .padding(16)
                     .frame(maxWidth: ReviewSessionLayout.contentWidth)
-                    #if os(iOS)
-                    .background(scheme == .dark ? Color.white.opacity(0.07) : Color(white: 0.89),
+                    .background(scheme == .dark ? Color.white.opacity(0.07) : MarginNoteTheme.Notes.paper,
                                 in: RoundedRectangle(cornerRadius: 12))
-                    #else
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    #endif
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12).strokeBorder(.brown.opacity(0.18))
+                    }
             }
             answer()
         }
@@ -88,7 +101,7 @@ struct ReviewCompletion: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Image(systemName: "party.popper.fill").font(.system(size: 58)).foregroundStyle(.tint)
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 58)).foregroundStyle(.tint)
                 .accessibilityHidden(true)
             Text("Review Complete").font(.largeTitle.bold())
             Text(reviewed == 1 ? "1 card reviewed" : "\(reviewed) cards reviewed").font(.title3)
@@ -98,7 +111,7 @@ struct ReviewCompletion: View {
                 Text("Next due: \(next.formatted(date: .abbreviated, time: .shortened))")
                     .foregroundStyle(.secondary)
             }
-            Button("Done", action: done).buttonStyle(.borderedProminent).controlSize(.large)
+            Button("Done", action: done).buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.cancelAction)
         }.multilineTextAlignment(.center)
     }
 }

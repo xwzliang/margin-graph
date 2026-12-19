@@ -21,6 +21,13 @@ the cloud copy before removing a download from this device.
 See [OpenCloud setup, conflict handling and recovery](docs/opencloud.md)
 for connection profiles, bibliography entries, offline changes and tests.
 
+## Keyboard navigation
+
+On the shelves, use **⌘1** for Document, **⌘2** for Study, **⌘3** for Notes,
+**⌘4** for Review and **⌘5** for Reference. On Mac these shortcuts appear
+in the **Workspace** menu. Inside a reader, **⌘1** through **⌘4** switch
+layouts. PDF zoom uses **⌘+**, **⌘−** and **⌘0** on Mac.
+
 ## Reading in Document Only
 
 In Split View or Three View, open the document’s three-dot menu and

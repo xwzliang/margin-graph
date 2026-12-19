@@ -399,6 +399,35 @@ final class StudyTests: XCTestCase {
     XCTAssertNil(registered("l"))
   }
 
+  @MainActor func testNotesActionsRegisterWindowEscape() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let store = try ZettelWorkspaceStore(database: Database(inMemory: true), media: MediaStorage(library: Library(id: UUID())))
+    let note = try store.capture("Temporary keyboard fixture")
+    store.show(.existing(note))
+    let view = ZettelWorkspace(store: store, isSearchPresented: .constant(false), searchQuery: .constant(""),
+                               openCard: { _ in }, pick: { _ in })
+      .backgroundPreferenceValue(WorkspaceDismissal.self) { dismiss in
+        LibraryKeys(enabled: true, dismissMenu: dismiss) { _ in XCTFail("Unexpected file action") }
+      }
+    let controller = UIHostingController(rootView: view)
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    store.showingActions = true
+    func escape() -> UIKeyCommand? {
+      controller.keyCommands?.first { $0.input == UIKeyCommand.inputEscape && $0.wantsPriorityOverSystemBehavior }
+    }
+    for _ in 0..<50 where escape() == nil { try await Task.sleep(for: .milliseconds(20)) }
+    let command = try XCTUnwrap(escape())
+    XCTAssertTrue(UIApplication.shared.sendAction(try XCTUnwrap(command.action), to: window, from: command, for: nil))
+    XCTAssertFalse(store.showingActions)
+    XCTAssertEqual(store.draft?.id, note.id)
+    for _ in 0..<50 where escape() != nil { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertNil(escape())
+  }
+
   @MainActor func testMapCommandsFollowTheActivePane() async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let previous = scene.keyWindow

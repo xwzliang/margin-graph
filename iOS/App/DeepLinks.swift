@@ -123,6 +123,14 @@ struct LibraryCommandsSuspended: PreferenceKey {
   }
 }
 
+// Route Escape to Notes overlays using the same window host as shelf menus.
+struct WorkspaceDismissal: PreferenceKey {
+  static var defaultValue: (() -> Void)? { nil }
+  static func reduce(value: inout (() -> Void)?, nextValue: () -> (() -> Void)?) {
+    value = nextValue() ?? value
+  }
+}
+
 // A zero-sized SwiftUI shortcut button can shadow the real Manage Libraries
 // action in the accessibility tree. Register directly on the receiving
 // window's controller without taking first responder from the current pane.
@@ -194,6 +202,11 @@ private extension UIWindow {
     guard let root = rootViewController, root.presentedViewController == nil, root.transitionCoordinator == nil,
           let host = LibraryKeys.Host.active.object(forKey: self), host.window === self else { return }
     if command.input == UIKeyCommand.inputEscape {
+      func hasMarkedText(_ view: UIView) -> Bool {
+        if view.isFirstResponder { return (view as? UITextInput)?.markedTextRange != nil }
+        return view.subviews.contains(where: hasMarkedText)
+      }
+      guard !hasMarkedText(self) else { return }
       host.dismissMenu?()
       return
     }
@@ -268,9 +281,9 @@ struct NotebookNavigation: ViewModifier {
   // Register once per window, including when the shelf is behind a reader.
   // Reuse the Open In queue so each selection waits for the previous
   // document's copy, conversion and highlight questions to finish.
-  private var commands: some View {
+  private func commands(dismissWorkspace: (() -> Void)?) -> some View {
     LibraryKeys(enabled: available && !suspended && pending.isEmpty && createdTopic == nil,
-                dismissMenu: dismissShelfMenu) { command in
+                dismissMenu: dismissShelfMenu ?? dismissWorkspace) { command in
       switch command {
       case .open: showPicker()
       case .backup: choosingDestination = true
@@ -288,7 +301,7 @@ struct NotebookNavigation: ViewModifier {
     content
       .onPreferenceChange(CheckingAnnotations.self) { checkingAnnotations = $0 }
       .onPreferenceChange(LibraryCommandsSuspended.self) { suspended = $0 }
-      .background { commands }
+      .backgroundPreferenceValue(WorkspaceDismissal.self) { commands(dismissWorkspace: $0) }
       .background(PresentationWindow(probe: probe).frame(width: 0, height: 0).allowsHitTesting(false))
       .environment(\.openReviewPassage) { card, book in
         pending.append(Request(url: card.deepLinkURL, sourceDocument: book.id, library: store.library.id))

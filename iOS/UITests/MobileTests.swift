@@ -15,6 +15,49 @@ final class MobileTests: XCTestCase {
     }
   }
 
+  func testShelfShortcutsAndCleanNoteRows() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleZettelConnections"]
+    app.launch()
+    func tab(_ key: String, _ name: String) {
+      app.typeKey(key, modifierFlags: .command)
+      let button = app.buttons["library-" + name]
+      let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: button)
+      XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, name)
+    }
+    XCTAssertTrue(app.buttons["book-Field notes"].firstMatch.waitForExistence(timeout: 12))
+    captureNotebookShelf("Document shelf")
+    app.typeKey(.command, modifierFlags: [])
+    tab("2", "Study")
+    captureNotebookShelf("Study notebooks")
+    tab("3", "Notes")
+    app.buttons["Literature"].firstMatch.tap()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'River surveys reveal seasonal change'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
+    XCTAssertEqual(row.value as? String, "Earlier surveys. Follow Seasons shape the migration of swallows along the river.")
+    captureNotebookShelf("Resolved Literature preview")
+    row.tap()
+    let more = app.buttons["More Actions"].firstMatch
+    XCTAssertTrue(more.waitForExistence(timeout: 6))
+    more.tap()
+    let delete = app.buttons["Delete Note"].firstMatch
+    XCTAssertTrue(delete.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(delete.frame) && delete.isHittable)
+    captureNotebookShelf("Note actions")
+    // iOS 18.1 XCTest drops synthetic Escape. Exercise the alternate cancel
+    // shortcut here and send the registered Escape action in StudyTests.
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(delete.waitForNonExistence(timeout: 4))
+    tab("4", "Review")
+    captureNotebookShelf("Review workspace")
+    tab("5", "Reference")
+    captureNotebookShelf("Reference workspace")
+    tab("1", "Document")
+    XCTAssertTrue(app.buttons["book-Field notes"].firstMatch.waitForExistence(timeout: 6))
+  }
+
   func testZettelLiteratureSearchAndHistory() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait

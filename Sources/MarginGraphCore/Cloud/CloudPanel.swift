@@ -58,7 +58,7 @@ struct CloudItemButton: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Cloud options for " + title)
             .accessibilityValue(pending ? "Sync pending" : verified ? "Synced" : "Local only")
-            .hoverHint(active ? "Manage sync for " + title : "Sync " + title + " to OpenCloud")
+            .hoverHint(active ? "Manage Sync" : "Sync to OpenCloud")
         }
     }
 }
@@ -121,7 +121,7 @@ struct CloudPanel: View {
                 Button("Done") { controller.presented = false }.keyboardShortcut(.cancelAction)
                     .cloudTouchTarget("Close OpenCloud")
             }
-            .padding(.horizontal, 16).frame(minHeight: 52)
+            .padding(.horizontal, 16).frame(minHeight: MarginNoteTheme.topToolbarHeight)
             Divider()
             if let message = controller.error {
                 Text(message).font(.callout).foregroundStyle(.red).lineLimit(4)
@@ -275,11 +275,15 @@ struct CloudPanel: View {
                 Image(systemName: controller.boundSpace == space ? "checkmark" : "chevron.right")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 44)
+            .background(controller.boundSpace == space ? Color.accentColor.opacity(0.10) : .clear,
+                        in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(space.title)
+        .accessibilityAddTraits(controller.boundSpace == space ? .isSelected : [])
         .cloudTouchTarget(space == .legacyRoot ? "Use the original WebDAV folder" : "Use this OpenCloud library")
     }
 
@@ -415,11 +419,12 @@ private struct CloudSyncStatus: View {
                 let item = progress.currentItem.isEmpty ? "" : " · " + progress.currentItem
                 Text(phase + count + item).monospacedDigit().lineLimit(1).truncationMode(.tail)
                 ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total)))
-                    .progressViewStyle(.linear).controlSize(.small).accessibilityLabel("Sync progress")
+                    .progressViewStyle(.linear).tint(MarginNoteTheme.Notes.teal)
+                    .controlSize(.small).accessibilityLabel("Sync progress")
             } else if let last = controller.lastSync {
-                Text("Last sync \(last.formatted(date: .abbreviated, time: .shortened))").lineLimit(1)
+                Label("Last sync \(last.formatted(date: .abbreviated, time: .shortened))", systemImage: "clock").lineLimit(1)
             } else {
-                Text("Ready to sync")
+                Label("Ready to sync", systemImage: "icloud")
             }
         }
         .font(.caption).foregroundStyle(.secondary)

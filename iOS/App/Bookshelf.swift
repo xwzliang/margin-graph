@@ -685,10 +685,7 @@ struct Bookshelf: View {
               .accessibilityAddTraits(selectedFolders.contains(child.id) ? .isSelected : [])
             ShelfFooter(active: shelfMenu?.target == .folder(child.id), label: "Actions for folder " + child.name,
                         action: { present(.folder(child.id)) }, selecting: selecting,
-                        cloudID: .init(.folder, child.id), cloudTitle: child.name) {
-              let count = counts[child.id, default: 0]
-              Text("\(count) \(count == 1 ? "item" : "items")").foregroundStyle(.secondary.opacity(0.75))
-            }
+                        cloudID: .init(.folder, child.id), cloudTitle: child.name) { Spacer() }
           }.frame(width: ShelfLayout.coverWidth)
         }
         ForEach(books) { book in

@@ -6,6 +6,7 @@ struct ZettelLinkPicker: View {
     let owner: ZettelNote
     let select: (ZettelNote) -> Void
     @State private var query = ""
+    @State private var previews: [String: ZettelRowPreview] = [:]
     @State private var candidates: [ZettelNote] = []
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
@@ -23,11 +24,12 @@ struct ZettelLinkPicker: View {
                 LazyVStack(spacing: 0) {
                     if candidates.isEmpty { Text("No matching notes").foregroundStyle(.secondary).padding() }
                     ForEach(candidates) { note in
+                        let preview = previews[ZettelListItem.note(note).id] ?? ZettelRowPreview(.note(note))
                         Button {
                             select(note)
                             dismiss()
-                        } label: { ZettelRow(note: note) }.buttonStyle(.plain)
-                            .accessibilityLabel(note.title.isEmpty ? note.body : note.title)
+                        } label: { ZettelRow(note: note, preview: preview) }.buttonStyle(.plain)
+                            .accessibilityLabel(preview.title).accessibilityValue(preview.detail)
                         Divider()
                     }
                 }
@@ -37,7 +39,13 @@ struct ZettelLinkPicker: View {
                 do {
                     if !query.isEmpty { try await Task.sleep(for: .milliseconds(150)) }
                     error = nil
-                    candidates = try await database.zettelCandidates(for: owner, query: query)
+                    let (notes, rows) = try await database.zettelRead { [owner, query] db in
+                        let notes = try db.filteredCandidates(for: owner, query: query)
+                        return (notes, try db.rowPreviews(notes.map(ZettelListItem.note)))
+                    }
+                    guard !Task.isCancelled else { return }
+                    previews = rows
+                    candidates = notes
                 } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
             }
     }

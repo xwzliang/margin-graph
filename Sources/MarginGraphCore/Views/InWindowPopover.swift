@@ -116,7 +116,7 @@ public struct InWindowPopoverContainer<Content: View>: View {
     public var content: () -> Content
 
     #if os(macOS)
-    @State private var keyMonitor: Any? = nil
+    @State private var keyMonitor: Any?
     #endif
     @State private var height: CGFloat = 0
 
@@ -217,8 +217,12 @@ public struct InWindowPopoverContainer<Content: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         #if os(macOS)
         .onAppear {
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                if event.keyCode == 53 { // Escape
+            let owner = NSApp.keyWindow
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak owner] event in
+                if event.keyCode == 53, let owner, event.window === owner, owner.isKeyWindow,
+                   owner.attachedSheet == nil, !event.isARepeat,
+                   event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
+                   (owner.firstResponder as? NSTextInputClient)?.hasMarkedText() != true {
                     onDismiss()
                     return nil
                 }

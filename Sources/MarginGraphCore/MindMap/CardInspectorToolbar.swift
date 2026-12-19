@@ -37,21 +37,21 @@ public struct CardInspectorToolbar: View {
                     .font(.system(size: 13))
             }
             .buttonStyle(.plain)
-            .hoverHint("Edit Card")
+            .appTooltip("Edit Card")
 
             Button(action: onCopyTitle) {
                 Image(systemName: "character.textbox")
                     .font(.system(size: 13))
             }
             .buttonStyle(.plain)
-            .hoverHint("Copy Title")
+            .appTooltip("Copy Title")
 
             Button(action: onCopyContent) {
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 13))
             }
             .buttonStyle(.plain)
-            .hoverHint("Copy Content")
+            .appTooltip("Copy Content")
 
             Divider()
                 .frame(height: 14)
@@ -73,8 +73,8 @@ public struct CardInspectorToolbar: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Color \(idx + 1)")
-                    .hoverHint("Color \(idx + 1)")
+                    .accessibilityAddTraits(card.colorIndex == idx ? .isSelected : [])
+                    .appTooltip("Color \(idx + 1)")
                 }
             }
 
@@ -86,14 +86,14 @@ public struct CardInspectorToolbar: View {
                     .font(.system(size: 13))
             }
             .buttonStyle(.plain)
-            .hoverHint("Link")
+            .appTooltip("Link")
 
             Button(action: onFocus) {
                 Image(systemName: "scope")
                     .font(.system(size: 13))
             }
             .buttonStyle(.plain)
-            .hoverHint("Focus")
+            .appTooltip("Focus")
 
             Button(action: onDelete) {
                 Image(systemName: "trash")
@@ -101,7 +101,7 @@ public struct CardInspectorToolbar: View {
                     .foregroundStyle(.red.opacity(0.85))
             }
             .buttonStyle(.plain)
-            .hoverHint("Delete Card")
+            .appTooltip("Delete Card")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

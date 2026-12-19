@@ -27,6 +27,7 @@ struct StudyMindMapPane<Content: View>: View {
                     InWindowPopoverContainer(
                         anchorFrame: geometry[anchor],
                         containerWidth: geometry.size.width,
+                        containerHeight: geometry.size.height,
                         popoverWidth: StudyToolbarMenu.width,
                         onDismiss: { self.menu = nil }
                     ) {
@@ -80,7 +81,7 @@ struct StudyMindMapPane<Content: View>: View {
             }
             .disabled(!model.canRedo)
 
-            toolbarButton("Toggle Outline", icon: "list.bullet", isSelected: model.isOutlineVisible) {
+            toolbarButton("Toggle Outline", icon: "list.bullet", isSelected: model.isOutlineVisible, tooltip: "Toggle Outline (⌥⌘O)") {
                 model.toggleOutline()
             }
             toolbarButton("Edit Card", icon: "square.and.pencil") {

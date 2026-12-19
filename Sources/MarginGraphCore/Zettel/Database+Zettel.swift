@@ -705,15 +705,55 @@ extension Database {
 }
 
 extension Database {
-    func zettelCandidates(for note: ZettelNote, query: String) async throws -> [ZettelNote] {
-        try await zettelRead { db in
-            let notes = try db.linkableZettelNotes(for: note)
-            guard !query.isEmpty else { return notes }
-            let matcher = ZettelSearchMatcher(query: query)
-            return try notes.filter {
-                try Task.checkCancellation()
-                return matcher.matches($0)
+    // Run inside the list's cancellable read snapshot. Only cache rows with markup.
+    func rowPreviews(_ items: [ZettelListItem]) throws -> [String: ZettelRowPreview] {
+        var targets = Set<UUID>()
+        var linked = [ZettelListItem]()
+        for item in items {
+            try Task.checkCancellation()
+            var hasMarkup = false
+            for text in [item.note.title, ZettelRowPreview.source(item)] where text.contains("[[") || text.contains("://") {
+                hasMarkup = true
+                for ref in ZettelLinkSyntax.references(in: text) where ref.label.trimmingCharacters(in: .whitespaces).isEmpty {
+                    if let id = ref.targetId { targets.insert(id) }
+                }
             }
+            if hasMarkup { linked.append(item) }
+        }
+        var titles = [UUID: String]()
+        let ids = targets.map(\.uuidString)
+        for start in stride(from: 0, to: ids.count, by: 500) {
+            try Task.checkCancellation()
+            let batch = Array(ids[start...].prefix(500))
+            let params = Array(repeating: "?", count: batch.count).joined(separator: ",")
+            let rows = try zettelRows("SELECT id,coalesce(nullif(title,''),body) FROM zettel_notes WHERE id IN (\(params))", batch) {
+                (try zettelID($0, 0), ZettelRowPreview.prose(text($0, 1) ?? ""))
+            }
+            for (id, label) in rows where !label.isEmpty { titles[id] = label }
+            let missing = batch.filter { id in UUID(uuidString: id).flatMap { titles[$0] } == nil }
+            if !missing.isEmpty {
+                for node in try studyGraphNodes(ids: missing) { titles[node.id] = ZettelRowPreview.prose(node.label) }
+            }
+        }
+        var previews = [String: ZettelRowPreview]()
+        for item in linked {
+            try Task.checkCancellation()
+            previews[item.id] = ZettelRowPreview(item, titles: titles)
+        }
+        return previews
+    }
+
+    func zettelCandidates(for note: ZettelNote, query: String) async throws -> [ZettelNote] {
+        try await zettelRead { try $0.filteredCandidates(for: note, query: query) }
+    }
+
+    func filteredCandidates(for note: ZettelNote, query: String) throws -> [ZettelNote] {
+        let notes = try linkableZettelNotes(for: note)
+        guard !query.isEmpty else { return notes }
+        let matcher = ZettelSearchMatcher(query: query)
+        return try notes.filter {
+            try Task.checkCancellation()
+            return matcher.matches($0)
         }
     }
 

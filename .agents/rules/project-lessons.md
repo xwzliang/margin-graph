@@ -5368,3 +5368,24 @@ file integrity even when an older catalog has the wrong count.
 - Undo in Study can leave the retained Notes editor showing an old
   link. On return, reload the saved card and its source metadata with
   the list snapshot. Only replace a still-selected, clean draft.
+
+### Notes previews, keyboard focus and bounded menus
+
+- Resolve complete Org links before limiting a list preview. A prefix of
+  the source can cut through a UUID. Prefer the explicit label, then the
+  linked note or Study title, and use a short fallback for missing targets.
+  Render media as an indicator and keep the source unchanged for editing.
+  Build the sparse preview dictionary in the same cancellable read snapshot
+  as the page or search results. Key by the full list item ID and reuse the
+  result for accessibility. A linked capture needs only its own preview.
+  Reloading the first page would discard previously loaded excerpts.
+- Scope Command-number bindings to the visible workspace. Shelves select
+  tabs and readers retain the layout shortcuts. Keep Escape local to the
+  active window and respect marked text. On iOS route the visible Notes
+  overlay to the window's existing menu handler. Test the registered
+  Escape action in UIKit and Command-period in XCUI. On iOS 18.1 a
+  synthetic Escape can leave the menu open despite the registered action.
+- Publish the tab switcher's button anchor from the scrolling document
+  strip and resolve it in the enclosing reader pane. Clamp both axes and
+  scroll long document lists inside that pane. An overlay hosted inside
+  the strip can be clipped to the strip's height.

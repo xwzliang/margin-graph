@@ -120,7 +120,7 @@ struct NotebookTile<Artwork: View>: View {
                     Image(systemName: "book.closed").foregroundStyle(.secondary)
                     Text(verbatim: topic.title).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer()
-                    Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(verbatim: detail).font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                 }
                 .frame(minHeight: 44).contentShape(Rectangle())
             } else {
@@ -155,7 +155,7 @@ struct NotebookTile<Artwork: View>: View {
                     CloudItemButton(id: .init(.notebook, topic.id), title: topic.title)
                     Button(action: showActions) {
                         Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel(Text(verbatim: label))
+                    }.buttonStyle(.plain).appTooltip(label)
                         .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { active ? $0 : nil }
                 }
             }.font(.system(size: 13)).overlay(alignment: .bottom) { Divider() }

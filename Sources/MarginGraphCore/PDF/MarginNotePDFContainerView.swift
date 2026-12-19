@@ -386,7 +386,7 @@ public struct MarginNotePDFContainerView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Reading Appearance")
-                        .marginNoteTooltip("Reading Appearance (Font Size, Spacing, Font)")
+                        .marginNoteTooltip("Reading Appearance")
                         .background(
                             GeometryReader { geo in
                                 Color.clear.preference(
@@ -541,19 +541,21 @@ public struct MarginNotePDFContainerView: View {
                         PDFPageBadge(page: currentPageIndex, count: totalCount)
                     }
                     .buttonStyle(.plain)
-                    .marginNoteTooltip("Click or ⌘G to Jump to Page")
+                    .marginNoteTooltip("Go to Page (⌘G)")
                     .padding(.bottom, 24)
                     .transition(.opacity)
                 }
                 }
             }
             .frame(width: containerGeometry.size.width, height: containerGeometry.size.height)
+            .documentChooser()
 
                 // In-Window Popovers (strictly contained within window boundaries)
                 if showTableOfContentsPopover {
                     InWindowPopoverContainer(
                         anchorFrame: tocButtonFrame ?? CGRect(x: containerGeometry.size.width - 100, y: 7, width: 24, height: 24),
                         containerWidth: containerGeometry.size.width,
+                        containerHeight: containerGeometry.size.height,
                         popoverWidth: 320,
                         onDismiss: {
                             withAnimation(.easeInOut(duration: 0.15)) {
@@ -584,6 +586,7 @@ public struct MarginNotePDFContainerView: View {
                     InWindowPopoverContainer(
                         anchorFrame: bookmarksButtonFrame ?? CGRect(x: containerGeometry.size.width - 60, y: 7, width: 24, height: 24),
                         containerWidth: containerGeometry.size.width,
+                        containerHeight: containerGeometry.size.height,
                         popoverWidth: 280,
                         onDismiss: {
                             withAnimation(.easeInOut(duration: 0.15)) {
@@ -617,6 +620,7 @@ public struct MarginNotePDFContainerView: View {
                     InWindowPopoverContainer(
                         anchorFrame: typographyButtonFrame ?? CGRect(x: containerGeometry.size.width - 40, y: 7, width: 24, height: 24),
                         containerWidth: containerGeometry.size.width,
+                        containerHeight: containerGeometry.size.height,
                         popoverWidth: 280,
                         onDismiss: {
                             withAnimation(.easeInOut(duration: 0.15)) {

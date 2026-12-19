@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import MarginGraphCore
 
 @MainActor
@@ -7,6 +8,34 @@ final class ZettelWorkspaceTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return try ZettelWorkspaceStore(database: Database(inMemory: true), media: MediaStorage(directoryURL: root))
+    }
+
+    func testShelfShortcutOrder() {
+        let tabs = MainNavigationTab.allCases
+        XCTAssertEqual(tabs, [.document, .study, .notes, .review, .reference])
+        XCTAssertEqual(String(tabs.map { $0.shortcut.key.character }), "12345")
+        XCTAssertTrue(tabs.allSatisfy { $0.shortcut.modifiers == .command })
+    }
+
+    func testRowPreviewsResolveBeforeTruncatingWithoutChangingSource() async throws {
+        let store = try workspace()
+        var target = ZettelNote(kind: .permanent, title: "Seasons shape the migration of swallows")
+        try store.database.saveZettelNote(target)
+        let body = "Earlier surveys.\nFollow [[id:\(target.id)]] and [[id:\(target.id)][the flock]] 🌿 [[file:media/a b.png]]"
+        let note = try store.capture(body)
+        let key = ZettelListItem.note(note).id
+        await store.refresh().value
+        XCTAssertEqual(store.previews[key]?.title, "Earlier surveys. Follow \(target.title) and the flock 🌿 [image]")
+        XCTAssertEqual(store.notes.first?.body, body)
+        target.title = "Swallows migrate south in autumn"
+        try store.database.saveZettelNote(target)
+        await store.searchAll("surveys").value
+        XCTAssertEqual(store.previews[key]?.title, "Earlier surveys. Follow \(target.title) and the flock 🌿 [image]")
+        let excerpt = String(repeating: "界", count: 176) + "[[id:\(target.id)]]"
+        let item = ZettelListItem.note(ZettelNote(kind: .literature, title: "Title", body: body, excerpt: excerpt))
+        let preview = ZettelRowPreview(item, titles: [target.id: target.title])
+        XCTAssertTrue(preview.detail.hasSuffix("Swal"))
+        XCTAssertEqual(ZettelRowPreview.prose("[[id:\(UUID())]] [[file:./media/test.png][Photo]]"), "Linked note [image]")
     }
 
     func testDeepLinksAndPlainURLs() {
@@ -188,6 +217,13 @@ final class ZettelWorkspaceTests: XCTestCase {
         XCTAssertEqual(store.excerpts, try store.database.fleetingMindMapExcerpts())
         let newNote = try store.capture("Visible immediately")
         XCTAssertEqual(store.notes.first?.id, newNote.id)
+        XCTAssertEqual(store.excerpts.count, 70)
+        let linked = try store.capture("Read [[id:\(newNote.id)]]")
+        let key = ZettelListItem.note(linked).id
+        for _ in 0..<100 where store.previews[key] == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(store.previews[key]?.title, "Read Visible immediately")
         XCTAssertEqual(store.excerpts.count, 70)
         let reading = store.loadExcerpts(offset: 0)
         let whileReading = try store.capture("Capture during a page read")

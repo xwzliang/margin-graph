@@ -3,11 +3,12 @@ import AppKit
 import PDFKit
 
 private enum ShelfMenu: Equatable {
-    case selection
+    case selection, folders, currentFolder
     case document(UUID)
     case folder(UUID)
 
     var width: CGFloat {
+        if self == .folders || self == .currentFolder { return 284 }
         if case .folder = self { return ShelfMenuLayout.folderWidth }
         return ShelfMenuLayout.documentWidth
     }
@@ -483,6 +484,10 @@ public struct DocumentShelfView: View {
                         onDismiss: { self.shelfMenu = nil }
                     ) {
                         switch shelfMenu {
+                        case .folders:
+                            folderPicker
+                        case .currentFolder:
+                            if let currentFolder { folderOptions(currentFolder) }
                         case .selection:
                             selectionMoveMenu
                         case .folder(let id):
@@ -605,6 +610,52 @@ public struct DocumentShelfView: View {
 
     // MARK: - Header Bar
 
+    private var folderPicker: some View {
+        VStack(spacing: 2) {
+            Button { shelfMenu = nil; currentFolderID = nil } label: {
+                ShelfMenuLabel(title: "All Documents (Root)", icon: "checkmark")
+            }
+            if !folders.isEmpty {
+                Divider()
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(hierarchicallySortedFolders) { folder in
+                            Button { shelfMenu = nil; currentFolderID = folder.id } label: {
+                                ShelfMenuLabel(title: "\(folder.name) (\(itemCount(for: folder)))", icon: "folder")
+                                    .padding(.leading, CGFloat(min(6, folderDepth(folder))) * 12)
+                            }
+                        }
+                    }
+                }
+                .frame(height: min(ShelfMenuLayout.listHeight, CGFloat(folders.count) * 30))
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            Divider()
+            Button { shelfMenu = nil; naming = .create(parent: nil, folderCount: folders.count) } label: {
+                ShelfMenuLabel(title: "New Folder…", icon: "folder.badge.plus")
+            }
+        }.padding(6).buttonStyle(.plain)
+    }
+
+    private func folderOptions(_ folder: DocumentFolder) -> some View {
+        VStack(spacing: 2) {
+            if let onExportFolderMarginPkg {
+                Button { shelfMenu = nil; onExportFolderMarginPkg(folder) } label: {
+                    ShelfMenuLabel(title: "Export Folder to MarginNote Package (.marginpkg)…",
+                                   icon: "square.and.arrow.up", multiline: true)
+                }
+                Divider()
+            }
+            Button { shelfMenu = nil; naming = .folder(folder) } label: {
+                ShelfMenuLabel(title: "Rename Folder…", icon: "pencil")
+            }
+            Divider()
+            Button { shelfMenu = nil; folderToDelete = folder } label: {
+                ShelfMenuLabel(title: "Delete Folder", icon: "trash", tint: .red, textColor: .red)
+            }
+        }.padding(6).buttonStyle(.plain)
+    }
+
     private var headerBar: some View {
         HStack(spacing: 12) {
             // Import Button
@@ -627,7 +678,6 @@ public struct DocumentShelfView: View {
                     ShelfHeaderLabel(action: .manageLibraries)
                 }
                 .buttonStyle(.plain)
-                .hoverHint("Manage libraries, set startup default library, and aliases")
             }
 
             CloudToolbarButton()
@@ -692,66 +742,16 @@ public struct DocumentShelfView: View {
                         }
                     }
 
-                    Menu {
-                        if let onExportFolderMarginPkg {
-                            Button("Export Folder to MarginNote Package (.marginpkg)…") {
-                                onExportFolderMarginPkg(current)
-                            }
-                            Divider()
-                        }
-                        Button("Rename Folder…") {
-                            naming = .folder(current)
-                        }
-                        Divider()
-                        Button("Delete Folder", role: .destructive) {
-                            folderToDelete = current
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.secondary)
+                    Button { shelfMenu = .currentFolder } label: {
+                        Image(systemName: "ellipsis.circle").font(.system(size: 14))
+                            .frame(width: 28, height: 28).contentShape(Rectangle())
                     }
-                    .menuStyle(.borderlessButton)
-                    .appTooltip("Folder Actions")
-                    .fixedSize()
+                    .buttonStyle(.plain).appTooltip("Folder Actions")
+                    .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { shelfMenu == .currentFolder ? $0 : nil }
                 }
+                .lineLimit(1)
             } else {
-                Menu {
-                    Button {
-                        currentFolderID = nil
-                    } label: {
-                        HStack {
-                            if currentFolderID == nil {
-                                Image(systemName: "checkmark")
-                            }
-                            Text("All Documents (Root)")
-                        }
-                    }
-                    if !folders.isEmpty {
-                        Divider()
-                        ForEach(hierarchicallySortedFolders) { f in
-                            let depth = folderDepth(f)
-                            let indent = String(repeating: "    ", count: depth)
-                            Button {
-                                currentFolderID = f.id
-                            } label: {
-                                HStack {
-                                    if currentFolderID == f.id {
-                                        Image(systemName: "checkmark")
-                                    }
-                                    Text("\(indent)\(depth > 0 ? "↳ " : "")\(f.name)")
-                                    Spacer()
-                                    Text("(\(itemCount(for: f)))")
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                    Divider()
-                    Button("+ New Folder…") {
-                        naming = .create(parent: currentFolder, folderCount: folders.count)
-                    }
-                } label: {
+                Button { shelfMenu = .folders } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "folder")
                             .font(.system(size: 12))
@@ -765,7 +765,8 @@ public struct DocumentShelfView: View {
                     .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
                     .foregroundStyle(.primary)
                 }
-                .menuStyle(.borderlessButton)
+                .buttonStyle(.plain)
+                .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { shelfMenu == .folders ? $0 : nil }
                 .fixedSize()
             }
 
@@ -814,8 +815,7 @@ public struct DocumentShelfView: View {
             }
         }
         .padding(.horizontal, 24)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
+        .frame(height: MarginNoteTheme.topToolbarHeight)
     }
 
     // MARK: - Floating Selection Toolbar
@@ -1632,10 +1632,7 @@ public struct FolderCardView: View {
 
             ShelfFooter(active: isShowingActionPopover, label: "More actions for folder " + folder.name,
                         action: { isShowingActionPopover.toggle() },
-                        cloudID: .init(.folder, folder.id), cloudTitle: folder.name) {
-                Text("\(itemCount) \(itemCount == 1 ? "item" : "items")")
-                    .foregroundStyle(.secondary.opacity(0.75))
-            }
+                        cloudID: .init(.folder, folder.id), cloudTitle: folder.name) { Spacer() }
         }
         .frame(width: ShelfLayout.coverWidth)
         .contextMenu {

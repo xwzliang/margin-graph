@@ -143,14 +143,14 @@ struct ReferencePage: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
                 Text("Reference").font(.title2.bold())
                 if workspace.busy { ProgressView().controlSize(.small).accessibilityLabel("Working") }
                 Spacer()
                 Button("Open Bibliography…") { workspace.execute { try await workspace.chooseBibliographies() } }
                 Button("New Bibliography…") { workspace.execute { try await workspace.createBibliography() } }
-            }
+            }.frame(minHeight: MarginNoteTheme.topToolbarHeight)
             HStack {
                 Button("Literature Folder…") { workspace.execute { await workspace.chooseLiteratureDirectory() } }
                 Text(workspace.literatureDirectory?.path ?? "Choose the literature folder inside your Org-roam directory.")
@@ -158,7 +158,6 @@ struct ReferencePage: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .hoverHint(workspace.literatureDirectory?.path ?? "")
             }
             if !workspace.files.isEmpty {
                 ScrollView(.horizontal) {
@@ -174,14 +173,14 @@ struct ReferencePage: View {
                         }
                         Button("Close") { workspace.closeSelectedBibliography() }
                         Button("Reload") { workspace.execute { try await workspace.reload() } }
-                            .hoverHint("Read changes made in Ebib or another editor")
                     }
                 }
                 .scrollIndicators(.hidden)
                 .frame(height: 28)
             }
         }
-        .padding(ReferenceLayout.headerInset)
+        .padding(.horizontal, ReferenceLayout.headerInset)
+        .padding(.bottom, 12)
         .disabled(workspace.busy)
     }
 

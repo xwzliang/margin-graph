@@ -9,6 +9,7 @@ public struct DocumentTabBarView: View {
     public var onAddDocument: (() -> Void)?
     public var onManageDocuments: (() -> Void)?
 
+    @State private var showingDocuments = false
     @State private var hoveredDocID: UUID? = nil
 
     public init(
@@ -59,26 +60,12 @@ public struct DocumentTabBarView: View {
                             }
                             .buttonStyle(.plain)
                             .padding(.leading, 4)
-                            .hoverHint("Add Document to Notebook…")
+                            .appTooltip("Add Document to Notebook…")
                         }
 
                         // Tab switcher dropdown menu for quick access to all documents
                         if documents.count > 1 {
-                            Menu {
-                                Section("Study Documents (\(documents.count))") {
-                                    ForEach(documents, id: \.id) { doc in
-                                        Button {
-                                            onSelectDocument(doc)
-                                        } label: {
-                                            if activeDocument?.id == doc.id || activeDocument?.md5 == doc.md5 {
-                                                Label(doc.title, systemImage: "checkmark")
-                                            } else {
-                                                Label(doc.title, systemImage: format(for: doc).symbol)
-                                            }
-                                        }
-                                    }
-                                }
-                            } label: {
+                            Button { showingDocuments = true } label: {
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(Color.secondary)
@@ -86,10 +73,14 @@ public struct DocumentTabBarView: View {
                                     .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                                     .contentShape(Rectangle())
                             }
-                            .menuStyle(.borderlessButton)
-                            .menuIndicator(.hidden)
+                            .buttonStyle(.plain)
                             .padding(.leading, 2)
-                            .hoverHint("All Study Documents…")
+                            .appTooltip("All Study Documents")
+                            .anchorPreference(key: DocumentChooser.self, value: .bounds) { anchor in
+                                guard showingDocuments else { return nil }
+                                return DocumentChooser.Request(anchor: anchor, documents: documents, active: activeDocument,
+                                                               select: onSelectDocument, dismiss: { showingDocuments = false })
+                            }
                         }
                     }
                     .padding(.horizontal, 8)
@@ -128,7 +119,7 @@ public struct DocumentTabBarView: View {
         )
     }
 
-    private func format(for doc: Document) -> DocumentFormatStyle {
+    fileprivate static func format(for doc: Document) -> DocumentFormatStyle {
         let docType = doc.documentType.isEmpty ? MediaDocumentHelper.documentType(for: URL(fileURLWithPath: doc.filePath)) : doc.documentType
         return DocumentFormatStyle(docType)
     }
@@ -138,7 +129,7 @@ public struct DocumentTabBarView: View {
         let isActive = (activeDocument?.id == doc.id || activeDocument?.md5 == doc.md5)
         let isHovered = (hoveredDocID == doc.id)
         HStack(spacing: 6) {
-            DocumentTabLabel(format: format(for: doc), title: doc.title, active: isActive, count: documents.count)
+            DocumentTabLabel(format: Self.format(for: doc), title: doc.title, active: isActive, count: documents.count)
 
             // Close (x) button
             if documents.count > 1, let onCloseDocument {
@@ -148,14 +139,14 @@ public struct DocumentTabBarView: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 8, weight: .bold))
                         .foregroundStyle((isHovered || isActive) ? Color.secondary : Color.clear)
-                        .frame(width: 14, height: 14)
+                        .frame(width: 18, height: 18)
                         .background(
                             Circle()
                                 .fill(isHovered ? Color.secondary.opacity(0.18) : Color.clear)
                         )
                 }
                 .buttonStyle(.plain)
-                .hoverHint("Close Document Tab")
+                .appTooltip("Close Document Tab")
             }
         }
         .padding(.horizontal, 8)
@@ -201,6 +192,63 @@ public struct DocumentTabBarView: View {
                 hoveredDocID = doc.id
             } else if hoveredDocID == doc.id {
                 hoveredDocID = nil
+            }
+        }
+    }
+}
+
+// The scrolling tab strip is too short to own a chooser. Resolve the
+// button anchor in the enclosing PDF or media pane as it resizes.
+enum DocumentChooser: PreferenceKey {
+    struct Request {
+        let anchor: Anchor<CGRect>
+        let documents: [Document]
+        let active: Document?
+        let select: (Document) -> Void
+        let dismiss: () -> Void
+        var manage: (() -> Void)? = nil
+        var rowCount: Int { documents.count + (manage == nil ? 0 : 1) }
+    }
+    static var defaultValue: Request? { nil }
+    static func reduce(value: inout Request?, nextValue: () -> Request?) { value = nextValue() ?? value }
+}
+
+extension View {
+    func documentChooser() -> some View {
+        overlayPreferenceValue(DocumentChooser.self) { request in
+            if let request {
+                GeometryReader { pane in
+                    InWindowPopoverContainer(anchorFrame: pane[request.anchor], containerWidth: pane.size.width,
+                                             containerHeight: pane.size.height, popoverWidth: 290,
+                                             onDismiss: request.dismiss) {
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(request.documents, id: \.id) { document in
+                                    let active = request.active?.id == document.id || request.active?.md5 == document.md5
+                                    Button {
+                                        request.dismiss()
+                                        request.select(document)
+                                    } label: {
+                                        ShelfMenuLabel(title: document.title, icon: active ? "checkmark" :
+                                            DocumentTabBarView.format(for: document).symbol)
+                                    }
+                                    .accessibilityAddTraits(active ? .isSelected : [])
+                                }
+                                if let manage = request.manage {
+                                    Button {
+                                        request.dismiss()
+                                        manage()
+                                    } label: {
+                                        ShelfMenuLabel(title: "Manage Documents…", icon: "doc.on.doc")
+                                    }
+                                }
+                            }.buttonStyle(.plain)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(height: min(CGFloat(request.rowCount) * 30, 320, max(0, pane.size.height - 48)))
+                        .padding(6)
+                    }
+                }
             }
         }
     }

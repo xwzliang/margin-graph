@@ -31,6 +31,11 @@ struct ReferenceSearchBar<Field: View>: View {
             field()
                 .textFieldStyle(.plain)
                 .focused(focus)
+                #if os(macOS)
+                .onExitCommand { text = ""; focus.wrappedValue = false }
+                #else
+                .onKeyPress(.escape) { text = ""; focus.wrappedValue = false; return .handled }
+                #endif
                 #if os(iOS)
                 .frame(minHeight: clearSize)
                 .contentShape(Rectangle())

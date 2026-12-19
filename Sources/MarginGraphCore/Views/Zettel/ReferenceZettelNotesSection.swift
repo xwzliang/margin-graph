@@ -70,9 +70,10 @@ struct RelatedZettelNotes<Header: View>: View {
             if loading { ProgressView().controlSize(.small) }
             if let failure { Text(failure).foregroundStyle(.secondary).font(.caption) }
             ForEach(notes) { note in
+                let title = ZettelRowPreview.prose(note.title.isEmpty ? note.body : note.title)
                 Button { navigation.open(.existing(note)) } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(note.title.isEmpty ? String(note.body.prefix(160)) : note.title)
+                        Text(title)
                             .font(.body.weight(.medium)).lineLimit(3).multilineTextAlignment(.leading)
                         HStack {
                             if case .card = source { Text(note.kind.rawValue.capitalized).zettelBadge() }
@@ -86,10 +87,11 @@ struct RelatedZettelNotes<Header: View>: View {
                                 .foregroundStyle(.secondary).lineLimit(2)
                         }
                     }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(8).background(.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(MarginNoteTheme.Notes.teal.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                    .accessibilityLabel(note.title.isEmpty ? note.body : note.title)
+                    .accessibilityLabel(title)
                     .accessibilityIdentifier("relatedZettel." + note.id.uuidString)
             }
         }

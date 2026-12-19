@@ -675,7 +675,11 @@ location. Tap a tag to remove it or **+ tag** to add one.
   With controls hidden, the page fills the screen from top to bottom.
   On iPhone, showing the toolbar leaves room for the camera above it.
   On iPad, the workspace uses the full height even with the toolbar open.
-- With a hardware keyboard, press **⌘1** for Document Only, **⌘2** for
+- On the shelves, a hardware keyboard lets you switch to Document (**⌘1**),
+  Study (**⌘2**), Notes (**⌘3**), Review (**⌘4**) and Reference (**⌘5**).
+  In Notes use **⌘F** to search and **Escape** to dismiss the active
+  overlay. **⌘.** also dismisses the Notes actions menu.
+- Inside the reader, press **⌘1** for Document Only, **⌘2** for
   Split View, **⌘3** for Three View or **⌘4** for MindMap Only. **⌥⌘O**
   toggles the outline. In a narrow Three View it switches between the
   map and the same searchable outline that appears beside a wide map.

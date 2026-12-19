@@ -277,10 +277,12 @@ public struct ReferenceRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(entry.title.isEmpty ? entry.key : entry.title)
                 .font(titleFont.weight(.medium)).lineLimit(2)
-            Text([entry.author, entry.year, entry.key].filter { !$0.isEmpty }.joined(separator: " · "))
+            Text([entry.author, entry.year, entry.title.isEmpty ? "" : entry.key].filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(metadataFont).foregroundStyle(selected ? Color.white.opacity(0.9) : .secondary).lineLimit(1)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
