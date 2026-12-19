@@ -2,8 +2,9 @@ import SwiftUI
 import ImageIO
 
 struct ZettelLinkPicker: View {
-    let store: ZettelWorkspaceStore
-    let draft: ZettelDraft
+    let database: Database
+    let owner: ZettelNote
+    let select: (ZettelNote) -> Void
     @State private var query = ""
     @State private var candidates: [ZettelNote] = []
     @State private var error: String?
@@ -23,10 +24,7 @@ struct ZettelLinkPicker: View {
                     if candidates.isEmpty { Text("No matching notes").foregroundStyle(.secondary).padding() }
                     ForEach(candidates) { note in
                         Button {
-                            let title = note.title.isEmpty ? String(note.body.prefix(64)) : note.title
-                            let label = title.replacingOccurrences(of: "]", with: "）")
-                                .split(whereSeparator: \.isNewline).joined(separator: " ")
-                            draft.append(ZettelLinkSyntax.orgLink(id: note.id, label: label))
+                            select(note)
                             dismiss()
                         } label: { ZettelRow(note: note) }.buttonStyle(.plain)
                             .accessibilityLabel(note.title.isEmpty ? note.body : note.title)
@@ -38,7 +36,8 @@ struct ZettelLinkPicker: View {
             .task(id: query) {
                 do {
                     if !query.isEmpty { try await Task.sleep(for: .milliseconds(150)) }
-                    candidates = try await store.candidates(for: draft.note, query: query)
+                    error = nil
+                    candidates = try await database.zettelCandidates(for: owner, query: query)
                 } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
             }
     }
@@ -48,13 +47,7 @@ struct ZettelInspector: View {
     @Bindable var store: ZettelWorkspaceStore
     let draft: ZettelDraft
     var drawer = false
-    @State private var rows: [Row] = []
-
-    private struct Row: Identifiable, Sendable {
-        let id: UUID
-        let title: String
-        let card: Bool
-    }
+    @State private var rows: [ZettelConnection] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -74,10 +67,25 @@ struct ZettelInspector: View {
                             if drawer { store.inspector = false }
                             store.open(row.id)
                         } label: {
-                            Label(row.title, systemImage: row.card ? "arrow.triangle.branch" : "note.text")
-                                .multilineTextAlignment(.leading).lineLimit(3).padding(12)
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel(row.title)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Label(row.title, systemImage: row.icon)
+                                    .font(.system(size: 14, weight: .medium)).lineLimit(2)
+                                    .foregroundStyle(MarginNoteTheme.Notes.ink)
+                                if let source = row.source {
+                                    Text(source).lineLimit(1).font(.caption)
+                                        .foregroundStyle(MarginNoteTheme.Notes.teal).zettelBadge()
+                                }
+                                if !row.snippet.isEmpty {
+                                    Text(row.snippet).font(.system(size: 13)).lineSpacing(2)
+                                        .lineLimit(2).foregroundStyle(MarginNoteTheme.Notes.muted)
+                                }
+                            }
+                            .multilineTextAlignment(.leading).padding(12)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .accessibilityLabel([row.title, row.source, row.snippet].compactMap { $0 }.joined(separator: ", "))
+                            .accessibilityIdentifier("noteConnection." + row.id.uuidString)
                         Divider()
                     }
                 }
@@ -89,25 +97,8 @@ struct ZettelInspector: View {
             do {
                 let study = draft.study != nil
                 if study { try await Task.sleep(for: .milliseconds(150)) }
-                let result = try await store.database.zettelRead { [id = draft.id, note = draft.note, back = store.backwards] db in
-                    if study && back {
-                        return try db.zettelNotesLinkedToCard(cardId: id).map {
-                            Row(id: $0.id, title: $0.title.isEmpty ? String($0.body.prefix(100)) : $0.title, card: false)
-                        }
-                    }
-                    let links = try study ? ZettelLinkSyntax.links(in: note) :
-                        back ? db.backlinks(forZettelId: id) : db.forwardLinks(forZettelId: id)
-                    var seen = Set<UUID>()
-                    return try links.compactMap { link -> Row? in
-                        let target = back ? link.sourceId : link.targetId
-                        guard seen.insert(target).inserted else { return nil }
-                        let note = try db.getZettelNote(id: target)
-                        if note == nil, let card = try db.studyGraphNodes(ids: [target.uuidString]).first {
-                            return Row(id: target, title: card.label, card: true)
-                        }
-                        let title = note?.title ?? link.label
-                        return Row(id: target, title: title.isEmpty ? String((note?.body ?? "").prefix(100)) : title, card: false)
-                    }
+                let result = try await store.database.zettelRead { [note = draft.note, back = store.backwards] db in
+                    try db.zettelConnections(for: note, study: study, backwards: back)
                 }
                 if !Task.isCancelled { rows = result }
             } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
@@ -258,6 +249,59 @@ private struct ZettelThumbnail: View {
                 ] as CFDictionary)
             }.value
             if !Task.isCancelled { thumbnail = result; failed = result == nil }
+        }
+    }
+}
+
+// Only mounted inside an editor. Map layout and selection never fetch notes.
+struct StudyZettelLinks: View {
+    let card: NoteCard
+    var add: ((ZettelNote) -> Void)?
+    let open: (ZettelNote) -> Void
+    @Environment(\.zettelNavigation) private var navigation
+    @State private var picking = false
+    @State private var notes: [ZettelNote] = []
+    @State private var failure: String?
+
+    private struct Request: Equatable {
+        let library: ObjectIdentifier
+        let notes: String
+        let excerpt: String
+    }
+
+    var body: some View {
+        if let navigation {
+            VStack(alignment: .leading, spacing: 4) {
+                if let add {
+                    Button("Link to Zettel Note", systemImage: "link.badge.plus") { picking = true }
+                        .buttonStyle(.borderless).foregroundStyle(MarginNoteTheme.Notes.teal).frame(minHeight: 44)
+                        .sheet(isPresented: $picking) {
+                            ZettelLinkPicker(database: navigation.database,
+                                             owner: ZettelNote(id: card.id, kind: .literature), select: add)
+                        }
+                }
+                if let failure { Text(failure).font(.caption).foregroundStyle(.secondary) }
+                ForEach(notes) { note in
+                    Button { open(note) } label: {
+                        Label(note.title.isEmpty ? "Untitled" : note.title, systemImage: note.kind.symbol)
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                            .font(.system(size: 13, weight: .medium))
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(MarginNoteTheme.Notes.teal.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
+                        .accessibilityIdentifier("studyZettel." + note.id.uuidString)
+                }
+            }
+            .task(id: Request(library: ObjectIdentifier(navigation.database), notes: card.notesText, excerpt: card.highlightText)) {
+                notes = []
+                failure = nil
+                do {
+                    notes = try await navigation.database.zettelRead { [card] in
+                        try ZettelStudyBridge.linkedNotes(in: card, database: $0)
+                    }
+                } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+            }
         }
     }
 }

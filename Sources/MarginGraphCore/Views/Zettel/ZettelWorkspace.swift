@@ -84,6 +84,7 @@ public struct ZettelWorkspace: View {
                     }
                 }
             }
+            .opacity(showingGraph ? 0 : 1)
             .disabled(showingGraph)
             .accessibilityHidden(showingGraph)
             .overlay {
@@ -122,7 +123,7 @@ public struct ZettelWorkspace: View {
         }
         #if os(macOS)
         .onReceive(NotificationCenter.default.publisher(for: .notesFind)) { _ in
-            showingGraph = false
+            guard !showingGraph else { return }
             store.showingActions = false
             isSearchPresented = true
             searchFocused = true
@@ -136,7 +137,7 @@ public struct ZettelWorkspace: View {
             else { store.newNote() }
         }
         #endif
-        .onAppear { store.refresh() }
+        .onAppear { store.refresh(afterSync: true) }
         .onDisappear { store.cancelPreparation(); store.suspendReads(); store.flushFleeting() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { store.flushFleeting() }

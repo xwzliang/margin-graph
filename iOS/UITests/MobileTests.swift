@@ -143,12 +143,33 @@ final class MobileTests: XCTestCase {
     if app.buttons["Note list"].exists { tap("Note list") }
     else { tap("Fleeting"); tap("Permanent") }
     tap("Graph")
-    let count = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '1 note · 0 links'")).firstMatch
+    let count = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '1 node · 0 links'")).firstMatch
     XCTAssertTrue(count.waitForExistence(timeout: 6), app.debugDescription)
     let fit = app.buttons["Fit Graph"].firstMatch
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: fit)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription)
+    if app.buttons["Graph Filters"].exists { tap("Graph Filters") }
+    tap("Connected only")
+    XCTAssertTrue(app.staticTexts["No nodes match these filters"].waitForExistence(timeout: 5))
+    tap("Connected only")
+    tap("graphKind.permanent")
+    XCTAssertTrue(app.staticTexts["No nodes match these filters"].waitForExistence(timeout: 5))
+    tap("graphKind.permanent")
+    XCTAssertTrue(count.waitForExistence(timeout: 5))
+    captureNotebookShelf("Knowledge graph filters")
+    if app.buttons["Graph Filters"].exists { tap("Graph Filters") }
+    let search = app.textFields["Search graph"].firstMatch
+    search.tap()
+    search.typeText("connection")
+    tap("1 match")
+    let preview = app.buttons["Open in Notes"].firstMatch
+    XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.webViews.firstMatch.frame.contains(preview.frame))
     captureNotebookShelf("Knowledge graph 2D")
+    tap("Clear Graph Search")
+    search.typeText("deepens\n")
+    XCTAssertTrue(preview.waitForExistence(timeout: 5))
+
     tap("3D")
     tap("Fit Graph")
     XCUIDevice.shared.orientation = .landscapeLeft
@@ -168,9 +189,54 @@ final class MobileTests: XCTestCase {
     let web = app.webViews.firstMatch
     XCTAssertTrue(web.waitForExistence(timeout: 5))
     web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(web.frame.contains(preview.frame))
+    captureNotebookShelf("Knowledge graph tap preview")
+    preview.tap()
     XCTAssertTrue(field.waitForExistence(timeout: 6), app.debugDescription)
     XCTAssertEqual(field.value as? String, title)
     XCTAssertFalse(app.buttons["Close Graph"].exists)
+  }
+
+  func testZettelMapConnections() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleZettelConnections"]
+    app.launch()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), label)
+      button.tap()
+    }
+    let title = "Seasons shape the migration of swallows"
+    tap("book-Field notes")
+    chooseStudyMode("Map", in: app)
+    tap("We learn from field observations")
+    tap("Card row Link")
+    tap("Link to Zettel Note")
+    let query = app.textFields["Search notes · regex"].firstMatch
+    XCTAssertTrue(query.waitForExistence(timeout: 6))
+    query.tap()
+    query.typeText("swallows")
+    captureNotebookShelf("Study link picker")
+    tap(title)
+    let pill = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'studyZettel.'")).firstMatch
+    XCTAssertTrue(pill.waitForExistence(timeout: 6), app.debugDescription)
+    captureNotebookShelf("Study link pill")
+    pill.tap()
+    let field = app.textFields["Abstract"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertEqual(field.value as? String, title)
+    tap("Links Inspector")
+    tap("Backlinks")
+    for context in ["Follow " + title + " along the river.", "Field notes, What did we see? · " + title] {
+      let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", context)).firstMatch
+      XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+      XCTAssertFalse(row.label.contains("[[id:"))
+    }
+    captureNotebookShelf("Contextual backlinks")
   }
 
   func testZettelReferenceBridge() {

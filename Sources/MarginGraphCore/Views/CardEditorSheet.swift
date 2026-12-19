@@ -465,6 +465,7 @@ struct CardZettelSection: View {
                 #else
                 .controlSize(.small)
                 #endif
+                StudyZettelLinks(card: card) { request(.existing($0)) }
                 RelatedZettelNotes(navigation: ZettelNavigation(database: navigation.database) { request($0) },
                                    source: .card(card.id)) { count in
                     Text("Linked Zettel Notes (\(count))").font(.subheadline.weight(.medium))

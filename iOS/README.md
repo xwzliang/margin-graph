@@ -59,17 +59,25 @@ location. Tap a tag to remove it or **+ tag** to add one.
   Promotion links to the latest Literature Note distilled from the card,
   or to the card itself. **Linked Zettel Notes** in the editor opens notes
   that use the card as a source or link to it in their text.
+  Choose **Link → Link to Zettel Note** on a selected map card to find a
+  Permanent or Literature note. Save to keep the link in the comments,
+  or tap the link pill to save and open the note. **Links Inspector**
+  shows linked passages and the source of Study backlinks.
 - **Permanent** includes Literature by default. The eye hides or shows it.
   Search accepts space-separated regular expressions in any order. Use
   **Import Vault…** to choose an Org-roam root containing `roam/` and
   optionally `ebib/refs.bib`, or a Romantic Note vault or its notes folder.
   Org-roam imports preserve existing notes and reuse Study cards by UUID.
   Review the summary for missing attachments and legacy abstracts.
-- Open **Graph** in Permanent to explore links between saved Permanent
-  and Literature notes offline. Blue nodes are Permanent and orange nodes
-  include Literature and connected Study cards. Tap a card to edit it in
-  Notes. Untitled excerpts open in Fleeting. Switch between 2D and 3D or use
-  **Fit Graph** to recenter. On narrow screens the controls wrap to fit.
+- Open **Graph** in Permanent to explore saved notes and linked Study
+  cards offline. Search a title, citation key or source. Return or the
+  match count focuses the best result. Its neighbors stay visible.
+  Toggle Permanent, Literature or Study to filter the map. **Connected
+  only** hides nodes without a visible link. On narrow screens, open
+  **Graph Filters** beside the search field. Tap a node to preview it,
+  then double-tap the node or choose **Open in Notes**. On Mac, hover
+  to preview, click to open and use **⌘F** to search the graph.
+  **Fit Graph** recenters the visible nodes in either 2D or 3D.
 - With OpenCloud connected, use the cloud button in Notes to sync
   **Zettelkasten Notes** as one vault. This includes Fleeting and Project
   notes, projects and embedded images. Removing a download keeps the

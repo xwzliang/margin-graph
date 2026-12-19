@@ -29,7 +29,7 @@ final class ZettelWorkspaceTests: XCTestCase {
         XCTAssertNil(store.search("thought"))
         await store.refresh().value
         XCTAssertEqual(store.notes.map(\.id), [last.id, first.id])
-        store.open(first.id)
+        await store.open(first.id)?.value
         store.convert(to: .permanent)
         let draft = try XCTUnwrap(store.draft)
         draft.note.title = "Too short"
@@ -53,7 +53,7 @@ final class ZettelWorkspaceTests: XCTestCase {
         let another = try store.capture("energy formation")
         let note = ZettelNote(kind: .permanent, title: "The cost of potential energy")
         try store.database.saveZettelNote(note)
-        store.open(fleeting.id)
+        await store.open(fleeting.id)?.value
         store.convert(to: .literature)
         let draft = try XCTUnwrap(store.draft)
         draft.note.citationKey = "Sample"
@@ -104,7 +104,7 @@ final class ZettelWorkspaceTests: XCTestCase {
         let regex = try await store.candidates(for: draft.note, query: "h.bit")
         XCTAssertEqual(Set(regex.map(\.id)), [p.id, l.id])
         let link = try XCTUnwrap(db.forwardLinks(forZettelId: draft.id).first)
-        store.open(link.targetId)
+        await store.open(link.targetId)?.value
         XCTAssertEqual(store.mode, .permanent)
         XCTAssertEqual(try db.backlinks(forZettelId: p.id).first?.sourceId, draft.id)
         store.travel(back: true)
@@ -402,7 +402,7 @@ final class ZettelWorkspaceTests: XCTestCase {
             XCTAssertNil(try db.getZettelNote(id: first.id))
             store.redo()
             XCTAssertEqual(try db.getZettelNote(id: first.id), first)
-            store.open(first.id)
+            await store.open(first.id)?.value
             store.convert(to: kind)
             let draft = try XCTUnwrap(store.draft)
             draft.note.title = "A durable piece of writing"
@@ -477,6 +477,23 @@ final class ZettelWorkspaceTests: XCTestCase {
         XCTAssertEqual(try store.database.zettelNotes(kind: .fleeting).map(\.body), ["Thought 0"])
         try store.capture("Different")
         XCTAssertFalse(store.canRedo)
+    }
+
+    func testReturningFromStudyRefreshesCleanCardAndPreservesUnsavedText() async throws {
+        let store = try workspace()
+        let topic = Topic(title: "Study")
+        try store.database.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id, title: "Evidence", notesText: "Original")
+        try store.database.insertCard(card)
+        await store.open(card.id)?.value
+        card.notesText = "Updated in the link editor"
+        try store.database.updateCard(card)
+        await store.refresh(afterSync: true).value
+        XCTAssertEqual(store.draft?.note.body, card.notesText)
+        XCTAssertEqual(store.draft?.study?.card, try store.database.getCard(id: card.id))
+        store.draft?.note.body = "Unsaved"
+        await store.refresh(afterSync: true).value
+        XCTAssertEqual(store.draft?.note.body, "Unsaved")
     }
 
     func testLargeStudyLibrarySchedulesWorkWithoutBlockingTheMainThread() async throws {

@@ -117,12 +117,17 @@ public struct FleetingExcerptItem: Hashable, Sendable, Identifiable {
     public let citationKey: String?
 }
 
+public enum ZettelGraphKind: String, Codable, Sendable, CaseIterable {
+    case permanent, literature, study, fleeting
+}
+
 public struct ZettelGraphNode: Codable, Hashable, Sendable, Identifiable {
     public let id: UUID
     public let label: String
-    public let kind: ZettelNoteKind
+    public let kind: ZettelGraphKind
     public let group: Int
     public let citationKey: String?
+    public let source: String?
 }
 
 public struct ZettelGraphEdge: Codable, Hashable, Sendable {

@@ -22,14 +22,21 @@ enum ZettelGraphResources {
 private struct GraphPayload: Sendable {
     let id = UUID()
     let json: String
-    let nodes: Int
-    let links: Int
+    let hasFleeting: Bool
 
     init(_ data: ZettelGraphData) throws {
         json = String(decoding: try JSONEncoder().encode(data), as: UTF8.self)
-        nodes = data.nodes.count
-        links = data.links.count
+        hasFleeting = data.nodes.contains { $0.kind == .fleeting }
     }
+}
+
+private struct GraphOptions: Equatable {
+    var mode = "2d"
+    var hidden: Set<ZettelGraphKind> = []
+    var connected = false
+    var query = ""
+    var fit = 0
+    var focus = 0
 }
 
 struct ZettelGraphView: View {
@@ -38,42 +45,40 @@ struct ZettelGraphView: View {
     let close: () -> Void
     let open: (UUID) -> Void
     @State private var payload: GraphPayload?
-    @State private var mode = "2d"
-    @State private var fit = 0
+    @State private var options = GraphOptions()
+    @State private var counts = (nodes: 0, links: 0, matches: 0)
+    @State private var expanded = false
+    @FocusState private var searching: Bool
     @State private var ready = false
     @State private var failed = false
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Color(red: 16/255, green: 16/255, blue: 32/255)
-            if let payload, let url = ZettelGraphResources.index {
-                GraphWebView(url: url, payload: payload, mode: mode, fit: fit, open: open) { success in
-                    ready = success
-                    failed = !success
-                }
-            }
-            if failed || ZettelGraphResources.index == nil {
-                Text("Couldn’t load the graph.").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if !ready {
-                ProgressView("Loading graph…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { closeButton; counts; legend; controls }.fixedSize()
-                VStack(spacing: 0) {
-                    HStack { closeButton; Spacer(); controls }
-                    HStack(spacing: 12) { counts; legend }.padding(.bottom, 10)
-                }
-            }
-            .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 6)
-            .background(Color(red: 0.14, green: 0.14, blue: 0.24).opacity(0.95), in: RoundedRectangle(cornerRadius: 15))
-            .overlay(RoundedRectangle(cornerRadius: 15).stroke(.white.opacity(0.13)))
-            .padding(10)
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
+                header(width: proxy.size.width)
+                ZStack {
+                    if let payload, let url = ZettelGraphResources.index {
+                        GraphWebView(url: url, payload: payload, options: options, open: open) { result in
+                            ready = result != nil
+                            failed = !ready
+                            if let result { counts = result }
+                        }
+                    }
+                    if failed || ZettelGraphResources.index == nil {
+                        Text("Couldn’t load the graph.")
+                    } else if !ready {
+                        ProgressView("Loading graph…")
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+            }.background(Color(red: 16/255, green: 16/255, blue: 32/255))
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .tint(.white)
         .clipped().tooltipContainer()
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: .notesFind)) { _ in searching = true }
+        #endif
         .task(id: revision) {
             do {
                 payload = try await database.zettelRead { reader in
@@ -85,39 +90,122 @@ struct ZettelGraphView: View {
         }
     }
 
-    private var closeButton: some View {
-        ZettelTool("Close Graph", "xmark", shortcut: "Esc", action: close).keyboardShortcut(.cancelAction)
+    private func header(width: CGFloat) -> some View {
+        let compact = width < 650
+        let inline = width >= 1020
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                ZettelTool("Close Graph", "xmark", shortcut: "Esc", action: close).keyboardShortcut(.cancelAction)
+                if !compact { search.frame(maxWidth: 280) }
+                Text(verbatim: "\(counts.nodes) \(counts.nodes == 1 ? "node" : "nodes") · \(counts.links) \(counts.links == 1 ? "link" : "links")")
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.white.opacity(0.75))
+                Spacer(minLength: 0)
+                if inline { filters }
+                controls
+            }
+            if compact {
+                HStack(spacing: 4) {
+                    search
+                    ZettelTool("Graph Filters", expanded || options.connected || !options.hidden.isEmpty
+                               ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
+                        searching = false
+                        expanded.toggle()
+                    }
+                }
+            }
+            if !inline && (!compact || expanded) {
+                ViewThatFits(in: .horizontal) {
+                    filters.fixedSize()
+                    VStack(spacing: 0) { kinds; connected }
+                }
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .padding(.horizontal, 10).padding(.bottom, 4)
+        .background(Color(red: 0.14, green: 0.14, blue: 0.24))
     }
 
-    private var counts: some View {
-        let nodes = payload?.nodes ?? 0, links = payload?.links ?? 0
-        return Text(verbatim: "\(nodes) \(nodes == 1 ? "note" : "notes") · \(links) \(links == 1 ? "link" : "links")")
-            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+    private func focus() {
+        searching = false
+        options.focus += 1
     }
 
-    private var legend: some View {
-        HStack(spacing: 5) {
-            Circle().fill(Color(red: 0.39, green: 0.86, blue: 0.98)).frame(width: 8, height: 8)
-            Text("Permanent")
-            Circle().fill(Color(red: 1, green: 0.70, blue: 0.42)).frame(width: 8, height: 8)
-            Text("Literature")
-        }.foregroundStyle(.white.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.7)
+    private var search: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search graph", text: $options.query)
+                .textFieldStyle(.plain).focused($searching).onSubmit(focus)
+                .accessibilityLabel("Search graph").submitLabel(.search)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+            if !options.query.isEmpty {
+                Button("\(counts.matches) \(counts.matches == 1 ? "match" : "matches")", action: focus)
+                    .buttonStyle(.plain).foregroundStyle(.cyan).monospacedDigit()
+                    .lineLimit(1).frame(minHeight: 40).disabled(counts.matches == 0)
+                    .hoverHint("Focus best match  ↩")
+                ZettelTool("Clear Graph Search", "xmark.circle.fill") {
+                    options.query = ""
+                    searching = true
+                }
+            }
+        }
+        .padding(.leading, 10).frame(height: 44)
+        .background { RoundedRectangle(cornerRadius: 9).fill(.black.opacity(0.24)).frame(height: 34) }
+    }
+
+    private var filters: some View { HStack(spacing: 10) { kinds; connected } }
+
+    private var kinds: some View {
+        HStack(spacing: 10) {
+            ForEach(ZettelGraphKind.allCases, id: \.self) { kind in
+                if kind != .fleeting || payload?.hasFleeting == true {
+                    let enabled = !options.hidden.contains(kind)
+                    Button {
+                        if enabled { options.hidden.insert(kind) } else { options.hidden.remove(kind) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle().fill(color(kind)).frame(width: 8, height: 8)
+                            Text(kind.rawValue.capitalized).strikethrough(!enabled)
+                        }.frame(height: 44).contentShape(Rectangle()).opacity(enabled ? 1 : 0.55)
+                    }.buttonStyle(.plain).accessibilityAddTraits(enabled ? .isSelected : [])
+                        .accessibilityIdentifier("graphKind." + kind.rawValue)
+                }
+            }
+        }
+    }
+
+    private func color(_ kind: ZettelGraphKind) -> Color {
+        switch kind {
+        case .permanent: .cyan
+        case .literature: .orange
+        case .study: .mint
+        case .fleeting: .purple
+        }
+    }
+
+    private var connected: some View {
+        Button { options.connected.toggle() } label: {
+            Label("Connected only", systemImage: options.connected ? "checkmark.circle.fill" : "circle")
+                .frame(height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(options.connected ? .isSelected : [])
     }
 
     private var controls: some View {
         HStack(spacing: 4) {
             HStack(spacing: 0) {
                 ForEach(["2d", "3d"], id: \.self) { value in
-                    Button { mode = value } label: {
+                    Button { options.mode = value } label: {
                         Text(value.uppercased()).fontWeight(.semibold)
                             .frame(width: 48, height: 30)
-                            .background(mode == value ? Color.indigo : .clear, in: Capsule())
+                            .background(options.mode == value ? Color.indigo : .clear, in: Capsule())
                             .frame(height: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityAddTraits(mode == value ? .isSelected : [])
+                    }.buttonStyle(.plain).accessibilityAddTraits(options.mode == value ? .isSelected : [])
                 }
             }.background { Capsule().fill(.black.opacity(0.35)).frame(height: 32) }
-            ZettelTool("Fit Graph", "arrow.up.left.and.arrow.down.right") { fit += 1 }
-        }.disabled(!ready || payload?.nodes == 0)
+            ZettelTool("Fit Graph", "arrow.up.left.and.arrow.down.right") { options.fit += 1 }
+        }.disabled(!ready || counts.nodes == 0)
     }
 }
 
@@ -130,10 +218,9 @@ private typealias GraphRepresentable = UIViewRepresentable
 private struct GraphWebView: GraphRepresentable {
     let url: URL
     let payload: GraphPayload
-    let mode: String
-    let fit: Int
+    let options: GraphOptions
     let open: (UUID) -> Void
-    let loaded: (Bool) -> Void
+    let loaded: ((Int, Int, Int)?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -180,23 +267,22 @@ private struct GraphWebView: GraphRepresentable {
             let prior = parent
             parent = next
             guard finished else { return }
-            let script: String
-            var arguments: [String: Any] = [:]
-            if displayed != next.payload.id {
-                displayed = next.payload.id
-                script = "window.renderZettelGraph(json, mode)"
-                arguments = ["json": next.payload.json, "mode": next.mode]
-            } else if prior.mode != next.mode {
-                script = "window.setZettelMode(mode)"
-                arguments = ["mode": next.mode]
-            } else if prior.fit != next.fit {
-                script = "window.fitZettelGraph()"
-            } else { return }
-            view.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { [weak self] result in
-                switch result {
-                case .success: self?.parent.loaded(true)
-                case .failure: self?.parent.loaded(false)
-                }
+            let reload = displayed != next.payload.id
+            let options = next.options
+            guard reload || prior.options != options else { return }
+            displayed = next.payload.id
+            let arguments: [String: Any] = [
+                "json": reload ? next.payload.json : "", "mode": options.mode,
+                "hidden": options.hidden.map(\.rawValue), "connected": options.connected, "query": options.query,
+                "focus": prior.options.focus != options.focus, "fit": prior.options.fit != options.fit
+            ]
+            view.callAsyncJavaScript("""
+                return window.updateZettelGraph(json, mode, hidden, connected, query, focus, fit)
+                """, arguments: arguments, in: nil, in: .page) { [weak self] result in
+                guard let self, parent.options == options, displayed == next.payload.id else { return }
+                if case .success(let value) = result, let counts = value as? [Int], counts.count == 3 {
+                    parent.loaded((counts[0], counts[1], counts[2]))
+                } else { parent.loaded(nil) }
             }
         }
 
@@ -207,11 +293,11 @@ private struct GraphWebView: GraphRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            parent.loaded(false)
+            parent.loaded(nil)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            parent.loaded(false)
+            parent.loaded(nil)
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

@@ -108,8 +108,8 @@ final class OrgRoamVaultImporterTests: XCTestCase {
         XCTAssertEqual(node.citationKey, "Key")
         XCTAssertEqual(node.label, card.title)
         XCTAssertTrue(graph.links.contains(.init(source: a, target: card.id)))
-        store.open(a)
-        store.open(node.id)
+        await store.open(a)?.value
+        await store.open(node.id)?.value
         XCTAssertEqual(store.draft?.study?.id, card.id)
         XCTAssertEqual(store.mode, .literature)
         store.travel(back: true)
@@ -123,7 +123,7 @@ final class OrgRoamVaultImporterTests: XCTestCase {
         XCTAssertEqual(try db.zettelGraphData(), graph)
     }
 
-    @MainActor func testReconcileReverseEdgeSourceAndUntitledPreview() throws {
+    @MainActor func testReconcileReverseEdgeSourceAndUntitledPreview() async throws {
         let db = try Database(inMemory: true)
         let topic = Topic(title: "Source")
         try db.insertTopic(topic)
@@ -142,7 +142,7 @@ final class OrgRoamVaultImporterTests: XCTestCase {
         XCTAssertEqual(try db.backlinks(forZettelId: a).map(\.sourceId), [card.id])
         XCTAssertTrue(graph.links.contains(.init(source: source.id, target: card.id)))
         let store = try ZettelWorkspaceStore(database: db, media: media())
-        store.open(card.id)
+        await store.open(card.id)?.value
         XCTAssertEqual(store.draft?.study?.id, card.id)
         XCTAssertEqual(store.mode, .fleeting)
         try db.saveZettelNote(.init(id: card.id, kind: .permanent), validate: false)

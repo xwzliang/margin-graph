@@ -84,3 +84,28 @@ extension Database {
         } onCancel: { work.cancel() }
     }
 }
+
+extension ZettelStudyBridge {
+    static func references(in card: NoteCard) -> [ZettelLinkSyntax.Reference] {
+        ZettelLinkSyntax.references(in: card.notesText + "\n" + card.highlightText)
+            .filter { $0.targetKind == .zettel }
+    }
+
+    static func append(_ note: ZettelNote, to card: inout NoteCard) {
+        guard note.kind == .permanent || note.kind == .literature, note.id != card.id,
+              !references(in: card).contains(where: { $0.targetId == note.id }) else { return }
+        if !card.notesText.isEmpty { card.notesText += "\n\n" }
+        card.notesText += note.orgLink
+    }
+
+    static func linkedNotes(in card: NoteCard, database: Database) throws -> [ZettelNote] {
+        var seen = Set<UUID>()
+        return try references(in: card).compactMap { reference in
+            try Task.checkCancellation()
+            guard let id = reference.targetId, seen.insert(id).inserted,
+                  let note = try database.getZettelNote(id: id),
+                  note.kind == .permanent || note.kind == .literature else { return nil }
+            return note
+        }
+    }
+}

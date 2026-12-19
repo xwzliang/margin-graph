@@ -129,7 +129,9 @@ struct ZettelEditor: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { store.run { try store.deleteNote() } }
         }
-        .sheet(isPresented: $linking) { ZettelLinkPicker(store: store, draft: draft) }
+        .sheet(isPresented: $linking) {
+            ZettelLinkPicker(database: store.database, owner: draft.note) { draft.append($0.orgLink) }
+        }
         .sheet(isPresented: $insertingURL) { URLForm(draft: draft) }
     }
 

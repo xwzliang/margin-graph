@@ -1209,6 +1209,7 @@ struct PDFToolLayout {
 }
 
 struct Reader: View {
+  @Environment(\.zettelNavigation) private var zettelNavigation
   let topic: Topic
   let db: Database
   var initialCard: UUID? = nil
@@ -1791,6 +1792,10 @@ struct Reader: View {
       }, freeform: freeformMapEnabled, zoom: $mapZoom, overviewExpanded: $overviewExpanded, outlineFilter: $outlineFilter
     ).id(map ? layer : nil)
       .environment(\.openURL, OpenURLAction { url in
+        if map, case let .openZettel(id) = DeepLinkHandler.parse(url), let zettelNavigation {
+          zettelNavigation.open(.linked(id))
+          return .handled
+        }
         guard map, case let .openCard(id) = DeepLinkHandler.parse(url) else { return .systemAction }
         store.run { preview = try LinkedDestination(id, db: db) }
         return .handled

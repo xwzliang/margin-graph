@@ -13,7 +13,7 @@ public enum NoteTextLinks {
     private static let regex: NSRegularExpression = {
         let uuid = "[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}"
         let url = "(?:margin-graph|marginnote3app)://note/(\(uuid))"
-        let pattern = "\\[([^\\]\\n]+)\\]\\(\(url)\\)|\(url)(?:[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*([^\\r\\n]+))?"
+        let pattern = "\\[([^\\]\\n]+)\\]\\(\(url)\\)|\(url)(?:[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*((?!\\[\\[id:|margin-graph://zettel/)[^\\r\\n]+))?"
         return try! NSRegularExpression(pattern: pattern, options: .caseInsensitive)
     }()
 
@@ -30,14 +30,27 @@ public enum NoteTextLinks {
         }
     }
 
+    // Zettel references share display and measurement with card references,
+    // but must never create MindMap relationship lines or card-editor ranges.
+    private static func displayLinks(in text: String) -> [(range: NSRange, label: String, url: URL)] {
+        let cards = references(in: text).map { ($0.range, $0.label, DeepLinkHandler.url(forCard: $0.target)) }
+        guard text.contains("[[") || text.localizedCaseInsensitiveContains("://zettel/") else { return cards }
+        let notes = ZettelLinkSyntax.references(in: text).compactMap { ref -> (NSRange, String, URL)? in
+            guard ref.targetKind == .zettel else { return nil }
+            return (ref.range, ref.label.isEmpty ? "Zettel note" : ref.label, ref.url)
+        }
+        let separate = cards.filter { card in !notes.contains { NSIntersectionRange(card.0, $0.0).length > 0 } }
+        return (separate + notes).sorted { $0.0.location < $1.0.location }
+    }
+
     public static func attributed(_ text: String, emphasis: [String] = []) -> AttributedString {
         let source = text as NSString
         var result = AttributedString()
         var offset = 0
-        for reference in references(in: text) {
+        for reference in displayLinks(in: text) {
             result.append(AttributedString(source.substring(with: NSRange(location: offset, length: reference.range.location - offset))))
             var link = AttributedString(reference.label)
-            link.link = DeepLinkHandler.url(forCard: reference.target)
+            link.link = reference.url
             link.foregroundColor = .blue
             link.underlineStyle = .single
             result.append(link)
@@ -61,7 +74,7 @@ public enum NoteTextLinks {
     }
 
     public static func displayText(_ text: String) -> String {
-        let matches = references(in: text)
+        let matches = displayLinks(in: text)
         guard !matches.isEmpty else { return text }
         return replacing(in: text, edits: matches.map { ($0.range, $0.label) })
     }

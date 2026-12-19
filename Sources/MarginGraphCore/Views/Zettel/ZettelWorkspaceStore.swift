@@ -76,6 +76,7 @@ extension FleetingExcerptItem {
 
 public enum ZettelDestination: Sendable {
     case existing(ZettelNote)
+    case linked(UUID)
     case reference(BibTeXEntry, Document?)
     case distill(NoteCard, document: Document? = nil)
     case promote(NoteCard)
@@ -151,14 +152,18 @@ public final class ZettelWorkspaceStore {
         loading?.cancel()
         stopExcerptRead()
         nextExcerpt = nil
-        let savedID = afterSync && draft?.study == nil ? draft?.saved?.id : nil
+        let savedID = afterSync ? draft?.saved?.id : nil
+        let isStudy = draft?.study != nil
         let task = Task { [weak self, database, mode, query, projectID, showLiteratureInPermanent, globalQuery] in
             do {
                 if debounce { try await Task.sleep(for: .milliseconds(150)) }
                 try Task.checkCancellation()
                 let list = try await database.zettelRead { database in
                     var list = Snapshot()
-                    if let savedID { list.saved = try database.getZettelNote(id: savedID) }
+                    if let savedID {
+                        if isStudy { list.study = try database.studyItems(ids: [savedID.uuidString]).first }
+                        else { list.saved = try database.getZettelNote(id: savedID) }
+                    }
                     if !globalQuery.isEmpty || mode == .literature {
                         if !globalQuery.isEmpty { list.projects = try database.zettelProjects() }
                         let page = try database.notesPage(globalQuery.isEmpty ? .literature : .all,
@@ -188,7 +193,9 @@ public final class ZettelWorkspaceStore {
                 }
                 guard !Task.isCancelled, let self else { return }
                 if let savedID, let draft = self.draft, draft.id == savedID, !draft.hasChanges {
-                    if let saved = list.saved {
+                    if let study = list.study {
+                        draft.replaceStudy(study, card: study.card)
+                    } else if let saved = list.saved {
                         draft.note = saved
                         draft.saved = saved
                     } else {
@@ -220,6 +227,7 @@ public final class ZettelWorkspaceStore {
 
     private struct Snapshot: Sendable {
         var saved: ZettelNote?
+        var study: FleetingExcerptItem?
         var results: [ZettelListItem] = []
         var next: Int?
         var notes: [ZettelNote] = []
@@ -366,6 +374,7 @@ public final class ZettelWorkspaceStore {
     public func show(_ destination: ZettelDestination) -> Task<Void, Never>? {
         cancelPreparation()
         switch destination {
+        case .linked(let id): return open(id)
         case .existing(let note):
             if draft?.id != note.id { present(note, saved: true) }
         case .reference(let entry, let book):
@@ -417,17 +426,25 @@ public final class ZettelWorkspaceStore {
         refresh()
     }
 
-    public func open(_ id: UUID) {
-        guard id != draft?.id else { return }
-        run {
-            if let note = try database.getZettelNote(id: id) {
-                present(note, saved: true)
-            } else if let study = try database.studyItems(ids: [id.uuidString]).first {
-                editStudy(study)
-            } else {
-                throw ZettelValidationError(message: "This note is unavailable in the current library.")
+    @discardableResult
+    public func open(_ id: UUID) -> Task<Void, Never>? {
+        cancelPreparation()
+        guard id != draft?.id else { return nil }
+        preparing = Task { [weak self, database] in
+            do {
+                let item = try await database.zettelRead { db -> ZettelListItem in
+                    if let note = try db.getZettelNote(id: id) { return .note(note) }
+                    if let study = try db.studyItems(ids: [id.uuidString]).first { return .study(study) }
+                    throw ZettelValidationError(message: "This note is unavailable in the current library.")
+                }
+                guard !Task.isCancelled, let self else { return }
+                preparing = nil
+                present(item.note, saved: true, study: item.study)
+            } catch {
+                if !Task.isCancelled { self?.error = error.localizedDescription }
             }
         }
+        return preparing
     }
 
     private enum Direction { case back, forward }
@@ -639,12 +656,7 @@ public final class ZettelWorkspaceStore {
     }
 
     func candidates(for note: ZettelNote, query: String) async throws -> [ZettelNote] {
-        let matches = try await Task.detached(priority: .userInitiated) { [database] in
-            let notes = try database.linkableZettelNotes(for: note, projectId: note.projectId)
-            return query.isEmpty ? notes : notes.filter(ZettelSearchMatcher(query: query).matches)
-        }.value
-        try Task.checkCancellation()
-        return matches
+        try await database.zettelCandidates(for: note, query: query)
     }
 
     public func importVault(_ url: URL) async {

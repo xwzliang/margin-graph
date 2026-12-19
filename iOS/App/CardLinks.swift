@@ -263,6 +263,7 @@ struct TextLinksEditor: View {
   @Binding var card: NoteCard
   let db: Database
   var showsDone = true
+  let openNote: (ZettelNote) -> Void
   let open: (UUID) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var picking: Selection?
@@ -281,6 +282,9 @@ struct TextLinksEditor: View {
 
   var body: some View {
     Form {
+      Section("Zettelkasten") {
+        StudyZettelLinks(card: card, add: { ZettelStudyBridge.append($0, to: &card) }, open: openNote)
+      }
       if !LinkField.notes.editable(card) {
         Text(
           "Use Formatted notes to change links inside styled text. You can still open them here.")

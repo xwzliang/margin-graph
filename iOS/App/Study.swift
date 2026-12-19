@@ -864,6 +864,7 @@ struct Editor: View {
   let cards: [NoteCard]
   let db: Database
   let layer: UUID?
+  @Environment(\.zettelNavigation) private var zettelNavigation
   var linksOnly = false
   var wideComments = false
   @State var relations: LinkDraft
@@ -898,7 +899,11 @@ struct Editor: View {
     if let original, original.title == card.title, linksOnly || MindMapLayers.isAnchor(original) { return true }
     return titleValidation.isValid
   }
-  func commit(delete: Bool = false, opening: UUID? = nil, textLink: Bool = false) {
+  private func openNote(_ note: ZettelNote) {
+    commit(note: note)
+  }
+
+  func commit(delete: Bool = false, opening: UUID? = nil, textLink: Bool = false, note: ZettelNote? = nil) {
     if !delete && !canSave {
       error = titleValidation.errorMessage
       return
@@ -925,6 +930,7 @@ struct Editor: View {
       try changed(change)
       if let opening { follow(opening) }
       dismiss()
+      if let note { zettelNavigation?.open(.existing(note)) }
     } catch { self.error = error.localizedDescription }
   }
   private var wantsInlineComments: Bool {
@@ -1019,7 +1025,7 @@ struct Editor: View {
 
   @ViewBuilder private var editorContent: some View {
     if linksOnly {
-      TextLinksEditor(card: $card, db: db, showsDone: false) { commit(opening: $0, textLink: true) }
+      TextLinksEditor(card: $card, db: db, showsDone: false, openNote: openNote) { commit(opening: $0, textLink: true) }
     } else {
       Form {
         Section {
@@ -1134,7 +1140,15 @@ struct Editor: View {
             LabeledContent("Card links", value: String(relations.links.count))
           }.accessibilityLabel("Card links")
           NavigationLink {
-            TextLinksEditor(card: $card, db: db) { commit(opening: $0, textLink: true) }
+            TextLinksEditor(card: $card, db: db, openNote: openNote) { commit(opening: $0, textLink: true) }
+              .onAppear {
+                // Flush rich edits before appending a link to the backing text.
+                do { try finishInlineComments() }
+                catch { self.error = error.localizedDescription }
+              }
+              .onDisappear {
+                if wantsInlineComments && inlineDraft == nil { inlineDraft = NoteDraft(card: card) }
+              }
           } label: {
             LabeledContent("Text links", value: String(LinkField.allCases.reduce(0) {
               $0 + $1.references(card).count

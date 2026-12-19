@@ -12,10 +12,20 @@
     #graph { position: relative; touch-action: none; }
     #empty { position: absolute; inset: 0; align-content: center; text-align: center; color: #b4b6d6; padding: 20px; }
     #empty strong { display: block; font-size: 19px; color: white; margin-bottom: 8px; }
-    #label { position: absolute; pointer-events: none; box-sizing: border-box; white-space: pre-wrap;
-      max-width: min(340px, 90%); max-height: 40%; overflow: hidden; overflow-wrap: anywhere;
-      border: 1px solid #ffffff25; border-radius: 10px; padding: 8px 12px; background: #202139f5;
-      line-height: 1.4; box-shadow: 0 4px 16px #07071166; }
+    #label { position: absolute; box-sizing: border-box; width: min(296px, 100% - 16px);
+      max-height: calc(100% - 16px); overflow: auto; overflow-wrap: anywhere; padding: 13px 16px 8px;
+      border-radius: 14px; color: #1f1e1b; background: #fcf9f2; box-shadow: 0 6px 18px #04041355; }
+    #kind, #source { display: inline-block; font-size: 12px; padding: 4px 8px; max-width: 85%;
+      border-radius: 12px; background: #e0ede8; color: #196663; text-transform: capitalize; font-weight: 600; }
+    #source { background: #efe9de; color: #6e6659; text-transform: none; margin-top: 5px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+    #source:empty { display: none; }
+    #title { margin: 8px 0 2px; font: 600 17px/1.28 ui-serif, Georgia, serif;
+      display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    #degrees { color: #6e6659; font-size: 13px; margin-top: 9px; }
+    button { font: 600 14px -apple-system, sans-serif; border: none; color: #196663;
+      background: transparent; cursor: pointer; min-height: 44px; padding: 0; }
+    #done { float: right; color: #6e6659; }
   </style>
   <script defer src="force-graph.min.js"></script>
   <script defer src="3d-force-graph.min.js"></script>
@@ -25,6 +35,13 @@
   <canvas id="stars" aria-hidden="true"></canvas>
   <div id="graph"></div>
   <div id="empty" hidden><strong>No notes to map yet</strong>Save a Permanent or Literature note to see it here.</div>
-  <div id="label" hidden></div>
+  <aside id="label" hidden>
+    <span id="kind"></span>
+    <div id="title"></div>
+    <span id="source"></span>
+    <div id="degrees"></div>
+    <button id="open">Open in Notes</button>
+    <button id="done">Close</button>
+  </aside>
 </body>
 </html>

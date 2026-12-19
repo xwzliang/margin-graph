@@ -6,6 +6,9 @@
   const stars = document.getElementById('stars');
   const state = window.__zettelGraphState = { mode: '2d', nodeCount: 0, linkCount: 0 };
   let graph, data, hover, resizeFrame;
+  const colors = { permanent: '#63dbf9', literature: '#ffb36c', study: '#71e3bb', fleeting: '#ce9bff' };
+  let original, filterKey, query = '', matches = new Set(), adjacent = new Set();
+  let best, pendingFocus, fadeFrame, leaveTimer, lastTap, pinned, interacted;
   let neighbors = new Map();
 
   function resize() {
@@ -23,8 +26,9 @@
     }
     if (graph) {
       graph.width(w).height(h);
-      highlight(null);
-      fit(0);
+      if (pinned && hover && state.mode === '2d') graph.centerAt(hover.x, hover.y, 0);
+      else fit(0);
+      if (hover) placePreview(hover);
     }
   }
 
@@ -48,30 +52,159 @@
     }
   }
 
+  function filter(hidden, connected) {
+    let nodes = original.nodes.filter(n => !hidden.includes(n.kind));
+    neighbors = new Map(nodes.map(n => [n.id, new Set()]));
+    const links = original.links.filter(l => neighbors.has(l.source) && neighbors.has(l.target));
+    const incoming = new Map(), outgoing = new Map();
+    for (const {source, target} of links) {
+      neighbors.get(source).add(target);
+      neighbors.get(target).add(source);
+      outgoing.set(source, (outgoing.get(source) || 0) + 1);
+      incoming.set(target, (incoming.get(target) || 0) + 1);
+    }
+    if (connected) nodes = nodes.filter(n => neighbors.get(n.id).size);
+    data = { links, nodes: nodes.map(n => ({
+      ...n, incoming: incoming.get(n.id) || 0, outgoing: outgoing.get(n.id) || 0
+    })) };
+  }
+
+  function search(text) {
+    query = text.trim().toLocaleLowerCase();
+    matches = new Set();
+    adjacent = new Set();
+    pendingFocus = best = null;
+    let score = Infinity;
+    if (query) {
+      const terms = query.split(/\s+/);
+      for (const node of data.nodes) {
+        const title = node.label.toLocaleLowerCase();
+        const fields = [title, node.citationKey, node.source].join(' ').toLocaleLowerCase();
+        if (!terms.every(term => fields.includes(term))) continue;
+        matches.add(node.id);
+        for (const id of neighbors.get(node.id)) adjacent.add(id);
+        const rank = title === query ? 0 : title.startsWith(query) ? 1 : title.includes(query) ? 2 : 3;
+        if (rank < score) { best = node.id; score = rank; }
+      }
+    }
+    for (const id of matches) adjacent.delete(id);
+    state.matches = [...matches];
+    state.neighbors = [...adjacent];
+    state.best = best;
+  }
+
+  function brightness(node) {
+    if (node === hover || matches.has(node.id)) return 1;
+    if (hover && neighbors.get(hover.id).has(node.id)) return 0.8;
+    if (query) return adjacent.has(node.id) ? 0.57 : 0.12;
+    return hover ? 0.27 : 1;
+  }
+
+  function tint(color, factor) {
+    if (factor === 1) return color;
+    const value = parseInt(color.slice(1), 16);
+    const mix = (shift, base) => Math.round(base + (((value >> shift) & 255) - base) * factor);
+    return 'rgb(' + [mix(16, 16), mix(8, 16), mix(0, 32)].join(',') + ')';
+  }
+
   function nodeColor(node) {
     if (hover === node) return '#ffffff';
-    if (hover && !neighbors.get(hover.id).has(node.id)) return '#46476a';
-    return node.kind === 'permanent' ? '#63dbf9' : '#ffb36c';
+    return tint(matches.has(node.id) ? '#fff0a8' : colors[node.kind], node.light ?? brightness(node));
   }
 
   function linkColor(link) {
-    if (!hover) return '#747ba8';
-    return link.source === hover || link.target === hover ? '#f6f4ff' : '#30314c';
+    if (hover && (link.source === hover || link.target === hover)) return '#dedff4';
+    return tint('#747ba8', Math.min(link.source.light ?? 1, link.target.light ?? 1));
   }
 
-  function highlight(node) {
+  function fade() {
+    cancelAnimationFrame(fadeFrame);
+    if (!graph) return;
+    const nodes = graph.graphData().nodes;
+    for (const n of nodes) { n.start = n.light ?? 1; n.end = brightness(n); }
+    const start = performance.now();
+    function step(now) {
+      const t = Math.min(1, (now - start) / 180);
+      for (const n of nodes) n.light = n.start + (n.end - n.start) * t;
+      graph.nodeColor(nodeColor).linkColor(linkColor);
+      if (t < 1) fadeFrame = requestAnimationFrame(step);
+    }
+    fadeFrame = requestAnimationFrame(step);
+  }
+
+  function placePreview(node) {
+    const p = graph.graph2ScreenCoords(node.x, node.y, node.z);
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+    const w = label.offsetWidth, h = label.offsetHeight;
+    const width = host.clientWidth, height = host.clientHeight;
+    const above = p.y >= h + 28;
+    const beside = !above && p.y + h + 28 > height && Math.max(p.x, width - p.x) >= w + 28;
+    const x = beside ? (p.x > width / 2 ? p.x - w - 20 : p.x + 20) : p.x - w / 2;
+    const y = beside ? p.y - h / 2 : above ? p.y - h - 20 : p.y + 20;
+    const clamp = (value, max) => Math.round(Math.max(8, Math.min(max - 8, value))) + 'px';
+    label.style.left = clamp(x, width - w);
+    label.style.top = clamp(y, height - h);
+  }
+
+  function highlight(node, pin = false) {
+    clearTimeout(leaveTimer);
+    pinned = pin;
     if (hover === node) return;
     hover = node;
-    graph.nodeColor(nodeColor).linkColor(linkColor);
+    fade();
     label.hidden = !node;
     if (!node) return;
-    // Both libraries normally put labels into innerHTML. Abstracts are plain text.
-    label.textContent = node.label || 'Untitled note';
-    const p = graph.graph2ScreenCoords(node.x, node.y, node.z);
-    const clamp = (value, max) => Math.max(6, Math.min(max - 6, value)) + 'px';
-    label.style.left = clamp(p.x - label.offsetWidth / 2, host.clientWidth - label.offsetWidth);
-    label.style.top = clamp(p.y > label.offsetHeight + 32 ? p.y - label.offsetHeight - 24 : p.y + 24,
-      host.clientHeight - label.offsetHeight);
+    // Never interpolate imported abstracts into HTML.
+    document.getElementById('title').textContent = node.label || 'Untitled note';
+    document.getElementById('kind').textContent = node.kind;
+    document.getElementById('source').textContent = node.citationKey || node.source || '';
+    document.getElementById('degrees').textContent = node.incoming +
+      (node.incoming === 1 ? ' backlink · ' : ' backlinks · ') + node.outgoing + ' outgoing';
+    placePreview(node);
+  }
+
+  function onHover(node) {
+    if (pinned || press || !matchMedia('(hover: hover)').matches) return;
+    clearTimeout(leaveTimer);
+    if (node) highlight(node);
+    else leaveTimer = setTimeout(() => highlight(null), 340);
+  }
+
+  function open(node) {
+    if (node) window.webkit.messageHandlers.zettelGraph.postMessage({ type: 'openNode', id: node.id });
+  }
+  label.addEventListener('pointerenter', () => clearTimeout(leaveTimer));
+  label.addEventListener('pointerleave', () => onHover(null));
+  document.getElementById('open').onclick = () => open(hover);
+  document.getElementById('done').onclick = () => highlight(null);
+
+  // Draw priority labels first. Reserve screen rectangles, not world-space
+  // widths, so adjacent hubs cannot print over one another when zoomed out.
+  function labels(ctx, scale) {
+    if (hover) placePreview(hover);
+    const boxes = [];
+    const nodes = graph.graphData().nodes;
+    const priority = n => n === hover ? 3 : matches.has(n.id) ? 2 : neighbors.get(n.id).size >= 3 ? 1 : 0;
+    const visible = nodes.filter(n => (scale >= 1.4 || priority(n)) && brightness(n) >= 0.5);
+    visible.sort((a, b) => priority(b) - priority(a));
+    ctx.save();
+    ctx.font = (12 / scale) + 'px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const n of visible) {
+      const p = graph.graph2ScreenCoords(n.x, n.y);
+      const y = p.y + 5 * scale + 12;
+      if (y < 8 || y > host.clientHeight - 8 || p.x < 0 || p.x > host.clientWidth) continue;
+      const limit = scale >= 1.4 ? 64 : 24;
+      let text = Array.from(n.label.replace(/\s+/g, ' '));
+      text = text.length > limit ? text.slice(0, limit).join('') + '…' : text.join('');
+      const half = ctx.measureText(text).width * scale / 2 + 5;
+      if (boxes.some(b => Math.abs(y - b.y) < 18 && Math.abs(p.x - b.x) < half + b.half)) continue;
+      boxes.push({ x: p.x, y, half });
+      ctx.fillStyle = priority(n) >= 2 ? '#fff8dc' : '#cacbe1';
+      ctx.fillText(text, n.x, n.y + 5 + 12 / scale);
+    }
+    ctx.restore();
   }
 
   // These library versions dispatch clicks against the previous animation
@@ -79,11 +212,15 @@
   // Resolve short, single-pointer taps at their actual screen coordinates.
   let press;
   host.addEventListener('pointerdown', event => {
+    interacted = true;
     press = event.isPrimary && event.button === 0 ? event : null;
   }, true);
   host.addEventListener('pointercancel', () => { press = null; }, true);
   host.addEventListener('pointermove', event => {
-    if (press && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > 7) press = null;
+    if (press && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > 7) {
+      press = lastTap = null;
+      highlight(null);
+    }
   }, true);
   host.addEventListener('pointerup', event => {
     if (!graph || !press || event.pointerId !== press.pointerId) return;
@@ -104,15 +241,22 @@
         target = node;
       }
     }
-    if (target) {
-      highlight(target);
-      window.webkit.messageHandlers.zettelGraph.postMessage({ type: 'openNode', id: target.id });
+    if (!target) { highlight(null); lastTap = null; return; }
+    if (event.pointerType === 'mouse' ||
+        (lastTap?.id === target.id && event.timeStamp - lastTap.time < 400)) {
+      open(target);
+    } else {
+      highlight(target, true);
+      lastTap = { id: target.id, time: event.timeStamp };
     }
   }, true);
+  host.addEventListener('wheel', () => { interacted = true; highlight(null); }, true);
 
   function dispose() {
     if (!graph) return;
-    press = null;
+    press = lastTap = null;
+    cancelAnimationFrame(fadeFrame);
+    clearTimeout(leaveTimer);
     graph.pauseAnimation();
     const renderer = graph.renderer?.();
     graph.controls?.().dispose?.();
@@ -124,6 +268,7 @@
     graph = null;
     host.replaceChildren();
     hover = null;
+    pinned = false;
     label.hidden = true;
   }
 
@@ -134,6 +279,9 @@
     state.nodeCount = data.nodes.length;
     state.linkCount = data.links.length;
     empty.hidden = !!state.nodeCount;
+    empty.querySelector('strong').textContent = original.nodes.length ? 'No nodes match these filters' : 'No notes to map yet';
+    empty.lastChild.textContent = original.nodes.length ? 'Try another kind or turn off Connected only.' :
+      'Save a Permanent or Literature note to see it here.';
     if (!state.nodeCount) return;
     if (!graph) {
       graph = three ? ForceGraph3D({ rendererConfig: { alpha: true, antialias: true } })(host)
@@ -142,40 +290,80 @@
         .backgroundColor('rgba(16,16,32,0)').nodeRelSize(5)
         .nodeLabel(() => '').linkLabel(() => '').nodeColor(nodeColor).linkColor(linkColor)
         .linkDirectionalArrowLength(3.5).linkDirectionalArrowRelPos(0.74)
-        .onNodeHover(highlight).onBackgroundClick(() => highlight(null))
+        .onNodeHover(onHover)
         .warmupTicks(12).cooldownTicks(80);
-      if (three) graph.showNavInfo(false).nodeResolution(20).nodeOpacity(1).linkOpacity(0.8);
-      else graph.linkWidth(1.2).onZoom(() => highlight(null));
+      if (three) {
+        graph.showNavInfo(false).nodeResolution(16).nodeOpacity(1).linkOpacity(0.8);
+        graph.controls().addEventListener('change', () => { if (hover) placePreview(hover); });
+      }
+      else graph.linkWidth(1.2).onRenderFramePost(labels);
       graph.d3Force('link').distance(58);
     }
     highlight(null);
     // The force engines replace endpoint IDs with objects and mutate coordinates.
     // Never pass a 2D simulation's nodes to Three.js, or vice versa.
     let initial = true;
+    interacted = false;
     const active = graph;
     graph.onEngineTick(() => {
+      if (hover && three && active === graph) placePreview(hover);
       if (initial && active === graph) {
         initial = false;
         fit(0);
+        if (pendingFocus) focusBest();
       }
+    }).onEngineStop(() => {
+      if (active !== graph) return;
+      if (!interacted) fit(220);
+      else if (!three && pinned && hover?.id === best) graph.centerAt(hover.x, hover.y, 220);
     }).graphData({
-      nodes: data.nodes.map(node => ({ ...node })),
+      nodes: data.nodes.map((node, index) => {
+        const copy = { ...node, light: brightness(node) };
+        if (!three) {
+          // Stable ID order and golden-angle seeds also cover isolated nodes.
+          const angle = index * Math.PI * (3 - Math.sqrt(5)), radius = 10 * Math.sqrt(index);
+          copy.x = radius * Math.cos(angle);
+          copy.y = radius * Math.sin(angle);
+        }
+        return copy;
+      }),
       links: data.links.map(link => ({ ...link }))
     });
   }
 
-  window.renderZettelGraph = (json, mode) => {
-    data = JSON.parse(json);
-    neighbors = new Map(data.nodes.map(n => [n.id, new Set()]));
-    for (const {source, target} of data.links) {
-      neighbors.get(source).add(target);
-      neighbors.get(target).add(source);
+  function focusBest() {
+    const n = graph.graphData().nodes.find(n => n.id === best);
+    // WebKit can deliver Return before the engine has its first coordinates.
+    pendingFocus = !n || !Number.isFinite(n.x) || !Number.isFinite(n.y);
+    if (pendingFocus) return;
+    interacted = true;
+    if (state.mode === '2d') graph.centerAt(n.x, n.y, 380).zoom(2.5, 380);
+    highlight(n, true);
+  }
+
+  window.updateZettelGraph = (json, mode, hidden, connected, text, focus, reset) => {
+    const key = JSON.stringify([hidden.sort(), connected]);
+    const changed = json || key !== filterKey;
+    if (json) original = JSON.parse(json);
+    if (changed) {
+      filterKey = key;
+      filter(hidden, connected);
     }
-    render(mode);
+    const rebuild = changed || mode !== state.mode;
+    if (rebuild || text.trim().toLocaleLowerCase() !== query) {
+      highlight(null);
+      search(text);
+      if (rebuild) render(mode);
+      else fade();
+    }
+    if (reset) { pendingFocus = false; highlight(null); fit(); }
+    if (focus && best && graph) focusBest();
+    return [state.nodeCount, state.linkCount, matches.size];
   };
+  window.renderZettelGraph = (json, mode) => window.updateZettelGraph(json, mode, [], false, '');
   window.setZettelMode = render;
   window.fitZettelGraph = () => fit();
-  host.addEventListener('pointerleave', () => { if (graph) highlight(null); });
+  host.addEventListener('pointerleave', () => onHover(null));
   const observer = new ResizeObserver(() => {
     cancelAnimationFrame(resizeFrame);
     resizeFrame = requestAnimationFrame(resize);

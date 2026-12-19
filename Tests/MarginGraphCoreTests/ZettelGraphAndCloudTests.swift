@@ -221,7 +221,7 @@ extension ZettelGraphAndCloudTests {
         let store = try ZettelWorkspaceStore(database: db, media: MediaStorage(directoryURL: library.media))
         var note = ZettelNote(kind: .permanent, title: "Ideas grow through repeated revision")
         try db.saveZettelNote(note)
-        store.open(note.id)
+        await store.open(note.id)?.value
         await store.refresh().value
         NotificationCenter.default.post(name: .zettelVaultDidRefresh, object: try Database(inMemory: true))
         XCTAssertEqual(store.graphRevision, 0)
@@ -260,3 +260,121 @@ extension ZettelGraphAndCloudTests {
     }
 }
 #endif
+
+extension ZettelGraphAndCloudTests {
+    @MainActor func testGraphFiltersAndOneHopSearchInBothModes() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let url = try XCTUnwrap(ZettelGraphResources.index)
+        web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        for _ in 0..<200 where web.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        let json = """
+            {"nodes":[{"id":"a","label":"An inlet","kind":"permanent"},
+                      {"id":"b","label":"Inlet","kind":"literature","citationKey":"Sea24"},
+                      {"id":"c","label":"A tributary","kind":"study"},
+                      {"id":"d","label":"Downstream","kind":"permanent"},
+                      {"id":"e","label":"Unlinked","kind":"fleeting"}],
+             "links":[{"source":"a","target":"b"},{"source":"b","target":"c"},{"source":"c","target":"d"}]}
+            """
+        for mode in ["2d", "3d"] {
+            let result = try await web.callAsyncJavaScript("""
+                const update = (hidden, connected, query) =>
+                    updateZettelGraph('', mode, hidden, connected, query, false, false).join(',')
+                const counts = updateZettelGraph(json, mode, [], true, 'INLET', false, false)
+                const state = window.__zettelGraphState
+                const values = [counts.join(','), state.matches.join(','), state.neighbors.join(','), state.best]
+                values.push(update([], false, 'sea24'), state.neighbors.sort().join(','))
+                values.push(update(['study'], true, ''), update(['literature','study'], true, ''))
+                values.push(update(['fleeting'], false, ''), update(['permanent'], false, ''))
+                return values
+                """, arguments: ["json": json, "mode": mode], in: nil, contentWorld: .page)
+            XCTAssertEqual(result as? [String], ["4,3,2", "a,b", "c", "b", "5,3,1", "a,c",
+                                                 "2,1,0", "0,0,0", "4,3,0", "3,1,0"])
+        }
+    }
+
+    @MainActor func testLargeGraphFocusAndPreviewBounds() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 375, height: 245))
+        let url = try XCTUnwrap(ZettelGraphResources.index)
+        web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        for _ in 0..<200 where web.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        let value = try await web.evaluateJavaScript("""
+            (() => {
+                const nodes = Array.from({length: 640}, (_, id) =>
+                    ({id: String(id), label: 'Observation ' + id, kind: id % 2 ? 'permanent' : 'study'}))
+                const links = nodes.slice(1).map((n, i) => ({source: String(i), target: n.id}))
+                const counts = updateZettelGraph(JSON.stringify({nodes, links}), '2d', [], true, 'Observation 639', true, false)
+                const r = document.getElementById('label').getBoundingClientRect()
+                const inside = r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight
+                return [counts.join(','), window.__zettelGraphState.best, String(inside)]
+            })()
+            """)
+        XCTAssertEqual(value as? [String], ["640,639,1", "639", "true"])
+    }
+
+    func testContextKeepsTheReferenceLineAndResolvesMultipleTokens() {
+        let a = UUID(), b = UUID()
+        func context(_ text: String) -> String {
+            ZettelConnection.context(in: text, target: b) { id in
+                id == a ? "A lake" : id == b ? "The reeds" : nil
+            }
+        }
+        XCTAssertEqual(context(""), "")
+        XCTAssertEqual(context("[[id:bad]]\n[[id:\(a)]]"), "")
+        XCTAssertEqual(context("Unrelated\n🐦 [[id:\(a)]] by [[id:\(b)][stale]] and [[id:\(UUID())]].\r\nEnd"),
+                       "🐦 A lake by The reeds and Unavailable note.")
+        let long = context(String(repeating: "🪶", count: 200) + " margin-graph://zettel/\(b)")
+        XCTAssertTrue(long.hasPrefix("…"))
+        XCTAssertTrue(long.hasSuffix("The reeds"))
+        XCTAssertFalse(long.contains(b.uuidString))
+    }
+
+    @MainActor func testStudyLinksResolveNavigateAndSupplyContextInBothDirections() async throws {
+        let (library, _) = try peer(VaultCloud())
+        let db = library.db
+        let topic = Topic(title: "Fieldwork")
+        try db.insertTopic(topic)
+        let target = ZettelNote(kind: .permanent, title: "Migration follows the changing seasons")
+        let related = ZettelNote(kind: .literature, title: "Surveys reveal a changing climate",
+                                 body: "Intro\nSee [[id:\(target.id)][old]] for evidence.")
+        for note in [target, related] { try db.saveZettelNote(note) }
+        var card = NoteCard(topicId: topic.id, title: "Evidence", notesText: "Observations")
+        ZettelStudyBridge.append(target, to: &card)
+        ZettelStudyBridge.append(target, to: &card)
+        ZettelStudyBridge.append(.init(kind: .fleeting), to: &card)
+        XCTAssertEqual(card.notesText, "Observations\n\n" + target.orgLink)
+        XCTAssertEqual(NoteTextLinks.displayText(card.notesText), "Observations\n\n" + target.title)
+        XCTAssertEqual(NoteTextLinks.attributed(card.notesText).runs.compactMap(\.link),
+                       [DeepLinkHandler.url(forZettel: target.id)])
+        XCTAssertTrue(NoteTextLinks.connections(in: [card]).isEmpty)
+        try db.insertCard(card)
+        let excerpt = NoteCard(topicId: topic.id, highlightText: "See [[id:\(target.id)]] here.")
+        try db.insertCard(excerpt)
+        let graph = try db.zettelGraphData()
+        XCTAssertEqual(Set(graph.nodes.filter { $0.kind == .study }.map(\.id)), [card.id, excerpt.id])
+        XCTAssertEqual(Set(graph.links.map(\.source)), [card.id, excerpt.id, related.id])
+        XCTAssertTrue(graph.links.allSatisfy { $0.target == target.id })
+        let back = try await db.zettelRead { try $0.zettelConnections(for: target, study: false, backwards: true) }
+        XCTAssertEqual(back.count, 3)
+        XCTAssertEqual(back.first { $0.id == card.id }?.source, "Fieldwork")
+        XCTAssertEqual(back.first { $0.id == card.id }?.snippet, "Observations · " + target.title)
+        let legacy = DeepLinkHandler.url(forCard: card.id).absoluteString + "\n\n" + target.orgLink
+        XCTAssertEqual(NoteTextLinks.attributed(legacy).runs.compactMap(\.link),
+                       [DeepLinkHandler.url(forCard: card.id), DeepLinkHandler.url(forZettel: target.id)])
+        XCTAssertEqual(back.first { $0.id == excerpt.id }?.snippet, "See \(target.title) here.")
+        XCTAssertEqual(back.first { $0.id == related.id }?.snippet, "See \(target.title) for evidence.")
+        let forward = try db.zettelConnections(for: related, study: false, backwards: false)
+        XCTAssertEqual(forward.first?.snippet, "See \(target.title) for evidence.")
+        let links = try await db.zettelRead { [card] in try ZettelStudyBridge.linkedNotes(in: card, database: $0) }
+        #if os(iOS)
+        let media = MediaStorage(library: Library(stagingIn: library.media))
+        #else
+        let media = try MediaStorage(directoryURL: library.media)
+        #endif
+        let store = ZettelWorkspaceStore(database: db, media: media)
+        let navigation = ZettelNavigation(database: db) { store.show($0) }
+        navigation.open(.existing(try XCTUnwrap(links.first)))
+        XCTAssertEqual(store.draft?.id, target.id)
+        await store.show(.linked(card.id))?.value
+        XCTAssertEqual(store.draft?.study?.id, card.id)
+    }
+}

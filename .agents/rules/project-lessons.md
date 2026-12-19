@@ -5334,3 +5334,25 @@ file integrity even when an older catalog has the wrong count.
 - **Rule** — In `MediaStorage.extractImageData(from:)`, inspect both
   direct `Data` objects and dictionary values (`dict["NS.data"]` first,
   then other `Data` values) inside `$objects`.
+
+### Graph search and Study links
+
+- Apply kind filters before counting degree or hiding orphans. Search
+  changes emphasis on the current graph. Rebuilding its force simulation
+  at each keystroke moves the targets. Keep immutable ID endpoints apart
+  from the node objects mutated by the two rendering engines.
+- Return can reach WebKit before a force tick assigns coordinates. A
+  missing x makes centerAt a getter and breaks the following zoom call.
+  Seed 2D nodes in stable order and wait for finite coordinates before
+  focusing. Measure the preview inside the canvas after layout. In a
+  short landscape window place it beside the node to preserve double tap.
+- The graph and the workspace can both expose a Permanent button in
+  XCTest. Give graph filters distinct identifiers and hide the covered
+  workspace. Route the existing Notes Find command to the visible field.
+- A Study card owns its outgoing Zettel references in notes or excerpt
+  text. Search both FTS columns, then parse the actual tokens in a read
+  snapshot. Resolve titles before trimming snippets. Keep these links
+  out of the MindMap's derived card-to-card layout edges.
+- Undo in Study can leave the retained Notes editor showing an old
+  link. On return, reload the saved card and its source metadata with
+  the list snapshot. Only replace a still-selected, clean draft.

@@ -9,7 +9,9 @@ struct NoteLinkEditor: View {
         var range: NSRange?
         var removed = false
     }
-    let card: NoteCard
+    private let original: NoteCard
+    @State private var card: NoteCard
+    @Environment(\.zettelNavigation) private var navigation
     let candidates: [NoteCard]
     let onSave: (NoteCard) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -17,7 +19,8 @@ struct NoteLinkEditor: View {
     @State private var query = ""
 
     init(card: NoteCard, candidates: [NoteCard], onSave: @escaping (NoteCard) -> Void) {
-        self.card = card
+        original = card
+        _card = State(initialValue: card)
         self.candidates = candidates
         self.onSave = onSave
         _entries = State(initialValue: [card.highlightText, card.notesText].enumerated().flatMap { field, text in
@@ -39,7 +42,11 @@ struct NoteLinkEditor: View {
             Text("Note Links").font(.headline)
             Text("Edit the title and destination, or find a note below. Links can also point to a note in another notebook using its copied link.").font(.caption)
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
+                    StudyZettelLinks(card: card, add: { ZettelStudyBridge.append($0, to: &card) }) { note in
+                        save()
+                        navigation?.open(.existing(note))
+                    }.disabled(invalid)
                     ForEach($entries) { $entry in
                         if !entry.removed {
                             VStack(alignment: .leading) {
@@ -70,26 +77,34 @@ struct NoteLinkEditor: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    var updated = card
-                    var fields = [card.highlightText, card.notesText]
-                    for field in 0...1 {
-                        let edits = entries.filter { $0.field == field && $0.range != nil }.map { entry in
-                            (range: entry.range!, replacement: entry.removed ? "" : NoteTextLinks.markup(label: entry.label, target: target(entry.destination)!))
-                        }
-                        fields[field] = NoteTextLinks.replacing(in: fields[field], edits: edits)
-                    }
-                    for entry in entries where entry.range == nil && !entry.removed {
-                        if !fields[entry.field].isEmpty { fields[entry.field] += "\n\n" }
-                        fields[entry.field] += NoteTextLinks.markup(label: entry.label, target: target(entry.destination)!)
-                    }
-                    updated.highlightText = fields[0]
-                    updated.notesText = fields[1]
-                    onSave(updated)
-                    dismiss()
-                }.keyboardShortcut(.defaultAction)
-                    .disabled(entries.contains { !$0.removed && target($0.destination) == nil })
+                Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(invalid)
             }
         }.padding(20).frame(width: 520)
+    }
+
+    private var invalid: Bool {
+        entries.contains { !$0.removed && target($0.destination) == nil }
+    }
+
+    private func save() {
+        var updated = card
+        var fields = [card.highlightText, card.notesText]
+        for field in 0...1 {
+            let edits = entries.filter { $0.field == field && $0.range != nil }.map { entry in
+                (range: entry.range!, replacement: entry.removed ? "" : NoteTextLinks.markup(label: entry.label, target: target(entry.destination)!))
+            }
+            fields[field] = NoteTextLinks.replacing(in: fields[field], edits: edits)
+        }
+        for entry in entries where entry.range == nil && !entry.removed {
+            if !fields[entry.field].isEmpty { fields[entry.field] += "\n\n" }
+            fields[entry.field] += NoteTextLinks.markup(label: entry.label, target: target(entry.destination)!)
+        }
+        updated.highlightText = fields[0]
+        updated.notesText = fields[1]
+        if updated != original {
+            updated.updatedAt = Date()
+            onSave(updated)
+        }
+        dismiss()
     }
 }

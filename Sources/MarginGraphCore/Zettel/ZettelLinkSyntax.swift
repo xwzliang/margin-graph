@@ -73,3 +73,57 @@ public enum ZettelLinkSyntax {
         return result
     }
 }
+
+extension ZettelNote {
+    var orgLink: String {
+        let label = (title.isEmpty ? String(body.prefix(64)) : title)
+            .replacingOccurrences(of: "]", with: "）")
+            .split(whereSeparator: \.isNewline).joined(separator: " ")
+        return ZettelLinkSyntax.orgLink(id: id, label: label)
+    }
+}
+
+struct ZettelConnection: Identifiable, Sendable {
+    let id: UUID
+    let title: String
+    let icon: String
+    let source: String?
+    let snippet: String
+
+    // Slice only after resolving every token on the line. Cutting a raw
+    // UTF-16 range first can expose half an ID or split a composed character.
+    static func context(in text: String, target: UUID, resolve: (UUID) throws -> String?) rethrows -> String {
+        var previous = ""
+        for line in text.split(whereSeparator: \.isNewline) {
+            defer { previous = String(line) }
+            let string = String(line)
+            guard string.localizedCaseInsensitiveContains(target.uuidString) else { continue }
+            let refs = ZettelLinkSyntax.references(in: string)
+            guard let hit = refs.first(where: { $0.targetId == target }) else { continue }
+            var before = "", after = ""
+            let raw = string as NSString
+            var offset = 0
+            for ref in refs {
+                let gap = raw.substring(with: NSRange(location: offset, length: ref.range.location - offset))
+                let fallback = ref.label.isEmpty ? (ref.targetId == nil ? ref.url.absoluteString : "Unavailable note") : ref.label
+                let label = try ref.targetId.flatMap(resolve) ?? fallback
+                if ref.range.location < hit.range.location { before += gap + label }
+                else if ref.range == hit.range { before += gap; after += label }
+                else { after += gap + label }
+                offset = NSMaxRange(ref.range)
+            }
+            after += raw.substring(from: offset)
+            // The picker appends a link on a line of its own. Include the
+            // preceding comment when the line would only repeat the title.
+            if raw.length == hit.range.length, !previous.isEmpty {
+                before = NoteTextLinks.displayText(previous) + " · "
+            }
+            let prefix = before.suffix(36)
+            let suffix = after.prefix(128)
+            return ((prefix.startIndex != before.startIndex ? "…" : "") + prefix + suffix +
+                    (suffix.endIndex != after.endIndex ? "…" : ""))
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        return ""
+    }
+}

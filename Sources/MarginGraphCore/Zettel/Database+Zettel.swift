@@ -541,11 +541,13 @@ extension Database {
 
     func zettelGraphDataInSnapshot() throws -> ZettelGraphData {
         var nodes: [ZettelGraphNode] = try zettelRows("""
-            SELECT id,title,kind,citation_key FROM zettel_notes WHERE kind IN ('permanent','literature') ORDER BY id
+            SELECT n.id,n.title,n.kind,n.citation_key,d.title FROM zettel_notes n
+            LEFT JOIN documents d ON d.md5=n.source_book_md5
+            WHERE n.kind IN ('permanent','literature') ORDER BY n.id
             """) { row in
-            guard let kind = text(row, 2).flatMap(ZettelNoteKind.init(rawValue:)) else { throw DatabaseError.encoding }
+            guard let kind = text(row, 2).flatMap(ZettelGraphKind.init(rawValue:)) else { throw DatabaseError.encoding }
             return try ZettelGraphNode(id: zettelID(row, 0), label: text(row, 1) ?? "", kind: kind,
-                                       group: kind == .permanent ? 1 : 2, citationKey: text(row, 3))
+                                       group: kind == .permanent ? 1 : 2, citationKey: text(row, 3), source: text(row, 4))
         }
         let visible = Set(nodes.map(\.id))
         var links: [ZettelGraphEdge] = try zettelRows("""
@@ -578,16 +580,22 @@ extension Database {
         guard !visible.isEmpty else { return [] }
         // Study comments have no zettel_links source row. Use the trigram
         // index to avoid loading every card and its geometry on graph open.
-        let comments: [(UUID, String)] = try zettelRows("""
-            SELECT id,notes_text FROM cards WHERE rowid IN (
+        let pattern: String
+        if visible.count == 1, let id = visible.first { pattern = "\"\(id)\"" }
+        else { pattern = "(\"[[id:\" OR \"margin-graph://zettel/\")" }
+        let comments: [(UUID, String, String)] = try zettelRows("""
+            SELECT id,notes_text,highlight_text FROM cards WHERE rowid IN (
                 SELECT rowid FROM study_notes_fts
-                WHERE study_notes_fts MATCH 'notes_text : ("[[id:" OR "margin-graph://zettel/")'
+                WHERE study_notes_fts MATCH ?
             ) ORDER BY id
-            """) { row in try (zettelID(row, 0), text(row, 1) ?? "") }
+            """, ["{notes_text highlight_text} : " + pattern]) { row in
+            try (zettelID(row, 0), text(row, 1) ?? "", text(row, 2) ?? "")
+        }
         var result = [ZettelLink]()
-        for (source, body) in comments {
-            let note = ZettelNote(id: source, kind: .literature, body: body)
-            for link in ZettelLinkSyntax.links(in: note) where visible.contains(link.targetId) {
+        for (source, body, excerpt) in comments {
+            try Task.checkCancellation()
+            let note = ZettelNote(id: source, kind: .literature, body: body, excerpt: excerpt)
+            for link in ZettelLinkSyntax.links(in: note) where link.targetKind == .zettel && visible.contains(link.targetId) {
                 result.append(link)
             }
         }
@@ -597,16 +605,18 @@ extension Database {
     func studyGraphNodes(ids: [String]) throws -> [ZettelGraphNode] {
         let params = Array(repeating: "?", count: ids.count).joined(separator: ",")
         return try zettelRows("""
-            SELECT id,title,highlight_text,notes_text,coalesce(
+            SELECT c.id,c.title,c.highlight_text,c.notes_text,coalesce(
                 (SELECT min(citation_key) FROM reference_study_links WHERE topic_id=c.topic_id AND book_md5=c.book_md5),
-                (SELECT min(citation_key) FROM reference_study_links WHERE topic_id=c.topic_id AND book_md5 IS NULL))
-            FROM cards c WHERE id IN (\(params)) ORDER BY id
+                (SELECT min(citation_key) FROM reference_study_links WHERE topic_id=c.topic_id AND book_md5 IS NULL)),
+                coalesce(nullif(d.title,''),t.title)
+            FROM cards c LEFT JOIN topics t ON t.id=c.topic_id
+            LEFT JOIN documents d ON d.md5=c.book_md5 WHERE c.id IN (\(params)) ORDER BY c.id
             """, ids) { row in
             let preview = (1...3).lazy.compactMap { self.text(row, Int32($0))?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty } ?? "Study Card"
-            let label = preview.prefix(120).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            return try ZettelGraphNode(id: zettelID(row, 0), label: label, kind: .literature,
-                                       group: 2, citationKey: text(row, 4))
+            let label = NoteTextLinks.displayText(preview).prefix(512).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return try ZettelGraphNode(id: zettelID(row, 0), label: label, kind: .study,
+                                       group: 2, citationKey: text(row, 4), source: text(row, 5))
         }
     }
 
@@ -691,5 +701,61 @@ extension Database {
 
     func clearOrgDeletion(id: UUID) throws {
         try zettelDelete("DELETE FROM zettel_org_deleted WHERE note_id=?", id: id)
+    }
+}
+
+extension Database {
+    func zettelCandidates(for note: ZettelNote, query: String) async throws -> [ZettelNote] {
+        try await zettelRead { db in
+            let notes = try db.linkableZettelNotes(for: note)
+            guard !query.isEmpty else { return notes }
+            let matcher = ZettelSearchMatcher(query: query)
+            return try notes.filter {
+                try Task.checkCancellation()
+                return matcher.matches($0)
+            }
+        }
+    }
+
+    func zettelConnections(for note: ZettelNote, study: Bool, backwards: Bool) throws -> [ZettelConnection] {
+        let links: [ZettelLink]
+        if backwards {
+            links = try study ? backlinks(forCardId: note.id) : backlinks(forZettelId: note.id)
+        } else {
+            links = try study ? ZettelLinkSyntax.links(in: note) : forwardLinks(forZettelId: note.id)
+        }
+        var seen = Set<UUID>()
+        var titles = [UUID: String]()
+        if !note.title.isEmpty { titles[note.id] = note.title }
+        func resolve(_ id: UUID) throws -> String? {
+            if let cached = titles[id] { return cached }
+            if let target = try getZettelNote(id: id) {
+                titles[id] = target.title.isEmpty ? String(NoteTextLinks.displayText(target.body).prefix(100)) : target.title
+            } else {
+                titles[id] = try studyGraphNodes(ids: [id.uuidString]).first?.label
+            }
+            return titles[id]
+        }
+        return try links.compactMap { link in
+            try Task.checkCancellation()
+            let id = backwards ? link.sourceId : link.targetId
+            guard seen.insert(id).inserted else { return nil }
+            let other = try getZettelNote(id: id)
+            let card = try other == nil ? studyItems(ids: [id.uuidString]).first : nil
+            let peer = other ?? card?.note
+            let title: String
+            if let name = peer?.title, !name.isEmpty { title = name }
+            else { title = String(NoteTextLinks.displayText(card?.preview ?? other?.body ?? link.label).prefix(100)) }
+            if !title.isEmpty { titles[id] = title }
+            let source = backwards ? peer : note
+            let text = [source?.body, source?.excerpt].compactMap { $0 }.joined(separator: "\n")
+            var snippet = try ZettelConnection.context(in: text, target: link.targetId, resolve: resolve)
+            if snippet.isEmpty, let source, source.sourceCardId == link.targetId {
+                snippet = source.excerpt.isEmpty ? "Source card" : String(NoteTextLinks.displayText(source.excerpt).prefix(128))
+            }
+            return ZettelConnection(id: id, title: title.isEmpty ? "Untitled" : title,
+                                    icon: other?.kind.symbol ?? "arrow.triangle.branch",
+                                    source: card?.documentTitle ?? card?.topicTitle ?? other?.citationKey, snippet: snippet)
+        }
     }
 }

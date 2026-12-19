@@ -197,7 +197,7 @@ final class ZettelOrgSyncTests: XCTestCase {
     @MainActor func testExternalImportDoesNotOverwriteAnActiveDraft() async throws {
         let file = try exported()
         let store = try ZettelWorkspaceStore(database: db, media: MediaStorage(directoryURL: root))
-        store.open(note.id)
+        await store.open(note.id)?.value
         let draft = try XCTUnwrap(store.draft)
         draft.note.body = "Local unsaved"
         try edit(file, note.body, "Saved by Emacs")

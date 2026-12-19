@@ -691,6 +691,12 @@ struct MobileApp: App {
                 evidence.colorIndex = 4
                 evidence.groupNoteId = observation.id
               }
+              if CommandLine.arguments.contains("-sampleZettelConnections") {
+                let target = ZettelNote(kind: .permanent, title: "Seasons shape the migration of swallows")
+                try fixture.saveZettelNote(target)
+                try fixture.saveZettelNote(ZettelNote(kind: .literature, title: "River surveys reveal seasonal change",
+                  body: "Earlier surveys.\nFollow [[id:\(target.id)]] along the river.", citationKey: "River2026"))
+              }
               for card in [observation, evidence] { try fixture.insertCard(card) }
               if !hierarchy {
                 try fixture.insertLink(CardLink(topicId: topic.id, sourceCardId: observation.id,
