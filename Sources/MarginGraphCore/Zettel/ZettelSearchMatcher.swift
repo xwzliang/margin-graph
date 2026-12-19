@@ -15,7 +15,10 @@ public struct ZettelSearchMatcher: Sendable {
         terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         // Anchor once. Retrying the lookaheads at every offset is quadratic on a miss.
         let pattern = terms.map { "(?=.*(?:\($0)))" }.joined()
-        expression = try? NSRegularExpression(pattern: "\\A" + pattern, options: [.caseInsensitive, .dotMatchesLineSeparators])
+        // A single term needs no lookahead. Let ICU seek its first match
+        // instead of greedily walking back from the end of every passage.
+        let regex = terms.count == 1 ? terms[0] : "\\A" + pattern
+        expression = try? NSRegularExpression(pattern: regex, options: [.caseInsensitive, .dotMatchesLineSeparators])
     }
 
     // Trigrams preserve infix matches. Regex syntax or short terms need the exact matcher.
@@ -25,7 +28,14 @@ public struct ZettelSearchMatcher: Sendable {
         // Fall back for alternation, optional literals and other syntax.
         var literals = [Substring]()
         for term in terms {
-            let parts = term.split(separator: ".", omittingEmptySubsequences: false)
+            var body = term[...]
+            if body.first == "^" { body = body.dropFirst() }
+            if body.last == "$" { body = body.dropLast() }
+            // Simple character classes consume exactly one character. As
+            // with dots, literals on either side remain mandatory. Reject
+            // escapes, nested classes, quantifiers and alternation.
+            let plain = body.replacingOccurrences(of: #"\[[A-Za-z0-9-]+\]"#, with: ".", options: .regularExpression)
+            let parts = plain.split(separator: ".", omittingEmptySubsequences: false)
             var required = [Substring]()
             for (index, part) in parts.enumerated() {
                 var run = part

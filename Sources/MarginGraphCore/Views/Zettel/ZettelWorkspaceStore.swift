@@ -185,6 +185,12 @@ public final class ZettelWorkspaceStore {
             }
     }
 
+    deinit {
+        loading?.cancel()
+        excerptTask?.cancel()
+        preparing?.cancel()
+    }
+
     // Capture a single list scope. Never publish a result from an earlier keystroke or mode.
     @discardableResult
     func refresh(debounce: Bool = false, afterSync: Bool = false) -> Task<Void, Never> {

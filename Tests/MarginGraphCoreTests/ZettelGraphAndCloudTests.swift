@@ -1,3 +1,4 @@
+import SQLite3
 import XCTest
 @preconcurrency import WebKit
 #if os(iOS)
@@ -376,5 +377,154 @@ extension ZettelGraphAndCloudTests {
         XCTAssertEqual(store.draft?.id, target.id)
         await store.show(.linked(card.id))?.value
         XCTAssertEqual(store.draft?.study?.id, card.id)
+    }
+}
+
+extension ZettelGraphAndCloudTests {
+    // Count actual SQL executions on this isolated in-memory connection. A
+    // local N+1 can fit a time budget while still being disastrous on SMB.
+    private func measured<T>(_ label: String, budget: Duration, db: Database, statements: Int,
+                             _ operation: () throws -> T) throws -> T {
+        try db.withStatement("SELECT 1") { row in
+            let connection = sqlite3_db_handle(row)
+            var count = 0
+            let start = ContinuousClock.now
+            let value = try withUnsafeMutablePointer(to: &count) { pointer in
+                sqlite3_trace_v2(connection, UInt32(SQLITE_TRACE_STMT), { _, context, _, sql in
+                    // FTS5 traces its internal index-page reads as SQL comments.
+                    if let sql, String(cString: sql.assumingMemoryBound(to: CChar.self)).hasPrefix("--") { return 0 }
+                    context?.assumingMemoryBound(to: Int.self).pointee += 1
+                    return 0
+                }, pointer)
+                defer { sqlite3_trace_v2(connection, 0, nil, nil) }
+                return try operation()
+            }
+            let elapsed = start.duration(to: .now)
+            print("Large library \(label) \(elapsed), \(count) statements")
+            XCTAssertGreaterThan(count, 0)
+            XCTAssertLessThanOrEqual(count, statements, label)
+            XCTAssertLessThan(elapsed, budget, label)
+            return value
+        }
+    }
+
+    @MainActor func testLargeLibraryCatalogNotesInspectorAndGraph() async throws {
+        let (library, _) = try peer(VaultCloud())
+        let db = library.db
+        let book = Document(title: "Field journal", filePath: "/sample.pdf", md5: "field", totalPages: 100)
+        let target = ZettelNote(id: Document.stableUUID("target"), kind: .permanent,
+                                title: "Wetland habitats vary with rainfall")
+        try db.insertDocument(book)
+        try db.saveZettelNote(target)
+        try db.transaction {
+            // Populate via the real FTS triggers, with 200 linked cards
+            // among 10,000 and no random timing or UUID ordering ties.
+            try db.execute("""
+                WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<199)
+                INSERT INTO topics(id,title,book_md5_list,created_at,updated_at)
+                SELECT printf('10000000-0000-4000-8000-%012d',i),'Topic '||i,'[]',i,i FROM n;
+                WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<9999)
+                INSERT INTO cards(id,topic_id,book_md5,title,highlight_text,notes_text,mind_links,
+                                  is_folded,start_page,color_index,tags,created_at,updated_at)
+                SELECT printf('20000000-0000-4000-8000-%012d',i),
+                       printf('10000000-0000-4000-8000-%012d',i%200),'field','Excerpt '||i,
+                       'Observations '||i,CASE WHEN i<200 THEN 'See [[id:\(target.id)]] here.' ELSE '' END,
+                       '[]',0,i,0,'[]',i,i FROM n;
+                WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<499)
+                INSERT INTO zettel_notes(id,kind,title,body,created_at,updated_at)
+                SELECT printf('30000000-0000-4000-8000-%012d',i),'literature','Field notes '||i,
+                       'Observations '||i,i,i FROM n;
+                INSERT INTO topic_document_exclusions(topic_id,book_md5)
+                SELECT id,'field' FROM topics WHERE title='Topic 0';
+                """)
+            for i in 0..<20 {
+                let deck = try db.createDeck(title: "Deck \(i)")
+                try db.execute("""
+                    INSERT INTO deck_cards(deck_id,card_id,created_at)
+                    SELECT '\(deck.id)',id,0 FROM cards WHERE start_page IN (\(i),\(i+1),\(i+200))
+                    """)
+            }
+        }
+        let catalog = try measured("catalog", budget: .milliseconds(150), db: db, statements: 12) {
+            try library.catalog()
+        }
+        XCTAssertEqual(catalog[.book(book)]?.includes.count, 199)
+        let decks = catalog.values.filter { $0.id.kind == .deck }
+        XCTAssertEqual(decks.count, 20)
+        XCTAssertTrue(decks.allSatisfy { $0.includes.count == 2 })
+        let notebook = try XCTUnwrap(catalog[.book(book)]?.includes.first)
+        let card = try XCTUnwrap(db.cardsForTopic(id: notebook.uuid).first)
+        let review = ReviewItem(cardId: card.id, repetitions: 7, dueDate: Date(timeIntervalSince1970: 42))
+        try db.insertReviewItem(review)
+        let snapshot = try measured("notebook capture", budget: .milliseconds(200), db: db, statements: 8) {
+            try XCTUnwrap(library.capture(notebook, catalog: catalog))
+        }
+        let saved: ReviewItem = try snapshot.record.read("review." + card.id.uuidString)
+        XCTAssertEqual(saved, review)
+
+        #if os(iOS)
+        let media = MediaStorage(library: Library(stagingIn: library.media))
+        #else
+        let media = try MediaStorage(directoryURL: library.media)
+        #endif
+        let store = ZettelWorkspaceStore(database: db, media: media)
+        store.choose(.literature)
+        let start = ContinuousClock.now
+        await store.refresh().value
+        let load = start.duration(to: .now)
+        XCTAssertLessThan(load, .milliseconds(250))
+        XCTAssertEqual(store.results.count, 64)
+        await store.loadExcerpts(offset: try XCTUnwrap(store.nextExcerpt)).value
+        XCTAssertEqual(Set(store.results.map(\.id)).count, 128)
+        let searchStart = ContinuousClock.now
+        await store.searchAll("observations 49[9]").value
+        let search = searchStart.duration(to: .now)
+        print("Large library Literature \(load), All including debounce \(search)")
+        XCTAssertLessThan(search, .milliseconds(650))
+        XCTAssertNil(store.error)
+        XCTAssertTrue(store.results.contains { $0.study != nil })
+        XCTAssertTrue(store.results.contains { $0.study == nil })
+
+        let connections = try measured("inspector", budget: .milliseconds(200), db: db, statements: 30) {
+            try db.zettelConnections(for: target, study: false, backwards: true)
+        }
+        XCTAssertEqual(connections.count, 200)
+        XCTAssertTrue(connections.allSatisfy { $0.snippet == "See \(target.title) here." && $0.source == book.title })
+        let graph = try measured("graph", budget: .milliseconds(150), db: db, statements: 30) {
+            try db.zettelGraphData()
+        }
+        XCTAssertEqual(graph.nodes.count, 700)
+        XCTAssertEqual(graph.links.count, 200)
+        XCTAssertEqual(Set(graph.nodes.filter { $0.kind == .study }.map(\.id)), Set(connections.map(\.id)))
+        XCTAssertLessThan(try JSONEncoder().encode(graph).count, 200_000)
+    }
+
+    @MainActor func testLargeNotebookLayoutAndPreparedFrames() async throws {
+        let topic = Document.stableUUID("large-map")
+        let cards = (0..<1_000).map { index in
+            NoteCard(id: Document.stableUUID("map-\(index)"), topicId: topic, title: "Observation \(index)",
+                     highlightText: String(repeating: "River levels rose in spring. ", count: index % 7 + 1),
+                     groupNoteId: index % 10 == 0 ? nil : Document.stableUUID("map-\(index - index % 10)"),
+                     startPage: index)
+        }
+        let start = ContinuousClock.now
+        let layout = TreeLayout.layout(cards: cards)
+        let cold = start.duration(to: .now)
+        await TreeLayout.prepareHeights(for: cards)
+        let prepared = ContinuousClock.now
+        let frames = TreeLayout.layout(cards: cards).frames
+        let warm = prepared.duration(to: .now)
+        print("Large notebook cold \(cold), prepared \(warm)")
+        XCTAssertLessThan(cold, .milliseconds(500))
+        XCTAssertLessThan(warm, .milliseconds(100))
+        XCTAssertEqual(frames, layout.frames)
+        XCTAssertEqual(frames.count, cards.count)
+        let ordered = frames.values.sorted { $0.minX < $1.minX }
+        for (i, frame) in ordered.enumerated() {
+            for next in ordered[(i + 1)...] {
+                if next.minX >= frame.maxX { break }
+                if frame.intersects(next) { return XCTFail("Overlapping frames \(frame), \(next)") }
+            }
+        }
     }
 }

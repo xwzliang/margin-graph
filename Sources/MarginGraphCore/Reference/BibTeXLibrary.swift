@@ -111,8 +111,32 @@ public struct BibTeXLibrary: Sendable {
         self.records = records
     }
 
+    // Cache complete file parses only. Byte identity matters for replacement
+    // ranges, even when two Unicode strings compare equal or a file's date
+    // didn't change. Always reread coordinated files before an edit.
+    private final class Parse {
+        let library: BibTeXLibrary
+        init(_ library: BibTeXLibrary) { self.library = library }
+    }
+
+    private nonisolated(unsafe) static let parses: NSCache<NSData, Parse> = {
+        let cache = NSCache<NSData, Parse>()
+        cache.countLimit = 3
+        cache.totalCostLimit = 6 * 1024 * 1024
+        return cache
+    }()
+
+    static func parsedFile(_ source: String) throws -> Self {
+        guard source.utf8.count <= parses.totalCostLimit else { return try Self(source: source) }
+        let key = Data(source.utf8) as NSData
+        if let hit = parses.object(forKey: key) { return hit.library }
+        let library = try Self(source: source)
+        parses.setObject(Parse(library), forKey: key, cost: key.length)
+        return library
+    }
+
     public static func load(_ url: URL) throws -> Self {
-        try Self(source: String(contentsOf: url, encoding: .utf8))
+        try parsedFile(String(contentsOf: url, encoding: .utf8))
     }
 
     public static func entry(_ source: String) throws -> BibTeXEntry {

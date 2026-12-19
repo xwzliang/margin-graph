@@ -132,6 +132,7 @@ final class CloudController {
     var busy = false
     private(set) var progress: CloudSyncProgress?
     var lastSync: Date?
+    @ObservationIgnored private var overviewTask: Task<Void, Never>?
     private var engine: CloudSync?
     private var db: Database?
     private var media: URL?
@@ -173,7 +174,10 @@ final class CloudController {
         return try OpenCloud(account, space: space)
     }
 
+    deinit { overviewTask?.cancel() }
+
     private func reset() {
+        overviewTask?.cancel()
         session = UUID()
         engine = nil
         binding = nil
@@ -259,6 +263,7 @@ final class CloudController {
     }
 
     private func install(_ service: CloudSync?, space: CloudLibrarySpace?) {
+        overviewTask?.cancel()
         engine = service
         boundSpace = space
         overview = CloudOverview()
@@ -273,12 +278,18 @@ final class CloudController {
         self.file = file
         choosingSpace = false
         presented = true
+        overviewTask?.cancel()
         if let engine, !busy {
-            Task {
+            overviewTask = Task { [weak self] in
                 do {
+                    try Task.checkCancellation()
                     let initial = try await engine.overview()
-                    if self.engine === engine, !busy { overview = initial }
-                } catch { if self.engine === engine { self.error = message(error) } }
+                    guard !Task.isCancelled, let self, self.engine === engine, !busy else { return }
+                    overview = initial
+                } catch {
+                    guard !Task.isCancelled, let self, self.engine === engine else { return }
+                    self.error = message(error)
+                }
             }
         }
     }
@@ -373,6 +384,7 @@ final class CloudController {
 
     func run(_ action: Action = .sync) async {
         guard let engine, !busy, !(presented && choosingSpace) else { return }
+        overviewTask?.cancel()
         busy = true
         // Buffer only the newest item while the UI is waiting for its next frame.
         let (events, sink) = AsyncStream<CloudSyncProgress>.makeStream(bufferingPolicy: .bufferingNewest(1))

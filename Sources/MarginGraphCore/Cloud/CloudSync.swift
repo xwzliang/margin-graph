@@ -368,11 +368,19 @@ actor CloudSync {
                 }
                 // Reattach previously downloaded books when their cloud folder
                 // arrives later. A local move to a different folder wins here.
-                for plan in updates where plan.id.kind == .folder && plan.local == nil {
-                    let children = Set(try plan.merged.values("include", as: CloudID.self))
-                    for book in try library.db.allDocuments() where book.folderId == nil &&
-                        children.contains(.book(book)) && state.downloaded.contains(.book(book)) {
-                        try library.db.updateDocumentFolder(documentID: book.id, folderID: plan.id.uuid)
+                let newFolders = updates.filter { $0.id.kind == .folder && $0.local == nil }
+                if !newFolders.isEmpty {
+                    var destinations = [CloudID: UUID]()
+                    for plan in newFolders {
+                        for child in try plan.merged.values("include", as: CloudID.self)
+                            where state.downloaded.contains(child) && destinations[child] == nil {
+                            destinations[child] = plan.id.uuid
+                        }
+                    }
+                    for book in try library.db.allDocuments() where book.folderId == nil {
+                        if let folder = destinations[.book(book)] {
+                            try library.db.updateDocumentFolder(documentID: book.id, folderID: folder)
+                        }
                     }
                 }
                 // Local projections may intentionally omit a parent that is

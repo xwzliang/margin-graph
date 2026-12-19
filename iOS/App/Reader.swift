@@ -2054,19 +2054,8 @@ struct Reader: View {
           }
         }
       }
-      if mode == "Map", displayed.count > 80 {
-        // Let the opening indicator render while measuring long excerpts.
-        // Leave rich-text table layout on the UI thread.
-        let snapshot = displayed
-        await withTaskGroup(of: Void.self) { group in
-          group.addTask(priority: .userInitiated) {
-            let width = TreeLayoutConfiguration().nodeSize.width
-            for item in snapshot where item.richComments?.isEmpty != false {
-              if Task.isCancelled { return }
-              _ = TreeLayout.estimatedCardHeight(for: item, width: width)
-            }
-          }
-        }
+      if mode == "Map", displayed.count > TreeLayout.preparationThreshold {
+        await TreeLayout.prepareHeights(for: displayed)
       }
       if !Task.isCancelled { loadedTopic = opening }
     }

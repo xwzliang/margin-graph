@@ -14,7 +14,7 @@ struct BibliographyFile: Sendable {
     }
     return try ReferenceUpdate.coordinated(url, writing: false) { actual in
       let (bytes, text) = try ReferenceUpdate.read(actual)
-      return Self(url: url, bytes: bytes, entries: try BibTeXLibrary(source: text).entries)
+      return Self(url: url, bytes: bytes, entries: try BibTeXLibrary.parsedFile(text).entries)
     }
   }
 
@@ -29,13 +29,13 @@ struct BibliographyFile: Sendable {
       guard current == bytes else {
         throw DatabaseError.open("This bibliography changed in Files. Reload it before editing again.")
       }
-      let library = try BibTeXLibrary(source: text)
+      let library = try BibTeXLibrary.parsedFile(text)
       let updated: Data
       switch change {
       case let .save(entry, original): updated = try library.saving(entry, replacing: original)
       case let .delete(entry): updated = try library.deleting(entry)
       }
-      let parsed = try BibTeXLibrary(source: String(decoding: updated, as: UTF8.self))
+      let parsed = try BibTeXLibrary.parsedFile(String(decoding: updated, as: UTF8.self))
       if updated != current { try updated.write(to: actual, options: .atomic) }
       return Self(url: url, bytes: updated, entries: parsed.entries)
     }

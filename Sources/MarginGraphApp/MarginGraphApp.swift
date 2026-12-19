@@ -152,7 +152,10 @@ final class AppModel: ObservableObject {
     @Published var documentCards: [NoteCard] = []
     @Published var mindMapCards: [NoteCard] = []
     @Published var links: [CardLink] = []
-    @Published var selectedCardID: UUID?
+    @Published var selectedCardID: UUID? {
+        didSet { if selectedCardID != selectedPDFCard?.id { selectedPDFCard = nil } }
+    }
+    private var selectedPDFCard: NoteCard?
     @Published var cardIDToCenter: UUID? = nil
     @Published var activeToolbarOwner: ToolbarOwner = .none
     @Published var jumpTarget: PDFJumpTarget?
@@ -362,11 +365,8 @@ final class AppModel: ObservableObject {
                 await self.openOrImportFile(url: URL(fileURLWithPath: docPath), attachToTopic: false)
             }
         } else if let defaultLib = LibraryManager.shared.defaultLibrary, !defaultLib.isBuiltIn {
-            let targetPath = FileManager.default.fileExists(atPath: defaultLib.path) ? defaultLib.path : (defaultLib.workingFolderPath ?? "")
-            if !targetPath.isEmpty && FileManager.default.fileExists(atPath: targetPath) {
-                Task { @MainActor in
-                    await self.openMarginNoteBackup(at: URL(fileURLWithPath: targetPath))
-                }
+            Task { @MainActor in
+                await self.openMarginNoteBackup(at: URL(fileURLWithPath: defaultLib.path), startupLibrary: defaultLib)
             }
         }
 
@@ -411,10 +411,9 @@ final class AppModel: ObservableObject {
         for card in documentCards {
             cardMap[card.id] = card
         }
-        if let selID = selectedCardID, cardMap[selID] == nil,
-           let card = (try? database.getCard(id: selID)) {
-            cardMap[selID] = card
-        }
+        // Selection can arrive by deep link before the document list does.
+        // Use the resolved snapshot instead of reading SQLite on every redraw.
+        if let card = selectedPDFCard, cardMap[card.id] == nil { cardMap[card.id] = card }
         return Array(cardMap.values)
     }
 
@@ -1008,8 +1007,17 @@ final class AppModel: ObservableObject {
         recentDatabasePaths = recents
     }
 
-    func openMarginNoteBackup(at url: URL) async {
-        guard !isImportingMarginNote else { return }
+    // A first open may build indexes or read thousands of rows over SMB.
+    // Publish the database and its shelf together after both are ready.
+    private static func openCatalog(at url: URL) async throws -> (Database, LibraryCatalog) {
+        try await Task.detached(priority: .userInitiated) {
+            let db = try Database(url: url)
+            return (db, LibraryCatalog(database: db))
+        }.value
+    }
+
+    func openMarginNoteBackup(at requestedURL: URL, startupLibrary: LibraryEntry? = nil) async {
+        guard !isImportingMarginNote, !isOpeningDatabase else { return }
         isOpeningDatabase = true
         databaseOpeningStatus = "Inspecting backup..."
         defer {
@@ -1023,10 +1031,20 @@ final class AppModel: ObservableObject {
         flushPendingPositions()
 
         let fileManager = FileManager.default
-        var isDir: ObjCBool = false
-        let exists = fileManager.fileExists(atPath: url.path, isDirectory: &isDir)
-        guard exists else {
-            databaseErrorMessage = "File or folder not found at \(url.path)"
+        let location = await Task.detached(priority: .userInitiated) { () -> (URL, Bool)? in
+            let fileManager = FileManager.default
+            var isDirectory: ObjCBool = false
+            if fileManager.fileExists(atPath: requestedURL.path, isDirectory: &isDirectory) {
+                return (requestedURL, isDirectory.boolValue)
+            }
+            if let fallback = startupLibrary?.workingFolderPath, !fallback.isEmpty,
+               fileManager.fileExists(atPath: fallback, isDirectory: &isDirectory) {
+                return (URL(fileURLWithPath: fallback), isDirectory.boolValue)
+            }
+            return nil
+        }.value
+        guard let (url, isDirectory) = location else {
+            if startupLibrary == nil { databaseErrorMessage = "File or folder not found at \(requestedURL.path)" }
             return
         }
 
@@ -1035,7 +1053,7 @@ final class AppModel: ObservableObject {
 
         let companionURL: URL?
         var isRestoredLibrary = false
-        if isDir.boolValue {
+        if isDirectory {
             // Check if this directory is actually a sidecar working folder with a companion .marginbackupall
             let companion1 = url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + ".marginbackupall")
             let companion2 = url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + ".marginpkg")
@@ -1087,29 +1105,29 @@ final class AppModel: ObservableObject {
                 backupDir = url.deletingLastPathComponent()
                 sqliteURL = url
             } else if url.pathExtension.lowercased() == "sqlite" {
-                var testDb: OpaquePointer?
-                let uri = "file:\(url.path)?immutable=1"
-                var isMN = false
-                if sqlite3_open_v2(uri, &testDb, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK, let testDb {
-                    var stmt: OpaquePointer?
-                    if sqlite3_prepare_v2(testDb, "SELECT 1 FROM ZTOPIC LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
-                        isMN = true
+                let isMN = await Task.detached(priority: .userInitiated) {
+                    var handle: OpaquePointer?
+                    defer { sqlite3_close(handle) }
+                    let uri = url.absoluteString + "?immutable=1"
+                    guard sqlite3_open_v2(uri, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else {
+                        return false
                     }
-                    sqlite3_finalize(stmt)
-                    sqlite3_close(testDb)
-                }
+                    var statement: OpaquePointer?
+                    defer { sqlite3_finalize(statement) }
+                    return sqlite3_prepare_v2(handle, "SELECT 1 FROM ZTOPIC LIMIT 1", -1, &statement, nil) == SQLITE_OK
+                }.value
                 if !isMN {
                     do {
-                        let newDb = try Database(url: url)
+                        let (newDb, catalog) = try await Self.openCatalog(at: url)
                         self.database = newDb
-                        self.mediaStorage.configureFallbacks(workingDatabase: url, documents: (try? newDb.allDocuments()) ?? [])
+                        self.mediaStorage.configureFallbacks(workingDatabase: url, documents: catalog.documents)
                         self.activeDatabaseName = url.lastPathComponent
                         self.activeDatabaseURL = url
                         self.externalLibraryDirectory = url.deletingLastPathComponent()
                         self.isExternalDatabase = true
                         saveRecentDatabase(path: url.path)
                         resetWorkspaceForNewDatabase()
-                        reloadLibrary()
+                        updateLibrary(from: catalog)
                         return
                     } catch {
                         databaseErrorMessage = "Failed to open SQLite database: \(error.localizedDescription)"
@@ -1130,7 +1148,7 @@ final class AppModel: ObservableObject {
 
         // Resolve sidecar working folder next to backup file (named after alias or backup bundle)
         let sidecarFolderURL: URL
-        if isRestoredLibrary || (isDir.boolValue && url.pathExtension.isEmpty && companionURL != nil) {
+        if isRestoredLibrary || (isDirectory && url.pathExtension.isEmpty && companionURL != nil) {
             sidecarFolderURL = url
         } else {
             sidecarFolderURL = LibraryManager.resolveSidecarFolderURL(for: backupDir, alias: alias)
@@ -1175,14 +1193,15 @@ final class AppModel: ObservableObject {
             var actualDbURL = targetDbURL
             if fileManager.fileExists(atPath: targetDbURL.path) {
                 databaseOpeningStatus = "Opening cached database..."
+                let catalog: LibraryCatalog
                 do {
-                    newDb = try Database(url: targetDbURL)
+                    (newDb, catalog) = try await Self.openCatalog(at: targetDbURL)
                 } catch {
                     // Fallback to local cache if opening sidecar on external/network volume fails
                     if !isRestoredLibrary && targetDbURL != legacyCacheDbURL && fileManager.fileExists(atPath: legacyCacheDbURL.path) {
                         print("Warning: failed to open sidecar database at \(targetDbURL.path): \(error). Falling back to local cache.")
                         actualDbURL = legacyCacheDbURL
-                        newDb = try Database(url: legacyCacheDbURL)
+                        (newDb, catalog) = try await Self.openCatalog(at: legacyCacheDbURL)
                     } else {
                         throw error
                     }
@@ -1202,7 +1221,7 @@ final class AppModel: ObservableObject {
                 saveRecentDatabase(path: backupDir.path)
 
                 resetWorkspaceForNewDatabase()
-                reloadLibrary()
+                updateLibrary(from: catalog)
 
                 // Dismiss opening modal immediately so the UI is active and responsive without delay
                 isOpeningDatabase = false
@@ -2047,6 +2066,7 @@ final class AppModel: ObservableObject {
     func select(card: NoteCard) {
         print("[App] select card: id=\(card.id) title='\(card.title)' page=\(card.startPage ?? -1)")
         selectedCardID = card.id
+        selectedPDFCard = card
         activeToolbarOwner = .mindMap
         navigateToCard(card)
     }
@@ -2072,6 +2092,7 @@ final class AppModel: ObservableObject {
             ?? (try? database.getCard(id: cardID)) {
             Swift.print("[App] selectCardFromPDF: id=\(card.id) title='\(card.title)' page=\(card.startPage ?? -1)")
             selectedCardID = card.id
+            selectedPDFCard = card
             activeToolbarOwner = .pdf
         }
     }

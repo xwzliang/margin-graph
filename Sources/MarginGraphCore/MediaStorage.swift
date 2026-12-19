@@ -24,6 +24,10 @@ public final class MediaStorage: @unchecked Sendable {
 
     public init(directoryURL: URL? = nil, fileManager: FileManager = .default) throws {
         self.fileManager = fileManager
+        memoryCache.countLimit = 512
+        memoryCache.totalCostLimit = 32 * 1024 * 1024
+        displayImageCache.countLimit = 256
+        displayImageCache.totalCostLimit = 96 * 1024 * 1024
         if let directoryURL {
             self.directoryURL = directoryURL
         } else {
@@ -101,8 +105,10 @@ public final class MediaStorage: @unchecked Sendable {
     public func displayImage(hash: String) -> NSImage? {
         if let image = displayImageCache.object(forKey: hash as NSString) { return image }
         guard let data = loadImage(hash: hash), let image = NSImage(data: data) else { return nil }
-        displayImageCache.countLimit = 256
-        displayImageCache.setObject(image, forKey: hash as NSString)
+        // Charge the largest representation at four bytes per pixel without
+        // forcing lazy images to draw into a second bitmap.
+        let pixels = image.representations.map { max(0, $0.pixelsWide) * max(0, $0.pixelsHigh) }.max() ?? 0
+        displayImageCache.setObject(image, forKey: hash as NSString, cost: max(data.count, pixels * 4))
         return image
     }
 
@@ -115,7 +121,7 @@ public final class MediaStorage: @unchecked Sendable {
         let url = imageURL(hash: hash)
         if let data = try? Data(contentsOf: url), !data.isEmpty {
             if let img = Self.extractImageData(from: data) ?? (NSImage(data: data) != nil ? data : nil) {
-                memoryCache.setObject(img as NSData, forKey: key)
+                memoryCache.setObject(img as NSData, forKey: key, cost: img.count)
                 return img
             }
         }
@@ -123,7 +129,7 @@ public final class MediaStorage: @unchecked Sendable {
             let direct = fallback.appendingPathComponent(hash)
             if fileManager.fileExists(atPath: direct.path), let data = try? Data(contentsOf: direct), !data.isEmpty {
                 if let img = Self.extractImageData(from: data) ?? (NSImage(data: data) != nil ? data : nil) {
-                    memoryCache.setObject(img as NSData, forKey: key)
+                    memoryCache.setObject(img as NSData, forKey: key, cost: img.count)
                     return img
                 }
             }
@@ -132,7 +138,7 @@ public final class MediaStorage: @unchecked Sendable {
                     let candidate = fallback.appendingPathComponent("\(hash).\(ext)")
                     if fileManager.fileExists(atPath: candidate.path), let data = try? Data(contentsOf: candidate), !data.isEmpty {
                         if let img = Self.extractImageData(from: data) ?? (NSImage(data: data) != nil ? data : nil) {
-                            memoryCache.setObject(img as NSData, forKey: key)
+                            memoryCache.setObject(img as NSData, forKey: key, cost: img.count)
                             return img
                         }
                     }
@@ -142,14 +148,14 @@ public final class MediaStorage: @unchecked Sendable {
 
         if let resolver = mediaBlobResolver, let data = resolver(hash) {
             if let img = Self.extractImageData(from: data) ?? (NSImage(data: data) != nil ? data : nil) {
-                memoryCache.setObject(img as NSData, forKey: key)
+                memoryCache.setObject(img as NSData, forKey: key, cost: img.count)
                 return img
             }
         }
 
         if let dbURL = fallbackDatabaseURL {
             if let data = loadMediaBlobFromDatabase(dbURL: dbURL, md5: hash) {
-                memoryCache.setObject(data as NSData, forKey: key)
+                memoryCache.setObject(data as NSData, forKey: key, cost: data.count)
                 return data
             }
         }
@@ -166,16 +172,18 @@ public final class MediaStorage: @unchecked Sendable {
 
     private func loadMediaBlobFromDatabase(dbURL: URL, md5: String) -> Data? {
         dbQueue.sync {
-            if cachedDbURL != dbURL {
+            if cachedDbURL != dbURL || cachedDbPointer == nil {
                 if let cachedDbPointer {
                     sqlite3_close(cachedDbPointer)
                     self.cachedDbPointer = nil
                 }
                 var db: OpaquePointer?
-                let uri = "file:\(dbURL.path)?immutable=1"
+                let uri = dbURL.absoluteString + "?immutable=1"
                 if sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK {
                     self.cachedDbPointer = db
                     self.cachedDbURL = dbURL
+                } else {
+                    sqlite3_close(db)
                 }
             }
             guard let db = cachedDbPointer else { return nil }

@@ -90,23 +90,41 @@ struct ZettelConnection: Identifiable, Sendable {
     let source: String?
     let snippet: String
 
-    // Slice only after resolving every token on the line. Cutting a raw
-    // UTF-16 range first can expose half an ID or split a composed character.
-    static func context(in text: String, target: UUID, resolve: (UUID) throws -> String?) rethrows -> String {
-        var previous = ""
-        for line in text.split(whereSeparator: \.isNewline) {
-            defer { previous = String(line) }
-            let string = String(line)
-            guard string.localizedCaseInsensitiveContains(target.uuidString) else { continue }
-            let refs = ZettelLinkSyntax.references(in: string)
-            guard let hit = refs.first(where: { $0.targetId == target }) else { continue }
+    // Parse each source line once even if it links to many inspector rows.
+    struct Passage {
+        let line: String
+        let previous: String
+        let references: [ZettelLinkSyntax.Reference]
+
+        static func find(in text: String, targets: Set<UUID>) -> [UUID: Self] {
+            var remaining = targets
+            var found = [UUID: Self]()
+            var previous = Substring()
+            for line in text.split(whereSeparator: \.isNewline) {
+                defer { previous = line }
+                guard line.utf8.contains(UInt8(ascii: ":")) else { continue }
+                let string = String(line)
+                let refs = ZettelLinkSyntax.references(in: string)
+                for ref in refs {
+                    guard let id = ref.targetId, remaining.remove(id) != nil else { continue }
+                    found[id] = Self(line: string, previous: String(previous), references: refs)
+                    if remaining.isEmpty { return found }
+                }
+            }
+            return found
+        }
+
+        // Resolve whole tokens before trimming to avoid splitting a UUID or
+        // a composed character at the edge of a snippet.
+        func snippet(target: UUID, resolve: (UUID) -> String?) -> String {
+            guard let hit = references.first(where: { $0.targetId == target }) else { return "" }
             var before = "", after = ""
-            let raw = string as NSString
+            let raw = line as NSString
             var offset = 0
-            for ref in refs {
+            for ref in references {
                 let gap = raw.substring(with: NSRange(location: offset, length: ref.range.location - offset))
                 let fallback = ref.label.isEmpty ? (ref.targetId == nil ? ref.url.absoluteString : "Unavailable note") : ref.label
-                let label = try ref.targetId.flatMap(resolve) ?? fallback
+                let label = ref.targetId.flatMap(resolve) ?? fallback
                 if ref.range.location < hit.range.location { before += gap + label }
                 else if ref.range == hit.range { before += gap; after += label }
                 else { after += gap + label }
@@ -124,6 +142,9 @@ struct ZettelConnection: Identifiable, Sendable {
                     (suffix.endIndex != after.endIndex ? "…" : ""))
                 .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
-        return ""
+    }
+
+    static func context(in text: String, target: UUID, resolve: (UUID) -> String?) -> String {
+        Passage.find(in: text, targets: [target])[target]?.snippet(target: target, resolve: resolve) ?? ""
     }
 }

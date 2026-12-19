@@ -18,7 +18,7 @@ public enum NoteTextLinks {
     }()
 
     public static func references(in text: String) -> [Reference] {
-        guard text.localizedCaseInsensitiveContains("://note/") else { return [] }
+        guard text.utf8.contains(UInt8(ascii: ":")), text.localizedCaseInsensitiveContains("://note/") else { return [] }
         let source = text as NSString
         return regex.matches(in: text, range: NSRange(location: 0, length: source.length)).compactMap { match in
             let markdown = match.range(at: 2).location != NSNotFound
@@ -33,6 +33,9 @@ public enum NoteTextLinks {
     // Zettel references share display and measurement with card references,
     // but must never create MindMap relationship lines or card-editor ranges.
     private static func displayLinks(in text: String) -> [(range: NSRange, label: String, url: URL)] {
+        // Both Org IDs and app URLs require a colon. Avoid locale-aware
+        // searches over long passages that cannot contain either.
+        guard text.utf8.contains(UInt8(ascii: ":")) else { return [] }
         let cards = references(in: text).map { ($0.range, $0.label, DeepLinkHandler.url(forCard: $0.target)) }
         guard text.contains("[[") || text.localizedCaseInsensitiveContains("://zettel/") else { return cards }
         let notes = ZettelLinkSyntax.references(in: text).compactMap { ref -> (NSRange, String, URL)? in

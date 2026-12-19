@@ -54,7 +54,7 @@ public extension Database {
 
     func deleteDocument(id: UUID) throws {
         // First find the document's md5 to clean up associated cards
-        if let doc = try allDocuments().first(where: { $0.id == id }) {
+        if let doc = try getDocument(id: id) {
             try deleteCardsForDocument(md5: doc.md5)
             let topics = try allTopics()
             for var topic in topics where topic.bookMD5List.contains(doc.md5) {
@@ -93,7 +93,15 @@ public extension Database {
         try repairDocumentIDs()
 
         // 1. Remove phantom documents with empty or non-existent file paths
-        try execute("DELETE FROM documents WHERE file_path = '' OR file_path IS NULL;")
+        // Don't request a write lock on a clean rollback-journal library.
+        let hasPhantoms = try withStatement("SELECT 1 FROM documents WHERE file_path = '' OR file_path IS NULL LIMIT 1") { row in
+            switch sqlite3_step(row) {
+            case SQLITE_ROW: return true
+            case SQLITE_DONE: return false
+            default: throw DatabaseError.sqlite("Unable to check for empty document paths.")
+            }
+        }
+        if hasPhantoms { try execute("DELETE FROM documents WHERE file_path = '' OR file_path IS NULL;") }
         if !isInMemory {
             let isNetwork = (libraryRoot != nil && Database.isNetworkVolume(url: libraryRoot!))
             if !isNetwork {
@@ -244,14 +252,48 @@ public extension Database {
         var seenDirs = Set<String>()
         searchDirectories = searchDirectories.filter { seenDirs.insert($0.standardizedFileURL.path).inserted }
 
+        if !searchDirectories.isEmpty { try discoverDocuments(in: searchDirectories) }
+
+        // 3. Repair topic bookMD5List to remove bloated 500+ phantom MD5s
+        try repairTopicBookMD5Lists()
+        try repairDocumentFolders(libraryRoot: libraryRoot)
+    }
+
+    private func discoverDocuments(in searchDirectories: [URL]) throws {
         let retiredPaths: Set<String> = try withStatement("SELECT file_path FROM retired_import_documents") { statement in
             var paths = Set<String>()
             while sqlite3_step(statement) == SQLITE_ROW { if let path = text(statement, 0) { paths.insert(path) } }
             return paths
         }
-        let existingDocsForScan = (try? allDocuments()) ?? []
+        let existingDocsForScan = try allDocuments()
         var existingPaths = Set(existingDocsForScan.map { URL(fileURLWithPath: $0.filePath).standardizedFileURL.path })
-        let existingMD5s = Set(existingDocsForScan.map(\.md5))
+        var existingMD5s = Set(existingDocsForScan.map(\.md5))
+        // Match the root shelf using the same locale-aware comparison, and
+        // include books discovered earlier in this pass without rereading it.
+        var rootBooks = existingDocsForScan.filter { $0.folderId == nil && !DocumentLibraryMove.isManagedPath($0.filePath) }
+        func titleInUse(_ title: String) throws -> Bool {
+            guard !title.isEmpty, let book = rootBooks.first(where: {
+                $0.title.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(title) == .orderedSame
+            }) else { return false }
+            guard !FileManager.default.fileExists(atPath: book.filePath) else { return true }
+            // A move or replacement since the scan must win over discovery.
+            guard try transaction(immediate: true, {
+                guard let current = try getDocument(id: book.id), current.filePath == book.filePath,
+                      current.folderId == nil, current.md5 == book.md5 else { return false }
+                try deleteDocument(id: book.id)
+                return true
+            }) else { return true }
+            rootBooks.removeAll { $0.id == book.id }
+            existingMD5s.remove(book.md5)
+            return false
+        }
+
+        func register(_ book: Document) -> Bool {
+            guard (try? registerDiscoveredDocument(book)) == true else { return false }
+            existingMD5s.insert(book.md5)
+            if !DocumentLibraryMove.isManagedPath(book.filePath) { rootBooks.append(book) }
+            return true
+        }
 
         for dir in searchDirectories where FileManager.default.fileExists(atPath: dir.path) {
             guard let enumerator = FileManager.default.enumerator(
@@ -307,16 +349,7 @@ public extension Database {
 
                 if docType == "video" || docType == "audio" {
                     let title = fileURL.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !title.isEmpty, let existingByTitle = try? allDocuments().first(where: {
-                        $0.folderId == nil && !DocumentLibraryMove.isManagedPath($0.filePath) &&
-                        $0.title.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(title) == .orderedSame
-                    }) {
-                        if !FileManager.default.fileExists(atPath: existingByTitle.filePath) {
-                            try? deleteDocument(id: existingByTitle.id)
-                        } else {
-                            continue
-                        }
-                    }
+                    if try titleInUse(title) { continue }
                     let docMD5 = md5 ?? MediaDocumentHelper.computeFileMD5(url: fileURL)
                     let duration = MediaDocumentHelper.mediaDuration(url: fileURL)
                     let newDoc = Document(
@@ -328,19 +361,10 @@ public extension Database {
                         lastVisited: nil,
                         documentType: docType
                     )
-                    guard (try? registerDiscoveredDocument(newDoc)) == true else { continue }
+                    guard register(newDoc) else { continue }
                 } else if let mgr = try? PDFDocumentManager(url: fileURL, md5: md5) {
                     let title = mgr.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !title.isEmpty, let existingByTitle = try? allDocuments().first(where: {
-                        $0.folderId == nil && !DocumentLibraryMove.isManagedPath($0.filePath) &&
-                        $0.title.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(title) == .orderedSame
-                    }) {
-                        if !FileManager.default.fileExists(atPath: existingByTitle.filePath) {
-                            try? deleteDocument(id: existingByTitle.id)
-                        } else {
-                            continue
-                        }
-                    }
+                    if try titleInUse(title) { continue }
                     let docMD5 = mgr.md5
                     let newDoc = Document(
                         id: Document.stableUUID(docMD5),
@@ -351,7 +375,7 @@ public extension Database {
                         lastVisited: nil,
                         documentType: docType
                     )
-                    guard (try? registerDiscoveredDocument(newDoc)) == true else { continue }
+                    guard register(newDoc) else { continue }
 
                     // Write sidecar .md5 if missing
                     let sidecar = fileURL.appendingPathExtension("md5")
@@ -361,10 +385,6 @@ public extension Database {
                 }
             }
         }
-
-        // 3. Repair topic bookMD5List to remove bloated 500+ phantom MD5s
-        try repairTopicBookMD5Lists()
-        try repairDocumentFolders(libraryRoot: libraryRoot)
     }
 
     private func registerDiscoveredDocument(_ document: Document) throws -> Bool {
@@ -496,12 +516,15 @@ public extension Database {
         let groupedRootFolders = Dictionary(grouping: foldersAfterBogus.filter { $0.parentId == nil }) {
             $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
-        for (_, group) in groupedRootFolders where group.count > 1 {
-            let keeper = group.max { a, b in
-                let aCount = (try? allDocuments().filter { $0.folderId == a.id }.count) ?? 0
-                let bCount = (try? allDocuments().filter { $0.folderId == b.id }.count) ?? 0
-                return aCount < bCount
-            } ?? group[0]
+        let duplicates = groupedRootFolders.values.filter { $0.count > 1 }
+        var folderCounts = [UUID: Int]()
+        if !duplicates.isEmpty {
+            for doc in try allDocuments() {
+                if let id = doc.folderId { folderCounts[id, default: 0] += 1 }
+            }
+        }
+        for group in duplicates {
+            let keeper = group.max { folderCounts[$0.id, default: 0] < folderCounts[$1.id, default: 0] } ?? group[0]
             for dup in group where dup.id != keeper.id {
                 try execute("UPDATE documents SET folder_id = '\(keeper.id.uuidString)' WHERE folder_id = '\(dup.id.uuidString)';")
                 try execute("DELETE FROM document_folders WHERE id = '\(dup.id.uuidString)';")

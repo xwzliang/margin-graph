@@ -362,7 +362,9 @@ extension Database {
         try zettelRows("""
             SELECT n.id,l.label FROM zettel_notes n LEFT JOIN zettel_links l
               ON l.source_id=n.id AND l.target_kind='card' AND l.target_id=?1
-            WHERE n.kind<>'fleeting' AND (n.source_card_id=?1 OR l.source_id IS NOT NULL)
+            WHERE n.kind<>'fleeting' AND (n.source_card_id=?1 OR n.id IN (
+                SELECT source_id FROM zettel_links WHERE target_id=?1 AND target_kind='card'
+            ))
             ORDER BY n.updated_at DESC,n.id
             """, [id.uuidString]) { row in
             try ZettelLink(sourceId: zettelID(row, 0), targetId: id, targetKind: .card, label: text(row, 1) ?? "")
@@ -451,8 +453,9 @@ extension Database {
                 }
                 cursor += 1
                 if let matcher {
-                    let tags = try decoder.decode([String].self, from: Data((text(row, 6) ?? "[]").utf8))
-                    let fields = [text(row, 3) ?? "", text(row, 4) ?? "", text(row, 5) ?? "", tags.joined(separator: " ")]
+                    let json = text(row, 6) ?? "[]"
+                    let tags = json == "[]" ? "" : try decoder.decode([String].self, from: Data(json.utf8)).joined(separator: " ")
+                    let fields = [text(row, 3) ?? "", text(row, 4) ?? "", text(row, 5) ?? "", tags]
                     guard matcher.matches(fields.joined(separator: "\n")) else { continue }
                 }
                 keys.append(try (zettelID(row, 0), sqlite3_column_int(row, 1) != 0))
@@ -705,6 +708,31 @@ extension Database {
 }
 
 extension Database {
+    // Resolve each distinct target once per snapshot. The editor, inspector
+    // and list use different fallbacks for notes without a title.
+    func linkLabels(_ targets: Set<UUID>, format: (String, String) -> String) throws
+        -> [UUID: (title: String, icon: String)] {
+        var labels = [UUID: (title: String, icon: String)]()
+        let ids = Array(targets)
+        for start in stride(from: 0, to: ids.count, by: 500) {
+            try Task.checkCancellation()
+            let batch = ids[start...].prefix(500)
+            let params = Array(repeating: "?", count: batch.count).joined(separator: ",")
+            let rows = try zettelRows("""
+                SELECT id,kind,title,CASE WHEN title='' THEN body END FROM zettel_notes WHERE id IN (\(params))
+                """, batch.map(\.uuidString)) { row in
+                guard let kind = text(row, 1).flatMap(ZettelNoteKind.init(rawValue:)) else { throw DatabaseError.encoding }
+                return try (zettelID(row, 0), kind, format(text(row, 2) ?? "", text(row, 3) ?? ""))
+            }
+            for (id, kind, title) in rows { labels[id] = (title, kind.symbol) }
+            let missing = batch.filter { labels[$0] == nil }.map(\.uuidString)
+            if !missing.isEmpty {
+                for node in try studyGraphNodes(ids: missing) { labels[node.id] = (node.label, "arrow.triangle.branch") }
+            }
+        }
+        return labels
+    }
+
     // Run inside the list's cancellable read snapshot. Only cache rows with markup.
     func rowPreviews(_ items: [ZettelListItem]) throws -> [String: ZettelRowPreview] {
         var targets = Set<UUID>()
@@ -720,21 +748,8 @@ extension Database {
             }
             if hasMarkup { linked.append(item) }
         }
-        var titles = [UUID: String]()
-        let ids = targets.map(\.uuidString)
-        for start in stride(from: 0, to: ids.count, by: 500) {
-            try Task.checkCancellation()
-            let batch = Array(ids[start...].prefix(500))
-            let params = Array(repeating: "?", count: batch.count).joined(separator: ",")
-            let rows = try zettelRows("SELECT id,coalesce(nullif(title,''),body) FROM zettel_notes WHERE id IN (\(params))", batch) {
-                (try zettelID($0, 0), ZettelRowPreview.prose(text($0, 1) ?? ""))
-            }
-            for (id, label) in rows where !label.isEmpty { titles[id] = label }
-            let missing = batch.filter { id in UUID(uuidString: id).flatMap { titles[$0] } == nil }
-            if !missing.isEmpty {
-                for node in try studyGraphNodes(ids: missing) { titles[node.id] = ZettelRowPreview.prose(node.label) }
-            }
-        }
+        let labels = try linkLabels(targets) { title, body in title.isEmpty ? body : title }
+        let titles = labels.mapValues { ZettelRowPreview.prose($0.title) }.filter { !$0.value.isEmpty }
         var previews = [String: ZettelRowPreview]()
         for item in linked {
             try Task.checkCancellation()
@@ -764,32 +779,64 @@ extension Database {
         } else {
             links = try study ? ZettelLinkSyntax.links(in: note) : forwardLinks(forZettelId: note.id)
         }
+        guard !links.isEmpty else { return [] }
+        func peerID(_ link: ZettelLink) -> UUID { backwards ? link.sourceId : link.targetId }
         var seen = Set<UUID>()
+        let unique = links.filter { seen.insert(peerID($0)).inserted }
+        var notes = [UUID: ZettelNote]()
+        var cards = [UUID: FleetingExcerptItem]()
         var titles = [UUID: String]()
         if !note.title.isEmpty { titles[note.id] = note.title }
-        func resolve(_ id: UUID) throws -> String? {
-            if let cached = titles[id] { return cached }
-            if let target = try getZettelNote(id: id) {
-                titles[id] = target.title.isEmpty ? String(NoteTextLinks.displayText(target.body).prefix(100)) : target.title
-            } else {
-                titles[id] = try studyGraphNodes(ids: [id.uuidString]).first?.label
-            }
-            return titles[id]
-        }
-        return try links.compactMap { link in
+        let ids = Array(seen)
+        for start in stride(from: 0, to: ids.count, by: 500) {
             try Task.checkCancellation()
-            let id = backwards ? link.sourceId : link.targetId
-            guard seen.insert(id).inserted else { return nil }
-            let other = try getZettelNote(id: id)
-            let card = try other == nil ? studyItems(ids: [id.uuidString]).first : nil
+            let batch = ids[start...].prefix(500)
+            let params = Array(repeating: "?", count: batch.count).joined(separator: ",")
+            for peer in try self.notes(where: "id IN (\(params))", batch.map(\.uuidString)) { notes[peer.id] = peer }
+            let missing = batch.filter { notes[$0] == nil }.map(\.uuidString)
+            if !missing.isEmpty {
+                for item in try studyItems(ids: missing) { cards[item.id] = item }
+            }
+        }
+        var passages = [UUID: ZettelConnection.Passage]()
+        if !backwards {
+            passages = ZettelConnection.Passage.find(in: note.body + "\n" + note.excerpt, targets: seen)
+        }
+        for link in unique {
+            try Task.checkCancellation()
+            let id = peerID(link)
+            let other = notes[id]
+            let card = cards[id]
             let peer = other ?? card?.note
             let title: String
             if let name = peer?.title, !name.isEmpty { title = name }
             else { title = String(NoteTextLinks.displayText(card?.preview ?? other?.body ?? link.label).prefix(100)) }
             if !title.isEmpty { titles[id] = title }
-            let source = backwards ? peer : note
-            let text = [source?.body, source?.excerpt].compactMap { $0 }.joined(separator: "\n")
-            var snippet = try ZettelConnection.context(in: text, target: link.targetId, resolve: resolve)
+            if backwards, let peer {
+                passages[id] = ZettelConnection.Passage.find(in: peer.body + "\n" + peer.excerpt,
+                                                              targets: [link.targetId])[link.targetId]
+            }
+        }
+        // A passage may mention other notes besides the selected target.
+        // Batch their labels too, including unresolved and deleted links.
+        var additional = Set<UUID>()
+        for passage in passages.values {
+            for ref in passage.references {
+                if let id = ref.targetId, titles[id] == nil { additional.insert(id) }
+            }
+        }
+        let labels = try linkLabels(additional) { title, body in
+            title.isEmpty ? String(NoteTextLinks.displayText(body).prefix(100)) : title
+        }
+        for (id, label) in labels { titles[id] = label.title }
+        return try unique.map { link in
+            try Task.checkCancellation()
+            let id = peerID(link)
+            let other = notes[id]
+            let card = cards[id]
+            let title = titles[id] ?? "Untitled"
+            let source = backwards ? other ?? card?.note : note
+            var snippet = passages[id]?.snippet(target: link.targetId) { titles[$0] } ?? ""
             if snippet.isEmpty, let source, source.sourceCardId == link.targetId {
                 snippet = source.excerpt.isEmpty ? "Source card" : String(NoteTextLinks.displayText(source.excerpt).prefix(128))
             }

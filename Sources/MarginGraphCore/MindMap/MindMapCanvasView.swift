@@ -62,6 +62,7 @@ public struct MindMapCanvasView: View {
     }
     @State private var layoutResult: TreeLayoutResult
     @State private var hasInitialFitted = false
+    @State private var preparedTopicID: UUID?
     private struct MenuTarget {
         let point: CGPoint
         let cardID: UUID?
@@ -144,6 +145,23 @@ public struct MindMapCanvasView: View {
     }
 
     public var body: some View {
+        if cards.count > TreeLayout.preparationThreshold, let topic = cards.first?.topicId,
+           preparedTopicID != topic {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .task(id: topic) {
+                    await TreeLayout.prepareHeights(for: cards)
+                    guard !Task.isCancelled else { return }
+                    hasInitialFitted = false
+                    selectedMapLayerID = nil
+                    preparedTopicID = topic
+                }
+        } else {
+            canvas
+        }
+    }
+
+    private var canvas: some View {
         GeometryReader { proxy in
             let layout = layoutResult
             let frames = displayFrames(layout: layout)

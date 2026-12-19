@@ -129,19 +129,14 @@ struct ZettelLinkPreview: Identifiable, Sendable {
     let icon: String
 
     static func resolve(_ references: [ZettelLinkSyntax.Reference], in db: Database) throws -> [Self] {
-        var targets: [UUID: (String, String)] = [:]
+        let targets = try db.linkLabels(Set(references.compactMap(\.targetId))) { title, body in
+            title.isEmpty ? String(body.prefix(120)) : title
+        }
         return try references.map { reference in
             try Task.checkCancellation()
             let fallback = reference.label.isEmpty ? reference.url.absoluteString : reference.label
             guard let id = reference.targetId else {
                 return Self(reference: reference, title: fallback, icon: "globe")
-            }
-            if targets[id] == nil {
-                if let note = try db.getZettelNote(id: id) {
-                    targets[id] = (note.title.isEmpty ? String(note.body.prefix(120)) : note.title, note.kind.symbol)
-                } else if let card = try db.studyGraphNodes(ids: [id.uuidString]).first {
-                    targets[id] = (card.label, "arrow.triangle.branch")
-                }
             }
             let target = targets[id]
             return Self(reference: reference, title: target?.0 ?? fallback, icon: target?.1 ?? "link")

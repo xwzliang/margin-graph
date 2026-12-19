@@ -47,7 +47,7 @@ final class ZettelCoreTests: XCTestCase {
         func checkSchema() throws {
             try db.withStatement("PRAGMA user_version") { row in
                 XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
-                XCTAssertEqual(sqlite3_column_int(row, 0), 21)
+                XCTAssertEqual(sqlite3_column_int(row, 0), 23)
             }
             let note = ZettelNote(kind: .permanent, title: title)
             try db.saveZettelNote(note)
@@ -69,6 +69,35 @@ final class ZettelCoreTests: XCTestCase {
         let start = Date()
         try db.initializeSchema()
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.1)
+    }
+
+    func testCatalogIndexUpgradeAndReadOnlyReopen() throws {
+        let db = try Database(inMemory: true)
+        try db.execute("DROP INDEX idx_cards_topic_book; PRAGMA user_version=20")
+        XCTAssertTrue(try db.initializeSchema(deferCatalogIndex: true))
+        try db.execute("PRAGMA query_only=ON")
+        XCTAssertTrue(try db.initializeSchema(deferCatalogIndex: true))
+        try db.execute("PRAGMA query_only=OFF")
+        XCTAssertFalse(try db.initializeSchema())
+        try db.execute("""
+            DROP INDEX idx_cards_topic_book;
+            CREATE INDEX IF NOT EXISTS idx_cards_topic_book ON cards(topic_id, book_md5) WHERE book_md5 != '';
+            PRAGMA user_version=22;
+            """)
+        XCTAssertTrue(try db.initializeSchema(deferCatalogIndex: true))
+        XCTAssertFalse(try db.initializeSchema())
+        for sql in [
+            "SELECT DISTINCT topic_id,book_md5 FROM cards WHERE book_md5 != ''",
+            "SELECT topic_id,book_md5 FROM cards WHERE book_md5 != '' GROUP BY topic_id,book_md5 ORDER BY MIN(created_at),book_md5"
+        ] {
+            try db.withStatement("EXPLAIN QUERY PLAN \(sql)") { row in
+                XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
+                XCTAssertTrue(db.text(row, 3)?.contains("COVERING INDEX idx_cards_topic_book") == true)
+            }
+        }
+        try db.execute("PRAGMA query_only=ON")
+        XCTAssertFalse(try db.initializeSchema(deferCatalogIndex: true))
+        XCTAssertFalse(try db.initializeSchema())
     }
 
     func testUpgradeFrom19IndexesExistingCardsAndMaintainsInfixSearch() throws {
@@ -233,6 +262,10 @@ final class ZettelCoreTests: XCTestCase {
         XCTAssertEqual(ZettelSearchMatcher(query: "writ.*seed").ftsQuery, "\"writ\" AND \"seed\"")
         XCTAssertNil(ZettelSearchMatcher(query: "apple.*tree|seed").ftsQuery)
         XCTAssertNil(ZettelSearchMatcher(query: "seeds?").ftsQuery)
+        XCTAssertEqual(ZettelSearchMatcher(query: "^[Ww]riting.*[Bb]otany$").ftsQuery, "\"riting\" AND \"otany\"")
+        XCTAssertNil(ZettelSearchMatcher(query: "[a-z]eed|tree").ftsQuery)
+        XCTAssertNil(ZettelSearchMatcher(query: "se[e]ds?").ftsQuery)
+        XCTAssertEqual(try db.searchZettelNotes(query: "^[Ww]riting.*[Bb]otany$").map(\.id), [note.id])
         for query in ["STORY\twrit", "s[e]+d  wr.ting", "seed [", "botan SEED", "writing.*seed"] {
             XCTAssertTrue(ZettelSearchMatcher(query: query).matches(note))
             XCTAssertEqual(try db.searchZettelNotes(query: query).map(\.id), [note.id], query)

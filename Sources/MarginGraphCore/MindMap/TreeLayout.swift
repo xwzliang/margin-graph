@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import os
 
 #if canImport(AppKit)
 import AppKit
@@ -272,19 +273,64 @@ public enum TreeLayout {
         }
     }
 
+    static let preparationThreshold = 80
+    private static let measurementWorkers = min(4, ProcessInfo.processInfo.activeProcessorCount)
+
+    // Both readers can present the document while the first map warms its
+    // text cache. Never send rich comments through a background RTF reader.
+    static func prepareHeights(for cards: [NoteCard]) async {
+        await withTaskGroup(of: Void.self) { group in
+            for worker in 0..<measurementWorkers {
+                group.addTask(priority: .userInitiated) {
+                    let width = TreeLayoutConfiguration().nodeSize.width
+                    for index in stride(from: worker, to: cards.count, by: measurementWorkers) {
+                        if Task.isCancelled { return }
+                        let card = cards[index]
+                        if card.richComments?.isEmpty != false {
+                            _ = autoreleasepool { estimatedCardHeight(for: card, width: width) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Plain text measurements are independent. Keep rich text and table
+    // layout on the caller, and limit concurrent font/layout allocations.
+    private static func cardHeights(_ cards: [NoteCard], width: CGFloat,
+                                    extras: [UUID: CGFloat]) -> [UUID: CGFloat] {
+        @Sendable func height(_ card: NoteCard) -> CGFloat {
+            estimatedCardHeight(for: card, width: width) + (extras[card.id] ?? 0)
+        }
+        guard cards.count > preparationThreshold else {
+            return Dictionary(uniqueKeysWithValues: cards.map { ($0.id, height($0)) })
+        }
+        let batches = OSAllocatedUnfairLock(initialState: [UUID: CGFloat]())
+        let workers = measurementWorkers
+        DispatchQueue.concurrentPerform(iterations: workers) { worker in
+            var batch = [UUID: CGFloat]()
+            for index in stride(from: worker, to: cards.count, by: workers) {
+                let card = cards[index]
+                guard card.richComments?.isEmpty != false else { continue }
+                batch[card.id] = autoreleasepool { height(card) }
+            }
+            batches.withLock { [batch] in $0.merge(batch) { _, new in new } }
+        }
+        var result = batches.withLock { $0 }
+        for card in cards where card.richComments?.isEmpty == false {
+            result[card.id] = height(card)
+        }
+        return result
+    }
+
     public static func layout(
         cards: [NoteCard],
         configuration: TreeLayoutConfiguration = TreeLayoutConfiguration(),
         extraHeights: [UUID: CGFloat] = [:]
     ) -> TreeLayoutResult {
-        let cardByID = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
-        let children = Dictionary(grouping: cards, by: { $0.groupNoteId })
-        let roots = (children[nil] ?? []).sorted(by: cardOrder)
-
-        // Measure each card once; subtree packing and placement share these metrics.
-        let heights = Dictionary(uniqueKeysWithValues: cards.map {
-            ($0.id, estimatedCardHeight(for: $0, width: configuration.nodeSize.width) + (extraHeights[$0.id] ?? 0))
-        })
+        let children = Dictionary(grouping: cards, by: \.groupNoteId).mapValues { $0.sorted(by: cardOrder) }
+        let roots = children[nil] ?? []
+        let heights = cardHeights(cards, width: configuration.nodeSize.width, extras: extraHeights)
         var frames: [UUID: CGRect] = [:]
         var visible = Set<UUID>()
         var nextY: CGFloat = 40
@@ -293,7 +339,7 @@ public enum TreeLayout {
 
         @discardableResult
         func place(_ card: NoteCard, depth: Int, baseX: CGFloat) -> CGRect {
-            let cardChildren = (children[card.id] ?? []).sorted(by: cardOrder)
+            let cardChildren = children[card.id] ?? []
             let x = baseX + CGFloat(depth) * (configuration.nodeSize.width + configuration.horizontalSpacing)
             let cardHeight = heights[card.id] ?? configuration.nodeSize.height
             let currentSize = CGSize(width: configuration.nodeSize.width, height: cardHeight)
@@ -308,18 +354,13 @@ public enum TreeLayout {
             }
 
             let subtreeStartY = nextY
-            var childFrames: [CGRect] = []
-            for child in cardChildren where cardByID[child.id] != nil {
-                childFrames.append(place(child, depth: depth + 1, baseX: baseX))
+            var firstY: CGFloat?
+            var lastY = subtreeStartY
+            for child in cardChildren {
+                lastY = place(child, depth: depth + 1, baseX: baseX).midY
+                if firstY == nil { firstY = lastY }
             }
-
-            let childCenterY: CGFloat
-            if let first = childFrames.first, let last = childFrames.last {
-                childCenterY = (first.midY + last.midY) / 2
-            } else {
-                childCenterY = subtreeStartY + cardHeight / 2
-            }
-
+            let childCenterY = ((firstY ?? lastY) + lastY) / 2
             let originY = max(subtreeStartY, childCenterY - cardHeight / 2)
             let frame = CGRect(origin: CGPoint(x: x, y: originY), size: currentSize)
             frames[card.id] = frame
@@ -329,30 +370,29 @@ public enum TreeLayout {
             return frame
         }
 
-        func estimatedSubtreeHeight(_ card: NoteCard) -> CGFloat {
-            let cardHeight = heights[card.id] ?? configuration.nodeSize.height
-            let cardChildren = (children[card.id] ?? []).sorted(by: cardOrder)
-            if card.isFolded || cardChildren.isEmpty {
-                return cardHeight
-            }
+        // Measure each visible branch once for both area and column packing.
+        func subtreeSize(_ card: NoteCard) -> CGSize {
+            let height = heights[card.id] ?? configuration.nodeSize.height
+            var size = CGSize(width: configuration.nodeSize.width, height: height)
+            guard !card.isFolded, let branch = children[card.id] else { return size }
             var childrenHeight: CGFloat = 0
-            for child in cardChildren where cardByID[child.id] != nil {
-                childrenHeight += estimatedSubtreeHeight(child) + configuration.verticalSpacing
+            var widest: CGFloat = 0
+            for child in branch {
+                let childSize = subtreeSize(child)
+                childrenHeight += childSize.height + configuration.verticalSpacing
+                widest = max(widest, childSize.width)
             }
-            return max(cardHeight, childrenHeight)
+            size.height = max(height, childrenHeight)
+            size.width += configuration.horizontalSpacing + widest
+            return size
         }
-
-        // Balance the forest using measured content area, rather than card count.
-        // A long excerpt consumes much more space than a title-only card. Keep
-        // each connected tree intact and retain explicitly positioned columns.
-        func subtreeWidth(_ card: NoteCard) -> CGFloat {
-            guard !card.isFolded else { return configuration.nodeSize.width }
-            let childWidth = (children[card.id] ?? []).map(subtreeWidth).max() ?? 0
-            return configuration.nodeSize.width + (childWidth > 0 ? configuration.horizontalSpacing + childWidth : 0)
-        }
-        let contentArea = roots.reduce(CGFloat.zero) { area, root in
-            area + (estimatedSubtreeHeight(root) + configuration.verticalSpacing)
-                * (subtreeWidth(root) + configuration.horizontalSpacing)
+        var rootHeights = [UUID: CGFloat]()
+        var contentArea: CGFloat = 0
+        for root in roots {
+            let size = subtreeSize(root)
+            let height = size.height + configuration.verticalSpacing
+            rootHeights[root.id] = height
+            contentArea += height * (size.width + configuration.horizontalSpacing)
         }
         // Match the overview's 3:2 proportions without stretching cards or
         // breaking branches. Small maps remain a single readable column.
@@ -391,7 +431,7 @@ public enum TreeLayout {
                 var currentColumn: [NoteCard] = []
                 var currentHeight: CGFloat = 0
                 for root in unpositionedRoots {
-                    let h = estimatedSubtreeHeight(root) + configuration.verticalSpacing
+                    let h = rootHeights[root.id] ?? 0
                     if currentHeight + h > maxColumnHeight && !currentColumn.isEmpty {
                         columnContainers.append(currentColumn)
                         currentColumn = [root]
@@ -409,8 +449,8 @@ public enum TreeLayout {
             // All roots packed into columns ordered by document order (cardOrder)
             var currentColumn: [NoteCard] = []
             var currentHeight: CGFloat = 0
-            for root in roots.sorted(by: cardOrder) {
-                let h = estimatedSubtreeHeight(root) + configuration.verticalSpacing
+            for root in roots {
+                let h = rootHeights[root.id] ?? 0
                 if currentHeight + h > maxColumnHeight && !currentColumn.isEmpty {
                     columnContainers.append(currentColumn)
                     currentColumn = [root]
@@ -428,7 +468,7 @@ public enum TreeLayout {
         // Lay out each column container sequentially from left to right
         var columnStartX: CGFloat = 40.0
         for column in columnContainers {
-            let sortedColumn = column.sorted(by: cardOrder)
+            let sortedColumn = hasCohesiveExplicitColumns ? column.sorted(by: cardOrder) : column
             let explicitX = hasCohesiveExplicitColumns ? sortedColumn.compactMap(\.mindPos?.x).filter { $0 > 20 && $0 < 5000 && $0.isFinite }.min() : nil
             let baseX = max(columnStartX, explicitX ?? columnStartX)
 

@@ -5389,3 +5389,37 @@ file integrity even when an older catalog has the wrong count.
   strip and resolve it in the enclosing reader pane. Clamp both axes and
   scroll long document lists inside that pane. An overlay hosted inside
   the strip can be clipped to the strip's height.
+
+### Large-library catalog, links and first map layout
+
+- On the 18,680-card local rollback-journal snapshot, SQLite used
+  a non-covering topic index and a temporary DISTINCT tree to find books.
+  That visited wide card rows. Keep the nonempty book predicate aligned
+  with the v23 covering index on (topic_id, book_md5, created_at). The
+  timestamp covers MIN(created_at) for ordered tab repair. Pay for the index
+  once during migration and keep current-schema opens read-only. Report
+  migration and reopen timings separately. At built-in startup, complete
+  required changes through v21, then build the index on a separate
+  connection. Advance to v23 only on success. Open external databases
+  and load their shelf metadata off the main actor before switching.
+  Keep clean syncs usable under query_only. Even a zero-row DELETE
+  requests a writer lock. Skip discovery when no folders can be scanned.
+- Read exclusions and deck membership in sets, and review schedules once
+  per captured notebook. The old catalog issued 533 exclusion queries.
+  Count statements as well as time in memory. SQLite traces FTS5's own
+  page lookups as SQL comments, so exclude those from application counts.
+- The graph already restricted Study nodes to linked cards. The snapshot
+  had 39 such cards among 629 nodes. Keep the trigram candidate search
+  and verify the actual link syntax. Batch inspector peers and other
+  labels on the same passage, preserve link order, and use the same
+  cancellable read snapshot for editor and row labels. Keep a synthetic
+  Study backlink workload even when a real snapshot has no such tokens.
+- Only use mandatory runs from a regular expression as trigram filters.
+  A simple character class can separate runs. Alternation and optional
+  literals can invalidate them. Always check the original expression.
+- Cold text measurement dominated a 1,011-card map. Prepare plain text
+  off the UI thread with bounded concurrency, leaving rich comments and
+  table layout on the caller. Compare cold and prepared frames and check
+  overlap after filtering document roots. Keep byte costs on both encoded
+  media and decoded images. Bound bibliography reuse by input bytes and
+  check exact file content so external edits cannot reuse stale ranges.

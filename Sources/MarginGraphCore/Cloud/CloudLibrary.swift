@@ -108,7 +108,21 @@ struct CloudLibrary: Sendable {
         if url == storage.appendingPathComponent("OpenCloud.bib"), !FileManager.default.fileExists(atPath: url.path) {
             return []
         }
-        return try BibTeXLibrary(source: String(contentsOf: url, encoding: .utf8)).entries
+        return try BibTeXLibrary.load(url).entries
+    }
+
+    // Never return a partial set of relationships on an interrupted read.
+    private func rows(_ sql: String, topic: UUID? = nil, visit: (OpaquePointer) -> Void) throws {
+        try db.withStatement(sql) { row in
+            if let topic { db.bind(topic.uuidString, to: 1, in: row) }
+            while true {
+                switch sqlite3_step(row) {
+                case SQLITE_ROW: visit(row)
+                case SQLITE_DONE: return
+                default: throw DatabaseError.sqlite(String(cString: sqlite3_errmsg(sqlite3_db_handle(row))))
+                }
+            }
+        }
     }
 
     func catalog(includeEmptyVault: Bool = false) throws -> [CloudID: CloudEntry] {
@@ -123,27 +137,35 @@ struct CloudLibrary: Sendable {
         let books = try db.allDocuments()
         let topics = try db.allTopics()
         let folders = try db.allFolders()
-        let hashes = try db.withStatement("SELECT DISTINCT topic_id, book_md5 FROM cards WHERE book_md5 != ''") { s in
-            var result: [UUID: Set<String>] = [:]
-            while sqlite3_step(s) == SQLITE_ROW {
-                if let key = db.text(s, 0).flatMap(UUID.init(uuidString:)), let hash = db.text(s, 1) {
-                    result[key, default: []].insert(hash)
-                }
+        var hashes = [UUID: Set<String>]()
+        var exclusions = [UUID: [String]]()
+        try rows("SELECT DISTINCT topic_id, book_md5 FROM cards WHERE book_md5 != ''") { row in
+            if let topic = db.text(row, 0).flatMap(UUID.init(uuidString:)), let hash = db.text(row, 1) {
+                hashes[topic, default: []].insert(hash)
             }
-            return result
+        }
+        try rows("SELECT topic_id, book_md5 FROM topic_document_exclusions") { row in
+            if let topic = db.text(row, 0).flatMap(UUID.init(uuidString:)), let hash = db.text(row, 1) {
+                exclusions[topic, default: []].append(hash)
+            }
+        }
+        var contents = [UUID: [CloudID]]()
+        for folder in folders {
+            if let parent = folder.parentId { contents[parent, default: []].append(CloudID(.folder, folder.id)) }
+        }
+        for book in books {
+            if let folder = book.folderId { contents[folder, default: []].append(.book(book)) }
         }
         for folder in folders {
             let id = CloudID(.folder, folder.id)
-            let children = folders.filter { $0.parentId == folder.id }.map { CloudID(.folder, $0.id) }
-            let docs = books.filter { $0.folderId == folder.id }.map(CloudID.book)
-            result[id] = CloudEntry(id: id, title: folder.name, includes: (children + docs).sorted())
+            result[id] = CloudEntry(id: id, title: folder.name, includes: contents[folder.id, default: []].sorted())
         }
         let index = StudyDocumentIndex(books)
         var related: [CloudID: Set<CloudID>] = [:]
         for topic in topics {
             let id = CloudID(.notebook, topic.id)
             result[id] = CloudEntry(id: id, title: topic.title)
-            let excluded = try db.excludedDocumentHashes(topicID: topic.id)
+            let excluded = exclusions[topic.id] ?? []
             var sources = Set(topic.bookMD5List).union(hashes[topic.id] ?? [])
             if sources.isEmpty, let last = topic.lastDocumentMD5 { sources.insert(last) }
             for hash in sources {
@@ -156,17 +178,21 @@ struct CloudLibrary: Sendable {
             let id = CloudID.book(book)
             result[id] = CloudEntry(id: id, title: book.title, includes: related[id, default: []].sorted())
         }
-        for deck in try db.allDecks() {
-            let id = CloudID(.deck, deck.id)
-            let members = try db.withStatement("SELECT DISTINCT topic_id FROM deck_cards JOIN cards ON cards.id=deck_cards.card_id WHERE deck_id=?") { s in
-                db.bind(deck.id.uuidString, to: 1, in: s)
-                var ids: [CloudID] = []
-                while sqlite3_step(s) == SQLITE_ROW {
-                    if let uuid = db.text(s, 0).flatMap(UUID.init(uuidString:)) { ids.append(CloudID(.notebook, uuid)) }
+        let decks = try db.allDecks()
+        var members = [UUID: [CloudID]]()
+        if !decks.isEmpty {
+            try rows("""
+                SELECT DISTINCT deck_id, topic_id FROM deck_cards JOIN cards ON cards.id=deck_cards.card_id
+                """) { row in
+                if let deck = db.text(row, 0).flatMap(UUID.init(uuidString:)),
+                   let topic = db.text(row, 1).flatMap(UUID.init(uuidString:)) {
+                    members[deck, default: []].append(CloudID(.notebook, topic))
                 }
-                return ids
             }
-            result[id] = CloudEntry(id: id, title: deck.title, includes: members.sorted())
+        }
+        for deck in decks {
+            let id = CloudID(.deck, deck.id)
+            result[id] = CloudEntry(id: id, title: deck.title, includes: members[deck.id, default: []].sorted())
         }
         for file in Set(references.values).union([storage.appendingPathComponent("OpenCloud.bib")]) {
             // A disconnected external bibliography must not prevent stopping its subscription.
@@ -206,6 +232,13 @@ struct CloudLibrary: Sendable {
             topic.bookMD5List = []
             try snapshot.record.row(topic, "topic." + id.uuid.uuidString)
             let graph = (cards: try db.cardsForTopic(id: id.uuid), links: try db.linksForTopic(id: id.uuid))
+            var reviews = [UUID: ReviewItem]()
+            try rows("""
+                SELECT r.card_id,r.ease_factor,r.interval_days,r.repetitions,r.due_date,r.last_reviewed
+                FROM cards c JOIN review_items r ON r.card_id=c.id WHERE c.topic_id=?
+                """, topic: id.uuid) { row in
+                if let item = db.decodeReviewItem(row) { reviews[item.cardId] = item }
+            }
             for var card in graph.cards {
                 let key = card.id.uuidString
                 for tag in card.tags { try snapshot.record.set(tag, "tag-\(key)." + Data(tag.utf8).cloudDigest) }
@@ -213,7 +246,7 @@ struct CloudLibrary: Sendable {
                 card.tags = []
                 card.mindLinks = []
                 try snapshot.record.row(card, "card." + key)
-                if let review = try db.reviewItem(cardId: card.id) { try snapshot.record.set(review, "review." + key) }
+                if let review = reviews[card.id] { try snapshot.record.set(review, "review." + key) }
             }
             for link in graph.links { try snapshot.record.set(link, "link." + link.id.uuidString) }
             for hash in Set(graph.cards.compactMap(\.highlightPicHash)) where !hash.isEmpty {

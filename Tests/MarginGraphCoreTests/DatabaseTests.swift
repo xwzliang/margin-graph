@@ -4,6 +4,17 @@ import SQLite3
 @testable import MarginGraphCore
 
 final class DatabaseTests: XCTestCase {
+    func testCleanCatalogSyncDoesNotRequestWriteAccess() throws {
+        let db = try Database(inMemory: true)
+        let doc = Document(id: Document.stableUUID("sample"), title: "Book", filePath: "/book.pdf",
+                           md5: "sample", totalPages: 1)
+        try db.insertDocument(doc)
+        try db.insertTopic(Topic(title: "Study", bookMD5List: [doc.md5]))
+        try db.execute("PRAGMA query_only=ON")
+        try db.syncAvailableDocuments()
+        XCTAssertEqual(try db.allDocuments().map(\.id), [doc.id])
+    }
+
     func testMergedPDFMarksUpgradePreservesMapOrderAndEdits() throws {
         let db = try Database(inMemory: true)
         let topic = Topic(title: "Existing")

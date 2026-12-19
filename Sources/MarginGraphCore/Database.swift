@@ -167,7 +167,20 @@ public final class Database: @unchecked Sendable {
                     try? execute("PRAGMA journal_mode = WAL;")
                 }
             }
-            try initializeSchema()
+            // The built-in library opens synchronously at launch. Only v23's
+            // optional covering index can wait. Use a separate connection so
+            // the shelf can read immediately without waiting on our lock.
+            if try initializeSchema(deferCatalogIndex: path == nil) {
+                Task.detached(priority: .utility) {
+                    guard FileManager.default.fileExists(atPath: resolvedPath) else { return }
+                    do {
+                        _ = try Database(path: resolvedPath, preserveJournalMode: true)
+                    } catch {
+                        // The transaction leaves the prior version intact for a retry on next launch.
+                        NSLog("Could not prepare the built-in catalog index: %@", error.localizedDescription)
+                    }
+                }
+            }
         } catch {
             sqlite3_close(db)
             db = nil
@@ -263,18 +276,20 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 21
+    private static let currentSchemaVersion: Int32 = 23
 
-    func initializeSchema() throws {
+    /// Returns true only when a separate connection must finish the index.
+    @discardableResult
+    func initializeSchema(deferCatalogIndex: Bool = false) throws -> Bool {
         var version: Int32 = 0
         try withStatement("PRAGMA user_version;") { stmt in
             if sqlite3_step(stmt) == SQLITE_ROW {
                 version = sqlite3_column_int(stmt, 0)
             }
         }
-        if version >= Self.currentSchemaVersion {
-            return
-        }
+        if version >= Self.currentSchemaVersion { return false }
+        let pendingIndex = deferCatalogIndex && Self.currentSchemaVersion == 23
+        if pendingIndex && version >= 21 { return true }
 
         if version < 6 { try initializeLegacySchema(from: version) }
         try execute("""
@@ -331,8 +346,18 @@ public final class Database: @unchecked Sendable {
                 """)
             if version < 19 { try createZettelSchema() }
             if version < 20 { try createStudySearchIndex() }
-            try execute("PRAGMA user_version = \(Self.currentSchemaVersion);")
+            if !pendingIndex {
+                // Include creation time so ordered book repair can also avoid
+                // reading large card payloads. Replace the two-key preview index.
+                if version == 22 { try execute("DROP INDEX IF EXISTS idx_cards_topic_book") }
+                try execute("""
+                    CREATE INDEX IF NOT EXISTS idx_cards_topic_book ON cards(topic_id, book_md5, created_at)
+                    WHERE book_md5 != '';
+                    """)
+            }
+            try execute("PRAGMA user_version = \(pendingIndex ? 21 : Self.currentSchemaVersion);")
         }
+        return pendingIndex
     }
 
     private func initializeLegacySchema(from version: Int32) throws {
