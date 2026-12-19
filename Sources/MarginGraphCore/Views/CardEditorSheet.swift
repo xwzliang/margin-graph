@@ -1,9 +1,31 @@
 import SwiftUI
 
 enum CardEditorLayout {
-    static let plainSize = CGSize(width: 440, height: 520)
+    // Reserve two lines for validation without pushing Delete below the fitted form.
+    static let plainSize = CGSize(width: 440, height: 556)
     static let richCommentHeight: CGFloat = 330
     static let richSize = CGSize(width: 640, height: 610)
+}
+
+struct TitleValidationHint: View {
+    let result: NoteAbstractValidator.ValidationResult
+    var compact = false
+    var showError = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !compact || !showError || result.isValid {
+                Text(result.counterText).foregroundStyle(.secondary)
+            }
+            if showError, let message = result.errorMessage {
+                Text(message).foregroundStyle(.red)
+            }
+        }
+        .font(.system(size: compact ? 10 : 11))
+        .monospacedDigit()
+        .fixedSize(horizontal: false, vertical: true)
+        .allowsHitTesting(false)
+    }
 }
 
 public struct CardEditorSheet: View {
@@ -39,6 +61,10 @@ public struct CardEditorSheet: View {
         _tags = State(initialValue: card.tags)
     }
 
+    private var titleValidation: NoteAbstractValidator.ValidationResult {
+        NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: card.hasExcerptContent)
+    }
+
     public var body: some View {
         #if os(macOS)
         let hasRichEditor = RichNoteComment.matching(card.richComments ?? [], in: card.notesText) != nil
@@ -64,8 +90,7 @@ public struct CardEditorSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(isNewNote && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    && notesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!titleValidation.isValid)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -87,6 +112,7 @@ public struct CardEditorSheet: View {
                             .frame(minHeight: 64, maxHeight: 130)
                             .background(Color.white)
                             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.82), lineWidth: 1))
+                        TitleValidationHint(result: titleValidation)
                     }
 
                     // Excerpt (Read-only preview from PDF)
@@ -133,6 +159,13 @@ public struct CardEditorSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    if !isNewNote {
+                        CardZettelSection(card: card) {
+                            title != card.title || notesText != card.notesText || colorIndex != card.colorIndex ||
+                                tags != card.tags || !newTagText.isEmpty ||
+                                richComments != RichNoteComment.matching(card.richComments ?? [], in: card.notesText)
+                        }
+                    }
                 }
                 .padding(20)
                 #if os(iOS)
@@ -167,6 +200,10 @@ public struct CardEditorSheet: View {
     }
 
     private func saveAndDismiss() {
+        guard titleValidation.isValid else {
+            saveError = titleValidation.errorMessage
+            return
+        }
         var updated = card
         updated.title = title
         updated.notesText = notesText
@@ -337,5 +374,112 @@ struct CardEditorTags: View {
                     .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+    }
+}
+
+struct StudyCardContextMenu: View {
+    let card: NoteCard
+    let editable: Bool
+    let maxHeight: CGFloat
+    let editTitle: () -> Void
+    let perform: (MapCardAction) -> Void
+    let dismiss: () -> Void
+    @Environment(\.zettelNavigation) private var navigation
+    @State private var colors = false
+    @State private var height: CGFloat = 0
+
+    private struct Row: ButtonStyle {
+        #if os(macOS)
+        private let rowHeight: CGFloat = 30
+        #else
+        private let rowHeight: CGFloat = 44
+        #endif
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+                .contentShape(Rectangle()).opacity(configuration.isPressed ? 0.6 : 1)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                if colors {
+                    Button("Back") { colors = false }
+                    Divider()
+                    MapCardContextColors(card: card, perform: perform)
+                } else {
+                    MapCardContextActions(card: card, editable: editable, editTitle: editTitle, perform: perform,
+                                          showColors: { colors = true }, copied: dismiss)
+                    if editable, let navigation {
+                        Divider()
+                        ZettelCardActions(card: card) { target in
+                            dismiss()
+                            navigation.open(target)
+                        }
+                    }
+                }
+            }
+            .buttonStyle(Row()).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: height > 0 ? min(maxHeight, height) : maxHeight)
+    }
+}
+
+private struct ZettelCardActions: View {
+    let card: NoteCard
+    let open: (ZettelDestination) -> Void
+    @Environment(\.zettelSourceDocument) private var document
+
+    var body: some View {
+        Button("Distill to Literature Note") { open(.distill(card, document: document)) }
+        Button("Promote to Permanent Note") { open(.promote(card)) }
+    }
+}
+
+struct CardZettelSection: View {
+    let card: NoteCard
+    let hasEdits: () -> Bool
+    @Environment(\.zettelNavigation) private var navigation
+    @Environment(\.dismiss) private var dismiss
+    @State private var pending: ZettelDestination?
+
+    private func open(_ target: ZettelDestination) {
+        dismiss()
+        navigation?.open(target)
+    }
+
+    var body: some View {
+        if let navigation {
+            CardEditorSection("Zettelkasten") {
+                ViewThatFits(in: .horizontal) {
+                    HStack { ZettelCardActions(card: card, open: request) }.fixedSize()
+                    VStack(alignment: .leading) { ZettelCardActions(card: card, open: request) }
+                }
+                #if os(iOS)
+                .buttonStyle(ShelfButtonStyle())
+                #else
+                .controlSize(.small)
+                #endif
+                RelatedZettelNotes(navigation: ZettelNavigation(database: navigation.database) { request($0) },
+                                   source: .card(card.id)) { count in
+                    Text("Linked Zettel Notes (\(count))").font(.subheadline.weight(.medium))
+                }
+            }
+            .alert("Discard unsaved card changes?", isPresented: Binding(
+                get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending
+            ) { destination in
+                Button("Keep Editing", role: .cancel) {}
+                Button("Discard and Open Notes", role: .destructive) { open(destination) }
+            }
+        }
+    }
+
+    private func request(_ destination: ZettelDestination) {
+        if hasEdits() { pending = destination } else { open(destination) }
     }
 }

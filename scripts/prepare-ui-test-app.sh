@@ -5,10 +5,15 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 swift build --product MarginGraphApp
+swift build --product margingraph-org-sync
 bin_dir="$(swift build --show-bin-path)"
 app_dir="$repo_root/.build/UITesting/MarginGraph.app"
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
 cp "$bin_dir/MarginGraphApp" "$app_dir/Contents/MacOS/MarginGraphApp"
+cli="$app_dir/Contents/MacOS/margingraph-org-sync"
+cp "$bin_dir/margingraph-org-sync" "$cli"
+core_bundle="MarginGraph_MarginGraphCore.bundle"
+ditto "$bin_dir/$core_bundle" "$app_dir/Contents/Resources/$core_bundle"
 swift scripts/make-mac-icon.swift "$app_dir/Contents/Resources/MarginGraph.icns"
 plist_file="$(mktemp)"
 trap 'rm -f "$plist_file"' EXIT
@@ -19,6 +24,10 @@ cat > "$plist_file" <<'PLIST'
 <key>CFBundleExecutable</key><string>MarginGraphApp</string>
 <key>CFBundleIdentifier</key><string>local.margingraph.ui-test</string>
 <key>CFBundleName</key><string>MarginGraph</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>MarginGraph</string>
+<key>CFBundleURLSchemes</key><array><string>margin-graph</string></array>
+</dict></array>
 <key>CFBundleIconFile</key><string>MarginGraph.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -36,6 +45,8 @@ signing_identity="${MARGINGRAPH_SIGNING_IDENTITY:-}"
 if [[ -z "$signing_identity" ]]; then
     signing_identity="$(security find-identity -v -p codesigning | awk '/"Apple Development:|"Developer ID Application:/ { print $2; exit }')"
 fi
+codesign --force --sign "${signing_identity:--}" --timestamp=none "$cli"
+codesign --verify --strict "$cli"
 if [[ -n "$signing_identity" ]]; then
     codesign --force --sign "$signing_identity" --timestamp=none "$app_dir"
     codesign --verify --strict "$app_dir"

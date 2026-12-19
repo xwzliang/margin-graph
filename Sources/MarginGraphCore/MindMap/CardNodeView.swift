@@ -83,6 +83,7 @@ public struct CardNodeView: View {
                     InlineTitleEditorView(
                         text: $editingTitleText,
                         placeholder: "Untitled Note",
+                        allowsEmptyTitle: card.hasExcerptContent,
                         onCommit: { newTitle in
                             onCommitTitle?(newTitle)
                         },
@@ -236,42 +237,6 @@ public struct CardNodeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .mapCardSurface(border: cardColors.border, selected: isSelected)
-        .contextMenu {
-            Button("Edit Title") {
-                onStartEditTitle?()
-            }
-            Button("Edit Details…") {
-                onEdit?()
-            }
-            Button("Add to Review Deck…") {
-                onAddToDeck?()
-            }
-            Divider()
-            MapCardCopyActions(card: card)
-            Divider()
-            Button("Copy Deep Link") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(card.deepLinkURL.absoluteString, forType: .string)
-            }
-            Divider()
-            Menu("Card Color") {
-                let colorNames = ["Yellow", "Green", "Blue", "Red", "Purple", "Orange"]
-                ForEach(0..<6, id: \.self) { idx in
-                    Button {
-                        onChangeColor?(idx)
-                    } label: {
-                        let isCurrent = card.colorIndex == idx
-                        Text(isCurrent ? "✓ \(colorNames[idx])" : colorNames[idx])
-                    }
-                }
-            }
-            Divider()
-            Button(role: .destructive) {
-                onDelete?()
-            } label: {
-                Label("Delete Note", systemImage: "trash")
-            }
-        }
     }
 
     private var thumbnail: NSImage? {

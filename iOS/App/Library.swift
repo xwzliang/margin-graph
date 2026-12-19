@@ -675,7 +675,8 @@ struct MobileApp: App {
           } else if CommandLine.arguments.contains("-sampleMapArrows") || CommandLine.arguments.contains("-sampleMapBranch") {
             load(sample) { book in
               guard let topic = try fixture.allTopics().first else { return }
-              var observation = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Observation",
+              let heading = CommandLine.arguments.contains("-validSampleTitle") ? "We learn from field observations" : "Observation"
+              var observation = NoteCard(topicId: topic.id, bookMD5: book.md5, title: heading,
                                          notesText: "What did we see?", startPage: 0)
               var evidence = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Evidence",
                                       notesText: "What supports the observation?", startPage: 1)
@@ -920,6 +921,16 @@ struct Shelf: View {
   @State private var mountedLibrary: UUID?
   @State private var createdTopic: UUID?
   @State private var tab = MainNavigationTab.document
+  @State private var notes: ZettelWorkspaceStore?
+  @State private var notesNavigationID = UUID()
+  @State private var capturing = false
+
+  private var captureButton: some View {
+    Button { capturing = true } label: {
+      Image(systemName: "bolt.fill").font(.system(size: 16))
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }.accessibilityLabel("Quick Fleeting Capture").disabled(notes == nil)
+  }
   @State private var folder: UUID?
   @State private var importedBook: UUID?
   @State private var newPDFs: NewPDFs?
@@ -1020,20 +1031,24 @@ struct Shelf: View {
 
   @ScaledMetric(relativeTo: .caption2) private var preferredCaption = ShelfTabLabel.captionSize
 
-  // Reserve the search slot too. Measure the heaviest label so selecting
-  // another destination never resizes the other captions.
+  // Two utility buttons take 44 points each. Give the longer captions
+  // the remaining slack without shrinking any other target below 44.
+  static func tabWidth(_ tab: MainNavigationTab, width: CGFloat) -> CGFloat {
+    let remaining = width - 88
+    let long = min(remaining / 5 + 10, (remaining - 3 * 44) / 2)
+    return tab == .document || tab == .reference ? long : (remaining - 2 * long) / 3
+  }
+
   static func bottomBarCaption(width: CGFloat, preferred: CGFloat) -> CGFloat {
-    let tabs = MainNavigationTab.allCases
-    let available = width / CGFloat(tabs.count + 1) - 8
     var size = preferred
-    while size > ShelfTabLabel.captionSize {
+    while size > 8 {
       let font = UIFont.systemFont(ofSize: size, weight: .bold)
-      if tabs.allSatisfy({ ($0.rawValue as NSString).size(withAttributes: [.font: font]).width <= available }) {
-        break
-      }
-      size -= 1
+      if MainNavigationTab.allCases.allSatisfy({
+        ($0.rawValue as NSString).size(withAttributes: [.font: font]).width <= tabWidth($0, width: width) - 4
+      }) { break }
+      size -= 0.5
     }
-    return max(ShelfTabLabel.captionSize, size)
+    return size
   }
 
   private func navigation(bottomBarWidth: CGFloat? = nil, short: Bool = false) -> some View {
@@ -1044,18 +1059,20 @@ struct Shelf: View {
       NavigationLink { LibrarySearch() } label: {
         Image(systemName: "magnifyingglass").font(.system(size: 17))
           .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-      }.accessibilityLabel("Search library").padding(.top, wide && !short ? 28 : 0)
-      if wide { Spacer(minLength: 0) }
+      }.frame(width: wide ? nil : 44).accessibilityLabel("Search library").padding(.top, wide && !short ? 28 : 0)
+      if wide { captureButton; Spacer(minLength: 0) }
       ForEach(MainNavigationTab.allCases) { item in
         Button { tab = item } label: {
           ShelfTabLabel(tab: item, isSelected: tab == item, verticalPadding: short ? 3 : 10,
                         bottomBarSize: caption)
             .frame(minHeight: 44)
             .fixedSize(horizontal: false, vertical: short)
-        }.accessibilityLabel(item.rawValue).accessibilityIdentifier("library-" + item.rawValue)
+        }.frame(width: bottomBarWidth.map { Self.tabWidth(item, width: $0) })
+          .accessibilityLabel(item.rawValue).accessibilityIdentifier("library-" + item.rawValue)
           .accessibilityShowsLargeContentViewer { Label(item.rawValue, systemImage: item.icon) }
           .accessibilityAddTraits(tab == item ? .isSelected : []).padding(.vertical, wide && !short ? 3 : 0)
       }
+      if !wide { captureButton }
       if wide {
         Spacer(minLength: 0)
         Button { showingHelp = true } label: {
@@ -1198,6 +1215,14 @@ struct Shelf: View {
                     open: { path.append($0.id) }) {
         if wide { addMenu(wide: true) }
       }.navigationTitle("Study")
+    case .notes:
+      if let notes {
+        ZettelNotes(workspace: notes) { link in
+          guard notes.database === store.db else { return }
+          tab = .study
+          path = NavigationPath([link])
+        }.id(ObjectIdentifier(notes.database))
+      }
     case .review:
       ReviewShelf(query: $filter, menu: $reviewMenu, open: { path.append($0) },
                   create: { creating = "deck" }, openTopic: { path.append($0) }) {
@@ -1214,7 +1239,7 @@ struct Shelf: View {
       GeometryReader { geometry in
         let wide = geometry.size.width >= Self.sidebarThreshold
         HStack(spacing: 0) {
-          if wide && geometry.size.height >= 430 {
+          if wide && geometry.size.height >= 560 {
             navigation()
           } else if wide {
             // Preserve the shelf and search field when the keyboard leaves less
@@ -1361,6 +1386,7 @@ struct Shelf: View {
         Button("Cancel", role: .cancel) {}
       }
     }
+    .id(notesNavigationID)
     .disabled(managingLibraries)
     .allowsHitTesting(!managingLibraries)
     .accessibilityHidden(managingLibraries || showingShelfMenu)
@@ -1383,6 +1409,35 @@ struct Shelf: View {
           Button("Import SQLite snapshot") { importLibrary(.snapshot) }
         }
       }
+    }
+    .environment(\.zettelNavigation, notes.map { workspace in
+      ZettelNavigation(database: workspace.database) { destination in
+        guard store.db === workspace.database else { return }
+        // Bookshelf and Reference can push readers with local isPresented/item
+        // bindings. Clearing the value path alone leaves those readers onscreen.
+        path = NavigationPath()
+        notesNavigationID = UUID()
+        tab = .notes
+        workspace.show(destination)
+      }
+    })
+    .environment(\.showFleetingCapture, $capturing)
+    .onChange(of: store.db.map(ObjectIdentifier.init), initial: true) { _, _ in
+      notes = store.db.map { db in
+        let workspace = ZettelWorkspaceStore(database: db, media: MediaStorage(library: store.library))
+        workspace.onOpenReference = { [tab = $tab, files = store.bibliographies] key in
+          tab.wrappedValue = .reference
+          files.run { try await files.openCitation(key) }
+        }
+        workspace.onCardUpdated = { [weak store] card in
+          guard let store, store.db === db else { return }
+          store.notebookChanges.send((card.topicId, ObjectIdentifier(store)))
+        }
+        return workspace
+      }
+    }
+    .sheet(isPresented: $capturing) {
+      if let notes { QuickFleetingCapture(store: notes) }
     }
     .environment(\.showMarginNoteImport, $choosingDestination)
     .alert("Import MarginNote 3", isPresented: $choosingDestination) {
@@ -1429,7 +1484,11 @@ struct Shelf: View {
                                  choosingDestination: $choosingDestination, mountedLibrary: mountedLibrary,
                                  folder: tab == .document ? folder : nil,
                                  blocked: picking || pickingPackage || pending != nil || newPDFs != nil,
-                                 openFile: openFile) { destination in
+                                 openFile: openFile, openZettel: { id in
+      path = NavigationPath()
+      tab = .notes
+      notes?.open(id)
+    }) { destination in
       tab = .study
       filter = ""
       path = destination

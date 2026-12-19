@@ -15,6 +15,201 @@ final class MobileTests: XCTestCase {
     }
   }
 
+  func testZettelGraph() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ title: String) {
+      let button = app.buttons[title].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), title + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), title)
+      XCTAssertTrue(button.isEnabled, title)
+      button.tap()
+    }
+    tap("library-Notes")
+    XCTAssertFalse(app.buttons["Graph"].exists)
+    tap("Permanent")
+    tap("Graph")
+    XCTAssertTrue(app.staticTexts["No notes to map yet"].waitForExistence(timeout: 10), app.debugDescription)
+    tap("Close Graph")
+    tap("New Permanent")
+    let field = app.textFields["Abstract"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    let title = "Each connection deepens our understanding"
+    field.tap()
+    field.typeText(title)
+    tap("Save")
+    if app.buttons["Note list"].exists { tap("Note list") }
+    else { tap("Fleeting"); tap("Permanent") }
+    tap("Graph")
+    let count = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '1 note · 0 links'")).firstMatch
+    XCTAssertTrue(count.waitForExistence(timeout: 6), app.debugDescription)
+    let fit = app.buttons["Fit Graph"].firstMatch
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: fit)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription)
+    captureNotebookShelf("Knowledge graph 2D")
+    tap("3D")
+    tap("Fit Graph")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      app.frame.width > app.frame.height && app.webViews.firstMatch.frame.width > app.webViews.firstMatch.frame.height
+    }, object: app)
+    XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 8), .completed)
+    tap("Fit Graph")
+    for label in ["Close Graph", "2D", "3D", "Fit Graph"] {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(app.frame.contains(button.frame) && button.isHittable, label)
+    }
+    XCTAssertTrue(app.buttons["3D"].firstMatch.isSelected)
+    XCTAssertFalse(app.staticTexts["Couldn’t load the graph."].exists)
+    captureNotebookShelf("Knowledge graph 3D")
+    tap("2D")
+    let web = app.webViews.firstMatch
+    XCTAssertTrue(web.waitForExistence(timeout: 5))
+    web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertEqual(field.value as? String, title)
+    XCTAssertFalse(app.buttons["Close Graph"].exists)
+  }
+
+  func testZettelReferenceBridge() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-sampleReview"]
+    app.launch()
+    openStudy(app)
+    func tap(_ title: String) {
+      let button = app.buttons[title].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), title + app.debugDescription)
+      if !button.isHittable { app.swipeUp() }
+      XCTAssertTrue(app.frame.contains(button.frame), title)
+      button.tap()
+    }
+    tap("library-Reference")
+    tap("Open sample bibliography")
+    tap("reference-reading")
+    XCTAssertTrue(app.staticTexts["Literature Notes (0)"].waitForExistence(timeout: 6), app.debugDescription)
+    captureNotebookShelf("Reference literature")
+    tap("New Literature Note")
+    XCTAssertTrue(app.buttons["Open Reference reading"].waitForExistence(timeout: 6), app.debugDescription)
+    let field = app.textFields["Abstract"].firstMatch
+    field.tap()
+    field.typeText("Reading helps us understand the world")
+    tap("Save")
+    captureNotebookShelf("Literature draft")
+    tap("Open Reference reading")
+    XCTAssertTrue(app.staticTexts["Literature Notes (1)"].waitForExistence(timeout: 8), app.debugDescription)
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Reading helps us understand'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    row.tap()
+    XCTAssertTrue(app.buttons["Open Reference reading"].waitForExistence(timeout: 6))
+  }
+
+  func testZettelStudyBridge() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    let title = "We learn from field observations"
+    let card = app.buttons[title].firstMatch
+    func openMenu() {
+      XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
+      card.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.45)).press(forDuration: 0.8)
+      for name in ["Distill to Literature Note", "Promote to Permanent Note"] {
+        let action = app.buttons[name].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.frame.contains(action.frame))
+      }
+    }
+    openMenu()
+    captureNotebookShelf("Study card actions")
+    app.buttons["Distill to Literature Note"].tap()
+    let field = app.textFields["Abstract"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertEqual(field.value as? String, title)
+    XCTAssertEqual(app.textFields["Page / Location"].firstMatch.value as? String, "p. 1")
+    app.buttons["Save"].firstMatch.tap()
+    let jump = app.buttons["Jump to Source Card"].firstMatch
+    XCTAssertTrue(jump.waitForExistence(timeout: 5))
+    jump.tap()
+    openMenu()
+    app.buttons["Promote to Permanent Note"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue((app.textViews["Detail"].firstMatch.value as? String)?.contains("[[id:") == true)
+    captureNotebookShelf("Promotion with Literature link")
+  }
+
+  func testZettelWorkspace() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    func tap(_ title: String) {
+      let button = app.buttons[title].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), title + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), title)
+      button.tap()
+    }
+    func capture(_ name: String) {
+      let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      attachment.name = name
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    tap("Quick Fleeting Capture")
+    let editor = app.textViews.firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 6))
+    editor.typeText("Temporary mobile thought")
+    tap("Save")
+    tap("library-Notes")
+    XCTAssertTrue(app.staticTexts["Quick Notes"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(app.textFields["Search notes · regex"].exists)
+    XCTAssertFalse(app.buttons["Links Inspector"].exists)
+    capture("Fleeting")
+    let thought = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Temporary mobile thought'")).firstMatch
+    XCTAssertTrue(thought.waitForExistence(timeout: 5), app.debugDescription)
+    thought.tap()
+    tap("Convert to Permanent")
+    let field = app.textFields["Abstract"].firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("Small ideas")
+    XCTAssertFalse(app.buttons["Save"].firstMatch.isEnabled)
+    field.typeText(" grow through clear writing")
+    tap("Save")
+    capture("Permanent")
+    tap("Links Inspector")
+    tap("Backlinks")
+    XCTAssertTrue(app.staticTexts["No backlinks"].waitForExistence(timeout: 5))
+    capture("Inspector")
+    if app.buttons["Done"].exists { tap("Done") }
+    XCUIDevice.shared.orientation = .landscapeLeft
+    XCTAssertTrue(app.buttons["Insert Note Link"].waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue(app.buttons["New Permanent"].waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertEqual(app.textFields["Abstract"].firstMatch.value as? String, "Small ideas grow through clear writing")
+    capture("Rotated editor")
+    tap("Insert Note Link")
+    XCTAssertTrue(app.staticTexts["No matching notes"].waitForExistence(timeout: 6))
+    capture("Link picker")
+    tap("Cancel")
+    XCUIDevice.shared.orientation = .portrait
+    tap("Delete Note")
+    tap("Delete")
+    tap("Hide Literature Notes")
+    tap("Show Literature Notes")
+    tap("Projects")
+    tap("New Project")
+    XCTAssertTrue(app.textFields["Name"].waitForExistence(timeout: 5))
+    tap("Cancel")
+  }
+
   func testNotebookCitation() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -744,7 +939,7 @@ final class MobileTests: XCTestCase {
     tapSelectionAction("Excerpt", in: app)
     XCTAssertTrue(app.navigationBars["New card"].waitForExistence(timeout: 5))
     app.textViews["Title"].tap()
-    app.textViews["Title"].typeText("Second excerpt")
+    app.textViews["Title"].typeText("Two excerpts share this passage")
     tap("Save")
     XCTAssertTrue(app.navigationBars["New card"].waitForNonExistence(timeout: 5))
     word.tap()
@@ -757,18 +952,18 @@ final class MobileTests: XCTestCase {
       XCTAssertEqual(XCTWaiter.wait(for: [change], timeout: 5), .completed, String(describing: saved.value))
     }
     let first = saved.value as? String ?? ""
-    XCTAssertTrue(["Active recall", "Second excerpt"].contains(first))
+    XCTAssertTrue(["Active recall", "Two excerpts share this passage"].contains(first))
     word.tap()
-    expectPassage(first == "Active recall" ? "Second excerpt" : "Active recall")
+    expectPassage(first == "Active recall" ? "Two excerpts share this passage" : "Active recall")
     word.tap()
     expectPassage(first)
-    if first != "Second excerpt" {
+    if first != "Two excerpts share this passage" {
       word.tap()
-      expectPassage("Second excerpt")
+      expectPassage("Two excerpts share this passage")
     }
     tapSelectionAction("Edit Card", in: app, toolbar: "Saved PDF highlight actions")
     XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
-    XCTAssertEqual(app.textViews["Title"].value as? String, "Second excerpt")
+    XCTAssertEqual(app.textViews["Title"].value as? String, "Two excerpts share this passage")
     // On the Mini the first swipe can expand the sheet without scrolling
     // to the last row. Scroll within the form until the action is reachable.
     let remove = app.buttons["Delete card"].firstMatch
@@ -824,12 +1019,12 @@ extension MobileTests {
     let title = app.textViews["Title"]
     XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
     title.tap()
-    title.typeText("First idea")
+    title.typeText("This is my first idea")
     app.buttons["Save"].tap()
-    XCTAssertTrue(app.buttons["First idea"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["This is my first idea"].waitForExistence(timeout: 5), app.debugDescription)
     chooseStudyMode("Map", in: app)
     app.buttons["Zoom out"].tap()
-    app.buttons["First idea"].tap()
+    app.buttons["This is my first idea"].tap()
     openSelectedEditor(app)
     app.buttons["Cancel"].tap()
     app.buttons["Share / Export"].tap()
@@ -1862,7 +2057,7 @@ extension MobileTests {
     tap("New card")
     let title = app.textViews["Title"]
     title.tap()
-    title.typeText("Key idea")
+    title.typeText("This is the key idea")
     tapCardEditorButton("Formatted notes", in: app)
     let note = app.textViews["Note text"]
     XCTAssertTrue(note.waitForExistence(timeout: 5))
@@ -1905,7 +2100,7 @@ extension MobileTests {
     tap("Apply")
     tap("Save")
     chooseStudyMode("Outline", in: app)
-    tap("Key idea")
+    tap("This is the key idea")
     openSelectedEditor(app)
     tapCardEditorButton("Formatted notes", in: app)
     XCTAssertTrue(note.waitForExistence(timeout: 5))
@@ -2297,16 +2492,16 @@ extension MobileTests {
       title.tap()
       title.typeText(name)
     }
-    create("Evidence")
+    create("Evidence supports the main idea")
     tap("Save")
-    create("Conclusion")
+    create("Our conclusion follows from evidence")
     tapCardEditorButton("Card links", in: app)
     tap("Add link")
     let search = app.searchFields.firstMatch
     XCTAssertTrue(search.waitForExistence(timeout: 5))
     search.tap()
     search.typeText("Evid")
-    tapPresentedCard("Evidence", in: app)
+    tapPresentedCard("Evidence supports the main idea", in: app)
     let label = app.textFields["Link label"]
     XCTAssertTrue(label.waitForExistence(timeout: 5), app.debugDescription)
     label.tap()
@@ -2319,7 +2514,7 @@ extension MobileTests {
     tap("Save and open card")
     XCTAssertTrue(
       app.navigationBars["Edit Card"].waitForExistence(timeout: 6), app.debugDescription)
-    XCTAssertEqual(app.textViews["Title"].value as? String, "Evidence")
+    XCTAssertEqual(app.textViews["Title"].value as? String, "Evidence supports the main idea")
     tapCardEditorButton("Card links", in: app)
     XCTAssertEqual(label.value as? String, edited)
     tap("Remove link")
@@ -2327,14 +2522,14 @@ extension MobileTests {
     tap("Done")
     tap("Cancel")
     chooseStudyMode("Outline", in: app)
-    tap("Conclusion")
+    tap("Our conclusion follows from evidence")
     openSelectedEditor(app)
     tapCardEditorButton("Card links", in: app)
     XCTAssertEqual(label.value as? String, edited)
     tap("Remove link")
     tap("Done")
     tap("Save")
-    tap("Evidence")
+    tap("Evidence supports the main idea")
     openSelectedEditor(app)
     tapCardEditorButton("Card links", in: app)
     XCTAssertTrue(app.staticTexts["No linked cards"].waitForExistence(timeout: 5))
@@ -2990,11 +3185,14 @@ extension MobileTests {
     app.typeKey("z", modifierFlags: [.command, .shift])
     XCTAssertEqual(field.value as? String, "7")
     app.buttons["Save card title"].tap()
-    XCTAssertTrue(app.buttons["7"].waitForExistence(timeout: 5))
+    XCTAssertTrue(field.exists)
+    field.typeText(" ideas make this clearer")
+    app.buttons["Save card title"].tap()
+    XCTAssertTrue(app.buttons["7 ideas make this clearer"].waitForExistence(timeout: 5))
     app.typeKey("z", modifierFlags: .command)
-    XCTAssertTrue(app.buttons["7"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["7 ideas make this clearer"].waitForNonExistence(timeout: 5))
     app.typeKey("z", modifierFlags: [.command, .shift])
-    XCTAssertTrue(app.buttons["7"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["7 ideas make this clearer"].waitForExistence(timeout: 5))
   }
 
   func testDeleteFromCardEditor() {
@@ -3063,29 +3261,29 @@ extension MobileTests {
     key(.tab)
     let title = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Card title'")).firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
-    title.typeText("Keyboard child")
+    title.typeText("A child created by keyboard")
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Keyboard branch title"
     shot.lifetime = .keepAlways
     add(shot)
     app.buttons["Save card title"].tap()
-    let created = app.buttons["Keyboard child"]
+    let created = app.buttons["A child created by keyboard"]
     XCTAssertTrue(created.waitForExistence(timeout: 5), app.debugDescription)
     // A second keyboard action must work without reselecting the new card.
     key(.tab)
     XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
-    title.typeText("Keyboard grandchild")
+    title.typeText("A grandchild created by keyboard")
     app.buttons["Save card title"].tap()
-    XCTAssertTrue(app.buttons["Keyboard grandchild"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["A grandchild created by keyboard"].waitForExistence(timeout: 5))
     key(.space)
     XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
     let modalTitle = app.textViews["Title"]
-    XCTAssertEqual(modalTitle.value as? String, "Keyboard grandchild")
+    XCTAssertEqual(modalTitle.value as? String, "A grandchild created by keyboard")
     modalTitle.tap()
     modalTitle.typeText(" edited")
     let edited = modalTitle.value as? String
     XCTAssertTrue(edited?.contains(" edited") == true)
-    XCTAssertEqual(edited?.replacingOccurrences(of: " edited", with: ""), "Keyboard grandchild")
+    XCTAssertEqual(edited?.replacingOccurrences(of: " edited", with: ""), "A grandchild created by keyboard")
     app.buttons["Cancel"].tap()
   }
 
@@ -3873,11 +4071,11 @@ extension MobileTests {
     let title = app.textViews["Title"]
     XCTAssertTrue(title.waitForExistence(timeout: 5))
     title.tap()
-    app.typeText("Field observation")
+    app.typeText("Field notes capture new observations")
     assertWritingFieldVisible(title, in: app, lineOffset: 16, below: app.buttons["Save"])
     capture("New note before saving")
     tap("Save")
-    let saved = app.buttons["Field observation"]
+    let saved = app.buttons["Field notes capture new observations"]
     XCTAssertTrue(saved.waitForExistence(timeout: 6))
     XCTAssertTrue(saved.isSelected)
     capture("New note at tap point")
@@ -3889,7 +4087,7 @@ extension MobileTests {
     XCTAssertTrue(saved.waitForExistence(timeout: 5))
     XCTAssertEqual(saved.frame.minX, point.x, accuracy: 3)
     XCTAssertEqual(saved.frame.minY, point.y, accuracy: 3)
-    tap("Field observation")
+    tap("Field notes capture new observations")
     tap("Edit selected card")
     XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save and read page'")).firstMatch.exists)
     tap("Cancel")
@@ -4873,7 +5071,7 @@ extension MobileTests {
     search.typeText("Field notes\n")
     tapSelectionAction("Excerpt", in: app)
     app.textViews["Title"].tap()
-    app.textViews["Title"].typeText("Evidence")
+    app.textViews["Title"].typeText("Evidence supports the main idea")
     tap("Save")
     func findField() {
       // After undoing a deletion XCTest may try to scroll the stationary
@@ -4912,7 +5110,7 @@ extension MobileTests {
     tap("Delete Emphasis in Evidence")
     command("Undo Delete Emphasis")
     chooseStudyMode("Map", in: app)
-    let card = app.buttons["Evidence"].firstMatch
+    let card = app.buttons["Evidence supports the main idea"].firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 6))
     tapVisibleCenter(app.buttons["Map zoom percentage"], in: app)
     XCTAssertEqual(card.frame.width, 220, accuracy: 2)
@@ -4985,38 +5183,38 @@ extension MobileTests {
     search.typeText("Field notes\n")
     tapSelectionAction("Excerpt", in: app)
     app.textViews["Title"].tap()
-    app.textViews["Title"].typeText("Evidence")
+    app.textViews["Title"].typeText("Evidence supports the main idea")
     tap("Save")
     search.tap()
     let value = search.value as? String ?? ""
     search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count) + "Active recall\n")
     tapSelectionAction("Use selection in card", in: app)
-    tapPresentedCard("Evidence", in: app)
+    tapPresentedCard("Evidence supports the main idea", in: app)
     tapCardEditorButton("Passages", in: app)
     tap("Move down")
     tap("Save and read page 1")
     XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 6))
     chooseStudyMode("Outline", in: app)
-    tap("Evidence")
+    tap("Evidence supports the main idea")
     openSelectedEditor(app)
     tapCardEditorButton("Passages", in: app)
     tap("Remove passage")
     XCTAssertFalse(app.buttons["Save and read page 2"].exists)
     tap("Done")
     tap("Cancel")
-    tap("Evidence")
+    tap("Evidence supports the main idea")
     openSelectedEditor(app)
     tapCardEditorButton("Passages", in: app)
     tap("Save and read page 2")
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 6))
     notebookDocumentAction("Cards on this page", in: app)
-    tapPresentedCard("Evidence", in: app)
+    tapPresentedCard("Evidence supports the main idea", in: app)
     tapCardEditorButton("Passages", in: app)
     tap("Remove passage")
     tap("Done")
     tap("Save")
     chooseStudyMode("Outline", in: app)
-    tap("Evidence")
+    tap("Evidence supports the main idea")
     openSelectedEditor(app)
     tapCardEditorButton("Passages", in: app)
     XCTAssertTrue(app.buttons["Save and read page 1"].waitForExistence(timeout: 5))
@@ -5399,7 +5597,7 @@ extension MobileTests {
     tap("New card")
     let title = app.textViews["Title"]
     title.tap()
-    title.typeText("Question")
+    title.typeText("What does this passage mean?")
     tapCardEditorButton("Text links", in: app)
     tap("Add link to notes")
     tap("Field notes")
@@ -5421,14 +5619,14 @@ extension MobileTests {
     XCTAssertTrue(passage.waitForExistence(timeout: 5))
     XCTAssertTrue(app.frame.intersects(passage.frame), "Linked passage must be on screen")
     app.buttons["Back"].firstMatch.tap()
-    tap("Question")
+    tap("What does this passage mean?")
     tapCardEditorButton("Text links", in: app)
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'source'"))
       .firstMatch.waitForExistence(timeout: 5))
     tap("Remove")
     tap("Done")
     tap("Cancel")
-    tap("Question")
+    tap("What does this passage mean?")
     tapCardEditorButton("Text links", in: app)
     XCTAssertTrue(app.buttons["Save and open linked card"].waitForExistence(timeout: 6))
   }
@@ -5542,30 +5740,30 @@ extension MobileTests {
     let title = app.textViews["Title"]
     XCTAssertTrue(title.waitForExistence(timeout: 6), app.debugDescription)
     title.tap()
-    app.typeText("Practice")
+    app.typeText("Practice helps us remember ideas")
     tap("Save")
-    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["Practice helps us remember ideas"].waitForExistence(timeout: 6))
     tap("Main map")
     XCTAssertTrue(app.buttons["Child Map Learning"].waitForExistence(timeout: 5), app.debugDescription)
-    XCTAssertFalse(app.buttons["Practice"].exists)
+    XCTAssertFalse(app.buttons["Practice helps us remember ideas"].exists)
     tap("Mind maps")
     let child = choice("Child Map Learning")
     XCTAssertTrue(canvas.frame.contains(child.frame))
     child.tap()
     XCTAssertTrue(app.buttons["Main map"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Practice helps us remember ideas"].waitForExistence(timeout: 5))
     tap("Main map")
     chooseStudyMode("Outline", in: app)
-    tap("Practice")
+    tap("Practice helps us remember ideas")
     openSelectedEditor(app)
     tap("Cancel")
     chooseStudyMode("Map", in: app)
-    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Practice helps us remember ideas"].waitForExistence(timeout: 5))
     tap("Mind maps")
     tap("Edit Child Map Learning")
     tap("Dissolve map")
     tap("Dissolve")
-    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Practice helps us remember ideas"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["Active recall"].exists)
     XCTAssertFalse(app.buttons["Main map"].exists)
   }
@@ -5948,9 +6146,9 @@ extension MobileTests {
     app.buttons["Card row Add Child Note (Tab)"].firstMatch.tap()
     let title = app.descendants(matching: .any)["Card title"].firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 5))
-    title.typeText("Listen again")
+    title.typeText("Listen again to this passage")
     app.buttons["Save card title"].tap()
-    XCTAssertTrue(app.buttons["Listen again"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Listen again to this passage"].waitForExistence(timeout: 5))
   }
 
   func testScrubbingPausesInsideSavedExcerpt() {
@@ -6639,7 +6837,7 @@ extension MobileTests {
     XCTAssertFalse(app.navigationBars["Edit Card"].exists)
     tap("Edit selected card")
     tap("Cancel")
-    for (action, name) in [("New child", "Example"), ("New sibling", "Another example")] {
+    for (action, name) in [("New child", "An example of active recall"), ("New sibling", "Another example of active recall")] {
       tap(action)
       let title = app.descendants(matching: .any).matching(identifier: "Card title").firstMatch
       XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
@@ -6664,12 +6862,12 @@ extension MobileTests {
     }
     chooseStudyMode("Outline", in: app)
     tap("Collapse")
-    XCTAssertTrue(app.buttons["Example"].waitForNonExistence(timeout: 4))
-    XCTAssertTrue(app.buttons["Another example"].waitForNonExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["An example of active recall"].waitForNonExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Another example of active recall"].waitForNonExistence(timeout: 4))
     tap("Expand")
-    tap("Another example")
+    tap("Another example of active recall")
     tap("Edit selected card")
-    XCTAssertEqual(app.textViews["Title"].value as? String, "Another example")
+    XCTAssertEqual(app.textViews["Title"].value as? String, "Another example of active recall")
   }
 }
 
@@ -7088,7 +7286,7 @@ extension MobileTests {
     app.launchArguments = ["-isolatedStudyTest", "-emptyShelf",
                            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
     app.launch()
-    let names = ["Document", "Study", "Review", "Reference"]
+    let names = ["Document", "Study", "Notes", "Review", "Reference"]
     let tabs = names.map { app.buttons["library-" + $0].firstMatch }
     XCTAssertTrue(tabs[0].waitForExistence(timeout: 12))
     func check(_ name: String) {
@@ -7100,7 +7298,7 @@ extension MobileTests {
         XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
         if row {
           XCTAssertGreaterThanOrEqual(tab.frame.minX, previous.maxX - 0.5)
-          XCTAssertEqual(tab.frame.width, app.frame.width / 5, accuracy: 1)
+          XCTAssertGreaterThanOrEqual(tab.frame.width, 43.5)
         } else {
           XCTAssertGreaterThanOrEqual(tab.frame.minY, previous.maxY - 0.5)
           XCTAssertEqual(tab.frame.width, 72, accuracy: 1)
@@ -7146,7 +7344,8 @@ extension MobileTests {
     }
     func checkLandscape() {
       XCTAssertTrue(actions.waitForExistence(timeout: 8))
-      let controls = [app.buttons["Search library"].firstMatch, document, study,
+      let controls = [app.buttons["Search library"].firstMatch, app.buttons["Quick Fleeting Capture"],
+                      document, study, app.buttons["library-Notes"],
                       app.buttons["library-Review"], app.buttons["library-Reference"],
                       app.buttons["Library help"], app.buttons["Library options"].firstMatch]
       // SwiftUI menu wrappers can report no hit point on iPad. Exercise both
@@ -7162,7 +7361,7 @@ extension MobileTests {
       }
       XCTAssertEqual(document.frame.width, 72, accuracy: 1)
       if app.frame.height >= 600 {
-        // Like the Mac sidebar, the four destinations share the space between utilities.
+        // Like the Mac sidebar, the five destinations share the space between utilities.
         let tabs = app.buttons["library-Reference"].frame.maxY - document.frame.minY
         XCTAssertGreaterThan(tabs, app.frame.height / 2)
       }
@@ -7579,9 +7778,9 @@ extension MobileTests {
     sibling.tap()
     let title = app.descendants(matching: .any)["Card title"].firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 5))
-    title.typeText("Compare")
+    title.typeText("Compare this with earlier notes")
     app.buttons["Save card title"].tap()
-    XCTAssertTrue(app.buttons["Compare"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Compare this with earlier notes"].waitForExistence(timeout: 5))
   }
 
   func testSelectedCardActionRow() {
@@ -7667,7 +7866,7 @@ extension MobileTests {
     app.buttons["New child"].firstMatch.tap()
     let field = app.descendants(matching: .any)["Card title"].firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5))
-    field.typeText("Example")
+    field.typeText("An example helps us learn")
     let canvas = app.scrollViews["Mind map canvas"].firstMatch
     let sibling = app.buttons["Card row Add Sibling Note (Return)"].firstMatch
     let edit = app.buttons["Edit selected card"].firstMatch
@@ -7685,16 +7884,16 @@ extension MobileTests {
     }
     sibling.tap()
     XCTAssertTrue(field.waitForExistence(timeout: 5))
-    field.typeText("Another example")
-    XCTAssertEqual(field.value as? String, "Another example")
+    field.typeText("Another example helps us learn")
+    XCTAssertEqual(field.value as? String, "Another example helps us learn")
     app.buttons["Save card title"].tap()
-    XCTAssertTrue(app.buttons["Another example"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Another example helps us learn"].waitForExistence(timeout: 5))
     XCTAssertTrue(edit.isHittable && canvas.frame.contains(edit.frame))
     XCTAssertTrue(sibling.isHittable && canvas.frame.contains(sibling.frame))
     capture("Saved sibling title")
     edit.tap()
     XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
-    XCTAssertEqual(app.textViews["Title"].value as? String, "Another example")
+    XCTAssertEqual(app.textViews["Title"].value as? String, "Another example helps us learn")
     app.buttons["Cancel"].firstMatch.tap()
     // Closing the child editor after inserting its sibling would put
     // the first rename ahead of the second creation in the undo stack.
@@ -7703,16 +7902,16 @@ extension MobileTests {
     undo.tap()
     XCTAssertEqual(undo.value as? String, "Undo Create Note")
     undo.tap()
-    XCTAssertTrue(app.buttons["Example"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["An example helps us learn"].waitForExistence(timeout: 5))
     XCTAssertEqual(undo.value as? String, "Undo Edit Title")
     app.buttons["Redo"].firstMatch.tap()
     app.buttons["Redo"].firstMatch.tap()
     chooseStudyMode("Outline", in: app)
-    XCTAssertTrue(app.buttons["Example"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["Another example"].exists)
+    XCTAssertTrue(app.buttons["An example helps us learn"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Another example helps us learn"].exists)
     app.buttons["Collapse"].firstMatch.tap()
-    XCTAssertTrue(app.buttons["Example"].waitForNonExistence(timeout: 5))
-    XCTAssertFalse(app.buttons["Another example"].exists)
+    XCTAssertTrue(app.buttons["An example helps us learn"].waitForNonExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Another example helps us learn"].exists)
   }
 
   func testInlineMapTitle() {
@@ -7758,7 +7957,7 @@ extension MobileTests {
       return field
     }
     let field = edit("Active recall")
-    let saved = "Practice title"
+    let saved = "Practice helps us remember ideas"
     field.typeText(saved)
     XCTAssertEqual(field.value as? String, saved, "The excerpt should stay in the card body.")
     XCTAssertTrue(app.scrollViews["Mind map canvas"].frame.contains(field.frame))
@@ -7920,12 +8119,12 @@ extension MobileTests {
     tap("New child")
     let title = app.descendants(matching: .any).matching(identifier: "Card title").firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 5))
-    title.typeText("Practice")
+    title.typeText("Practice helps us remember ideas")
     tap("Save card title")
-    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Practice helps us remember ideas"].waitForExistence(timeout: 5))
     tap("Fit map")
     XCTAssertTrue(canvas.frame.contains(card.frame))
-    XCTAssertTrue(canvas.frame.contains(app.buttons["Practice"].firstMatch.frame))
+    XCTAssertTrue(canvas.frame.contains(app.buttons["Practice helps us remember ideas"].firstMatch.frame))
     let fitted = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     fitted.name = "Fitted new branch"
     fitted.lifetime = .keepAlways
@@ -7973,7 +8172,7 @@ extension MobileTests {
     tap("Redo")
     XCTAssertTrue(card.waitForNonExistence(timeout: 5))
     chooseStudyMode("Outline", in: app)
-    XCTAssertTrue(app.buttons["Practice"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Practice helps us remember ideas"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["Active recall"].exists)
   }
 }
@@ -9498,14 +9697,14 @@ extension MobileTests {
     let title = app.textViews["Title"].firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 5))
     title.tap()
-    title.typeText("Window note")
+    title.typeText("Both windows show this note")
     app.buttons["Save"].firstMatch.tap()
-    XCTAssertTrue(secondary.buttons["Window note"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(secondary.buttons["Both windows show this note"].firstMatch.waitForExistence(timeout: 5))
     actions()
     close.tap()
     XCTAssertTrue(secondary.waitForNonExistence(timeout: 8))
     chooseStudyMode("Map", in: app)
-    XCTAssertTrue(app.buttons["Window note"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Both windows show this note"].firstMatch.waitForExistence(timeout: 5))
     openNotebookActions(app)
     XCTAssertFalse(close.exists)
   }
@@ -9517,16 +9716,16 @@ extension MobileTests {
     let prior = device.orientation
     device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
     defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
-    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch"]
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle"]
     app.launch()
     app.buttons["book-Field notes"].tap()
     chooseStudyMode("Map", in: app)
-    app.buttons["Observation"].firstMatch.tap()
+    app.buttons["We learn from field observations"].firstMatch.tap()
     let editor = app.navigationBars["Edit Card"]
     func open() {
       app.buttons["Edit Card"].firstMatch.tap()
       XCTAssertTrue(editor.waitForExistence(timeout: 5))
-      XCTAssertEqual(app.textViews["Title"].value as? String, "Observation")
+      XCTAssertEqual(app.textViews["Title"].value as? String, "We learn from field observations")
     }
     func cancel() {
       app.typeKey(".", modifierFlags: .command)
@@ -9612,7 +9811,8 @@ extension MobileTests {
     title.tap()
     app.typeKey(.command, modifierFlags: [])
     app.typeKey("a", modifierFlags: .command)
-    let revised = "Observation revised"
+    XCTAssertFalse(app.buttons["Save"].firstMatch.isEnabled)
+    let revised = "Observation revised after more study"
     title.typeText(revised)
     XCTAssertEqual(title.value as? String, revised)
     app.buttons["Save"].firstMatch.tap()
@@ -9657,24 +9857,24 @@ extension MobileTests {
     let pad = UIDevice.current.userInterfaceIdiom == .pad
     device.orientation = pad ? .landscapeLeft : .portrait
     defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
-    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch"]
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle"]
     app.launch()
     app.buttons["book-Field notes"].tap()
     chooseStudyMode("Map", in: app)
-    app.buttons["Observation"].firstMatch.tap()
+    app.buttons["We learn from field observations"].firstMatch.tap()
     func open() {
       let edit = app.buttons["Edit Card"].firstMatch
       XCTAssertTrue(edit.waitForExistence(timeout: 5) && edit.isEnabled)
       edit.tap()
       XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
-      XCTAssertEqual(app.textViews["Title"].value as? String, "Observation")
+      XCTAssertEqual(app.textViews["Title"].value as? String, "We learn from field observations")
     }
     open()
     let blue = app.buttons["Blue"].firstMatch
     let title = app.textViews["Title"]
     let notes = app.textViews["Comments & Notes"]
     XCTAssertTrue(blue.waitForExistence(timeout: 5) && blue.isSelected)
-    XCTAssertEqual(title.value as? String, "Observation")
+    XCTAssertEqual(title.value as? String, "We learn from field observations")
     XCTAssertEqual(notes.value as? String, "What did we see?")
     XCTAssertLessThan(blue.frame.maxY, title.frame.minY)
     XCTAssertLessThan(title.frame.maxY, notes.frame.minY)
@@ -9805,7 +10005,7 @@ extension MobileTests {
     let field = app.descendants(matching: .any)["Card title"].firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     XCTAssertEqual(field.value as? String, "Observation")
-    app.buttons["Save card title"].tap()
+    app.buttons["Cancel card title"].tap()
     if !pad {
       openMenu()
       device.orientation = .landscapeLeft

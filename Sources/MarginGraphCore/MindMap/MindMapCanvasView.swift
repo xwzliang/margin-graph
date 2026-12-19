@@ -62,7 +62,11 @@ public struct MindMapCanvasView: View {
     }
     @State private var layoutResult: TreeLayoutResult
     @State private var hasInitialFitted = false
-    @State private var lastHoverLocation: CGPoint? = nil
+    private struct MenuTarget {
+        let point: CGPoint
+        let cardID: UUID?
+    }
+    @State private var menuTarget: MenuTarget?
     @State private var viewportDebounceWorkItem: DispatchWorkItem? = nil
     @Binding public var cardIDToCenter: UUID?
 
@@ -383,7 +387,7 @@ public struct MindMapCanvasView: View {
         visibleCards: [NoteCard]
     ) -> some View {
         ZStack(alignment: .topLeading) {
-            canvasBackgroundView
+            canvasBackgroundView(frames: frames, visibleCards: visibleCards)
 
             // Subtle grid with pan and deselect
             MindMapGrid(origin: viewport.panOffset, scale: viewport.zoomScale)
@@ -403,23 +407,6 @@ public struct MindMapCanvasView: View {
                                 }
                         )
                 )
-                .onContinuousHover { phase in
-                    switch phase {
-                    case .active(let loc):
-                        lastHoverLocation = loc
-                    case .ended:
-                        break
-                    }
-                }
-                .contextMenu {
-                    Button {
-                        let loc = lastHoverLocation ?? CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
-                        let canvasPoint = viewport.screenToCanvas(loc)
-                        onNewNote?(canvasPoint)
-                    } label: {
-                        Label("New Note", systemImage: "plus.rectangle")
-                    }
-                }
 
             // Tree connectors and links
             Canvas { context, _ in
@@ -511,13 +498,41 @@ public struct MindMapCanvasView: View {
             .zIndex(150)
 
         }
+        .overlay {
+            if let target = menuTarget {
+                InWindowPopoverContainer(anchorFrame: CGRect(origin: target.point, size: .zero),
+                    containerWidth: proxy.size.width, containerHeight: proxy.size.height,
+                    popoverWidth: target.cardID == nil ? 160 : 258, onDismiss: { menuTarget = nil }) {
+                    if let id = target.cardID, let card = cardIndex[id] {
+                        cardContextMenu(for: card, height: proxy.size.height)
+                    } else {
+                        Button("New Note") {
+                            menuTarget = nil
+                            onNewNote?(viewport.screenToCanvas(target.point))
+                        }.buttonStyle(.plain).padding(10)
+                    }
+                }
+            }
+        }
     }
 
-    private var canvasBackgroundView: some View {
+    private func canvasBackgroundView(frames: [UUID: CGRect], visibleCards: [NoteCard]) -> some View {
         MarginNoteTheme.canvasBackground
             .ignoresSafeArea()
             .background(
                 ScrollWheelCatcherView(
+                    menuOpen: menuTarget != nil,
+                    onContext: { point in
+                        guard !selecting, editingCardTitleID == nil else { return false }
+                        let canvas = viewport.screenToCanvas(point)
+                        let card = visibleCards.last { card in
+                            guard var rect = frames[card.id] else { return false }
+                            if card.id == selectedCardID { rect.size.height += 28 }
+                            return rect.contains(canvas)
+                        }
+                        menuTarget = MenuTarget(point: point, cardID: card?.id)
+                        return true
+                    },
                     onScroll: { dx, dy in
                         viewport.panOffset = CGPoint(
                             x: viewport.panOffset.x + dx,
@@ -626,9 +641,6 @@ public struct MindMapCanvasView: View {
                     nodeDrag(card: card, initialFrame: staticFrames[card.id] ?? frame, staticFrames: staticFrames),
                     including: editingCardTitleID == nil ? .all : .none
                 )
-                .contextMenu {
-                    cardContextMenu(for: card)
-                }
                 .offset(
                     x: viewport.canvasToScreen(frame.origin).x,
                     y: viewport.canvasToScreen(frame.origin).y
@@ -694,11 +706,13 @@ public struct MindMapCanvasView: View {
     }
 
     @ViewBuilder
-    private func cardContextMenu(for card: NoteCard) -> some View {
-        MapCardContextActions(card: card, editable: true) {
+    private func cardContextMenu(for card: NoteCard, height: CGFloat) -> some View {
+        StudyCardContextMenu(card: card, editable: true, maxHeight: max(1, height - 32)) {
+            menuTarget = nil
             editingCardTitleID = card.id
             onSelect(card)
         } perform: { action in
+            menuTarget = nil
             switch action {
             case .edit: onEditCard?(card)
             case .deck: onAddToDeck?(card)
@@ -706,7 +720,7 @@ public struct MindMapCanvasView: View {
             case .delete: onDeleteCard?(card.id)
             default: break
             }
-        }
+        } dismiss: { menuTarget = nil }
     }
 
     private var bottomLeftControls: some View {
@@ -934,6 +948,8 @@ public struct MindMapCanvasView: View {
 }
 
 private struct ScrollWheelCatcherView: NSViewRepresentable {
+    var menuOpen: Bool
+    var onContext: (CGPoint) -> Bool
     var onScroll: (CGFloat, CGFloat) -> Void
     var onZoom: ((CGFloat, CGPoint) -> Void)?
 
@@ -945,11 +961,15 @@ private struct ScrollWheelCatcherView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: ScrollMonitorNSView, context: Context) {
+        nsView.onContext = onContext
+        nsView.menuOpen = menuOpen
         nsView.onScroll = onScroll
         nsView.onZoom = onZoom
     }
 
     final class ScrollMonitorNSView: NSView {
+        var menuOpen = false
+        var onContext: ((CGPoint) -> Bool)?
         var onScroll: ((CGFloat, CGFloat) -> Void)?
         var onZoom: ((CGFloat, CGPoint) -> Void)?
         private var monitor: Any?
@@ -968,12 +988,18 @@ private struct ScrollWheelCatcherView: NSViewRepresentable {
             super.viewDidMoveToWindow()
             if window != nil {
                 if monitor == nil {
-                    monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                    monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .rightMouseDown, .leftMouseDown]) { [weak self] event in
                         guard let self = self, let window = self.window, event.window == window else {
                             return event
                         }
+                        if event.type == .leftMouseDown && !event.modifierFlags.contains(.control) { return event }
                         let pointInView = self.convert(event.locationInWindow, from: nil)
                         if self.bounds.contains(pointInView) {
+                            if event.type != .scrollWheel {
+                                let point = CGPoint(x: pointInView.x, y: self.bounds.maxY - pointInView.y)
+                                return self.onContext?(point) == true ? nil : event
+                            }
+                            if self.menuOpen { return event }
                             if event.modifierFlags.contains(.command) {
                                 let dy = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
                                 if abs(dy) > 0.001 {

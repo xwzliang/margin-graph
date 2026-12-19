@@ -219,6 +219,7 @@ public enum LibraryCommand: String, CaseIterable {
 public enum MainNavigationTab: String, CaseIterable, Identifiable {
     case document = "Document"
     case study = "Study"
+    case notes = "Notes"
     case review = "Review"
     case reference = "Reference"
 
@@ -228,6 +229,7 @@ public enum MainNavigationTab: String, CaseIterable, Identifiable {
         switch self {
         case .document: return "doc.text.fill"
         case .study: return "arrow.triangle.branch"
+        case .notes: return "note.text"
         case .review: return "rectangle.stack.badge.play"
         case .reference: return "books.vertical"
         }

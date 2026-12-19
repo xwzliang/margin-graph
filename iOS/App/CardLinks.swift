@@ -28,6 +28,7 @@ struct LinkDraft {
   let owner: UUID
   let topic: UUID
   private let original: [CardLink]
+  var hasChanges: Bool { links != original }
   var links: [CardLink]
 
   init(card: NoteCard, links: [CardLink]) {

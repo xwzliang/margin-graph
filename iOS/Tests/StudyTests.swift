@@ -101,14 +101,17 @@ final class StudyTests: XCTestCase {
   @MainActor func testShelfBottomBarFitsEveryCaptionIncludingTheSelectedTab() {
     for width: CGFloat in [320, 375, 393, 430, 600, 651] {
       let tabs = MainNavigationTab.allCases
-      let slot = width / CGFloat(tabs.count + 1)
-      XCTAssertEqual(Shelf.bottomBarCaption(width: width, preferred: 10), 10)
+      XCTAssertEqual(tabs.map(\.rawValue), ["Document", "Study", "Notes", "Review", "Reference"])
+      let slots = tabs.map { Shelf.tabWidth($0, width: width) }
+      XCTAssertEqual(slots.reduce(88, +), width, accuracy: 0.01)
+      XCTAssertTrue(slots.allSatisfy { $0 >= 44 })
+      if width >= 375 { XCTAssertEqual(Shelf.bottomBarCaption(width: width, preferred: 10), 10) }
       let size = Shelf.bottomBarCaption(width: width, preferred: 32)
-      XCTAssertGreaterThanOrEqual(size, 10)
+      XCTAssertGreaterThanOrEqual(size, width >= 375 ? 10 : 8.5)
       if width >= 375 { XCTAssertGreaterThan(size, 10) }
       let font = UIFont.systemFont(ofSize: size, weight: .bold)
       for tab in tabs {
-        XCTAssertLessThanOrEqual((tab.rawValue as NSString).size(withAttributes: [.font: font]).width, slot - 8)
+        XCTAssertLessThanOrEqual((tab.rawValue as NSString).size(withAttributes: [.font: font]).width, Shelf.tabWidth(tab, width: width) - 4)
       }
     }
   }
@@ -515,7 +518,7 @@ final class StudyTests: XCTestCase {
     let previous = scene.keyWindow
     let window = UIWindow(windowScene: scene)
     defer { window.isHidden = true; previous?.makeKey() }
-    let original = Array(repeating: "Wrapped title", count: 22).joined(separator: "\n")
+    let original = Array(repeating: "Wrapped", count: 22).joined(separator: "\n")
     var saved: String?
     let editor = InlineTitleEditorView(text: .constant(original), onCommit: { saved = $0 })
     window.rootViewController = UIHostingController(rootView: editor.frame(width: 180))
@@ -3849,7 +3852,7 @@ extension StudyTests {
     links.links[0].label = "  Compare  "
     links.links[0].isBidirectional = true
     var draft = before
-    draft.title = "Answer"
+    draft.title = "Evidence helps answer this question"
     draft.colorIndex = 5
     draft.tags = ["b"]
     draft.notesText = "Formatted"
@@ -3894,7 +3897,7 @@ extension StudyTests {
     try db.deleteLink(id: original.id)
     XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
     XCTAssertEqual(history.label(redoing: false), "Undo Edit Card")
-    XCTAssertEqual(try db.getCard(id: card.id)?.title, "Answer")
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, "Evidence helps answer this question")
     XCTAssertEqual(try db.memberships(of: card.id), memberships)
   }
 
@@ -3912,7 +3915,7 @@ extension StudyTests {
       }
     }
     var first = opening
-    first.title = "New title"
+    first.title = "We learn from new evidence"
     let rename = try XCTUnwrap(save(first))
     var second = opening
     second.notesText = "New notes"
@@ -3920,7 +3923,7 @@ extension StudyTests {
     XCTAssertEqual(annotate.after.title, first.title)
     XCTAssertEqual(annotate.after.notesText, second.notesText)
     XCTAssertThrowsError(try MapCardEdit.checkUnchanged(opening, stored: db.getCard(id: card.id)))
-    second.title = "Conflicting title"
+    second.title = "This title conflicts with another"
     XCTAssertThrowsError(try save(second))
     XCTAssertEqual(try db.getCard(id: card.id), annotate.after)
     try rename.apply(in: db, forward: false)
@@ -3946,7 +3949,7 @@ extension StudyTests {
     var shown = try XCTUnwrap(db.getCard(id: card.id))
     shown.groupNoteId = nil
     var draft = shown
-    draft.title = "Revised"
+    draft.title = "Evidence changes the original conclusion"
     let links = LinkDraft(card: draft, links: [])
     let edit = try XCTUnwrap(db.transaction {
       try MapCardEdit.save(draft, replacing: shown, layer: nil, links: links, deck: nil, in: db)
@@ -3961,7 +3964,7 @@ extension StudyTests {
     try edit.apply(in: db, forward: false)
     XCTAssertEqual(try db.getCard(id: card.id)?.groupNoteId, root.id)
     XCTAssertEqual(try db.getCard(id: card.id)?.notesText, later.notesText)
-    later.title = "Independent"
+    later.title = "Another reader changed this card"
     try db.updateCard(later)
     XCTAssertThrowsError(try edit.apply(in: db, forward: true))
     XCTAssertEqual(try db.getCard(id: card.id)?.title, later.title)
@@ -3976,7 +3979,7 @@ extension StudyTests {
     let anchor = NoteCard(topicId: topic.id, title: "Child Map 1", mindLinks: [target.id])
     try db.insertCard(anchor)
     try db.insertCard(target)
-    let card = NoteCard(topicId: topic.id, title: "Created")
+    let card = NoteCard(topicId: topic.id, title: "Here is a new observation")
     var links = LinkDraft(card: card, links: [])
     links.add(target)
     let saved = try XCTUnwrap(db.transaction {
@@ -3999,28 +4002,48 @@ extension StudyTests {
     XCTAssertEqual(try db.cardsForDeck(deckId: deck.id).map(\.id), [card.id])
   }
 
+  func testEditedTitlesRejectShortDraftsButUndoCanRestoreLegacyValues() throws {
+    let db = try Database(inMemory: true)
+    let topic = Topic(title: "Legacy")
+    try db.insertTopic(topic)
+    let card = NoteCard(topicId: topic.id, title: "Old", highlightText: "Excerpt")
+    try db.insertCard(card)
+    let invalid = MapTitleEdit(id: card.id, topic: topic.id, original: card.title, replacement: "Short")
+    XCTAssertThrowsError(try invalid.apply(in: db, forward: true))
+    var draft = card
+    draft.title = "Short"
+    XCTAssertThrowsError(try db.transaction {
+      try MapCardEdit.save(draft, replacing: card, layer: nil, links: LinkDraft(card: card, links: []), deck: nil, in: db)
+    })
+    let clear = MapTitleEdit(id: card.id, topic: topic.id, original: card.title, replacement: "")
+    try clear.apply(in: db, forward: true)
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, "")
+    try clear.apply(in: db, forward: false)
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, "Old")
+  }
+
   func testInlineTitleUndoPreservesCommentAndDetectsConflicts() throws {
     let db = try Database(inMemory: true)
     let topic = Topic(title: "Field notes")
     try db.insertTopic(topic)
     var card = NoteCard(topicId: topic.id, highlightText: "Original excerpt")
     try db.insertCard(card)
-    let edit = MapTitleEdit(id: card.id, topic: topic.id, original: "", replacement: "Two\nlines")
+    let edit = MapTitleEdit(id: card.id, topic: topic.id, original: "", replacement: "Two\nlines describe this idea")
     try edit.apply(in: db, forward: true)
     var history = MapHistory()
     history.record(edit)
     card = try XCTUnwrap(db.getCard(id: card.id))
-    XCTAssertEqual(card.title, "Two\nlines")
+    XCTAssertEqual(card.title, "Two\nlines describe this idea")
     card.notesText = "New comment"
     try db.updateCard(card)
     _ = try history.reverse(redoing: false, db: db)
     XCTAssertEqual(try db.getCard(id: card.id)?.title, "")
     XCTAssertEqual(try db.getCard(id: card.id)?.notesText, "New comment")
     _ = try history.reverse(redoing: true, db: db)
-    card.title = "Another editor"
+    card.title = "Another editor changed this title"
     try db.updateCard(card)
     XCTAssertThrowsError(try history.reverse(redoing: false, db: db))
-    XCTAssertEqual(try db.getCard(id: card.id)?.title, "Another editor")
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, "Another editor changed this title")
   }
 
   func testLargeMapSiblingActionsUseOnlyAdjacentPeers() throws {
@@ -4105,7 +4128,7 @@ extension StudyTests {
     try db.insertCard(root)
     let anchor = NoteCard(topicId: topic.id, title: "Child Map Field", mindLinks: [root.id])
     try db.insertCard(anchor)
-    let note = NoteCard(topicId: topic.id, title: "Observation", mindPos: CGPoint(x: -23, y: 810))
+    let note = NoteCard(topicId: topic.id, title: "An observation from the field", mindPos: CGPoint(x: -23, y: 810))
     var history = MapHistory()
     history.record(try MapNoteCreation(card: note, layer: anchor.id).insert(in: db))
     XCTAssertEqual(try db.getCard(id: anchor.id)?.mindLinks, [root.id, note.id])
@@ -4378,7 +4401,7 @@ extension StudyTests {
     let card = NoteCard(topicId: topic.id, title: "Initial")
     try db.insertCard(card)
     var history = MapHistory()
-    let title = MapTitleEdit(id: card.id, topic: topic.id, original: "Initial", replacement: "Edited")
+    let title = MapTitleEdit(id: card.id, topic: topic.id, original: "Initial", replacement: "An edited title for history")
     try title.apply(in: db, forward: true)
     history.record(title)
     let point = CGPoint(x: 95, y: 135)
@@ -4390,7 +4413,7 @@ extension StudyTests {
     XCTAssertEqual(try db.getCard(id: card.id)?.mindPos, point)
     XCTAssertEqual(try history.reverse(redoing: false, db: db), card.id)
     XCTAssertNil(try db.getCard(id: card.id)?.mindPos)
-    XCTAssertEqual(try db.getCard(id: card.id)?.title, "Edited")
+    XCTAssertEqual(try db.getCard(id: card.id)?.title, "An edited title for history")
     XCTAssertFalse(history.changesPosition(redoing: false))
     XCTAssertTrue(history.changesPosition(redoing: true))
     XCTAssertEqual(try history.reverse(redoing: true, db: db), card.id)
@@ -4431,7 +4454,7 @@ extension StudyTests {
     let moved = map.destination(from: a.origin, drag: CGSize(width: 160, height: 80), scale: 0.5)
     XCTAssertEqual(moved, CGPoint(x: 260, y: 60))
     var edited = child
-    edited.title = "New title"
+    edited.title = "We learn from new evidence"
     try db.updateCard(edited)
     try db.setMapPosition(moved, for: child)
     XCTAssertThrowsError(try db.setMapPosition(nil, for: child))
@@ -5141,7 +5164,7 @@ extension StudyTests {
     let other = Document(title: "Two", filePath: "two.pdf", md5: "abc2", totalPages: 2)
     let line = HighlightRect(page: 1, x: 10, y: 10, width: 40, height: 12)
     let selection = NoteCard(
-      topicId: topic, bookMD5: book.md5, highlightText: "Multi-\nline text", startPage: 1,
+      topicId: topic, bookMD5: book.md5, highlightText: "Multi-\nline text clarifies this passage", startPage: 1,
       highlightRects: [line])
     var card = NoteCard(
       topicId: topic, bookMD5: "abc", title: "Old", highlightText: "My wording",
@@ -5153,19 +5176,19 @@ extension StudyTests {
     let legacy = try SelectionUse.passage.draft(card, selection: selection, books: [book])
     XCTAssertEqual(legacy.bookMD5, card.bookMD5)
     let titled = try SelectionUse.title.draft(card, selection: selection, books: books)
-    XCTAssertEqual(titled.title, "Multiline text")
+    XCTAssertEqual(titled.title, "Multiline text clarifies this passage")
     let noted = try SelectionUse.notes.draft(card, selection: selection, books: books)
-    XCTAssertEqual(noted.notesText, "Comment\n\nMultiline text")
+    XCTAssertEqual(noted.notesText, "Comment\n\nMultiline text clarifies this passage")
     XCTAssertEqual(noted.richComments, card.richComments)
     XCTAssertEqual(noted.excerptSegments, card.excerptSegments)
     card.bookMD5 = other.md5
     XCTAssertFalse(SelectionUse.passage.accepts(card, selection: selection, books: books))
     card.bookMD5 = book.md5
     var merged = try SelectionUse.passage.draft(card, selection: selection, books: books)
-    XCTAssertEqual(merged.highlightText, "My wording\n\nMultiline text")
+    XCTAssertEqual(merged.highlightText, "My wording\n\nMultiline text clarifies this passage")
     XCTAssertTrue(merged.searchableText.contains("Original passage"))
     merged.setPassages([merged.excerptSegments[0]])
-    XCTAssertEqual(merged.highlightText, "My wording\n\nMultiline text")
+    XCTAssertEqual(merged.highlightText, "My wording\n\nMultiline text clarifies this passage")
     XCTAssertNil(merged.startPage)
     card.highlightPicHash = "image"
     XCTAssertFalse(SelectionUse.passage.accepts(card, selection: selection, books: books))
@@ -7047,7 +7070,7 @@ extension StudyTests {
   func testExistingLibraryReadSnapshotAllowsConcurrentEdits() throws {
     let (db, card, _) = try existingImageLibrary()
     var edited = card
-    edited.title = "New title"
+    edited.title = "We learn from new evidence"
     try db.withReadSnapshot { reader in
       XCTAssertFalse(reader === db)
       XCTAssertEqual(try reader.getCard(id: card.id), card)
@@ -8502,7 +8525,7 @@ extension StudyTests {
     try db.insertTopic(topic)
     try db.saveReviewTags(["Important", "Later"], original: [:])
     let decks = Set(try db.reviewTags().enabled.values)
-    let card = NoteCard(topicId: topic.id, title: "Question", tags: ["important", "Later"])
+    let card = NoteCard(topicId: topic.id, title: "What makes this passage important?", tags: ["important", "Later"])
     let edit = try XCTUnwrap(db.transaction {
       try MapCardEdit.save(card, replacing: nil, layer: nil, links: LinkDraft(card: card, links: []),
                            deck: nil, in: db)

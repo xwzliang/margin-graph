@@ -238,6 +238,7 @@ struct ReferencePage: View {
                     Divider()
                     studySection(studyMatch)
                         .disabled(workspace.busy)
+                    ReferenceZettelNotesSection(entry: entry, document: studyMatch.target.document)
                 }
             }
         } else {

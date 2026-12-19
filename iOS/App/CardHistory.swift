@@ -66,6 +66,9 @@ struct MapCardEdit {
       if baseline.groupNoteId != card.groupNoteId { card.mapOrder = nil }
       if original == draft { try checkUnchanged(original, stored: stored) }
       card = try merging(baseline, with: card, into: stored, in: db)
+      if stored.title != card.title || (stored.hasExcerptContent && !card.hasExcerptContent) {
+        try card.validateEditedTitle()
+      }
       before = stored
       if stored == card {
         after = stored
@@ -77,6 +80,7 @@ struct MapCardEdit {
       }
     } else {
       before = nil
+      try card.validateEditedTitle()
       card.updatedAt = Date()
       after = try MapNoteCreation(card: card, layer: layer).save(in: db).card
     }

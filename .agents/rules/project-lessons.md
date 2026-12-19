@@ -5092,3 +5092,113 @@ file integrity even when an older catalog has the wrong count.
 - Exercise a title twice, first on an unselected card and again after
   canceling. Verify the field's value and continued focus after the keyboard
   moves the map. Check the first tap's selection separately on a device.
+
+### Atomic titles and Romantic Note vaults
+
+- A disappearing title field may already have lost its first responder to
+  another card. Validate its own draft on disappearance, cancel invalid
+  edits, and keep invalid Return submissions in the active field. Validate
+  new titles before recording history. Undo must still restore a legacy
+  title. An empty title is allowed only for an excerpt or media card.
+- On macOS the vertical SwiftUI field submitted Shift-Return and selected
+  the whole draft after an invalid Return. Intercept Return locally while
+  focused, leave marked IME text alone, and insert a newline through the
+  field editor at its selection for Shift-Return. Remove the event monitor
+  when the editor disappears.
+- Adding a counter to the fitted iPad form pushed the bottom of Delete
+  outside its 520-point viewport. Reserve space for the validation lines
+  in the shared sheet size and check the full button frame after rotation.
+- FileManager can enumerate a /var vault under /private/var. Resolve both
+  the root and the entries before testing containment. Check symlinks
+  before resolving them and keep image references inside the vault.
+- A target may be imported after its source or converted from fleeting.
+  Store extracted references in the note transaction and resolve their
+  visibility against the current kinds when reading. Keep substring and
+  regex search semantics when using FTS to narrow candidates.
+- Opening a live fixture through Database(url:) migrates it. Use a
+  read-only SQLite backup into an in-memory database for migration,
+  layout and catalog tests against existing libraries.
+
+### Notes workspace and capture
+
+- **Trap** — A single list refresh held up a saved quick note behind
+  decoding almost 14,000 reading excerpts. Publish Quick Notes first,
+  insert a capture directly and page the excerpts on a read snapshot.
+  Sort ties by ID and page by SQL rows consumed, including rows rejected
+  by the excerpt predicate after decoding.
+- **Rule** — Keep a draft separate from the observed list and tied to
+  the active library. Reuse it when switching between a navigation stack
+  and a split editor. A conversion changes only the draft until the
+  abstract passes validation. Cancel stale search publications on every
+  query or scope change.
+- **Trap** — On a populated iPhone shelf an extra toolbar action moved
+  Quick Fleeting Capture into More. Reserve 44 points for each bottom
+  utility and measure all five captions in their actual slots, including
+  the selected weight. Check the application tree and screenshots after
+  rotating with an editor open.
+- **Trap** — Cancelling the publisher alone leaves a detached excerpt
+  query running. A read snapshot on a rollback-journal network volume
+  can block the next capture until SQLite's busy timeout. Cancel the
+  actual worker before writing and check cancellation during SQLite
+  execution only on the snapshot's private connection. Resume the page
+  after the write. Leave the shared writer and archive readers alone.
+- **Trap** — The iPhone list behind a pushed editor can keep its old
+  width through rotation. Observe the visible destination's usable
+  width too. Pop the compact presentation when the sidebar and split
+  fit again, retaining the draft. Assert both the list button and the
+  edited text after rotation, since an editor-only test passed with
+  the list still hidden.
+
+### Moving between Study, Notes and Reference
+
+- **Trap** — On iPhone, a pushed compact note editor remained above
+  Reference after a citation tap. A reader opened with a local Boolean
+  destination also remained above Notes after clearing the shelf path.
+  Keep the compact editor inside the Notes tab. Reset the owning shelf
+  stack when leaving a presented reader, keeping the draft outside it.
+  Exercise both directions from a bookshelf book and a bibliography.
+- **Rule** — Read related notes on cancellable snapshots keyed by the
+  library and citation or card. Keep these reads off card selection.
+  The note saver owns the immediate transaction. Recheck the stored
+  excerpt inside that transaction before copying the abstract and only
+  notify open readers after commit. Test rollback with a late link error.
+- **Rule** — Route secondary clicks once at the Mac canvas, converting
+  the window point to the map viewport before hit testing. Keep the
+  menu outside scaled card content, let short menus scroll, and pass
+  scroll events to the open menu instead of panning the paper.
+
+### Offline Notes graph and vault sync
+
+- **Trap** — SwiftPM's generated resource accessor can fall back to an
+  absolute build path. Copy the core bundle into Contents/Resources before
+  signing, prefer that copy, and check the running web area's file URL.
+  In Xcode, copy ZettelGraph as a folder in the app target.
+- **Rule** — Wait for finite coordinates before fitting a graph. A canvas
+  and correct counts alone do not prove that any pixels were drawn.
+  Resolve quick pointer taps independently of the last hover frame and
+  dispose Three.js controls, renderer and context on mode changes.
+- **Rule** — Distinguish an empty subscribed vault with a merge base
+  from a first download. The former must publish final-row deletions.
+  Reuse the sync transaction when writing notes and deriving links.
+  Delete only removed rows so surviving notes keep their Org baselines.
+  Merge bodies and excerpts as Text and assign atomic titles as registers.
+
+### Org-roam Zettel mirrors
+
+- The v19 note foreign key cascades through sync state on note, project
+  and cloud deletions. Preserve a deletion baseline before the cascade.
+  A missing file is evidence of deletion only after a complete inventory
+  of the same mirror. A replaced directory needs a new baseline.
+- Match files by file-level UUID before processing missing paths. Do not
+  delete the database note when the tracked path has a malformed header.
+  A recovered note can reuse its own reserved filename. Recheck file
+  bytes under coordination and keep file operations outside SQLite writes.
+- The Emacs CLI can finish before FSEvents delivers the original save.
+  Refresh the active library's clean editor even when that event reports
+  no change. Recheck the saved draft inside the editor write transaction
+  to prevent overwriting a concurrent import. Ignore self-generated events
+  at the stream and distinguish a mirror refresh from a cloud refresh.
+- Emacs 27's set-visited-file-name changes buffer bookkeeping. Move the
+  actual file with rename-file first. Check both the old and new paths.
+  Keep bibliography ROAM_REFS off atomic notes and neutralize duplicate
+  Org IDs in recovery copies.

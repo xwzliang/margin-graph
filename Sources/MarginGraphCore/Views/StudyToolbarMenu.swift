@@ -91,7 +91,7 @@ public struct StudyToolbarMenu: View {
         case share
     }
     public enum Action {
-        case mode(NotebookViewMode), review, markdown, opml, anki, importMarginNote
+        case mode(NotebookViewMode), capture, review, markdown, opml, anki, importMarginNote
     }
 
     private let contents: Contents
@@ -118,6 +118,7 @@ public struct StudyToolbarMenu: View {
                 NotebookViewModeSection(current: current, hasDocument: hasDocument) { perform(.mode($0)) }
                 Divider().padding(.vertical, 3)
                 item("Review Flashcards", .review)
+                item("Quick Fleeting Capture", .capture)
                 if let more { StudyToolbarMenuButton(title: "More notebook actions", forward: true, action: more) }
             }
         }

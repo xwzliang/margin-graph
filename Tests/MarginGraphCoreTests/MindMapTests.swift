@@ -782,11 +782,11 @@ final class MindMapTests: XCTestCase {
         XCTAssertNil(fetched.groupNoteId)
 
         var updated = fetched
-        updated.title = "Direct Inline Title"
+        updated.title = "A title edited directly inline"
         try database.updateCard(updated)
 
         let afterUpdate = try XCTUnwrap(database.getCard(id: freeNote.id))
-        XCTAssertEqual(afterUpdate.title, "Direct Inline Title")
+        XCTAssertEqual(afterUpdate.title, "A title edited directly inline")
     }
 
     func testSiblingAndChildNoteCreationDefaultsEmptyTitle() throws {

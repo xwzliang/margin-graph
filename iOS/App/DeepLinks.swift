@@ -63,6 +63,8 @@ struct NotebookLink: Hashable {
       throw NotebookLinkError(errorDescription: "This MarginGraph link is invalid.")
     }
     switch destination {
+    case .openZettel:
+      throw NotebookLinkError(errorDescription: "Open this link in Notes.")
     case .openTopic(let id):
       guard try db.getTopic(id: id) != nil else {
         throw NotebookLinkError(errorDescription: "This notebook is unavailable in the current library. Switch libraries or import the notebook.")
@@ -219,6 +221,7 @@ struct NotebookNavigation: ViewModifier {
   let folder: UUID?
   let blocked: Bool
   let openFile: (URL, UUID?) -> Void
+  let openZettel: (UUID) -> Void
   let open: (NavigationPath) -> Void
 
   private var available: Bool {
@@ -314,6 +317,11 @@ struct NotebookNavigation: ViewModifier {
               }
               if request.url.isFileURL {
                 openFile(request.url, request.folder)
+                return
+              }
+              if case .openZettel(let id) = DeepLinkHandler.parse(request.url) {
+                createdTopic = nil
+                openZettel(id)
                 return
               }
               store.run {

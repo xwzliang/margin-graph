@@ -3,39 +3,55 @@ import SwiftUI
 public struct InlineTitleEditorView: View {
     @Binding public var text: String
     public var placeholder: String
+    public var allowsEmptyTitle: Bool
+    public var enforcesAbstractRule: Bool
     public var onCommit: (String) -> Void
     public var onCancel: () -> Void
 
     @FocusState private var isFocused: Bool
     @State private var draftText: String
+    #if os(macOS)
+    @State private var returnMonitor: Any?
+    #endif
+    @State private var showError = false
     @State private var hasCommitted: Bool = false
 
     public init(
         text: Binding<String>,
         placeholder: String = "Untitled Note",
+        allowsEmptyTitle: Bool = false,
+        enforcesAbstractRule: Bool = true,
         onCommit: @escaping (String) -> Void = { _ in },
         onCancel: @escaping () -> Void = {}
     ) {
         self._text = text
         self.placeholder = placeholder
+        self.allowsEmptyTitle = allowsEmptyTitle
+        self.enforcesAbstractRule = enforcesAbstractRule
         self.onCommit = onCommit
         self.onCancel = onCancel
         self._draftText = State(initialValue: text.wrappedValue)
     }
 
     public var body: some View {
-        field
-            .onDisappear { commit() }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2.5)
-            .background(RoundedRectangle(cornerRadius: 3.5).fill(MarginNoteTheme.cardEditingBoxBackground))
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+        VStack(alignment: .leading, spacing: 2) {
+            field
+            if enforcesAbstractRule {
+                TitleValidationHint(result: validation(draftText), compact: true, showError: showError)
+            }
+        }
+        .onChange(of: draftText) { _, _ in showError = true }
+        .onDisappear { endEditing(draftText) }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2.5)
+        .background(RoundedRectangle(cornerRadius: 3.5).fill(MarginNoteTheme.cardEditingBoxBackground))
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     @ViewBuilder private var field: some View {
         #if os(iOS)
         InlineTitleField(initial: text, placeholder: placeholder,
-                         onChange: { draftText = $0 }, commit: save, cancel: cancel)
+                         onChange: { draftText = $0 }, commit: save, endEditing: endEditing, cancel: cancel)
         #elseif os(macOS)
         TextField(placeholder, text: $draftText, axis: .vertical)
             .font(.system(size: MapCardMetrics.title, weight: .semibold))
@@ -48,11 +64,29 @@ public struct InlineTitleEditorView: View {
             .onAppear {
                 draftText = text
                 hasCommitted = false
+                showError = false
                 isFocused = true
+                // SwiftUI may submit a vertical field before onKeyPress sees
+                // Shift-Return. Intercept only this field's unmarked Return.
+                returnMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard isFocused, !hasCommitted, event.keyCode == 36 || event.keyCode == 76,
+                          let editor = event.window?.firstResponder as? NSTextView,
+                          editor.window?.isKeyWindow == true, !editor.hasMarkedText() else { return event }
+                    if !event.modifierFlags.intersection([.shift, .option]).isEmpty {
+                        editor.insertText("\n", replacementRange: editor.selectedRange())
+                    } else {
+                        save(editor.string)
+                    }
+                    return nil
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     isFocused = true
                     applySelectionStyle()
                 }
+            }
+            .onDisappear {
+                if let returnMonitor { NSEvent.removeMonitor(returnMonitor) }
+                returnMonitor = nil
             }
             .onChange(of: isFocused) { _, focused in
                 if focused {
@@ -72,14 +106,7 @@ public struct InlineTitleEditorView: View {
                 }
             }
             .onKeyPress(phases: .down) { press in
-                if press.key == .return {
-                    if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
-                        return .ignored // Shift+Return or Option+Return inserts newline
-                    } else {
-                        commit()
-                        return .handled // Plain Return commits the title
-                    }
-                } else if press.key == .escape {
+                if press.key == .escape {
                     cancel()
                     return .handled
                 }
@@ -106,26 +133,34 @@ public struct InlineTitleEditorView: View {
                 }
                 return .ignored
             }
-            .onSubmit {
-                commit()
-            }
+            .onSubmit { save(draftText) }
             .onExitCommand {
                 cancel()
             }
         #endif
     }
 
-    private func commit() {
-        #if os(macOS)
-        let final = (NSApp.keyWindow?.firstResponder as? NSTextView)?.string ?? draftText
-        #else
-        let final = draftText
-        #endif
-        save(final)
+    private func validation(_ value: String) -> NoteAbstractValidator.ValidationResult {
+        NoteAbstractValidator.validateMindMapCardTitle(value, hasExcerpt: allowsEmptyTitle)
+    }
+
+    // Focus can already belong to a different editor when this view disappears.
+    private func endEditing(_ final: String) {
+        guard !hasCommitted else { return }
+        if enforcesAbstractRule && !validation(final).isValid { cancel() }
+        else { save(final) }
     }
 
     private func save(_ final: String) {
         guard !hasCommitted else { return }
+        guard !enforcesAbstractRule || validation(final).isValid else {
+            draftText = final
+            showError = true
+            #if os(macOS)
+            isFocused = true
+            #endif
+            return
+        }
         hasCommitted = true
         text = final
         onCommit(final)
@@ -162,6 +197,7 @@ private struct InlineTitleField: UIViewRepresentable {
     let placeholder: String
     let onChange: (String) -> Void
     let commit: (String) -> Void
+    let endEditing: (String) -> Void
     let cancel: () -> Void
 
     final class Field: UITextView, UITextViewDelegate {
@@ -260,7 +296,7 @@ private struct InlineTitleField: UIViewRepresentable {
             editor?.onChange(text)
             invalidateIntrinsicContentSize()
         }
-        func textViewDidEndEditing(_ textView: UITextView) { submit() }
+        func textViewDidEndEditing(_ textView: UITextView) { editor?.endEditing(text) }
 
         func fittingSize(width: CGFloat) -> CGSize {
             let line = font?.lineHeight ?? 16

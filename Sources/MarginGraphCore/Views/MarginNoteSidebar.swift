@@ -7,6 +7,7 @@ public struct MarginNoteSidebar: View {
     public var isExternalDatabase: Bool
     public var activeDatabaseName: String
     public var libraries: [LibraryEntry]
+    public var onCapture: () -> Void
     public var onSearch: () -> Void
     public var onHelp: () -> Void
     public var onOpenMarginNoteBackup: () -> Void
@@ -30,6 +31,7 @@ public struct MarginNoteSidebar: View {
         libraries: [LibraryEntry] = [],
         isExternalDatabase: Bool = false,
         activeDatabaseName: String = "",
+        onCapture: @escaping () -> Void = {},
         onSearch: @escaping () -> Void = {},
         onHelp: @escaping () -> Void = {},
         onOpenMarginNoteBackup: @escaping () -> Void = {},
@@ -48,6 +50,7 @@ public struct MarginNoteSidebar: View {
         self.libraries = libraries
         self.isExternalDatabase = isExternalDatabase
         self.activeDatabaseName = activeDatabaseName
+        self.onCapture = onCapture
         self.onSearch = onSearch
         self.onHelp = onHelp
         self.onOpenMarginNoteBackup = onOpenMarginNoteBackup
@@ -71,6 +74,15 @@ public struct MarginNoteSidebar: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 28)
+
+            Button(action: onCapture) {
+                Image(systemName: "bolt.fill").font(.system(size: 16))
+                    .foregroundStyle(MarginNoteTheme.sidebarTextInactive)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Quick Fleeting Capture")
+            .help("Quick Fleeting Capture (⇧⌘N)")
 
             Spacer()
 

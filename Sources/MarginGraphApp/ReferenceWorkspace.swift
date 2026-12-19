@@ -34,6 +34,26 @@ final class ReferenceWorkspace: ObservableObject {
         let existingFile: URL?
     }
 
+    func openCitation(_ key: String) async throws {
+        let match = await Task.detached(priority: .userInitiated) { [files, selectedFile] () -> (URL, [BibTeXEntry])? in
+            let ordered = [selectedFile].compactMap { $0 } + files.filter { $0 != selectedFile }
+            for file in ordered {
+                guard let entries = try? BibTeXLibrary.load(file).entries,
+                      entries.contains(where: { $0.key == key }) else { continue }
+                return (file, entries)
+            }
+            return nil
+        }.value
+        guard let (file, entries) = match else {
+            message = "Could not find “\(key)” in the open bibliographies."
+            return
+        }
+        selectedFile = file
+        defaults.set(file.path, forKey: Self.selectedKey)
+        self.entries = entries
+        selectedEntryKey = key
+    }
+
     func reload() async throws {
         guard let selectedFile else {
             entries = []

@@ -58,12 +58,13 @@ extension Store {
   }
 }
 
-struct ReferenceStudySection: View {
+struct ReferenceStudySection<Notes: View>: View {
   @EnvironmentObject private var store: Store
   let entry: BibTeXEntry
   let file: URL
   @Binding var destination: ReferenceDestination?
   let copyToNotebook: () -> Void
+  @ViewBuilder let notes: (Document?) -> Notes
   @State private var target: ReferenceStudyTarget?
   @State private var linking = false
   @State private var locating = false
@@ -118,6 +119,7 @@ struct ReferenceStudySection: View {
     .referenceFilePicker(.pdf, isPresented: $locating) { url in
       if let target { importPDF(url, target: target) }
     }
+    if target != nil || failure != nil { notes(target?.document) }
   }
 
   private func importPDF(_ url: URL, target: ReferenceStudyTarget) {

@@ -669,7 +669,8 @@ struct MapCardLabel: View {
           Image(systemName: "square.3.layers.3d").font(.system(size: 11))
         }
         if let editing {
-          InlineTitleEditorView(text: .constant(editing), onCommit: { finish($0) }, onCancel: { finish(nil) })
+          InlineTitleEditorView(text: .constant(editing), allowsEmptyTitle: card.hasExcerptContent,
+                                onCommit: { finish($0) }, onCancel: { finish(nil) })
         } else if !card.title.isEmpty {
           Text(card.title).font(.system(size: MapCardMetrics.title, weight: .semibold))
             .foregroundStyle(Color(white: 0.12))
@@ -889,11 +890,19 @@ struct Editor: View {
     let excluded = Set(card.allDescendants(in: cards).map(\.id) + [card.id])
     return cards.filter { !excluded.contains($0.id) }
   }
+  private var titleValidation: NoteAbstractValidator.ValidationResult {
+    NoteAbstractValidator.validateMindMapCardTitle(card.title, hasExcerpt: card.hasExcerptContent)
+  }
   private var canSave: Bool {
-    card.videoStartTime?.isFinite == true || !card.searchableText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || !CardEditorTags.adding(tagInput, to: [], commaSeparated: true).isEmpty
+    // Link-only and map-anchor sheets have no editable title.
+    if let original, original.title == card.title, linksOnly || MindMapLayers.isAnchor(original) { return true }
+    return titleValidation.isValid
   }
   func commit(delete: Bool = false, opening: UUID? = nil, textLink: Bool = false) {
+    if !delete && !canSave {
+      error = titleValidation.errorMessage
+      return
+    }
     do {
       var saved = card
       if !delete { try inlineDraft?.apply(to: &saved) }
@@ -1028,6 +1037,7 @@ struct Editor: View {
                   .font(.system(size: 13)).lineSpacing(2)
                   .frame(minHeight: 52, maxHeight: 118)
                   .modifier(CardWritingBox(minHeight: 64))
+                TitleValidationHint(result: titleValidation)
               }
             }
             if let key = card.highlightPicHash, !key.isEmpty {
@@ -1097,6 +1107,13 @@ struct Editor: View {
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
           .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        }
+        if let original {
+          CardZettelSection(card: original) {
+            card != original || !tagInput.isEmpty || relations.hasChanges || deck != nil || inlineDraft?.changed == true
+          }
+          .listRowBackground(Color.clear)
+          .listRowInsets(EdgeInsets())
         }
         Section("Organize") {
           if original == nil, let layer, let anchor = cards.first(where: { $0.id == layer }) {
@@ -2678,45 +2695,6 @@ private struct MapActionOverlay: View {
   }
 }
 
-private struct MobileCardContextMenu: View {
-  let card: NoteCard
-  let editable: Bool
-  let maxHeight: CGFloat
-  let editTitle: () -> Void
-  let perform: (MapCardAction) -> Void
-  let dismiss: () -> Void
-  @State private var colors = false
-  @State private var height: CGFloat = 0
-
-  private struct Row: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-      configuration.label
-        .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle()).opacity(configuration.isPressed ? 0.6 : 1)
-    }
-  }
-
-  var body: some View {
-    ScrollView {
-      VStack(spacing: 0) {
-        if colors {
-          Button("Back") { colors = false }
-          Divider()
-          MapCardContextColors(card: card, perform: perform)
-        } else {
-          MapCardContextActions(card: card, editable: editable, editTitle: editTitle, perform: perform,
-                                showColors: { colors = true }, copied: dismiss)
-        }
-      }
-      .buttonStyle(Row()).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-    }
-    .scrollBounceBehavior(.basedOnSize)
-    .frame(height: height > 0 ? min(maxHeight, height) : maxHeight)
-  }
-}
-
 struct MobileMapFit {
   enum Purpose { case opening, navigation, fit }
   private(set) var scale: CGFloat
@@ -3325,9 +3303,9 @@ private struct ZoomCanvas<Content: View>: View {
               let anchor = viewportPoint(point, scale: scale)
               InWindowPopoverContainer(anchorFrame: CGRect(origin: anchor, size: .zero),
                                        containerWidth: viewportSize.width, containerHeight: viewportSize.height,
-                                       popoverWidth: target.cardID == nil ? 160 : 216, onDismiss: { menu = nil }) {
+                                       popoverWidth: target.cardID == nil ? 160 : 258, onDismiss: { menu = nil }) {
                 if let id = target.cardID, let card = cards.first(where: { $0.id == id }) {
-                  MobileCardContextMenu(card: card, editable: !browsing && !MindMapLayers.isAnchor(card),
+                  StudyCardContextMenu(card: card, editable: !browsing && !MindMapLayers.isAnchor(card),
                                         maxHeight: max(1, viewportSize.height - 32), editTitle: {
                     menu = nil
                     editTitle(card)

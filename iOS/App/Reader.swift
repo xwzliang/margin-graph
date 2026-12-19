@@ -1239,6 +1239,7 @@ struct Reader: View {
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
   @Environment(\.dismiss) private var leaveNotebook
+  @Environment(\.showFleetingCapture) private var showFleetingCapture
   @Environment(\.showMarginNoteImport) private var showMarginNoteImport
   private enum PaneMenu {
     case settings, notebookActions, share, exportOptions, documentActions, bookmarks, contents, appearance, documents, media
@@ -2204,6 +2205,7 @@ struct Reader: View {
           revealSource += 1
         })
     }
+    .environment(\.zettelSourceDocument, pages.book)
     .onDisappear {
       mapPosition.finishPresentation()
       // A full-screen presentation temporarily hides this reader while
@@ -2429,6 +2431,7 @@ struct Reader: View {
     closeMenu()
     switch action {
     case .mode(let choice): layout.selectViewMode(choice)
+    case .capture: showFleetingCapture.wrappedValue = true
     case .review: review = true
     case .importMarginNote: showMarginNoteImport.wrappedValue = true
     case .markdown:

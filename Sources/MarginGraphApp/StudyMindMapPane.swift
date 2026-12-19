@@ -148,6 +148,7 @@ struct StudyMindMapPane<Content: View>: View {
             switch action {
             case .mode(let selected):
                 model.selectWorkspaceMode(WorkspaceViewMode(selected))
+            case .capture: model.capturingThought = true
             case .review: model.startReview()
             case .markdown: model.exportMarkdown()
             case .opml: model.exportOPML()

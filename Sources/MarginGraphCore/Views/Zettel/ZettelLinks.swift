@@ -1,0 +1,110 @@
+import SwiftUI
+
+struct ZettelLinkPicker: View {
+    let store: ZettelWorkspaceStore
+    let draft: ZettelDraft
+    @State private var query = ""
+    @State private var candidates: [ZettelNote] = []
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("Insert Note Link").font(.headline)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            TextField("Search notes · regex", text: $query).textFieldStyle(.roundedBorder)
+            if let error { Text(error).foregroundStyle(.red) }
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if candidates.isEmpty { Text("No matching notes").foregroundStyle(.secondary).padding() }
+                    ForEach(candidates) { note in
+                        Button {
+                            let title = note.title.isEmpty ? String(note.body.prefix(64)) : note.title
+                            let label = title.replacingOccurrences(of: "]", with: "）")
+                                .split(whereSeparator: \.isNewline).joined(separator: " ")
+                            draft.append(ZettelLinkSyntax.orgLink(id: note.id, label: label))
+                            dismiss()
+                        } label: { ZettelRow(note: note) }.buttonStyle(.plain)
+                        Divider()
+                    }
+                }
+            }
+        }.padding(18).zettelSheet(height: 420)
+            .task(id: query) {
+                do {
+                    if !query.isEmpty { try await Task.sleep(for: .milliseconds(150)) }
+                    candidates = try await store.candidates(for: draft.note, query: query)
+                } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            }
+    }
+}
+
+struct ZettelInspector: View {
+    @Bindable var store: ZettelWorkspaceStore
+    let draft: ZettelDraft
+    let openCard: (UUID) -> Void
+    var drawer = false
+    @State private var rows: [Row] = []
+
+    private struct Row: Identifiable, Sendable {
+        let id: UUID
+        let title: String
+        let card: Bool
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Links", selection: $store.backwards) {
+                Text("Forward Links").tag(false)
+                Text("Backlinks").tag(true)
+            }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 10).frame(height: 44)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if rows.isEmpty {
+                        Text(store.backwards ? "No backlinks" : "No forward links")
+                            .foregroundStyle(.secondary).padding()
+                    }
+                    ForEach(rows) { row in
+                        Button {
+                            if drawer { store.inspector = false }
+                            if row.card { openCard(row.id) } else { store.open(row.id) }
+                        } label: {
+                            Label(row.title, systemImage: row.card ? "arrow.triangle.branch" : "note.text")
+                                .multilineTextAlignment(.leading).lineLimit(3).padding(12)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        Divider()
+                    }
+                }
+            }
+        }
+        .task(id: Request(id: draft.id, updated: draft.saved?.updatedAt, backwards: store.backwards)) {
+            rows = []
+            do {
+                let result = try await Task.detached { [db = store.database, id = draft.id, back = store.backwards] in
+                    let links = try back ? db.backlinks(forZettelId: id) : db.forwardLinks(forZettelId: id)
+                    return try links.map { link in
+                        let target = back ? link.sourceId : link.targetId
+                        if link.targetKind == .card {
+                            return Row(id: target, title: link.label.isEmpty ? "Open in Study" : link.label, card: true)
+                        }
+                        let note = try db.getZettelNote(id: target)
+                        let title = note?.title ?? link.label
+                        return Row(id: target, title: title.isEmpty ? String((note?.body ?? "").prefix(100)) : title, card: false)
+                    }
+                }.value
+                if !Task.isCancelled { rows = result }
+            } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
+        }
+    }
+
+    private struct Request: Equatable {
+        let id: UUID
+        let updated: Date?
+        let backwards: Bool
+    }
+}

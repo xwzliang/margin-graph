@@ -256,7 +256,43 @@ final class AppModel: ObservableObject {
         pendingTopicMindMaps.removeAll()
     }
 
-    var database: Database
+    @Published var capturingThought = false
+    private var pendingZettel: URL?
+    private var notesStore: ZettelWorkspaceStore?
+    var zettel: ZettelWorkspaceStore {
+        if let notesStore, notesStore.database === database { return notesStore }
+        let store = ZettelWorkspaceStore(database: database, media: mediaStorage)
+        store.onOpenReference = { [weak self] key in
+            guard let self else { return }
+            shelfSearchQuery = ""
+            selectedMainTab = .reference
+            referenceWorkspace.execute { [referenceWorkspace] in try await referenceWorkspace.openCitation(key) }
+        }
+        store.onCardUpdated = { [weak self] card in
+            guard let self, selectedTopicID == card.topicId else { return }
+            if let index = mindMapCards.firstIndex(where: { $0.id == card.id }) { mindMapCards[index] = card }
+            if let index = documentCards.firstIndex(where: { $0.id == card.id }) { documentCards[index] = card }
+            if let index = dueFlashcards.firstIndex(where: { $0.id == card.id }) { dueFlashcards[index] = card }
+        }
+        notesStore = store
+        return store
+    }
+    var zettelNavigation: ZettelNavigation {
+        ZettelNavigation(database: database) { [weak self, weak database] destination in
+            guard let self, self.database === database else { return }
+            if isInStudyWorkspace { exitStudyWorkspace() }
+            selectedMainTab = .notes
+            zettel.show(destination)
+        }
+    }
+
+    let orgMirror = ZettelOrgMirrorController()
+    var database: Database {
+        didSet {
+            notesStore = nil
+            orgMirror.connect(database)
+        }
+    }
     var mediaStorage: MediaStorage
     let undoManager = UndoManager()
 
@@ -290,6 +326,7 @@ final class AppModel: ObservableObject {
     init() {
         database = try! Database()
         mediaStorage = try! MediaStorage()
+        orgMirror.connect(database)
         recentDatabasePaths = UserDefaults.standard.stringArray(forKey: "MarginGraph.RecentDatabases") ?? []
         reloadLibrary()
         // Launch should load catalog metadata, not probe every stored file path.
@@ -330,6 +367,7 @@ final class AppModel: ObservableObject {
         center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.flushPendingPositions()
+                self?.notesStore?.flushFleeting()
             }
         }
     }
@@ -957,7 +995,13 @@ final class AppModel: ObservableObject {
         guard !isImportingMarginNote else { return }
         isOpeningDatabase = true
         databaseOpeningStatus = "Inspecting backup..."
-        defer { isOpeningDatabase = false }
+        defer {
+            isOpeningDatabase = false
+            if let link = pendingZettel {
+                pendingZettel = nil
+                handleDeepLink(link)
+            }
+        }
 
         flushPendingPositions()
 
@@ -2180,6 +2224,10 @@ final class AppModel: ObservableObject {
 
     func setCardTitleFromSelection(cardID: UUID, text: String) {
         guard let oldCard = try? database.getCard(id: cardID) else { return }
+        if let message = NoteAbstractValidator.validateMindMapCardTitle(text, hasExcerpt: oldCard.hasExcerptContent).errorMessage {
+            NSAlert(error: ZettelValidationError(message: message)).runModal()
+            return
+        }
         var card = oldCard
         card.title = text
         card.updatedAt = Date()
@@ -2644,8 +2692,7 @@ final class AppModel: ObservableObject {
     }
 
     func saveFreeNote(_ draft: NoteCard) {
-        guard !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !draft.notesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard NoteAbstractValidator.validateMindMapCardTitle(draft.title, hasExcerpt: draft.hasExcerptContent).isValid else { return }
         var newCard = draft
         newCard.topicId = ensureTopic().id
         do {
@@ -2669,7 +2716,8 @@ final class AppModel: ObservableObject {
 
     func updateCardTitle(cardID: UUID, title: String) {
         guard var card = mindMapCards.first(where: { $0.id == cardID }) ?? (try? database.getCard(id: cardID)) else { return }
-        if card.title == title { return }
+        guard card.title != title,
+              NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: card.hasExcerptContent).isValid else { return }
         card.title = title
         updateCard(card)
     }
@@ -2853,6 +2901,7 @@ final class AppModel: ObservableObject {
     }
 
     func previewNoteLink(_ url: URL) {
+        if case .openZettel = DeepLinkHandler.parse(url) { handleDeepLink(url); return }
         guard case .openCard(let id) = DeepLinkHandler.parse(url) else { return }
         guard let card = try? database.cardForNoteLink(id: id) else {
             let alert = NSAlert()
@@ -2868,6 +2917,11 @@ final class AppModel: ObservableObject {
         guard let destination = DeepLinkHandler.parse(url) else { return }
 
         switch destination {
+        case .openZettel(let id):
+            if isOpeningDatabase { pendingZettel = url; return }
+            if isInStudyWorkspace { exitStudyWorkspace() }
+            selectedMainTab = .notes
+            zettel.open(id)
         case .openTopic(let topicId):
             guard let topic = topics.first(where: { $0.id == topicId }) else { return }
             enterStudyWorkspace(topic: topic)
@@ -2885,6 +2939,7 @@ final class AppModel: ObservableObject {
                 selectTopic(topic)
             }
             reloadStudySet()
+            if !isInStudyWorkspace { workspaceMode = .splitView }
             isInStudyWorkspace = true
             let visibleCard = (try? database.cardForNoteLink(id: cardId)) ?? card
             select(card: visibleCard)
@@ -3805,6 +3860,7 @@ struct MarginGraphApp: App {
                             libraries: LibraryManager.shared.libraries,
                             isExternalDatabase: model.isExternalDatabase,
                             activeDatabaseName: model.activeDatabaseName,
+                            onCapture: { model.capturingThought = true },
                             onSearch: {
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     model.isShelfSearchPresented.toggle()
@@ -3874,6 +3930,8 @@ struct MarginGraphApp: App {
                         Group {
                             if model.isInStudyWorkspace {
                                 StudyWorkspaceView(model: model)
+                                    .environment(\.zettelNavigation, model.zettelNavigation)
+                                    .environment(\.zettelSourceDocument, model.activeDocument)
                             } else {
                                 switch model.selectedMainTab {
                         case .document:
@@ -3957,6 +4015,8 @@ struct MarginGraphApp: App {
                                 },
                                 onDeleteSelection: model.deleteNotebooks
                             )
+                        case .notes:
+                            ZettelPage(model: model)
                         case .review:
                             ReviewDecksView(
                                 decks: model.reviewDecks, customDecks: model.customDecks,
@@ -3970,6 +4030,7 @@ struct MarginGraphApp: App {
                             .onAppear { model.reloadLibrary() }
                         case .reference:
                             ReferencePage(workspace: model.referenceWorkspace, model: model, search: $model.shelfSearchQuery)
+                                .environment(\.zettelNavigation, model.zettelNavigation)
                         }
                     }
                     }
@@ -4084,6 +4145,9 @@ struct MarginGraphApp: App {
                 Text(model.databaseErrorMessage ?? "")
             }
             .navigationTitle("MarginGraph" + (model.isExternalDatabase ? " — \(model.activeDatabaseName) [External Backup]" : ""))
+            .sheet(isPresented: $model.capturingThought) {
+                QuickFleetingCapture(store: model.zettel)
+            }
             .sheet(isPresented: $model.isShowingManageLibraries) {
                 LibraryManagementView(model: model)
             }
@@ -4141,6 +4205,10 @@ struct MarginGraphApp: App {
         .defaultSize(width: 1440, height: 920)
         .commands {
             CommandGroup(replacing: .newItem) {
+                Button("Quick Fleeting Capture") { model.capturingThought = true }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(model.isOpeningDatabase || model.capturingThought)
+
                 Button(LibraryCommand.open.rawValue) {
                     model.openDocumentPicker(attachToTopic: false)
                 }

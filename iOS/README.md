@@ -4,9 +4,50 @@ Open `iOS/MarginGraph.xcodeproj` in Xcode and choose the MarginGraph scheme.
 The app targets iOS and iPadOS 17 or later. Select your development team for
 device builds. The Mac app still builds through Swift Package Manager.
 
+## Notes
+
+Tap the bolt on the shelf or **Quick Fleeting Capture** in Notebook
+Settings to save a thought without leaving the current screen. On Mac,
+press **⇧⌘N** to capture and **⌘Return** to save.
+
+- **Fleeting** holds quick notes and untitled reading excerpts. Quick notes
+  autosave after a short pause. Convert one to Permanent or Literature,
+  enter a valid abstract and save. Under **Reading Excerpts**, open the
+  source in Study, distill a Literature Note or promote a Permanent Note.
+- In **Reference**, select an entry and use **New Literature Note** below
+  Study. Tap the citation in Notes to return to the matching bibliography.
+  Use the pencil to change the key.
+- Hold a MindMap card or open **Edit Card** to distill or promote it.
+  Distillation copies the excerpt, location, tags and comments. Turn off
+  **Also set MindMap card title** to leave an untitled excerpt in Fleeting.
+  Promotion links to the latest Literature Note distilled from the card,
+  or to the card itself. **Linked Zettel Notes** in the editor opens notes
+  that use the card as a source or link to it in their text.
+- **Permanent** includes Literature by default. The eye hides or shows it.
+  Search accepts space-separated regular expressions in any order. Use
+  the import button to choose a Romantic Note vault or its notes folder.
+  Import updates existing notes with matching IDs. Review the summary for
+  older abstracts that need editing.
+- Open **Graph** in Permanent to explore links between saved Permanent
+  and Literature notes offline. Blue nodes are Permanent and orange nodes
+  are Literature. Tap a node to open it. Switch between 2D and 3D or use
+  **Fit Graph** to recenter. On narrow screens the controls wrap to fit.
+- With OpenCloud connected, use the cloud button in Notes to sync
+  **Zettelkasten Notes** as one vault. This includes Fleeting and Project
+  notes, projects and embedded images. Removing a download keeps the
+  cloud copy and any images shared with other library content.
+- **Projects** groups working notes. The title is optional if there is
+  content. The link picker offers notes in the current project and
+  Permanent and Literature notes.
+- The editor appends note links, web links and images to the detail.
+  Open a link below the text or browse saved links in the inspector.
+  A narrow window opens the editor from the list and shows links in a
+  sheet. Wider windows show the list beside the editor and dock the
+  inspector when it fits. Resizing keeps the current draft.
+
 ## Study on mobile
 
-- **Document**, **Study**, **Review** and **Reference** move from the Mac
+- **Document**, **Study**, **Notes**, **Review** and **Reference** move from the Mac
   sidebar to the bottom bar when the window is narrow. The labels grow
   together up to the space available. At accessibility text sizes, touch
   and hold a tab to see its larger icon and name.
@@ -64,7 +105,7 @@ device builds. The Mac app still builds through Swift Package Manager.
   to the current notebook. Existing notes stay attached to their pages.
   Use **Share original FictionBook**, **Share original EPUB**, **Share original Markdown**, **Share original HTML**, **Share original RTF** or **Share original text**
   in **Document Options → More document actions** to retrieve the source file.
-- The library uses the Mac destinations **Document**, **Study**, **Review**
+- The library uses the Mac destinations **Document**, **Study**, **Notes**, **Review**
   and **Reference**. Windows with at least 652 points of usable width put
   them on the left, including landscape phones with enough room. The sidebar
   scrolls if the keyboard leaves too little height. Narrower windows keep

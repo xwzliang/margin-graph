@@ -754,7 +754,9 @@ private struct BibliographyBrowser: View {
       CloudCitationButton(entry, file: file.url)
     } study: {
       Divider()
-      ReferenceStudySection(entry: entry, file: file.url, destination: $destination) { copying = entry }
+      ReferenceStudySection(entry: entry, file: file.url, destination: $destination, copyToNotebook: { copying = entry }) { document in
+        ReferenceZettelNotesSection(entry: entry, document: document)
+      }
         .id(entry.source)
     }
   }

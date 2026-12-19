@@ -31,6 +31,79 @@ final class ZettelGraphAndCloudTests: XCTestCase {
         return (library, try CloudSync(library: library, transport: server))
     }
 
+    private func graph() throws -> ZettelGraphData {
+        let db = try Database(inMemory: true)
+        let project = ZettelProject(name: "Field notes")
+        try db.saveZettelProject(project)
+        let scoped = ZettelNote(kind: .project, body: "Draft", projectId: project.id)
+        let fleeting = ZettelNote(kind: .fleeting, body: "Inbox")
+        let book = ZettelNote(kind: .literature, title: "Reading brings distant lives together")
+        let title = "理解世界的方式 \"\u{60}\\\n</script><b> & 👀"
+        let note = ZettelNote(kind: .permanent, title: title,
+            body: [book.id, scoped.id, fleeting.id, UUID()].map {
+                ZettelLinkSyntax.orgLink(id: $0, label: "Link")
+            }.joined(separator: "\n"))
+        for item in [note, scoped, fleeting, book] { try db.saveZettelNote(item) }
+        let result = try db.zettelGraphData()
+        XCTAssertEqual(Set(result.nodes.map(\.id)), [book.id, note.id])
+        XCTAssertEqual(result.nodes.first { $0.id == note.id }?.label, title)
+        XCTAssertEqual(result.links, [ZettelGraphEdge(source: note.id, target: book.id)])
+        return result
+    }
+
+    func testOfflineGraphResourcesAndPayload() throws {
+        let base = try XCTUnwrap(ZettelGraphResources.index).deletingLastPathComponent()
+        for name in ["index.html", "draw_graph.js", "force-graph.min.js", "3d-force-graph.min.js"] {
+            XCTAssertFalse(try Data(contentsOf: base.appendingPathComponent(name)).isEmpty)
+        }
+        let payload = try graph()
+        XCTAssertEqual(try JSONDecoder().decode(ZettelGraphData.self, from: JSONEncoder().encode(payload)), payload)
+    }
+
+    @MainActor func testOfflineWebKitModeChangesAndEmptyState() async throws {
+        let url = try XCTUnwrap(ZettelGraphResources.index)
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 480, height: 360))
+        web.configuration.userContentController.addUserScript(WKUserScript(source: """
+            window.graphErrors = [];
+            // Offscreen WebKit views may suspend requestAnimationFrame.
+            window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
+            window.cancelAnimationFrame = clearTimeout;
+            window.addEventListener("error", e => graphErrors.push(e.message + " " + e.lineno + ":" + e.colno));
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        for _ in 0..<200 where web.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        let json = String(decoding: try JSONEncoder().encode(graph()), as: UTF8.self)
+        for mode in ["2d", "3d", "2d", "3d"] {
+            let state = try await web.callAsyncJavaScript("""
+                if (!window.__zettelGraphState.nodeCount) {
+                  window.renderZettelGraph(json, mode)
+                  window.fitZettelGraph()
+                }
+                else window.setZettelMode(mode)
+                const s = window.__zettelGraphState
+                return [s.mode, s.nodeCount, s.linkCount, document.querySelectorAll('#graph canvas').length].join(',')
+                """, arguments: ["mode": mode, "json": json], in: nil, contentWorld: .page)
+            XCTAssertEqual(state as? String, mode + ",2,1,1")
+            try await Task.sleep(for: .milliseconds(400))
+            let errors = try await web.evaluateJavaScript("graphErrors.join(',')")
+            XCTAssertEqual(errors as? String, "")
+            if mode == "2d" {
+                let painted = try await web.evaluateJavaScript("""
+                    (() => {
+                      const c = document.querySelector('#graph canvas')
+                      return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v => v > 0)
+                    })()
+                    """)
+                XCTAssertEqual(painted as? Bool, true)
+            }
+        }
+        let empty = try await web.evaluateJavaScript("""
+            window.renderZettelGraph('{"nodes":[],"links":[]}', '2d');
+            !document.querySelector('#empty').hidden && !document.querySelector('#graph canvas')
+            """)
+        XCTAssertEqual(empty as? Bool, true)
+    }
+
     func testVaultRoundTripAndConcurrentEdits() async throws {
         let server = VaultCloud()
         let (a, one) = try peer(server), (b, two) = try peer(server)
