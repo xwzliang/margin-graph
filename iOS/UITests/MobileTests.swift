@@ -13526,3 +13526,40 @@ extension MobileTests {
     XCTAssertTrue(canvas.exists)
   }
 }
+
+extension MobileTests {
+  func testZettelReview() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleZettelConnections"]
+    app.launch()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), name + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), name)
+      button.tap()
+    }
+    tap("library-Notes")
+    tap("Literature")
+    let river = app.buttons.matching(NSPredicate(format: "label CONTAINS 'River surveys'")).firstMatch
+    XCTAssertTrue(river.waitForExistence(timeout: 8))
+    river.tap()
+    tap("More Actions")
+    tap("Add to Review")
+    if app.buttons["Note list"].exists { tap("Note list") }
+    tap("library-Review")
+    tap("review.zettel")
+    tap("Show Answer")
+    XCTAssertTrue(app.buttons["Seasons shape the migration of swallows"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+    captureNotebookShelf("Review answer")
+    tap("Open in Notes")
+    XCTAssertTrue(app.textFields["Abstract"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+    if app.buttons["Note list"].exists { tap("Note list") }
+    tap("library-Review")
+    tap("review.zettel")
+    tap("Show Answer")
+    tap("Good")
+    XCTAssertTrue(app.staticTexts["No notes due"].waitForExistence(timeout: 6))
+    tap("Done")
+  }
+}

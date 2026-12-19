@@ -290,16 +290,19 @@ struct CloudLibrary: Sendable {
             if let date = try db.allDeckReviews()[id.uuid] { try snapshot.record.set(date, "lastReview") }
         case .zettel:
             guard id == .zettelVault else { throw CloudError.changed }
-            func rows(_ reader: Database) throws -> ([ZettelProject], [ZettelNote]) {
-                try (reader.zettelProjects(), reader.allZettelNotes())
+            func rows(_ reader: Database) throws -> ([ZettelProject], [ZettelNote], [ReviewItem]) {
+                try (reader.zettelProjects(), reader.allZettelNotes(), reader.zettelReviews())
             }
             // During apply, use the writer so recapture sees uncommitted changes.
-            let (projects, notes) = try inTransaction ? rows(db) : db.withReadSnapshot(rows)
+            let (projects, notes, reviews) = try inTransaction ? rows(db) : db.withReadSnapshot(rows)
             for project in projects {
                 try snapshot.record.row(project, "zettelProject." + project.id.uuidString)
             }
             for note in notes {
                 try snapshot.record.row(note, "zettelNote." + note.id.uuidString)
+            }
+            for review in reviews {
+                try snapshot.record.set(review, "zettelReview." + review.cardId.uuidString)
             }
             for name in Self.zettelImages(notes) {
                 let url = media.appendingPathComponent(name)

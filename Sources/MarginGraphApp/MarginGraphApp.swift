@@ -4051,6 +4051,8 @@ struct MarginGraphApp: App {
                                 onOpenTopic: model.enterStudyWorkspace,
                                 onChange: model.reloadLibrary
                             )
+                            .environment(\.reviewWorkspace, model.zettel)
+                            .environment(\.zettelNavigation, model.zettelNavigation)
                             .onAppear { model.reloadLibrary() }
                         case .reference:
                             ReferencePage(workspace: model.referenceWorkspace, model: model, search: $model.shelfSearchQuery)

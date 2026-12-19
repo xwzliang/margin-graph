@@ -5470,3 +5470,17 @@ file integrity even when an older catalog has the wrong count.
   separate attributed value so switching modes never rewrites the source
   or its Org links. Host the tag picker above the editor scroll view so
   the keyboard and short windows can resize the available menu area.
+
+### Scheduling notes independently of Study
+
+- Install the review table before deferring optional indexes. v25 has
+  the required schema and v26 also has all catalog and list indexes.
+  Read-only snapshots from earlier versions may lack the review table.
+- Use one vault field per note schedule. A rating must not dirty the
+  note body, change Org timestamps or create a Study card. Compare the
+  displayed schedule with the stored value inside the rating transaction
+  to reject stale grades. Route jumps after sheet dismissal through the
+  window that owns the same library.
+- Attach the initial deck load to a stable container. A Group with
+  no enrolled rows may never run its task. Verify the first enrollment
+  appears on the shelf and survives a restart.

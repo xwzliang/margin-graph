@@ -1170,3 +1170,36 @@ extension CloudSyncTests {
         XCTAssertEqual(bad.failed, 1)
     }
 }
+
+extension CloudSyncTests {
+    @MainActor func testZettelReviewRoundTripAndNavigation() async throws {
+        let server = MemoryCloud(), a = try fixture(), b = try fixture()
+        let first = try CloudSync(library: a, transport: server)
+        let second = try CloudSync(library: b, transport: server)
+        var note = ZettelNote(kind: .literature, title: "Research changes how we read")
+        try a.db.saveZettelNote(note)
+        try a.db.enrollZettel(note.id)
+        for sync in [first, second] {
+            try await sync.select(.zettelVault)
+            _ = try await sync.sync()
+        }
+        let original = try XCTUnwrap(b.db.zettelReviews().first)
+        let rated = try b.db.rateZettel(original, grade: .good)
+        XCTAssertThrowsError(try b.db.rateZettel(original, grade: .again))
+        note.body = "Edited independently"
+        try a.db.saveZettelNote(note)
+        _ = try await first.sync()
+        _ = try await second.sync()
+        _ = try await first.sync()
+        XCTAssertEqual(try a.db.zettelReviews(), [rated])
+        XCTAssertEqual(try b.db.getZettelNote(id: note.id)?.body, note.body)
+        let store = try ZettelWorkspaceStore(database: a.db, media: MediaStorage(directoryURL: a.media))
+        await store.show(.linked(rated.cardId))?.value
+        XCTAssertEqual(store.draft?.note.id, note.id)
+        XCTAssertEqual(store.mode, .literature)
+        try a.db.removeZettelReview(note.id)
+        _ = try await first.sync()
+        _ = try await second.sync()
+        XCTAssertTrue(try b.db.zettelReviews().isEmpty)
+    }
+}

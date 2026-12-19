@@ -122,6 +122,18 @@ extension CloudLibrary {
         for note in notes where previous[note.id] != note {
             try db.writeZettelNote(note, validate: false)
         }
+        let eligible = Set(notes.filter(\.canReview).map(\.id))
+        let previousReviews = try db.zettelReviews()
+        let current = Dictionary(uniqueKeysWithValues: previousReviews.map { ($0.cardId, $0) })
+        for review in previousReviews where record.fields["zettelReview." + review.cardId.uuidString] == nil {
+            try db.removeZettelReview(review.cardId)
+        }
+        for review in try record.values("zettelReview", as: ReviewItem.self) where eligible.contains(review.cardId) {
+            guard try record.read("zettelReview." + review.cardId.uuidString, as: ReviewItem.self) == review else {
+                throw CloudError.changed
+            }
+            if current[review.cardId] != review { try db.writeZettelReview(review) }
+        }
         let retained = Set(projects.map(\.id))
         for old in oldProjects where !retained.contains(old.id) { try db.deleteZettelProject(id: old.id) }
     }

@@ -276,7 +276,7 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 24
+    private static let currentSchemaVersion: Int32 = 26
 
     /// Returns true only when a separate connection must finish the index.
     @discardableResult
@@ -288,8 +288,8 @@ public final class Database: @unchecked Sendable {
             }
         }
         if version >= Self.currentSchemaVersion { return false }
-        let pendingIndex = deferCatalogIndex && Self.currentSchemaVersion == 24
-        if pendingIndex && version >= 21 { return true }
+        let pendingIndex = deferCatalogIndex && version != 24
+        if pendingIndex && version == 25 { return true }
 
         if version < 6 { try initializeLegacySchema(from: version) }
         try execute("""
@@ -346,10 +346,16 @@ public final class Database: @unchecked Sendable {
                 """)
             if version < 19 { try createZettelSchema() }
             if version < 20 { try createStudySearchIndex() }
+            try execute("""
+                CREATE TABLE IF NOT EXISTS zettel_reviews(
+                    note_id TEXT PRIMARY KEY REFERENCES zettel_notes(id) ON DELETE CASCADE,
+                    schedule TEXT NOT NULL
+                );
+                """)
+            if version == 22 { try execute("DROP INDEX IF EXISTS idx_cards_topic_book") }
             if !pendingIndex {
                 // Include creation time so ordered book repair can also avoid
                 // reading large card payloads. Replace the two-key preview index.
-                if version == 22 { try execute("DROP INDEX IF EXISTS idx_cards_topic_book") }
                 try execute("""
                     CREATE INDEX IF NOT EXISTS idx_cards_topic_book ON cards(topic_id, book_md5, created_at)
                     WHERE book_md5 != '';
@@ -359,7 +365,7 @@ public final class Database: @unchecked Sendable {
                     CREATE INDEX IF NOT EXISTS idx_cards_title ON cards(title COLLATE NOCASE,id);
                     """)
             }
-            try execute("PRAGMA user_version = \(pendingIndex ? 21 : Self.currentSchemaVersion);")
+            try execute("PRAGMA user_version = \(pendingIndex ? 25 : Self.currentSchemaVersion);")
         }
         return pendingIndex
     }

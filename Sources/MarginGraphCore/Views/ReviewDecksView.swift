@@ -124,6 +124,7 @@ struct ReviewBrowser<Tools: View>: View {
     @FocusState private var typing: Bool
     @State private var failure: String?
     @State private var removal: Removal?
+    @Environment(\.reviewWorkspace) private var workspace
     @State private var editingTags = false
 
     private struct Removal {
@@ -199,6 +200,11 @@ struct ReviewBrowser<Tools: View>: View {
                                   hidden: selected.subtracting(shown).count)
             }
         } tools: { tools() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let workspace, !selecting, !searching {
+                ZettelReviewDeck(store: workspace).id(ObjectIdentifier(workspace))
+            }
+        }
         .sheet(isPresented: $editingTags) {
             ReviewTagEditor(database: database) {
                 query = ""

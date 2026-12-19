@@ -66,7 +66,7 @@ final class ZettelCoreTests: XCTestCase {
         func checkSchema() throws {
             try db.withStatement("PRAGMA user_version") { row in
                 XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
-                XCTAssertEqual(sqlite3_column_int(row, 0), 24)
+                XCTAssertEqual(sqlite3_column_int(row, 0), 26)
             }
             let note = ZettelNote(kind: .permanent, title: title)
             try db.saveZettelNote(note)
@@ -515,5 +515,29 @@ extension ZettelCoreTests {
         XCTAssertEqual(blocks[3].text.runs.first?.link?.host, "example.org")
         XCTAssertEqual(String(blocks[8].text.characters), "bold italic code")
         XCTAssertEqual(try ZettelProse.parse("![](media/../x)").first?.style, .paragraph)
+    }
+}
+
+extension ZettelCoreTests {
+    func testReviewMigrationAndGrades() throws {
+        let db = try Database(inMemory: true)
+        let note = ZettelNote(kind: .permanent, title: title)
+        try db.saveZettelNote(note)
+        try db.execute("DROP TABLE zettel_reviews; PRAGMA user_version=24")
+        try db.initializeSchema()
+        try db.enrollZettel(note.id, at: date)
+        var item = try XCTUnwrap(db.zettelReviews().first)
+        for grade in [ReviewGrade.good, .easy, .again, .hard] {
+            let next = try db.rateZettel(item, grade: grade, at: item.dueDate)
+            XCTAssertEqual(next, SRSEngine.review(item, grade: grade.rawValue, at: item.dueDate))
+            try db.enrollZettel(note.id)
+            XCTAssertEqual(try db.zettelReviews(), [next])
+            item = next
+        }
+        try db.deleteZettelNote(id: note.id)
+        XCTAssertTrue(try db.zettelReviews().isEmpty)
+        let fleeting = ZettelNote(kind: .fleeting, body: "Quick idea")
+        try db.saveZettelNote(fleeting)
+        XCTAssertThrowsError(try db.enrollZettel(fleeting.id))
     }
 }

@@ -233,6 +233,7 @@ extension Database {
             try requireDone(statement)
         }
         try zettelDelete("DELETE FROM zettel_links WHERE source_id=?", id: note.id)
+        if !note.canReview { try removeZettelReview(note.id) }
         try alongside()
         // Resolve target visibility on read, so import order and later conversions don't lose edges.
         guard !links.isEmpty else { return }

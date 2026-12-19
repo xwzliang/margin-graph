@@ -40,6 +40,7 @@ struct ZettelEditor: View {
     let close: () -> Void
     let openCard: (UUID) -> Void
     let pickImage: () -> Void
+    @State private var enrolled: Bool?
     @State private var editingCitation = false
     @State private var deleting = false
     @State private var linking = false
@@ -115,6 +116,14 @@ struct ZettelEditor: View {
             }
         }
         .onDisappear { store.showingActions = false }
+        .task(id: draft.saved?.id) {
+            guard draft.saved?.canReview == true, draft.study == nil else { return }
+            do {
+                enrolled = try await store.database.zettelRead { [id = draft.id] db in
+                    try !db.zettelReviews(id: id).isEmpty
+                }
+            } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
+        }
         .task(id: ObjectIdentifier(draft)) { await store.checkSource(for: draft) }
         .task(id: draft.id) {
             guard draft.saved == nil else { return }
@@ -193,6 +202,15 @@ struct ZettelEditor: View {
 
     private var actions: some View {
         VStack(spacing: 0) {
+            if draft.study == nil, draft.saved?.canReview == true, let enrolled {
+                action(enrolled ? "Remove from Review" : "Add to Review", "rectangle.stack") {
+                    store.run {
+                        if enrolled { try store.database.removeZettelReview(draft.id) }
+                        else { try store.database.enrollZettel(draft.id) }
+                        self.enrolled = !enrolled
+                    }
+                }
+            }
             if let id = draft.note.sourceCardId {
                 action("Jump to Source Card", "arrow.up.right.square") { openCard(id) }
             }

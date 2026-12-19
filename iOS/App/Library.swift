@@ -1239,7 +1239,7 @@ struct Shelf: View {
       ReviewShelf(query: $filter, menu: $reviewMenu, open: { path.append($0) },
                   create: { creating = "deck" }, openTopic: { path.append($0) }) {
         if wide { addMenu(wide: true) }
-      }.navigationTitle("Review")
+      }.environment(\.reviewWorkspace, notes).navigationTitle("Review")
     case .reference:
       ReferenceShelf(files: store.bibliographies, query: $filter, wide: wide, short: short)
         .environmentObject(store.literatureFolder).navigationTitle("Reference")
