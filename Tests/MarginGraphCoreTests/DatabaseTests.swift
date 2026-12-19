@@ -421,7 +421,7 @@ final class DatabaseTests: XCTestCase {
             .appendingPathComponent("MarginGraph/MarginGraph.sqlite").path
         guard FileManager.default.fileExists(atPath: liveDBPath) else { return }
 
-        let db = try Database(path: liveDBPath)
+        let db = try Database.testSnapshot(of: URL(fileURLWithPath: liveDBPath))
         try db.syncAvailableDocuments()
         let docs = try db.allDocuments()
         print("Restored and synchronized live documents count: \(docs.count)")
@@ -783,3 +783,35 @@ final class DatabaseTests: XCTestCase {
 
 
 
+
+// Live fixtures may still be at the previous schema. Migrate and edit an
+// in-memory snapshot without upgrading the user's local or network library.
+extension Database {
+    static func testCatalog() throws -> Database {
+        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                               appropriateFor: nil, create: false)
+        let url = root.appendingPathComponent("MarginGraph/MarginGraph.sqlite")
+        guard FileManager.default.fileExists(atPath: url.path) else { return try Database(inMemory: true) }
+        return try testSnapshot(of: url)
+    }
+
+    static func testSnapshot(of url: URL) throws -> Database {
+        let db = try Database(inMemory: true)
+        var source: OpaquePointer?
+        defer { sqlite3_close(source) }
+        guard sqlite3_open_v2(url.path, &source, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            throw DatabaseError.open(url.path)
+        }
+        try db.withStatement("SELECT 1") { statement in
+            guard let copy = sqlite3_backup_init(sqlite3_db_handle(statement), "main", source, "main") else {
+                throw DatabaseError.sqlite("Could not start fixture snapshot.")
+            }
+            let result = sqlite3_backup_step(copy, -1)
+            guard sqlite3_backup_finish(copy) == SQLITE_OK, result == SQLITE_DONE else {
+                throw DatabaseError.sqlite("Could not copy fixture snapshot.")
+            }
+        }
+        try db.initializeSchema()
+        return db
+    }
+}

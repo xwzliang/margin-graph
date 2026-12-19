@@ -2273,7 +2273,22 @@ final class PDFTests: XCTestCase {
     }
 
     func testBenchmarkStartup() throws {
-        let db = try Database()
+        let db = try Database.testCatalog()
+        // Mirror AppModel.LibraryCatalog, excluding the test snapshot and file synchronization.
+        let start = Date()
+        try db.initializeSchema()
+        _ = try db.allTopics()
+        _ = try db.allDocuments()
+        _ = try db.allFolders()
+        _ = try db.allDecks()
+        _ = try db.deckCardCounts()
+        _ = try db.dueDeckCardCounts()
+        _ = try db.cardCountsAndDueCountsByTopic()
+        _ = try db.allDeckReviews()
+        _ = try db.cardCountsByDocument()
+        let elapsed = Date().timeIntervalSince(start)
+        print("Main-thread schema check and catalog read: \(elapsed * 1000) ms")
+        XCTAssertLessThan(elapsed, 0.1)
         let t0 = Date()
         try db.syncAvailableDocuments()
         let t1 = Date()

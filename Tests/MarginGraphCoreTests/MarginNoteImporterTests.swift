@@ -498,7 +498,7 @@ final class MarginNoteImporterTests: XCTestCase {
         guard FileManager.default.fileExists(atPath: dbFile.path) else { return }
 
         let start = Date()
-        let db = try Database(url: dbFile)
+        let db = try Database.testSnapshot(of: dbFile)
         try db.syncAvailableDocuments()
         let elapsed = Date().timeIntervalSince(start)
         print("Live DB sync completed in \(elapsed)s")
@@ -845,7 +845,7 @@ final class MarginNoteImporterTests: XCTestCase {
         let startTime = CFAbsoluteTimeGetCurrent()
 
         if !FileManager.default.fileExists(atPath: cacheDbURL.path) {
-            destination = try Database(url: cacheDbURL)
+            destination = try Database(inMemory: true)
             let importer = MarginNoteImporter(
                 url: backupURL,
                 mediaStorage: mediaStorage,
@@ -854,12 +854,12 @@ final class MarginNoteImporterTests: XCTestCase {
             )
             let result = try importer.importInto(destination)
             let duration = CFAbsoluteTimeGetCurrent() - startTime
-            print("Imported live backupall to cache in \(duration)s: \(result.topics.count) topics, \(result.documents.count) docs, \(result.cards.count) cards")
+            print("Imported live backupall in memory in \(duration)s: \(result.topics.count) topics, \(result.documents.count) docs, \(result.cards.count) cards")
             XCTAssertGreaterThanOrEqual(result.documents.count, 363)
             XCTAssertGreaterThan(result.topics.count, 400)
             XCTAssertGreaterThan(result.cards.count, 15000)
         } else {
-            destination = try Database(url: cacheDbURL)
+            destination = try Database.testSnapshot(of: cacheDbURL)
             let duration = CFAbsoluteTimeGetCurrent() - startTime
             print("Loaded cached external DB in \(duration)s")
         }

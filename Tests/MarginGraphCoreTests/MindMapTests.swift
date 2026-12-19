@@ -300,7 +300,7 @@ final class MindMapTests: XCTestCase {
     func testAhrensRenderedCardsFitReservedLayout() throws {
         let url = URL(fileURLWithPath: "/Volumes/omv/backups/marginnote/main/MarginGraph.sqlite")
         guard FileManager.default.fileExists(atPath: url.path) else { throw XCTSkip("Main library unavailable") }
-        let db = try Database(url: url)
+        let db = try Database.testSnapshot(of: url)
         let cards = NoteCard.filterMarginNoteDocumentRootCard(from: try db.cardsForTopic(id: UUID(uuidString: "98F0B1A7-DC0E-4CF3-8888-9649AC9F3E94")!))
         guard !cards.isEmpty else { throw XCTSkip("Ahrens notebook unavailable") }
         for card in cards where card.highlightPicHash == nil {
@@ -390,7 +390,7 @@ final class MindMapTests: XCTestCase {
     }
 
     func testLayoutAspectRatioInspection() throws {
-        let db = try Database()
+        let db = try Database.testCatalog()
         let topics = try db.allTopics()
         if let topic = topics.first(where: { $0.title.contains("Ahrens") }) {
             let cards = try db.cardsForTopic(id: topic.id)
@@ -1334,7 +1334,7 @@ final class MindMapTests: XCTestCase {
             return
         }
 
-        let db = try Database(url: dbURL)
+        let db = try Database.testSnapshot(of: dbURL)
         let topicID = UUID(uuidString: "98F0B1A7-DC0E-4CF3-8888-9649AC9F3E94")!
         let cards = try db.cardsForTopic(id: topicID)
         guard !cards.isEmpty else { return }
@@ -1367,7 +1367,7 @@ final class MindMapTests: XCTestCase {
         let omvURL = URL(fileURLWithPath: "/Volumes/omv/backups/marginnote/main/MarginGraph.sqlite")
         let dbsToTest = [dbURL, omvURL].filter { FileManager.default.fileExists(atPath: $0.path) }
         for dbPath in dbsToTest {
-            let currentDB = try Database(url: dbPath)
+            let currentDB = try Database.testSnapshot(of: dbPath)
             let allTopics = try currentDB.allTopics()
             for t in allTopics {
                 let topicCards = try currentDB.cardsForTopic(id: t.id)
@@ -1578,7 +1578,7 @@ final class MindMapTests: XCTestCase {
         let omvDBURL = URL(fileURLWithPath: "/Volumes/omv/backups/marginnote/main/MarginGraph.sqlite")
 
         for dbURL in [localDBURL, omvDBURL] where FileManager.default.fileExists(atPath: dbURL.path) {
-            let db = try Database(url: dbURL)
+            let db = try Database.testSnapshot(of: dbURL)
             let ahrensTopicID = UUID(uuidString: "98F0B1A7-DC0E-4CF3-8888-9649AC9F3E94")!
             let cards = try db.cardsForTopic(id: ahrensTopicID)
             guard !cards.isEmpty else { continue }
