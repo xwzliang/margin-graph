@@ -106,7 +106,7 @@ public struct MarginNoteSidebar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .appTooltip("Help")
+                .appTooltip("Shortcuts & Workflows", shortcut: "⌘?").accessibilityLabel("Library help")
                 .onHover { isHoveringHelp = $0 }
 
                 Button {

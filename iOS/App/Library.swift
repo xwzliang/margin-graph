@@ -1313,12 +1313,7 @@ struct Shelf: View {
       .toolbarBackground(.visible, for: .navigationBar)
       .navigationBarTitleDisplayMode(.inline)
       .navigationDestination(isPresented: $showingHelp) {
-        List {
-          Text("Document opens books and folders. Use the menu under a cover to move or rename it.")
-          Text("Study opens notebooks. On a wide screen, select a card to see its source and use the pencil to edit it.")
-          Text("Review shows decks and the study schedule. Reference manages bibliographies and notebook citations.")
-          Text("Use the magnifying glass to search across the library.")
-        }.navigationTitle("Library help")
+        WorkflowGuide().navigationTitle("Library help")
       }
       .navigationDestination(for: ReviewShelfDestination.self) { destination in
         switch destination {

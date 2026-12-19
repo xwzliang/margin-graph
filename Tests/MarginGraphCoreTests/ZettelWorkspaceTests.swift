@@ -579,12 +579,10 @@ final class ZettelWorkspaceTests: XCTestCase {
         let sidebar = try source("MarginGraphCore/Views/MarginNoteSidebar")
         let workspace = try source("MarginGraphCore/Views/Zettel/ZettelWorkspace")
         let editor = try source("MarginGraphCore/Views/Zettel/ZettelEditor")
-        for (name, shortcut) in [("Search", "⌘F"), ("Quick Fleeting Capture", "⇧⌘N")] {
+        for (name, shortcut) in [("Search", "⌘F"), ("Quick Fleeting Capture", "⇧⌘N"), ("Shortcuts & Workflows", "⌘?")] {
             XCTAssertTrue(sidebar.contains(".appTooltip(\"\(name)\", shortcut: \"\(shortcut)\")"))
         }
-        for name in ["Help", "Libraries & Actions"] {
-            XCTAssertTrue(sidebar.contains(".appTooltip(\"\(name)\")"))
-        }
+        XCTAssertTrue(sidebar.contains(".appTooltip(\"Libraries & Actions\")"))
         XCTAssertFalse(sidebar.contains("Tooltip(tab.rawValue)"))
         XCTAssertFalse(workspace.contains("Tooltip(mode.rawValue)"))
         XCTAssertFalse(workspace.contains("Tooltip(title)"))

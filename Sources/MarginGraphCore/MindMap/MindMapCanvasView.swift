@@ -512,7 +512,8 @@ public struct MindMapCanvasView: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(MapControlMetrics.leading)
+            .padding(.bottom, showMiniMap ? MapControlMetrics.overviewLift(width: proxy.size.width) : 0)
             .zIndex(150)
 
         }

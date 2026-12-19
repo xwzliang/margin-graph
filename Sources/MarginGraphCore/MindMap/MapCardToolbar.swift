@@ -119,11 +119,12 @@ struct MapCardToolbar: View {
         let bar = size(in: pane)
         let above = card.minY - bar.height - 8
         let below = card.maxY + 8
-        let bottom = pane.height - bar.height - 12
+        let bottom = max(0, pane.height - bar.height - 12)
+        let safeTop = min(top, bottom)
         let preferred = above >= top || below > bottom && card.minY - top > pane.height - card.maxY
             ? above : below
         return CGPoint(x: max(12, min(card.midX - bar.width / 2, pane.width - bar.width - 12)),
-                       y: max(top, min(preferred, bottom)))
+                       y: max(safeTop, min(preferred, bottom)))
     }
 
     private var compact: Bool { availableWidth < Self.fullWidth }

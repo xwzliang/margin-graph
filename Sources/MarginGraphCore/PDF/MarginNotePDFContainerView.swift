@@ -568,7 +568,7 @@ public struct MarginNotePDFContainerView: View {
                             currentPageIndex: currentPageIndex,
                             cards: cards,
                             totalPageCount: max(manager.pageCount, totalPageCount),
-                            listHeight: 380,
+                            listHeight: min(380, max(44, containerGeometry.size.height - 166)),
                             pageTopY: history.contentsTopY(on: currentPageIndex),
                             onSelect: { section in
                                 history.go(to: section)
@@ -596,6 +596,7 @@ public struct MarginNotePDFContainerView: View {
                     ) {
                         BookmarksPopoverView(
                             bookmarkedPages: $bookmarkedPages,
+                            listHeight: min(220, max(44, containerGeometry.size.height - 176)),
                             currentPageIndex: currentPageIndex,
                             manager: manager,
                             onJumpToPage: { page in
@@ -908,6 +909,7 @@ public struct MarginNotePDFContainerView: View {
 
 public struct BookmarksPopoverView: View {
     @Binding public var bookmarkedPages: Set<Int>
+    private let listHeight: CGFloat
     public var currentPageIndex: Int
     public var manager: PDFDocumentManager
     public var onJumpToPage: (Int) -> Void
@@ -916,6 +918,7 @@ public struct BookmarksPopoverView: View {
 
     public init(
         bookmarkedPages: Binding<Set<Int>>,
+        listHeight: CGFloat = 220,
         currentPageIndex: Int,
         manager: PDFDocumentManager,
         onJumpToPage: @escaping (Int) -> Void,
@@ -923,6 +926,7 @@ public struct BookmarksPopoverView: View {
         onDeleteBookmark: @escaping (Int) -> Void
     ) {
         self._bookmarkedPages = bookmarkedPages
+        self.listHeight = listHeight
         self.currentPageIndex = currentPageIndex
         self.manager = manager
         self.onJumpToPage = onJumpToPage
@@ -932,7 +936,7 @@ public struct BookmarksPopoverView: View {
 
     public var body: some View {
         PDFBookmarksPanel(pages: bookmarkedPages, current: currentPageIndex, document: manager.document,
-                          jump: onJumpToPage, toggle: { page, add in
+                          listHeight: listHeight, jump: onJumpToPage, toggle: { page, add in
             if add { bookmarkedPages.insert(page) } else { bookmarkedPages.remove(page) }
             onToggleBookmark(page, add)
         }, remove: { page in

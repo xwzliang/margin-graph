@@ -3865,6 +3865,7 @@ struct MarginGraphApp: App {
     @ObservedObject private var libraryManager = LibraryManager.shared
     @State private var isShowingSidebarMenu = false
     @State private var switching = false
+    @State private var guide = false
 
     private func quickOpen(_ destination: QuickDestination) {
         model.isShelfSearchPresented = false
@@ -3906,7 +3907,7 @@ struct MarginGraphApp: App {
                                     model.isShelfSearchPresented.toggle()
                                 }
                             },
-                            onHelp: {},
+                            onHelp: { guide = true },
                             onOpenMarginNoteBackup: {
                                 model.openMarginNoteBackupPicker()
                             },
@@ -4145,6 +4146,7 @@ struct MarginGraphApp: App {
                                 onCreateFolder: nil,
                                 onHelp: {
                                     isShowingSidebarMenu = false
+                                    guide = true
                                 },
                                 onDismiss: {
                                     withAnimation(.easeOut(duration: 0.12)) {
@@ -4194,6 +4196,7 @@ struct MarginGraphApp: App {
                 Text(model.databaseErrorMessage ?? "")
             }
             .navigationTitle("MarginGraph" + (model.isExternalDatabase ? " — \(model.activeDatabaseName) [External Backup]" : ""))
+            .sheet(isPresented: $guide) { WorkflowGuide() }
             .sheet(isPresented: $model.capturingThought) {
                 QuickFleetingCapture(store: model.zettel)
             }
@@ -4253,6 +4256,10 @@ struct MarginGraphApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 920)
         .commands {
+            CommandGroup(replacing: .help) {
+                Button("Shortcuts & Workflows") { guide = true }
+                    .keyboardShortcut("/", modifiers: [.command, .shift])
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Quick Switcher") { switching.toggle() }
                     .keyboardShortcut("k", modifiers: .command)

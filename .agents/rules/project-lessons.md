@@ -5496,3 +5496,7 @@ file integrity even when an older catalog has the wrong count.
 ### Project manuscripts
 - Schema 27 requires the optional project outline before the first vault read. Version 28 includes the deferred indexes. Decode absent outlines from older vaults and use one membership query for counts, preview cards and export.
 - Keep manuscript order and omissions on the project row. Removing an entry never deletes a source note or rewrites prose. Compare the saved project before applying a change so a stale sheet cannot replace a newer outline. Reload from a read snapshot after history replay or vault refresh.
+
+### Help and compact reader controls
+- Keep the sidebar question mark, library menu and Help command connected to the same searchable guide. Check that a real query returns a workflow on both mobile sizes.
+- Reserve room for the zoom controls before placing the overview. If the preferred card toolbar top extends past the last legal origin, honor the bottom edge. Fit scrollable contents and bookmark lists to the reader pane.

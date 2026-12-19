@@ -9,6 +9,13 @@ struct MapControlMetrics {
     static let zoomHeight: CGFloat = 26
     static let touchHeight: CGFloat = 44
 
+    // Reserve the mode buttons and zoom capsule on narrow Mac splits.
+    static func overviewLift(width: CGFloat) -> CGFloat {
+        let controls = modeDiameter + groupSpacing + MapControlMetrics(largeTargets: false).zoomWidth
+        let required = leading * 2 + controls + groupSpacing + OverviewProjection.size.width
+        return width < required ? bottom + 2 * modeDiameter + modeSpacing : 0
+    }
+
     let largeTargets: Bool
     var iconWidth: CGFloat { largeTargets ? Self.touchHeight : 28 }
     var percentWidth: CGFloat { largeTargets ? Self.touchHeight : 36 }
@@ -68,11 +75,12 @@ struct MapZoomControls: View {
         HStack(spacing: 0) {
             control("Zoom out", "Zoom Out (⌘-)", key: "-", action: zoomOut) { icon("minus").accessibilityLabel("Zoom out") }
             control("Map zoom percentage", "Reset Zoom (100%, ⌘0)", key: "0", action: reset) {
-                Text(scale < 0.01 ? "<1%" : "\(Int(scale * 100))%")
+                Text(scale < 0.01 ? "<1%" : "\(Int((scale * 100).rounded()))%")
                     .font(.system(size: metrics.largeTargets ? 12 : 9.5, weight: .medium))
                     .foregroundStyle(MarginNoteTheme.subtleInk)
                     .lineLimit(1)
                     .frame(width: metrics.percentWidth, height: MapControlMetrics.zoomHeight)
+                    .accessibilityValue(Text(scale, format: .percent.precision(.fractionLength(0))))
             }
             control("Zoom in", "Zoom In (⌘+)", key: "+", action: zoomIn) { icon("plus").accessibilityLabel("Zoom in") }
             Rectangle().fill(Color.black.opacity(0.12)).frame(width: 0.5, height: 12)
@@ -102,6 +110,7 @@ struct MapZoomControls: View {
         Button(action: action, label: label)
             #if os(macOS)
             .marginNoteTooltip(tooltip)
+            .accessibilityLabel(name)
             #else
             .accessibilityIdentifier(name)
             .keyboardShortcut(shortcuts ? key.map { KeyboardShortcut($0) } : nil)

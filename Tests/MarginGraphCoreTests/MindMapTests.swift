@@ -225,6 +225,23 @@ final class MindMapTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testShortToolbarAndNarrowOverviewKeepControlsReachable() {
+        let pane = CGSize(width: 280, height: 80)
+        let bar = CGRect(origin: MapCardToolbar.origin(card: .zero, pane: pane, top: 48),
+                         size: MapCardToolbar.size(in: pane))
+        XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(bar))
+        XCTAssertGreaterThan(MapControlMetrics.overviewLift(width: 320), MapControlMetrics.zoomHeight)
+        XCTAssertEqual(MapControlMetrics.overviewLift(width: 720), 0)
+    }
+
+    func testGuideSearchMatchesTopicAndInstructionTogether() {
+        XCTAssertEqual(GuideTopic.matching("  Emacs  mirror ").map(\.id), ["Emacs Org-roam"])
+        XCTAssertEqual(GuideTopic.matching("⌘K").first?.steps.first?.id, "Switch anywhere")
+        XCTAssertTrue(GuideTopic.matching("no_such_shortcut").isEmpty)
+        XCTAssertEqual(GuideTopic.matching("").count, 8)
+    }
+
     func testScrollTrackFollowsVisibleCardsAndPreservesGrabOffset() {
         let track = MapScrollTrack(length: 300, cards: -80...880, visible: 200...600)
         XCTAssertEqual(track.minimum, -200)

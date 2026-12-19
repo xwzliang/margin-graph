@@ -27,7 +27,7 @@ struct PDFBookmarksPanel: View {
         }
     }
 
-    private let blue = Color(red: 0.15, green: 0.45, blue: 0.85)
+    private let blue = MarginNoteTheme.Toolbar.selection
     #if os(iOS)
     private let target: CGFloat = 44
     #else

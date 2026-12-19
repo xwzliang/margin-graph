@@ -158,7 +158,7 @@ public struct TableOfContentsPopoverView: View {
             HStack(spacing: 8) {
                 Image(systemName: "list.bullet.rectangle")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.15, green: 0.45, blue: 0.85))
+                    .foregroundStyle(MarginNoteTheme.Toolbar.selection)
 
                 Text("Table of Contents")
                     .font(.system(size: 13, weight: .semibold))
@@ -254,7 +254,7 @@ public struct TableOfContentsPopoverView: View {
 
     private func sectionRow(_ row: FlattenedOutlineRow, current: Bool, range: Range<Int>?,
                             count: Int, expanded: Set<UUID>) -> some View {
-        let blue = Color(red: 0.15, green: 0.45, blue: 0.85)
+        let blue = MarginNoteTheme.Toolbar.selection
         #if os(iOS)
         let disclosureWidth: CGFloat = 44
         let height: CGFloat = 44

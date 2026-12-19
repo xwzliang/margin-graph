@@ -7186,7 +7186,11 @@ private func tapPresentedCard(_ title: String, in app: XCUIApplication) {
 private func openShelfMenu(_ name: String, in app: XCUIApplication) {
   let menu = app.buttons[name]
   XCTAssertTrue(menu.waitForExistence(timeout: 10))
-  XCTAssertTrue(menu.isEnabled && app.frame.contains(menu.frame))
+  // Landscape phones scroll the sidebar to preserve 44-point controls.
+  if menu.frame.maxY > app.frame.maxY {
+    app.buttons["library-Notes"].firstMatch.swipeUp()
+  }
+  XCTAssertTrue(menu.isEnabled && app.frame.contains(menu.frame), app.debugDescription)
   menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
 }
 
@@ -7515,6 +7519,13 @@ extension MobileTests {
     app.buttons["Help & Feedback"].firstMatch.tap()
     let help = app.navigationBars["Library help"]
     XCTAssertTrue(help.waitForExistence(timeout: 5), app.debugDescription)
+    let search = app.textFields["Search the guide"].firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+    search.tap()
+    search.typeText("mirror")
+    let result = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Set up a mirror'")).firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 5), app.debugDescription)
+    captureNotebookShelf("Workflow guide")
     help.buttons.firstMatch.tap()
     XCTAssertTrue(book.waitForExistence(timeout: 5))
     openShelfMenu("Library options", in: app)
