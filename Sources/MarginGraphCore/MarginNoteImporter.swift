@@ -1422,6 +1422,16 @@ extension MediaStorage {
                     if let d = obj as? Data, isImageBytes(d) {
                         return d
                     }
+                    if let dict = obj as? [String: Any] {
+                        if let d = dict["NS.data"] as? Data, isImageBytes(d) {
+                            return d
+                        }
+                        for value in dict.values {
+                            if let d = value as? Data, isImageBytes(d) {
+                                return d
+                            }
+                        }
+                    }
                 }
             }
         }

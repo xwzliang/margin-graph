@@ -1088,6 +1088,14 @@ final class MarginNoteImporterTests: XCTestCase {
 
         let extractedBplist = MediaStorage.extractImageData(from: bplistData)
         XCTAssertEqual(extractedBplist, rawPNG)
+
+        // 3. bplist wrapping NSMutableData (stored as {"NS.data": <image bytes>} in $objects)
+        let mutableArchive = try NSKeyedArchiver.archivedData(
+            withRootObject: NSMutableData(data: rawPNG),
+            requiringSecureCoding: false
+        )
+        XCTAssertTrue(mutableArchive.starts(with: [0x62, 0x70, 0x6C, 0x69, 0x73, 0x74]))
+        XCTAssertEqual(MediaStorage.extractImageData(from: mutableArchive), rawPNG)
     }
 
     func testMediaStorageFallbackDatabaseLoading() throws {

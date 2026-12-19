@@ -5321,3 +5321,16 @@ file integrity even when an older catalog has the wrong count.
   the override in card history and distillation. Card decoding uses the
   order of columns in cards.* so migration fixtures must drop all newer
   columns before replaying older migrations.
+
+### MarginNote `ZMEDIA` `NSMutableData` image archives
+
+- **Trap** — `NSKeyedArchiver` stores immutable `NSData` directly as a
+  `Data` entry inside `$objects`, whereas `NSMutableData` is archived as
+  a dictionary entry `{"NS.data": <Data>, "$class": ...}` inside
+  `$objects`. Checking only `obj as? Data` misses `NSMutableData` blobs
+  (1,173 of 1,833 `ZMEDIA` images in personal `main`), causing both
+  missing excerpt images in the reader and `CloudLibrary.capture`
+  failures (`"A notebook image is missing."`).
+- **Rule** — In `MediaStorage.extractImageData(from:)`, inspect both
+  direct `Data` objects and dictionary values (`dict["NS.data"]` first,
+  then other `Data` values) inside `$objects`.
