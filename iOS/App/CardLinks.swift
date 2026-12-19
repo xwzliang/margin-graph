@@ -1,19 +1,6 @@
 import SwiftUI
 import SQLite3
 
-extension Database {
-  func restoreLink(_ link: CardLink) throws {
-    // insertLink uses INSERT OR REPLACE. Never overwrite a reused ID.
-    try withStatement("SELECT 1 FROM card_links WHERE id=?") { statement in
-      bind(link.id.uuidString, to: 1, in: statement)
-      guard sqlite3_step(statement) == SQLITE_DONE else {
-        throw DatabaseError.open("The card’s links changed. Reopen it to review them.")
-      }
-    }
-    try insertLink(link)
-  }
-}
-
 extension CardLink {
   func neighbor(of id: UUID) -> UUID? {
     if sourceCardId == id { return targetCardId }

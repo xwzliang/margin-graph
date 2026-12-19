@@ -15,12 +15,12 @@ public struct QuickFleetingCapture: View {
             HStack {
                 Label("Quick Fleeting Capture", systemImage: "bolt.fill").font(.headline)
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).appTooltip("Cancel")
                 Button("Save") {
                     do { try store.capture(text); dismiss() }
                     catch { self.error = error.localizedDescription }
                 }.keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).appTooltip("Save")
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let error { Text(error).foregroundStyle(.red) }
@@ -46,27 +46,39 @@ struct ZettelEditor: View {
     @State private var insertingURL = false
     @FocusState private var focus: Field?
     private enum Field { case title, body }
-    private var fleeting: Bool { draft.note.kind == .fleeting }
+    private var fleeting: Bool { draft.study == nil && draft.note.kind == .fleeting }
+    private var untitled: Bool { draft.study != nil && draft.note.kind == .fleeting }
+    private var canSave: Bool {
+        if fleeting { return !draft.note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return validation.isValid
+    }
     private var project: Bool { draft.note.kind == .project }
     private var validation: NoteAbstractValidator.ValidationResult {
-        project ? NoteAbstractValidator.validateProjectNote(title: draft.note.title, body: draft.note.body)
-            : NoteAbstractValidator.validateAbstract(draft.note.title)
+        if project { return NoteAbstractValidator.validateProjectNote(title: draft.note.title, body: draft.note.body) }
+        if untitled, var card = draft.study?.card {
+            card.highlightText = draft.note.excerpt
+            return NoteAbstractValidator.validateMindMapCardTitle(draft.note.title, hasExcerpt: card.hasExcerptContent)
+        }
+        return NoteAbstractValidator.validateAbstract(draft.note.title)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                if compact { ZettelTool("Note list", "chevron.left", action: close) }
+                if compact {
+                    ZettelTool("Note list", "chevron.left", action: close)
+                    if draft.saved != nil && !draft.hasChanges { ZettelHistoryTools(store: store) }
+                }
                 if !compact && !fleeting { history }
                 Spacer(minLength: 0)
                 if compact && !fleeting {
                     ZettelTool("Links Inspector", "sidebar.right") { store.inspector.toggle() }
                 }
                 if draft.saved != nil {
-                    ZettelTool("Delete Note", "trash") { deleting = true }
+                    ZettelTool(draft.study == nil ? "Delete Note" : "Delete Study Card", "trash") { deleting = true }
                 }
                 if draft.saved == nil || draft.hasChanges {
-                    Button("Cancel", action: store.cancelEditing)
+                    Button("Cancel", action: store.cancelEditing).appTooltip("Cancel")
                         .buttonStyle(.plain).padding(.horizontal, 6)
                 }
                 Button("Save") {
@@ -75,16 +87,16 @@ struct ZettelEditor: View {
                         editingCitation = false
                     }
                 }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).appTooltip("Save")
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(fleeting ? draft.note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : !validation.isValid)
+                    .disabled(!canSave)
                     .padding(.horizontal, 8)
             }.frame(height: MarginNoteTheme.topToolbarHeight)
             MarginNoteTheme.separatorColor.frame(height: 1)
             if fleeting {
                 HStack {
-                    Button { convert(.permanent) } label: { Text("Convert to Permanent").frame(minHeight: 32) }
-                    Button { convert(.literature) } label: { Text("Convert to Literature").frame(minHeight: 32) }
+                    Button { convert(.permanent) } label: { Text("Convert to Permanent").frame(minHeight: 32) }.appTooltip("Convert to Permanent")
+                    Button { convert(.literature) } label: { Text("Convert to Literature").frame(minHeight: 32) }.appTooltip("Convert to Literature")
                 }.font(.system(size: 13, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                     .frame(minHeight: 44)
                 writingArea.padding([.horizontal, .bottom], 16)
@@ -97,7 +109,7 @@ struct ZettelEditor: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 0) {
-                            Text(project ? "Title" : "Abstract").font(.headline)
+                            Text(project ? "Title" : untitled ? "Abstract (optional)" : "Abstract").font(.headline)
                             if compact && (store.canGoBack || store.canGoForward) {
                                 Spacer()
                                 history
@@ -109,13 +121,18 @@ struct ZettelEditor: View {
                         if let error = validation.errorMessage {
                             Text(error).font(.caption).foregroundStyle(.red).padding(6)
                                 .background(.red.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
-                        } else if !project {
+                        } else if !project && !(untitled && draft.note.title.isEmpty) {
                             Text(validation.counterText).font(.caption).foregroundStyle(.secondary)
                         }
                         if !project { tags }
-                        if draft.note.kind == .literature { literature }
-                        if let id = draft.note.sourceCardId {
-                            Button("Jump to Source Card", systemImage: "arrow.up.right.square") { openCard(id) }
+                        if let item = draft.study {
+                            studySource(item)
+                        } else {
+                            if draft.note.kind == .literature { literature }
+                            if let id = draft.note.sourceCardId {
+                                Button("Jump to Source Card", systemImage: "arrow.up.right.square") { openCard(id) }
+                                    .appTooltip("Jump to Source Card")
+                            }
                         }
                         Divider()
                         HStack(spacing: 0) {
@@ -138,9 +155,9 @@ struct ZettelEditor: View {
             await Task.yield()
             focus = fleeting ? .body : .title
         }
-        .alert("Delete this note?", isPresented: $deleting) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { store.run { try store.deleteNote() } }
+        .alert(draft.study == nil ? "Delete this note?" : "Delete this Study card and its links?", isPresented: $deleting) {
+            Button("Cancel", role: .cancel) {}.appTooltip("Cancel")
+            Button("Delete", role: .destructive) { store.run { try store.deleteNote() } }.appTooltip("Delete")
         }
         .sheet(isPresented: $linking) { ZettelLinkPicker(store: store, draft: draft) }
         .sheet(isPresented: $insertingURL) { URLForm(draft: draft) }
@@ -171,7 +188,7 @@ struct ZettelEditor: View {
                         ForEach(draft.note.tags, id: \.self) { tag in
                             Button { draft.note.tags.removeAll { $0 == tag } } label: {
                                 HStack { Text("#" + tag); Image(systemName: "xmark").font(.caption2) }.zettelBadge()
-                            }.buttonStyle(.plain).accessibilityLabel("Remove tag \(tag)")
+                            }.buttonStyle(.plain).appTooltip("Remove tag \(tag)")
                         }
                     }
                 }
@@ -182,6 +199,46 @@ struct ZettelEditor: View {
         }
     }
 
+    @ViewBuilder private var excerpt: some View {
+        Text("Excerpt").font(.headline)
+        TextEditor(text: $draft.note.excerpt).scrollContentBackground(.hidden).frame(height: 100)
+            .accessibilityLabel("Excerpt").padding(6).background(.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    @ViewBuilder private func studySource(_ item: FleetingExcerptItem) -> some View {
+        HStack {
+            if let key = draft.citation, store.onOpenReference != nil {
+                Button { store.openReference(for: draft) } label: {
+                    Label(key, systemImage: "book.closed").lineLimit(1).zettelBadge()
+                }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Toolbar.selection)
+                    .appTooltip("Open Reference " + key)
+            } else {
+                Label(draft.citation ?? item.documentTitle ?? item.topicTitle, systemImage: "book.closed")
+                    .lineLimit(1).zettelBadge()
+            }
+            if let location = draft.note.pageOrLocation {
+                Text(location).lineLimit(1).zettelBadge().layoutPriority(1)
+            }
+        }.font(.callout)
+        ViewThatFits(in: .horizontal) {
+            HStack { studyActions(item) }.fixedSize()
+            VStack(alignment: .leading, spacing: 4) { studyActions(item) }
+        }
+        excerpt
+    }
+
+    @ViewBuilder private func studyActions(_ item: FleetingExcerptItem) -> some View {
+        Button("Jump to Study Card", systemImage: "arrow.up.right.square") { openCard(item.id) }
+            .frame(minHeight: 44).appTooltip("Jump to Study Card")
+        if untitled {
+            Button("Convert to Literature", systemImage: "book.closed") { convert(.literature) }
+                .frame(minHeight: 44).appTooltip("Convert to Literature")
+        }
+        let title = item.card.isFleetingExcerpt ? "Convert to Permanent" : "Promote to Permanent"
+        Button(title, systemImage: "globe") { store.show(.promote(item.card)) }
+            .frame(minHeight: 44).appTooltip(title)
+    }
+
     private var literature: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -190,7 +247,7 @@ struct ZettelEditor: View {
                         Label(key, systemImage: "book.closed").lineLimit(1).zettelBadge()
                             .frame(minHeight: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Toolbar.selection)
-                        .accessibilityLabel("Open Reference " + key)
+                        .appTooltip("Open Reference " + key)
                     ZettelTool("Edit citation key", "pencil") { editingCitation = true }
                 } else {
                     TextField("Citation key", text: Binding(get: { draft.note.citationKey ?? "" },
@@ -208,9 +265,7 @@ struct ZettelEditor: View {
             TextField("Page / Location", text: Binding(get: { draft.note.pageOrLocation ?? "" },
                                                        set: { draft.note.pageOrLocation = $0.isEmpty ? nil : $0 }))
                 .textFieldStyle(.roundedBorder)
-            Text("Excerpt").font(.headline)
-            TextEditor(text: $draft.note.excerpt).scrollContentBackground(.hidden).frame(height: 100)
-                .accessibilityLabel("Excerpt").padding(6).background(.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+            excerpt
         }
     }
 }
@@ -234,12 +289,12 @@ private struct URLForm: View {
                 #endif
             TextField("Label (optional)", text: $label)
             HStack {
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).appTooltip("Cancel")
                 Spacer()
                 Button("Insert URL") {
                     draft.append("[[\(address)][\(label.isEmpty ? address : label)]]")
                     dismiss()
-                }.keyboardShortcut(.defaultAction).disabled(!valid)
+                }.keyboardShortcut(.defaultAction).appTooltip("Insert URL").disabled(!valid)
             }
         }.textFieldStyle(.roundedBorder).padding(20).zettelSheet(height: 200)
     }
@@ -286,6 +341,7 @@ private struct ZettelAttachments: View {
                           systemImage: link.targetKind == nil ? "arrow.up.right.square" : "link")
                         .lineLimit(2).multilineTextAlignment(.leading)
                 }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Toolbar.selection)
+                    .appTooltip("Open " + (link.label.isEmpty ? link.url.absoluteString : link.label))
             }
             ForEach(images, id: \.self) { name in
                 ZettelThumbnail(media: store.media, name: name)

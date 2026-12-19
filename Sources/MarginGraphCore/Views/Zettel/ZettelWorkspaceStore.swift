@@ -3,11 +3,12 @@ import Observation
 import Combine
 
 enum ZettelMode: String, CaseIterable {
-    case fleeting = "Fleeting", permanent = "Permanent", projects = "Projects"
+    case fleeting = "Fleeting", literature = "Literature", permanent = "Permanent", projects = "Projects"
 
     var icon: String {
         switch self {
         case .fleeting: "bolt.fill"
+        case .literature: "book.closed"
         case .permanent: "globe"
         case .projects: "square.grid.2x2"
         }
@@ -20,11 +21,12 @@ final class ZettelDraft: Identifiable {
     let id: UUID
     var note: ZettelNote
     var saved: ZettelNote?
+    var study: FleetingExcerptItem?
     var newTag = ""
     var canSyncTitle = false
     var syncUntitledCardTitle = true
     var citation: String? {
-        guard note.kind == .literature, let key = note.citationKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard study != nil || note.kind == .literature, let key = note.citationKey?.trimmingCharacters(in: .whitespacesAndNewlines),
               !key.isEmpty else { return nil }
         return key
     }
@@ -38,6 +40,14 @@ final class ZettelDraft: Identifiable {
         self.id = note.id
         self.note = note
         self.saved = saved ? note : nil
+    }
+
+    func replaceStudy(_ item: FleetingExcerptItem, card: NoteCard) {
+        let updated = FleetingExcerptItem(card: card, topicTitle: item.topicTitle,
+                                          documentTitle: item.documentTitle, citationKey: item.citationKey)
+        study = updated
+        note = updated.note
+        saved = note
     }
 
     func addTag() {
@@ -83,24 +93,38 @@ public final class ZettelWorkspaceStore {
     private(set) var projectID: UUID?
     private(set) var showLiteratureInPermanent = true
     private(set) var query = ""
+    private(set) var globalQuery = ""
+    private(set) var results: [ZettelListItem] = []
+    var searching: Bool { !globalQuery.isEmpty }
+    var mixedList: Bool { searching || mode == .literature }
+    var supportsInspector: Bool { draft?.study != nil || draft?.note.kind != .fleeting }
+    private var history = ZettelUndoStack()
+    var canUndo: Bool { !history.undo.isEmpty }
+    var canRedo: Bool { !history.redo.isEmpty }
+    var undoTitle: String { history.undo.last.map { "Undo " + $0.name } ?? "Undo" }
+    var redoTitle: String { history.redo.last.map { "Redo " + $0.name } ?? "Redo" }
     private(set) var loaded = false
     private(set) var importing = false
     var report: RomanticNoteImporter.ImportReport?
     var error: String?
     var inspector = false
     var backwards = false
-    private var past: [UUID] = []
-    private var future: [UUID] = []
+    private struct Visit {
+        let id: UUID
+        let study: Bool
+    }
+    private var past: [Visit] = []
+    private var future: [Visit] = []
     var canGoBack: Bool { !past.isEmpty }
     var canGoForward: Bool { !future.isEmpty }
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var excerptTask: Task<Void, Never>?
-    @ObservationIgnored private var excerptRead: Task<(items: [FleetingExcerptItem], next: Int?), Error>?
     @ObservationIgnored private var pending: (() -> Void)?
     var confirmingDiscard = false
 
     @ObservationIgnored private var preparing: Task<Void, Never>?
     public var onCardUpdated: ((NoteCard) -> Void)?
+    public var onCardDeleted: ((NoteCard) -> Void)?
     public var onOpenReference: ((String) -> Void)?
 
     @ObservationIgnored private var cloudRefresh: AnyCancellable?
@@ -123,15 +147,24 @@ public final class ZettelWorkspaceStore {
         loading?.cancel()
         stopExcerptRead()
         nextExcerpt = nil
-        let savedID = afterSync ? draft?.saved?.id : nil
-        let task = Task { [weak self, database, mode, query, projectID, showLiteratureInPermanent] in
+        let savedID = afterSync && draft?.study == nil ? draft?.saved?.id : nil
+        let task = Task { [weak self, database, mode, query, projectID, showLiteratureInPermanent, globalQuery] in
             do {
                 if debounce { try await Task.sleep(for: .milliseconds(150)) }
                 try Task.checkCancellation()
-                let list = try await Task.detached(priority: .userInitiated) {
+                let list = try await database.zettelRead { database in
                     var list = Snapshot()
                     if let savedID { list.saved = try database.getZettelNote(id: savedID) }
+                    if !globalQuery.isEmpty || mode == .literature {
+                        if !globalQuery.isEmpty { list.projects = try database.zettelProjects() }
+                        let page = try database.notesPage(globalQuery.isEmpty ? .literature : .all,
+                                                          offset: 0, limit: 64, query: globalQuery)
+                        list.results = page.items
+                        list.next = page.next
+                        return list
+                    }
                     switch mode {
+                    case .literature: break
                     case .fleeting:
                         list.notes = try database.zettelNotes(kind: .fleeting)
                     case .permanent:
@@ -148,7 +181,7 @@ public final class ZettelWorkspaceStore {
                         }
                     }
                     return list
-                }.value
+                }
                 guard !Task.isCancelled, let self else { return }
                 if let savedID, let draft = self.draft, draft.id == savedID, !draft.hasChanges {
                     if let saved = list.saved {
@@ -159,14 +192,20 @@ public final class ZettelWorkspaceStore {
                         self.inspector = false
                     }
                 }
+                self.results = list.results
+                self.nextExcerpt = list.next
                 self.notes = list.notes
+                if self.mixedList {
+                    self.notes = list.results.compactMap { $0.study == nil ? $0.note : nil }
+                    self.excerpts = list.results.compactMap(\.study)
+                }
                 self.loading = nil
-                if mode == .projects, projectID == nil {
+                if !globalQuery.isEmpty || (mode == .projects && projectID == nil) {
                     self.projects = list.projects
                     self.counts = list.counts
                 }
                 self.loaded = true
-                if mode == .fleeting { await self.loadExcerpts(offset: 0).value }
+                if globalQuery.isEmpty && mode == .fleeting { await self.loadExcerpts(offset: 0).value }
             } catch {
                 if !Task.isCancelled { self?.error = error.localizedDescription }
             }
@@ -177,6 +216,8 @@ public final class ZettelWorkspaceStore {
 
     private struct Snapshot: Sendable {
         var saved: ZettelNote?
+        var results: [ZettelListItem] = []
+        var next: Int?
         var notes: [ZettelNote] = []
         var projects: [ZettelProject] = []
         var counts: [UUID: Int] = [:]
@@ -186,44 +227,49 @@ public final class ZettelWorkspaceStore {
     func loadExcerpts(offset: Int) -> Task<Void, Never> {
         stopExcerptRead()
         loadingExcerpts = true
-        let read = Task.detached(priority: .utility) { [database] in
-            try Task.checkCancellation()
-            return try database.withReadSnapshot(cancellable: true) {
-                try $0.fleetingMindMapExcerpts(offset: offset, limit: 64)
-            }
-        }
-        excerptRead = read
-        let task = Task { [weak self] in
+        let scope: Database.NotesList = searching ? .all : mode == .literature ? .literature : .excerpts
+        let task = Task { [weak self, database, globalQuery] in
             do {
-                let page = try await read.value
+                let page = try await database.zettelRead {
+                    try $0.notesPage(scope, offset: offset, limit: 64, query: globalQuery)
+                }
                 guard !Task.isCancelled, let self else { return }
-                if offset == 0 { excerpts = page.items } else { excerpts += page.items }
+                let cards = page.items.compactMap(\.study)
+                if offset == 0 { excerpts = cards } else { excerpts += cards }
+                if scope != .excerpts {
+                    results += page.items
+                    notes += page.items.compactMap { $0.study == nil ? $0.note : nil }
+                }
                 nextExcerpt = page.next
             } catch {
                 if !Task.isCancelled { self?.error = error.localizedDescription }
             }
-            if !Task.isCancelled {
-                self?.loadingExcerpts = false
-                self?.excerptRead = nil
-            }
+            if !Task.isCancelled { self?.loadingExcerpts = false }
         }
         excerptTask = task
         return task
     }
 
     func stopExcerptRead() {
-        excerptRead?.cancel()
         excerptTask?.cancel()
-        excerptRead = nil
         excerptTask = nil
         loadingExcerpts = false
     }
 
-    private func writeNote(_ note: ZettelNote, expected: ZettelNote? = nil) throws {
-        let resume = loadingExcerpts
-        if resume { stopExcerptRead() }
-        defer { if resume { loadExcerpts(offset: nextExcerpt ?? 0) } }
-        try database.saveZettelNote(note, validate: true, expected: expected, alongside: {})
+    func suspendReads() {
+        loading?.cancel()
+        loading = nil
+        stopExcerptRead()
+    }
+
+    @discardableResult
+    func searchAll(_ value: String) -> Task<Void, Never> {
+        globalQuery = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        results = []
+        notes = []
+        excerpts = []
+        loaded = false
+        return refresh(debounce: searching)
     }
 
     @discardableResult
@@ -245,7 +291,7 @@ public final class ZettelWorkspaceStore {
     private func navigate(_ action: @escaping () -> Void) {
         cancelPreparation()
         if let draft, draft.hasChanges {
-            if draft.note.kind == .fleeting, !draft.note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if draft.study == nil, draft.note.kind == .fleeting, !draft.note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 do { try save(draft) } catch { self.error = error.localizedDescription; return }
             } else {
                 pending = action
@@ -275,6 +321,7 @@ public final class ZettelWorkspaceStore {
     private func setScope(_ mode: ZettelMode, project: UUID?) {
         if self.mode != mode || projectID != project {
             notes = []
+            results = []
             excerpts = []
             loaded = false
         }
@@ -285,7 +332,7 @@ public final class ZettelWorkspaceStore {
     }
 
     func newNote() {
-        let kind: ZettelNoteKind = mode == .fleeting ? .fleeting : mode == .projects ? .project : .permanent
+        let kind: ZettelNoteKind = mode == .fleeting ? .fleeting : mode == .projects ? .project : mode == .literature ? .literature : .permanent
         present(ZettelNote(kind: kind, projectId: projectID), saved: false)
     }
 
@@ -327,7 +374,7 @@ public final class ZettelWorkspaceStore {
     }
 
     func checkSource(for draft: ZettelDraft) async {
-        guard draft.note.kind == .literature, let id = draft.note.sourceCardId else { return }
+        guard draft.study == nil, draft.note.kind == .literature, let id = draft.note.sourceCardId else { return }
         do {
             let eligible = try await database.zettelRead { try $0.getCard(id: id)?.isFleetingExcerpt == true }
             if draft === self.draft && !Task.isCancelled { draft.canSyncTitle = eligible }
@@ -336,9 +383,14 @@ public final class ZettelWorkspaceStore {
 
     func convert(to kind: ZettelNoteKind) {
         guard let draft, draft.note.kind == .fleeting, kind == .permanent || kind == .literature else { return }
+        if let study = draft.study {
+            if kind == .permanent { show(.promote(study.card)) }
+            else { draft.note.kind = .literature }
+            return
+        }
         draft.note.kind = kind
         if kind == .literature { showLiteratureInPermanent = true }
-        setScope(.permanent, project: nil)
+        if !searching { setScope(.permanent, project: nil) }
         refresh()
     }
 
@@ -354,37 +406,109 @@ public final class ZettelWorkspaceStore {
 
     private enum Direction { case back, forward }
 
-    private func present(_ note: ZettelNote, saved: Bool, canSyncTitle: Bool = false, history: Direction? = nil) {
+    func editStudy(_ item: FleetingExcerptItem) {
+        guard draft?.study?.id != item.id else { return }
+        present(item.note, saved: true, study: item)
+    }
+
+    private func present(_ note: ZettelNote, saved: Bool, canSyncTitle: Bool = false,
+                         history: Direction? = nil, study: FleetingExcerptItem? = nil) {
         navigate { [weak self] in
             guard let self else { return }
             if let current = draft?.saved?.id {
-                if history == .back { future.append(current) } else { past.append(current) }
+                let visit = Visit(id: current, study: draft?.study != nil)
+                if history == .back { future.append(visit) } else { past.append(visit) }
             }
             if let history {
                 if history == .back { past.removeLast() } else { future.removeLast() }
             } else { future.removeAll() }
-            let mode: ZettelMode = note.kind == .fleeting ? .fleeting : note.kind == .project ? .projects : .permanent
-            let reload = self.mode != mode || projectID != note.projectId || !loaded ||
-                (note.kind == .literature && !showLiteratureInPermanent) || history != nil
-            if note.kind == .literature { showLiteratureInPermanent = true }
-            if reload {
-                setScope(mode, project: note.projectId)
+            let target: ZettelMode = switch note.kind {
+            case .fleeting: .fleeting
+            case .project: .projects
+            case .permanent: .permanent
+            case .literature: mode == .permanent && saved && study == nil && showLiteratureInPermanent ? .permanent : .literature
+            }
+            if !searching, mode != target || projectID != note.projectId || !loaded || history != nil {
+                setScope(target, project: note.projectId)
                 refresh()
             }
             draft = ZettelDraft(note, saved: saved)
+            draft?.study = study
             draft?.canSyncTitle = canSyncTitle
+            if !supportsInspector { inspector = false }
         }
     }
 
     func travel(back: Bool) {
         run {
-            while let id = back ? past.last : future.last {
-                if let note = try database.getZettelNote(id: id) {
+            while let visit = back ? past.last : future.last {
+                if visit.study, let item = try database.studyItems(ids: [visit.id.uuidString]).first {
+                    present(item.note, saved: true, history: back ? .back : .forward, study: item)
+                    return
+                }
+                if !visit.study, let note = try database.getZettelNote(id: visit.id) {
                     present(note, saved: true, history: back ? .back : .forward)
                     return
                 }
                 if back { past.removeLast() } else { future.removeLast() }
             }
+        }
+    }
+
+    private func record(_ operation: () throws -> ZettelChange) throws -> ZettelChange {
+        let resume = loadingExcerpts
+        let reload = loading != nil
+        suspendReads()
+        defer {
+            if reload || searching { refresh() }
+            else if resume { loadExcerpts(offset: nextExcerpt ?? 0) }
+        }
+        let change = try operation()
+        history.record(change)
+        publish(change, forward: true)
+        return change
+    }
+
+    private func publish(_ change: ZettelChange, forward: Bool) {
+        let target = forward ? change.after : change.before
+        if let card = target.card?.card { onCardUpdated?(card) }
+        else if let card = change.before.card?.card { onCardDeleted?(card) }
+        graphRevision += 1
+        NotificationCenter.default.post(name: .zettelDidChange, object: database)
+    }
+
+    public func undo() { replay(forward: false) }
+    public func redo() { replay(forward: true) }
+
+    private func replay(forward: Bool) {
+        guard let change = forward ? history.redo.last : history.undo.last else { return }
+        let from = forward ? change.before : change.after
+        let to = forward ? change.after : change.before
+        let affectsDraft = draft.map { draft in
+            draft.study != nil ? from.card?.card.id == draft.id :
+                from.notes.contains { $0.id == draft.id } || (from.project != nil && draft.note.projectId == from.project?.id && to.project == nil)
+        } ?? false
+        if affectsDraft, draft?.hasChanges == true {
+            error = "Save or cancel your draft before changing its history."
+            return
+        }
+        suspendReads()
+        defer { refresh() }
+        run {
+            guard try history.replay(in: database, forward: forward) != nil else { return }
+            if affectsDraft, let current = draft {
+                let priorKind = current.saved?.kind
+                if let item = current.study, let card = to.card?.card {
+                    current.replaceStudy(item, card: card)
+                } else if let note = to.notes.first(where: { $0.id == current.id }) {
+                    draft = ZettelDraft(note, saved: true)
+                } else { draft = nil; inspector = false }
+                if !searching, let note = draft?.note, note.kind != priorKind {
+                    setScope(note.kind == .fleeting ? .fleeting : note.kind == .literature ? .literature : .permanent, project: nil)
+                }
+            }
+            if to.project == nil, let id = from.project?.id, projectID == id { setScope(.projects, project: nil) }
+            publish(change, forward: forward)
         }
     }
 
@@ -394,24 +518,27 @@ public final class ZettelWorkspaceStore {
             throw ZettelValidationError(message: "Write a thought first.")
         }
         let note = ZettelNote(kind: .fleeting, body: body)
-        try writeNote(note)
-        if mode == .fleeting {
-            if loaded { notes.insert(note, at: 0) }
+        let change = try record { try database.editNote(note, expected: nil, syncTitle: false) }
+        let saved = change.after.notes[0]
+        if mode == .fleeting && !searching {
+            if loaded { notes.insert(saved, at: 0) }
             if loading != nil { refresh() }
         }
-        return note
+        return saved
     }
 
     public func flushFleeting() {
-        guard let draft, draft.note.kind == .fleeting, draft.hasChanges,
+        guard let draft, draft.study == nil, draft.note.kind == .fleeting, draft.hasChanges,
               !draft.note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         run { try save(draft) }
     }
 
     func cancelEditing() {
         guard let saved = draft?.saved else { draft = nil; return }
+        let study = draft?.study
         draft = ZettelDraft(saved, saved: true)
-        if saved.kind == .fleeting && mode != .fleeting {
+        draft?.study = study
+        if !searching && saved.kind == .fleeting && mode != .fleeting {
             setScope(.fleeting, project: nil)
             refresh()
         }
@@ -420,37 +547,53 @@ public final class ZettelWorkspaceStore {
     func save(_ draft: ZettelDraft) throws {
         guard draft === self.draft else { return }
         draft.addTag()
+        if draft.saved != nil && !draft.hasChanges && !(draft.canSyncTitle && draft.syncUntitledCardTitle) { return }
         var note = draft.note
+        if let item = draft.study {
+            let change = try record { try database.editStudyCard(item.card, draft: note) }
+            if let card = change.after.card?.card {
+                draft.replaceStudy(item, card: card)
+                if !searching { setScope(card.isFleetingExcerpt ? .fleeting : .literature, project: nil) }
+            }
+            refresh()
+            return
+        }
         if note.kind == .fleeting && note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw ZettelValidationError(message: "Write a thought first.")
         }
         note.updatedAt = Date()
-        if note.kind == .literature, note.sourceCardId != nil {
-            if let card = try ZettelStudyBridge.saveDistilledLiteratureNote(note,
-                syncUntitledCardTitle: draft.canSyncTitle && draft.syncUntitledCardTitle, in: database, expected: draft.saved) {
-                draft.canSyncTitle = false
-                onCardUpdated?(card)
-            }
-        } else {
-            try writeNote(note, expected: draft.saved)
+        let change = try record {
+            try database.editNote(note, expected: draft.saved, syncTitle: draft.canSyncTitle && draft.syncUntitledCardTitle)
         }
-        draft.note = note
-        draft.saved = note
-        if mode == .fleeting {
+        if change.after.card != nil { draft.canSyncTitle = false }
+        draft.note = change.after.notes[0]
+        draft.saved = draft.note
+        if mode == .fleeting && !searching && note.kind == .fleeting {
             notes.removeAll { $0.id == note.id }
-            notes.insert(note, at: 0)
+            notes.insert(draft.note, at: 0)
             if !loaded || loading != nil { refresh() }
         } else { refresh() }
     }
 
     func deleteNote() throws {
         guard let draft else { return }
-        if let saved = draft.saved { try database.deleteZettelNote(id: saved.id) }
-        past.removeAll { $0 == draft.id }
-        future.removeAll { $0 == draft.id }
-        self.draft = nil
-        if mode == .fleeting && loading == nil { notes.removeAll { $0.id == draft.id } }
-        else { refresh() }
+        if let item = draft.study { try delete(.study(item)) }
+        else if let saved = draft.saved { try delete(.note(saved)) }
+        else { self.draft = nil }
+    }
+
+    func delete(_ item: ZettelListItem) throws {
+        _ = try record {
+            switch item {
+            case .study(let study): try database.editStudyCard(study.card, draft: nil)
+            case .note(let note): try database.removeNote(note)
+            }
+        }
+        if draft?.id == item.note.id, (draft?.study == nil) == (item.study == nil) {
+            draft = nil
+            inspector = false
+        }
+        refresh()
     }
 
     func saveProject(_ project: ZettelProject) throws {
@@ -458,12 +601,14 @@ public final class ZettelWorkspaceStore {
         value.name = value.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.name.isEmpty else { throw ZettelValidationError(message: "Enter a project name.") }
         value.updatedAt = Date()
-        try database.saveZettelProject(value)
+        _ = try record { try database.editProject(value, deleting: false) }
         refresh()
     }
 
     func deleteProject(_ project: ZettelProject) throws {
-        try database.deleteZettelProject(id: project.id)
+        _ = try record { try database.editProject(project, deleting: true) }
+        if draft?.note.projectId == project.id { draft = nil; inspector = false }
+        if projectID == project.id { setScope(.projects, project: nil) }
         refresh()
     }
 

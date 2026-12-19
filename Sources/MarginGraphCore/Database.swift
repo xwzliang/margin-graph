@@ -259,7 +259,7 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 19
+    private static let currentSchemaVersion: Int32 = 20
 
     func initializeSchema() throws {
         var version: Int32 = 0
@@ -323,6 +323,7 @@ public final class Database: @unchecked Sendable {
                 );
                 """)
             if version < 19 { try createZettelSchema() }
+            if version < 20 { try createStudySearchIndex() }
             try execute("PRAGMA user_version = \(Self.currentSchemaVersion);")
         }
     }

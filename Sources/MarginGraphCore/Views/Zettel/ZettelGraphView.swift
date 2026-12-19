@@ -73,7 +73,7 @@ struct ZettelGraphView: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .tint(.white)
-        .clipped()
+        .clipped().tooltipContainer()
         .task(id: revision) {
             do {
                 payload = try await database.zettelRead { reader in
@@ -113,7 +113,7 @@ struct ZettelGraphView: View {
                             .frame(width: 48, height: 30)
                             .background(mode == value ? Color.indigo : .clear, in: Capsule())
                             .frame(height: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityAddTraits(mode == value ? .isSelected : [])
+                    }.buttonStyle(.plain).appTooltip(value.uppercased()).accessibilityAddTraits(mode == value ? .isSelected : [])
                 }
             }.background { Capsule().fill(.black.opacity(0.35)).frame(height: 32) }
             ZettelTool("Fit Graph", "arrow.up.left.and.arrow.down.right") { fit += 1 }

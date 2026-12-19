@@ -134,3 +134,36 @@ public struct ZettelGraphData: Codable, Hashable, Sendable {
     public let nodes: [ZettelGraphNode]
     public let links: [ZettelGraphEdge]
 }
+
+extension FleetingExcerptItem {
+    var note: ZettelNote {
+        let title = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ZettelNote(id: id, kind: title.isEmpty ? .fleeting : .literature,
+                          title: title, body: card.notesText, tags: card.tags,
+                          citationKey: citationKey, pageOrLocation: ZettelStudyBridge.location(for: card),
+                          excerpt: card.highlightText, sourceCardId: id, sourceBookMD5: card.bookMD5,
+                          createdAt: card.createdAt, updatedAt: card.updatedAt)
+    }
+}
+
+enum ZettelListItem: Identifiable, Sendable {
+    case note(ZettelNote)
+    case study(FleetingExcerptItem)
+
+    var id: String {
+        switch self {
+        case .note(let note): "note-\(note.id)"
+        case .study(let item): "study-\(item.id)"
+        }
+    }
+    var study: FleetingExcerptItem? {
+        if case .study(let item) = self { return item }
+        return nil
+    }
+    var note: ZettelNote {
+        switch self {
+        case .note(let note): note
+        case .study(let item): item.note
+        }
+    }
+}

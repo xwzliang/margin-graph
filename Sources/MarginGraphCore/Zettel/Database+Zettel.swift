@@ -55,6 +55,35 @@ extension Database {
             """)
     }
 
+    // cards_fts uses unicode61 for the Study shelf. Notes needs infix matching,
+    // so its candidates must use the same tokenizer as zettel_notes_fts.
+    func createStudySearchIndex() throws {
+        try execute("""
+            CREATE INDEX IF NOT EXISTS idx_cards_recency ON cards(updated_at DESC, id);
+            CREATE INDEX IF NOT EXISTS idx_zettel_recency ON zettel_notes(updated_at DESC, id);
+            CREATE VIRTUAL TABLE IF NOT EXISTS study_notes_fts USING fts5(
+                title, highlight_text, notes_text, tags, content='cards', content_rowid='rowid', tokenize='trigram'
+            );
+            CREATE TRIGGER IF NOT EXISTS study_notes_ai AFTER INSERT ON cards BEGIN
+                INSERT INTO study_notes_fts(rowid,title,highlight_text,notes_text,tags)
+                VALUES(new.rowid,new.title,new.highlight_text,new.notes_text,new.tags);
+            END;
+            CREATE TRIGGER IF NOT EXISTS study_notes_ad AFTER DELETE ON cards BEGIN
+                INSERT INTO study_notes_fts(study_notes_fts,rowid,title,highlight_text,notes_text,tags)
+                VALUES('delete',old.rowid,old.title,old.highlight_text,old.notes_text,old.tags);
+            END;
+            CREATE TRIGGER IF NOT EXISTS study_notes_au AFTER UPDATE ON cards
+            WHEN old.title<>new.title OR old.highlight_text<>new.highlight_text
+                OR old.notes_text<>new.notes_text OR old.tags<>new.tags BEGIN
+                INSERT INTO study_notes_fts(study_notes_fts,rowid,title,highlight_text,notes_text,tags)
+                VALUES('delete',old.rowid,old.title,old.highlight_text,old.notes_text,old.tags);
+                INSERT INTO study_notes_fts(rowid,title,highlight_text,notes_text,tags)
+                VALUES(new.rowid,new.title,new.highlight_text,new.notes_text,new.tags);
+            END;
+            INSERT INTO study_notes_fts(study_notes_fts) VALUES('rebuild');
+            """)
+    }
+
     private func zettelRows<T>(_ sql: String, _ values: [String] = [],
                                decode: (OpaquePointer) throws -> T?) throws -> [T] {
         try withStatement(sql) { statement in
@@ -71,7 +100,7 @@ extension Database {
         }
     }
 
-    private func zettelDelete(_ sql: String, id: UUID) throws {
+    func zettelDelete(_ sql: String, id: UUID) throws {
         try withStatement(sql) { statement in
             bind(id.uuidString, to: 1, in: statement)
             try requireDone(statement)
@@ -88,6 +117,11 @@ extension Database {
     }
 
     public func saveZettelProject(_ project: ZettelProject) throws {
+        try writeZettelProject(project)
+        NotificationCenter.default.post(name: .zettelDidChange, object: self)
+    }
+
+    func writeZettelProject(_ project: ZettelProject) throws {
         try withStatement("""
             INSERT INTO zettel_projects(id,name,created_at,updated_at) VALUES(?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at
@@ -98,7 +132,6 @@ extension Database {
             bind(project.updatedAt.timeIntervalSince1970, to: 4, in: statement)
             try requireDone(statement)
         }
-        NotificationCenter.default.post(name: .zettelDidChange, object: self)
     }
 
     private func decodeProject(_ row: OpaquePointer) throws -> ZettelProject {
@@ -255,6 +288,7 @@ extension Database {
         var values = [String]()
         switch scope {
         case .all: break
+        case .allIncludingFleeting: predicate = "1"
         case .kind(let kind):
             predicate += " AND kind=?"
             values.append(kind.rawValue)
@@ -269,6 +303,10 @@ extension Database {
             values.append(fts)
         }
         return try notes(where: predicate, values).filter(matcher.matches)
+    }
+
+    public func searchAllZettelNotes(query: String) throws -> [ZettelNote] {
+        try searchZettelNotes(query: query, scope: .allIncludingFleeting)
     }
 
     private func zettelLinks(where predicate: String, id: UUID) throws -> [ZettelLink] {
@@ -302,34 +340,166 @@ extension Database {
         try fleetingMindMapExcerpts(offset: 0, limit: -1).items
     }
 
-    // Page candidate IDs before fetching large map payloads. Count SQL rows
-    // before decoding since an empty segment may not be a real excerpt.
     func fleetingMindMapExcerpts(offset: Int, limit: Int) throws -> (items: [FleetingExcerptItem], next: Int?) {
-        // Prefer a document-specific citation, then a notebook citation. Each lookup
-        // hits the covering index and cannot multiply cards with multiple citations.
+        let page = try notesPage(.excerpts, offset: offset, limit: limit)
+        return (page.items.compactMap(\.study), page.next)
+    }
+
+    public func studyLiteratureCards(offset: Int, limit: Int, query: String = "") throws
+        -> (items: [FleetingExcerptItem], next: Int?) {
+        try withReadSnapshot(cancellable: true) { reader in
+            let page = try reader.notesPage(.titled, offset: offset, limit: limit, query: query)
+            return (page.items.compactMap(\.study), page.next)
+        }
+    }
+
+    enum NotesList { case excerpts, titled, literature, all, zettels }
+
+    // One cursor across both sources. Page narrow keys before decoding map
+    // payloads, advancing past rejected regex candidates and synthetic roots too.
+    func notesPage(_ scope: NotesList, offset: Int, limit: Int, query: String = "") throws
+        -> (items: [ZettelListItem], next: Int?) {
+        guard limit != 0 else { return ([], nil) }
         let whitespace = "\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{200b}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
-        var consumed = 0
-        let items: [FleetingExcerptItem] = try zettelRows("""
-            WITH batch AS (
-                SELECT id FROM cards
-                WHERE trim(title,?1)='' AND (trim(highlight_text,?1)<>'' OR excerpt_segments<>'[]'
-                    OR highlight_pic_hash<>'' OR media_type IN ('audio','video') OR video_start_time IS NOT NULL)
-                ORDER BY updated_at DESC, id LIMIT ?2 OFFSET ?3
-            )
+        let matcher = ZettelSearchMatcher(query: query)
+        var values = scope == .zettels ? [] : [whitespace]
+        func filter(_ table: String) -> String {
+            guard let fts = matcher.ftsQuery else { return "" }
+            values.append(fts)
+            return " AND rowid IN (SELECT rowid FROM \(table) WHERE \(table) MATCH ?\(values.count))"
+        }
+        let titled = """
+            trim(title,?1)<>'' AND NOT EXISTS (
+                SELECT 1 FROM zettel_notes n WHERE n.source_card_id=cards.id AND n.kind='literature')
+            """
+        let excerpt = """
+            trim(title,?1)='' AND (trim(highlight_text,?1)<>'' OR excerpt_segments<>'[]'
+                OR highlight_pic_hash<>'' OR media_type IN ('audio','video') OR video_start_time IS NOT NULL)
+            """
+        var sources = [String]()
+        if scope != .zettels {
+            let predicate = scope == .all ? "(\(titled)) OR (\(excerpt))" : scope == .excerpts ? excerpt : titled
+            let text = query.isEmpty ? "" : ",title,notes_text,highlight_text,tags"
+            sources.append("SELECT id,1 AS study,updated_at\(text) FROM cards WHERE (\(predicate))\(filter("study_notes_fts"))")
+        }
+        if scope == .literature || scope == .all || scope == .zettels {
+            let predicate = scope == .literature ? "kind='literature'" : "1"
+            let text = query.isEmpty ? "" : ",title,body,excerpt,tags"
+            sources.append("SELECT id,0 AS study,updated_at\(text) FROM zettel_notes WHERE \(predicate)\(filter("zettel_notes_fts"))")
+        }
+        // Keep one ordered cursor for the whole page. Repeating LIMIT/OFFSET
+        // for every rejected batch rescans the prefix on a network volume.
+        let sql = sources.joined(separator: " UNION ALL ") + " ORDER BY updated_at DESC,id,study LIMIT -1 OFFSET ?"
+        return try withStatement(sql) { row in
+            for (index, value) in values.enumerated() { bind(value, to: Int32(index + 1), in: row) }
+            bind(max(0, offset), to: Int32(values.count + 1), in: row)
+            return try readNotesPage(row, offset: max(0, offset), limit: limit, matcher: query.isEmpty ? nil : matcher)
+        }
+    }
+
+    private func readNotesPage(_ row: OpaquePointer, offset: Int, limit: Int, matcher: ZettelSearchMatcher?) throws
+        -> (items: [ZettelListItem], next: Int?) {
+        let decoder = JSONDecoder()
+        var items = [ZettelListItem]()
+        var cursor = max(0, offset)
+        var roots = [UUID: Set<UUID>]()
+        while true {
+            try Task.checkCancellation()
+            // Regex-only misses must not decode thousands of card geometries.
+            let batchSize = limit < 0 ? 128 : min(128, limit - items.count)
+            var keys = [(id: UUID, study: Bool)]()
+            var exhausted = false
+            while keys.count < batchSize {
+                try Task.checkCancellation()
+                let result = sqlite3_step(row)
+                if result == SQLITE_DONE { exhausted = true; break }
+                guard result == SQLITE_ROW else {
+                    throw DatabaseError.sqlite(String(cString: sqlite3_errmsg(sqlite3_db_handle(row))))
+                }
+                cursor += 1
+                if let matcher {
+                    let tags = try decoder.decode([String].self, from: Data((text(row, 6) ?? "[]").utf8))
+                    let fields = [text(row, 3) ?? "", text(row, 4) ?? "", text(row, 5) ?? "", tags.joined(separator: " ")]
+                    guard matcher.matches(fields.joined(separator: "\n")) else { continue }
+                }
+                keys.append(try (zettelID(row, 0), sqlite3_column_int(row, 1) != 0))
+            }
+            let noteIDs = keys.filter { !$0.study }.map { $0.id.uuidString }
+            let cardIDs = keys.filter(\.study).map { $0.id.uuidString }
+            var notesByID = [UUID: ZettelNote]()
+            var cardsByID = [UUID: FleetingExcerptItem]()
+            if !noteIDs.isEmpty {
+                let params = Array(repeating: "?", count: noteIDs.count).joined(separator: ",")
+                for note in try notes(where: "id IN (\(params))", noteIDs) {
+                    notesByID[note.id] = note
+                }
+            }
+            if !cardIDs.isEmpty {
+                for item in try studyItems(ids: cardIDs) {
+                    try Task.checkCancellation()
+                    let card = item.card
+                    guard !MindMapLayers.isAnchor(card), item.note.kind != .fleeting || card.isFleetingExcerpt else { continue }
+                    if card.groupNoteId == nil, card.mapOrder == nil, card.startPage == nil,
+                       card.highlightPicHash == nil, card.highlightRects.isEmpty,
+                       card.highlightText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       card.notesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if roots[card.topicId] == nil { roots[card.topicId] = try documentRoots(topic: card.topicId) }
+                        if roots[card.topicId]?.contains(card.id) == true { continue }
+                    }
+                    cardsByID[card.id] = item
+                }
+            }
+            for key in keys {
+                if key.study, let item = cardsByID[key.id] { items.append(.study(item)) }
+                if !key.study, let note = notesByID[key.id] { items.append(.note(note)) }
+            }
+            if exhausted { return (items, nil) }
+            if items.count == limit {
+                switch sqlite3_step(row) {
+                case SQLITE_DONE: return (items, nil)
+                case SQLITE_ROW: return (items, cursor)
+                default: throw DatabaseError.sqlite(String(cString: sqlite3_errmsg(sqlite3_db_handle(row))))
+                }
+            }
+        }
+    }
+
+    func studyItems(ids: [String]) throws -> [FleetingExcerptItem] {
+        let params = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        return try zettelRows("""
             SELECT c.*,t.title,d.title,coalesce(
                 (SELECT min(citation_key) FROM reference_study_links WHERE topic_id=c.topic_id AND book_md5=c.book_md5),
                 (SELECT min(citation_key) FROM reference_study_links WHERE topic_id=c.topic_id AND book_md5 IS NULL))
-            FROM batch b JOIN cards c ON c.id=b.id JOIN topics t ON t.id=c.topic_id
-            LEFT JOIN documents d ON d.md5=c.book_md5
-            ORDER BY c.updated_at DESC, c.id
-            """, [whitespace, String(limit), String(offset)]) { row in
-            consumed += 1
-            guard let card = try decodeCard(row), card.isFleetingExcerpt else { return nil }
+            FROM cards c JOIN topics t ON t.id=c.topic_id
+            LEFT JOIN documents d ON d.md5=c.book_md5 WHERE c.id IN (\(params))
+            """, ids) { row in
+            guard let card = try decodeCard(row) else { return nil }
             let start = sqlite3_column_count(row) - 3
             return FleetingExcerptItem(card: card, topicTitle: text(row, start) ?? "",
                                        documentTitle: text(row, start + 1), citationKey: text(row, start + 2))
         }
-        return (items, consumed == limit ? offset + consumed : nil)
+    }
+
+    // Only topology and root eligibility matter here. Never load an entire
+    // notebook's images, rich comments or passage geometry to display one row.
+    private func documentRoots(topic: UUID) throws -> Set<UUID> {
+        let cards: [NoteCard] = try zettelRows("""
+            SELECT id,book_md5,group_note_id,mind_x,mind_y,mind_links,map_order,start_page,highlight_pic_hash,
+                   highlight_rects='[]',trim(highlight_text)='',trim(notes_text)='',title LIKE 'Child Map %'
+            FROM cards WHERE topic_id=?
+            """, [topic.uuidString]) { row in
+            try Task.checkCancellation()
+            let links = (try? JSONDecoder().decode([UUID].self, from: Data((text(row, 5) ?? "[]").utf8))) ?? []
+            var card = try NoteCard(id: zettelID(row, 0), topicId: topic, bookMD5: text(row, 1),
+                title: int(row, 12) == 1 ? "Child Map " : "",
+                highlightText: int(row, 10) == 1 ? "" : "x", notesText: int(row, 11) == 1 ? "" : "x",
+                groupNoteId: text(row, 2).flatMap(UUID.init(uuidString:)),
+                mindPos: CGPoint(x: double(row, 3) ?? 0, y: double(row, 4) ?? 0),
+                mindLinks: links, startPage: int(row, 7), highlightPicHash: text(row, 8))
+            card.mapOrder = int(row, 9) == 1 ? int(row, 6) : 0
+            return card
+        }
+        return Set(cards.map(\.id)).subtracting(NoteCard.filterMarginNoteDocumentRootCard(from: cards).map(\.id))
     }
 
     public func zettelGraphData() throws -> ZettelGraphData {

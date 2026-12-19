@@ -47,7 +47,7 @@ final class ZettelCoreTests: XCTestCase {
         func checkSchema() throws {
             try db.withStatement("PRAGMA user_version") { row in
                 XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
-                XCTAssertEqual(sqlite3_column_int(row, 0), 19)
+                XCTAssertEqual(sqlite3_column_int(row, 0), 20)
             }
             let note = ZettelNote(kind: .permanent, title: title)
             try db.saveZettelNote(note)
@@ -69,6 +69,35 @@ final class ZettelCoreTests: XCTestCase {
         let start = Date()
         try db.initializeSchema()
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.1)
+    }
+
+    func testUpgradeFrom19IndexesExistingCardsAndMaintainsInfixSearch() throws {
+        let db = try Database(inMemory: true)
+        try db.execute("""
+            DROP TRIGGER study_notes_ai;
+            DROP TRIGGER study_notes_au;
+            DROP TRIGGER study_notes_ad;
+            DROP TABLE study_notes_fts;
+            DROP INDEX idx_cards_recency;
+            DROP INDEX idx_zettel_recency;
+            PRAGMA user_version=19;
+            """)
+        let topic = Topic(title: "Study")
+        try db.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id, title: title, highlightText: "Metacognition")
+        try db.insertCard(card)
+        try db.initializeSchema()
+        func ids(_ query: String) throws -> [UUID] {
+            try db.studyLiteratureCards(offset: 0, limit: 64, query: query).items.map(\.id)
+        }
+        XCTAssertEqual(try ids("tacog"), [card.id])
+        card.highlightText = "Neuroplasticity"
+        try db.updateCard(card)
+        XCTAssertTrue(try ids("tacog").isEmpty)
+        XCTAssertEqual(try ids("plastic"), [card.id])
+        try db.deleteCard(id: card.id)
+        XCTAssertTrue(try ids("plastic").isEmpty)
+        try db.execute("INSERT INTO study_notes_fts(study_notes_fts,rank) VALUES('integrity-check',1)")
     }
 
     func testCRUDValidationAndSyncState() throws {
@@ -200,6 +229,10 @@ final class ZettelCoreTests: XCTestCase {
         var note = ZettelNote(kind: .permanent, title: title, body: "Understory\nseed [", tags: ["Botany"])
         try db.saveZettelNote(note)
         try db.saveZettelNote(ZettelNote(kind: .fleeting, title: title, body: note.body))
+        XCTAssertEqual(ZettelSearchMatcher(query: "reapprai.al").ftsQuery, "\"reapprai\"")
+        XCTAssertEqual(ZettelSearchMatcher(query: "writ.*seed").ftsQuery, "\"writ\" AND \"seed\"")
+        XCTAssertNil(ZettelSearchMatcher(query: "apple.*tree|seed").ftsQuery)
+        XCTAssertNil(ZettelSearchMatcher(query: "seeds?").ftsQuery)
         for query in ["STORY\twrit", "s[e]+d  wr.ting", "seed [", "botan SEED", "writing.*seed"] {
             XCTAssertTrue(ZettelSearchMatcher(query: query).matches(note))
             XCTAssertEqual(try db.searchZettelNotes(query: query).map(\.id), [note.id], query)

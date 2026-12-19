@@ -41,6 +41,7 @@ public struct ReferenceZettelNotesSection: View {
     @ViewBuilder private func header(_ count: Int) -> some View {
         Text("Literature Notes (\(count))").font(.headline)
         Button("New Literature Note", systemImage: "plus") { navigation?.open(.reference(entry, document)) }
+            .appTooltip("New Literature Note")
             #if os(iOS)
             .buttonStyle(ShelfButtonStyle())
             #endif
@@ -89,6 +90,7 @@ struct RelatedZettelNotes<Header: View>: View {
                         .padding(8).background(.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                    .appTooltip("Open Note").accessibilityLabel(note.title.isEmpty ? note.body : note.title)
                     .accessibilityIdentifier("relatedZettel." + note.id.uuidString)
             }
         }

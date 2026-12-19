@@ -5,11 +5,13 @@ import UniformTypeIdentifiers
 
 struct ZettelPage: View {
     let model: AppModel
+    @Binding var isSearchPresented: Bool
+    @Binding var searchQuery: String
     @State private var showMirror = false
 
     var body: some View {
         let mirror = model.orgMirror
-        ZettelWorkspace(store: model.zettel, openCard: { id in
+        ZettelWorkspace(store: model.zettel, isSearchPresented: $isSearchPresented, searchQuery: $searchQuery, openCard: { id in
             // The active notebook stays mounted in the model while editing a note.
             // Reuse its card and PDF instead of decoding the entire graph again.
             if let card = model.mindMapCards.first(where: { $0.id == id && $0.topicId == model.selectedTopicID }) {
@@ -28,7 +30,7 @@ struct ZettelPage: View {
                     if mirror.hasWarning { Circle().fill(.orange).frame(width: 7, height: 7) }
                 }
                 .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Org-roam Zettel Sync").accessibilityLabel("Org-roam"))
+            }.buttonStyle(.plain).appTooltip("Org-roam Zettel Sync").accessibilityLabel("Org-roam"))
         }, mirrorBanner: { AnyView(OrgMirrorBanner(mirror: mirror)) })
         .disabled(showMirror)
         .accessibilityHidden(showMirror)
@@ -88,8 +90,8 @@ private struct OrgMirrorBanner: View {
         HStack {
             Button("Reveal in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([path.map { root.appendingPathComponent($0) } ?? root])
-            }
-            Button("Re-sync") { mirror.syncNow() }.disabled(mirror.isSyncing)
+            }.appTooltip("Reveal in Finder")
+            Button("Re-sync") { mirror.syncNow() }.appTooltip("Re-sync").disabled(mirror.isSyncing)
         }.fixedSize()
     }
 }
@@ -119,7 +121,7 @@ private struct OrgMirrorSettings: View {
                     HStack {
                         Text("Org-roam Zettel Sync").font(.title2.bold())
                         Spacer()
-                        Button("Done", action: close).keyboardShortcut(.cancelAction)
+                        Button("Done", action: close).keyboardShortcut(.cancelAction).appTooltip("Done")
                     }
                     Divider()
                     ScrollView {
@@ -128,13 +130,13 @@ private struct OrgMirrorSettings: View {
                             Text(mirror.mirrorDirectory?.path ?? "Choose a dedicated zettel folder inside your Org-roam directory.")
                                 .textSelection(.enabled).foregroundStyle(.secondary)
                             HStack {
-                                Button(mirror.mirrorDirectory == nil ? "Choose Folder…" : "Change Folder…", action: choose)
+                                Button(mirror.mirrorDirectory == nil ? "Choose Folder…" : "Change Folder…", action: choose).appTooltip("Choose Mirror Folder")
                                     .disabled(mirror.databasePath.isEmpty || mirror.isSyncing)
                                 if mirror.mirrorDirectory != nil {
-                                    Button("Clear") { mirror.configure(nil) }.disabled(mirror.isSyncing)
+                                    Button("Clear") { mirror.configure(nil) }.appTooltip("Clear Mirror Folder").disabled(mirror.isSyncing)
                                 }
                                 Spacer()
-                                Button(mirror.isSyncing ? "Syncing…" : "Sync Now") { mirror.syncNow() }
+                                Button(mirror.isSyncing ? "Syncing…" : "Sync Now") { mirror.syncNow() }.appTooltip("Sync Now")
                                     .disabled(mirror.mirrorDirectory == nil || mirror.isSyncing)
                             }
                             if let date = mirror.lastSyncDate {
@@ -155,7 +157,7 @@ private struct OrgMirrorSettings: View {
                                 Button("Copy Snippet") {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(snippet, forType: .string)
-                                }.disabled(mirror.mirrorDirectory == nil)
+                                }.appTooltip("Copy Snippet").disabled(mirror.mirrorDirectory == nil)
                             }
                             Text(snippet).font(.system(.callout, design: .monospaced))
                                 .textSelection(.enabled).padding(10).frame(maxWidth: .infinity, alignment: .leading)

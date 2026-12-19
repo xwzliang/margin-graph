@@ -268,9 +268,18 @@ final class AppModel: ObservableObject {
             selectedMainTab = .reference
             referenceWorkspace.execute { [referenceWorkspace] in try await referenceWorkspace.openCitation(key) }
         }
-        store.onCardUpdated = { [weak self] card in
-            guard let self, selectedTopicID == card.topicId else { return }
-            if let index = mindMapCards.firstIndex(where: { $0.id == card.id }) { mindMapCards[index] = card }
+        store.onCardDeleted = { [weak self, weak database] card in
+            guard let self, self.database === database, selectedTopicID == card.topicId else { return }
+            if selectedCardID == card.id { selectedCardID = nil; activeToolbarOwner = .none }
+            reloadStudySet()
+        }
+        store.onCardUpdated = { [weak self, weak database] card in
+            guard let self, self.database === database, selectedTopicID == card.topicId else { return }
+            guard let index = mindMapCards.firstIndex(where: { $0.id == card.id }) else {
+                reloadStudySet()
+                return
+            }
+            mindMapCards[index] = card
             if let index = documentCards.firstIndex(where: { $0.id == card.id }) { documentCards[index] = card }
             if let index = dueFlashcards.firstIndex(where: { $0.id == card.id }) { dueFlashcards[index] = card }
         }
@@ -4016,7 +4025,8 @@ struct MarginGraphApp: App {
                                 onDeleteSelection: model.deleteNotebooks
                             )
                         case .notes:
-                            ZettelPage(model: model)
+                            ZettelPage(model: model, isSearchPresented: $model.isShelfSearchPresented,
+                                       searchQuery: $model.shelfSearchQuery)
                         case .review:
                             ReviewDecksView(
                                 decks: model.reviewDecks, customDecks: model.customDecks,
@@ -4126,6 +4136,7 @@ struct MarginGraphApp: App {
                 }
             }
             .frame(minWidth: 1050, maxWidth: .infinity, minHeight: 680, maxHeight: .infinity)
+            .tooltipContainer()
             .cloudLibrary(model.database, media: model.mediaStorage.directoryURL,
                           paused: model.isOpeningDatabase || model.isImportingMarginNote,
                           image: { [media = model.mediaStorage] in media.loadImage(hash: $0) }) { url, notebooks in
@@ -4259,6 +4270,8 @@ struct MarginGraphApp: App {
                        um.canUndo {
                         um.undo()
                         editor.didChangeText()
+                    } else if model.selectedMainTab == .notes && !model.isInStudyWorkspace {
+                        model.zettel.undo()
                     } else if model.canUndo {
                         model.undo()
                     }
@@ -4273,6 +4286,8 @@ struct MarginGraphApp: App {
                        um.canRedo {
                         um.redo()
                         editor.didChangeText()
+                    } else if model.selectedMainTab == .notes && !model.isInStudyWorkspace {
+                        model.zettel.redo()
                     } else if model.canRedo {
                         model.redo()
                     }
@@ -4334,8 +4349,10 @@ struct MarginGraphApp: App {
             }
 
             CommandMenu("Find") {
-                Button("Find in MindMap") {
-                    model.toggleMindMapSearch()
+                let notes = model.selectedMainTab == .notes && !model.isInStudyWorkspace
+                Button(notes ? "Search All Notes" : "Find in MindMap") {
+                    if notes { model.isShelfSearchPresented.toggle() }
+                    else { model.toggleMindMapSearch() }
                 }
                 .keyboardShortcut("f", modifiers: .command)
             }

@@ -5202,3 +5202,27 @@ file integrity even when an older catalog has the wrong count.
   actual file with rename-file first. Check both the old and new paths.
   Keep bibliography ROAM_REFS off atomic notes and neutralize duplicate
   Org IDs in recovery copies.
+
+### Mixed Notes pages and Study history
+
+- **Trap** — Study’s unicode61 word index drops infix matches that the
+  Notes regex matcher accepts. Use the trigram index for safe literal
+  terms, then match the original fields on a cancellable reader. Page
+  both sources in one recency order. An offset counts candidates consumed
+  and belongs only to its original query and scope. Keep a single SQLite
+  statement open for a page. Reissuing OFFSET after each rejected batch
+  repeatedly reads the same prefix, especially costly on network volumes.
+- **Rule** — A Study row uses a Zettel-shaped draft for display. Keep
+  its source identity separate from a distilled note. Read both sides of
+  each edit inside one immediate transaction. Deck membership cascades on
+  deletion, while review items, card links and child pointers need explicit
+  handling. Replay the saved rows without re-running tag assignment and
+  advance history only after commit.
+- **Trap** — A simultaneous iOS long press can still dispatch the row
+  button on release. Suppress opening while its context menu is active.
+  Test that the editor stayed closed because both the menu and editor
+  have a Delete Study Card button.
+- **Trap** — The reader tooltip container can be just the height of its
+  toolbar. Clamp those labels vertically in window coordinates so they
+  still paint below the scrolling strip. Full-height containers can flip
+  bottom controls above the button in local coordinates.

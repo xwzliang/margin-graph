@@ -9,11 +9,13 @@ struct ZettelNotes: View {
   let workspace: ZettelWorkspaceStore
   let openCard: (NotebookLink) -> Void
   @State private var requestedCard: UUID?
+  @State private var searching = false
+  @State private var query = ""
   @State private var picking = false
   @State private var vault = false
 
   var body: some View {
-    ZettelWorkspace(store: workspace, openCard: { requestedCard = $0 }) { folder in
+    ZettelWorkspace(store: workspace, isSearchPresented: $searching, searchQuery: $query, openCard: { requestedCard = $0 }) { folder in
       vault = folder
       picking = true
     }

@@ -1,11 +1,7 @@
 import Foundation
 
 public enum ZettelStudyBridge {
-    public static func distillLiteratureDraft(from card: NoteCard, database: Database,
-                                             document: Document? = nil) throws -> ZettelNote {
-        let book = card.bookMD5 ?? document?.md5
-        let key = try database.referenceStudyCitations(bookMD5: book ?? "", topicID: card.topicId,
-                                                       includesNotebookLink: true).first?.key
+    static func location(for card: NoteCard) -> String? {
         let location: String?
         if card.mediaType != "pdf" || card.videoStartTime != nil {
             location = card.mapVideoBadge
@@ -18,6 +14,15 @@ public enum ZettelStudyBridge {
         } else {
             location = nil
         }
+        return location
+    }
+
+    public static func distillLiteratureDraft(from card: NoteCard, database: Database,
+                                             document: Document? = nil) throws -> ZettelNote {
+        let book = card.bookMD5 ?? document?.md5
+        let key = try database.referenceStudyCitations(bookMD5: book ?? "", topicID: card.topicId,
+                                                       includesNotebookLink: true).first?.key
+        let location = location(for: card)
         let excerpt = card.highlightText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? card.excerptSegments.map(\.text).joined(separator: "\n") : card.highlightText
         let title = card.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : card.title

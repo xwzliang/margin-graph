@@ -59,7 +59,7 @@ struct CloudZettelButton: View {
 
     var body: some View {
         if cloud?.account != nil {
-            CloudItemButton(id: .zettelVault, title: CloudEntry.zettelVault.title)
+            CloudItemButton(id: .zettelVault, title: CloudEntry.zettelVault.title).appTooltip("Cloud Sync")
         }
     }
 }

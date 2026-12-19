@@ -1433,6 +1433,7 @@ struct Shelf: View {
           guard let store, store.db === db else { return }
           store.notebookChanges.send((card.topicId, ObjectIdentifier(store)))
         }
+        workspace.onCardDeleted = workspace.onCardUpdated
         return workspace
       }
     }
@@ -1686,6 +1687,7 @@ private struct LibrarySearch: View {
   var body: some View {
     List {
       if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let db = store.db {
+        ZettelMatches(db: db, query: query).id(store.library.id)
         CardMatches(db: db, query: query).id(store.library.id)
         Section("Notebooks") {
           ForEach(store.topics.filter { matches($0.title) }) { topic in
@@ -1707,7 +1709,7 @@ private struct LibrarySearch: View {
       }
     }.navigationTitle("Search library")
       .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                  prompt: "Cards, tags, notebooks, decks and books")
+                  prompt: "Notes, cards, tags, notebooks, decks and books")
   }
 }
 
@@ -1725,6 +1727,51 @@ private struct BookDestination: View {
         let id = try store.openBook(book)
         topic = store.topics.first { $0.id == id }
       }
+    }
+  }
+}
+
+private struct ZettelMatches: View {
+  let db: Database
+  let query: String
+  @Environment(\.zettelNavigation) private var navigation
+  @State private var matches: [ZettelNote] = []
+  @State private var offset = 0
+  @State private var next: Int?
+  @State private var error: String?
+
+  private struct Request: Equatable {
+    let query: String
+    let offset: Int
+  }
+
+  var body: some View {
+    Section("Zettel Notes") {
+      if let error { Text(error).foregroundStyle(.red) }
+      ForEach(matches) { note in
+        Button { navigation?.open(.existing(note)) } label: {
+          ZettelRow(note: note, kind: note.kind.rawValue.capitalized)
+        }.buttonStyle(.plain).accessibilityIdentifier("zettelMatch." + note.id.uuidString)
+      }
+      if let next { Button("Show more notes") { offset = next } }
+    }
+    .onChange(of: query) { _, _ in
+      offset = 0
+      next = nil
+      matches = []
+    }
+    .task(id: Request(query: query, offset: offset)) {
+      do {
+        let start = offset
+        if start == 0 { try await Task.sleep(for: .milliseconds(150)) }
+        let page = try await db.zettelRead { [query] in
+          try $0.notesPage(.zettels, offset: start, limit: 40, query: query)
+        }
+        if start == 0 { matches = [] }
+        matches += page.items.map(\.note)
+        next = page.next
+        error = nil
+      } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
   }
 }
@@ -1771,9 +1818,7 @@ private struct CardMatches: View {
     let count = limit + 1
     do {
       try await Task.sleep(for: .milliseconds(200))
-      let matches = try await Task.detached(priority: .userInitiated) { [db] in
-        try db.searchCards(query: term, limit: count)
-      }.value
+      let matches = try await db.zettelRead { try $0.searchCards(query: term, limit: count) }
       try Task.checkCancellation()
       cards = matches
       error = nil

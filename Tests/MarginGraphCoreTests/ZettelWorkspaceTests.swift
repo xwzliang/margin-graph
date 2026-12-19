@@ -217,4 +217,311 @@ final class ZettelWorkspaceTests: XCTestCase {
         XCTAssertNotNil(store.report?.legacyNotes[id])
         XCTAssertEqual(try store.database.getZettelNote(id: id)?.title, "Legacy")
     }
+
+    func testLiteraturePagesMixByRecencyWithoutRootsOrDistilledDuplicates() async throws {
+        let store = try workspace()
+        let db = store.database
+        let topic = Topic(title: "Observations")
+        try db.insertTopic(topic)
+        let root = NoteCard(topicId: topic.id, title: "Book", mindPos: .init(x: 10000, y: 10000))
+        try db.insertCard(root)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var cards = [NoteCard]()
+        for index in 0..<70 {
+            let card = NoteCard(topicId: topic.id, title: "An observation teaches us something \(index)",
+                                groupNoteId: root.id, startPage: index, updatedAt: now.addingTimeInterval(Double(index)))
+            try db.insertCard(card)
+            cards.append(card)
+        }
+        try db.insertCard(NoteCard(topicId: topic.id, title: " \t\n", highlightText: "Excerpt"))
+        let note = ZettelNote(kind: .literature, title: "Distilled observations inform the next experiment",
+                              sourceCardId: cards[68].id, updatedAt: now.addingTimeInterval(67.5))
+        try db.saveZettelNote(note)
+        let first = try db.studyLiteratureCards(offset: 0, limit: 2)
+        XCTAssertEqual(first.items.map(\.id), [cards[69].id, cards[67].id])
+        XCTAssertEqual(first.items.first?.topicTitle, topic.title)
+        XCTAssertEqual(first.items.first?.note.pageOrLocation, "p. 70")
+        let filtered = try db.studyLiteratureCards(offset: 0, limit: 2, query: "SERVAT")
+        XCTAssertEqual(filtered.items, first.items)
+        let second = try db.studyLiteratureCards(offset: XCTUnwrap(filtered.next), limit: 2, query: "SERVAT")
+        XCTAssertEqual(second.items.map(\.id), [cards[66].id, cards[65].id])
+        store.choose(.literature)
+        await store.refresh().value
+        XCTAssertEqual(store.results.count, 64)
+        XCTAssertEqual(store.results.prefix(3).map(\.note.id), [cards[69].id, note.id, cards[67].id])
+        await store.loadExcerpts(offset: try XCTUnwrap(store.nextExcerpt)).value
+        XCTAssertEqual(store.results.count, 70)
+        XCTAssertEqual(Set(store.excerpts.map(\.id)), Set(cards.map(\.id)).subtracting([cards[68].id]))
+        XCTAssertNil(store.nextExcerpt)
+    }
+
+    func testAllSearchIncludesEveryKindAndStudyWithRegexAndCancellation() async throws {
+        let store = try workspace()
+        let db = store.database
+        let project = ZettelProject(name: "Draft")
+        try db.saveZettelProject(project)
+        for kind in ZettelNoteKind.allCases {
+            try db.saveZettelNote(ZettelNote(kind: kind, title: "A common phrase in science",
+                tags: ["kinetic"], projectId: kind == .project ? project.id : nil))
+        }
+        let topic = Topic(title: "Science")
+        try db.insertTopic(topic)
+        for title in ["", "A useful idea from observation"] {
+            try db.insertCard(NoteCard(topicId: topic.id, title: title, highlightText: "common PHRASE", tags: ["kinetic"]))
+        }
+        XCTAssertEqual(try db.searchZettelNotes(query: "mon").count, 3)
+        XCTAssertEqual(try db.searchAllZettelNotes(query: "kine.*IC mmon").count, 4)
+        XCTAssertEqual(try db.notesPage(.zettels, offset: 0, limit: 40, query: "m.*n").items.count, 4)
+        for mode in ZettelMode.allCases {
+            store.choose(mode)
+            let old = store.searchAll("stale")
+            await store.searchAll("NETIC ph[a-z]+se").value
+            XCTAssertTrue(old.isCancelled)
+            XCTAssertEqual(store.excerpts.count, 2)
+            XCTAssertEqual(store.results.count, 6)
+            XCTAssertEqual(Set(store.notes.map(\.kind)), Set(ZettelNoteKind.allCases))
+            XCTAssertEqual(store.projects.first?.name, project.name)
+            await store.searchAll("").value
+            XCTAssertEqual(store.mode, mode)
+            XCTAssertFalse(store.searching)
+        }
+    }
+
+    func testCardEditorValidationHistoryAndDeleteRelationships() async throws {
+        for titled in [true, false] {
+            let store = try workspace()
+            let db = store.database
+            let topic = Topic(title: "History")
+            try db.insertTopic(topic)
+            let card = NoteCard(topicId: topic.id, title: titled ? "Every idea needs a source" : "",
+                                highlightText: "Passage", tags: ["original"])
+            let child = NoteCard(topicId: topic.id, title: "A child in the tree", groupNoteId: card.id)
+            let neighbor = NoteCard(topicId: topic.id, title: "A neighbor in this notebook", mindLinks: [card.id])
+            for row in [card, child, neighbor] { try db.insertCard(row) }
+            let link = CardLink(topicId: topic.id, sourceCardId: child.id, targetCardId: card.id, label: "source")
+            try db.insertLink(link)
+            let deck = try db.createDeck(title: "SRS")
+            try db.addCardsToDeck(cardIds: [card.id], deckId: deck.id)
+            try db.insertReviewItem(ReviewItem(cardId: card.id, intervalDays: 45, repetitions: 7, dueDate: Date()))
+            let review = try db.reviewItem(cardId: card.id)
+            let decks = try db.memberships(of: card.id)
+            var updates = [NoteCard]()
+            var deletions = [UUID]()
+            store.onCardUpdated = { updates.append($0) }
+            store.onCardDeleted = { deletions.append($0.id) }
+            store.choose(titled ? .literature : .fleeting)
+            await store.refresh().value
+            let item = try XCTUnwrap(store.excerpts.first { $0.id == card.id })
+            store.editStudy(item)
+            let draft = try XCTUnwrap(store.draft)
+            for invalid in ["太短", "only four short words", String(repeating: "漢", count: 141)] {
+                draft.note.title = invalid
+                XCTAssertThrowsError(try store.save(draft))
+                XCTAssertFalse(store.canUndo)
+            }
+            draft.note.title = card.title
+            draft.note.body = "New comments"
+            draft.note.tags = ["updated"]
+            draft.note.excerpt = "Edited passage"
+            try store.save(draft)
+            let saved = try XCTUnwrap(db.getCard(id: card.id))
+            XCTAssertEqual(saved.notesText, "New comments")
+            XCTAssertEqual(saved.tags, ["updated"])
+            XCTAssertEqual(saved.highlightText, "Edited passage")
+            XCTAssertNil(try db.getZettelNote(id: card.id))
+            store.undo()
+            XCTAssertEqual(try db.getCard(id: card.id), item.card)
+            store.redo()
+            XCTAssertEqual(try db.getCard(id: card.id), saved)
+            XCTAssertEqual(updates, [saved, item.card, saved])
+            try store.deleteNote()
+            XCTAssertNil(try db.getCard(id: card.id))
+            XCTAssertNil(try db.reviewItem(cardId: card.id))
+            XCTAssertNil(try db.getCard(id: child.id)?.groupNoteId)
+            XCTAssertTrue(try db.linksForTopic(id: topic.id).isEmpty)
+            XCTAssertTrue(try db.memberships(of: card.id).isEmpty)
+            store.undo()
+            XCTAssertNil(store.error)
+            XCTAssertEqual(try db.getCard(id: card.id), saved)
+            XCTAssertEqual(try db.getCard(id: child.id)?.groupNoteId, card.id)
+            XCTAssertEqual(try db.getCard(id: neighbor.id)?.mindLinks, [card.id])
+            XCTAssertEqual(try db.reviewItem(cardId: card.id), review)
+            XCTAssertEqual(try db.memberships(of: card.id), decks)
+            XCTAssertEqual(try db.linksForTopic(id: topic.id), [link])
+            store.redo()
+            XCTAssertNil(try db.getCard(id: card.id))
+            XCTAssertEqual(deletions, [card.id, card.id])
+            XCTAssertEqual(store.graphRevision, 6)
+        }
+    }
+
+    func testDistillationAndDirectTitleConversionRoundTrip() async throws {
+        let store = try workspace()
+        let db = store.database
+        let topic = Topic(title: "Journal")
+        try db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, highlightText: "Excerpt")
+        try db.insertCard(card)
+        await store.refresh().value
+        let item = try XCTUnwrap(store.excerpts.first)
+        store.editStudy(item)
+        store.convert(to: .literature)
+        let draft = try XCTUnwrap(store.draft)
+        XCTAssertThrowsError(try store.save(draft))
+        draft.note.title = "Reading keeps a thought alive"
+        try store.save(draft)
+        XCTAssertEqual(store.mode, .literature)
+        store.undo()
+        XCTAssertEqual(try db.getCard(id: card.id), item.card)
+        store.redo()
+        XCTAssertEqual(try db.getCard(id: card.id)?.title, "Reading keeps a thought alive")
+        store.undo()
+        await store.show(.distill(item.card))?.value
+        let distilled = try XCTUnwrap(store.draft)
+        distilled.note.title = "One paragraph can change everything"
+        try store.save(distilled)
+        let saved = try db.getCard(id: card.id)
+        XCTAssertEqual(saved?.title, distilled.note.title)
+        XCTAssertTrue(try db.studyLiteratureCards(offset: 0, limit: 10).items.isEmpty)
+        store.undo()
+        XCTAssertEqual(try db.getCard(id: card.id), item.card)
+        XCTAssertNil(try db.getZettelNote(id: distilled.id))
+        store.redo()
+        XCTAssertEqual(try db.getCard(id: card.id), saved)
+        XCTAssertEqual(try db.getZettelNote(id: distilled.id), distilled.saved)
+    }
+
+    func testNoteHistoryRestoresMetadataLinksAndFTS() async throws {
+        for kind in [ZettelNoteKind.permanent, .literature] {
+            let store = try workspace()
+            let db = store.database
+            let target = ZettelNote(kind: .permanent, title: "A link needs a destination")
+            try db.saveZettelNote(target)
+            let first = try store.capture("Original")
+            store.undo()
+            XCTAssertNil(try db.getZettelNote(id: first.id))
+            store.redo()
+            XCTAssertEqual(try db.getZettelNote(id: first.id), first)
+            store.open(first.id)
+            store.convert(to: kind)
+            let draft = try XCTUnwrap(store.draft)
+            draft.note.title = "A durable piece of writing"
+            draft.note.extraOrgMetadata = "Test metadata"
+            draft.note.tags = ["test"]
+            draft.append(ZettelLinkSyntax.orgLink(id: target.id, label: "target"))
+            try store.save(draft)
+            let converted = try XCTUnwrap(draft.saved)
+            store.undo()
+            XCTAssertEqual(try db.getZettelNote(id: first.id), first)
+            store.redo()
+            XCTAssertEqual(try db.getZettelNote(id: first.id), converted)
+            let edited = try XCTUnwrap(store.draft)
+            edited.append("Cinnamon")
+            try store.save(edited)
+            let saved = edited.saved
+            store.undo()
+            XCTAssertEqual(try db.getZettelNote(id: first.id), converted)
+            store.redo()
+            try store.deleteNote()
+            XCTAssertTrue(try db.searchAllZettelNotes(query: "cinnamon").isEmpty)
+            store.undo()
+            XCTAssertEqual(try db.searchAllZettelNotes(query: "cinnamon").first, saved)
+            XCTAssertEqual(try db.backlinks(forZettelId: target.id).first?.sourceId, first.id)
+            store.redo()
+            XCTAssertNil(try db.getZettelNote(id: first.id))
+        }
+    }
+
+    func testProjectHistoryAndFailedReplayAreAtomic() async throws {
+        let store = try workspace()
+        let db = store.database
+        var project = ZettelProject(name: "Draft")
+        try store.saveProject(project)
+        let original = try db.getZettelProject(id: project.id)
+        store.undo()
+        XCTAssertNil(try db.getZettelProject(id: project.id))
+        store.redo()
+        project.name = "Book"
+        try store.saveProject(project)
+        store.undo()
+        XCTAssertEqual(try db.getZettelProject(id: project.id), original)
+        store.redo()
+        let one = ZettelNote(kind: .project, body: "First", projectId: project.id)
+        let two = ZettelNote(kind: .project, body: ZettelLinkSyntax.orgLink(id: one.id, label: "First"), projectId: project.id)
+        try db.saveZettelNote(one)
+        try db.saveZettelNote(two)
+        let notes = try db.zettelNotes(projectId: project.id)
+        try store.deleteProject(project)
+        XCTAssertTrue(try db.zettelNotes(projectId: project.id).isEmpty)
+        try db.execute("CREATE TRIGGER fail_link BEFORE INSERT ON zettel_links BEGIN SELECT RAISE(ABORT,'stop'); END")
+        store.undo()
+        XCTAssertNotNil(store.error)
+        XCTAssertTrue(store.canUndo)
+        XCTAssertNil(try db.getZettelProject(id: project.id))
+        try db.execute("DROP TRIGGER fail_link")
+        store.error = nil
+        store.undo()
+        XCTAssertEqual(try db.getZettelProject(id: project.id)?.name, "Book")
+        XCTAssertEqual(try db.zettelNotes(projectId: project.id), notes)
+        XCTAssertEqual(try db.forwardLinks(forZettelId: two.id).first?.targetId, one.id)
+        store.redo()
+        XCTAssertTrue(try db.zettelNotes(projectId: project.id).isEmpty)
+    }
+
+    func testHistoryLimitAndDivergingEdits() async throws {
+        let store = try workspace()
+        for index in 0...100 { try store.capture("Thought \(index)") }
+        for _ in 0..<100 { store.undo() }
+        XCTAssertFalse(store.canUndo)
+        XCTAssertTrue(store.canRedo)
+        XCTAssertEqual(try store.database.zettelNotes(kind: .fleeting).map(\.body), ["Thought 0"])
+        try store.capture("Different")
+        XCTAssertFalse(store.canRedo)
+    }
+
+    func testLargeStudyLibrarySchedulesWorkWithoutBlockingTheMainThread() async throws {
+        let store = try workspace()
+        let db = store.database
+        try await Task.detached {
+            let topic = Topic(title: "Large library")
+            try db.transaction {
+                try db.insertTopic(topic)
+                for index in 0..<4_000 {
+                    let title = index.isMultiple(of: 2) ? "Field notes support this idea" : ""
+                    try db.insertCard(NoteCard(topicId: topic.id, title: title,
+                        highlightText: "Observation number \(index)", startPage: index))
+                }
+            }
+        }.value
+        let clock = ContinuousClock()
+        let open = clock.measure { _ = store.refresh() }
+        let change = clock.measure { store.choose(.literature) }
+        let typing = clock.measure { store.searchAll("OBSERVATION"); store.searchAll("servation 399[89]") }
+        print("Notes with 4,000 cards, main-thread dispatch: open \(open), switch \(change), type \(typing)")
+        for duration in [open, change, typing] { XCTAssertLessThan(duration, .milliseconds(20)) }
+        await store.refresh().value
+        XCTAssertEqual(store.results.count, 2)
+        await store.searchAll("39[89][0-9]$").value
+        XCTAssertEqual(store.results.count, 20)
+        XCTAssertNil(store.nextExcerpt)
+        await store.searchAll("OBSERVATION").value
+        XCTAssertEqual(store.results.count, 64)
+        await store.loadExcerpts(offset: try XCTUnwrap(store.nextExcerpt)).value
+        XCTAssertEqual(Set(store.results.map(\.id)).count, 128)
+        await store.searchAll("").value
+        XCTAssertEqual(store.results.count, 64)
+        XCTAssertTrue(store.excerpts.allSatisfy { !$0.card.title.isEmpty })
+    }
+
+    func testTooltipFlipsAndClampsAtWindowEdges() {
+        let size = CGSize(width: 260, height: 180)
+        for x: CGFloat in [0, 120, 239] {
+            for y: CGFloat in [0, 150] {
+                let button = CGRect(x: x, y: y, width: 20, height: 28)
+                let frame = TooltipContainerModifier.labelFrame(for: "Undo Delete Study Card", button: button, size: size)
+                XCTAssertTrue(CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8).contains(frame))
+                XCTAssertEqual(y == 0 ? frame.minY : frame.maxY, y == 0 ? button.maxY + 8 : button.minY - 8)
+            }
+        }
+    }
 }

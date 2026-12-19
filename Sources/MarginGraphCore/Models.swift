@@ -440,7 +440,12 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
         while removedAny {
             removedAny = false
             let currentCards = result
+            // Isolated titles cannot own a document tree. Avoid traversing the
+            // entire notebook once per standalone note.
+            let parents = Set(currentCards.compactMap(\.groupNoteId))
             let candidates = currentCards.filter { card in
+                (parents.contains(card.id) || !card.mindLinks.isEmpty ||
+                 (card.mindPos?.x == 10000 && card.mindPos?.y == 10000)) &&
                 card.groupNoteId == nil && card.mapOrder == nil && !MindMapLayers.isAnchor(card) &&
                 card.highlightText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                 card.notesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&

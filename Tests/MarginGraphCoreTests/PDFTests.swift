@@ -1229,6 +1229,32 @@ final class PDFTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(ink.first), 8 * scale)
     }
 
+    func testBottomSidebarTooltipRendersAboveButtonInsideWindow() throws {
+        // Feed the same anchor that a hovered sidebar button publishes.
+        let host = NSHostingView(rootView: VStack(spacing: 0) {
+            Spacer()
+            Color.clear.frame(width: 36, height: 32)
+                .toolbarTooltipAnchor("Libraries and Settings")
+        }.frame(width: 240, height: 180, alignment: .leading)
+            .background(Color.white).tooltipContainer())
+        host.frame = CGRect(x: 0, y: 0, width: 240, height: 180)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let scale = bitmap.pixelsWide / 240
+        func ink(at y: Int) -> [Int] {
+            (0..<bitmap.pixelsWide).filter { x in
+                guard let color = bitmap.colorAt(x: x, y: y * scale) else { return false }
+                return color.alphaComponent > 0.9 && color.redComponent < 0.5
+            }
+        }
+        let label = ink(at: 128)
+        XCTAssertGreaterThan(label.count, 50 * scale)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(label.first), 8 * scale)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(label.last), 232 * scale)
+        XCTAssertTrue(ink(at: 155).isEmpty)
+    }
+
     func testToolbarTooltipsStayInsideNarrowPanes() {
         let tools = MarginNotePDFTool.allCases.map(\.tooltipTitle)
         XCTAssertEqual(Set(tools).count, tools.count)
@@ -1236,7 +1262,7 @@ final class PDFTests: XCTestCase {
             XCTAssertFalse(title.isEmpty)
             for x: CGFloat in [-12, 93, 204] {
                 let button = CGRect(x: x, y: 8, width: 34, height: 28)
-                let frame = TooltipContainerModifier.labelFrame(for: title, button: button, width: 220)
+                let frame = TooltipContainerModifier.labelFrame(for: title, button: button, size: CGSize(width: 220, height: 240))
                 XCTAssertGreaterThanOrEqual(frame.minX, 8)
                 XCTAssertLessThanOrEqual(frame.maxX, 212)
                 XCTAssertGreaterThan(frame.minY, button.maxY)

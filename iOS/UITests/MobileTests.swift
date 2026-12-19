@@ -15,6 +15,100 @@ final class MobileTests: XCTestCase {
     }
   }
 
+  func testZettelLiteratureSearchAndHistory() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle"]
+    app.launch()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), name + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame) && button.isHittable, name + app.debugDescription)
+      button.tap()
+    }
+    func row(_ title: String) -> XCUIElement {
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+    }
+    tap("library-Notes")
+    tap("Literature")
+    var edge: CGFloat = 0
+    for name in ["Fleeting", "Literature", "Permanent", "Projects"] {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame))
+      XCTAssertGreaterThanOrEqual(button.frame.minX, edge)
+      edge = button.frame.maxX
+    }
+    XCTAssertFalse(app.buttons["notesUndo"].isEnabled)
+    let observation = "We learn from field observations"
+    XCTAssertTrue(row(observation).waitForExistence(timeout: 8), app.debugDescription)
+    captureNotebookShelf("Literature rows")
+    row(observation).tap()
+    XCTAssertTrue(app.buttons["Jump to Study Card"].waitForExistence(timeout: 6))
+    XCTAssertEqual(app.textFields["Abstract"].firstMatch.value as? String, observation)
+    captureNotebookShelf("Study editor in Notes")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    XCTAssertTrue(app.buttons["New Literature"].waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertEqual(app.textFields["Abstract"].firstMatch.value as? String, observation)
+    captureNotebookShelf("Wide Study editor")
+    tap("New Literature")
+    let field = app.textFields["Abstract"].firstMatch
+    let title = "Notebook ideas become durable memories"
+    field.tap()
+    field.typeText(title)
+    tap("Save")
+    if app.buttons["Note list"].exists { tap("Note list") }
+    XCTAssertTrue(row(title).waitForExistence(timeout: 6), app.debugDescription)
+    tap("notesUndo")
+    XCTAssertTrue(row(title).waitForNonExistence(timeout: 6))
+    tap("notesRedo")
+    XCTAssertTrue(row(title).waitForExistence(timeout: 6))
+    XCUIDevice.shared.orientation = .portrait
+    tap("Fleeting")
+    tap("Search All Notes")
+    let search = app.textFields["Search all notes"].firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 6))
+    search.typeText("DURABLE mem.*es")
+    XCTAssertTrue(row(title).waitForExistence(timeout: 6), app.debugDescription)
+    captureNotebookShelf("All Notes results")
+    tap("Close Search")
+    tap("Search library")
+    let library = app.searchFields.firstMatch
+    XCTAssertTrue(library.waitForExistence(timeout: 6))
+    library.tap()
+    library.typeText("durable")
+    XCTAssertTrue(row(title).waitForExistence(timeout: 8), app.debugDescription)
+    captureNotebookShelf("Library search notes")
+    row(title).tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertEqual(field.value as? String, title)
+  }
+
+  func testZettelStudyRowDeletion() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle"]
+    app.launch()
+    app.buttons["library-Notes"].firstMatch.tap()
+    app.buttons["Literature"].firstMatch.tap()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'We learn from field observations'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
+    row.press(forDuration: 0.8)
+    let menu = app.buttons["Delete Study Card"].firstMatch
+    XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(menu.frame))
+    XCTAssertFalse(app.textFields["Abstract"].exists, app.debugDescription)
+    captureNotebookShelf("Study row menu")
+    menu.tap()
+    app.alerts.firstMatch.buttons["Delete"].tap()
+    XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+    app.buttons["notesUndo"].firstMatch.tap()
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    app.buttons["notesRedo"].firstMatch.tap()
+    XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+  }
+
   func testZettelGraph() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait

@@ -14,6 +14,14 @@ press **⇧⌘N** to capture and **⌘Return** to save.
   autosave after a short pause. Convert one to Permanent or Literature,
   enter a valid abstract and save. Under **Reading Excerpts**, open the
   source in Study, distill a Literature Note or promote a Permanent Note.
+- **Literature** shows literature notes and titled Study cards together.
+  Edit a Study card here or open an untitled Reading Excerpt in Fleeting.
+  Saving a valid abstract on an excerpt moves it into Literature. A
+  distilled Literature note takes its source card’s place in the list.
+- **Search All Notes** finds all four kinds and Study cards. Use spaces
+  between search terms or regular expressions. The library magnifier also
+  lists Zettel notes. Undo and Redo in Notes keep up to 100 changes for
+  the current library. Long-press a row to delete it with confirmation.
 - In **Reference**, select an entry and use **New Literature Note** below
   Study. Tap the citation in Notes to return to the matching bibliography.
   Use the pencil to change the key.

@@ -73,6 +73,7 @@ public struct MarginNoteSidebar: View {
                     .frame(width: MarginNoteTheme.sidebarWidth - 8, height: 44)
             }
             .buttonStyle(.plain)
+            .appTooltip("Search")
             .padding(.top, 28)
 
             Button(action: onCapture) {
@@ -82,7 +83,7 @@ public struct MarginNoteSidebar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Quick Fleeting Capture")
-            .help("Quick Fleeting Capture (⇧⌘N)")
+            .appTooltip("Quick Fleeting Capture (⇧⌘N)")
 
             Spacer()
 
@@ -106,6 +107,7 @@ public struct MarginNoteSidebar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .appTooltip("Help")
                 .onHover { isHoveringHelp = $0 }
 
                 Button {
@@ -121,6 +123,7 @@ public struct MarginNoteSidebar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .appTooltip("Libraries and Settings")
                 .onHover { isHoveringSettings = $0 }
             }
             .padding(.bottom, 16)
@@ -137,6 +140,7 @@ public struct MarginNoteSidebar: View {
             ShelfTabLabel(tab: tab, isSelected: isSelected)
         }
         .buttonStyle(.plain)
+        .appTooltip(tab.rawValue)
     }
 }
 
@@ -213,7 +217,7 @@ public struct SidebarActionCardView: View {
                     .background(hoveredItem == "back" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).appTooltip("Back to Libraries")
                 .onHover { hoveredItem = $0 ? "back" : nil }
 
                 Divider()
@@ -265,7 +269,7 @@ public struct SidebarActionCardView: View {
                                     .background(hoveredItem == "lib_\(entry.id)" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.plain).appTooltip(entry.displayName)
                                 .disabled(isCurrent)
                                 .onHover { hoveredItem = $0 ? "lib_\(entry.id)" : nil }
                             }
@@ -301,7 +305,7 @@ public struct SidebarActionCardView: View {
                                     .background(hoveredItem == path ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.plain).appTooltip(name)
                                 .disabled(isCurrent)
                                 .onHover { hoveredItem = $0 ? path : nil }
                             }
@@ -332,7 +336,7 @@ public struct SidebarActionCardView: View {
                                 .background(hoveredItem == "manage_in_sub" ? Color.secondary.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).appTooltip(LibraryCommand.manage.rawValue)
                             .onHover { hoveredItem = $0 ? "manage_in_sub" : nil }
                         }
                     }
@@ -348,7 +352,7 @@ public struct SidebarActionCardView: View {
                 } label: {
                     ShelfMenuLabel(title: LibraryCommand.backup.rawValue, icon: "folder.badge.gearshape", tint: .accentColor)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).appTooltip(LibraryCommand.backup.rawValue)
 
                 // Libraries Submenu (if any)
                 if !libraries.isEmpty || !recentBackupPaths.isEmpty {
@@ -359,7 +363,7 @@ public struct SidebarActionCardView: View {
                     } label: {
                         ShelfMenuLabel(title: "Libraries…", icon: "books.vertical", submenu: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).appTooltip("Libraries")
                 }
 
                 // Manage Libraries Button
@@ -372,7 +376,7 @@ public struct SidebarActionCardView: View {
                     } label: {
                         ShelfMenuLabel(title: LibraryCommand.manage.rawValue, icon: "gearshape")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).appTooltip(LibraryCommand.manage.rawValue)
                 }
 
                 // If currently viewing external database, option to switch back to default
@@ -385,7 +389,7 @@ public struct SidebarActionCardView: View {
                     } label: {
                         ShelfMenuLabel(title: "Switch to Default Library", icon: "house.fill", tint: .accentColor)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).appTooltip("Switch to Default Library")
                 }
 
                 Divider()
@@ -401,7 +405,7 @@ public struct SidebarActionCardView: View {
                     } label: {
                         ShelfMenuLabel(title: "Import Document…", icon: "square.and.arrow.down")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).appTooltip("Import Document")
                 }
 
                 // New Folder
@@ -414,7 +418,7 @@ public struct SidebarActionCardView: View {
                     } label: {
                         ShelfMenuLabel(title: "New Folder…", icon: "folder.badge.plus")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).appTooltip("New Folder")
                 }
 
                 if onImportDocument != nil || onCreateFolder != nil {
@@ -431,7 +435,7 @@ public struct SidebarActionCardView: View {
                 } label: {
                     ShelfMenuLabel(title: "Help & Feedback", icon: "questionmark.circle", tint: .secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).appTooltip("Help and Feedback")
             }
         }
         .padding(6)

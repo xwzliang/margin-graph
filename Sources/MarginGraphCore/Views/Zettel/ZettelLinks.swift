@@ -13,7 +13,7 @@ struct ZettelLinkPicker: View {
             HStack {
                 Text("Insert Note Link").font(.headline)
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).appTooltip("Cancel")
             }
             TextField("Search notes · regex", text: $query).textFieldStyle(.roundedBorder)
             if let error { Text(error).foregroundStyle(.red) }
@@ -28,6 +28,7 @@ struct ZettelLinkPicker: View {
                             draft.append(ZettelLinkSyntax.orgLink(id: note.id, label: label))
                             dismiss()
                         } label: { ZettelRow(note: note) }.buttonStyle(.plain)
+                            .appTooltip("Insert Note Link").accessibilityLabel(note.title.isEmpty ? note.body : note.title)
                         Divider()
                     }
                 }
@@ -76,17 +77,26 @@ struct ZettelInspector: View {
                             Label(row.title, systemImage: row.card ? "arrow.triangle.branch" : "note.text")
                                 .multilineTextAlignment(.leading).lineLimit(3).padding(12)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).appTooltip(row.card ? "Open in Study" : "Open Note").accessibilityLabel(row.title)
                         Divider()
                     }
                 }
             }
         }
-        .task(id: Request(id: draft.id, updated: draft.saved?.updatedAt, backwards: store.backwards)) {
+        .task(id: Request(id: draft.id, updated: draft.saved?.updatedAt, backwards: store.backwards,
+                          body: draft.study == nil ? nil : draft.note.body, revision: store.graphRevision)) {
             rows = []
             do {
-                let result = try await Task.detached { [db = store.database, id = draft.id, back = store.backwards] in
-                    let links = try back ? db.backlinks(forZettelId: id) : db.forwardLinks(forZettelId: id)
+                let study = draft.study != nil
+                if study { try await Task.sleep(for: .milliseconds(150)) }
+                let result = try await store.database.zettelRead { [id = draft.id, note = draft.note, back = store.backwards] db in
+                    if study && back {
+                        return try db.zettelNotesLinkedToCard(cardId: id).map {
+                            Row(id: $0.id, title: $0.title.isEmpty ? String($0.body.prefix(100)) : $0.title, card: false)
+                        }
+                    }
+                    let links = try study ? ZettelLinkSyntax.links(in: note) :
+                        back ? db.backlinks(forZettelId: id) : db.forwardLinks(forZettelId: id)
                     return try links.map { link in
                         let target = back ? link.sourceId : link.targetId
                         if link.targetKind == .card {
@@ -96,7 +106,7 @@ struct ZettelInspector: View {
                         let title = note?.title ?? link.label
                         return Row(id: target, title: title.isEmpty ? String((note?.body ?? "").prefix(100)) : title, card: false)
                     }
-                }.value
+                }
                 if !Task.isCancelled { rows = result }
             } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
         }
@@ -106,5 +116,7 @@ struct ZettelInspector: View {
         let id: UUID
         let updated: Date?
         let backwards: Bool
+        let body: String?
+        let revision: Int
     }
 }

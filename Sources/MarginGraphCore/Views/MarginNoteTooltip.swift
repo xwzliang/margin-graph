@@ -1,4 +1,5 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
 
 public struct TooltipContainerWidthEnvKey: EnvironmentKey {
@@ -15,12 +16,16 @@ public extension EnvironmentValues {
 public struct TooltipContainerModifier: ViewModifier {
     @State private var containerWidth: CGFloat = 0
 
-    static func labelFrame(for text: String, button: CGRect, width: CGFloat) -> CGRect {
-        let padding: CGFloat = 8
+    static func labelFrame(for text: String, button: CGRect, size containerSize: CGSize) -> CGRect {
+        let padding = max(0, min(8, containerSize.width / 2, containerSize.height / 2))
         let size = TooltipLabel.size(for: text)
-        let labelWidth = min(ceil(size.width), max(0, width - 2 * padding))
-        let x = min(max(padding, button.midX - labelWidth / 2), width - padding - labelWidth)
-        return CGRect(x: x, y: button.maxY + padding, width: labelWidth, height: ceil(size.height))
+        let width = min(ceil(size.width), max(0, containerSize.width - 2 * padding))
+        let height = min(ceil(size.height), max(0, containerSize.height - 2 * padding))
+        let x = min(max(padding, button.midX - width / 2), containerSize.width - padding - width)
+        let below = button.maxY + padding
+        let bottom = containerSize.height - padding - height
+        let y = below <= bottom ? below : min(bottom, button.minY - padding - height)
+        return CGRect(x: x, y: max(padding, y), width: width, height: height)
     }
 
     public func body(content: Content) -> some View {
@@ -33,14 +38,21 @@ public struct TooltipContainerModifier: ViewModifier {
                 if let item {
                     GeometryReader { geometry in
                         let button = geometry[item.bounds]
-                        let frame = Self.labelFrame(for: item.text, button: button, width: geometry.size.width)
+                        // Reader toolbars host this overlay on the top strip alone.
+                        // Paint over the next row, still clamped to the window.
+                        let strip = geometry.size.height <= 60
+                        let origin = strip ? geometry.frame(in: .global).minY : 0
+                        let height = strip ? (NSApp.keyWindow?.contentView?.bounds.height ?? 900) : geometry.size.height
+                        let frame = Self.labelFrame(for: item.text, button: button.offsetBy(dx: 0, dy: origin),
+                                                    size: CGSize(width: geometry.size.width, height: height))
                         TooltipLabel(text: item.text)
-                            .frame(width: frame.width)
-                            .offset(x: frame.minX, y: frame.minY)
+                            .frame(width: frame.width, height: frame.height)
+                            .offset(x: frame.minX, y: frame.minY - origin)
                     }
                     .allowsHitTesting(false)
                 }
             }
+            .transformPreference(HoveredTooltip.self) { $0 = nil }
     }
 }
 
@@ -80,7 +92,7 @@ private struct TooltipLabel: View {
     }
 
     var body: some View {
-        Text(text)
+        Text(verbatim: text).lineLimit(1)
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(Color.white)
             .padding(.horizontal, 9)
@@ -207,5 +219,20 @@ public struct EnlargedHitTargetModifier: ViewModifier {
         content
             .frame(width: width, height: height)
             .contentShape(Rectangle())
+    }
+}
+#else
+public extension View {
+    func tooltipContainer() -> some View { self }
+}
+#endif
+
+public extension View {
+    func appTooltip(_ text: String) -> some View {
+        #if os(macOS)
+        marginNoteTooltip(text).help(text).accessibilityLabel(text)
+        #else
+        accessibilityLabel(text)
+        #endif
     }
 }

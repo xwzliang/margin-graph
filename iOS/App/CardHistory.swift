@@ -1,5 +1,4 @@
 import Foundation
-import SQLite3
 
 // A swatch belongs to the same history whether it came from the map or a
 // saved PDF selection. Only the color participates in conflict detection.
@@ -205,34 +204,6 @@ struct MapCardEdit {
           }
         }
       }
-    }
-  }
-}
-
-extension Database {
-  // Memberships cascade on delete. Review schedules survive independently.
-  func memberships(of id: UUID) throws -> [UUID: Double] {
-    try withStatement("SELECT deck_id, created_at FROM deck_cards WHERE card_id=?") { statement in
-      bind(id.uuidString, to: 1, in: statement)
-      var result: [UUID: Double] = [:]
-      while true {
-        let status = sqlite3_step(statement)
-        if status == SQLITE_DONE { return result }
-        guard status == SQLITE_ROW, let deck = text(statement, 0).flatMap(UUID.init(uuidString:)) else {
-          throw DatabaseError.sqlite("Could not read the note’s decks.")
-        }
-        result[deck] = sqlite3_column_double(statement, 1)
-      }
-    }
-  }
-
-  func restoreMembership(card: UUID, deck: UUID, date: Double) throws {
-    guard try getDeck(id: deck) != nil else { throw DatabaseError.open("This deck is no longer available.") }
-    try withStatement("INSERT INTO deck_cards(deck_id, card_id, created_at) VALUES(?,?,?)") { statement in
-      bind(deck.uuidString, to: 1, in: statement)
-      bind(card.uuidString, to: 2, in: statement)
-      bind(date, to: 3, in: statement)
-      try requireDone(statement)
     }
   }
 }
