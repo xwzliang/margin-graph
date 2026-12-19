@@ -276,7 +276,7 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 26
+    private static let currentSchemaVersion: Int32 = 28
 
     /// Returns true only when a separate connection must finish the index.
     @discardableResult
@@ -288,8 +288,8 @@ public final class Database: @unchecked Sendable {
             }
         }
         if version >= Self.currentSchemaVersion { return false }
-        let pendingIndex = deferCatalogIndex && version != 24
-        if pendingIndex && version == 25 { return true }
+        let pendingIndex = deferCatalogIndex && version != 24 && version != 26
+        if pendingIndex && version == 27 { return true }
 
         if version < 6 { try initializeLegacySchema(from: version) }
         try execute("""
@@ -346,6 +346,9 @@ public final class Database: @unchecked Sendable {
                 """)
             if version < 19 { try createZettelSchema() }
             if version < 20 { try createStudySearchIndex() }
+            if try !hasColumn("outline", in: "zettel_projects") {
+                try execute("ALTER TABLE zettel_projects ADD COLUMN outline TEXT;")
+            }
             try execute("""
                 CREATE TABLE IF NOT EXISTS zettel_reviews(
                     note_id TEXT PRIMARY KEY REFERENCES zettel_notes(id) ON DELETE CASCADE,
@@ -365,7 +368,7 @@ public final class Database: @unchecked Sendable {
                     CREATE INDEX IF NOT EXISTS idx_cards_title ON cards(title COLLATE NOCASE,id);
                     """)
             }
-            try execute("PRAGMA user_version = \(pendingIndex ? 25 : Self.currentSchemaVersion);")
+            try execute("PRAGMA user_version = \(pendingIndex ? 27 : Self.currentSchemaVersion);")
         }
         return pendingIndex
     }

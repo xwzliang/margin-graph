@@ -143,10 +143,14 @@ final class ZettelWorkspaceTests: XCTestCase {
         XCTAssertEqual(store.draft?.id, p.id)
         store.choose(.projects)
         await store.refresh().value
-        XCTAssertEqual(store.counts[project.id], 2)
+        // The project still owns two working notes. The manuscript also includes
+        // the permanent note linked by the draft, without transferring ownership.
+        XCTAssertEqual(try db.zettelNotes(projectId: project.id).count, 2)
+        XCTAssertEqual(store.counts[project.id], 3)
         XCTAssertEqual(store.projects.first?.name, "Book")
         try store.deleteProject(project)
         XCTAssertNil(try db.getZettelNote(id: draft.id))
+        XCTAssertNotNil(try db.getZettelNote(id: p.id))
         XCTAssertNotNil(try db.getZettelNote(id: excluded.id))
     }
 
@@ -757,5 +761,47 @@ extension ZettelWorkspaceTests {
         let task = Task { try await QuickMatch.search("migration", database: db) }
         task.cancel()
         do { _ = try await task.value; XCTFail("Cancelled search returned results") } catch is CancellationError {}
+    }
+}
+
+extension ZettelWorkspaceTests {
+    func testOutlineOrderHistoryAndManuscripts() throws {
+        let store = try workspace()
+        let db = store.database
+        let project = ZettelProject(name: "Fieldwork")
+        try db.saveZettelProject(project)
+        try db.execute("ALTER TABLE zettel_projects DROP COLUMN outline; PRAGMA user_version=26")
+        try db.initializeSchema()
+        let source = ZettelNote(kind: .literature, title: "Survey methods affect the final estimate",
+                                body: "A field journal.", tags: ["field"], citationKey: "Lee2026",
+                                pageOrLocation: "p. 2", excerpt: "North\nSouth")
+        let intro = ZettelNote(kind: .project, title: "Methods", body: "See [[id:\(source.id)]].", projectId: project.id)
+        try db.saveZettelNote(source)
+        try db.saveZettelNote(intro)
+        func saved() throws -> ZettelProject { try XCTUnwrap(db.getZettelProject(id: project.id)) }
+        func ids() throws -> [UUID] { try db.outlineNotes(saved()).map(\.id) }
+        let initial = try saved()
+        XCTAssertNil(initial.outline)
+        XCTAssertEqual(try db.zettelProjectCounts()[project.id], 2)
+        XCTAssertEqual(try db.zettelProjectCounts(tag: "field")[project.id], 1)
+        let original = try ids()
+        try store.updateOutline(initial, order: original.reversed())
+        XCTAssertEqual(try ids(), original.reversed())
+        XCTAssertThrowsError(try store.updateOutline(initial, order: original))
+        store.undo()
+        XCTAssertEqual(try ids(), original)
+        store.redo()
+        XCTAssertEqual(try ids(), original.reversed())
+        try store.updateOutline(saved(), order: [intro.id], removing: source.id)
+        XCTAssertEqual(try ids(), [intro.id])
+        XCTAssertNotNil(try db.getZettelNote(id: source.id))
+        store.undo()
+        XCTAssertEqual(try ids(), original.reversed())
+        let md = Manuscript(title: project.name, notes: [intro, source], format: .markdown).text
+        XCTAssertTrue(md.hasPrefix("# Fieldwork\n\n## Methods\n\nSee \(source.title).\n\n## \(source.title)"))
+        XCTAssertTrue(md.hasSuffix("[@Lee2026, p. 2]\n\n> North\n> South\n\nA field journal.\n"))
+        let org = Manuscript(title: project.name, notes: [source, intro], format: .org).text
+        XCTAssertTrue(org.hasPrefix("#+title: Fieldwork\n\n* \(source.title)\n\n[cite:@Lee2026, p. 2]"))
+        XCTAssertTrue(org.contains("#+begin_quote\nNorth\nSouth\n#+end_quote\n\nA field journal.\n\n* Methods"))
     }
 }

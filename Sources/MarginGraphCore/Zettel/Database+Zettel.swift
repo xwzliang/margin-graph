@@ -150,20 +150,27 @@ extension Database {
 
     func writeZettelProject(_ project: ZettelProject) throws {
         try withStatement("""
-            INSERT INTO zettel_projects(id,name,created_at,updated_at) VALUES(?,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at
+            INSERT INTO zettel_projects(id,name,created_at,updated_at,outline) VALUES(?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at,outline=excluded.outline
             """) { statement in
             bind(project.id.uuidString, to: 1, in: statement)
             bind(project.name, to: 2, in: statement)
             bind(project.createdAt.timeIntervalSince1970, to: 3, in: statement)
             bind(project.updatedAt.timeIntervalSince1970, to: 4, in: statement)
+            if let outline = project.outline {
+                bind(String(decoding: try JSONEncoder().encode(outline), as: UTF8.self), to: 5, in: statement)
+            }
             try requireDone(statement)
         }
     }
 
     private func decodeProject(_ row: OpaquePointer) throws -> ZettelProject {
-        try ZettelProject(id: zettelID(row, 0), name: text(row, 1) ?? "",
-                          createdAt: zettelDate(row, 2), updatedAt: zettelDate(row, 3))
+        var project = try ZettelProject(id: zettelID(row, 0), name: text(row, 1) ?? "",
+                                        createdAt: zettelDate(row, 2), updatedAt: zettelDate(row, 3))
+        if let json = text(row, 4) {
+            project.outline = try JSONDecoder().decode(ZettelProject.Outline.self, from: Data(json.utf8))
+        }
+        return project
     }
 
     public func getZettelProject(id: UUID) throws -> ZettelProject? {
@@ -174,10 +181,33 @@ extension Database {
         try zettelRows("SELECT * FROM zettel_projects ORDER BY name COLLATE NOCASE", decode: decodeProject)
     }
 
+    // Keep list badges and exports consistent, even if a source was deleted.
+    private static let outlineMembers = """
+        SELECT project_id AS owner, id AS member FROM zettel_notes WHERE project_id IS NOT NULL
+        UNION SELECT n.project_id,l.target_id FROM zettel_notes n JOIN zettel_links l ON l.source_id=n.id
+            WHERE n.project_id IS NOT NULL AND l.target_kind='zettel'
+        UNION SELECT p.id,j.value FROM zettel_projects p,json_each(p.outline,'$.order') j
+        EXCEPT SELECT p.id,j.value FROM zettel_projects p,json_each(p.outline,'$.omitted') j
+        """
+
+    func outlineNotes(_ project: ZettelProject) throws -> [ZettelNote] {
+        let items = try notes(where: "id IN (SELECT member FROM (\(Self.outlineMembers)) WHERE owner=?)",
+                              [project.id.uuidString])
+        var rank = [UUID: Int]()
+        for (index, id) in (project.outline?.order ?? []).enumerated() { rank[id] = index }
+        return items.sorted {
+            let a = rank[$0.id, default: .max], b = rank[$1.id, default: .max]
+            if a != b { return a < b }
+            if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
     public func zettelProjectCounts(tag: String? = nil) throws -> [UUID: Int] {
         let condition = tag == nil ? "" : "AND id IN (SELECT owner FROM (\(Self.tagRows("zettel_notes"))) WHERE tag=? COLLATE NOCASE)"
         let rows: [(UUID, Int)] = try zettelRows("""
-            SELECT project_id, count(*) FROM zettel_notes WHERE project_id IS NOT NULL \(condition) GROUP BY project_id
+            SELECT owner, count(*) FROM (\(Self.outlineMembers)) JOIN zettel_notes ON member=id
+            WHERE 1 \(condition) GROUP BY owner
             """, tag.map { [$0] } ?? []) { row in
             try (zettelID(row, 0), Int(sqlite3_column_int64(row, 1)))
         }

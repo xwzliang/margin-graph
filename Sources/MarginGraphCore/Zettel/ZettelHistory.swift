@@ -229,10 +229,15 @@ extension Database {
         }
     }
 
-    func editProject(_ project: ZettelProject, deleting: Bool) throws -> ZettelChange {
+    func editProject(_ project: ZettelProject, deleting: Bool, expected: ZettelProject? = nil) throws -> ZettelChange {
         try transaction(immediate: true) {
             let current = try getZettelProject(id: project.id)
-            var change = ZettelChange(name: deleting ? "Delete Project" : current == nil ? "Create Project" : "Rename Project")
+            if let expected, current != expected { throw ZettelChange.conflict }
+            var project = project
+            // A rename sheet may predate an outline edit on a second device.
+            if expected == nil, let current { project.outline = current.outline }
+            let edit = current?.outline != project.outline ? "Edit Outline" : "Rename Project"
+            var change = ZettelChange(name: deleting ? "Delete Project" : current == nil ? "Create Project" : edit)
             change.before.project = current
             if deleting {
                 guard current != nil else { throw ZettelChange.conflict }

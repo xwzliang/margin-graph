@@ -22,6 +22,7 @@ public struct ZettelWorkspace: View {
     @State private var expanded = true
     @State private var project: ZettelProject?
     @State private var removing: ZettelProject?
+    @State private var outline: ZettelProject?
 
     public init(store: ZettelWorkspaceStore, isSearchPresented: Binding<Bool>, searchQuery: Binding<String>,
                 openCard: @escaping (UUID) -> Void, pick: @escaping (Bool) -> Void,
@@ -186,6 +187,9 @@ public struct ZettelWorkspace: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { store.run { try store.deleteProject(item) } }
         } message: { Text($0.name) }
+        .sheet(item: $outline) { item in
+            ProjectOutline(store: store, projectID: item.id)
+        }
         .sheet(item: $project) { item in ProjectForm(store: store, project: item) }
         .sheet(isPresented: Binding(get: { store.report != nil }, set: { if !$0 { store.report = nil } })) {
             if let report = store.report {
@@ -349,10 +353,16 @@ public struct ZettelWorkspace: View {
             if isSearchPresented { searchBar }
             if !store.searching {
                 if store.mode == .projects, store.projectID != nil {
-                    Button { store.choose(.projects) } label: {
-                        Label(store.projects.first { $0.id == store.projectID }?.name ?? "All Projects",
-                              systemImage: "chevron.left").lineLimit(1)
-                    }.buttonStyle(.plain).frame(minHeight: 44).padding(.horizontal).accessibilityLabel("All Projects")
+                    HStack {
+                        Button { store.choose(.projects) } label: {
+                            Label(store.projects.first { $0.id == store.projectID }?.name ?? "All Projects",
+                                  systemImage: "chevron.left").lineLimit(1)
+                        }.buttonStyle(.plain).frame(minHeight: 44).accessibilityLabel("All Projects")
+                        Spacer()
+                        ZettelTool("Project Outline", "list.number") {
+                            outline = store.projects.first { $0.id == store.projectID }
+                        }
+                    }.padding(.horizontal)
                 }
                 if !isSearchPresented && (store.mode == .permanent || store.projectID != nil) {
                     TextField("Search notes · regex", text: Binding(get: { store.query }, set: { store.search($0) }))
@@ -423,6 +433,7 @@ public struct ZettelWorkspace: View {
                                     Text("\(store.counts[item.id, default: 0])").foregroundStyle(.secondary)
                                 }.frame(minHeight: 48).contentShape(Rectangle())
                             }.buttonStyle(.plain)
+                            ZettelTool("Project Outline", "list.number") { outline = item }
                             ZettelTool("Rename Project", "pencil") { project = item }
                             ZettelTool("Delete Project", "trash") { removing = item }
                         }.padding(.leading, 14)

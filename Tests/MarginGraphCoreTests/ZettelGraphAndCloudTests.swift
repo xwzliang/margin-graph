@@ -108,7 +108,7 @@ final class ZettelGraphAndCloudTests: XCTestCase {
     func testVaultRoundTripAndConcurrentEdits() async throws {
         let server = VaultCloud()
         let (a, one) = try peer(server), (b, two) = try peer(server)
-        let project = ZettelProject(name: "Research")
+        var project = ZettelProject(name: "Research")
         try a.db.saveZettelProject(project)
         XCTAssertEqual(try a.catalog()[.zettelVault]?.title, "Zettelkasten Notes")
         let bytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
@@ -123,6 +123,8 @@ final class ZettelGraphAndCloudTests: XCTestCase {
         let inbox = ZettelNote(kind: .fleeting, body: "Something to revisit")
         let work = ZettelNote(kind: .project, body: link, projectId: project.id)
         for note in [book, idea, inbox, work] { try a.db.saveZettelNote(note, validate: false) }
+        project.outline = .init(order: [idea.id, work.id, book.id])
+        try a.db.saveZettelProject(project)
         try await one.select(.zettelVault)
         _ = try await one.sync()
         let catalog = try await two.sync()
@@ -133,6 +135,8 @@ final class ZettelGraphAndCloudTests: XCTestCase {
         XCTAssertTrue(download.refreshedZettel)
         XCTAssertTrue(download.downloaded.contains(.zettelVault))
         XCTAssertEqual(try b.db.zettelProjects(), try a.db.zettelProjects())
+        let remote = try XCTUnwrap(b.db.getZettelProject(id: project.id))
+        XCTAssertEqual(try b.db.outlineNotes(remote).map(\.id), [idea.id, work.id, book.id])
         XCTAssertEqual(try b.db.allZettelNotes(), try a.db.allZettelNotes())
         XCTAssertEqual(try b.db.forwardLinks(forZettelId: idea.id), try a.db.forwardLinks(forZettelId: idea.id))
         XCTAssertEqual(try b.db.backlinks(forZettelId: book.id), try a.db.backlinks(forZettelId: book.id))

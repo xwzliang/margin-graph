@@ -7,6 +7,14 @@ public enum ZettelNoteKind: String, Codable, CaseIterable, Hashable, Sendable {
 public struct ZettelProject: Codable, Hashable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
+
+    // Old vault records have no outline. Project notes and their outgoing
+    // links form the default membership until an explicit move or removal.
+    struct Outline: Codable, Hashable, Sendable {
+        var order: [UUID] = []
+        var omitted: [UUID] = []
+    }
+    var outline: Outline?
     public var createdAt: Date
     public var updatedAt: Date
 

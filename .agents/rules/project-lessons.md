@@ -5492,3 +5492,7 @@ file integrity even when an older catalog has the wrong count.
 ### Quick Switcher
 - Resolve library matches and their link titles in one cancellable read snapshot. Load the open bibliographies once per presentation, off the main actor, using the same active-file precedence as Open Citation.
 - Scope selection to the current database and query. Never execute an old selection when Return arrives during a new search. Route notes through the existing draft guard, books through the shelf reader, and sync through the attached cloud controller.
+
+### Project manuscripts
+- Schema 27 requires the optional project outline before the first vault read. Version 28 includes the deferred indexes. Decode absent outlines from older vaults and use one membership query for counts, preview cards and export.
+- Keep manuscript order and omissions on the project row. Removing an entry never deletes a source note or rewrites prose. Compare the saved project before applying a change so a stale sheet cannot replace a newer outline. Reload from a read snapshot after history replay or vault refresh.

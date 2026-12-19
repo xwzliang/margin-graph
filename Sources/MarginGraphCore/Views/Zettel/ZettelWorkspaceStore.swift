@@ -230,7 +230,7 @@ public final class ZettelWorkspaceStore {
         nextExcerpt = nil
         let savedID = afterSync ? draft?.saved?.id : nil
         let isStudy = draft?.study != nil
-        let task = Task { [weak self, database, scope = pageScope, query = listQuery, tag, sort] in
+        let task = Task { [weak self, database, scope = pageScope, query = listQuery, tag, sort, projectScope = projectID != nil] in
             do {
                 if debounce { try await Task.sleep(for: .milliseconds(150)) }
                 try Task.checkCancellation()
@@ -240,7 +240,7 @@ public final class ZettelWorkspaceStore {
                         if isStudy { list.study = try database.studyItems(ids: [savedID.uuidString]).first }
                         else { list.saved = try database.getZettelNote(id: savedID) }
                     }
-                    if scope == .all || scope == nil { list.projects = try database.zettelProjects() }
+                    if scope == .all || scope == nil || projectScope { list.projects = try database.zettelProjects() }
                     if let scope {
                         let page = try database.notesPage(scope, offset: 0, limit: scope == .quick ? -1 : 64,
                                                           query: query, tag: tag, sort: sort)
@@ -271,7 +271,7 @@ public final class ZettelWorkspaceStore {
                 self.notes = list.results.compactMap { $0.study == nil ? $0.note : nil }
                 self.excerpts = list.results.compactMap(\.study)
                 self.loading = nil
-                if scope == .all || scope == nil {
+                if scope == .all || scope == nil || projectScope {
                     self.projects = list.projects
                     self.counts = list.counts
                 }
@@ -722,6 +722,19 @@ public final class ZettelWorkspaceStore {
             draft = nil
             inspector = false
         }
+        refresh()
+    }
+
+    func updateOutline(_ project: ZettelProject, order: [UUID], removing id: UUID? = nil) throws {
+        var value = project
+        var outline = project.outline ?? .init()
+        outline.order = order
+        let members = Set(order)
+        outline.omitted.removeAll { members.contains($0) }
+        if let id { outline.omitted.append(id) }
+        value.outline = outline
+        value.updatedAt = Date()
+        _ = try record { try database.editProject(value, deleting: false, expected: project) }
         refresh()
     }
 

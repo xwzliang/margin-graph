@@ -13622,3 +13622,43 @@ extension MobileTests {
     XCTAssertFalse(search.exists)
   }
 }
+
+extension MobileTests {
+  func testProjectOutline() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-sampleZettelConnections", "-sampleOutline"]
+    app.launch()
+    func tap(_ title: String) {
+      let item = app.buttons[title].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), title + app.debugDescription)
+      XCTAssertTrue(item.isHittable && app.frame.contains(item.frame), title + app.debugDescription)
+      item.tap()
+    }
+    tap("library-Notes")
+    tap("Projects")
+    tap("Project Outline")
+    let titles = [
+      app.buttons.matching(NSPredicate(format: "label CONTAINS 'Permanent' AND label CONTAINS 'Seasons shape'")).firstMatch,
+      app.buttons.matching(NSPredicate(format: "label CONTAINS 'Introduction'")).firstMatch
+    ]
+    XCTAssertTrue(titles[1].waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertLessThan(titles[0].frame.minY, titles[1].frame.minY)
+    tap("Move Down")
+    XCTAssertGreaterThan(titles[0].frame.minY, titles[1].frame.minY)
+    tap("Undo")
+    XCTAssertLessThan(titles[0].frame.minY, titles[1].frame.minY)
+    tap("Redo")
+    tap("Project Actions")
+    XCTAssertTrue(app.buttons["Export Project as Markdown"].isHittable, app.debugDescription)
+    XCTAssertTrue(app.buttons["Export Project as Org Manuscript"].isHittable)
+    captureNotebookShelf("Project Actions")
+    tap("Project Actions")
+    tap("Remove from Project")
+    XCTAssertFalse(titles[1].exists)
+    tap("Undo")
+    XCTAssertTrue(titles[1].waitForExistence(timeout: 5))
+    titles[0].tap()
+    XCTAssertTrue(app.buttons["More Actions"].waitForExistence(timeout: 6), app.debugDescription)
+  }
+}

@@ -696,6 +696,12 @@ struct MobileApp: App {
               if CommandLine.arguments.contains("-sampleZettelConnections") {
                 let target = ZettelNote(kind: .permanent, title: "Seasons shape the migration of swallows")
                 try fixture.saveZettelNote(target)
+                if CommandLine.arguments.contains("-sampleOutline") {
+                  let project = ZettelProject(name: "Migration draft")
+                  try fixture.saveZettelProject(project)
+                  try fixture.saveZettelNote(ZettelNote(kind: .project, title: "Introduction",
+                    body: target.orgLink, projectId: project.id))
+                }
                 try fixture.saveZettelNote(ZettelNote(kind: .literature, title: "River surveys reveal seasonal change",
                   body: "Earlier surveys.\nFollow [[id:\(target.id)]] along the river.", citationKey: "River2026"))
               }
