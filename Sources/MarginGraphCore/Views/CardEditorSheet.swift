@@ -285,7 +285,7 @@ struct CardEditorPalette: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(MapCardToolbar.colorNames[index])
+        .appTooltip(MapCardToolbar.colorNames[index])
         .accessibilityAddTraits(selection == index ? .isSelected : [])
     }
 
@@ -360,7 +360,7 @@ struct CardEditorTags: View {
                                 .frame(minWidth: 44, minHeight: 44)
                                 #endif
                                 .contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityLabel("Remove tag " + tag)
+                            }.buttonStyle(.plain).appTooltip("Remove tag " + tag)
                         }
                     }
                 }.scrollIndicators(.hidden)

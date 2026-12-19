@@ -143,7 +143,7 @@ struct DocumentBibliographySheet: View {
                                         .font(.caption)
                                         #endif
                                         .foregroundStyle(.secondary)
-                                        .help(record.bibliography.path)
+                                        .hoverHint(record.bibliography.path)
                                     Text(record.entry.source)
                                         #if os(iOS)
                                         .font(.system(size: sourceSize, design: .monospaced))

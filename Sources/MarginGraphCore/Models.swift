@@ -291,6 +291,8 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
     public var mapOrder: Int?
     /// Digests of original PDF regions and comments coalesced into this card.
     public var importedPDFMarks: [String]?
+    /// Human-readable citation override. Never move a PDF or media anchor to edit this label.
+    public var citationLocation: String?
     public var mindPos: CGPoint?
     public var mindLinks: [UUID]
     public var isFolded: Bool

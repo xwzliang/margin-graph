@@ -1664,7 +1664,7 @@ extension MindMapTests {
         let first = NoteCard(topicId: topic.id, title: "First", startPage: 1)
         let last = NoteCard(topicId: topic.id, title: "Last", startPage: 9)
         for card in [first, last] { try db.insertCard(card) }
-        try db.execute("ALTER TABLE cards DROP COLUMN pdf_import_marks; ALTER TABLE cards DROP COLUMN map_order; PRAGMA user_version = 15;")
+        try db.execute("ALTER TABLE cards DROP COLUMN citation_location; ALTER TABLE cards DROP COLUMN pdf_import_marks; ALTER TABLE cards DROP COLUMN map_order; PRAGMA user_version = 15;")
         try db.initializeSchema()
         let cards = try db.cardsForTopic(id: topic.id)
         XCTAssertTrue(cards.allSatisfy { $0.mapOrder == nil })

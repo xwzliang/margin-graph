@@ -107,7 +107,7 @@ struct TypographyControls: View {
                             .frame(width: buttonSize.width, height: buttonSize.height)
                     }
                     .buttonStyle(.bordered)
-                    .accessibilityLabel("Decrease font size")
+                    .appTooltip("Decrease font size")
                     .disabled(options.fontSize <= 11)
 
                     Slider(
@@ -134,7 +134,7 @@ struct TypographyControls: View {
                             .frame(width: buttonSize.width, height: buttonSize.height)
                     }
                     .buttonStyle(.bordered)
-                    .accessibilityLabel("Increase font size")
+                    .appTooltip("Increase font size")
                     .disabled(options.fontSize >= 26)
                 }
             }

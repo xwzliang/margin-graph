@@ -50,7 +50,7 @@ struct ReferenceSearchBar<Field: View>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
-                .help("Clear search")
+                .hoverHint("Clear search")
             }
         }
         .padding(.leading, 7)

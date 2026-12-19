@@ -191,7 +191,7 @@ struct PDFSelectionCommands: View {
                 .toolbarHitTarget()
                 #endif
                 .accessibilityAddTraits(selectedColor == index ? .isSelected : [])
-                .accessibilityLabel(names[index] + " highlight")
+                .appTooltip(names[index] + " highlight")
                 .accessibilityIdentifier("pdf-selection-color-\(index)")
             }
         }
@@ -248,7 +248,7 @@ struct PDFSelectionCommands: View {
             Image(systemName: icon).font(.system(size: 12)).foregroundStyle(action == .delete ? Color(red: 0.95, green: 0.40, blue: 0.40) : .white.opacity(0.9))
                 .frame(width: max(iconWidth, minimum), height: height).contentShape(Rectangle())
         }
-        .accessibilityLabel(name).help(name)
+        .accessibilityLabel(name).hoverHint(name)
         #if os(macOS)
         .toolbarHitTarget()
         #endif
@@ -265,14 +265,13 @@ struct PDFEmphasisCommands: View {
         HStack(spacing: 5) {
             Button(action: research) { Text("Research").padding(.horizontal, 4).emphasisButtonTarget() }
                 .disabled(phrase.isEmpty)
-                .help("Research")
                 .accessibilityValue(phrase)
             Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 14)
             Button(action: delete) {
                 Image(systemName: "trash").padding(.horizontal, 4).emphasisButtonTarget(minWidth: 26)
             }
             .accessibilityLabel("Delete Emphasis")
-            .help("Delete Emphasis")
+            .hoverHint("Delete Emphasis")
         }
         .font(.system(size: PDFPassageStyle.fontSize, weight: .medium)).foregroundStyle(.white)
         .buttonStyle(.plain).fixedSize()

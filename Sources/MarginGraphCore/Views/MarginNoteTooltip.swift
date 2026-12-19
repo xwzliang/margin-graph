@@ -42,7 +42,11 @@ public struct TooltipContainerModifier: ViewModifier {
                         // Paint over the next row, still clamped to the window.
                         let strip = geometry.size.height <= 60
                         let origin = strip ? geometry.frame(in: .global).minY : 0
-                        let height = strip ? (NSApp.keyWindow?.contentView?.bounds.height ?? 900) : geometry.size.height
+                        // An offscreen hosting view has no window. Allow one adjacent row
+                        // there, as in a two-row reader toolbar.
+                        let window = NSApp.keyWindow ?? NSApp.mainWindow
+                        let height = strip ? (window?.contentView?.bounds.height ?? origin + 2 * geometry.size.height)
+                            : geometry.size.height
                         let frame = Self.labelFrame(for: item.text, button: button.offsetBy(dx: 0, dy: origin),
                                                     size: CGSize(width: geometry.size.width, height: height))
                         TooltipLabel(text: item.text)
@@ -102,7 +106,7 @@ private struct TooltipLabel: View {
                     .fill(Color(red: 0.22, green: 0.22, blue: 0.22).opacity(0.95))
                     .shadow(color: Color.black.opacity(0.25), radius: 3, y: 1.5)
             )
-            .fixedSize(horizontal: false, vertical: true)
+            .clipped()
             .allowsHitTesting(false)
     }
 }
@@ -119,9 +123,9 @@ public struct MarginNoteTooltipModifier: ViewModifier {
 
     private var windowBounds: CGRect {
         if let win = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && !$0.isMiniaturized }) {
-            return CGRect(origin: .zero, size: win.frame.size)
+            return CGRect(origin: .zero, size: win.contentView?.bounds.size ?? win.frame.size)
         }
-        return CGRect(x: 0, y: 0, width: 1440, height: 900)
+        return .zero
     }
 
     public static func computeOffsets(
@@ -183,11 +187,11 @@ public struct MarginNoteTooltipModifier: ViewModifier {
             button
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { buttonGlobalFrame = $0 }
                 .overlay(alignment: .bottom) {
-                    if visible {
-                        let shift = Self.computeOffsets(buttonFrame: buttonGlobalFrame, text: text, windowSize: windowBounds.size)
+                    if visible, buttonGlobalFrame != .zero {
+                        let frame = TooltipContainerModifier.labelFrame(for: text, button: buttonGlobalFrame, size: windowBounds.size)
                         TooltipLabel(text: text)
-                            .fixedSize()
-                            .offset(x: shift.x, y: shift.y)
+                            .frame(width: frame.width, height: frame.height)
+                            .offset(x: frame.midX - buttonGlobalFrame.midX, y: frame.maxY - buttonGlobalFrame.maxY)
                     }
                 }
         }
@@ -228,11 +232,17 @@ public extension View {
 #endif
 
 public extension View {
-    func appTooltip(_ text: String) -> some View {
+    /// Extra information for an already named control. Preserve its VoiceOver label.
+    func hoverHint(_ text: String) -> some View {
         #if os(macOS)
-        marginNoteTooltip(text).help(text).accessibilityLabel(text)
+        marginNoteTooltip(text)
         #else
-        accessibilityLabel(text)
+        self
         #endif
+    }
+
+    /// Icon-only controls keep a stable accessible name independent of the shortcut.
+    func appTooltip(_ title: String, shortcut: String? = nil) -> some View {
+        hoverHint(shortcut.map { title + " (" + $0 + ")" } ?? title).accessibilityLabel(title)
     }
 }

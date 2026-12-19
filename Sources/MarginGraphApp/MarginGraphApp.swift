@@ -333,6 +333,14 @@ final class AppModel: ObservableObject {
     }
 
     init() {
+        #if DEBUG
+        let started = ContinuousClock.now
+        defer {
+            if UserDefaults.standard.bool(forKey: "TraceStartup") {
+                NSLog("AppModel.init elapsed %@", String(describing: started.duration(to: .now)))
+            }
+        }
+        #endif
         database = try! Database()
         mediaStorage = try! MediaStorage()
         orgMirror.connect(database)
@@ -3400,7 +3408,7 @@ struct StudyWorkspaceView: View {
                     .enlargedHitTarget(width: 20, height: 26)
             }
             .buttonStyle(.plain)
-            .help("Collapse MindMap (Document Only)")
+            .hoverHint("Collapse MindMap (Document Only)")
         } trailing: {
             Button {
                 guard !isDraggingSplitDivider else { return }
@@ -3413,7 +3421,7 @@ struct StudyWorkspaceView: View {
                     .enlargedHitTarget(width: 20, height: 26)
             }
             .buttonStyle(.plain)
-            .help("Collapse Document (MindMap Only)")
+            .hoverHint("Collapse Document (MindMap Only)")
         }
         .onHover { inside in
             if inside {
@@ -3445,7 +3453,7 @@ struct StudyWorkspaceView: View {
         }
         .buttonStyle(.plain)
         .enlargedHitTarget(width: 32, height: 34)
-        .help("Restore Split View")
+        .hoverHint("Restore Split View")
         .onHover { inside in
             if inside {
                 NSCursor.pointingHand.set()
@@ -4204,6 +4212,11 @@ struct MarginGraphApp: App {
         .defaultSize(width: 1440, height: 920)
         .commands {
             CommandGroup(replacing: .newItem) {
+                if model.selectedMainTab == .notes && !model.isInStudyWorkspace {
+                    Button("New Note") { NotificationCenter.default.post(name: .notesNew, object: nil) }
+                        .keyboardShortcut("n", modifiers: .command)
+                        .disabled(model.isOpeningDatabase || model.capturingThought)
+                }
                 Button("Quick Fleeting Capture") { model.capturingThought = true }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                     .disabled(model.isOpeningDatabase || model.capturingThought)
@@ -4338,8 +4351,9 @@ struct MarginGraphApp: App {
 
             CommandMenu("Find") {
                 let notes = model.selectedMainTab == .notes && !model.isInStudyWorkspace
-                Button(notes ? "Search All Notes" : "Find in MindMap") {
-                    if notes { model.isShelfSearchPresented.toggle() }
+                Button(notes ? "Search All Notes" : model.isInStudyWorkspace ? "Find in MindMap" : "Search") {
+                    if notes { NotificationCenter.default.post(name: .notesFind, object: nil) }
+                    else if !model.isInStudyWorkspace { model.isShelfSearchPresented = true }
                     else { model.toggleMindMapSearch() }
                 }
                 .keyboardShortcut("f", modifiers: .command)

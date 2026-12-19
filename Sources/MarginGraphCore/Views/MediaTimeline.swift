@@ -171,7 +171,7 @@ struct MediaTimeline: View {
                 .background(circle ? Color.secondary.opacity(0.12) : .clear, in: Circle())
                 .frame(minWidth: controlWidth, minHeight: rowHeight).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityLabel(title).help(title)
+        .buttonStyle(.plain).accessibilityLabel(title).hoverHint(title)
     }
 
     #if os(iOS)
@@ -252,7 +252,7 @@ struct MediaTimeline: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(finish)
-                .help("Complete excerpt and create note card (no title)")
+                .hoverHint("Complete excerpt and create note card (no title)")
 
                 // Small cancel button to reset marking
                 Button {
@@ -264,7 +264,7 @@ struct MediaTimeline: View {
                         .frame(minWidth: controlWidth, minHeight: rowHeight).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Cancel marking").help("Cancel marking")
+                .accessibilityLabel("Cancel marking").hoverHint("Cancel marking")
             } else {
                 // Idle State: First click performs Mark In
                 Button {
@@ -283,7 +283,7 @@ struct MediaTimeline: View {
                     .frame(minHeight: rowHeight).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("First click sets start point (Mark In), second click sets end point (Mark Out)")
+                .hoverHint("First click sets start point (Mark In), second click sets end point (Mark Out)")
             }
         }
     }
@@ -516,7 +516,7 @@ struct MediaTimeline: View {
             }
             .frame(width: boxW, height: bodyH)
             .shadow(color: isSelected ? colors.border.opacity(0.5) : Color.clear, radius: 2)
-            .help(rangeTitle(card, start: start, end: end))
+            .hoverHint(rangeTitle(card, start: start, end: end))
             .offset(x: x1, y: rulerH)
         }
     }

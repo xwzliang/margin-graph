@@ -350,7 +350,7 @@ struct MapCardDock: View {
             .buttonStyle(.plain)
             .accessibilityLabel(item.name)
             .accessibilityIdentifier("Card row " + item.name)
-            .help(item.name)
+            .hoverHint(item.name)
         #endif
     }
 }

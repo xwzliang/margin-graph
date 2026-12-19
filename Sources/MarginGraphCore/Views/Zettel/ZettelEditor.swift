@@ -15,12 +15,12 @@ public struct QuickFleetingCapture: View {
             HStack {
                 Label("Quick Fleeting Capture", systemImage: "bolt.fill").font(.headline)
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).appTooltip("Cancel")
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     do { try store.capture(text); dismiss() }
                     catch { self.error = error.localizedDescription }
                 }.keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent).appTooltip("Save")
+                    .buttonStyle(.borderedProminent).appTooltip("Save", shortcut: "⌘↩")
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let error { Text(error).foregroundStyle(.red) }
@@ -45,7 +45,7 @@ struct ZettelEditor: View {
     @State private var linking = false
     @State private var insertingURL = false
     @FocusState private var focus: Field?
-    private enum Field { case title, body }
+    private enum Field { case title, body, citation, location, tag, excerpt }
     private var fleeting: Bool { draft.study == nil && draft.note.kind == .fleeting }
     private var untitled: Bool { draft.study != nil && draft.note.kind == .fleeting }
     private var canSave: Bool {
@@ -62,110 +62,182 @@ struct ZettelEditor: View {
         return NoteAbstractValidator.validateAbstract(draft.note.title)
     }
 
+    @State private var menuHeight: CGFloat = 0
+    @State private var addingTag = false
+    @State private var attemptedSave = false
+    @State private var editedTitle = false
+    private var pendingSave: Bool {
+        draft.saved == nil || draft.hasChanges || (draft.canSyncTitle && draft.syncUntitledCardTitle)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if compact {
-                    ZettelTool("Note list", "chevron.left", action: close)
-                    if draft.saved != nil && !draft.hasChanges { ZettelHistoryTools(store: store) }
-                }
-                if !compact && !fleeting { history }
-                Spacer(minLength: 0)
-                if compact && !fleeting {
-                    ZettelTool("Links Inspector", "sidebar.right") { store.inspector.toggle() }
-                }
-                if draft.saved != nil {
-                    ZettelTool(draft.study == nil ? "Delete Note" : "Delete Study Card", "trash") { deleting = true }
-                }
-                if draft.saved == nil || draft.hasChanges {
-                    Button("Cancel", action: store.cancelEditing).appTooltip("Cancel")
-                        .buttonStyle(.plain).padding(.horizontal, 6)
-                }
-                Button("Save") {
-                    store.run {
-                        try store.save(draft)
-                        editingCitation = false
-                    }
-                }
-                    .buttonStyle(.borderedProminent).appTooltip("Save")
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!canSave)
-                    .padding(.horizontal, 8)
-            }.frame(height: MarginNoteTheme.topToolbarHeight)
+            toolbar
             MarginNoteTheme.separatorColor.frame(height: 1)
-            if fleeting {
-                HStack {
-                    Button { convert(.permanent) } label: { Text("Convert to Permanent").frame(minHeight: 32) }.appTooltip("Convert to Permanent")
-                    Button { convert(.literature) } label: { Text("Convert to Literature").frame(minHeight: 32) }.appTooltip("Convert to Literature")
-                }.font(.system(size: 13, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    .frame(minHeight: 44)
-                writingArea.padding([.horizontal, .bottom], 16)
-                    .task(id: draft.note.body) {
-                        guard !draft.note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                        try? await Task.sleep(for: .milliseconds(650))
-                        if !Task.isCancelled { store.flushFleeting() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if untitled {
+                        quote
+                        Label("Write an abstract to turn this highlight into a Literature note", systemImage: "pencil.line")
+                            .font(.callout).foregroundStyle(MarginNoteTheme.Notes.teal)
                     }
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 0) {
-                            Text(project ? "Title" : untitled ? "Abstract (optional)" : "Abstract").font(.headline)
-                            if compact && (store.canGoBack || store.canGoForward) {
-                                Spacer()
-                                history
-                            }
+                    if !fleeting { abstract }
+                    if draft.note.kind == .literature { quote }
+                    prose
+                    ZettelAttachments(store: store, text: draft.note.body + "\n" + draft.note.excerpt)
+                    if !fleeting && !project { tags }
+                }
+                .frame(maxWidth: 740, alignment: .leading)
+                .padding(.horizontal, compact ? 16 : 32).padding(.vertical, compact ? 18 : 28)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(MarginNoteTheme.Notes.paper)
+        .foregroundStyle(MarginNoteTheme.Notes.ink)
+        .tint(MarginNoteTheme.Notes.teal)
+        .overlayPreferenceValue(MoreAnchor.self) { anchor in
+            if store.showingActions, let anchor {
+                GeometryReader { proxy in
+                    let size = proxy.size
+                    InWindowPopoverContainer(anchorFrame: proxy[anchor], containerWidth: size.width,
+                                             containerHeight: size.height, popoverWidth: 278,
+                                             onDismiss: { store.showingActions = false }) {
+                        ScrollView {
+                            actions.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { menuHeight = $0 }
                         }
-                        TextField(project ? "Optional title" : "One idea in your own words", text: $draft.note.title, axis: .vertical)
-                            .font(.title3.weight(.medium)).textFieldStyle(.plain).focused($focus, equals: .title)
-                            .accessibilityLabel(project ? "Title" : "Abstract")
-                        if let error = validation.errorMessage {
-                            Text(error).font(.caption).foregroundStyle(.red).padding(6)
-                                .background(.red.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
-                        } else if !project && !(untitled && draft.note.title.isEmpty) {
-                            Text(validation.counterText).font(.caption).foregroundStyle(.secondary)
-                        }
-                        if !project { tags }
-                        if let item = draft.study {
-                            studySource(item)
-                        } else {
-                            if draft.note.kind == .literature { literature }
-                            if let id = draft.note.sourceCardId {
-                                Button("Jump to Source Card", systemImage: "arrow.up.right.square") { openCard(id) }
-                                    .appTooltip("Jump to Source Card")
-                            }
-                        }
-                        Divider()
-                        HStack(spacing: 0) {
-                            Text(project ? "Content" : "Detail").font(.headline)
-                            Spacer()
-                            ZettelTool("Insert Note Link", "link") { linking = true }
-                            ZettelTool("Insert URL", "globe") { insertingURL = true }
-                            ZettelTool("Insert Image", "photo", action: pickImage)
-                        }
-                        writingArea.frame(minHeight: 220)
-                        ZettelAttachments(store: store, text: draft.note.body + "\n" + draft.note.excerpt)
-                    }.padding(.horizontal, compact ? 16 : 24).padding(.vertical, 18)
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(height: min(menuHeight, max(0, size.height - 76)))
+                        .accessibilityAddTraits(.isModal)
+                    }
                 }
             }
         }
-        .background(Color.white.opacity(0.6))
+        .onDisappear { store.showingActions = false }
         .task(id: ObjectIdentifier(draft)) { await store.checkSource(for: draft) }
         .task(id: draft.id) {
             guard draft.saved == nil else { return }
             await Task.yield()
             focus = fleeting ? .body : .title
         }
+        .task(id: fleeting ? draft.note.body : "") {
+            guard fleeting, !draft.note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(650))
+            if !Task.isCancelled { store.flushFleeting() }
+        }
         .alert(draft.study == nil ? "Delete this note?" : "Delete this Study card and its links?", isPresented: $deleting) {
-            Button("Cancel", role: .cancel) {}.appTooltip("Cancel")
-            Button("Delete", role: .destructive) { store.run { try store.deleteNote() } }.appTooltip("Delete")
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) { store.run { try store.deleteNote() } }
         }
         .sheet(isPresented: $linking) { ZettelLinkPicker(store: store, draft: draft) }
         .sheet(isPresented: $insertingURL) { URLForm(draft: draft) }
     }
 
-    @ViewBuilder private var history: some View {
-        ZettelTool("Back", "arrow.left") { store.travel(back: true) }.disabled(!store.canGoBack)
-        ZettelTool("Forward", "arrow.right") { store.travel(back: false) }.disabled(!store.canGoForward)
+    private struct MoreAnchor: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+            value = nextValue() ?? value
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 0) {
+            if compact { ZettelTool("Note list", "chevron.left", action: close) }
+            if !compact || store.canGoBack || store.canGoForward {
+                ZettelTool("Back", "arrow.left") { store.travel(back: true) }.disabled(!store.canGoBack)
+                ZettelTool("Forward", "arrow.right") { store.travel(back: false) }.disabled(!store.canGoForward)
+            }
+            Text(draft.note.kind.rawValue.capitalized)
+                .font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.76)
+                .foregroundStyle(MarginNoteTheme.Notes.teal).zettelBadge().padding(.horizontal, 4)
+            Spacer(minLength: 0)
+            if !fleeting {
+                ZettelTool("Links Inspector", store.inspector ? "sidebar.right.fill" : "sidebar.right") {
+                    store.inspector.toggle()
+                }
+            }
+            if pendingSave {
+                Button {
+                    attemptedSave = true
+                    guard canSave else { focus = fleeting ? .body : .title; return }
+                    store.run {
+                        try store.save(draft)
+                        editingCitation = false
+                        attemptedSave = false
+                        editedTitle = false
+                        focus = nil
+                    }
+                } label: {
+                    Text("Save").font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 14).frame(height: 28)
+                        .background(MarginNoteTheme.sidebarActiveIndicator.opacity(0.16), in: Capsule())
+                        .frame(height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
+                    .keyboardShortcut(.return, modifiers: .command).appTooltip("Save", shortcut: "⌘↩")
+                    .disabled(!canSave && (editedTitle || attemptedSave || fleeting))
+            } else {
+                Label("Saved", systemImage: "checkmark").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary).fixedSize().padding(.horizontal, 5)
+            }
+            ZettelTool("More Actions", "ellipsis") {
+                focus = nil
+                store.showingActions.toggle()
+            }.anchorPreference(key: MoreAnchor.self, value: .bounds) { $0 }
+        }
+        .padding(.horizontal, compact ? 2 : 12)
+        .frame(height: MarginNoteTheme.topToolbarHeight)
+    }
+
+    private var actions: some View {
+        VStack(spacing: 0) {
+            if let id = draft.note.sourceCardId {
+                action("Jump to Source Card", "arrow.up.right.square") { openCard(id) }
+            }
+            if draft.citation != nil && store.onOpenReference != nil {
+                action("Open Reference", "book.closed") { store.openReference(for: draft) }
+            }
+            if let item = draft.study {
+                action(item.card.isFleetingExcerpt ? "Convert to Permanent" : "Promote to Permanent", "globe") {
+                    store.show(.promote(item.card))
+                }
+            } else if fleeting {
+                action("Convert to Permanent", "globe") { convert(.permanent) }
+            }
+            if fleeting || untitled {
+                action("Convert to Literature", "book.closed") { convert(.literature) }
+            }
+            if draft.study == nil && draft.note.kind == .literature {
+                action("Edit Citation Key", "pencil") { editingCitation = true; focus = .citation }
+                if draft.canSyncTitle {
+                    Toggle("Also set MindMap card title", isOn: $draft.syncUntitledCardTitle)
+                        .font(.callout).padding(.horizontal, 10).frame(minHeight: 44)
+                }
+            }
+            if compact {
+                action(store.undoTitle, "arrow.uturn.backward", store.undo).disabled(!store.canUndo)
+                action(store.redoTitle, "arrow.uturn.forward", store.redo).disabled(!store.canRedo)
+            }
+            if draft.saved == nil || draft.hasChanges {
+                action("Cancel", "xmark", store.cancelEditing)
+            }
+            if draft.saved != nil {
+                action(draft.study == nil ? "Delete Note" : "Delete Study Card", "trash") { deleting = true }
+                    .foregroundStyle(Color(red: 0.72, green: 0.23, blue: 0.16))
+            }
+        }.padding(6)
+    }
+
+    private func action(_ title: String, _ symbol: String, _ perform: @escaping () -> Void) -> some View {
+        Button {
+            store.showingActions = false
+            perform()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).frame(width: 18)
+                Text(title).lineLimit(2)
+            }.font(.system(size: 14, weight: .medium)).padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     private func convert(_ kind: ZettelNoteKind) {
@@ -173,100 +245,150 @@ struct ZettelEditor: View {
         focus = .title
     }
 
-    private var writingArea: some View {
-        TextEditor(text: $draft.note.body)
-            .font(.system(size: 16)).lineSpacing(4).scrollContentBackground(.hidden)
-            .focused($focus, equals: .body).accessibilityLabel(fleeting ? "Quick Note" : project ? "Content" : "Detail")
-            .padding(8).background(.white.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    private var abstract: some View {
+        let result = validation
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(project ? "Title" : "Abstract").notesEyebrow()
+                    Spacer(minLength: 4)
+                    if !project && result.isValid && result.characterCount > 0 {
+                        Text(result.counterText).font(.system(size: 11)).monospacedDigit()
+                            .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                }
+                TextField(project ? "Optional title" : "One idea in your own words", text: $draft.note.title, axis: .vertical)
+                    .font(.system(size: 21, weight: .semibold)).lineSpacing(5)
+                    .textFieldStyle(.plain).focused($focus, equals: .title)
+                    .accessibilityLabel(project ? "Title" : "Abstract")
+                    .onChange(of: draft.note.title) { if focus == .title { editedTitle = true } }
+            }
+            .padding(compact ? 16 : 20)
+            .background(.white, in: shape)
+            .overlay(shape.strokeBorder(focus == .title ? MarginNoteTheme.sidebarActiveIndicator.opacity(0.7)
+                                        : MarginNoteTheme.separatorColor.opacity(0.8), lineWidth: 1))
+            .shadow(color: .brown.opacity(0.07), radius: 6, y: 3)
+            if let error = result.errorMessage, editedTitle || attemptedSave {
+                Text(error).font(.caption).foregroundStyle(Color(red: 0.64, green: 0.32, blue: 0.13))
+                    .padding(.horizontal, 6)
+            }
+        }
+    }
+
+    private var quote: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                source
+                Text("·").foregroundStyle(.secondary)
+                TextField("Page / Location", text: Binding(get: { draft.note.pageOrLocation ?? "" },
+                    set: { draft.note.pageOrLocation = $0.isEmpty ? nil : $0 }))
+                    .textFieldStyle(.plain).multilineTextAlignment(.center)
+                    .accessibilityLabel("Page / Location")
+                    .frame(width: 98).padding(.vertical, 5).padding(.horizontal, 4)
+                    .background(.white.opacity(0.7), in: Capsule())
+                    .focused($focus, equals: .location)
+            }.font(.system(size: 12, weight: .medium))
+            TextField("Excerpt", text: $draft.note.excerpt, axis: .vertical)
+                .textFieldStyle(.plain).font(.system(size: 15.5, design: .serif)).lineSpacing(5)
+                .foregroundStyle(Color(red: 45/255, green: 42/255, blue: 36/255))
+                .focused($focus, equals: .excerpt).accessibilityLabel("Excerpt")
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, 20).padding(.trailing, 14).padding(.top, 8).padding(.bottom, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(red: 245/255, green: 239/255, blue: 224/255), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .leading) {
+            Capsule().fill(Color(red: 0.75, green: 0.55, blue: 0.27)).frame(width: 3.5).padding(.vertical, 5)
+        }
+    }
+
+    @ViewBuilder private var source: some View {
+        if draft.study == nil && (editingCitation || (draft.citation == nil && draft.note.sourceCardId == nil)) {
+            HStack(spacing: 4) {
+                Image(systemName: "book.closed")
+                TextField("Citation key", text: Binding(get: { draft.note.citationKey ?? "" }, set: {
+                    editingCitation = true
+                    draft.note.citationKey = $0.isEmpty ? nil : $0
+                })).textFieldStyle(.plain).focused($focus, equals: .citation)
+                    .onSubmit { editingCitation = false }
+                if editingCitation {
+                    ZettelTool("Done editing citation", "checkmark") { editingCitation = false; focus = nil }
+                }
+            }.frame(minHeight: 44)
+        } else {
+            let name = draft.citation ?? draft.study?.documentTitle ?? draft.study?.topicTitle ?? draft.sourceTitle ?? "Source card"
+            let reference = draft.citation != nil && store.onOpenReference != nil
+            let hint = reference ? "Open Reference " + name : "Open in Study " + name
+            Button {
+                if reference { store.openReference(for: draft) }
+                else if let id = draft.note.sourceCardId { openCard(id) }
+                else { editingCitation = true; focus = .citation }
+            } label: {
+                Label(name, systemImage: "book.closed").lineLimit(1).truncationMode(.middle)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(.white.opacity(0.56), in: Capsule())
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
+                .appTooltip(!reference && draft.note.sourceCardId == nil ? "Edit Citation Key" : hint)
+        }
+    }
+
+    private var prose: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 0) {
+                Text(project ? "Content" : fleeting || draft.study != nil ? "Notes" : "Detail").notesEyebrow()
+                Spacer(minLength: 0)
+                if !fleeting {
+                    ZettelTool("Insert Note Link", "link") { linking = true }
+                    ZettelTool("Insert URL", "globe") { insertingURL = true }
+                    ZettelTool("Insert Image", "photo", action: pickImage)
+                }
+            }.padding(.leading, 4).frame(minHeight: 36)
+            // Measure wrapping in the available column. TextEditor has no intrinsic scroll height.
+            Text(draft.note.body + "\n ").hidden().accessibilityHidden(true)
+                .padding(.horizontal, 6).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)
+                .overlay {
+                    TextEditor(text: $draft.note.body)
+                        .scrollContentBackground(.hidden).scrollDisabled(true)
+                        .focused($focus, equals: .body)
+                        .accessibilityLabel(fleeting ? "Quick Note" : project ? "Content" : "Detail")
+                }
+                .font(.system(size: 15.5)).lineSpacing(5)
+                .padding(10).background(.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+        }
     }
 
     private var tags: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             if !draft.note.tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
+                    HStack(spacing: 6) {
                         ForEach(draft.note.tags, id: \.self) { tag in
                             Button { draft.note.tags.removeAll { $0 == tag } } label: {
-                                HStack { Text("#" + tag); Image(systemName: "xmark").font(.caption2) }.zettelBadge()
-                            }.buttonStyle(.plain).appTooltip("Remove tag \(tag)")
+                                HStack(spacing: 5) {
+                                    Text("#" + tag)
+                                    Image(systemName: "xmark").font(.system(size: 9))
+                                }.zettelBadge().frame(minHeight: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain).appTooltip("Remove tag " + tag)
                         }
                     }
-                }
+                }.fixedSize(horizontal: false, vertical: true)
             }
-            TextField("Add tag", text: $draft.newTag).textFieldStyle(.roundedBorder)
-                .frame(minWidth: 80, maxWidth: 130).onSubmit(draft.addTag)
-            ZettelTool("Add tag", "plus.circle", action: draft.addTag)
-        }
-    }
-
-    @ViewBuilder private var excerpt: some View {
-        Text("Excerpt").font(.headline)
-        TextEditor(text: $draft.note.excerpt).scrollContentBackground(.hidden).frame(height: 100)
-            .accessibilityLabel("Excerpt").padding(6).background(.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    @ViewBuilder private func studySource(_ item: FleetingExcerptItem) -> some View {
-        HStack {
-            if let key = draft.citation, store.onOpenReference != nil {
-                Button { store.openReference(for: draft) } label: {
-                    Label(key, systemImage: "book.closed").lineLimit(1).zettelBadge()
-                }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Toolbar.selection)
-                    .appTooltip("Open Reference " + key)
+            if addingTag || !draft.newTag.isEmpty {
+                TextField("Add tag", text: $draft.newTag).textFieldStyle(.plain)
+                    .focused($focus, equals: .tag).frame(width: 96).zettelBadge()
+                    .onSubmit { draft.addTag(); addingTag = false }
+                ZettelTool("Add tag", "checkmark") { draft.addTag(); addingTag = false }
             } else {
-                Label(draft.citation ?? item.documentTitle ?? item.topicTitle, systemImage: "book.closed")
-                    .lineLimit(1).zettelBadge()
+                Button { addingTag = true; focus = .tag } label: {
+                    Label("tag", systemImage: "plus").zettelBadge().frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Add tag")
             }
-            if let location = draft.note.pageOrLocation {
-                Text(location).lineLimit(1).zettelBadge().layoutPriority(1)
-            }
-        }.font(.callout)
-        ViewThatFits(in: .horizontal) {
-            HStack { studyActions(item) }.fixedSize()
-            VStack(alignment: .leading, spacing: 4) { studyActions(item) }
-        }
-        excerpt
-    }
-
-    @ViewBuilder private func studyActions(_ item: FleetingExcerptItem) -> some View {
-        Button("Jump to Study Card", systemImage: "arrow.up.right.square") { openCard(item.id) }
-            .frame(minHeight: 44).appTooltip("Jump to Study Card")
-        if untitled {
-            Button("Convert to Literature", systemImage: "book.closed") { convert(.literature) }
-                .frame(minHeight: 44).appTooltip("Convert to Literature")
-        }
-        let title = item.card.isFleetingExcerpt ? "Convert to Permanent" : "Promote to Permanent"
-        Button(title, systemImage: "globe") { store.show(.promote(item.card)) }
-            .frame(minHeight: 44).appTooltip(title)
-    }
-
-    private var literature: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                if let key = draft.citation, store.onOpenReference != nil, !editingCitation {
-                    Button { store.openReference(for: draft) } label: {
-                        Label(key, systemImage: "book.closed").lineLimit(1).zettelBadge()
-                            .frame(minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Toolbar.selection)
-                        .appTooltip("Open Reference " + key)
-                    ZettelTool("Edit citation key", "pencil") { editingCitation = true }
-                } else {
-                    TextField("Citation key", text: Binding(get: { draft.note.citationKey ?? "" },
-                                                          set: {
-                                                              editingCitation = true
-                                                              draft.note.citationKey = $0.isEmpty ? nil : $0
-                                                          }))
-                        .textFieldStyle(.roundedBorder).onSubmit { editingCitation = false }
-                    if editingCitation { ZettelTool("Done editing citation", "checkmark") { editingCitation = false } }
-                }
-            }
-            if draft.canSyncTitle {
-                Toggle("Also set MindMap card title", isOn: $draft.syncUntitledCardTitle)
-            }
-            TextField("Page / Location", text: Binding(get: { draft.note.pageOrLocation ?? "" },
-                                                       set: { draft.note.pageOrLocation = $0.isEmpty ? nil : $0 }))
-                .textFieldStyle(.roundedBorder)
-            excerpt
-        }
+            Spacer(minLength: 0)
+        }.font(.system(size: 12, weight: .medium)).foregroundStyle(MarginNoteTheme.Notes.teal)
+            .animation(.easeOut(duration: 0.16), value: addingTag)
     }
 }
 
@@ -289,12 +411,12 @@ private struct URLForm: View {
                 #endif
             TextField("Label (optional)", text: $label)
             HStack {
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).appTooltip("Cancel")
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Insert URL") {
                     draft.append("[[\(address)][\(label.isEmpty ? address : label)]]")
                     dismiss()
-                }.keyboardShortcut(.defaultAction).appTooltip("Insert URL").disabled(!valid)
+                }.keyboardShortcut(.defaultAction).disabled(!valid)
             }
         }.textFieldStyle(.roundedBorder).padding(20).zettelSheet(height: 200)
     }
@@ -316,71 +438,5 @@ extension ZettelWorkspaceStore {
             guard !Task.isCancelled, draft === self.draft else { return }
             draft.append("[[file:media/\(name)]]")
         } catch { self.error = error.localizedDescription }
-    }
-}
-
-private struct ZettelAttachments: View {
-    let store: ZettelWorkspaceStore
-    let text: String
-    @Environment(\.openURL) private var openURL
-    @State private var links: [ZettelLinkSyntax.Reference] = []
-    @State private var images: [String] = []
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(links, id: \.range.location) { link in
-                Button {
-                    switch DeepLinkHandler.parse(link.url) {
-                    case .openCard(let id), .openZettel(let id): store.open(id)
-                    default: openURL(link.url)
-                    }
-                } label: {
-                    Label(link.label.isEmpty ? link.url.absoluteString : link.label,
-                          systemImage: link.targetKind == nil ? "arrow.up.right.square" : "link")
-                        .lineLimit(2).multilineTextAlignment(.leading)
-                }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Toolbar.selection)
-                    .appTooltip("Open " + (link.label.isEmpty ? link.url.absoluteString : link.label))
-            }
-            ForEach(images, id: \.self) { name in
-                ZettelThumbnail(media: store.media, name: name)
-            }
-        }
-        .task(id: text) {
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            let result = await Task.detached { [text] in
-                let names = text.matches(of: /\bmedia\/([a-fA-F0-9]{64}\.[a-zA-Z0-9]+)[\]\)]/)
-                    .map { String($0.1) }
-                return (ZettelLinkSyntax.references(in: text), Array(Set(names)).sorted())
-            }.value
-            guard !Task.isCancelled else { return }
-            (links, images) = result
-        }
-    }
-}
-
-private struct ZettelThumbnail: View {
-    let media: MediaStorage
-    let name: String
-    @State private var thumbnail: CGImage?
-
-    var body: some View {
-        Group {
-            if let thumbnail {
-                Image(decorative: thumbnail, scale: 1).resizable().scaledToFit().frame(maxHeight: 180)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            } else { Text("Image unavailable").font(.caption).foregroundStyle(.secondary) }
-        }.task(id: name) {
-            let result = await Task.detached { [name, media] () -> CGImage? in
-                guard let data = media.loadImage(hash: name),
-                      let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 540
-                ] as CFDictionary)
-            }.value
-            if !Task.isCancelled { thumbnail = result }
-        }
     }
 }

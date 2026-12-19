@@ -37,21 +37,21 @@ public struct CardInspectorToolbar: View {
                     .font(.system(size: 13))
             }
             .buttonStyle(.plain)
-            .help("Edit Card")
+            .hoverHint("Edit Card")
 
             Button(action: onCopyTitle) {
                 Image(systemName: "character.textbox")
                     .font(.system(size: 13))
             }
             .buttonStyle(.plain)
-            .help("Copy Title")
+            .hoverHint("Copy Title")
 
             Button(action: onCopyContent) {
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 13))
             }
             .buttonStyle(.plain)
-            .help("Copy Content")
+            .hoverHint("Copy Content")
 
             Divider()
                 .frame(height: 14)
@@ -74,7 +74,7 @@ public struct CardInspectorToolbar: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Color \(idx + 1)")
-                    .help("Color \(idx + 1)")
+                    .hoverHint("Color \(idx + 1)")
                 }
             }
 
@@ -86,14 +86,14 @@ public struct CardInspectorToolbar: View {
                     .font(.system(size: 13))
             }
             .buttonStyle(.plain)
-            .help("Link")
+            .hoverHint("Link")
 
             Button(action: onFocus) {
                 Image(systemName: "scope")
                     .font(.system(size: 13))
             }
             .buttonStyle(.plain)
-            .help("Focus")
+            .hoverHint("Focus")
 
             Button(action: onDelete) {
                 Image(systemName: "trash")
@@ -101,7 +101,7 @@ public struct CardInspectorToolbar: View {
                     .foregroundStyle(.red.opacity(0.85))
             }
             .buttonStyle(.plain)
-            .help("Delete Card")
+            .hoverHint("Delete Card")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

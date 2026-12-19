@@ -10,7 +10,7 @@ enum ZettelMode: String, CaseIterable {
         case .fleeting: "bolt.fill"
         case .literature: "book.closed"
         case .permanent: "globe"
-        case .projects: "square.grid.2x2"
+        case .projects: "folder"
         }
     }
 }
@@ -24,6 +24,7 @@ final class ZettelDraft: Identifiable {
     var study: FleetingExcerptItem?
     var newTag = ""
     var canSyncTitle = false
+    var sourceTitle: String?
     var syncUntitledCardTitle = true
     var citation: String? {
         guard study != nil || note.kind == .literature, let key = note.citationKey?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -67,7 +68,9 @@ extension FleetingExcerptItem {
         if !card.highlightText.isEmpty { return card.highlightText }
         let text = card.excerptSegments.map(\.text).joined(separator: "\n")
         if !text.isEmpty { return text }
-        return card.highlightPicHash == nil ? "Media excerpt" : "Image excerpt"
+        if card.highlightPicHash != nil { return "Image excerpt" }
+        if card.videoStartTime != nil || card.mediaType == "video" || card.mediaType == "audio" { return "Media excerpt" }
+        return card.notesText
     }
 }
 
@@ -107,6 +110,7 @@ public final class ZettelWorkspaceStore {
     private(set) var importing = false
     var report: RomanticNoteImporter.ImportReport?
     var error: String?
+    var showingActions = false
     var inspector = false
     var backwards = false
     private struct Visit {
@@ -331,6 +335,23 @@ public final class ZettelWorkspaceStore {
         query = ""
     }
 
+    // Read only the loaded page, preserving its mixed order and the disclosure state.
+    func adjacentItem(step: Int, includeExcerpts: Bool) -> ZettelListItem? {
+        let count = mixedList ? results.count : notes.count + (includeExcerpts ? excerpts.count : 0)
+        guard count > 0 else { return nil }
+        let current = draft.flatMap { draft -> Int? in
+            if mixedList { return results.firstIndex { $0.note.id == draft.id } }
+            if draft.study != nil {
+                return includeExcerpts ? excerpts.firstIndex { $0.id == draft.id }.map { notes.count + $0 } : nil
+            }
+            return notes.firstIndex { $0.id == draft.id }
+        }
+        let index = current.map { $0 + step } ?? (step > 0 ? 0 : count - 1)
+        guard (0..<count).contains(index) else { return nil }
+        if mixedList { return results[index] }
+        return index < notes.count ? .note(notes[index]) : .study(excerpts[index - notes.count])
+    }
+
     func newNote() {
         let kind: ZettelNoteKind = mode == .fleeting ? .fleeting : mode == .projects ? .project : mode == .literature ? .literature : .permanent
         present(ZettelNote(kind: kind, projectId: projectID), saved: false)
@@ -376,8 +397,10 @@ public final class ZettelWorkspaceStore {
     func checkSource(for draft: ZettelDraft) async {
         guard draft.study == nil, draft.note.kind == .literature, let id = draft.note.sourceCardId else { return }
         do {
-            let eligible = try await database.zettelRead { try $0.getCard(id: id)?.isFleetingExcerpt == true }
-            if draft === self.draft && !Task.isCancelled { draft.canSyncTitle = eligible }
+            let source = try await database.zettelRead { try $0.studyItems(ids: [id.uuidString]).first }
+            guard draft === self.draft, !Task.isCancelled else { return }
+            draft.canSyncTitle = source?.card.isFleetingExcerpt == true
+            draft.sourceTitle = source?.documentTitle ?? source?.topicTitle
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 

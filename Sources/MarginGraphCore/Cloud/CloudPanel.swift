@@ -2,9 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private extension View {
-    func cloudHelp(_ text: String) -> some View {
+    func cloudTouchTarget(_ text: String) -> some View {
         #if os(macOS)
-        marginNoteTooltip(text).help(text)
+        self
         #else
         frame(minWidth: 44, minHeight: 44).accessibilityHint(text)
         #endif
@@ -27,8 +27,7 @@ struct CloudToolbarButton: View {
                     #endif
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("OpenCloud")
-            .help("OpenCloud")
+            .appTooltip("OpenCloud")
             .buttonStyle(.plain)
         }
     }
@@ -59,7 +58,7 @@ struct CloudItemButton: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Cloud options for " + title)
             .accessibilityValue(pending ? "Sync pending" : verified ? "Synced" : "Local only")
-            .help(active ? "Manage sync for " + title : "Sync " + title + " to OpenCloud")
+            .hoverHint(active ? "Manage sync for " + title : "Sync " + title + " to OpenCloud")
         }
     }
 }
@@ -69,7 +68,7 @@ struct CloudZettelButton: View {
 
     var body: some View {
         if cloud?.account != nil {
-            CloudItemButton(id: .zettelVault, title: CloudEntry.zettelVault.title).appTooltip("Cloud Sync")
+            CloudItemButton(id: .zettelVault, title: CloudEntry.zettelVault.title)
         }
     }
 }
@@ -89,7 +88,7 @@ public struct CloudCitationButton: View {
                 Label("OpenCloud…", systemImage: cloud.overview.active.contains(id) &&
                     cloud.overview.verified.contains(id) ? "icloud.fill" : "icloud")
             }
-            .cloudHelp("Manage OpenCloud sync for this citation")
+            .cloudTouchTarget("Manage OpenCloud sync for this citation")
         }
     }
 }
@@ -117,10 +116,10 @@ struct CloudPanel: View {
                         settings.toggle()
                         account = controller.account ?? account
                     }.disabled(controller.busy)
-                    .cloudHelp(settings ? "Return to the library" : "Manage the OpenCloud account")
+                    .cloudTouchTarget(settings ? "Return to the library" : "Manage the OpenCloud account")
                 }
                 Button("Done") { controller.presented = false }.keyboardShortcut(.cancelAction)
-                    .cloudHelp("Close OpenCloud")
+                    .cloudTouchTarget("Close OpenCloud")
             }
             .padding(.horizontal, 16).frame(minHeight: 52)
             Divider()
@@ -169,11 +168,12 @@ struct CloudPanel: View {
                 Text("Certificate SHA-256 · optional for trusted HTTPS").font(.caption.bold())
                 TextField("Fingerprint from your administrator", text: $account.fingerprint)
                 Button("Import Connection…") { importing = true }
-                    .cloudHelp("Choose an OpenCloud connection file")
+                    .cloudTouchTarget("Choose an OpenCloud connection file")
                 HStack {
                     if controller.account != nil {
                         Button("Disconnect", role: .destructive) { controller.disconnect(); settings = false; account.token = "" }
-                            .cloudHelp("Remove the account from this device and keep both copies")
+                            .hoverHint("Remove the account from this device and keep both copies")
+                            .cloudTouchTarget("Remove the account from this device and keep both copies")
                     }
                     Spacer()
                     Button("Connect") {
@@ -182,7 +182,7 @@ struct CloudPanel: View {
                             if controller.error == nil { settings = false }
                         }
                     }.buttonStyle(.borderedProminent)
-                    .cloudHelp("Verify the WebDAV folder and save this connection")
+                    .cloudTouchTarget("Verify the WebDAV folder and save this connection")
                 }
                 Text("The app saves credentials in this device’s Keychain. Disconnecting keeps your local and cloud copies.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -211,7 +211,7 @@ struct CloudPanel: View {
                     Text("Choose Cloud Library").font(.title3.bold())
                     Spacer(minLength: 4)
                     Button("Refresh") { Task { await controller.refreshSpaces() } }
-                        .cloudHelp("Check OpenCloud for library folders")
+                        .cloudTouchTarget("Check OpenCloud for library folders")
                 }
                 Text("Choose which OpenCloud library folder “\(controller.localLibraryName)” syncs with. Each library stays isolated.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -232,7 +232,7 @@ struct CloudPanel: View {
                 HStack {
                     if controller.boundSpace != nil {
                         Button("Cancel") { controller.choosingSpace = false }
-                            .cloudHelp("Keep the current cloud library")
+                            .cloudTouchTarget("Keep the current cloud library")
                     }
                     Spacer(minLength: 4)
                     Button("Create & Use") {
@@ -241,7 +241,7 @@ struct CloudPanel: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .cloudHelp("Create this folder and use it for this library")
+                    .cloudTouchTarget("Create this folder and use it for this library")
                 }
             }
             .disabled(controller.busy)
@@ -280,15 +280,15 @@ struct CloudPanel: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(space.title)
-        .cloudHelp(space == .legacyRoot ? "Use the original WebDAV folder" : "Use this OpenCloud library")
+        .cloudTouchTarget(space == .legacyRoot ? "Use the original WebDAV folder" : "Use this OpenCloud library")
     }
 
     private var syncControls: some View {
         HStack {
             Button("Switch…") { controller.changeSpace() }
-                .cloudHelp("Choose another cloud library")
+                .cloudTouchTarget("Choose another cloud library")
             Button("Sync Now") { Task { await controller.run() } }
-                .cloudHelp("Check for changes in this cloud library")
+                .cloudTouchTarget("Check for changes in this cloud library")
         }.disabled(controller.busy)
     }
 
@@ -317,7 +317,7 @@ struct CloudPanel: View {
                             item(controller.overview.all[focus.id] ?? focus, file: controller.file)
                         }
                         Button("Show All Items") { controller.focus = nil; controller.file = nil }
-                            .cloudHelp("Show the complete local and cloud catalog").padding()
+                            .cloudTouchTarget("Show the complete local and cloud catalog").padding()
                     }
                 }
             } else {
@@ -366,11 +366,11 @@ struct CloudPanel: View {
                 Text("Remove this download and its unshared downloads here? The cloud copy will stay available.")
                     .font(.callout)
                 HStack {
-                    Button("Cancel") { confirming = nil }.cloudHelp("Keep this download")
+                    Button("Cancel") { confirming = nil }.cloudTouchTarget("Keep this download")
                     Button("Remove Download", role: .destructive) {
                         confirming = nil
                         Task { await controller.run(.remove(id)) }
-                    }.cloudHelp("Verify changes and remove the local download")
+                    }.cloudTouchTarget("Verify changes and remove the local download")
                 }
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -388,14 +388,15 @@ struct CloudPanel: View {
     @ViewBuilder private func actions(_ id: CloudID, active: Bool, local: Bool, downloaded: Bool, file: URL?) -> some View {
         if active {
             Button("Stop Syncing") { Task { await controller.run(.stop(id)) } }
-                .cloudHelp("Stop syncing this item and keep both copies")
+                .hoverHint("Stop syncing this item and keep both copies")
+                .cloudTouchTarget("Stop syncing this item and keep both copies")
         } else {
             Button(local ? "Sync to Cloud" : "Download & Sync") { Task { await controller.run(.select(id, file)) } }
-                .cloudHelp(local ? "Sync this item to the selected cloud library" : "Download this item and keep it in sync")
+                .cloudTouchTarget(local ? "Sync this item to the selected cloud library" : "Download this item and keep it in sync")
         }
         if downloaded && local {
             Button("Remove Download…") { confirming = id }
-                .cloudHelp("Review removal of this local download")
+                .cloudTouchTarget("Review removal of this local download")
         }
     }
 }

@@ -11,7 +11,7 @@ final class DatabaseTests: XCTestCase {
         var card = NoteCard(topicId: topic.id, title: "Prior highlight")
         card.mapOrder = 9
         try db.insertCard(card)
-        try db.execute("ALTER TABLE cards DROP COLUMN pdf_import_marks; PRAGMA user_version = 16;")
+        try db.execute("ALTER TABLE cards DROP COLUMN citation_location; ALTER TABLE cards DROP COLUMN pdf_import_marks; PRAGMA user_version = 16;")
         try db.initializeSchema()
         var loaded = try XCTUnwrap(db.getCard(id: card.id))
         XCTAssertEqual(loaded.mapOrder, 9)

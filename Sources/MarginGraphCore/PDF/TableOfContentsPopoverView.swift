@@ -203,7 +203,7 @@ public struct TableOfContentsPopoverView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(Color.secondary)
                     }
-                    .buttonStyle(.plain).accessibilityLabel("Clear contents search")
+                    .buttonStyle(.plain).appTooltip("Clear contents search")
                 }
             }
             .padding(.horizontal, 8)
@@ -272,7 +272,7 @@ public struct TableOfContentsPopoverView: View {
                         .font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
                         .frame(width: disclosureWidth, height: height).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                    .accessibilityLabel((row.isExpanded ? "Collapse " : "Expand ") + row.item.title)
+                    .appTooltip((row.isExpanded ? "Collapse " : "Expand ") + row.item.title)
                     .disabled(!query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } else {
                 Color.clear.frame(width: disclosureWidth, height: 1).accessibilityHidden(true)

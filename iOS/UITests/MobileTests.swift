@@ -19,7 +19,7 @@ final class MobileTests: XCTestCase {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle"]
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleReadingExcerpt"]
     app.launch()
     func tap(_ name: String) {
       let button = app.buttons[name].firstMatch
@@ -44,7 +44,12 @@ final class MobileTests: XCTestCase {
     XCTAssertTrue(row(observation).waitForExistence(timeout: 8), app.debugDescription)
     captureNotebookShelf("Literature rows")
     row(observation).tap()
-    XCTAssertTrue(app.buttons["Jump to Study Card"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["More Actions"].waitForExistence(timeout: 6))
+    let excerpt = app.textFields["Excerpt"].firstMatch
+    XCTAssertTrue((excerpt.value as? String)?.contains("the reeds") == true)
+    XCTAssertGreaterThan(excerpt.frame.minY, app.textFields["Abstract"].firstMatch.frame.maxY)
+    XCTAssertTrue(app.frame.contains(excerpt.frame))
+    XCTAssertFalse(app.buttons["Delete Study Card"].exists)
     XCTAssertEqual(app.textFields["Abstract"].firstMatch.value as? String, observation)
     captureNotebookShelf("Study editor in Notes")
     XCUIDevice.shared.orientation = .landscapeLeft
@@ -88,7 +93,7 @@ final class MobileTests: XCTestCase {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle"]
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleReadingExcerpt"]
     app.launch()
     app.buttons["library-Notes"].firstMatch.tap()
     app.buttons["Literature"].firstMatch.tap()
@@ -206,7 +211,7 @@ final class MobileTests: XCTestCase {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle"]
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleReadingExcerpt"]
     app.launch()
     app.buttons["book-Field notes"].tap()
     chooseStudyMode("Map", in: app)
@@ -229,13 +234,23 @@ final class MobileTests: XCTestCase {
     XCTAssertEqual(field.value as? String, title)
     XCTAssertEqual(app.textFields["Page / Location"].firstMatch.value as? String, "p. 1")
     app.buttons["Save"].firstMatch.tap()
+    XCTAssertTrue((app.textFields["Excerpt"].firstMatch.value as? String)?.contains("the reeds") == true)
+    captureNotebookShelf("Distilled Literature note")
+    let more = app.buttons["More Actions"].firstMatch
+    XCTAssertTrue(app.frame.contains(more.frame))
+    more.tap()
     let jump = app.buttons["Jump to Source Card"].firstMatch
     XCTAssertTrue(jump.waitForExistence(timeout: 5))
+    XCTAssertTrue(jump.isHittable && app.frame.contains(jump.frame))
+    XCTAssertTrue(app.frame.contains(app.buttons["Delete Note"].firstMatch.frame))
+    captureNotebookShelf("Literature actions")
     jump.tap()
     openMenu()
     app.buttons["Promote to Permanent Note"].tap()
     XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertTrue((app.textViews["Detail"].firstMatch.value as? String)?.contains("[[id:") == true)
+    let resolved = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+    XCTAssertTrue(resolved.waitForExistence(timeout: 5), app.debugDescription)
     captureNotebookShelf("Promotion with Literature link")
   }
 
@@ -270,6 +285,8 @@ final class MobileTests: XCTestCase {
     let thought = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Temporary mobile thought'")).firstMatch
     XCTAssertTrue(thought.waitForExistence(timeout: 5), app.debugDescription)
     thought.tap()
+    tap("More Actions")
+    capture("Fleeting actions")
     tap("Convert to Permanent")
     let field = app.textFields["Abstract"].firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -294,11 +311,13 @@ final class MobileTests: XCTestCase {
     capture("Link picker")
     tap("Cancel")
     XCUIDevice.shared.orientation = .portrait
+    tap("More Actions")
     tap("Delete Note")
     tap("Delete")
     tap("Hide Literature Notes")
     tap("Show Literature Notes")
     tap("Projects")
+    capture("Projects")
     tap("New Project")
     XCTAssertTrue(app.textFields["Name"].waitForExistence(timeout: 5))
     tap("Cancel")

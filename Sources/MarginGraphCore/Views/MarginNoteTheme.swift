@@ -43,6 +43,13 @@ public struct MarginNoteTheme {
         }
     }
 
+    enum Notes {
+        static let ink = Color(red: 31/255, green: 30/255, blue: 27/255)
+        static let paper = Color(red: 252/255, green: 249/255, blue: 242/255)
+        static let teal = Color(red: 0.10, green: 0.40, blue: 0.39)
+        static let muted = Color(red: 0.43, green: 0.40, blue: 0.35)
+    }
+
     // Card Colors (Pastels strictly aligned with MarginNote 3)
     public static let cardDefault = Color(red: 0.96, green: 0.94, blue: 0.86) // #f5efdc
     public static let cardBodyBackground = Color(red: 245/255.0, green: 239/255.0, blue: 220/255.0) // #f5efdc
@@ -149,6 +156,8 @@ public struct MarginNoteTheme {
 }
 
 public extension Notification.Name {
+    static let notesFind = Notification.Name("marginGraphNotesFind")
+    static let notesNew = Notification.Name("marginGraphNotesNew")
     static let marginGraphGoToPage = Notification.Name("marginGraphGoToPage")
     static let marginGraphZoomIn = Notification.Name("marginGraphZoomIn")
     static let marginGraphZoomOut = Notification.Name("marginGraphZoomOut")

@@ -678,6 +678,9 @@ struct MobileApp: App {
               let heading = CommandLine.arguments.contains("-validSampleTitle") ? "We learn from field observations" : "Observation"
               var observation = NoteCard(topicId: topic.id, bookMD5: book.md5, title: heading,
                                          notesText: "What did we see?", startPage: 0)
+              if CommandLine.arguments.contains("-sampleReadingExcerpt") {
+                observation.highlightText = "The first swallows arrived just after dawn. By the time we returned to the river, they were flying low over the reeds, following the insects that rose from the water."
+              }
               var evidence = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Evidence",
                                       notesText: "What supports the observation?", startPage: 1)
               observation.mindPos = CGPoint(x: 40, y: 40)

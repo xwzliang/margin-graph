@@ -233,6 +233,6 @@ struct MapSelectionOverlay: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(title)
-        .help(title)
+        .hoverHint(title)
     }
 }

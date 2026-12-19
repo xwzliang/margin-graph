@@ -354,7 +354,7 @@ struct MapOverview: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Hide Overview Window")
-                .help("Hide Overview Window")
+                .hoverHint("Hide Overview Window")
             }
         }
     }
@@ -384,6 +384,6 @@ struct ShowOverviewButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Show Overview Window")
-        .help("Show Overview Window")
+        .hoverHint("Show Overview Window")
     }
 }

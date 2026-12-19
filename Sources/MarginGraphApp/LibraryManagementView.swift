@@ -182,7 +182,7 @@ struct LibraryManagementView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .help("Set or edit short alias name for this library")
+                        .hoverHint("Set or edit short alias name for this library")
                     }
 
                     if !entry.isDefault {
@@ -216,7 +216,7 @@ struct LibraryManagementView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .help("Show in Finder")
+                        .hoverHint("Show in Finder")
                     }
 
                     if !entry.isBuiltIn {
@@ -228,7 +228,7 @@ struct LibraryManagementView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .help("Remove library from list")
+                        .hoverHint("Remove library from list")
                     }
                 }
                 .padding(.top, 4)

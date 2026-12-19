@@ -5286,3 +5286,38 @@ file integrity even when an older catalog has the wrong count.
 - **Test results** — A passing simulator run can leave only Staging in
   its result bundle after a mkstemp error. Use a fresh explicit
   `-resultBundlePath` and verify attachment export before visual review.
+
+### Hover hints and accessible names
+
+- **Trap** — Combining a custom hover label with SwiftUI help can show
+  another native tooltip outside the window. A control's VoiceOver name
+  also survives when its visible title collapses to an icon.
+- **Rule** — Give every icon-only control a short action name and include
+  its actual shortcut. Use appTooltip for a named icon and hoverHint for
+  additional information when the accessible name is already set.
+  Keep full text labels, tabs, mode pills and menu rows silent unless
+  there is useful extra information such as a shortcut or a consequence.
+  On adaptive controls, attach the hint to the icon-only variant.
+  Route hover anchors outside scroll clips, size the label to the available
+  bounds and clamp on both axes. A short reader strip needs the window's
+  height. A windowless rendering test needs space for the adjacent row.
+
+### Editorial Notes and citation locations
+
+- **Trap** — A fixed excerpt viewport hides long passages. A second
+  scrollable editor inside the note also intercepts scrolling. Use one
+  scrolling column, let the quote grow vertically and measure prose at
+  the actual column width. Keep metadata with its quote, put tools in
+  the header or a height-limited in-window menu and keep tags below prose.
+  Preserve the same draft across compact and wide presentations.
+- **Rule** — Resolve link labels and source titles on cancellable read
+  snapshots. Move through the loaded list in display order and let the
+  window's text responder handle arrows while editing. Include the source
+  name in the citation chip's accessible action so it stays distinct from
+  the menu command that jumps to the same card.
+- **Trap** — A printed page number may differ from the PDF index or the
+  media timestamp. Store an optional citation label independently of
+  those anchors. Clearing the label restores the source location. Include
+  the override in card history and distillation. Card decoding uses the
+  order of columns in cards.* so migration fixtures must drop all newer
+  columns before replaying older migrations.

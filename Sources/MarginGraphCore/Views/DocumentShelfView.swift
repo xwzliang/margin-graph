@@ -351,7 +351,7 @@ public struct DocumentShelfView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).appTooltip("Clear Search")
             }
 
             Button("Cancel") {
@@ -627,7 +627,7 @@ public struct DocumentShelfView: View {
                     ShelfHeaderLabel(action: .manageLibraries)
                 }
                 .buttonStyle(.plain)
-                .help("Manage libraries, set startup default library, and aliases")
+                .hoverHint("Manage libraries, set startup default library, and aliases")
             }
 
             CloudToolbarButton()
@@ -712,6 +712,7 @@ public struct DocumentShelfView: View {
                             .foregroundStyle(.secondary)
                     }
                     .menuStyle(.borderlessButton)
+                    .appTooltip("Folder Actions")
                     .fixedSize()
                 }
             } else {

@@ -161,7 +161,7 @@ struct PDFHistoryControls: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(forward ? "Forward in page history" : "Back in page history")
+        .appTooltip(forward ? "Forward in page history" : "Back in page history")
         .disabled(!enabled)
     }
 }

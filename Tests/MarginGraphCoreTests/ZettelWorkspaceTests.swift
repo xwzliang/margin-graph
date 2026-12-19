@@ -498,7 +498,7 @@ final class ZettelWorkspaceTests: XCTestCase {
         let change = clock.measure { store.choose(.literature) }
         let typing = clock.measure { store.searchAll("OBSERVATION"); store.searchAll("servation 399[89]") }
         print("Notes with 4,000 cards, main-thread dispatch: open \(open), switch \(change), type \(typing)")
-        for duration in [open, change, typing] { XCTAssertLessThan(duration, .milliseconds(20)) }
+        for duration in [open, change, typing] { XCTAssertLessThan(duration, .milliseconds(1)) }
         await store.refresh().value
         XCTAssertEqual(store.results.count, 2)
         await store.searchAll("39[89][0-9]$").value
@@ -511,6 +511,85 @@ final class ZettelWorkspaceTests: XCTestCase {
         await store.searchAll("").value
         XCTAssertEqual(store.results.count, 64)
         XCTAssertTrue(store.excerpts.allSatisfy { !$0.card.title.isEmpty })
+    }
+
+    func testTooltipsNameIconsAndSkipVisibleLabels() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        func source(_ path: String) throws -> String {
+            try String(contentsOf: root.appendingPathComponent(path + ".swift"), encoding: .utf8)
+        }
+        let sidebar = try source("MarginGraphCore/Views/MarginNoteSidebar")
+        let workspace = try source("MarginGraphCore/Views/Zettel/ZettelWorkspace")
+        let editor = try source("MarginGraphCore/Views/Zettel/ZettelEditor")
+        for (name, shortcut) in [("Search", "⌘F"), ("Quick Fleeting Capture", "⇧⌘N")] {
+            XCTAssertTrue(sidebar.contains(".appTooltip(\"\(name)\", shortcut: \"\(shortcut)\")"))
+        }
+        for name in ["Help", "Libraries & Actions"] {
+            XCTAssertTrue(sidebar.contains(".appTooltip(\"\(name)\")"))
+        }
+        XCTAssertFalse(sidebar.contains("Tooltip(tab.rawValue)"))
+        XCTAssertFalse(workspace.contains("Tooltip(mode.rawValue)"))
+        XCTAssertFalse(workspace.contains("Tooltip(title)"))
+        XCTAssertTrue(workspace.contains(".appTooltip(hint ?? title, shortcut: shortcut)"))
+        for name in ["More Actions", "Links Inspector", "Insert URL", "Insert Image", "Insert Note Link", "Back", "Forward"] {
+            XCTAssertTrue(editor.contains("ZettelTool(\"\(name)\""), name)
+        }
+        let audited = try [sidebar, workspace, editor, source("MarginGraphApp/ZettelPage"), source("MarginGraphCore/Cloud/CloudPanel"),
+            source("MarginGraphCore/Views/Zettel/ZettelLinks"), source("MarginGraphCore/Views/Zettel/ZettelGraphView"),
+            source("MarginGraphCore/Views/Zettel/ReferenceZettelNotesSection")].joined()
+        for title in ["Cancel", "Sync Now", "Switch…", "Show All Items", "Done", "Open in Study", "New Literature Note"] {
+            XCTAssertFalse(audited.contains(".appTooltip(\"\(title)\")"), title)
+            XCTAssertFalse(audited.contains(".hoverHint(\"\(title)\")"), title)
+        }
+        XCTAssertFalse(audited.contains(".help("))
+    }
+
+    func testArrowOrderAndResolvedLinkPreviews() async throws {
+        let store = try workspace()
+        let db = store.database
+        let first = try store.capture("An earlier observation")
+        let last = try store.capture("A more recent observation")
+        let topic = Topic(title: "Source")
+        try db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, highlightText: "Original passage", startPage: 3)
+        try db.insertCard(card)
+        await store.refresh().value
+        XCTAssertEqual(store.adjacentItem(step: 1, includeExcerpts: true)?.note.id, last.id)
+        store.show(.existing(first))
+        XCTAssertEqual(store.adjacentItem(step: -1, includeExcerpts: true)?.note.id, last.id)
+        XCTAssertNil(store.adjacentItem(step: 1, includeExcerpts: false))
+        XCTAssertEqual(store.adjacentItem(step: 1, includeExcerpts: true)?.study?.id, card.id)
+        let refs = ZettelLinkSyntax.references(in: "[[id:\(first.id)][old label]] [[id:\(card.id)]] https://example.org")
+        let links = try await db.zettelRead { try ZettelLinkPreview.resolve(refs, in: $0) }
+        XCTAssertEqual(links.map(\.title), [first.body, card.highlightText, "https://example.org"])
+        XCTAssertEqual(links.map(\.icon), ["bolt.fill", "arrow.triangle.branch", "globe"])
+    }
+
+    func testCitationOverrideUpgradesWithoutMovingSourceAnchor() throws {
+        let store = try workspace()
+        let db = store.database
+        let topic = Topic(title: "Source")
+        try db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, highlightText: "Text", startPage: 7)
+        try db.insertCard(card)
+        try db.execute("ALTER TABLE cards DROP COLUMN citation_location; PRAGMA user_version = 20;")
+        try db.initializeSchema()
+        let item = try XCTUnwrap(db.studyItems(ids: [card.id.uuidString]).first)
+        XCTAssertEqual(item.note.pageOrLocation, "p. 8")
+        store.editStudy(item)
+        let draft = try XCTUnwrap(store.draft)
+        draft.note.pageOrLocation = "Introduction, iv"
+        try store.save(draft)
+        XCTAssertEqual(try db.getCard(id: card.id)?.startPage, 7)
+        XCTAssertEqual(try db.studyItems(ids: [card.id.uuidString]).first?.note.pageOrLocation, "Introduction, iv")
+        store.undo()
+        XCTAssertEqual(draft.note.pageOrLocation, "p. 8")
+        store.redo()
+        XCTAssertEqual(draft.note.pageOrLocation, "Introduction, iv")
+        draft.note.pageOrLocation = nil
+        try store.save(draft)
+        XCTAssertEqual(draft.note.pageOrLocation, "p. 8")
     }
 
     func testTooltipFlipsAndClampsAtWindowEdges() {

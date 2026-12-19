@@ -26,7 +26,17 @@ See [OpenCloud setup and switching](../docs/opencloud.md).
 
 Tap the bolt on the shelf or **Quick Fleeting Capture** in Notebook
 Settings to save a thought without leaving the current screen. On Mac,
-press **⇧⌘N** to capture and **⌘Return** to save.
+press **⇧⌘N** to capture and **⌘Return** to save. In Notes, use **⌘F**
+to focus Search All Notes, **⌘N** to create in the current mode and
+**↑** or **↓** to browse the list when you are outside a text field.
+In Projects, **⌘N** creates a project at the top level or a note inside
+the selected project.
+
+Open **More Actions** (•••) for conversions, source navigation, cancellation
+and deletion. Edit the location beside a quote to cite a printed page or
+a timestamp. Editing a Study card’s citation label leaves its actual
+PDF or media position intact. Clear the label to restore the original
+location. Tap a tag to remove it or **+ tag** to add one.
 
 - **Fleeting** holds quick notes and untitled reading excerpts. Quick notes
   autosave after a short pause. Convert one to Permanent or Literature,
@@ -42,7 +52,7 @@ press **⇧⌘N** to capture and **⌘Return** to save.
   the current library. Long-press a row to delete it with confirmation.
 - In **Reference**, select an entry and use **New Literature Note** below
   Study. Tap the citation in Notes to return to the matching bibliography.
-  Use the pencil to change the key.
+  Choose **More Actions → Edit Citation Key** to change the key.
 - Hold a MindMap card or open **Edit Card** to distill or promote it.
   Distillation copies the excerpt, location, tags and comments. Turn off
   **Also set MindMap card title** to leave an untitled excerpt in Fleeting.
@@ -68,7 +78,8 @@ press **⇧⌘N** to capture and **⌘Return** to save.
   content. The link picker offers notes in the current project and
   Permanent and Literature notes.
 - The editor appends note links, web links and images to the detail.
-  Open a link below the text or browse saved links in the inspector.
+  Open a link below the text, tap a thumbnail to preview an image, or
+  browse saved links in the inspector.
   A narrow window opens the editor from the list and shows links in a
   sheet. Wider windows show the list beside the editor and dock the
   inspector when it fits. Resizing keeps the current draft.

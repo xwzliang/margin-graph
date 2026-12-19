@@ -431,7 +431,7 @@ struct ShelfFooter<Detail: View>: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: label))
+            .appTooltip(label)
             .opacity(selecting ? 0 : 1)
             .allowsHitTesting(!selecting)
             .accessibilityHidden(selecting)
@@ -783,6 +783,7 @@ struct ShelfHeaderLabel: View {
         .foregroundStyle(accent ? Color.accentColor : Color.primary)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(action.title)
+        .hoverHint(iconOnly ? action.title : "")
     }
 }
 
@@ -865,7 +866,7 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                         Text(filter)
                         Image(systemName: "arrowtriangle.down.fill").font(.system(size: 8))
                     }.fixedSize()
-                    Image(systemName: "line.3.horizontal.decrease.circle")
+                    Image(systemName: "line.3.horizontal.decrease.circle").hoverHint(filterLabel)
                 }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(filterLabel).accessibilityValue(filter)
@@ -878,7 +879,7 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
             Button { list.toggle() } label: {
                 Image(systemName: list ? "square.grid.2x2" : "list.bullet").font(.system(size: 14))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel(list ? "Show \(kind) grid" : "Show \(kind) list")
+            }.appTooltip(list ? "Show \(kind) grid" : "Show \(kind) list")
             tools()
         }.buttonStyle(.plain).font(.system(size: 13))
     }
@@ -895,7 +896,7 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
             if !query.isEmpty {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Clear search")
+                }.appTooltip("Clear search")
             }
             Button(action: toggleSearch) { Text("Cancel").frame(minHeight: 44).contentShape(Rectangle()) }
         }
@@ -954,14 +955,14 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                                 } label: {
                                     ViewThatFits(in: .horizontal) {
                                         Label("Review by Tag", systemImage: "tag").fixedSize()
-                                        Label("Tags", systemImage: "tag").fixedSize()
-                                        Image(systemName: "tag")
+                                        Label("Tags", systemImage: "tag").fixedSize().hoverHint("Review by Tag")
+                                        Image(systemName: "tag").hoverHint("Review by Tag")
                                     }
                                     .font(.system(size: 13, weight: .medium))
                                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain).foregroundStyle(Color.accentColor)
-                                .accessibilityLabel("Review by Tag").help("Review by Tag")
+                                .accessibilityLabel("Review by Tag")
                                 .frame(maxWidth: max(44, (proxy.size.width - 190) / 2 - 16), alignment: .trailing)
                                 .padding(.trailing, 8)
                             }
@@ -998,7 +999,7 @@ struct ShelfSelectionBar: View {
                 Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .foregroundStyle(selected.isEmpty ? Color.secondary : Color.red)
-            .accessibilityLabel(label).disabled(selected.isEmpty)
+            .appTooltip(label).disabled(selected.isEmpty)
         }.font(.system(size: 13)).buttonStyle(.plain).padding(.leading, 12)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
             .shadow(color: .black.opacity(0.15), radius: 8, y: 3).padding(.bottom, 6)

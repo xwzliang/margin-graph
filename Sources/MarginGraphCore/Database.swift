@@ -263,7 +263,7 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 20
+    private static let currentSchemaVersion: Int32 = 21
 
     func initializeSchema() throws {
         var version: Int32 = 0
@@ -317,6 +317,9 @@ public final class Database: @unchecked Sendable {
             }
             if try !hasColumn("pdf_import_marks", in: "cards") {
                 try execute("ALTER TABLE cards ADD COLUMN pdf_import_marks TEXT;")
+            }
+            if try !hasColumn("citation_location", in: "cards") {
+                try execute("ALTER TABLE cards ADD COLUMN citation_location TEXT;")
             }
             if version < 13 { try createPDFReplacementHistory() }
             if version < 14 { try createPDFReplacementRedoHistory(recoverLegacy: version == 13) }
@@ -1103,7 +1106,7 @@ public final class Database: @unchecked Sendable {
             "start_page", "end_page", "start_x", "start_y", "end_x", "end_y",
             "color_index", "tags", "highlight_pic_hash", "created_at", "updated_at",
             "highlight_rects", "emphasis_list", "excerpt_segments", "emphasis_rects",
-            "media_type", "video_start_time", "video_end_time", "rich_comments", "map_order", "pdf_import_marks"
+            "media_type", "video_start_time", "video_end_time", "rich_comments", "map_order", "pdf_import_marks", "citation_location"
         ]
         let values = Array(repeating: "?", count: columns.count).joined(separator: ",")
         let updates = columns.dropFirst().map { "\($0) = excluded.\($0)" }.joined(separator: ",")
@@ -1177,6 +1180,7 @@ public final class Database: @unchecked Sendable {
             bind(richComments, to: 30, in: statement)
             bind(card.mapOrder, to: 31, in: statement)
             bind(try card.importedPDFMarks.map { try jsonString($0) }, to: 32, in: statement)
+            bind(card.citationLocation, to: 33, in: statement)
             try requireDone(statement)
         }
     }
@@ -1488,6 +1492,7 @@ public final class Database: @unchecked Sendable {
             updatedAt: Date(timeIntervalSince1970: double(statement, 21) ?? 0),
             richComments: try? decodeJSON([RichNoteComment].self, text(statement, 29))
         )
+        card.citationLocation = text(statement, 32)
         card.mapOrder = int(statement, 30)
         if let marks = text(statement, 31) {
             card.importedPDFMarks = try? decodeJSON([String].self, marks)

@@ -158,7 +158,7 @@ struct ReferencePage: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(workspace.literatureDirectory?.path ?? "")
+                    .hoverHint(workspace.literatureDirectory?.path ?? "")
             }
             if !workspace.files.isEmpty {
                 ScrollView(.horizontal) {
@@ -169,13 +169,12 @@ struct ReferencePage: View {
                                 ReferenceTabLabel(name: file.lastPathComponent, selected: selected)
                             }
                             .buttonStyle(.plain)
-                            .help(file.path)
+                            .hoverHint(file.path)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                         Button("Close") { workspace.closeSelectedBibliography() }
-                            .help("Close this bibliography")
                         Button("Reload") { workspace.execute { try await workspace.reload() } }
-                            .help("Read changes made in Ebib or another editor")
+                            .hoverHint("Read changes made in Ebib or another editor")
                     }
                 }
                 .scrollIndicators(.hidden)

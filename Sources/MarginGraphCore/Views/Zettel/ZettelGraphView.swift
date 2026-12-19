@@ -86,7 +86,7 @@ struct ZettelGraphView: View {
     }
 
     private var closeButton: some View {
-        ZettelTool("Close Graph", "xmark", action: close).keyboardShortcut(.cancelAction)
+        ZettelTool("Close Graph", "xmark", shortcut: "Esc", action: close).keyboardShortcut(.cancelAction)
     }
 
     private var counts: some View {
@@ -113,7 +113,7 @@ struct ZettelGraphView: View {
                             .frame(width: 48, height: 30)
                             .background(mode == value ? Color.indigo : .clear, in: Capsule())
                             .frame(height: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).appTooltip(value.uppercased()).accessibilityAddTraits(mode == value ? .isSelected : [])
+                    }.buttonStyle(.plain).accessibilityAddTraits(mode == value ? .isSelected : [])
                 }
             }.background { Capsule().fill(.black.opacity(0.35)).frame(height: 32) }
             ZettelTool("Fit Graph", "arrow.up.left.and.arrow.down.right") { fit += 1 }

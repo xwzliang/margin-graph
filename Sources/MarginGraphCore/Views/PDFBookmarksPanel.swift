@@ -50,7 +50,7 @@ struct PDFBookmarksPanel: View {
                         .frame(minHeight: target).contentShape(Rectangle())
                 }
                 .accessibilityLabel(saved ? "Remove current bookmark" : "Bookmark page \(current + 1)")
-                .help(saved ? "Remove bookmark for Page \(current + 1)" : "Bookmark Page \(current + 1)")
+                .hoverHint(saved ? "Remove bookmark for Page \(current + 1)" : "Bookmark Page \(current + 1)")
             }
             .padding(.horizontal, 12)
             #if os(macOS)
@@ -131,7 +131,7 @@ struct PDFBookmarksPanel: View {
                 Image(systemName: "trash").font(.system(size: 10))
                     .foregroundStyle(hovered == page ? .red : .secondary)
                     .frame(width: target, height: target).contentShape(Rectangle())
-            }.accessibilityLabel("Delete bookmark for page \(page + 1)").help("Delete Bookmark")
+            }.accessibilityLabel("Delete bookmark for page \(page + 1)").hoverHint("Delete Bookmark")
         }
         .padding(.leading, 10).padding(.trailing, 4)
         #if os(macOS)

@@ -30,7 +30,7 @@ struct ZettelPage: View {
                     if mirror.hasWarning { Circle().fill(.orange).frame(width: 7, height: 7) }
                 }
                 .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).appTooltip("Org-roam Zettel Sync").accessibilityLabel("Org-roam"))
+            }.buttonStyle(.plain).hoverHint(compact ? "Org-roam Zettel Sync" : "").accessibilityLabel("Org-roam"))
         }, mirrorBanner: { AnyView(OrgMirrorBanner(mirror: mirror)) })
         .disabled(showMirror)
         .accessibilityHidden(showMirror)
@@ -93,8 +93,8 @@ private struct OrgMirrorBanner: View {
         HStack {
             Button("Reveal in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([path.map { root.appendingPathComponent($0) } ?? root])
-            }.appTooltip("Reveal in Finder")
-            Button("Re-sync") { mirror.syncNow() }.appTooltip("Re-sync").disabled(mirror.isSyncing)
+            }
+            Button("Re-sync") { mirror.syncNow() }.disabled(mirror.isSyncing)
         }.fixedSize()
     }
 }
@@ -124,7 +124,7 @@ private struct OrgMirrorSettings: View {
                     HStack {
                         Text("Org-roam Zettel Sync").font(.title2.bold())
                         Spacer()
-                        Button("Done", action: close).keyboardShortcut(.cancelAction).appTooltip("Done")
+                        Button("Done", action: close).keyboardShortcut(.cancelAction)
                     }
                     Divider()
                     ScrollView {
@@ -133,13 +133,13 @@ private struct OrgMirrorSettings: View {
                             Text(mirror.mirrorDirectory?.path ?? "Choose a dedicated zettel folder inside your Org-roam directory.")
                                 .textSelection(.enabled).foregroundStyle(.secondary)
                             HStack {
-                                Button(mirror.mirrorDirectory == nil ? "Choose Folder…" : "Change Folder…", action: choose).appTooltip("Choose Mirror Folder")
+                                Button(mirror.mirrorDirectory == nil ? "Choose Folder…" : "Change Folder…", action: choose)
                                     .disabled(mirror.databasePath.isEmpty || mirror.isSyncing)
                                 if mirror.mirrorDirectory != nil {
-                                    Button("Clear") { mirror.configure(nil) }.appTooltip("Clear Mirror Folder").disabled(mirror.isSyncing)
+                                    Button("Clear") { mirror.configure(nil) }.disabled(mirror.isSyncing)
                                 }
                                 Spacer()
-                                Button(mirror.isSyncing ? "Syncing…" : "Sync Now") { mirror.syncNow() }.appTooltip("Sync Now")
+                                Button(mirror.isSyncing ? "Syncing…" : "Sync Now") { mirror.syncNow() }
                                     .disabled(mirror.mirrorDirectory == nil || mirror.isSyncing)
                             }
                             if let date = mirror.lastSyncDate {
@@ -160,7 +160,7 @@ private struct OrgMirrorSettings: View {
                                 Button("Copy Snippet") {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(snippet, forType: .string)
-                                }.appTooltip("Copy Snippet").disabled(mirror.mirrorDirectory == nil)
+                                }.disabled(mirror.mirrorDirectory == nil)
                             }
                             Text(snippet).font(.system(.callout, design: .monospaced))
                                 .textSelection(.enabled).padding(10).frame(maxWidth: .infinity, alignment: .leading)

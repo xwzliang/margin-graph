@@ -189,7 +189,7 @@ struct OutlinePane<Content: View>: View {
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Filter outline by color")
+                .appTooltip("Filter outline by color")
                 .accessibilityValue(colorName)
             }
             .padding(.leading, 10)
@@ -258,7 +258,7 @@ struct OutlinePane<Content: View>: View {
                                 }
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
-                        .accessibilityLabel("Filter " + MapCardToolbar.colorNames[index])
+                        .appTooltip("Filter " + MapCardToolbar.colorNames[index])
                         .accessibilityAddTraits(filter.color == index ? .isSelected : [])
                     }
                 }
@@ -381,7 +381,7 @@ struct OutlineRowMarker: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(row.requiredForSearch)
-                .accessibilityLabel(collapsed ? "Expand" : "Collapse")
+                .appTooltip(collapsed ? "Expand" : "Collapse")
             } else {
                 Color.clear.frame(width: foldWidth, height: foldWidth)
             }

@@ -182,7 +182,7 @@ public struct StudyDocumentManagementSheet: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Detach " + doc.title)
-                                .help("Detach document from notebook")
+                                .hoverHint("Detach document from notebook")
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
@@ -210,7 +210,6 @@ public struct StudyDocumentManagementSheet: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
-                .help("Add existing documents from library")
 
                 if let onImportDocument {
                     Button {
@@ -221,7 +220,6 @@ public struct StudyDocumentManagementSheet: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
-                    .help("Import a new document from your computer")
                 }
 
                 Spacer()
@@ -284,7 +282,7 @@ public struct StudyDocumentManagementSheet: View {
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).appTooltip("Clear Search")
                 }
             }
             .padding(.horizontal, 8)

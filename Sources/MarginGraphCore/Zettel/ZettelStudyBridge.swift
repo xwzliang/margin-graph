@@ -2,6 +2,10 @@ import Foundation
 
 public enum ZettelStudyBridge {
     static func location(for card: NoteCard) -> String? {
+        card.citationLocation ?? sourceLocation(for: card)
+    }
+
+    static func sourceLocation(for card: NoteCard) -> String? {
         let location: String?
         if card.mediaType != "pdf" || card.videoStartTime != nil {
             location = card.mapVideoBadge

@@ -59,7 +59,7 @@ public struct DocumentTabBarView: View {
                             }
                             .buttonStyle(.plain)
                             .padding(.leading, 4)
-                            .help("Add Document to Notebook…")
+                            .hoverHint("Add Document to Notebook…")
                         }
 
                         // Tab switcher dropdown menu for quick access to all documents
@@ -89,7 +89,7 @@ public struct DocumentTabBarView: View {
                             .menuStyle(.borderlessButton)
                             .menuIndicator(.hidden)
                             .padding(.leading, 2)
-                            .help("All Study Documents…")
+                            .hoverHint("All Study Documents…")
                         }
                     }
                     .padding(.horizontal, 8)
@@ -115,7 +115,7 @@ public struct DocumentTabBarView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 10)
-                .help("Manage Notebook Documents")
+                .accessibilityLabel("Manage Notebook Documents")
             }
         }
         .frame(height: MarginNoteTheme.documentTabHeight)
@@ -155,7 +155,7 @@ public struct DocumentTabBarView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("Close Document Tab")
+                .hoverHint("Close Document Tab")
             }
         }
         .padding(.horizontal, 8)

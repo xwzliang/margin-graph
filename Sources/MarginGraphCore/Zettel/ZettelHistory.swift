@@ -192,6 +192,8 @@ extension Database {
                 card.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 card.tags = draft.tags
                 card.highlightText = draft.excerpt
+                let location = draft.pageOrLocation?.trimmingCharacters(in: .whitespacesAndNewlines)
+                card.citationLocation = location == ZettelStudyBridge.sourceLocation(for: card) || location == "" ? nil : location
                 if card.notesText != draft.body {
                     card.notesText = draft.body
                     card.richComments = RichNoteComment.matching(card.richComments ?? [], in: draft.body)
