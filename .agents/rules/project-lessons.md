@@ -5448,3 +5448,15 @@ file integrity even when an older catalog has the wrong count.
   notebook, even when the vault is unsubscribed. Keep still-referenced
   image registers in both the batch uploader and interactive sync.
   Test the batch result with a fresh peer that has no cached media.
+
+### Recovering missing notebook images during OpenCloud sync
+
+- A legacy image may only exist in a backup or on another device. Keep
+  the raw local capture separate from its merge projection. Preserve
+  the last asset field for a still-linked hash and bypass the clean
+  sync shortcut so the verified bytes are installed locally. On first
+  sync, inspect the merged record before deciding the image is lost.
+- Block publication if a referenced image cannot be recovered. Include
+  the notebook and filename in the error. The read-only batch uploader
+  can verify an existing remote blob but must leave local media alone.
+  Exercise both paths with an image name different from its digest.

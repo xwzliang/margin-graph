@@ -26,6 +26,9 @@ struct CloudSnapshot: Equatable, Sendable {
     var record = CloudRecord()
     var files: [String: CloudAssetSource] = [:]
     var stamps: [String: CloudFileStamp] = [:]
+    // Keep the raw capture distinct from the projection we merge. A missing
+    // local file must trigger a download even on an otherwise clean sync.
+    var missingNotebookImages = Set<String>()
 
     mutating func attach(_ data: Data, suffix: String, name: String) throws {
         let digest = data.cloudDigest
@@ -273,7 +276,7 @@ struct CloudLibrary: Sendable {
                 } else if let data = readImage(hash) {
                     try snapshot.attach(data, suffix: "", name: "image-" + hash)
                 } else {
-                    throw CloudError.invalid("A notebook image is missing. Restore it before syncing.")
+                    snapshot.missingNotebookImages.insert(hash)
                 }
             }
             try db.withStatement("SELECT source FROM notebook_citations WHERE topic_id=?") { s in

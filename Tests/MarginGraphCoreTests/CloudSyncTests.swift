@@ -1068,3 +1068,105 @@ extension CloudSyncTests {
         XCTAssertNil(OpenCloud.retryDelayMilliseconds(status: 401, attempt: 0))
     }
 }
+
+extension CloudSyncTests {
+    func testNotebookRestoresMissingImageWithAndWithoutMergeBase() async throws {
+        let server = MemoryCloud()
+        let source = try fixture(), copy = try fixture()
+        let topic = Topic(title: "Course notes")
+        let id = CloudID(.notebook, topic.id)
+        let bytes = Data("Archived image".utf8)
+        let name = "legacy-md5"
+        var card = NoteCard(topicId: topic.id, title: "Lecture")
+        card.highlightPicHash = name
+        for library in [source, copy] {
+            try library.db.insertTopic(topic)
+            try library.db.insertCard(card)
+        }
+        try FileManager.default.createDirectory(at: source.media, withIntermediateDirectories: true)
+        try bytes.write(to: source.media.appendingPathComponent(name))
+        let first = try CloudSync(library: source, transport: server)
+        try await first.select(id)
+        _ = try await first.sync()
+
+        let second = try CloudSync(library: copy, transport: server)
+        try await second.select(id)
+        let restored = copy.media.appendingPathComponent(name)
+        _ = try await second.sync()
+        XCTAssertEqual(try Data(contentsOf: restored), bytes)
+        try FileManager.default.removeItem(at: restored)
+        _ = try await second.sync()
+        XCTAssertEqual(try Data(contentsOf: restored), bytes)
+        try FileManager.default.removeItem(at: restored)
+        card.notesText = "Offline edit"
+        try copy.db.updateCard(card)
+        _ = try await second.sync()
+        XCTAssertEqual(try Data(contentsOf: restored), bytes)
+        _ = try await first.sync()
+        XCTAssertEqual(try source.db.getCard(id: card.id)?.notesText, card.notesText)
+
+        try FileManager.default.removeItem(at: restored)
+        await server.removeObject("mg1-" + bytes.cloudDigest)
+        let writes = await server.writes
+        do {
+            _ = try await second.sync()
+            XCTFail("A missing blob cannot be treated as verified")
+        } catch CloudError.http(404) {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: restored.path))
+        let after = await server.writes
+        XCTAssertEqual(writes, after)
+    }
+
+    func testNewNotebookWithUnrecoverableImageCannotPublish() async throws {
+        let server = MemoryCloud(), local = try fixture()
+        let topic = Topic(title: "Course notes")
+        try local.db.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id)
+        card.highlightPicHash = "unavailable.png"
+        try local.db.insertCard(card)
+        let sync = try CloudSync(library: local, transport: server)
+        try await sync.select(.init(.notebook, topic.id))
+        do {
+            _ = try await sync.sync()
+            XCTFail("Missing image must block publishing")
+        } catch CloudError.invalid(let message) {
+            XCTAssertTrue(message.contains(topic.title))
+            XCTAssertTrue(message.contains("unavailable.png"))
+        }
+        let writes = await server.writes
+        XCTAssertEqual(writes, 0)
+    }
+}
+
+extension CloudSyncTests {
+    func testBatchPreservesNotebookImageAndRejectsDamagedCloudCopy() async throws {
+        let server = MemoryCloud(), local = try fixture(), peer = try fixture()
+        let uploader = try CloudBatchUploader(db: local.db, media: local.media, account: fixtureAccount,
+                                              support: local.storage, space: "testing", transport: server)
+        let topic = Topic(title: "Research")
+        try local.db.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id)
+        card.highlightPicHash = "legacy"
+        try local.db.insertCard(card)
+        let bytes = Data("Original".utf8)
+        let url = local.media.appendingPathComponent("legacy")
+        try FileManager.default.createDirectory(at: local.media, withIntermediateDirectories: true)
+        try bytes.write(to: url)
+        let initial = try await uploader.upload()
+        XCTAssertNil(initial.error)
+        try FileManager.default.removeItem(at: url)
+        card.notesText = "Revised"
+        try local.db.updateCard(card)
+        let edit = try await uploader.upload()
+        XCTAssertNil(edit.error)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let sync = try CloudSync(library: peer, transport: server)
+        try await sync.select(.init(.notebook, topic.id))
+        _ = try await sync.sync()
+        XCTAssertEqual(try peer.db.getCard(id: card.id)?.notesText, card.notesText)
+        XCTAssertEqual(try Data(contentsOf: peer.media.appendingPathComponent("legacy")), bytes)
+        await server.simulateCorruption(true)
+        let bad = try await uploader.upload()
+        XCTAssertEqual(bad.failed, 1)
+    }
+}
