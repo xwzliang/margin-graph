@@ -167,8 +167,8 @@ public final class Database: @unchecked Sendable {
                     try? execute("PRAGMA journal_mode = WAL;")
                 }
             }
-            // The built-in library opens synchronously at launch. Only v23's
-            // optional covering index can wait. Use a separate connection so
+            // The built-in library opens synchronously at launch. Optional covering
+            // indexes can wait. Use a separate connection so
             // the shelf can read immediately without waiting on our lock.
             if try initializeSchema(deferCatalogIndex: path == nil) {
                 Task.detached(priority: .utility) {
@@ -276,7 +276,7 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 23
+    private static let currentSchemaVersion: Int32 = 24
 
     /// Returns true only when a separate connection must finish the index.
     @discardableResult
@@ -288,7 +288,7 @@ public final class Database: @unchecked Sendable {
             }
         }
         if version >= Self.currentSchemaVersion { return false }
-        let pendingIndex = deferCatalogIndex && Self.currentSchemaVersion == 23
+        let pendingIndex = deferCatalogIndex && Self.currentSchemaVersion == 24
         if pendingIndex && version >= 21 { return true }
 
         if version < 6 { try initializeLegacySchema(from: version) }
@@ -353,6 +353,10 @@ public final class Database: @unchecked Sendable {
                 try execute("""
                     CREATE INDEX IF NOT EXISTS idx_cards_topic_book ON cards(topic_id, book_md5, created_at)
                     WHERE book_md5 != '';
+                    CREATE INDEX IF NOT EXISTS idx_cards_tags ON cards(tags,id) WHERE tags<>'[]';
+                    CREATE INDEX IF NOT EXISTS idx_zettel_tags ON zettel_notes(tags,id) WHERE tags<>'[]';
+                    CREATE INDEX IF NOT EXISTS idx_cards_created ON cards(created_at DESC,id);
+                    CREATE INDEX IF NOT EXISTS idx_cards_title ON cards(title COLLATE NOCASE,id);
                     """)
             }
             try execute("PRAGMA user_version = \(pendingIndex ? 21 : Self.currentSchemaVersion);")

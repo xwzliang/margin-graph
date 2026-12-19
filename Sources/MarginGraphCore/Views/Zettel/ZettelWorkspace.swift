@@ -6,6 +6,8 @@ public struct ZettelWorkspace: View {
     @Binding var searchQuery: String
     @FocusState private var searchFocused: Bool
     @FocusState private var filterFocused: Bool
+    @State private var menu: NotesMenu?
+    @State private var browsing = false
     @State private var contextItem: ZettelListItem?
     @State private var deleting: ZettelListItem?
     let openCard: (UUID) -> Void
@@ -36,7 +38,7 @@ public struct ZettelWorkspace: View {
             let compact = width < 640
             let splitInspector = width >= 930
             VStack(spacing: 0) {
-                if !compact || store.draft == nil || searchFocused {
+                if !compact || store.draft == nil || searchFocused || browsing {
                     header(compact: compact, width: width)
                     rule
                 }
@@ -44,7 +46,7 @@ public struct ZettelWorkspace: View {
                 if compact {
                     // Keep compact editing in this tab. A pushed destination can outlive the
                     // shelf underneath it when a citation switches to Reference.
-                    if store.draft == nil || searchFocused { sidebar }
+                    if store.draft == nil || searchFocused || browsing { sidebar }
                     else { editor(compact: true, splitInspector: false) }
                 } else {
                     HStack(spacing: 0) {
@@ -56,7 +58,7 @@ public struct ZettelWorkspace: View {
                             ZettelInspector(store: store, draft: draft)
                                 .frame(width: 260)
                                 .background {
-                                    if !isSearchPresented && contextItem == nil && !store.showingActions {
+                                    if !isSearchPresented && contextItem == nil && !store.showingActions && menu == nil && store.tag == nil {
                                         Button("Close Links Inspector") { store.inspector = false }
                                             .keyboardShortcut(.cancelAction).hidden()
                                     }
@@ -92,6 +94,22 @@ public struct ZettelWorkspace: View {
                     }
                 }
             }
+            .overlayPreferenceValue(NotesMenuAnchor.self) { anchor in
+                if let menu, let anchor {
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        InWindowPopoverContainer(anchorFrame: proxy[anchor], containerWidth: size.width,
+                            containerHeight: size.height, popoverWidth: menu == .sort ? 224 : 268,
+                            onDismiss: { self.menu = nil }) {
+                            ZettelListMenu(store: store, menu: menu, height: max(0, size.height - 36)) {
+                                self.menu = nil
+                            }
+                        }
+                    }
+                }
+            }
+            .onChange(of: compact) { browsing = false; menu = nil }
+            .onChange(of: store.draft?.id) { browsing = false; menu = nil }
             .opacity(showingGraph ? 0 : 1)
             .disabled(showingGraph)
             .accessibilityHidden(showingGraph)
@@ -117,7 +135,7 @@ public struct ZettelWorkspace: View {
             } else {
                 searchFocused = false
                 searchQuery = ""
-                if store.searching { store.searchAll("") }
+                if !store.globalQuery.isEmpty { store.searchAll("") }
             }
         }
         .onChange(of: searchQuery) { _, value in
@@ -198,9 +216,11 @@ public struct ZettelWorkspace: View {
 
     #if os(iOS)
     private var dismissOverlay: (() -> Void)? {
+        if menu != nil { return { menu = nil } }
         if showingGraph { return { showingGraph = false } }
         if contextItem != nil { return { contextItem = nil } }
         if store.showingActions { return { store.showingActions = false } }
+        if store.tag != nil { return { store.filter(tag: nil) } }
         if isSearchPresented { return { isSearchPresented = false } }
         if store.inspector { return { store.inspector = false } }
         return nil
@@ -210,8 +230,8 @@ public struct ZettelWorkspace: View {
     private var rule: some View { MarginNoteTheme.separatorColor.frame(height: 1) }
 
     private func header(compact: Bool, width: CGFloat) -> some View {
-        let stacked = width < 700
-        let condensed = width < 940
+        let stacked = width < 760
+        let condensed = width < 1040
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return layout {
             HStack(spacing: 2) {
@@ -282,7 +302,10 @@ public struct ZettelWorkspace: View {
     @ViewBuilder private func editor(compact: Bool, splitInspector: Bool) -> some View {
         if let draft = store.draft {
             ZettelEditor(store: store, draft: draft, compact: compact, close: closeEditor,
-                         openCard: openCard, pickImage: { pick(false) })
+                         openCard: openCard, pickImage: { pick(false) }, menu: $menu) { tag in
+                store.filter(tag: tag)
+                if compact { browsing = true }
+            }
                 .id(draft.id)
                 .sheet(isPresented: Binding(
                     get: { !splitInspector && store.inspector && store.supportsInspector },
@@ -314,7 +337,7 @@ public struct ZettelWorkspace: View {
                 ZettelTool("Clear Search", "xmark.circle.fill") { searchQuery = ""; searchFocused = true }
             }
             ZettelTool("Close Search", "xmark", shortcut: "Esc") { isSearchPresented = false }
-                .keyboardShortcut(contextItem == nil && !store.showingActions ? .cancelAction : nil)
+                .keyboardShortcut(contextItem == nil && !store.showingActions && store.tag == nil && menu == nil ? .cancelAction : nil)
         }.padding(.leading, 12)
             .onAppear { searchFocused = true }
     }
@@ -339,26 +362,51 @@ public struct ZettelWorkspace: View {
                         #endif
                 }
             }
-            if !store.searching && store.mode == .projects && store.projectID == nil {
-                projectsList
-            } else {
-                if !store.searching {
+            let folders = !store.searching && store.mode == .projects && store.projectID == nil
+            HStack(spacing: 0) {
+                if store.searching {
+                    Text("All Notes").notesEyebrow().padding(.leading, 14)
+                    Spacer()
+                } else if folders {
+                    newButton("New Project") { project = ZettelProject(name: "") }
+                } else {
                     newButton(store.mode == .projects ? "New Project Note" : "New " + store.mode.rawValue) {
                         searchFocused = false
                         store.newNote()
                     }
                 }
-                noteList
+                ZettelTool("Filter by Tag", "tag") { menu = .tags }
+                    .anchorPreference(key: NotesMenuAnchor.self, value: .bounds) { menu == .tags ? $0 : nil }
+                if !folders {
+                    ZettelTool("Sort Notes", "arrow.up.arrow.down") { menu = .sort }
+                        .anchorPreference(key: NotesMenuAnchor.self, value: .bounds) { menu == .sort ? $0 : nil }
+                }
+            }.foregroundStyle(MarginNoteTheme.Notes.teal).frame(minHeight: 44).padding(.trailing, 6)
+            if let tag = store.tag {
+                Button { store.filter(tag: nil) } label: {
+                    HStack(spacing: 7) {
+                        Text("#" + tag).lineLimit(1)
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+                    }.font(.system(size: 13, weight: .medium)).zettelBadge()
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).padding(.horizontal, 12).foregroundStyle(MarginNoteTheme.Notes.teal)
+                    .accessibilityLabel("Clear #" + tag)
+                    .keyboardShortcut(menu == nil && !store.showingActions && contextItem == nil ? .cancelAction : nil)
             }
+            if browsing, store.draft != nil {
+                Button("Return to Note") { browsing = false }.buttonStyle(.plain)
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+            }
+            rule
+            if folders { projectsList } else { noteList }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(MarginNoteTheme.shelfBackground)
     }
 
     private var projectsList: some View {
         VStack(spacing: 0) {
-            newButton("New Project") { project = ZettelProject(name: "") }
             if store.loaded && store.projects.isEmpty {
-                Text("Create a project to group your working notes.")
+                Text(store.tag == nil ? "Create a project to group your working notes." : "No matching projects")
                     .font(.callout).foregroundStyle(MarginNoteTheme.Notes.muted).padding(16)
             }
             ScrollView {
@@ -388,7 +436,7 @@ public struct ZettelWorkspace: View {
             listContent
                 #if os(macOS)
                 .background {
-                    if !showingGraph && !store.showingActions && !store.confirmingDiscard {
+                    if menu == nil && !showingGraph && !store.showingActions && !store.confirmingDiscard {
                         ListArrowKeys { moveSelection($0, proxy: proxy) }
                     }
                 }
@@ -411,7 +459,7 @@ public struct ZettelWorkspace: View {
                 if !store.loaded {
                     ProgressView().frame(maxWidth: .infinity).padding()
                 } else if store.mixedList ? store.results.isEmpty : store.notes.isEmpty {
-                    let filtering = store.searching || !store.query.isEmpty
+                    let filtering = store.tag != nil || store.searching || !store.query.isEmpty
                     VStack(spacing: 8) {
                         Image(systemName: filtering ? "magnifyingglass" : store.mode.icon).font(.title3)
                         Text(filtering ? "No matches" : store.mode == .fleeting ? "No quick notes yet" : "No notes yet").font(.callout.weight(.medium))
@@ -422,15 +470,15 @@ public struct ZettelWorkspace: View {
                     loadMore
                 } else {
                     ForEach(store.notes) { note in row(.note(note)) }
-                    if store.mode == .fleeting { readingExcerpts }
+                    if store.mode == .fleeting { readingExcerpts } else { loadMore }
                 }
             }
-        }.id(store.mode.rawValue + store.globalQuery)
+        }.id([store.mode.rawValue, store.globalQuery, store.query, store.tag ?? "", store.sort.rawValue])
     }
 
     @ViewBuilder private var loadMore: some View {
         if let offset = store.nextExcerpt {
-            let label = store.mixedList ? "Load more" : "Load more excerpts"
+            let label = !store.searching && store.mode == .fleeting ? "Load more excerpts" : "Load more"
             Button(label) { store.loadExcerpts(offset: offset) }
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .disabled(store.loadingExcerpts)
@@ -465,6 +513,7 @@ public struct ZettelWorkspace: View {
                 guard contextItem == nil else { return }
                 #endif
                 searchFocused = false
+                browsing = false
                 if let study { store.editStudy(study) } else { store.show(.existing(note)) }
             } label: {
                 ZettelRow(note: note, study: study, preview: preview, kind: store.searching ? kind : nil, selected: store.draft?.id == note.id)
@@ -477,6 +526,23 @@ public struct ZettelWorkspace: View {
                 .simultaneousGesture(LongPressGesture().onEnded { _ in contextItem = item })
                 #endif
                 .anchorPreference(key: RowMenuAnchor.self, value: .bounds) { contextItem?.id == item.id ? $0 : nil }
+            if !note.tags.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(note.tags.prefix(2).enumerated()), id: \.offset) { _, value in
+                        Button { store.filter(tag: value) } label: {
+                            Text("#" + VaultTag.clean(value)).lineLimit(1)
+                                .font(.system(size: 12, weight: .medium)).zettelBadge()
+                                #if os(iOS)
+                                .frame(minWidth: 44, minHeight: 44)
+                                #else
+                                .frame(minHeight: 28)
+                                #endif
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
+                    }
+                    Spacer(minLength: 0)
+                }.padding(.leading, 40).padding(.trailing, 12).padding(.bottom, 5)
+            }
             if let study, !store.searching && note.kind == .fleeting {
                 HStack(spacing: 4) {
                     Button("Open in Study") { openCard(study.id) }
@@ -492,11 +558,10 @@ public struct ZettelWorkspace: View {
 
     private func newButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: "plus").font(.headline)
+            Label(title, systemImage: "plus").font(.headline).lineLimit(1).minimumScaleFactor(0.72)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 14)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
-            .overlay(alignment: .bottom) { rule }
     }
 }
 
@@ -538,10 +603,6 @@ struct ZettelRow: View {
                         Text(source).lineLimit(1).truncationMode(.middle)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(.brown.opacity(0.09), in: Capsule())
-                    }
-                    if !note.tags.isEmpty {
-                        Text(note.tags.prefix(2).map { "#" + $0 }.joined(separator: "  ")).lineLimit(1)
-                            .foregroundStyle(MarginNoteTheme.Notes.teal)
                     }
                     Spacer(minLength: 0)
                     Text(note.updatedAt, format: .dateTime.month(.abbreviated).day()).fixedSize()

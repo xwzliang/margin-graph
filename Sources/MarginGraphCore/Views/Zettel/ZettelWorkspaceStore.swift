@@ -3,7 +3,7 @@ import Observation
 import Combine
 
 enum ZettelMode: String, CaseIterable {
-    case fleeting = "Fleeting", literature = "Literature", permanent = "Permanent", projects = "Projects"
+    case fleeting = "Fleeting", literature = "Literature", permanent = "Permanent", projects = "Projects", all = "All"
 
     var icon: String {
         switch self {
@@ -11,6 +11,7 @@ enum ZettelMode: String, CaseIterable {
         case .literature: "book.closed"
         case .permanent: "globe"
         case .projects: "folder"
+        case .all: "tray.full"
         }
     }
 }
@@ -23,6 +24,7 @@ final class ZettelDraft: Identifiable {
     var saved: ZettelNote?
     var study: FleetingExcerptItem?
     var newTag = ""
+    var previewing = false
     var canSyncTitle = false
     var sourceTitle: String?
     var syncUntitledCardTitle = true
@@ -52,8 +54,10 @@ final class ZettelDraft: Identifiable {
     }
 
     func addTag() {
-        let tag = newTag.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !tag.isEmpty, !note.tags.contains(tag) { note.tags.append(tag) }
+        let tag = VaultTag.clean(newTag)
+        if !tag.isEmpty, !note.tags.contains(where: { VaultTag.clean($0).lowercased() == tag.lowercased() }) {
+            note.tags.append(tag)
+        }
         newTag = ""
     }
 
@@ -137,7 +141,34 @@ public final class ZettelWorkspaceStore {
     private(set) var query = ""
     private(set) var globalQuery = ""
     private(set) var results: [ZettelListItem] = []
-    var searching: Bool { !globalQuery.isEmpty }
+    var searching: Bool { !globalQuery.isEmpty || mode == .all }
+    private(set) var tag: String?
+    private(set) var sort = NotesSort.updated
+
+    @discardableResult
+    func filter(tag: String?) -> Task<Void, Never> {
+        self.tag = tag.map(VaultTag.clean)
+        return refresh()
+    }
+
+    @discardableResult
+    func order(by sort: NotesSort) -> Task<Void, Never> {
+        self.sort = sort
+        return refresh()
+    }
+
+    private var pageScope: Database.NotesList? {
+        if searching { return .all }
+        switch mode {
+        case .all: return .all
+        case .literature: return .literature
+        case .fleeting: return .quick
+        case .permanent: return .permanent(showLiteratureInPermanent)
+        case .projects: return projectID.map(Database.NotesList.project)
+        }
+    }
+    private var listQuery: String { searching ? globalQuery : query }
+
     var mixedList: Bool { searching || mode == .literature }
     var supportsInspector: Bool { draft?.study != nil || draft?.note.kind != .fleeting }
     private var history = ZettelUndoStack()
@@ -199,7 +230,7 @@ public final class ZettelWorkspaceStore {
         nextExcerpt = nil
         let savedID = afterSync ? draft?.saved?.id : nil
         let isStudy = draft?.study != nil
-        let task = Task { [weak self, database, mode, query, projectID, showLiteratureInPermanent, globalQuery] in
+        let task = Task { [weak self, database, scope = pageScope, query = listQuery, tag, sort] in
             do {
                 if debounce { try await Task.sleep(for: .milliseconds(150)) }
                 try Task.checkCancellation()
@@ -209,33 +240,17 @@ public final class ZettelWorkspaceStore {
                         if isStudy { list.study = try database.studyItems(ids: [savedID.uuidString]).first }
                         else { list.saved = try database.getZettelNote(id: savedID) }
                     }
-                    if !globalQuery.isEmpty || mode == .literature {
-                        if !globalQuery.isEmpty { list.projects = try database.zettelProjects() }
-                        let page = try database.notesPage(globalQuery.isEmpty ? .literature : .all,
-                                                          offset: 0, limit: 64, query: globalQuery)
+                    if scope == .all || scope == nil { list.projects = try database.zettelProjects() }
+                    if let scope {
+                        let page = try database.notesPage(scope, offset: 0, limit: scope == .quick ? -1 : 64,
+                                                          query: query, tag: tag, sort: sort)
                         list.results = page.items
                         list.previews = try database.rowPreviews(page.items)
                         list.next = page.next
-                        return list
+                    } else {
+                        list.counts = try database.zettelProjectCounts(tag: tag)
+                        if tag != nil { list.projects.removeAll { list.counts[$0.id] == nil } }
                     }
-                    switch mode {
-                    case .literature: break
-                    case .fleeting:
-                        list.notes = try database.zettelNotes(kind: .fleeting)
-                    case .permanent:
-                        list.notes = try query.isEmpty
-                            ? database.permanentAndLiteratureZettelNotes(includeLiterature: showLiteratureInPermanent)
-                            : database.searchZettelNotes(query: query, scope: .permanent(includeLiterature: showLiteratureInPermanent))
-                    case .projects:
-                        if let projectID {
-                            list.notes = try query.isEmpty ? database.zettelNotes(projectId: projectID)
-                                : database.searchZettelNotes(query: query, scope: .project(projectID))
-                        } else {
-                            list.projects = try database.zettelProjects()
-                            list.counts = try database.zettelProjectCounts()
-                        }
-                    }
-                    list.previews = try database.rowPreviews(list.notes.map(ZettelListItem.note))
                     return list
                 }
                 guard !Task.isCancelled, let self else { return }
@@ -251,20 +266,17 @@ public final class ZettelWorkspaceStore {
                     }
                 }
                 self.previews = list.previews
-                self.results = list.results
+                self.results = self.mixedList ? list.results : []
                 self.nextExcerpt = list.next
-                self.notes = list.notes
-                if self.mixedList {
-                    self.notes = list.results.compactMap { $0.study == nil ? $0.note : nil }
-                    self.excerpts = list.results.compactMap(\.study)
-                }
+                self.notes = list.results.compactMap { $0.study == nil ? $0.note : nil }
+                self.excerpts = list.results.compactMap(\.study)
                 self.loading = nil
-                if !globalQuery.isEmpty || (mode == .projects && projectID == nil) {
+                if scope == .all || scope == nil {
                     self.projects = list.projects
                     self.counts = list.counts
                 }
                 self.loaded = true
-                if globalQuery.isEmpty && mode == .fleeting { await self.loadExcerpts(offset: 0).value }
+                if scope == .quick { await self.loadExcerpts(offset: 0).value }
             } catch {
                 if !Task.isCancelled { self?.error = error.localizedDescription }
             }
@@ -279,7 +291,6 @@ public final class ZettelWorkspaceStore {
         var study: FleetingExcerptItem?
         var results: [ZettelListItem] = []
         var next: Int?
-        var notes: [ZettelNote] = []
         var projects: [ZettelProject] = []
         var counts: [UUID: Int] = [:]
     }
@@ -288,11 +299,11 @@ public final class ZettelWorkspaceStore {
     func loadExcerpts(offset: Int) -> Task<Void, Never> {
         stopExcerptRead()
         loadingExcerpts = true
-        let scope: Database.NotesList = searching ? .all : mode == .literature ? .literature : .excerpts
-        let task = Task { [weak self, database, globalQuery] in
+        let scope = pageScope == .quick ? .excerpts : pageScope ?? .excerpts
+        let task = Task { [weak self, database, query = listQuery, tag, sort] in
             do {
                 let (page, previews) = try await database.zettelRead {
-                    let page = try $0.notesPage(scope, offset: offset, limit: 64, query: globalQuery)
+                    let page = try $0.notesPage(scope, offset: offset, limit: 64, query: query, tag: tag, sort: sort)
                     return (page, try $0.rowPreviews(page.items))
                 }
                 guard !Task.isCancelled, let self else { return }
@@ -300,7 +311,7 @@ public final class ZettelWorkspaceStore {
                 let cards = page.items.compactMap(\.study)
                 if offset == 0 { excerpts = cards } else { excerpts += cards }
                 if scope != .excerpts {
-                    results += page.items
+                    if mixedList { results += page.items }
                     notes += page.items.compactMap { $0.study == nil ? $0.note : nil }
                 }
                 nextExcerpt = page.next
@@ -522,7 +533,7 @@ public final class ZettelWorkspaceStore {
             case .permanent: .permanent
             case .literature: mode == .permanent && saved && study == nil && showLiteratureInPermanent ? .permanent : .literature
             }
-            if !searching, mode != target || projectID != note.projectId || !loaded || history != nil {
+            if !searching, mode != target || projectID != note.projectId || history != nil {
                 setScope(target, project: note.projectId)
                 refresh()
             }
@@ -630,6 +641,7 @@ public final class ZettelWorkspaceStore {
         let change = try record { try database.editNote(note, expected: nil, syncTitle: false) }
         let saved = change.after.notes[0]
         if mode == .fleeting && !searching {
+            guard tag == nil, sort == .updated || sort == .created else { refresh(); return saved }
             if loaded { notes.insert(saved, at: 0) }
             if loading != nil { refresh() }
             else if loaded { refreshCapturePreview(saved) }
@@ -678,7 +690,7 @@ public final class ZettelWorkspaceStore {
         if change.after.card != nil { draft.canSyncTitle = false }
         draft.note = change.after.notes[0]
         draft.saved = draft.note
-        if mode == .fleeting && !searching && note.kind == .fleeting {
+        if mode == .fleeting && !searching && note.kind == .fleeting && tag == nil && sort == .updated {
             notes.removeAll { $0.id == note.id }
             notes.insert(draft.note, at: 0)
             if !loaded || loading != nil { refresh() }

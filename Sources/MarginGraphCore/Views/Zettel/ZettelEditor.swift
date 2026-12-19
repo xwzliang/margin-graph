@@ -45,7 +45,7 @@ struct ZettelEditor: View {
     @State private var linking = false
     @State private var insertingURL = false
     @FocusState private var focus: Field?
-    private enum Field { case title, body, citation, location, tag, excerpt }
+    private enum Field { case title, body, citation, location, excerpt }
     private var fleeting: Bool { draft.study == nil && draft.note.kind == .fleeting }
     private var untitled: Bool { draft.study != nil && draft.note.kind == .fleeting }
     private var canSave: Bool {
@@ -63,7 +63,8 @@ struct ZettelEditor: View {
     }
 
     @State private var menuHeight: CGFloat = 0
-    @State private var addingTag = false
+    @Binding var menu: NotesMenu?
+    let filterTag: (String) -> Void
     @State private var attemptedSave = false
     @State private var editedTitle = false
     private var pendingSave: Bool {
@@ -84,8 +85,8 @@ struct ZettelEditor: View {
                     if !fleeting { abstract }
                     if draft.note.kind == .literature { quote }
                     prose
-                    ZettelAttachments(store: store, text: draft.note.body + "\n" + draft.note.excerpt)
-                    if !fleeting && !project { tags }
+                    ZettelAttachments(store: store, text: draft.previewing ? draft.note.excerpt : draft.note.body + "\n" + draft.note.excerpt)
+                    if !fleeting || !draft.note.tags.isEmpty { tags }
                 }
                 .frame(maxWidth: 740, alignment: .leading)
                 .padding(.horizontal, compact ? 16 : 32).padding(.vertical, compact ? 18 : 28)
@@ -341,24 +342,33 @@ struct ZettelEditor: View {
             HStack(spacing: 0) {
                 Text(project ? "Content" : fleeting || draft.study != nil ? "Notes" : "Detail").notesEyebrow()
                 Spacer(minLength: 0)
-                if !fleeting {
+                ZettelTool(draft.previewing ? "Edit Note" : "Preview Formatted Note",
+                           draft.previewing ? "pencil" : "eye", shortcut: "⇧⌘P") {
+                    focus = nil
+                    draft.previewing.toggle()
+                }.keyboardShortcut("p", modifiers: [.command, .shift])
+                if !fleeting && !draft.previewing {
                     ZettelTool("Insert Note Link", "link") { linking = true }
                     ZettelTool("Insert URL", "globe") { insertingURL = true }
                     ZettelTool("Insert Image", "photo", action: pickImage)
                 }
             }.padding(.leading, 4).frame(minHeight: 36)
-            // Measure wrapping in the available column. TextEditor has no intrinsic scroll height.
-            Text(draft.note.body + "\n ").hidden().accessibilityHidden(true)
-                .padding(.horizontal, 6).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)
-                .overlay {
-                    TextEditor(text: $draft.note.body)
-                        .scrollContentBackground(.hidden).scrollDisabled(true)
-                        .focused($focus, equals: .body)
-                        .accessibilityLabel(fleeting ? "Quick Note" : project ? "Content" : "Detail")
-                }
-                .font(.system(size: 15.5)).lineSpacing(5)
-                .padding(10).background(.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+            if draft.previewing {
+                ZettelPreview(store: store, text: draft.note.body)
+            } else {
+                // Measure wrapping in the available column. TextEditor has no intrinsic scroll height.
+                Text(draft.note.body + "\n ").hidden().accessibilityHidden(true)
+                    .padding(.horizontal, 6).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)
+                    .overlay {
+                        TextEditor(text: $draft.note.body)
+                            .scrollContentBackground(.hidden).scrollDisabled(true)
+                            .focused($focus, equals: .body)
+                            .accessibilityLabel(fleeting ? "Quick Note" : project ? "Content" : "Detail")
+                    }
+                    .font(.system(size: 15.5)).lineSpacing(5)
+                    .padding(10).background(.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+            }
         }
     }
 
@@ -368,29 +378,25 @@ struct ZettelEditor: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(draft.note.tags, id: \.self) { tag in
-                            Button { draft.note.tags.removeAll { $0 == tag } } label: {
-                                HStack(spacing: 5) {
-                                    Text("#" + tag)
-                                    Image(systemName: "xmark").font(.system(size: 9))
-                                }.zettelBadge().frame(minHeight: 44).contentShape(Rectangle())
-                            }.buttonStyle(.plain).appTooltip("Remove tag " + tag)
+                            HStack(spacing: 0) {
+                                Button { filterTag(tag) } label: {
+                                    Text("#" + VaultTag.clean(tag)).frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(.plain).accessibilityHint("Filter notes by this tag")
+                                ZettelTool("Remove tag " + tag, "xmark") {
+                                    draft.note.tags.removeAll { $0 == tag }
+                                }
+                            }.zettelBadge()
                         }
                     }
                 }.fixedSize(horizontal: false, vertical: true)
             }
-            if addingTag || !draft.newTag.isEmpty {
-                TextField("Add tag", text: $draft.newTag).textFieldStyle(.plain)
-                    .focused($focus, equals: .tag).frame(width: 96).zettelBadge()
-                    .onSubmit { draft.addTag(); addingTag = false }
-                ZettelTool("Add tag", "checkmark") { draft.addTag(); addingTag = false }
-            } else {
-                Button { addingTag = true; focus = .tag } label: {
-                    Label("tag", systemImage: "plus").zettelBadge().frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Add tag")
-            }
+            Button { focus = nil; menu = .addTag } label: {
+                Label("tag", systemImage: "plus").zettelBadge().frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Add tag")
+                .anchorPreference(key: NotesMenuAnchor.self, value: .bounds) { menu == .addTag ? $0 : nil }
             Spacer(minLength: 0)
         }.font(.system(size: 12, weight: .medium)).foregroundStyle(MarginNoteTheme.Notes.teal)
-            .animation(.easeOut(duration: 0.16), value: addingTag)
     }
 }
 

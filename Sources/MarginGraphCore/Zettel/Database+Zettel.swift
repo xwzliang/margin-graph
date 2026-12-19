@@ -5,6 +5,33 @@ public extension Notification.Name {
     static let zettelDidChange = Notification.Name("MarginGraph.zettelDidChange")
 }
 
+enum NotesSort: String, CaseIterable, Sendable {
+    case updated = "Recently Updated"
+    case created = "Recently Created"
+    case title = "Title A–Z"
+    case linked = "Most Linked"
+}
+
+struct VaultTag: Equatable, Identifiable, Sendable {
+    let name: String
+    let count: Int
+    var id: String { name }
+
+    static func clean(_ input: String) -> String {
+        String(input.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "#" }))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func matching(_ catalog: [Self], query: String, excluding assigned: [String]? = nil) -> [Self] {
+        let needle = clean(query)
+        let excluded = Set((assigned ?? []).map { clean($0).lowercased() })
+        let matches = catalog.lazy.filter {
+            !excluded.contains($0.name.lowercased()) && (needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle))
+        }
+        return assigned == nil ? Array(matches) : Array(matches.prefix(6))
+    }
+}
+
 extension Database {
     func createZettelSchema() throws {
         try execute("""
@@ -147,10 +174,11 @@ extension Database {
         try zettelRows("SELECT * FROM zettel_projects ORDER BY name COLLATE NOCASE", decode: decodeProject)
     }
 
-    public func zettelProjectCounts() throws -> [UUID: Int] {
+    public func zettelProjectCounts(tag: String? = nil) throws -> [UUID: Int] {
+        let condition = tag == nil ? "" : "AND id IN (SELECT owner FROM (\(Self.tagRows("zettel_notes"))) WHERE tag=? COLLATE NOCASE)"
         let rows: [(UUID, Int)] = try zettelRows("""
-            SELECT project_id, count(*) FROM zettel_notes WHERE project_id IS NOT NULL GROUP BY project_id
-            """) { row in
+            SELECT project_id, count(*) FROM zettel_notes WHERE project_id IS NOT NULL \(condition) GROUP BY project_id
+            """, tag.map { [$0] } ?? []) { row in
             try (zettelID(row, 0), Int(sqlite3_column_int64(row, 1)))
         }
         return Dictionary(uniqueKeysWithValues: rows)
@@ -388,20 +416,56 @@ extension Database {
         }
     }
 
-    enum NotesList { case excerpts, titled, literature, all, zettels }
+    // The nonempty predicate matches the two partial covering indexes. Count
+    // a repeated tag once per owner, keeping the two source namespaces distinct.
+    private static func tagRows(_ table: String) -> String {
+        """
+        SELECT n.id AS owner,trim(ltrim(trim(j.value),'#')) AS tag
+        FROM \(table) n CROSS JOIN json_each(n.tags) j
+        WHERE n.tags<>'[]' AND j.type='text'
+        """
+    }
+
+    func vaultTags() throws -> [VaultTag] {
+        try zettelRows("""
+            SELECT min(tag), count(*) AS uses FROM (
+                SELECT DISTINCT owner,tag COLLATE NOCASE AS tag FROM (\(Self.tagRows("cards")))
+                UNION ALL
+                SELECT DISTINCT owner,tag COLLATE NOCASE AS tag FROM (\(Self.tagRows("zettel_notes")))
+            ) WHERE tag<>'' GROUP BY tag COLLATE NOCASE ORDER BY uses DESC,tag COLLATE NOCASE
+            """) { row in
+            try Task.checkCancellation()
+            return VaultTag(name: text(row, 0) ?? "", count: Int(sqlite3_column_int64(row, 1)))
+        }
+    }
+
+    enum NotesList: Equatable, Sendable {
+        case excerpts, titled, literature, all, zettels, quick, permanent(Bool), project(UUID)
+    }
 
     // One cursor across both sources. Page narrow keys before decoding map
     // payloads, advancing past rejected regex candidates and synthetic roots too.
-    func notesPage(_ scope: NotesList, offset: Int, limit: Int, query: String = "") throws
+    func notesPage(_ scope: NotesList, offset: Int, limit: Int, query: String = "",
+                   tag: String? = nil, sort: NotesSort = .updated) throws
         -> (items: [ZettelListItem], next: Int?) {
         guard limit != 0 else { return ([], nil) }
         let whitespace = "\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{200b}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
         let matcher = ZettelSearchMatcher(query: query)
-        var values = scope == .zettels ? [] : [whitespace]
-        func filter(_ table: String) -> String {
-            guard let fts = matcher.ftsQuery else { return "" }
-            values.append(fts)
-            return " AND rowid IN (SELECT rowid FROM \(table) WHERE \(table) MATCH ?\(values.count))"
+        let study = [.all, .literature, .titled, .excerpts].contains(scope)
+        var values = study ? [whitespace] : []
+        func parameter(_ value: String) -> String {
+            values.append(value)
+            return "?\(values.count)"
+        }
+        func filter(_ table: String, fts: String) -> String {
+            var sql = ""
+            if let tag {
+                sql += " AND id IN (SELECT owner FROM (\(Self.tagRows(table))) WHERE tag=\(parameter(tag)) COLLATE NOCASE)"
+            }
+            if let match = matcher.ftsQuery {
+                sql += " AND \(table).rowid IN (SELECT rowid FROM \(fts) WHERE \(fts) MATCH \(parameter(match)))"
+            }
+            return sql
         }
         let titled = """
             trim(title,?1)<>'' AND NOT EXISTS (
@@ -411,20 +475,71 @@ extension Database {
             trim(title,?1)='' AND (trim(highlight_text,?1)<>'' OR excerpt_segments<>'[]'
                 OR highlight_pic_hash<>'' OR media_type IN ('audio','video') OR video_start_time IS NOT NULL)
             """
+        var prefix = "", join = "", extra = ""
+        let order: String
+        switch sort {
+        case .updated: order = "updated_at DESC"
+        case .created:
+            extra = ",created_at"
+            order = "created_at DESC"
+        case .title:
+            extra = ",title AS sort_title"
+            order = "sort_title COLLATE NOCASE"
+        case .linked:
+            // Aggregate the same directed edges as the graph, including Study
+            // comments and implicit source links. Join only the sparse degrees.
+            let visible: [UUID] = try zettelRows("SELECT id FROM zettel_notes WHERE kind IN ('permanent','literature')") {
+                try zettelID($0, 0)
+            }
+            var degrees = [String: Int]()
+            for edge in try graphEdges(visible: Set(visible)) {
+                try Task.checkCancellation()
+                degrees[edge.source.uuidString, default: 0] += 1
+                degrees[edge.target.uuidString, default: 0] += 1
+            }
+            // Project and fleeting notes are outside the permanent graph.
+            let extraLinks = try zettelRows("""
+                SELECT l.source_id, l.target_id FROM zettel_links l
+                JOIN zettel_notes s ON s.id=l.source_id
+                WHERE s.kind IN ('project','fleeting') AND
+                    (EXISTS (SELECT 1 FROM zettel_notes t WHERE t.id=l.target_id)
+                     OR EXISTS (SELECT 1 FROM cards c WHERE c.id=l.target_id))
+                """) { (text($0, 0) ?? "", text($0, 1) ?? "") }
+            for (source, target) in extraLinks {
+                degrees[source, default: 0] += 1
+                degrees[target, default: 0] += 1
+            }
+            let json = String(decoding: try JSONEncoder().encode(degrees), as: UTF8.self)
+            prefix = "WITH counts AS MATERIALIZED (SELECT key AS owner,value AS degree FROM json_each(\(parameter(json)))) "
+            join = " LEFT JOIN counts ON owner=id"
+            extra = ",coalesce(degree,0) AS links"
+            order = "links DESC,updated_at DESC"
+        }
         var sources = [String]()
-        if scope != .zettels {
+        if study {
             let predicate = scope == .all ? "(\(titled)) OR (\(excerpt))" : scope == .excerpts ? excerpt : titled
             let text = query.isEmpty ? "" : ",title,notes_text,highlight_text,tags"
-            sources.append("SELECT id,1 AS study,updated_at\(text) FROM cards WHERE (\(predicate))\(filter("study_notes_fts"))")
+            sources.append("""
+                SELECT id,1 AS study,updated_at\(text)\(extra) FROM cards\(join)
+                WHERE (\(predicate))\(filter("cards", fts: "study_notes_fts"))
+                """)
         }
-        if scope == .literature || scope == .all || scope == .zettels {
-            let predicate = scope == .literature ? "kind='literature'" : "1"
+        let predicate: String? = switch scope {
+        case .titled, .excerpts: nil
+        case .literature: "kind='literature'"
+        case .quick: "kind='fleeting'"
+        case .permanent(let include): include ? "kind IN ('permanent','literature')" : "kind='permanent'"
+        case .project(let id): "project_id=" + parameter(id.uuidString)
+        case .all, .zettels: "1"
+        }
+        if let predicate {
             let text = query.isEmpty ? "" : ",title,body,excerpt,tags"
-            sources.append("SELECT id,0 AS study,updated_at\(text) FROM zettel_notes WHERE \(predicate)\(filter("zettel_notes_fts"))")
+            sources.append("""
+                SELECT id,0 AS study,updated_at\(text)\(extra) FROM zettel_notes\(join)
+                WHERE \(predicate)\(filter("zettel_notes", fts: "zettel_notes_fts"))
+                """)
         }
-        // Keep one ordered cursor for the whole page. Repeating LIMIT/OFFSET
-        // for every rejected batch rescans the prefix on a network volume.
-        let sql = sources.joined(separator: " UNION ALL ") + " ORDER BY updated_at DESC,id,study LIMIT -1 OFFSET ?"
+        let sql = prefix + sources.joined(separator: " UNION ALL ") + " ORDER BY \(order),id,study LIMIT -1 OFFSET ?"
         return try withStatement(sql) { row in
             for (index, value) in values.enumerated() { bind(value, to: Int32(index + 1), in: row) }
             bind(max(0, offset), to: Int32(values.count + 1), in: row)
@@ -553,6 +668,16 @@ extension Database {
                                        group: kind == .permanent ? 1 : 2, citationKey: text(row, 3), source: text(row, 4))
         }
         let visible = Set(nodes.map(\.id))
+        let links = try graphEdges(visible: visible)
+        let cards = Set(links.flatMap { [$0.source, $0.target] }).subtracting(visible)
+        let ids = cards.map(\.uuidString).sorted()
+        for start in stride(from: 0, to: ids.count, by: 500) {
+            nodes += try studyGraphNodes(ids: Array(ids[start...].prefix(500)))
+        }
+        return ZettelGraphData(nodes: nodes, links: links)
+    }
+
+    private func graphEdges(visible: Set<UUID>) throws -> [ZettelGraphEdge] {
         var links: [ZettelGraphEdge] = try zettelRows("""
             SELECT l.source_id,l.target_id FROM zettel_links l
             JOIN zettel_notes s ON s.id=l.source_id
@@ -567,16 +692,10 @@ extension Database {
             """) { row in
             try ZettelGraphEdge(source: zettelID(row, 0), target: zettelID(row, 1))
         }
-        var cards = Set(links.map(\.target)).subtracting(visible)
         for link in try studyLinks(to: visible) {
-            cards.insert(link.sourceId)
             links.append(.init(source: link.sourceId, target: link.targetId))
         }
-        let ids = cards.map(\.uuidString).sorted()
-        for start in stride(from: 0, to: ids.count, by: 500) {
-            nodes += try studyGraphNodes(ids: Array(ids[start...].prefix(500)))
-        }
-        return ZettelGraphData(nodes: nodes, links: links)
+        return links
     }
 
     private func studyLinks(to visible: Set<UUID>) throws -> [ZettelLink] {

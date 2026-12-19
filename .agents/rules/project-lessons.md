@@ -5460,3 +5460,13 @@ file integrity even when an older catalog has the wrong count.
   the notebook and filename in the error. The read-only batch uploader
   can verify an existing remote blob but must leave local media alone.
   Exercise both paths with an image name different from its digest.
+
+### Filtering and previewing Notes
+
+- Apply exact tag membership and sorting to both sources before paging
+  narrow keys. Keep the same ID and source tie breakers across pages.
+  Retain the selected draft while a compact screen shows its tag results.
+- Resolve preview links in one cancellable read snapshot. Render a
+  separate attributed value so switching modes never rewrites the source
+  or its Org links. Host the tag picker above the editor scroll view so
+  the keyboard and short windows can resize the available menu area.

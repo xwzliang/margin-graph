@@ -66,7 +66,7 @@ final class ZettelCoreTests: XCTestCase {
         func checkSchema() throws {
             try db.withStatement("PRAGMA user_version") { row in
                 XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
-                XCTAssertEqual(sqlite3_column_int(row, 0), 23)
+                XCTAssertEqual(sqlite3_column_int(row, 0), 24)
             }
             let note = ZettelNote(kind: .permanent, title: title)
             try db.saveZettelNote(note)
@@ -455,5 +455,65 @@ final class ZettelCoreTests: XCTestCase {
             XCTAssertEqual(try db.getZettelNote(id: c)?.projectId, try db.zettelProjects().first?.id)
             for kind in ZettelNoteKind.allCases { XCTAssertEqual(try db.zettelNotes(kind: kind).count, 1) }
         }
+    }
+}
+
+extension ZettelCoreTests {
+    func testTagScopeAndStableSortedPages() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Source")
+        try db.insertTopic(topic)
+        let a = ZettelNote(kind: .permanent, title: "Zulu", tags: ["wiki", "#Wiki", "alpha"],
+                           createdAt: date, updatedAt: date.addingTimeInterval(2))
+        let b = ZettelNote(kind: .literature, title: "Bravo", body: "[[id:\(a.id)]]", tags: ["wiki"],
+                           createdAt: date.addingTimeInterval(1))
+        let c = ZettelNote(kind: .permanent, title: "Alpha", body: "[[id:\(a.id)]]", tags: ["beta"],
+                           createdAt: date.addingTimeInterval(3))
+        for note in [a,b,c] { try db.saveZettelNote(note, validate: false) }
+        let orders: [(NotesSort, [UUID])] = [(.updated, [c.id,a.id,b.id]), (.created, [c.id,b.id,a.id]),
+                                            (.title, [c.id,b.id,a.id]), (.linked, [a.id,c.id,b.id])]
+        for (sort, expected) in orders {
+            var ids = [UUID]()
+            var cursor: Int? = 0
+            while let offset = cursor {
+                let page = try db.notesPage(.all, offset: offset, limit: 1, sort: sort)
+                ids += page.items.map(\.note.id)
+                cursor = page.next
+                if let cursor, cursor <= offset { XCTFail("Cursor did not advance"); break }
+            }
+            XCTAssertEqual(ids, expected)
+        }
+        try db.insertCard(NoteCard(topicId: topic.id, title: "Tagged", tags: ["#wiki"]))
+        let tags = try db.vaultTags()
+        XCTAssertEqual(tags.map { $0.name.lowercased() }, ["wiki","alpha","beta"])
+        XCTAssertEqual(tags.map(\.count), [3,1,1])
+        XCTAssertEqual(try db.notesPage(.all, offset: 0, limit: 64, tag: "WIKI").items.count, 3)
+        XCTAssertEqual(try db.notesPage(.permanent(true), offset: 0, limit: 64, query: "Bravo", tag: "wiki").items.map(\.note.id), [b.id])
+        let catalog = (0..<10).map { VaultTag(name: "wiki\($0)", count: 1) }
+        XCTAssertEqual(VaultTag.matching(catalog, query: "#Wi", excluding: ["wiki0"]), Array(catalog[1...6]))
+    }
+
+    func testFormattedNoteBlocksAndLinks() throws {
+        let id = UUID()
+        let blocks = try ZettelProse.parse("""
+            # Ideas
+            **Strong** _soft_ `code`
+            - [[id:\(id)]] and [[id:\(id)][Custom]]
+            2. [[https://example.org][Web]]
+            > quote
+            [[file:media/first.png]]![](media/second.jpg)
+            ** Org
+            #+begin_quote
+            *bold* /italic/ ~code~
+            #+end_quote
+            """, titles: [id: "Resolved"])
+        XCTAssertEqual(blocks.map(\.style), [.heading(1), .paragraph, .list("•"), .list("2."), .quote,
+                                            .image("first.png"), .image("second.jpg"), .heading(2), .quote])
+        XCTAssertEqual(String(blocks[1].text.characters), "Strong soft code")
+        XCTAssertEqual(String(blocks[2].text.characters), "Resolved and Custom")
+        XCTAssertEqual(blocks[2].text.runs.compactMap(\.link).map(\.lastPathComponent), [id.uuidString, id.uuidString])
+        XCTAssertEqual(blocks[3].text.runs.first?.link?.host, "example.org")
+        XCTAssertEqual(String(blocks[8].text.characters), "bold italic code")
+        XCTAssertEqual(try ZettelProse.parse("![](media/../x)").first?.style, .paragraph)
     }
 }

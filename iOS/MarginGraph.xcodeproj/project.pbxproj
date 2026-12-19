@@ -26,6 +26,8 @@
 		8140C1E3A0D244A4A35F5A45 /* ZettelLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 711736FBCF454BB4B813649D /* ZettelLinks.swift */; };
 		059C76307B8E4E20BA419D9E /* ReferenceZettelNotesSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5644C0C60AE34B00A1F854BD /* ReferenceZettelNotesSection.swift */; };
 		519508C059D242478773B68C /* ZettelEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D70C974BA2A41DF829C958B /* ZettelEditor.swift */; };
+		A25C4F5A6D804F86826FE49D /* ZettelPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0856DAD24541410781B2D584 /* ZettelPreview.swift */; };
+		7750499F59C04CE98756AC70 /* ZettelListMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62132A991C5F48CBB63C231A /* ZettelListMenu.swift */; };
 		6553AF127E9B452F94BF12C6 /* ZettelWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BEB610BFDB448DEAE9208E2 /* ZettelWorkspace.swift */; };
 		4ACE53FF440140C38A029E79 /* ZettelGraphView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26BC197189A41F680A3EAA2 /* ZettelGraphView.swift */; };
 		23325C49FCA84018835D79B6 /* ZettelWorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A724B97BF2214B44A9D9B3DA /* ZettelWorkspaceStore.swift */; };
@@ -333,6 +335,8 @@
 		711736FBCF454BB4B813649D /* ZettelLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelLinks.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelLinks.swift; sourceTree = "<group>"; };
 		5644C0C60AE34B00A1F854BD /* ReferenceZettelNotesSection.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReferenceZettelNotesSection.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ReferenceZettelNotesSection.swift; sourceTree = "<group>"; };
 		9D70C974BA2A41DF829C958B /* ZettelEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelEditor.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelEditor.swift; sourceTree = "<group>"; };
+		0856DAD24541410781B2D584 /* ZettelPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelPreview.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelPreview.swift; sourceTree = "<group>"; };
+		62132A991C5F48CBB63C231A /* ZettelListMenu.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelListMenu.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelListMenu.swift; sourceTree = "<group>"; };
 		7BEB610BFDB448DEAE9208E2 /* ZettelWorkspace.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelWorkspace.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelWorkspace.swift; sourceTree = "<group>"; };
 		E26BC197189A41F680A3EAA2 /* ZettelGraphView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelGraphView.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelGraphView.swift; sourceTree = "<group>"; };
 		A724B97BF2214B44A9D9B3DA /* ZettelWorkspaceStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelWorkspaceStore.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelWorkspaceStore.swift; sourceTree = "<group>"; };
@@ -593,6 +597,8 @@
 				711736FBCF454BB4B813649D /* ZettelLinks.swift */,
 				5644C0C60AE34B00A1F854BD /* ReferenceZettelNotesSection.swift */,
 				9D70C974BA2A41DF829C958B /* ZettelEditor.swift */,
+				0856DAD24541410781B2D584 /* ZettelPreview.swift */,
+				62132A991C5F48CBB63C231A /* ZettelListMenu.swift */,
 				7BEB610BFDB448DEAE9208E2 /* ZettelWorkspace.swift */,
 				E26BC197189A41F680A3EAA2 /* ZettelGraphView.swift */,
 				A724B97BF2214B44A9D9B3DA /* ZettelWorkspaceStore.swift */,
@@ -893,6 +899,8 @@
 				8140C1E3A0D244A4A35F5A45 /* ZettelLinks.swift in Sources */,
 				059C76307B8E4E20BA419D9E /* ReferenceZettelNotesSection.swift in Sources */,
 				519508C059D242478773B68C /* ZettelEditor.swift in Sources */,
+				A25C4F5A6D804F86826FE49D /* ZettelPreview.swift in Sources */,
+				7750499F59C04CE98756AC70 /* ZettelListMenu.swift in Sources */,
 				6553AF127E9B452F94BF12C6 /* ZettelWorkspace.swift in Sources */,
 				4ACE53FF440140C38A029E79 /* ZettelGraphView.swift in Sources */,
 				23325C49FCA84018835D79B6 /* ZettelWorkspaceStore.swift in Sources */,

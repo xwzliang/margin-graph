@@ -228,7 +228,7 @@ struct ZettelAttachments: View {
     }
 }
 
-private struct ZettelThumbnail: View {
+struct ZettelThumbnail: View {
     let media: MediaStorage
     let name: String
     let pixels: Int

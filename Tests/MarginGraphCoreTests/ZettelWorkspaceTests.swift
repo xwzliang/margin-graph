@@ -319,7 +319,7 @@ final class ZettelWorkspaceTests: XCTestCase {
             XCTAssertEqual(store.projects.first?.name, project.name)
             await store.searchAll("").value
             XCTAssertEqual(store.mode, mode)
-            XCTAssertFalse(store.searching)
+            XCTAssertEqual(store.searching, mode == .all)
         }
     }
 
