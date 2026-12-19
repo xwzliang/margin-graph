@@ -4251,35 +4251,31 @@ extension StudyTests {
       XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(dock(CGFloat(x), 300)))
     }
     XCTAssertTrue(dock(400, 50).isNull)
+    for zoom: CGFloat in [0.1, 0.35, 0.87, 1.04, 1.5, 2] {
+      let width = TreeLayoutConfiguration().nodeSize.width * zoom
+      let card = CGRect(x: (pane.width - width) / 2 + 10, y: 76, width: width, height: 80)
+      for direct in [true, false] {
+        let row = MapActionFrames(card: card, pane: pane, top: 48, showToolbar: direct,
+                                  editing: false, projectedDock: true).dock(in: pane)
+        XCTAssertEqual(row.width, min(pane.width, width), accuracy: 0.01)
+        XCTAssertEqual(row.height, row.width * 27 / 220, accuracy: 0.01)
+        XCTAssertEqual(row.minY, card.maxY)
+        if width <= pane.width {
+          XCTAssertEqual(row.minX, card.minX, accuracy: 0.01)
+          XCTAssertEqual(row.maxX, card.maxX, accuracy: 0.01)
+        }
+      }
+    }
     for pane in [CGSize(width: 320, height: 245), CGSize(width: 375, height: 330), CGSize(width: 560, height: 665)] {
       let modes = MapCornerLayout(viewport: pane, zoomWidth: 121, modeCount: 2, preference: nil).modeFrame
       let tall = CGRect(x: 36, y: -325, width: 230, height: 1500)
       let actions = MapActionFrames(card: tall, pane: pane, top: 48, showToolbar: false,
                                     editing: false, projectedDock: true).dock(in: pane, avoiding: modes)
       XCTAssertFalse(actions.intersects(modes))
+      XCTAssertEqual(actions.minX, tall.minX)
+      XCTAssertEqual(actions.width, tall.width)
       XCTAssertTrue(CGRect(origin: .zero, size: pane).contains(actions))
       XCTAssertLessThan(actions.maxY, pane.height - MapCornerLayout.zoomInset - MapCornerLayout.target)
-    }
-  }
-
-  func testMapActionRowFitsAllSixButtonsAcrossZoomLevels() {
-    let card = TreeLayoutConfiguration().nodeSize.width
-    let standard = MapControlMetrics(largeTargets: false)
-    let accessible = MapControlMetrics(largeTargets: true)
-    XCTAssertEqual(MapCardDock.buttonWidth(in: card, scale: 1), 32)
-    XCTAssertLessThanOrEqual(MapCardDock.minimumWidth(scale: 1, metrics: standard), card)
-    XCTAssertGreaterThan(MapCardDock.minimumWidth(scale: 1, metrics: accessible), card)
-    XCTAssertLessThanOrEqual(MapCardDock.minimumWidth(scale: 1.44, metrics: accessible), card)
-    for metrics in [standard, accessible] {
-      for zoom in stride(from: CGFloat(0.1), through: 4, by: 0.01) {
-        let inline = MapCardDock.minimumWidth(scale: zoom, metrics: metrics) <= card
-        let width = inline ? card : MapCardDock.minimumWidth(scale: 1, metrics: accessible)
-        let scale = inline ? zoom : 1
-        let button = MapCardDock.buttonWidth(in: width, scale: scale)
-        XCTAssertGreaterThanOrEqual(button * scale, (inline ? metrics.iconWidth : 44) - 0.01)
-        XCTAssertGreaterThanOrEqual(MapCardDock.height(scale: scale) * scale, 43.99)
-        XCTAssertLessThanOrEqual(6 * button + 7 * max(0, 26 - button) + 28, width + 0.01)
-      }
     }
   }
 
@@ -4287,7 +4283,9 @@ extension StudyTests {
     let topic = UUID()
     let first = NoteCard(topicId: topic, title: "First", mindPos: .zero)
     let second = NoteCard(topicId: topic, title: "Second", mindPos: CGPoint(x: 0, y: 82))
-    let extraHeight = MapCardDock.height(scale: 1)
+    let extraHeight = MapCardDock.height
+    XCTAssertEqual(extraHeight, 27)
+    XCTAssertEqual(MapCardDock.width, 220)
     for freeform in [false, true] {
       let normal = MobileMapLayout([first, second], freeform: freeform)
       let selected = MobileMapLayout([first, second], freeform: freeform, extraHeights: [first.id: extraHeight])

@@ -1370,8 +1370,13 @@ drag as the regular row. A gesture in progress holds the control in
 place until it ends. The reader then returns to the regular SwiftUI rows.
 Links, media, formatted passages and fold controls use their regular views.
 VoiceOver, Switch Control and AssistiveTouch keep the full card views.
-The action row follows the card at any zoom and stays above zoom controls
-on tall passages. Direct card taps still use an inline row when it fits.
+The lower action row uses the Mac's 220 × 27 canvas points at every
+zoom. The buttons, gaps and corner mark scale with the card. At 35%
+the whole row measures 77 × 9.45 points. Zoom in for larger targets.
+The Merge icon occupies the Mac slot and is disabled on iOS. Direct taps
+put the row inside the selected border. PDF jumps display the same row
+without moving the surrounding cards. On a tall excerpt it stays above
+the zoom controls. A row wider than the pane scales down to fit.
 A folded card or another map needs the normal reveal and layout pass.
 
 For PDF-to-map timing, start at finger lift. On each display refresh, check

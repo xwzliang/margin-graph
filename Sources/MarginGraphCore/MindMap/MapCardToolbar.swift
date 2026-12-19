@@ -254,59 +254,25 @@ private extension View {
 /// The same actions stay available when the floating toolbar is closed.
 struct MapCardDock: View {
     let color: Int
-    let width: CGFloat
-    var scale: CGFloat = 1
     var merge: (() -> Void)? = nil
     let perform: (MapCardAction) -> Void
 
-    private static func hitSize(scale: CGFloat) -> CGFloat {
-        #if os(iOS)
-        return max(19, MapControlMetrics.touchHeight / scale)
-        #else
-        return 19
-        #endif
-    }
-
-    static func height(scale: CGFloat) -> CGFloat { max(27, hitSize(scale: scale)) }
-
-    // The row uses canvas coordinates. Reserve the two insets and
-    // corner mark, then share the remaining width across the controls.
+    // Canvas points on both platforms. Scale the entire row with the card,
+    // including the symbols, inter-button gaps and corner mark.
+    static let width = TreeLayoutConfiguration().nodeSize.width
+    static let height: CGFloat = 27
+    private static let icon: CGFloat = 19
+    private static let gap: CGFloat = 7
     private static let inset: CGFloat = 8
     private static let corner: CGFloat = 12
-    private static let reserved = 2 * inset + corner
 
-    #if os(iOS)
-    private static let buttons: CGFloat = 6
-
-    static func minimumWidth(scale: CGFloat, metrics: MapControlMetrics) -> CGFloat {
-        let minimum = max(19, metrics.iconWidth / scale)
-        return reserved + buttons * minimum + (buttons + 1) * max(0, 26 - minimum)
-    }
-
-    static func buttonWidth(in width: CGFloat, scale: CGFloat) -> CGFloat {
-        min(hitSize(scale: scale), max(19, (width - reserved) / buttons))
-    }
-    #endif
-
-    private var hit: CGFloat { Self.hitSize(scale: scale) }
-    private var buttonWidth: CGFloat {
-        #if os(iOS)
-        return Self.buttonWidth(in: width, scale: scale)
-        #else
-        return hit
-        #endif
-    }
     private var blue: Color { Color(red: 0.15, green: 0.45, blue: 0.85) }
 
     var body: some View {
-        HStack(spacing: max(0, 26 - hit)) {
-            button("Add Sibling Note (Return)", "rectangle.stack.badge.plus", size: 9.5) { perform(.sibling) }
-            button("Add Child Note (Tab)", "arrow.turn.down.right", size: 9.5) { perform(.child) }
-            button("Add to Review Deck", "rectangle.stack.badge.play", size: 9.5) { perform(.deck) }
-            button("Add Comment", "text.bubble") { perform(.edit) }
-            button("Link", "link") { perform(.link) }
-            if let merge { button("Merge", "arrow.triangle.merge", action: merge) }
-            button("Branch Style", "network") { perform(.color((color + 1) % 6)) }
+        HStack(spacing: Self.gap) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                button(item)
+            }
             Spacer(minLength: 0)
             Path { path in
                 path.move(to: CGPoint(x: Self.corner, y: 0))
@@ -316,20 +282,115 @@ struct MapCardDock: View {
             }.fill(blue).frame(width: Self.corner, height: Self.corner).accessibilityHidden(true)
         }
         .padding(.horizontal, Self.inset)
-        .frame(height: Self.height(scale: scale))
+        .frame(width: Self.width, height: Self.height)
+        #if os(iOS)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("Selected card actions")
+        .contentShape(Rectangle())
+        .overlay {
+            DockTapSurface { point in
+                let x = point.x - Self.inset + Self.gap / 2
+                let slot = Int(floor(x / (Self.icon + Self.gap)))
+                let actions = items
+                guard actions.indices.contains(slot) else { return }
+                actions[slot].action?()
+            }
+            .accessibilityHidden(true)
+        }
+        #endif
         .background(Color(white: 0.94))
     }
 
-    private func button(_ name: String, _ symbol: String, size: CGFloat = 10,
-                        action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size)).foregroundStyle(.white)
-                .frame(width: 19, height: 19).background(blue, in: Circle())
-                .frame(width: buttonWidth, height: hit).contentShape(Rectangle())
+    private struct Item {
+        let name: String
+        let symbol: String
+        let size: CGFloat
+        let action: (() -> Void)?
+
+        init(_ name: String, _ symbol: String, size: CGFloat = 10, action: (() -> Void)?) {
+            self.name = name
+            self.symbol = symbol
+            self.size = size
+            self.action = action
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(name)
-        .accessibilityIdentifier("Card row " + name)
-        .help(name)
+    }
+
+    private var items: [Item] {
+        var result = [
+            Item("Add Sibling Note (Return)", "rectangle.stack.badge.plus", size: 9.5) { perform(.sibling) },
+            Item("Add Child Note (Tab)", "arrow.turn.down.right", size: 9.5) { perform(.child) },
+            Item("Add to Review Deck", "rectangle.stack.badge.play", size: 9.5) { perform(.deck) },
+            Item("Add Comment", "text.bubble") { perform(.edit) },
+            Item("Link", "link") { perform(.link) }
+        ]
+        #if os(iOS)
+        result.append(Item("Merge", "arrow.triangle.merge", action: merge))
+        #else
+        if let merge { result.append(Item("Merge", "arrow.triangle.merge", action: merge)) }
+        #endif
+        result.append(Item("Branch Style", "network") { perform(.color((color + 1) % 6)) })
+        return result
+    }
+
+    @ViewBuilder private func button(_ item: Item) -> some View {
+        let icon = Image(systemName: item.symbol).font(.system(size: item.size)).foregroundStyle(.white)
+            .frame(width: Self.icon, height: Self.icon).background(blue, in: Circle())
+        #if os(iOS)
+        icon.frame(width: Self.icon + Self.gap, height: Self.height)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(item.name)
+            .accessibilityIdentifier("Card row " + item.name)
+            .accessibilityAction { item.action?() }
+            .disabled(item.action == nil)
+            .padding(.horizontal, -Self.gap / 2)
+        #else
+        Button { item.action?() } label: { icon.contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(item.name)
+            .accessibilityIdentifier("Card row " + item.name)
+            .help(item.name)
+        #endif
     }
 }
+
+#if os(iOS)
+// A scaled row can be shorter than the hit-test margin of its neighboring
+// views. Check the touch in the row's own coordinates before the scroll
+// view routes it to a card. Panning still belongs to the scroll view.
+private struct DockTapSurface: UIViewRepresentable {
+    let activate: (CGPoint) -> Void
+
+    final class Surface: UIView, UIGestureRecognizerDelegate {
+        var activate: ((CGPoint) -> Void)?
+        private lazy var tap: UITapGestureRecognizer = {
+            let gesture = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            gesture.delegate = self
+            return gesture
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            tap.view?.removeGestureRecognizer(tap)
+            guard window != nil else { return }
+            // PDF jumps use an overlay outside the scroll view.
+            var parent = superview
+            while let view = parent, !(view is UIScrollView) { parent = view.superview }
+            (parent ?? self).addGestureRecognizer(tap)
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            bounds.contains(touch.location(in: self))
+        }
+
+        @objc private func tapped() {
+            let point = tap.location(in: self)
+            if bounds.contains(point) { activate?(point) }
+        }
+    }
+
+    func makeUIView(context: Context) -> Surface { Surface() }
+    func updateUIView(_ view: Surface, context: Context) { view.activate = activate }
+}
+#endif

@@ -5905,8 +5905,8 @@ extension MobileTests {
                  "Add Comment", "Link", "Branch Style"] {
       let button = app.buttons["Card row " + name].firstMatch
       check(button)
-      XCTAssertEqual(button.frame.width, 32, accuracy: 1, name)
-      XCTAssertGreaterThanOrEqual(button.frame.height, 43.5, name)
+      XCTAssertEqual(button.frame.width, 26, accuracy: 1, name)
+      XCTAssertEqual(button.frame.height, 27, accuracy: 1, name)
       XCTAssertGreaterThanOrEqual(button.frame.minX, trailing - 1, name)
       XCTAssertEqual(button.frame.midY, comment.frame.midY, accuracy: 1, name)
       trailing = button.frame.maxX
@@ -7529,6 +7529,33 @@ extension MobileTests {
     checkPaste("Page note")
   }
 
+  private func checkScaledCardRow(_ app: XCUIApplication, width: CGFloat) {
+    let row = app.otherElements["Selected card actions"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    // The accessibility group omits decorative padding and the corner.
+    // Check every button relative to the actual card edges.
+    let card = app.scrollViews["Mind map canvas"].firstMatch.buttons.matching(
+      NSPredicate(format: "selected == true")).firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 4))
+    let scale = width / 220
+    XCTAssertEqual(card.frame.width, width, accuracy: 1)
+    let frame = CGRect(x: card.frame.minX, y: card.frame.maxY - 27 * scale, width: width, height: 27 * scale)
+    XCTAssertEqual(row.frame.maxY, card.frame.maxY, accuracy: 1)
+    XCTAssertEqual(row.frame.height, frame.height, accuracy: 1)
+    XCTAssertTrue(app.scrollViews["Mind map canvas"].firstMatch.frame.insetBy(dx: -1, dy: -1).contains(frame))
+    let names = ["Add Sibling Note (Return)", "Add Child Note (Tab)", "Add to Review Deck",
+                 "Add Comment", "Link", "Merge", "Branch Style"]
+    for (index, name) in names.enumerated() {
+      let button = app.buttons["Card row " + name].firstMatch
+      XCTAssertTrue(button.exists, name)
+      XCTAssertEqual(button.frame.height, frame.height, accuracy: 1, name)
+      XCTAssertEqual(button.frame.midX, frame.minX + (17.5 + 26 * CGFloat(index)) * scale, accuracy: 1, name)
+      XCTAssertEqual(button.frame.midY, frame.midY, accuracy: 1, name)
+      XCTAssertTrue(frame.insetBy(dx: -1, dy: -1).contains(button.frame), name)
+      if name != "Merge" { XCTAssertTrue(button.isHittable, name) }
+    }
+  }
+
   func testCardRowWithAccessibilityText() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -7541,18 +7568,10 @@ extension MobileTests {
     XCTAssertTrue(zoom.waitForExistence(timeout: 5))
     zoom.tap()
     app.buttons["Observe"].firstMatch.tap()
-    let canvas = app.scrollViews["Mind map canvas"].firstMatch
     let sibling = app.buttons["Card row Add Sibling Note (Return)"].firstMatch
     XCTAssertTrue(sibling.waitForExistence(timeout: 5))
     XCTAssertEqual(zoom.label, "100%")
-    for name in ["Add Sibling Note (Return)", "Add Child Note (Tab)", "Add to Review Deck",
-                 "Add Comment", "Link", "Branch Style"] {
-      let button = app.buttons["Card row " + name].firstMatch
-      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name)
-      XCTAssertGreaterThanOrEqual(button.frame.minY, canvas.frame.maxY - 1)
-      XCTAssertGreaterThanOrEqual(button.frame.width, 43.5)
-      XCTAssertGreaterThanOrEqual(button.frame.height, 43.5)
-    }
+    checkScaledCardRow(app, width: 220)
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Accessible card action row"
     shot.lifetime = .keepAlways
@@ -7592,7 +7611,7 @@ extension MobileTests {
     let canvas = app.scrollViews["Mind map canvas"]
     let comment = button("Card row Add Comment")
     XCTAssertTrue(canvas.frame.contains(comment.frame))
-    XCTAssertGreaterThanOrEqual(comment.frame.height, 43.5)
+    checkScaledCardRow(app, width: 220)
     XCTAssertLessThan(comment.frame.midX, button("Card row Link").frame.midX)
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Selected card actions"
@@ -7618,13 +7637,11 @@ extension MobileTests {
     if app.buttons["Change color"].exists {
       XCTAssertEqual(button("Change color").value as? String, "Green")
     } else { XCTAssertTrue(button("Color Green").isSelected) }
-    // Opening Fit can start above 100%. Exercise the same dock thresholds
+    // Opening Fit can start above 100%. Exercise the same zoom levels
     // on every screen by starting the zoom steps at Actual Size.
     tap("Map zoom percentage")
     for _ in 0..<3 { tap("Zoom out") }
-    let projected = button("Card row Link")
-    XCTAssertTrue(canvas.frame.contains(projected.frame))
-    XCTAssertGreaterThanOrEqual(projected.frame.width, 43.5)
+    checkScaledCardRow(app, width: button("Observe").frame.width)
     tap("Card row Link")
     tap("Cancel")
     for _ in 0..<3 { tap("Zoom in") }
@@ -12941,6 +12958,21 @@ extension MobileTests {
         && r.minY < canvas.frame.maxY - 115 && !$0.isSelected && $0.isHittable && !$0.label.isEmpty
     })
     let heading = card.label
+    card.tap()
+    card = canvas.buttons.matching(NSPredicate(format: "selected == true AND label == %@", heading)).firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
+    checkScaledCardRow(app, width: card.frame.width)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Selected card at low zoom"
+    shot.lifetime = .keepAlways
+    add(shot)
+    let comment = app.buttons["Card row Add Comment"].firstMatch
+    XCTAssertTrue(comment.isHittable)
+    comment.tap()
+    let editor = app.navigationBars["Edit Card"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 4))
+    app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
     let title = app.descendants(matching: .any).matching(identifier: "Card title").firstMatch
     for _ in 0..<2 {
       let r = card.frame

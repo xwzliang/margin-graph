@@ -5027,9 +5027,22 @@ file integrity even when an older catalog has the wrong count.
   at 104% zoom. Project that row at screen scale for PDF jumps, reserving
   room for zoom controls. Compare a tall passage with a short one and
   verify the action row actually appears on screen.
+- Scale the entire lower action row with the selected card. Reuse the
+  Mac's 220 × 27 canvas layout. A fixed screen-height target or a horizontal
+  scroll view hides most icons at 35% even if the outer width is correct.
+  Check the 77 × 9.45 point row and all seven icon centers at that zoom.
+  Inline rows inherit the canvas transform. For a PDF jump, apply the
+  same transform once to the overlay and use its scaled bounds for layout.
+- On a physical iPhone a scaled SwiftUI button could report a valid hit
+  point at 35% and 42% while tapping Add Comment left the editor closed.
+  Test opening and cancelling the editor on the 441-page notebook. Give
+  each icon its slice of the row, including half the gap on either side.
+  Filter taps on the enclosing scroll view using the row’s local bounds
+  before a neighboring card can take the touch. On projected rows the
+  recognizer belongs to the overlay itself. Keep each icon accessible.
 - Check the Drag and Select frames as well as the zoom row in a phone
-  split. On a tall card, shift the projected actions beside those controls
-  when possible or above them in narrower panes.
+  split. Prefer moving the row above those controls to preserve the card's
+  horizontal alignment. Move it beside them when vertical space runs out.
 - In the instrumented build 471 release, all 43 independent taps on
   settled pages of How to Read a Book completed in 28–78 ms across the
   iPhone and iPad at 35%, 87% and 104%. All of these destinations were

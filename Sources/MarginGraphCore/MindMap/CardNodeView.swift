@@ -221,7 +221,7 @@ public struct CardNodeView: View {
 
                 // 3. Docked Bottom Action Bar (MarginNote 3 signature)
                 if isSelected {
-                    MapCardDock(color: card.colorIndex, width: TreeLayoutConfiguration().nodeSize.width, merge: onMerge) { action in
+                    MapCardDock(color: card.colorIndex, merge: onMerge) { action in
                         switch action {
                         case .sibling: onNewSibling?()
                         case .child: onNewChild?()

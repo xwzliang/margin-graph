@@ -325,16 +325,13 @@ struct Study: View {
         }
       }
     } else if map {
-      let cardWidth = TreeLayoutConfiguration().nodeSize.width
       let metrics = MapControlMetrics(largeTargets: typeSize.isAccessibilitySize || voiceOver || switchControl || assistiveTouch)
-      // PDF navigation should never reflow the tree or put the action row
-      // beyond the viewport on a tall excerpt. Direct map taps can still
-      // insert their inline dock when all controls fit.
+      // Direct taps include the Mac row inside the selected card. PDF jumps
+      // project the same row without reflowing the tree around the passage.
       let passage = rowID != nil && rowID == passageRowID && toolbarID == nil
-      let fitsDock = !passage && cardWidth >= MapCardDock.minimumWidth(scale: zoom, metrics: metrics)
       let actions = arranging || position.hidesCardControls(in: search) ? nil : rowID
-      let dockID = fitsDock ? actions : nil
-      let extra = dockID.map { [$0: MapCardDock.height(scale: zoom)] } ?? [:]
+      let dockID = passage ? nil : actions
+      let extra = dockID.map { [$0: MapCardDock.height] } ?? [:]
       let snapshot = projection.resolve(cards, matches: matchIDs, freeform: freeform, extra: extra)
       let rows = snapshot.rows
       let parents = snapshot.parents
@@ -352,10 +349,9 @@ struct Study: View {
       }
       // Measure the same fully expanded selection even in preview. Using
       // the reduced card without its dock would make the controls oscillate.
-      let dockScale = fitsDock ? zoom : 1
       let matchHeight = searchJump.flatMap { jump in
         layout.frames[jump.id].map { frame in
-          frame.height * zoom + (jump.docked ? 0 : MapCardDock.height(scale: dockScale) * dockScale)
+          (frame.height + (jump.docked ? 0 : MapCardDock.height)) * zoom
         }
       } ?? 0
       let commit: (UUID, MapDrop) -> Void = { edits?.dropBranch($0, $1, layout.frames) }
@@ -384,7 +380,7 @@ struct Study: View {
       let nodes = snapshot.nodes
       ZoomCanvas(
         memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil,
-        projection: snapshot, controlMetrics: metrics, actionRowID: actions, projectedRowID: fitsDock ? nil : actions,
+        projection: snapshot, controlMetrics: metrics, actionRowID: actions, projectedRowID: passage ? actions : nil,
         keyboard: keys, keyAction: { key in
           guard let edits else { return }
           guard let selected else {
@@ -473,7 +469,7 @@ struct Study: View {
                       VStack(spacing: 0) {
                         label.modifier(selection)
                         if dockID == row.id {
-                          MapCardDock(color: row.card.colorIndex, width: r.width, scale: zoom) { perform(row.id, $0) }
+                          MapCardDock(color: row.card.colorIndex) { perform(row.id, $0) }
                         }
                       }.mapCardSurface(border: tint.border, selected: highlighted)
                     }
@@ -530,7 +526,7 @@ struct Study: View {
               })
               .frame(width: r.width, alignment: .topLeading)
               if dockID == original.id {
-                MapCardDock(color: original.colorIndex, width: r.width, scale: zoom) { perform(original.id, $0) }
+                MapCardDock(color: original.colorIndex) { perform(original.id, $0) }
               }
             }
             .mapCardSurface(border: MarginNoteTheme.cardColors(for: original.colorIndex).border, selected: true)
@@ -2494,29 +2490,33 @@ struct MapActionFrames {
       }
     }
     if projectedDock, origin.y >= card.maxY {
-      let belowRow = card.maxY + MapCardDock.height(scale: 1) + 4
+      let belowRow = card.maxY + Self.dockSize(for: card, in: pane).height + 4
       if belowRow + size.height <= pane.height - 4 { origin.y = belowRow }
     }
     let frame = CGRect(origin: origin, size: size)
     toolbar = editing && card.intersects(frame) ? .null : frame
   }
 
+  private static func dockSize(for card: CGRect, in pane: CGSize) -> CGSize {
+    let width = min(pane.width, card.width)
+    return CGSize(width: width, height: width * MapCardDock.height / MapCardDock.width)
+  }
+
   func dock(in pane: CGSize, avoiding modes: CGRect = .null) -> CGRect {
-    let height = MapCardDock.height(scale: 1)
-    let width = min(pane.width - 8, MapCardDock.minimumWidth(scale: 1, metrics: MapControlMetrics(largeTargets: true)))
-    guard width >= 44, pane.height >= height + 8, card.intersects(CGRect(origin: .zero, size: pane)) else { return .null }
-    var x = min(max(4, card.midX - width / 2), pane.width - width - 4)
+    let size = Self.dockSize(for: card, in: pane)
+    let width = size.width, height = size.height
+    guard width > 0, pane.height >= height + 8, card.intersects(CGRect(origin: .zero, size: pane)) else { return .null }
+    var x = min(max(0, card.midX - width / 2), pane.width - width)
     var y = min(card.maxY, pane.height - height - 4)
     if toolbar.isNull {
       let aboveZoom = pane.height - MapCornerLayout.zoomInset - MapCornerLayout.target - MapCornerLayout.gap - height
       if aboveZoom >= max(4, card.minY) { y = min(y, aboveZoom) }
-      // Narrow panes can place Drag beside the projected row. Prefer
-      // moving sideways so a tall excerpt keeps as much text visible as possible.
+      // Keep the row aligned with the card when avoiding Drag and Select.
       if modes.intersects(CGRect(x: x, y: y, width: width, height: height)) {
         let beside = modes.maxX + MapCornerLayout.gap
         let above = modes.minY - MapCornerLayout.gap - height
-        if beside + width <= pane.width - 4 { x = beside }
-        else if above >= 4 { y = above }
+        if above >= max(4, card.minY - height) { y = above }
+        else if beside + width <= pane.width - 4 { x = beside }
       }
     } else if toolbar.minY >= card.maxY {
       y = min(y, toolbar.minY - height - 2)
@@ -2562,7 +2562,8 @@ private struct MobileOverview: View {
   var body: some View {
     let actions = target?.projected(geometry, position)
     let covered = corners.overviewFrame.map {
-      actions?.covers($0) == true || actions?.dock(in: geometry.viewport, avoiding: corners.modeFrame).intersects($0) == true
+      actions?.covers($0) == true || (target?.projectedDock == true &&
+        actions?.dock(in: geometry.viewport, avoiding: corners.modeFrame).intersects($0) == true)
     } ?? false
     if corners.expanded && (!covered || explicitlyOpened) {
       MapOverview(cards: cards, frames: frames, bounds: bounds,
@@ -2596,8 +2597,7 @@ struct MapToolbarBesideLayer: PreferenceKey {
   }
 }
 
-// Below the inline touch-target threshold, project the row at screen
-// scale. It follows the selected surface without resizing the scroll view.
+// Keep a PDF-selected row visible even when the excerpt extends below the pane.
 private struct ProjectedCardDock: View {
   let modeFrame: CGRect
   let target: MapActionTarget
@@ -2610,15 +2610,11 @@ private struct ProjectedCardDock: View {
     let projection = target.projected(geometry, position)
     let frame = projection.dock(in: geometry.viewport, avoiding: modeFrame)
     if !frame.isNull {
-      let width = MapCardDock.minimumWidth(scale: 1, metrics: MapControlMetrics(largeTargets: true))
-      ScrollView(.horizontal, showsIndicators: false) {
-        MapCardDock(color: color, width: width, perform: perform).frame(width: width)
-      }
-      .frame(width: frame.width, height: frame.height)
-      .background(Color(white: 0.94))
-      .clipShape(RoundedRectangle(cornerRadius: 6))
-      .shadow(color: .black.opacity(0.15), radius: 3)
-      .offset(x: frame.minX, y: frame.minY)
+      MapCardDock(color: color, perform: perform)
+        .mapCardSurface(border: .clear, selected: true)
+        .scaleEffect(frame.width / MapCardDock.width, anchor: .topLeading)
+        .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+        .offset(x: frame.minX, y: frame.minY)
     }
   }
 }
@@ -2652,16 +2648,14 @@ private struct MapActionOverlay: View {
   let target: MapActionTarget?
   let cards: [NoteCard]
   let frames: [UUID: CGRect]
-  let metrics: MapControlMetrics
   let menuOpen: Bool
   let hidesLayer: Bool
   let action: (UUID, MapCardAction) -> Void
 
   private var current: MapActionTarget? {
     guard let id = position.presentingPassage ?? position.presentingCard, var frame = frames[id] else { return target }
-    let projected = position.presentingPassage != nil ||
-      frame.width < MapCardDock.minimumWidth(scale: geometry.scale, metrics: metrics)
-    if !projected { frame.size.height += MapCardDock.height(scale: geometry.scale) }
+    let projected = position.presentingPassage != nil
+    if !projected { frame.size.height += MapCardDock.height }
     return MapActionTarget(id: id, frame: frame,
                            top: hidesLayer ? MapCornerLayout.layerInset : MapCornerLayout.toolbarTop,
                            showToolbar: position.presentingPassage == nil, editing: false, projectedDock: projected)
@@ -3372,7 +3366,7 @@ private struct ZoomCanvas<Content: View>: View {
       .padding(.bottom, 1 / displayScale)
       .overlay(alignment: .topLeading) {
         MapActionOverlay(modeFrame: corners.modeFrame, position: position, geometry: geometry, target: target, cards: cards,
-                         frames: frames, metrics: controlMetrics, menuOpen: menu != nil,
+                         frames: frames, menuOpen: menu != nil,
                          hidesLayer: search.hidesLayer, action: action)
       }
     }
