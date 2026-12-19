@@ -445,6 +445,12 @@ extension ZettelGraphAndCloudTests {
                     """)
             }
         }
+        let switchStart = ContinuousClock.now
+        let matches = try await QuickMatch.search("Field journal", database: db)
+        let latency = switchStart.duration(to: .now)
+        print("Large library quick switcher \(latency)")
+        XCTAssertLessThan(latency, .milliseconds(50))
+        XCTAssertEqual(matches.first?.id, .document(book))
         let catalog = try measured("catalog", budget: .milliseconds(150), db: db, statements: 12) {
             try library.catalog()
         }

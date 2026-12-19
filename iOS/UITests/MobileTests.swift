@@ -13594,3 +13594,31 @@ extension MobileTests {
     }
   }
 }
+
+extension MobileTests {
+  func testQuickSwitcher() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleZettelConnections"]
+    app.launch()
+    func tap(_ title: String) {
+      let button = app.buttons[title].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), title + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame) && button.isHittable, title + app.debugDescription)
+      button.tap()
+    }
+    tap("Search library")
+    tap("Quick Switcher")
+    let search = app.textFields["Search library and actions"].firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 6), app.debugDescription)
+    search.tap()
+    search.typeText("River surveys")
+    let result = app.buttons.matching(NSPredicate(format: "label CONTAINS 'River surveys'")).firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(result.frame))
+    captureNotebookShelf("Quick Switcher")
+    result.tap()
+    XCTAssertTrue(app.buttons["More Actions"].waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertFalse(search.exists)
+  }
+}

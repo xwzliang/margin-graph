@@ -5488,3 +5488,7 @@ file integrity even when an older catalog has the wrong count.
 ### Appearance across drawing backends
 - Let the system choose appearance. Resolve the shared semantic colors in the current environment, including graph CSS, map controls and UIKit bitmap drawing. Invalidate prepared and adjacent map tiles on a style change.
 - Keep PDF ink independent of the map surface. Check linear-light WCAG contrast in both schemes and inspect the isolated shelf, reader, note and action menu. Only the debug test wrapper and isolated simulator fixture honor TestAppearance.
+
+### Quick Switcher
+- Resolve library matches and their link titles in one cancellable read snapshot. Load the open bibliographies once per presentation, off the main actor, using the same active-file precedence as Open Citation.
+- Scope selection to the current database and query. Never execute an old selection when Return arrives during a new search. Route notes through the existing draft guard, books through the shelf reader, and sync through the attached cloud controller.

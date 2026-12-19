@@ -34,6 +34,17 @@ final class ReferenceWorkspace: ObservableObject {
         let existingFile: URL?
     }
 
+    func quickEntries() async -> [BibTeXEntry] {
+        let work = Task.detached(priority: .userInitiated) { [files, selectedFile] in
+            let ordered = [selectedFile].compactMap { $0 } + files.filter { $0 != selectedFile }
+            return ordered.flatMap { url -> [BibTeXEntry] in
+                guard !Task.isCancelled else { return [] }
+                return (try? BibTeXLibrary.load(url).entries) ?? []
+            }
+        }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+    }
+
     func openCitation(_ key: String) async throws {
         let match = await Task.detached(priority: .userInitiated) { [files, selectedFile] () -> (URL, [BibTeXEntry])? in
             let ordered = [selectedFile].compactMap { $0 } + files.filter { $0 != selectedFile }

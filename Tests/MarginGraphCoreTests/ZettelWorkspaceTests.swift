@@ -722,3 +722,40 @@ extension ZettelWorkspaceTests {
         }
     }
 }
+
+extension ZettelWorkspaceTests {
+    func testQuickSwitcherRanksResolvesAndDispatches() async throws {
+        let store = try workspace()
+        let db = store.database
+        let note = ZettelNote(kind: .permanent, title: "Migration starts when temperatures rise")
+        try db.saveZettelNote(note)
+        let linked = try store.capture("Study migration with [[id:\(note.id)]]")
+        let book = Document(title: "Migration guide", filePath: "sample.pdf", md5: "guide", totalPages: 8)
+        try db.insertDocument(book)
+        let fixed = Date(timeIntervalSince1970: 42)
+        let topic = Topic(title: "Bird migration", createdAt: fixed, updatedAt: fixed)
+        try db.insertTopic(topic)
+        let bib = try BibTeXLibrary.parsedFile("@book{Bird1,title={Migration in spring}}").entries
+        let refs = QuickMatch.references(bib + bib)
+        let found = try await QuickMatch.search("  MIGRATION ", database: db, references: refs)
+        XCTAssertEqual(found.map(\.id), [.document(book), .note(note.id), .citation("Bird1"),
+                                         .notebook(topic), .note(linked.id)])
+        XCTAssertEqual(found.last?.title, "Study migration with Migration starts when temperatures rise")
+        let citation = try await QuickMatch.search("bird1", database: db, references: refs)
+        XCTAssertEqual(citation.map(\.id), [.citation("Bird1")])
+        for action in QuickMatch.actions {
+            let matching = try await QuickMatch.search(action.title, database: db)
+            XCTAssertEqual(matching.first?.id, action.id)
+        }
+        store.quickOpen(.graph)
+        XCTAssertTrue(store.showingGraph)
+        store.quickOpen(.permanent)
+        XCTAssertFalse(store.showingGraph)
+        XCTAssertEqual(store.draft?.note.kind, .permanent)
+        store.quickOpen(.fleeting)
+        XCTAssertEqual(store.draft?.note.kind, .fleeting)
+        let task = Task { try await QuickMatch.search("migration", database: db) }
+        task.cancel()
+        do { _ = try await task.value; XCTFail("Cancelled search returned results") } catch is CancellationError {}
+    }
+}

@@ -3864,6 +3864,23 @@ struct MarginGraphApp: App {
     @StateObject private var model = AppModel()
     @ObservedObject private var libraryManager = LibraryManager.shared
     @State private var isShowingSidebarMenu = false
+    @State private var switching = false
+
+    private func quickOpen(_ destination: QuickDestination) {
+        model.isShelfSearchPresented = false
+        model.shelfSearchQuery = ""
+        if model.isInStudyWorkspace { model.exitStudyWorkspace() }
+        switch destination {
+        case .document(let book): model.openDocumentInReader(document: book)
+        case .notebook(let topic): model.enterStudyWorkspace(topic: topic)
+        case .libraries: model.isShowingManageLibraries = true
+        case .citation(let key): model.zettel.onOpenReference?(key)
+        case .sync: break // Handled by the shared cloud presenter.
+        default:
+            model.selectedMainTab = .notes
+            model.zettel.quickOpen(destination)
+        }
+    }
 
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
@@ -4153,6 +4170,8 @@ struct MarginGraphApp: App {
             }
             .frame(minWidth: 1050, maxWidth: .infinity, minHeight: 680, maxHeight: .infinity)
             .tooltipContainer()
+            .quickSwitcher($switching, database: model.database,
+                           references: model.referenceWorkspace.quickEntries, perform: quickOpen)
             .cloudLibrary(model.database, libraryName: libraryManager.libraries.first {
                 guard let path = model.activeDatabaseURL?.path else { return $0.isBuiltIn }
                 return $0.path == path || $0.workingFolderPath == path
@@ -4235,6 +4254,9 @@ struct MarginGraphApp: App {
         .defaultSize(width: 1440, height: 920)
         .commands {
             CommandGroup(replacing: .newItem) {
+                Button("Quick Switcher") { switching.toggle() }
+                    .keyboardShortcut("k", modifiers: .command)
+                    .disabled(model.isOpeningDatabase || model.capturingThought)
                 if model.selectedMainTab == .notes && !model.isInStudyWorkspace {
                     Button("New Note") { NotificationCenter.default.post(name: .notesNew, object: nil) }
                         .keyboardShortcut("n", modifiers: .command)

@@ -422,6 +422,12 @@ public final class ZettelWorkspaceStore {
         return index < notes.count ? .note(notes[index]) : .study(excerpts[index - notes.count])
     }
 
+    var showingGraph = false
+
+    func presentNew(_ kind: ZettelNoteKind) {
+        present(ZettelNote(kind: kind), saved: false)
+    }
+
     func newNote() {
         let kind: ZettelNoteKind = mode == .fleeting ? .fleeting : mode == .projects ? .project : mode == .literature ? .literature : .permanent
         present(ZettelNote(kind: kind, projectId: projectID), saved: false)

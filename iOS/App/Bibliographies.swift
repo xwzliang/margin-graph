@@ -192,6 +192,17 @@ struct BibliographyFile: Sendable {
     if !failures.isEmpty { message = failures.joined(separator: "\n") }
   }
 
+  func quickEntries() async -> [BibTeXEntry] {
+    let work = Task.detached(priority: .userInitiated) { [tabs, active, urls] in
+      let ordered = tabs.filter { $0.id == active } + tabs.filter { $0.id != active }
+      return ordered.flatMap { tab -> [BibTeXEntry] in
+        guard !Task.isCancelled, let url = try? tab.resolve(urls[tab.id]) else { return [] }
+        return (try? BibliographyFile.open(url).entries) ?? []
+      }
+    }
+    return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+  }
+
   func openCitation(_ key: String) async throws {
     let match = await Task.detached(priority: .userInitiated) { [tabs, active, urls] () -> (UUID, BibliographyFile)? in
       let ordered = tabs.filter { $0.id == active } + tabs.filter { $0.id != active }

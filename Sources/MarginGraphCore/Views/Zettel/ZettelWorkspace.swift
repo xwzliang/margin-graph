@@ -15,7 +15,10 @@ public struct ZettelWorkspace: View {
     private let mirrorButton: ((Bool) -> AnyView)?
     private let mirrorBanner: (() -> AnyView)?
     @Environment(\.scenePhase) private var scenePhase
-    @State private var showingGraph = false
+    private var showingGraph: Bool {
+        get { store.showingGraph }
+        nonmutating set { store.showingGraph = newValue }
+    }
     @State private var expanded = true
     @State private var project: ZettelProject?
     @State private var removing: ZettelProject?

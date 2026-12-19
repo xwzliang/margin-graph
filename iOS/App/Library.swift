@@ -64,7 +64,7 @@ struct MobileApp: App {
         if next == .background { store.finishSync() }
       }
     WindowGroup("Study", for: NotebookWindow.self) { request in
-      root(request.wrappedValue)
+      root(request.wrappedValue).modifier(CloudPresentation(controller: store.cloud))
     }
   }
 
@@ -951,6 +951,25 @@ struct Shelf: View {
     let delivery = UUID()
   }
   @State private var showingLibraryMenu = false
+  @State private var switching = false
+
+  private func quickOpen(_ destination: QuickDestination) {
+    path = NavigationPath()
+    notesNavigationID = UUID()
+    closeShelfMenu()
+    switch destination {
+    case .document(let book):
+      do { path.append(OpenedBook(topic: try store.openBook(book))) }
+      catch { store.error = error.localizedDescription }
+    case .notebook(let topic): path.append(topic.id)
+    case .libraries: managingLibraries = true
+    case .citation(let key): notes?.onOpenReference?(key)
+    case .sync: break
+    default:
+      tab = .notes
+      notes?.quickOpen(destination)
+    }
+  }
   @State private var shelfMenu: ShelfMenuRequest?
   @State private var notebookMenu: NotebookShelfMenu?
   @State private var reviewMenu: ReviewShelfMenu?
@@ -1067,7 +1086,7 @@ struct Shelf: View {
     let caption = bottomBarWidth.map { Self.bottomBarCaption(width: $0, preferred: preferredCaption) }
     let layout = wide ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
     return layout {
-      NavigationLink { LibrarySearch() } label: {
+      NavigationLink { LibrarySearch(switching: $switching) } label: {
         Image(systemName: "magnifyingglass").font(.system(size: 17))
           .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
       }.frame(width: wide ? nil : 44).accessibilityLabel("Search library").padding(.top, wide && !short ? 28 : 0)
@@ -1422,6 +1441,12 @@ struct Shelf: View {
         }
       }
     }
+    .background {
+      Button { switching.toggle() } label: { Color.clear.frame(width: 0, height: 0) }
+        .keyboardShortcut("k", modifiers: .command).accessibilityHidden(true).allowsHitTesting(false)
+        .disabled(store.busy || store.db == nil)
+    }
+    .quickSwitcher($switching, database: store.db, references: store.bibliographies.quickEntries, perform: quickOpen)
     .environment(\.zettelNavigation, notes.map { workspace in
       ZettelNavigation(database: workspace.database) { destination in
         guard store.db === workspace.database else { return }
@@ -1693,6 +1718,7 @@ private struct NotebookShelf<Tools: View>: View {
 }
 
 private struct LibrarySearch: View {
+  @Binding var switching: Bool
   @EnvironmentObject private var store: Store
   @State private var query = ""
   private func matches(_ title: String) -> Bool { title.localizedCaseInsensitiveContains(query) }
@@ -1720,6 +1746,9 @@ private struct LibrarySearch: View {
         }
       }
     }.navigationTitle("Search library")
+      .toolbar {
+        Button("Quick Switcher") { switching = true }
+      }
       .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                   prompt: "Notes, cards, tags, notebooks, decks and books")
   }
