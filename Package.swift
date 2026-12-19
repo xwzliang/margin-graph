@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "MarginGraphCore", targets: ["MarginGraphCore"]),
+        .executable(name: "margingraph-org-sync", targets: ["MarginGraphOrgSync"]),
         .executable(name: "MarginGraphApp", targets: ["MarginGraphApp"])
     ],
     dependencies: [
@@ -15,6 +16,7 @@ let package = Package(
         .target(name: "MarginGraphCore", dependencies: [
             .product(name: "Automerge", package: "automerge-swift")
         ], linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("AVKit"), .linkedFramework("WebKit")]),
+        .executableTarget(name: "MarginGraphOrgSync", dependencies: ["MarginGraphCore"]),
         .executableTarget(name: "MarginGraphApp", dependencies: ["MarginGraphCore"], linkerSettings: [.linkedFramework("AVKit"), .linkedFramework("WebKit")]),
         .testTarget(name: "MarginGraphCoreTests", dependencies: ["MarginGraphCore"], linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("AVKit"), .linkedFramework("WebKit")])
     ]
