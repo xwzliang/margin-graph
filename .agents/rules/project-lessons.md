@@ -5514,3 +5514,7 @@ Resolve a mobile default from the server’s list of named folders before starti
 ### Hide the mobile status bar across every window
 
 Use the app-wide Info.plist setting for status bar visibility so opening a full-screen editor or leaving a book cannot restore the clock. Apply the overlay preference to both window roots. Keep the reader’s page layout independent of that preference. Preserve camera, keyboard and landscape insets for interactive controls. Inspect the shelf, cloud panel and rotating library menu on both iPhone and iPad.
+
+### Keep e-book PDFs readable while replacing an edition
+
+The Mac library syncs the rendered PDF as well as the original e-book. Deleting the active PDF before reflow, or copying directly over it, lets a concurrent OpenCloud pass see a missing or incomplete book. Stage new conversions and cached editions beside the destination, validate the PDF, then rename it into place. Check that a failed conversion leaves the prior bytes and file stamp intact. The sync panel keeps the preceding failure visible during a retry until that pass finishes.

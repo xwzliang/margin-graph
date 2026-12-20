@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import AppKit
 import WebKit
 import PDFKit
@@ -207,8 +208,7 @@ public final class EBookConverter: Sendable {
            let attrs = try? FileManager.default.attributesOfItem(atPath: variantPDF.path),
            let size = attrs[.size] as? Int64, size > 1024,
            let doc = PDFDocument(url: variantPDF), doc.pageCount > 0 {
-            try? FileManager.default.removeItem(at: targetPDF)
-            try? FileManager.default.copyItem(at: variantPDF, to: targetPDF)
+            try copyPDF(from: variantPDF, to: targetPDF)
             try? currentLayoutVersion.write(to: sidecarVer, atomically: true, encoding: .utf8)
             try? ebookURL.path.write(to: sidecarSource, atomically: true, encoding: .utf8)
             try? ext.write(to: sidecarFormat, atomically: true, encoding: .utf8)
@@ -227,11 +227,60 @@ public final class EBookConverter: Sendable {
             )
         }
 
-        if FileManager.default.fileExists(atPath: targetPDF.path) {
-            try? FileManager.default.removeItem(at: targetPDF)
+        let doc = try publishPDF(to: targetPDF) { staged in
+            try convert(ebookURL: ebookURL, ext: ext, targetPDF: staged, options: options)
         }
 
-        // Perform format-specific native conversion
+        if isReflowable {
+            // The cache is optional. Never expose a partial copy to another reader.
+            try? copyPDF(from: targetPDF, to: variantPDF)
+        }
+
+        // Write MD5 sidecars
+        let sidecarPDF = targetPDF.appendingPathExtension("md5")
+        try? md5.write(to: sidecarPDF, atomically: true, encoding: .utf8)
+        let sidecarEBook = ebookURL.appendingPathExtension("md5")
+        try? md5.write(to: sidecarEBook, atomically: true, encoding: .utf8)
+        try? ext.write(to: sidecarFormat, atomically: true, encoding: .utf8)
+        try? currentLayoutVersion.write(to: sidecarVer, atomically: true, encoding: .utf8)
+        try? ebookURL.path.write(to: sidecarSource, atomically: true, encoding: .utf8)
+
+        let titleAttr = doc.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
+        let authorAttr = doc.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String
+        let fallbackTitle = ebookURL.deletingPathExtension().lastPathComponent
+        let title = (titleAttr?.isEmpty == false ? titleAttr : nil) ?? fallbackTitle
+
+        return ConvertedEBookResult(
+            originalURL: ebookURL,
+            pdfURL: targetPDF,
+            md5: md5,
+            title: title,
+            author: authorAttr ?? "",
+            pageCount: doc.pageCount,
+            format: ext
+        )
+    }
+
+    // OpenCloud can read this path throughout a layout change. Keep the last
+    // complete edition in place until the new PDF is ready on the same volume.
+    static func publishPDF(to target: URL, render: (URL) throws -> Void) throws -> PDFDocument {
+        let staged = target.deletingLastPathComponent().appendingPathComponent(".\(UUID()).pdf")
+        defer { try? FileManager.default.removeItem(at: staged) }
+        try render(staged)
+        guard let doc = PDFDocument(url: staged), doc.pageCount > 0 else {
+            throw EBookConverterError.conversionFailed("Conversion produced empty or invalid PDF")
+        }
+        guard rename(staged.path, target.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return doc
+    }
+
+    private static func copyPDF(from source: URL, to target: URL) throws {
+        _ = try publishPDF(to: target) { try FileManager.default.copyItem(at: source, to: $0) }
+    }
+
+    private static func convert(ebookURL: URL, ext: String, targetPDF: URL, options: TypographyOptions) throws {
         switch ext {
         case "epub":
             try convertEPUB(epubURL: ebookURL, targetPDF: targetPDF, options: options)
@@ -272,41 +321,6 @@ public final class EBookConverter: Sendable {
         default:
             throw EBookConverterError.unsupportedFormat(ext)
         }
-
-        guard FileManager.default.fileExists(atPath: targetPDF.path),
-              let doc = PDFDocument(url: targetPDF), doc.pageCount > 0 else {
-            throw EBookConverterError.conversionFailed("Conversion produced empty or invalid PDF")
-        }
-
-        // Cache variant if reflowable
-        if isReflowable {
-            try? FileManager.default.removeItem(at: variantPDF)
-            try? FileManager.default.copyItem(at: targetPDF, to: variantPDF)
-        }
-
-        // Write MD5 sidecars
-        let sidecarPDF = targetPDF.appendingPathExtension("md5")
-        try? md5.write(to: sidecarPDF, atomically: true, encoding: .utf8)
-        let sidecarEBook = ebookURL.appendingPathExtension("md5")
-        try? md5.write(to: sidecarEBook, atomically: true, encoding: .utf8)
-        try? ext.write(to: sidecarFormat, atomically: true, encoding: .utf8)
-        try? currentLayoutVersion.write(to: sidecarVer, atomically: true, encoding: .utf8)
-        try? ebookURL.path.write(to: sidecarSource, atomically: true, encoding: .utf8)
-
-        let titleAttr = doc.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
-        let authorAttr = doc.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String
-        let fallbackTitle = ebookURL.deletingPathExtension().lastPathComponent
-        let title = (titleAttr?.isEmpty == false ? titleAttr : nil) ?? fallbackTitle
-
-        return ConvertedEBookResult(
-            originalURL: ebookURL,
-            pdfURL: targetPDF,
-            md5: md5,
-            title: title,
-            author: authorAttr ?? "",
-            pageCount: doc.pageCount,
-            format: ext
-        )
     }
 
     // MARK: - 1. EPUB Converter

@@ -24,6 +24,31 @@ final class EBookConverterTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    func testPDFReplacementKeepsLastEditionReadableDuringConversionAndFailure() throws {
+        let folder = try XCTUnwrap(testDocsDir)
+        let source = folder.appendingPathComponent("Book.txt")
+        try "Chapter 1: The beginning\nA complete page.".write(to: source, atomically: true, encoding: .utf8)
+        let target = try EBookConverter.ensureConvertedPDF(for: source).pdfURL
+        let original = try Data(contentsOf: target)
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        let stamp = try CloudFileStamp(target)
+        XCTAssertThrowsError(try EBookConverter.publishPDF(to: target) { staged in
+            try Data("%PDF-1.4".utf8).write(to: staged)
+            XCTAssertEqual(try CloudFileStamp(target), stamp)
+            XCTAssertEqual(try Data(contentsOf: target), original)
+        })
+        XCTAssertEqual(try Data(contentsOf: target), original)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), files)
+
+        let large = TypographyOptions(fontSize: 24, lineSpacing: 2, fontStyle: .serif)
+        let changed = try EBookConverter.ensureConvertedPDF(for: source, options: large)
+        XCTAssertEqual(changed.pdfURL, target)
+        XCTAssertNotEqual(try Data(contentsOf: target), original)
+        let restored = try EBookConverter.ensureConvertedPDF(for: source)
+        XCTAssertEqual(restored.pdfURL, target)
+        XCTAssertEqual(try Data(contentsOf: target), original)
+    }
+
     func testSupportedExtensionsAndMediaDocumentHelper() {
         let extensions = [
             ("book.epub", "epub", true),
