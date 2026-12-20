@@ -275,7 +275,8 @@ struct ShelfCover: View {
         ShelfNotebookCover(thumbnail: thumbnail, cardCount: notebookCount)
       } else if let book {
         ShelfDocumentCover(title: book.title, format: DocumentFormatStyle(book.documentType),
-                           cardCount: store.documentCounts[book.md5, default: 0], thumbnail: thumbnail)
+                           cardCount: store.documentCounts[book.md5, default: 0], thumbnail: thumbnail,
+                           progress: ReadingProgress(book))
       }
     }
     .accessibilityHidden(true)
@@ -700,6 +701,7 @@ struct Bookshelf: View {
                 ShelfTitle(title: book.title)
               }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("book-" + book.title)
+              .accessibilityValue(ReadingProgress(book)?.label ?? "")
               .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
               .contextMenu {
                 if !selecting { bookContext(book) }

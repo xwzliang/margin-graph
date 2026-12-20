@@ -12398,6 +12398,54 @@ extension MobileTests {
     }
   }
 
+  func testCrossDocumentReadingProgress() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    let app = XCUIApplication()
+    func check(_ title: String, page: String) {
+      let tab = app.buttons["Document tab " + title].firstMatch
+      let target = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        tab.exists && tab.isSelected && tab.value as? String == page
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [target], timeout: 6), .completed, app.debugDescription)
+    }
+    for mode in ["light", "dark"] {
+      app.launchArguments = ["-isolatedStudyTest", "-sampleReadingTrail", "-TestAppearance", mode]
+      app.launch()
+      let book = app.buttons["book-Field notes"]
+      XCTAssertTrue(book.waitForExistence(timeout: 12))
+      book.tap()
+      chooseStudyMode("Map", in: app)
+      if !app.buttons["Document Options"].exists { notebookSetting("Show document", in: app) }
+      check("Field notes", page: "1 / 2")
+      let card = app.buttons["Survey excerpt"].firstMatch
+      XCTAssertTrue(card.waitForExistence(timeout: 6), app.debugDescription)
+      card.tap()
+      check("Tide survey", page: "2 / 2")
+      let back = app.buttons["Back in page history"]
+      XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable && app.frame.contains(back.frame))
+      captureNotebookShelf("Reading history passage " + mode)
+      if mode == "light" { back.tap() }
+      else {
+        app.typeKey(.command, modifierFlags: [])
+        app.typeKey("[", modifierFlags: .command)
+      }
+      check("Field notes", page: "1 / 2")
+      XCTAssertFalse(back.isEnabled)
+      if mode == "light" { app.buttons["Forward in page history"].tap() }
+      else { app.typeKey("]", modifierFlags: .command) }
+      check("Tide survey", page: "2 / 2")
+      app.buttons["Back"].firstMatch.tap()
+      let survey = app.buttons["book-Tide survey"]
+      XCTAssertTrue(survey.waitForExistence(timeout: 6))
+      XCTAssertEqual(survey.value as? String, "p. 2 / 2 · 100%")
+      captureNotebookShelf("Reading history shelf " + mode)
+      app.terminate()
+    }
+  }
+
   func testFloatingPDFPageNavigation() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -12413,16 +12461,18 @@ extension MobileTests {
     XCTAssertTrue(tab.waitForExistence(timeout: 6))
     let badge = app.buttons["pdf.pageBadge"].firstMatch
     XCTAssertTrue(badge.waitForExistence(timeout: 3))
-    XCTAssertTrue(app.frame.contains(badge.frame))
+    // Read this transient element before other AX queries and the screenshot.
+    let badgeFrame = badge.frame
+    XCTAssertEqual(badge.label, "1 / 2")
+    XCTAssertTrue(app.frame.contains(badgeFrame))
     let options = app.buttons["Document Options"].firstMatch
     let paneLeft = app.buttons["Capture area"].frame.minX
-    XCTAssertGreaterThan(badge.frame.minX, paneLeft)
-    XCTAssertLessThan(badge.frame.maxX, options.frame.maxX + 4)
+    XCTAssertGreaterThan(badgeFrame.minX, paneLeft)
+    XCTAssertLessThan(badgeFrame.maxX, options.frame.maxX + 4)
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     shot.name = "Floating page indicator"
     shot.lifetime = .keepAlways
     add(shot)
-    XCTAssertEqual(badge.label, "1 / 2")
     // On iOS 18.1 the first synthetic key can start keyboard registration.
     // Prime it before the badge fades. Back-to-back Escape and Command-G
     // can send the shortcut to SpringBoard before the reader registers it.

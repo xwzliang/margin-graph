@@ -5583,3 +5583,9 @@ On iPad a single-line correction can report a fractional origin through XCTest. 
 - Include deck memberships, review schedules and tag side effects in the transaction for multi-card operations. Read snapshots at SQLite precision. Keep stroke optional to decode older cloud data and upgrade the link table before a deferred catalog index build returns.
 
 - A single tap competing with double-click title editing can fire after Command is up. Use the window-scoped mouse-down event for Command-click. On mobile, align the breadcrumb to the top of the whole overlay and extend the connector canvas to include label and curve bounds. Keep the original scroll geometry intact. Check captures for cropped pills in both appearances.
+
+### Notebook reading positions and history
+
+Keep the displayed page and the top-edge page with its unscaled PDF offset together. In continuous mode those pages can differ. Store only value types in a notebook trail, keyed by the book hash. Capture the outgoing position before replacing PDFKit's document. Resolve the destination tab’s provisional resume point with the linked excerpt once it opens, so another jump cannot leave an extra Back stop on that tab's previous page. A replay must leave the forward path intact. Drop visits for detached books and reset on notebook changes.
+
+Use the already loaded page count or media duration to refresh catalog metadata on open. Shelf labels must work with unavailable sources. For media, total pages and last page index are whole seconds. Keep clock updates local to the active tab and coalesce persistence. On iPhone the map may open alone, so expose the document pane before testing tab labels and history.

@@ -355,11 +355,42 @@ struct ShelfTitle: View {
     }
 }
 
+/// The catalog stores zero-based pages for books and whole seconds for media.
+/// Never open a PDF, asset or database to draw a tile.
+struct ReadingProgress: Equatable {
+    let label: String
+    let compact: String
+
+    init?(_ book: Document, position: Int? = nil, total: Int? = nil) {
+        let count = total ?? book.totalPages
+        guard count > 0, position != nil || book.lastVisited != nil ||
+                book.lastPageIndex > 0 || book.lastPageOffsetY > 0 else { return nil }
+        let index = max(0, position ?? book.lastPageIndex)
+        if book.isMedia {
+            let time = min(index, count)
+            compact = MediaDocumentHelper.formatDuration(Double(time))
+            label = compact + " / " + MediaDocumentHelper.formatDuration(Double(count))
+        } else {
+            let page = min(index, count - 1) + 1
+            let percent = Int((Double(page) / Double(count) * 100).rounded())
+            compact = "\(page == count ? 100 : min(99, percent))%"
+            label = "p. \(page) / \(count) · " + compact
+        }
+    }
+
+    static func seconds(_ value: Double) -> Int {
+        guard value.isFinite, value > 0, value < Double(Int32.max) else { return 0 }
+        return Int(value.rounded())
+    }
+}
+
 struct ShelfDocumentCover: View {
     let title: String
     let format: DocumentFormatStyle
     let cardCount: Int
     let thumbnail: Image?
+
+    let progress: ReadingProgress?
 
     private var placeholder: String {
         switch format.docType {
@@ -395,6 +426,17 @@ struct ShelfDocumentCover: View {
                 }
             }
             .overlay(alignment: .topLeading) { format.badge }
+            .overlay(alignment: .bottom) {
+                if let progress {
+                    Text(verbatim: progress.label)
+                        .font(.system(size: 10, weight: .medium)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.black.opacity(0.72), in: Capsule())
+                        .padding(5).allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if cardCount > 0 {
                     Text(String(cardCount))
@@ -407,6 +449,7 @@ struct ShelfDocumentCover: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: format.docType.uppercased()))
+            .accessibilityHint(progress?.label ?? "")
             .accessibilityValue(cardCount > 0 ? "\(cardCount) \(cardCount == 1 ? "card" : "cards")" : "")
     }
 }

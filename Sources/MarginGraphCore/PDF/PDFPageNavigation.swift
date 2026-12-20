@@ -16,18 +16,24 @@ extension PDFView {
 // Store page coordinates, never PDFKit objects or scaled scroll offsets.
 // A tab may recreate its PDFDocument or reopen at a different pane width.
 struct PDFPageVisit: Equatable {
+    let document: String?
     let page: Int
     let edgePage: Int
     let offset: CGFloat
 
-    init(_ page: Int, edge: (index: Int, offset: CGFloat)? = nil) {
+    init(_ page: Int, edge: (index: Int, offset: CGFloat)? = nil, document: String? = nil) {
+        self.document = document
         self.page = page
         edgePage = edge?.index ?? page
         offset = edge?.offset ?? 0
     }
 
+    func inBook(_ md5: String) -> Self {
+        Self(page, edge: (edgePage, offset), document: md5)
+    }
+
     func matches(_ other: Self) -> Bool {
-        page == other.page && edgePage == other.edgePage && abs(offset - other.offset) < 1
+        document == other.document && page == other.page && edgePage == other.edgePage && abs(offset - other.offset) < 1
     }
 
     @MainActor func destination(in document: PDFDocument) -> PDFDestination? {
@@ -43,19 +49,36 @@ struct PDFPageTrail {
     var canGoBack: Bool { index > 0 }
     var canGoForward: Bool { index + 1 < visits.count }
 
-    func fits(_ count: Int) -> Bool {
-        visits.allSatisfy { (0..<count).contains($0.page) && (0..<count).contains($0.edgePage) }
+    func fits(_ count: Int, document: String? = nil) -> Bool {
+        visits.allSatisfy {
+            $0.document != document || ((0..<count).contains($0.page) && (0..<count).contains($0.edgePage))
+        }
+    }
+
+    mutating func retain(_ documents: Set<String>) {
+        guard !visits.isEmpty else { return }
+        func valid(_ visit: PDFPageVisit) -> Bool { visit.document.map(documents.contains) ?? true }
+        guard valid(visits[index]) else { self = Self(); return }
+        index = visits.prefix(index).filter(valid).count
+        visits.removeAll { !valid($0) }
+    }
+
+    /// Resolve the placeholder recorded before the destination PDF was laid out.
+    mutating func resolveExcerpt(_ passage: PDFPageVisit) {
+        guard !visits.isEmpty, visits[index].document == passage.document else { return }
+        visits[index] = passage
     }
 
     mutating func visit(from origin: PDFPageVisit, to destination: PDFPageVisit) {
         guard !origin.matches(destination) else { return }
         if canGoForward { visits.removeSubrange((index + 1)...) }
-        if visits.last?.page == origin.page {
+        if visits.last?.document == origin.document, visits.last?.page == origin.page {
             visits[index] = origin
         } else {
             visits.append(origin)
         }
         visits.append(destination)
+        if visits.count > 200 { visits.removeFirst(visits.count - 200) }
         index = visits.count - 1
     }
 
@@ -161,7 +184,9 @@ struct PDFHistoryControls: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .appTooltip(forward ? "Forward in page history" : "Back in page history")
+        .keyboardShortcut(forward ? "]" : "[", modifiers: .command)
+        .appTooltip(forward ? "Forward in page history" : "Back in page history",
+                    shortcut: forward ? "⌘]" : "⌘[")
         .disabled(!enabled)
     }
 }

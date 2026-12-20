@@ -4,6 +4,13 @@ import AppKit
 public struct DocumentTabBarView: View {
     public var documents: [Document]
     public var activeDocument: Document?
+    var activeProgress: ReadingProgress?
+
+    func showingProgress(position: Int, total: Int) -> Self {
+        var bar = self
+        bar.activeProgress = activeDocument.flatMap { ReadingProgress($0, position: position, total: total) }
+        return bar
+    }
     public var onSelectDocument: (Document) -> Void
     public var onCloseDocument: ((Document) -> Void)?
     public var onAddDocument: (() -> Void)?
@@ -129,7 +136,8 @@ public struct DocumentTabBarView: View {
         let isActive = (activeDocument?.id == doc.id || activeDocument?.md5 == doc.md5)
         let isHovered = (hoveredDocID == doc.id)
         HStack(spacing: 6) {
-            DocumentTabLabel(format: Self.format(for: doc), title: doc.title, active: isActive, count: documents.count)
+            DocumentTabLabel(format: Self.format(for: doc), title: doc.title, active: isActive, count: documents.count,
+                             progress: isActive ? activeProgress ?? ReadingProgress(doc) : ReadingProgress(doc))
 
             // Close (x) button
             if documents.count > 1, let onCloseDocument {

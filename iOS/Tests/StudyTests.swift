@@ -8478,6 +8478,45 @@ extension StudyTests {
     XCTAssertEqual(try XCTUnwrap(view.readingPositionAtTop()).offset, 185, accuracy: 2)
   }
 
+  @MainActor func testCrossBookExcerptHasOneReturnPoint() async throws {
+    let db = try Database(inMemory: true)
+    let a = try await library.importSource(samplePDF(), db: db)
+    let b = try await library.importSource(samplePDF(numbered: true), db: db)
+    let pages = Pages(notebookHistory: true)
+    let host = ReaderPDFHost(pages.view)
+    host.frame = CGRect(x: 0, y: 0, width: 480, height: 300)
+    host.layoutIfNeeded()
+    pages.show(a, library: library, cards: [])
+    let first = try XCTUnwrap(pages.view.document?.page(at: 0))
+    pages.view.go(to: PDFDestination(page: first, at: CGPoint(x: 0, y: first.bounds(for: .cropBox).maxY - 95)))
+    pages.view.layoutIfNeeded()
+    pages.switchToExcerpt {
+      pages.show(b, library: library, cards: [])
+      pages.reveal(NoteCard(topicId: UUID(), bookMD5: b.md5, startPage: 1))
+    }
+    XCTAssertEqual(pages.page, 1)
+    XCTAssertEqual(pages.trail.visits.count, 2)
+    pages.stepHistory(forward: false) { visit in
+      XCTAssertEqual(visit.document, a.md5)
+      XCTAssertEqual(visit.offset, 95, accuracy: 2)
+      var saved = a
+      saved.lastPageOffsetY = visit.offset
+      pages.show(saved, library: self.library, cards: [], replay: true)
+      return true
+    }
+    XCTAssertTrue(pages.trail.canGoForward)
+    XCTAssertFalse(pages.trail.canGoBack)
+    pages.stepHistory(forward: true) { visit in
+      XCTAssertEqual(visit.document, b.md5)
+      XCTAssertEqual(visit.page, 1)
+      pages.show(b, library: self.library, cards: [], page: visit.page, replay: true)
+      return true
+    }
+    XCTAssertEqual(pages.page, 1)
+    pages.retainHistory([b])
+    XCTAssertFalse(pages.trail.canGoBack)
+  }
+
   @MainActor func testPDFHistoryIsScopedToDocument() async throws {
     let db = try Database(inMemory: true)
     let book = try await library.importSource(samplePDF(), db: db)

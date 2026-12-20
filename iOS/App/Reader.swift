@@ -686,6 +686,10 @@ extension PDFView {
   }
 
   func flushPosition(_ save: (String, Int, Double) -> Void) {
+    if let book, let player, let seconds = player.currentTime().seconds.finiteTime, mediaDuration > 0 {
+      save(book.md5, ReadingProgress.seconds(seconds), 0)
+      return
+    }
     // Switching to Single Page can keep the badge on page two without
     // a page-change event, even when the saved top edge was on page one.
     guard positionSave != nil || displayMode == .singlePage else { return }
@@ -699,6 +703,18 @@ extension PDFView {
     }
   }
   private var trails: [UUID: PDFPageTrail] = [:]
+  private let notebookHistory: Bool
+  private var coalescingJump = false
+
+  func retainHistory(_ books: [Document]) {
+    trail.retain(Set(books.map(\.md5)))
+  }
+
+  func switchToExcerpt(_ action: () -> Void) {
+    coalescingJump = true
+    defer { coalescingJump = false }
+    action()
+  }
   @Published var query = "" { didSet { if query != oldValue { restartFind() } } }
   @Published private(set) var finding = false
   @Published private(set) var matchCount = 0
@@ -744,7 +760,8 @@ extension PDFView {
     if let selection { view.setCurrentSelection(selection, animate: false) }
   }
 
-  init() {
+  init(notebookHistory: Bool = false) {
+    self.notebookHistory = notebookHistory
     view.didRestorePage = { [weak self] index in self?.page = index }
     view.autoScales = true
     view.displayMode = .singlePageContinuous
@@ -753,9 +770,11 @@ extension PDFView {
   }
 
   func show(_ book: Document?, library: Library, cards: [NoteCard], page target: Int? = nil,
-            continuingFind: Bool = false) {
+            continuingFind: Bool = false, replay: Bool = false) {
+    let origin = notebookHistory && !replay && self.book != nil && self.book?.id != book?.id
+      && (view.document != nil || player != nil) ? historyPosition : nil
     view.beginNavigation()
-    if let previous = self.book { trails[previous.id] = trail }
+    if !notebookHistory, let previous = self.book { trails[previous.id] = trail }
     self.book = book
     // Keep the field and requested index, never PDFSelections from the old PDF.
     let resumeFind = continuingFind && target == nil && !query.isEmpty
@@ -769,6 +788,9 @@ extension PDFView {
     if let book, book.isMedia, FileManager.default.fileExists(atPath: library.source(book).path) {
       let item = AVPlayerItem(url: library.source(book))
       player = AVPlayer(playerItem: item)
+      if book.lastPageIndex > 0, book.totalPages == 0 || book.lastPageIndex < book.totalPages {
+        player?.seek(to: CMTime(seconds: Double(book.lastPageIndex), preferredTimescale: 600))
+      }
       item.publisher(for: \.duration).receive(on: DispatchQueue.main).sink { [weak self, weak item] value in
         guard let self, let item, item === self.player?.currentItem else { return }
         self.mediaDuration = value.seconds.isFinite ? max(0, value.seconds) : 0
@@ -787,9 +809,13 @@ extension PDFView {
     view.applySubtlePageSeparators()
     view.autoScales = true
     mark(cards)
-    let prior = book.flatMap { trails[$0.id] } ?? PDFPageTrail()
     let count = view.document?.pageCount ?? 0
-    trail = prior.fits(count) ? prior : PDFPageTrail()
+    if !notebookHistory {
+      let prior = book.flatMap { trails[$0.id] } ?? PDFPageTrail()
+      trail = prior.fits(count) ? prior : PDFPageTrail()
+    } else if book == nil || (count > 0 && !trail.fits(count, document: book?.md5)) {
+      trail = PDFPageTrail()
+    }
     displayPage(target ?? book?.lastPageIndex ?? 0)
     // PDFKit can lose a pre-layout page jump even at the top of a later page.
     if target == nil, let book, book.lastPageOffsetY.isFinite,
@@ -800,6 +826,10 @@ extension PDFView {
       view.pendingReadingOffset = PDFDestination(page: savedPage, at: point)
       view.restoreReadingOffsetIfReady()
     }
+    if let origin, let book, view.document != nil || player != nil {
+      let destination = book.isMedia ? book.lastPageIndex : page
+      trail.visit(from: origin, to: PDFPageVisit(destination, document: book.md5))
+    }
     if resumeFind {
       guard view.document != nil else { query = ""; return }
       finding = true
@@ -808,11 +838,14 @@ extension PDFView {
     }
   }
   private var historyPosition: PDFPageVisit {
-    PDFPageVisit(page, edge: displayMode == .continuous ? view.positionForSaving() : nil)
+    let key = notebookHistory ? book?.md5 : nil
+    if let player { return PDFPageVisit(ReadingProgress.seconds(player.currentTime().seconds), document: key) }
+    return PDFPageVisit(page, edge: displayMode == .continuous ? view.positionForSaving() : nil, document: key)
   }
 
   private func recordJump(from origin: PDFPageVisit) {
-    trail.visit(from: origin, to: historyPosition)
+    if coalescingJump { trail.resolveExcerpt(historyPosition) }
+    else { trail.visit(from: origin, to: historyPosition) }
     // A jump inside one long page can scroll without a PDFViewPageChanged.
     NotificationCenter.default.post(name: .readerPageActivity, object: view)
   }
@@ -835,10 +868,16 @@ extension PDFView {
     recordJump(from: origin)
   }
 
-  func stepHistory(forward: Bool) {
+  func stepHistory(forward: Bool, open: (PDFPageVisit) -> Bool = { _ in false }) {
+    var path = trail
     let current = historyPosition
-    guard let pdf = view.document, let visit = trail.step(forward: forward, leaving: current),
-          let active = pdf.page(at: visit.page) else { return }
+    guard let visit = path.step(forward: forward, leaving: current) else { return }
+    if visit.document != current.document {
+      if open(visit) { trail = path }
+      return
+    }
+    guard let pdf = view.document, let active = pdf.page(at: visit.page) else { return }
+    trail = path
     view.isRestoringPosition = true
     defer { view.isRestoringPosition = false }
     if displayMode == .continuous, let destination = visit.destination(in: pdf) {
@@ -1249,7 +1288,7 @@ struct Reader: View {
   @State private var fromDocument = false
   @State private var savedPages: Set<Int> = []
   @EnvironmentObject var store: Store
-  @StateObject private var pages = Pages()
+  @StateObject private var pages = Pages(notebookHistory: true)
   @State private var books: [Document] = []
   @State private var cards: [NoteCard] = []
   @State private var links: [CardLink] = []
@@ -1394,9 +1433,28 @@ struct Reader: View {
   }
   private func savePosition(_ hash: String, _ index: Int, _ offset: Double) {
     store.run { try db.updateDocumentPosition(md5: hash, pageIndex: index, pageOffsetY: offset) }
+    if let i = books.firstIndex(where: { $0.md5 == hash }), books[i].lastPageIndex != index {
+      books[i].lastPageIndex = index
+    }
   }
 
-  func show(_ book: Document?, page: Int? = nil, continuingFind: Bool = false) {
+  private func cacheLength(_ length: Int) {
+    guard length > 0, let book = pages.book, let i = books.firstIndex(where: { $0.id == book.id }),
+          books[i].totalPages != length else { return }
+    store.run { try db.updateDocumentPages(id: book.id, pages: length) }
+    books[i].totalPages = length
+  }
+
+  private func stepHistory(_ forward: Bool) {
+    pages.stepHistory(forward: forward) { destination in
+      guard let book = books.first(where: { $0.md5 == destination.document }) else { return false }
+      show(book, restoring: destination)
+      return pages.book?.id == book.id && (pages.view.document != nil || pages.player != nil)
+    }
+  }
+
+  func show(_ book: Document?, page: Int? = nil, continuingFind: Bool = false,
+            restoring: PDFPageVisit? = nil) {
     pages.flushPosition(savePosition)
     if pages.book?.id != book?.id { mediaMark = nil }
     if paneMenu == .contents || paneMenu == .appearance { closeMenu() }
@@ -1418,10 +1476,18 @@ struct Reader: View {
       if layer == nil { mapZoom = memory.location?.zoom ?? 1 }
     }
     if pages.book?.filePath != (saved ?? book)?.filePath { pdfTool = .hand }
-    pages.show(saved ?? book, library: store.library, cards: cards, page: page,
-               continuingFind: search && continuingFind)
+    var destination = saved ?? book
+    if let restoring {
+      destination?.lastPageIndex = pages.displayMode == .continuous ? restoring.edgePage : restoring.page
+      destination?.lastPageOffsetY = restoring.offset
+    }
+    pages.show(destination, library: store.library, cards: cards, page: page,
+               continuingFind: search && continuingFind, replay: restoring != nil)
+    if let pdf = pages.view.document { cacheLength(pdf.pageCount) }
     if search && pages.view.document == nil { closeFind() }
     if let book {
+      if let i = books.firstIndex(where: { $0.id == book.id }), books[i].lastVisited == nil,
+         pages.view.document != nil || pages.player != nil { books[i].lastVisited = Date() }
       store.run {
         try db.updateTopicLastDocument(id: topic.id, md5: book.md5)
         if pages.view.document != nil || pages.player != nil {
@@ -1437,8 +1503,13 @@ struct Reader: View {
       card.startPage != nil || !card.highlightRects.isEmpty || !card.excerptSegments.isEmpty,
       let book = source
     {
-      if pages.book?.id != book.id { mapPosition.requestedCard = card.id; show(book) }
-      pages.reveal(card, at: line)
+      if pages.book?.id != book.id {
+        mapPosition.requestedCard = card.id
+        pages.switchToExcerpt {
+          show(book)
+          if pages.book?.id == book.id { pages.reveal(card, at: line) }
+        }
+      } else { pages.reveal(card, at: line) }
     }
     if let time = card.videoStartTime,
       let book = source
@@ -1521,7 +1592,8 @@ struct Reader: View {
     mapActions.toolbarID = sourceDocument == nil && !MindMapLayers.isAnchor(card) ? card.id : nil
     linkedPassage = sourceDocument?.isMedia == true ? nil : PassageJump(card: card.id, sourceDocument: sourceDocument?.id)
     if let sourceDocument {
-      if pages.book?.id != sourceDocument.id { show(sourceDocument, page: card.startPage) }
+      if pages.book?.id != sourceDocument.id && card.startPage == nil && card.highlightRects.isEmpty &&
+          card.excerptSegments.isEmpty && card.videoStartTime == nil { show(sourceDocument) }
       revealSource += 1
     }
     reveal(card, sourceDocument: sourceDocument)
@@ -2110,6 +2182,8 @@ struct Reader: View {
       }
       if !Task.isCancelled { loadedTopic = opening }
     }
+    .onChange(of: books.map(\.md5)) { pages.retainHistory(books) }
+    .onChange(of: pages.mediaDuration) { cacheLength(ReadingProgress.seconds(pages.mediaDuration)) }
     .onChange(of: store.books) { _, catalog in
       // Another window can switch the PDF while this reader stays open.
       guard ink == nil, let current = pages.book, !current.isMedia,
@@ -3286,6 +3360,21 @@ struct Reader: View {
     let reveal: Int
   }
 
+  @ViewBuilder private func tabLabel(_ book: Document, active: Bool, layout: DocumentTabLayout) -> some View {
+    let label = DocumentTabLabel(format: DocumentFormatStyle(book.documentType), title: book.title,
+                                 active: active, count: books.count, showsFormat: layout.showsFormat)
+    if active, let player = pages.player {
+      TimelineView(.periodic(from: .now, by: 1)) { _ in
+        label.showing(ReadingProgress(book, position: ReadingProgress.seconds(player.currentTime().seconds),
+                                      total: ReadingProgress.seconds(pages.mediaDuration)))
+      }
+    } else if active, let pdf = pages.view.document {
+      label.showing(ReadingProgress(book, position: pages.page, total: pdf.pageCount))
+    } else {
+      label.showing(ReadingProgress(book))
+    }
+  }
+
   private func tabRow(_ layout: DocumentTabLayout) -> some View {
     let target = TabTarget(selection: pages.book?.id, order: books.map(\.id),
                            width: layout.visibleWidth, reveal: revealSource)
@@ -3299,8 +3388,7 @@ struct Reader: View {
                 Button {
                   if !active { show(book, continuingFind: true) }
                 } label: {
-                  DocumentTabLabel(format: DocumentFormatStyle(book.documentType), title: book.title,
-                                   active: active, count: books.count, showsFormat: layout.showsFormat)
+                  tabLabel(book, active: active, layout: layout)
                     .padding(.horizontal, layout.labelInset)
                     .frame(minWidth: 44, maxWidth: layout.labelLimit, minHeight: tabHeight)
                     .contentShape(Rectangle())
@@ -3643,6 +3731,11 @@ struct Reader: View {
         reveal(card)
       }
       .id(ObjectIdentifier(player))
+      .overlay(alignment: .topLeading) {
+        if pages.trail.canGoBack || pages.trail.canGoForward {
+          PDFHistoryControls(trail: pages.trail, step: stepHistory)
+        }
+      }
     } else if let pdf = pages.view.document {
       VStack(spacing: 0) {
         PDFSurface(view: pages.view, passage: ink == nil ? activeHighlight : nil, save: saveBoundary,
@@ -3693,7 +3786,7 @@ struct Reader: View {
           if let ink {
             InkOverlay(session: ink, pages: pages)
           } else {
-            PageNavigator(pages: pages, count: pdf.pageCount,
+            PageNavigator(pages: pages, count: pdf.pageCount, step: stepHistory,
                           showingPassage: capturingImage || selectingPDFText || pdfToolbarID != nil, jumping: $jump)
               .id(ObjectIdentifier(pdf))
           }

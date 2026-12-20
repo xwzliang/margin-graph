@@ -4,6 +4,8 @@ import AVFoundation
 
 public struct MediaPlaybackContainerView: View {
     public var document: Document
+    @ObservedObject private var history: PDFReaderHistory
+    private let savePosition: (Document, Int, Int) -> Void
     public var cards: [NoteCard]
     public var selectedCardID: UUID?
     public var studyDocuments: [Document]
@@ -30,6 +32,8 @@ public struct MediaPlaybackContainerView: View {
 
     public init(
         document: Document,
+        history: PDFReaderHistory? = nil,
+        savePosition: @escaping (Document, Int, Int) -> Void = { _, _, _ in },
         cards: [NoteCard] = [],
         selectedCardID: UUID? = nil,
         studyDocuments: [Document] = [],
@@ -45,6 +49,8 @@ public struct MediaPlaybackContainerView: View {
         onOpenBibliography: (() -> Void)? = nil
     ) {
         self.document = document
+        self.history = history ?? PDFReaderHistory()
+        self.savePosition = savePosition
         self.cards = cards
         self.selectedCardID = selectedCardID
         self.studyDocuments = studyDocuments
@@ -89,6 +95,7 @@ public struct MediaPlaybackContainerView: View {
                         onManageDocuments?()
                     }
                 )
+                .showingProgress(position: ReadingProgress.seconds(currentTime), total: ReadingProgress.seconds(duration))
             }
 
             // 3. Playback Canvas
@@ -117,6 +124,13 @@ public struct MediaPlaybackContainerView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+            .overlay(alignment: .bottomLeading) {
+                if history.trail.canGoBack || history.trail.canGoForward {
+                    PDFHistoryControls(trail: history.trail, step: history.step)
+                        .padding(18)
+                }
+            }
+
             // 3. Filmstrip & Transport Controls Bar
             controlsBar
         }
@@ -130,7 +144,12 @@ public struct MediaPlaybackContainerView: View {
                 }
             }
         }
+        .onChange(of: ReadingProgress.seconds(currentTime)) { _, seconds in
+            history.updateMedia(document.md5, seconds: seconds)
+            if seconds % 5 == 0 || !isPlaying { saveTime() }
+        }
         .onDisappear {
+            saveTime()
             teardownPlayer()
         }
         .onChange(of: document.filePath) { _, _ in
@@ -233,6 +252,14 @@ public struct MediaPlaybackContainerView: View {
 
     private func setupPlayer() {
         coordinator.setup(filePath: document.filePath)
+        if document.lastPageIndex > 0 && Double(document.lastPageIndex) < duration {
+            coordinator.seek(to: Double(document.lastPageIndex))
+        }
+    }
+
+    private func saveTime() {
+        guard duration > 0, !coordinator.isScrubbing else { return }
+        savePosition(document, ReadingProgress.seconds(currentTime), ReadingProgress.seconds(duration))
     }
 
     private func teardownPlayer() {
@@ -289,6 +316,7 @@ public final class MediaPlaybackCoordinator: ObservableObject {
         newPlayer.actionAtItemEnd = .pause
         newPlayer.rate = 0.0
         self.player = newPlayer
+        self.currentTime = 0
         self.isPlaying = false
         self.stopAtTime = nil
         self.duration = MediaDocumentHelper.mediaDuration(url: url)

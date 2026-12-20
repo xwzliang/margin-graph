@@ -76,7 +76,7 @@ public struct MarginNotePDFContainerView: View {
     @State private var typographyButtonFrame: CGRect? = nil
     @State private var moreOptionsButtonFrame: CGRect? = nil
     @State private var displayMode: PDFReaderDisplayMode = .continuous
-    @StateObject private var history = PDFReaderHistory()
+    @StateObject private var history: PDFReaderHistory
     @State private var showPageBanner: Bool = false
     @State private var hideBannerTask: Task<Void, Never>? = nil
     @State private var showGoToPageDialog: Bool = false
@@ -84,6 +84,7 @@ public struct MarginNotePDFContainerView: View {
 
     public init(
         manager: PDFDocumentManager,
+        history: PDFReaderHistory? = nil,
         cards: [NoteCard],
         selectedCardID: UUID? = nil,
         activeToolbarOwner: ToolbarOwner = .none,
@@ -129,6 +130,7 @@ public struct MarginNotePDFContainerView: View {
         onOpenBibliography: (() -> Void)? = nil
     ) {
         self.onCleanPageNumbers = onCleanPageNumbers
+        self._history = StateObject(wrappedValue: history ?? PDFReaderHistory())
         self.manager = manager
         self.cards = cards
         self.selectedCardID = selectedCardID
@@ -465,6 +467,7 @@ public struct MarginNotePDFContainerView: View {
                         onManageDocuments?()
                     }
                 )
+                .showingProgress(position: currentPageIndex, total: manager.pageCount)
             }
     }
 

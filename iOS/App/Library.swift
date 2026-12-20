@@ -760,6 +760,18 @@ struct MobileApp: App {
               }
               try self.refresh()
             }
+          } else if CommandLine.arguments.contains("-sampleReadingTrail") {
+            load(sample) { first in
+              guard let topic = try fixture.allTopics().first else { return }
+              let other = Document(title: "Tide survey", filePath: "survey.pdf", md5: UUID().uuidString, totalPages: 2)
+              try FileManager.default.copyItem(at: sample, to: self.library.source(other))
+              try fixture.insertDocument(other)
+              try fixture.addDocument(to: topic.id, md5: other.md5)
+              try fixture.updateTopicLastDocument(id: topic.id, md5: first.md5)
+              try fixture.insertCard(NoteCard(topicId: topic.id, bookMD5: other.md5, title: "Survey excerpt",
+                                              startPage: 1, endPage: 1))
+              try self.refresh()
+            }
           } else if CommandLine.arguments.contains("-sampleOverview") || CommandLine.arguments.contains("-manyTabs") {
             load(sample) { _ in
               guard let topic = try fixture.allTopics().first else { return }

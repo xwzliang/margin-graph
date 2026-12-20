@@ -7,6 +7,78 @@ import SwiftUI
 
 @MainActor
 final class PDFTests: XCTestCase {
+    func testShelfProgressUsesOnlyTheCatalogAndActiveOverrides() throws {
+        var book = Document(title: "Study", filePath: "/unmounted/book", md5: "a", totalPages: 310)
+        XCTAssertNil(ReadingProgress(book))
+        book.lastVisited = Date()
+        XCTAssertEqual(ReadingProgress(book)?.label, "p. 1 / 310 · 0%")
+        book.lastPageIndex = 141
+        XCTAssertEqual(ReadingProgress(book)?.label, "p. 142 / 310 · 46%")
+        XCTAssertEqual(ReadingProgress(book, position: 1, total: 2)?.label, "p. 2 / 2 · 100%")
+        XCTAssertEqual(ReadingProgress(book, position: 998, total: 1000)?.compact, "99%")
+        XCTAssertEqual(ReadingProgress(book, position: Int.max)?.compact, "100%")
+        book.totalPages = 0
+        XCTAssertNil(ReadingProgress(book))
+        XCTAssertEqual(ReadingProgress.seconds(.infinity), 0)
+        XCTAssertEqual(ReadingProgress.seconds(.nan), 0)
+        XCTAssertEqual(ReadingProgress.seconds(-1), 0)
+        let db = try Database(inMemory: true)
+        book.documentType = "audio"
+        try db.insertDocument(book)
+        try db.updateDocumentPages(id: book.id, pages: 3480)
+        try db.updateDocumentPosition(md5: book.md5, pageIndex: 1450, pageOffsetY: 0)
+        let cached = try XCTUnwrap(db.getDocument(id: book.id))
+        XCTAssertEqual(ReadingProgress(cached)?.label, "24:10 / 58:00")
+        XCTAssertEqual(ReadingProgress(cached, position: 4000, total: 3661)?.label, "1:01:01 / 1:01:01")
+    }
+
+    func testNotebookTrailDistinguishesBooksAndRestoresTheScrollEdge() throws {
+        var path = PDFPageTrail()
+        let a = PDFPageVisit(5, edge: (4, 198), document: "a")
+        let b = PDFPageVisit(5, document: "b")
+        let c = PDFPageVisit(0, document: "c")
+        path.visit(from: a, to: b)
+        path.visit(from: b, to: c)
+        XCTAssertTrue(path.fits(1, document: "c"))
+        XCTAssertFalse(path.fits(1, document: "a"))
+        let moved = PDFPageVisit(1, edge: (0, 100), document: "c")
+        XCTAssertEqual(path.step(forward: false, leaving: moved), b)
+        XCTAssertEqual(path.step(forward: false, leaving: b), a)
+        path.retain(["a", "c"])
+        XCTAssertEqual(path.step(forward: true, leaving: a), moved)
+        XCTAssertEqual(path.step(forward: false, leaving: moved), a)
+        path.visit(from: a, to: b)
+        XCTAssertFalse(path.canGoForward)
+        for index in 0..<300 { path.visit(from: .init(index), to: .init(index + 1)) }
+        XCTAssertEqual(path.visits.count, 200)
+        XCTAssertEqual(path.step(forward: false, leaving: .init(300))?.page, 299)
+    }
+
+    func testMediaHistorySamplesPlaybackAndFailedOpenDoesNotConsumeBack() {
+        let a = Document(title: "A", filePath: "", md5: "a", totalPages: 120, documentType: "video")
+        let b = Document(title: "B", filePath: "", md5: "b", totalPages: 120, documentType: "audio")
+        var open = false
+        var destinations: [String] = []
+        let history = PDFReaderHistory { key, page, _ in
+            destinations.append("\(key) \(page)")
+            return open
+        }
+        history.select(a, page: 0, offset: 0, replay: false)
+        history.updateMedia("a", seconds: 42)
+        history.select(b, page: 1, offset: 0, replay: false)
+        history.updateMedia("a", seconds: 55)
+        history.updateMedia("b", seconds: 29)
+        history.step(forward: false)
+        XCTAssertTrue(history.trail.canGoBack)
+        open = true
+        history.step(forward: false)
+        history.select(a, page: 42, offset: 0, replay: true)
+        history.step(forward: true)
+        XCTAssertEqual(destinations, ["a 42", "a 42", "b 29"])
+        history.reset()
+        XCTAssertTrue(history.trail.visits.isEmpty)
+    }
+
     func testPDFFindReservesSpaceForTheFieldWithoutAMapScope() {
         XCTAssertEqual(SearchBarLayout.rowHeight, 32)
         XCTAssertEqual(SearchBarLayout.inset, 14)
@@ -1445,6 +1517,35 @@ final class PDFTests: XCTestCase {
         try check(second)
         history.go(to: PDFOutlineItem(title: "Page only", pageIndex: 0))
         XCTAssertEqual(try XCTUnwrap(history.contentsTopY(on: 0)), 792, accuracy: 2)
+    }
+
+    func testCrossBookCardJumpReplacesTheTabResumePage() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeMultiPageSyntheticPDF(at: url)
+        let first = try PDFDocumentManager(url: url, md5: "book-a")
+        let second = try PDFDocumentManager(url: url, md5: "book-b")
+        let a = Document(title: "A", filePath: url.path, md5: first.md5, totalPages: first.pageCount)
+        let b = Document(title: "B", filePath: url.path, md5: second.md5, totalPages: second.pageCount)
+        var restored: [String] = []
+        let history = PDFReaderHistory { key, _, _ in restored.append(key); return true }
+        history.select(a, page: 0, offset: 0, replay: true)
+        let host = NSHostingView(rootView: PDFReaderView(manager: first).trackingHistory(history))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 612, height: 360),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let jump = PDFJumpTarget(pageIndex: 1, bounds: CGRect(x: 20, y: 175, width: 130, height: 20))
+        history.select(b, page: 0, offset: 0, replay: false, linkedJump: jump.id)
+        host.rootView = PDFReaderView(manager: second, jumpTarget: jump).trackingHistory(history)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(history.trail.visits.map(\.page), [0, 1])
+        history.go(to: 0)
+        XCTAssertEqual(history.trail.visits.map(\.document), ["book-a", "book-b", "book-b"])
+        history.step(forward: false)
+        history.step(forward: false)
+        XCTAssertEqual(restored, ["book-a"])
     }
 
     func testPDFHistoryRestoresBothPassagesAndBranchesWithinOnePage() async throws {

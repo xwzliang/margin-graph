@@ -371,6 +371,14 @@ struct DocumentTabLabel: View {
     let active: Bool
     let count: Int
     var showsFormat = true
+    var progress: ReadingProgress?
+
+    func showing(_ progress: ReadingProgress?) -> Self {
+        var label = self
+        label.progress = progress
+        return label
+    }
+
     @ScaledMetric(relativeTo: .caption) private var titleSize: CGFloat = 11.5
 
     private var tabTitleMaxWidth: CGFloat {
@@ -395,12 +403,22 @@ struct DocumentTabLabel: View {
                     .font(.system(size: 10))
                     .foregroundStyle(format.iconColor)
             }
-            Text(title)
-                .font(.system(size: titleSize, weight: active ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .foregroundStyle(active ? Color.primary : Color.secondary)
-                .frame(maxWidth: tabTitleMaxWidth, alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(.system(size: titleSize, weight: active ? .semibold : .regular))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                if let progress {
+                    ViewThatFits(in: .horizontal) {
+                        Text(verbatim: progress.label).fixedSize()
+                        Text(verbatim: progress.compact)
+                    }
+                    .lineLimit(1).font(.system(size: 9)).monospacedDigit()
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: tabTitleMaxWidth, alignment: .leading)
         }
     }
 }

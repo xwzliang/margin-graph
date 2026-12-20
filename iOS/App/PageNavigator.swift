@@ -9,6 +9,7 @@ extension Notification.Name {
 struct PageNavigator: View {
   @ObservedObject var pages: Pages
   let count: Int
+  let step: (Bool) -> Void
   let showingPassage: Bool
   @Binding var jumping: Bool
   @State private var banner = true
@@ -38,7 +39,7 @@ struct PageNavigator: View {
         }
 
         if !jumping && !showingPassage && (pages.trail.canGoBack || pages.trail.canGoForward) {
-          PDFHistoryControls(trail: pages.trail, step: pages.stepHistory)
+          PDFHistoryControls(trail: pages.trail, step: step)
             .padding(.bottom, geometry.size.width < 285 && visible ? 61 : 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }

@@ -1737,7 +1737,8 @@ public struct DocumentCardView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     let image = loadedThumbnail ?? coverThumbnailCache.object(forKey: document.filePath as NSString)
                     ShelfDocumentCover(title: document.title, format: DocumentFormatStyle(docType),
-                                       cardCount: cardCount, thumbnail: image.map { Image(nsImage: $0) })
+                                       cardCount: cardCount, thumbnail: image.map { Image(nsImage: $0) },
+                                       progress: ReadingProgress(document))
                         .shelfSelection(enabled: isSelectionMode, selected: isSelected, cornerRadius: 4)
                     ShelfTitle(title: document.title)
                 }

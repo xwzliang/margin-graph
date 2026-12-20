@@ -395,19 +395,75 @@ extension PDFHighlightResolver {
 }
 
 @MainActor
-final class PDFReaderHistory: ObservableObject {
+public final class PDFReaderHistory: ObservableObject {
     fileprivate weak var coordinator: PDFReaderView.Coordinator?
-    @Published private var trails: [String: PDFPageTrail] = [:]
+    @Published private(set) var trail = PDFPageTrail()
+    private var active: String?
+    private var media: PDFPageVisit?
+    private var linkedJump: UUID?
+    private let reopen: ((String, Int, Double) -> Bool)?
+
+    public init(reopen: ((String, Int, Double) -> Bool)? = nil) {
+        self.reopen = reopen
+    }
+
+    public func reset() {
+        active = nil
+        media = nil
+        linkedJump = nil
+        trail = PDFPageTrail()
+    }
+
+    public func retain(_ books: [Document]) {
+        let ids = Set(books.map(\.md5))
+        if let active, !ids.contains(active) { reset() }
+        else if !trail.visits.isEmpty { trail.retain(ids) }
+    }
+
+    private var current: PDFPageVisit? {
+        if let media { return media }
+        guard let coordinator, let view = coordinator.reader, coordinator.parent.manager.md5 == active,
+              let active else { return nil }
+        return view.historyPosition(page: coordinator.lastPageIndex).inBook(active)
+    }
+
+    public func select(_ book: Document, page: Int, offset: Double, replay: Bool,
+                       linkedJump: UUID? = nil) {
+        let destination = PDFPageVisit(page, edge: (page, CGFloat(offset)), document: book.md5)
+        if !replay, active != book.md5, let current {
+            trail.visit(from: current, to: destination)
+        }
+        active = book.md5
+        media = book.isMedia ? destination : nil
+        self.linkedJump = linkedJump
+    }
+
+    func updateMedia(_ md5: String, seconds: Int) {
+        if active == md5 { media = PDFPageVisit(seconds, document: md5) }
+    }
 
     func trail(for manager: PDFDocumentManager) -> PDFPageTrail {
-        guard let trail = trails[manager.md5], trail.fits(manager.pageCount) else { return PDFPageTrail() }
+        guard active == manager.md5, trail.fits(manager.pageCount, document: manager.md5) else {
+            return PDFPageTrail()
+        }
         return trail
     }
 
-    fileprivate func record(_ origin: PDFPageVisit, _ destination: PDFPageVisit, in manager: PDFDocumentManager) {
-        var trail = trail(for: manager)
-        trail.visit(from: origin, to: destination)
-        trails[manager.md5] = trail
+    fileprivate func record(_ origin: PDFPageVisit, _ destination: PDFPageVisit,
+                            in manager: PDFDocumentManager, jump: UUID? = nil) {
+        // An excerpt-triggered tab switch and its deferred PDFKit jump are
+        // one visit. Never insert the destination tab’s old resume point.
+        guard coordinator?.parent.manager === manager else { return }
+        if let jump, jump == linkedJump {
+            linkedJump = nil
+            trail.resolveExcerpt(destination.inBook(manager.md5))
+            return
+        }
+        if active == nil && reopen == nil { active = manager.md5 }
+        guard active == manager.md5 else { return }
+        var path = trail(for: manager)
+        path.visit(from: origin.inBook(manager.md5), to: destination.inBook(manager.md5))
+        trail = path
     }
 
     func contentsTopY(on page: Int) -> CGFloat? {
@@ -428,13 +484,17 @@ final class PDFReaderHistory: ObservableObject {
     }
 
     func step(forward: Bool) {
-        guard let coordinator, let view = coordinator.reader else { return }
-        let manager = coordinator.parent.manager
-        var trail = trail(for: manager)
-        let current = view.historyPosition(page: coordinator.lastPageIndex)
-        guard let visit = trail.step(forward: forward, leaving: current) else { return }
-        trails[manager.md5] = trail
-        coordinator.navigate(to: visit)
+        guard let current else { return }
+        var path = trail
+        guard let visit = path.step(forward: forward, leaving: current),
+              let target = visit.document else { return }
+        if target != active {
+            guard reopen?(target, visit.edgePage, visit.offset) == true else { return }
+        } else {
+            guard let coordinator, coordinator.parent.manager.md5 == target else { return }
+            coordinator.navigate(to: visit)
+        }
+        trail = path
     }
 }
 
@@ -651,7 +711,7 @@ public struct PDFReaderView: NSViewRepresentable {
                 let edge = jumpTarget.bounds.height > 2 ? (jumpTarget.pageIndex, max(0, offset)) : nil
                 let destination = PDFPageVisit(jumpTarget.pageIndex, edge: edge)
                 DispatchQueue.main.async {
-                    history.record(origin, destination, in: manager)
+                    history.record(origin, destination, in: manager, jump: jumpTarget.id)
                 }
             }
         } else if history == nil, context.coordinator.lastPageIndex != currentPageIndex {

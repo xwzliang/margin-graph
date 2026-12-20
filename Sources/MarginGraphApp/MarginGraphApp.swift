@@ -55,6 +55,10 @@ final class AppModel: ObservableObject {
         let preferred = NotebookViewMode.lastSelection() ?? .split
         // A notebook without an attachment still needs the map and Attach action.
         workspaceMode = preferred == .document && activeDocument == nil ? .splitView : WorkspaceViewMode(preferred)
+        if let book = activeDocument {
+            readingHistory.select(book, page: documentCurrentPage[book.md5] ?? book.lastPageIndex,
+                                  offset: documentPageOffsets[book.md5] ?? book.lastPageOffsetY, replay: true)
+        }
         isInStudyWorkspace = true
     }
 
@@ -145,7 +149,15 @@ final class AppModel: ObservableObject {
     @Published var documents: [Document] = []
     @Published var documentFolders: [DocumentFolder] = []
     @Published var documentCardCounts: [UUID: Int] = [:]
-    @Published var selectedTopicID: UUID?
+    lazy var readingHistory = PDFReaderHistory { [weak self] md5, page, offset in
+        guard let self, let book = studyDocuments.first(where: { $0.md5 == md5 }) else { return false }
+        switchToDocument(book, restoring: (page, offset))
+        return activeDocument?.md5 == md5
+    }
+
+    @Published var selectedTopicID: UUID? {
+        didSet { if selectedTopicID != oldValue { readingHistory.reset() } }
+    }
     @Published var studyDocuments: [Document] = []
     private let bookReader = EBookReader()
     private var editionTask: Task<Void, Never>?
@@ -254,6 +266,13 @@ final class AppModel: ObservableObject {
 
         for (md5, pos) in pendingDocPositions {
             try? database.updateDocumentPosition(md5: md5, pageIndex: pos.page, pageOffsetY: pos.offset)
+            // Only republish a shelf or tab when its displayed progress changed.
+            if let i = documents.firstIndex(where: { $0.md5 == md5 }), documents[i].lastPageIndex != pos.page {
+                documents[i].lastPageIndex = pos.page
+            }
+            if let i = studyDocuments.firstIndex(where: { $0.md5 == md5 }), studyDocuments[i].lastPageIndex != pos.page {
+                studyDocuments[i].lastPageIndex = pos.page
+            }
         }
         pendingDocPositions.removeAll()
 
@@ -571,6 +590,7 @@ final class AppModel: ObservableObject {
     }
 
     func exitStudyWorkspace() {
+        readingHistory.reset()
         flushPendingPositions()
         closeMindMapSearch()
         isInStudyWorkspace = false
@@ -783,6 +803,7 @@ final class AppModel: ObservableObject {
             topicLinks.removeAll { removed.contains($0.sourceCardId) || removed.contains($0.targetCardId) }
         }
         studyDocuments = data.documents
+        readingHistory.retain(studyDocuments)
         if !cards.isEmpty {
             backfillHighlightTextsFromDocuments(cards: &cards, documents: studyDocuments.isEmpty ? documents : studyDocuments)
         }
@@ -1847,7 +1868,24 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func switchToDocument(_ document: Document, clearSelection: Bool = true, prepared: PDFDocumentManager? = nil) {
+    private func cacheLength(_ length: Int, for book: Document) {
+        guard length > 0, let i = documents.firstIndex(where: { $0.id == book.id }),
+              documents[i].totalPages != length else { return }
+        try? database.updateDocumentPages(id: book.id, pages: length)
+        documents[i].totalPages = length
+        if let j = studyDocuments.firstIndex(where: { $0.id == book.id }) {
+            studyDocuments[j].totalPages = length
+        }
+    }
+
+    func savePlayback(_ book: Document, seconds: Int, duration: Int) {
+        cacheLength(duration, for: book)
+        updatePDFPosition(md5: book.md5, pageIndex: seconds, pageOffsetY: 0)
+    }
+
+    func switchToDocument(_ document: Document, clearSelection: Bool = true,
+                          prepared: PDFDocumentManager? = nil, restoring: (Int, Double)? = nil,
+                          linkedJump: UUID? = nil) {
         flushPendingPositions()
         if clearSelection && activeDocument?.id != document.id {
             selectedCardID = nil
@@ -1862,8 +1900,17 @@ final class AppModel: ObservableObject {
 
         editionTask?.cancel()
         editionTask = nil
-        activeDocument = document
+        var book = document
+        book.lastPageIndex = restoring?.0 ?? documentCurrentPage[book.md5] ?? book.lastPageIndex
+        book.lastPageOffsetY = restoring?.1 ?? documentPageOffsets[book.md5] ?? book.lastPageOffsetY
+        if let restoring {
+            updatePDFPosition(md5: book.md5, pageIndex: restoring.0, pageOffsetY: restoring.1)
+        }
+        readingHistory.select(book, page: book.lastPageIndex, offset: book.lastPageOffsetY,
+                              replay: restoring != nil, linkedJump: linkedJump)
+        activeDocument = book
         manager = loaded
+        if let loaded { cacheLength(loaded.pageCount, for: book) }
         recordDocumentVisit(document)
         loadBookmarks()
         reloadDocumentCards()
@@ -1890,8 +1937,8 @@ final class AppModel: ObservableObject {
                     self.activeDocument?.lastPageIndex = page
                     self.activeDocument?.lastPageOffsetY = 0
                     self.activeDocument?.totalPages = loaded.pageCount
-                    try? database.updateDocumentPages(id: document.id, pages: loaded.pageCount)
                 }
+                self.cacheLength(loaded.pageCount, for: document)
                 self.manager = loaded
                 self.editionTask = nil
                 self.reloadDocumentCards()
@@ -2561,6 +2608,7 @@ final class AppModel: ObservableObject {
     }
 
     func navigateToCard(_ card: NoteCard) {
+        let jumpID = UUID()
         if let md5 = card.bookMD5,
            let document = studyDocuments.first(where: { $0.md5 == md5 || md5.hasPrefix($0.md5) || $0.md5.hasPrefix(md5) }) ?? documents.first(where: { $0.md5 == md5 || md5.hasPrefix($0.md5) || $0.md5.hasPrefix(md5) }) {
             if !studyDocuments.contains(where: { $0.id == document.id }), let topicID = selectedTopicID {
@@ -2568,7 +2616,8 @@ final class AppModel: ObservableObject {
                 reloadStudySet()
             }
             if activeDocument?.md5 != document.md5 {
-                switchToDocument(document, clearSelection: false)
+                switchToDocument(document, clearSelection: false, linkedJump: jumpID)
+                guard activeDocument?.id == document.id else { return }
             }
         }
 
@@ -2609,7 +2658,7 @@ final class AppModel: ObservableObject {
         } else {
             bounds = CGRect(x: 0, y: 0, width: 1, height: 1)
         }
-        jumpTarget = PDFJumpTarget(pageIndex: targetPage, bounds: bounds)
+        jumpTarget = PDFJumpTarget(id: jumpID, pageIndex: targetPage, bounds: bounds)
     }
 
     func deselect() {
@@ -3705,6 +3754,7 @@ struct StudyWorkspaceView: View {
                 : nil
             MarginNotePDFContainerView(
                 manager: manager,
+                history: model.readingHistory,
                 cards: model.activePDFCards,
                 selectedCardID: model.selectedCardID,
                 activeToolbarOwner: model.activeToolbarOwner,
@@ -3822,6 +3872,8 @@ struct StudyWorkspaceView: View {
         } else if let doc = model.activeDocument, doc.documentType == "video" || doc.documentType == "audio" {
             MediaPlaybackContainerView(
                 document: doc,
+                history: model.readingHistory,
+                savePosition: model.savePlayback,
                 cards: model.mindMapCards,
                 selectedCardID: model.selectedCardID,
                 studyDocuments: model.studyDocuments,
@@ -3850,6 +3902,7 @@ struct StudyWorkspaceView: View {
                 onSelectCard: { cardID in model.select(cardID: cardID) },
                 onOpenBibliography: { bibliographyDocument = doc }
             )
+            .id(doc.id)
         } else {
             VStack(spacing: 12) {
                 readerNavigation
