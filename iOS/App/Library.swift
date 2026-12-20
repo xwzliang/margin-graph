@@ -454,6 +454,19 @@ struct MobileApp: App {
           }
           let sample = try samplePDF(numbered: CommandLine.arguments.contains("-samplePageNumbers"),
                                      long: CommandLine.arguments.contains("-largeStudy"))
+          if CommandLine.arguments.contains("-sampleOCR") {
+            let pixels = UIGraphicsImageRenderer(size: CGSize(width: 380, height: 85)).image { context in
+              UIColor.white.setFill()
+              context.fill(CGRect(x: 0, y: 0, width: 380, height: 85))
+              "Notebook evidence".draw(at: CGPoint(x: 14, y: 20),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 36), .foregroundColor: UIColor.black])
+            }
+            try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590)).writePDF(to: sample) { context in
+              context.beginPage()
+              pixels.draw(at: CGPoint(x: 20, y: 94))
+              context.beginPage()
+            }
+          }
           if CommandLine.arguments.contains("-sampleManyBookmarks") {
             try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 590)).writePDF(to: sample) { context in
               for number in 1...32 {
@@ -694,6 +707,10 @@ struct MobileApp: App {
               let heading = CommandLine.arguments.contains("-validSampleTitle") ? "We learn from field observations" : "Observation"
               var observation = NoteCard(topicId: topic.id, bookMD5: book.md5, title: heading,
                                          notesText: "What did we see?", startPage: 0)
+              if CommandLine.arguments.contains("-sampleOCR"),
+                 let scan = PDFDocument(url: sample)?.page(at: 0)?.thumbnail(of: CGSize(width: 840, height: 1180), for: .cropBox).pngData() {
+                observation.highlightPicHash = try self.library.saveImage(scan)
+              }
               if CommandLine.arguments.contains("-sampleReadingExcerpt") {
                 observation.highlightText = "The first swallows arrived just after dawn. By the time we returned to the river, they were flying low over the reeds, following the insects that rose from the water."
               }

@@ -225,7 +225,9 @@ extension Database {
                     card.richComments = RichNoteComment.matching(card.richComments ?? [], in: draft.body)
                 }
                 if !expected.isFleetingExcerpt || draft.kind != .fleeting || !card.title.isEmpty {
-                    if let error = NoteAbstractValidator.validateAbstract(card.title).errorMessage {
+                    if let error = NoteAbstractValidator.validateMindMapCardTitle(
+                        card.title, hasExcerpt: false, original: expected
+                    ).errorMessage {
                         throw ZettelValidationError(message: error)
                     }
                 } else { try card.validateEditedTitle() }

@@ -105,6 +105,31 @@ final class ZettelGraphAndCloudTests: XCTestCase {
         XCTAssertEqual(empty as? Bool, true)
     }
 
+    func testImageExcerptOCRTextAndImageSyncTogether() async throws {
+        let server = VaultCloud()
+        let (a, one) = try peer(server), (b, two) = try peer(server)
+        let topic = Topic(title: "Scans")
+        try a.db.insertTopic(topic)
+        let id = CloudID(.notebook, topic.id)
+        let bytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let key = bytes.cloudDigest + ".png"
+        try bytes.write(to: a.media.appendingPathComponent(key))
+        let card = NoteCard(topicId: topic.id, highlightPicHash: key)
+        try a.db.insertCard(card)
+        try await one.select(id)
+        _ = try await one.sync()
+        _ = try await two.sync()
+        try await two.select(id)
+        _ = try await two.sync()
+        let saved = try XCTUnwrap(a.db.getCard(id: card.id))
+        try a.db.updateCard(XCTUnwrap(saved.applyingCaptureOCR("Field evidence", to: saved)))
+        _ = try await one.sync()
+        _ = try await two.sync()
+        XCTAssertEqual(try b.db.searchCards(query: "evidence").map(\.id), [saved.id])
+        XCTAssertEqual(try b.db.getCard(id: saved.id)?.highlightPicHash, key)
+        XCTAssertEqual(try Data(contentsOf: b.media.appendingPathComponent(key)), bytes)
+    }
+
     func testVaultRoundTripAndConcurrentEdits() async throws {
         let server = VaultCloud()
         let (a, one) = try peer(server), (b, two) = try peer(server)

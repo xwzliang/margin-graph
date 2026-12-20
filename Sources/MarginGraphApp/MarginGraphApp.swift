@@ -2063,11 +2063,72 @@ final class AppModel: ObservableObject {
     func createExcerpt(_ excerpt: PDFExcerpt, colorIndex: Int = 0) {
         let topic = ensureTopic()
         let coordinator = ExcerptCoordinator(database: database, mediaStorage: mediaStorage)
-        guard let card = try? coordinator.createCard(from: excerpt, topicId: topic.id, colorIndex: colorIndex) else { return }
+        guard !excerpt.recognizeText || excerpt.croppedImageData != nil else {
+            databaseErrorMessage = "Could not render this selection. Select a smaller area."
+            return
+        }
+        let card: NoteCard
+        do {
+            card = try coordinator.createCard(from: excerpt, topicId: topic.id, colorIndex: colorIndex)
+        } catch {
+            databaseErrorMessage = error.localizedDescription
+            return
+        }
+        if excerpt.recognizeText, let data = excerpt.croppedImageData,
+           let saved = try? database.getCard(id: card.id) {
+            registerCaptureUndo(saved, removing: true)
+            recognizeCapture(saved, data: data)
+        }
         selectedCardID = card.id
         activeToolbarOwner = .pdf
         reloadStudySet()
         navigateToCard(card)
+    }
+
+    // A capture is an app-owned image card. Undo must never remove a native
+    // PDF annotation that happens to cover the same region.
+    private func registerCaptureUndo(_ card: NoteCard, removing: Bool) {
+        undoManager.registerUndo(withTarget: self) { [weak database] target in
+            MainActor.assumeIsolated {
+                guard let database, database === target.database else { return }
+                do {
+                    try database.transaction {
+                        let current = try database.getCard(id: card.id)
+                        guard current == (removing ? card : nil) else {
+                            throw DatabaseError.open("This image card changed in another window.")
+                        }
+                        if removing { try database.deleteCard(id: card.id) }
+                        else { try database.insertCard(card) }
+                    }
+                    if removing && target.selectedCardID == card.id { target.selectedCardID = nil }
+                    target.registerCaptureUndo(card, removing: !removing)
+                    target.reloadStudySet()
+                } catch { target.databaseErrorMessage = error.localizedDescription }
+            }
+        }
+        undoManager.setActionName("Capture Image + OCR")
+        objectWillChange.send()
+    }
+
+    private func recognizeCapture(_ card: NoteCard, data: Data) {
+        Task { [weak self, database] in
+            do {
+                let text = try await ImageTextRecognizer.shared.read(data: data)
+                guard let self, self.database === database, editingCard?.id != card.id else { return }
+                let result = try database.transaction { () -> NoteCard? in
+                    guard let next = card.applyingCaptureOCR(text, to: try database.getCard(id: card.id)) else { return nil }
+                    try database.updateCard(next)
+                    return next
+                }
+                if let result {
+                    registerCardUndo(oldCard: card, newCard: result, actionName: "Recognize Text")
+                    if selectedTopicID == card.topicId { reloadStudySet() }
+                }
+            } catch {
+                guard let self, self.database === database else { return }
+                databaseErrorMessage = "Image saved. Recognition failed. " + error.localizedDescription
+            }
+        }
     }
 
     func select(card: NoteCard) {
@@ -3300,7 +3361,7 @@ struct StudyWorkspaceView: View {
         }
         .sheet(item: $model.editingCard) { card in
             CardEditorSheet(
-                card: card, database: model.database,
+                card: card, database: model.database, media: model.mediaStorage,
                 onSave: { updated in
                     model.updateCard(updated)
                 },

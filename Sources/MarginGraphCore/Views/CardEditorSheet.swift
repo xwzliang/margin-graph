@@ -33,6 +33,9 @@ public struct CardEditorSheet: View {
 
     @State private var completion = InlineCompletion()
     private let database: Database?
+    private let media: MediaStorage?
+    @State private var excerpt: String
+    @State private var scanning = false
     @State private var title: String
     @State private var notesText: String
     @State private var richComments: [RichNoteComment]?
@@ -49,11 +52,14 @@ public struct CardEditorSheet: View {
     public init(
         card: NoteCard,
         database: Database? = nil,
+        media: MediaStorage? = nil,
         isNewNote: Bool = false,
         onSave: @escaping (NoteCard) throws -> Void,
         onDelete: ((UUID) -> Void)? = nil
     ) {
         self.database = database
+        self.media = media
+        _excerpt = State(initialValue: card.highlightText)
         self.card = card
         self.isNewNote = isNewNote
         self.onSave = onSave
@@ -66,7 +72,7 @@ public struct CardEditorSheet: View {
     }
 
     private var titleValidation: NoteAbstractValidator.ValidationResult {
-        NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: card.isFleetingExcerpt)
+        NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: card.isFleetingExcerpt, original: isNewNote ? nil : card)
     }
 
     public var body: some View {
@@ -119,8 +125,14 @@ public struct CardEditorSheet: View {
                         TitleValidationHint(result: titleValidation)
                     }
 
-                    // Excerpt (Read-only preview from PDF)
-                    if !card.highlightText.isEmpty {
+                    if let media, let database, card.highlightPicHash?.isEmpty == false {
+                        CardEditorSection("Excerpt") {
+                            ExcerptRecognition(card: card, media: media, database: database,
+                                               text: $excerpt, scanning: $scanning)
+                            TextField("Excerpt", text: $excerpt, axis: .vertical)
+                                .textFieldStyle(.roundedBorder).lineLimit(2...8).accessibilityLabel("Excerpt")
+                        }
+                    } else if !card.highlightText.isEmpty {
                         CardEditorSection("Excerpt") {
                             CardExcerptPreview(text: card.highlightText)
                         }
@@ -216,6 +228,7 @@ public struct CardEditorSheet: View {
         }
         var updated = card
         updated.title = title
+        updated.highlightText = excerpt
         updated.notesText = notesText
         updated.richComments = richComments
         updated.colorIndex = colorIndex

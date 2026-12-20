@@ -5570,3 +5570,8 @@ Hiding the status bar leaves the multitasking control at top center. In portrait
 
 ### Vault Health and repair
 Resolve references against both Study and vault identifiers on one read snapshot. Count distinct inbound sources, and prefilter candidate Study text with the trigram index before parsing references. A displayed broken link can be stale after sync. Inside the undoable write transaction, check the source revision, the absence of the old target and the existence of any replacement before changing the text. Preserve labels and unrelated rich comments.
+
+### Background OCR and image cards
+Keep Vision requests and bounded ImageIO decoding on a shared actor. Propagate cancellation to the specific VNRequest and check for cancellation before applying results. Keep the original image hash and source anchor. Read back the saved card after insertion so the comparison uses SQLite timestamp precision. A late result must skip a switched library, deletion, revised card or open editor. Apply through the normal card history and FTS write path. Generated image captions such as “Image · Page 1” can be shorter than the title rule. Allow an unchanged caption through the editor and persistence validation when correcting the excerpt. Continue to validate edited titles.
+
+On iPad a single-line correction can report a fractional origin through XCTest. Compare visible height with one frame snapshot and 0.001 point of rounding tolerance, as for toolbar hit areas.

@@ -22,6 +22,8 @@ public struct DocumentOptionsMenuView: View {
     public var displayMode: PDFReaderDisplayMode
     public var onSelectDisplayMode: (PDFReaderDisplayMode) -> Void
     public var onOpenReadingAppearance: () -> Void
+    private let captureOCR: Bool
+    private let onCaptureOCR: (() -> Void)?
     public var onImportHighlights: (() -> Void)?
     public var onReplacePDF: (() -> Void)?
     public var onRestorePreviousPDF: (() -> Void)?
@@ -46,6 +48,8 @@ public struct DocumentOptionsMenuView: View {
         displayMode: PDFReaderDisplayMode,
         onSelectDisplayMode: @escaping (PDFReaderDisplayMode) -> Void,
         onOpenReadingAppearance: @escaping () -> Void,
+        captureOCR: Bool = false,
+        onCaptureOCR: (() -> Void)? = nil,
         onImportHighlights: (() -> Void)? = nil,
         onReplacePDF: (() -> Void)? = nil,
         onRestorePreviousPDF: (() -> Void)? = nil,
@@ -59,6 +63,8 @@ public struct DocumentOptionsMenuView: View {
         self.displayMode = displayMode
         self.onSelectDisplayMode = onSelectDisplayMode
         self.onOpenReadingAppearance = onOpenReadingAppearance
+        self.captureOCR = captureOCR
+        self.onCaptureOCR = onCaptureOCR
         self.onImportHighlights = onImportHighlights
         self.onReplacePDF = onReplacePDF
         self.onRestorePreviousPDF = onRestorePreviousPDF
@@ -112,6 +118,11 @@ public struct DocumentOptionsMenuView: View {
                 Divider()
                     .padding(.vertical, 3)
                     .padding(.horizontal, 4)
+            }
+
+            if let onCaptureOCR {
+                menuRow(id: "capture_ocr", title: "Capture Image + OCR", icon: "text.viewfinder",
+                        isSelected: captureOCR, action: onCaptureOCR)
             }
 
             if let onImportHighlights {

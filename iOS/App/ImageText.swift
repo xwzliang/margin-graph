@@ -1,7 +1,6 @@
 import ImageIO
 import PDFKit
 import SwiftUI
-import Vision
 
 enum ExcerptImage: Sendable {
   case crop(Data)
@@ -39,50 +38,16 @@ enum ExcerptImage: Sendable {
   }
 }
 
-// Serialize large image decodes and Vision requests away from the main actor.
-actor ImageText {
-  static let shared = ImageText()
+typealias ImageText = ImageTextRecognizer
 
-  func languages() throws -> [String] {
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    return try request.supportedRecognitionLanguages()
-  }
-
+extension ImageTextRecognizer {
   func load(_ source: ExcerptImage) throws -> CGImage {
     try Task.checkCancellation()
     return try source.pixels(limit: 3000)
   }
 
-  func read(_ source: ExcerptImage, language: String = "") throws -> String {
-    try read(load(source), language: language)
-  }
-
-  func read(_ image: CGImage, language: String) throws -> String {
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.automaticallyDetectsLanguage = language.isEmpty
-    if !language.isEmpty {
-      let supported = try request.supportedRecognitionLanguages()
-      guard supported.contains(language) else {
-        throw DatabaseError.open("Choose a language available on this device.")
-      }
-      request.recognitionLanguages = [language]
-      if language != "en-US", supported.contains("en-US") {
-        request.recognitionLanguages.append("en-US")
-      }
-    }
-    try Task.checkCancellation()
-    try VNImageRequestHandler(cgImage: image).perform([request])
-    try Task.checkCancellation()
-    return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-      .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  static func combining(_ text: String, with old: String, replace: Bool) -> String {
-    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if clean.isEmpty || clean == old.trimmingCharacters(in: .whitespacesAndNewlines) { return old }
-    return replace || old.isEmpty ? clean : old + "\n\n" + clean
+  func read(_ source: ExcerptImage, language: String = "") async throws -> String {
+    try await read(load(source), language: language)
   }
 }
 

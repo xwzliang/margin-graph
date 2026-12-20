@@ -56,6 +56,7 @@ public struct MarginNotePDFContainerView: View {
     public var onOpenBibliography: (() -> Void)?
 
     @State private var hidesPageNumbers = false
+    @State private var captureOCR = false
     @State private var activeTool: MarginNotePDFTool = .hand
     @State private var highlightColor: Color = .yellow
     @State private var currentPageIndex: Int = 0
@@ -499,7 +500,11 @@ public struct MarginNotePDFContainerView: View {
                         onPageChanged?(page)
                         onPositionChanged?(page, offset)
                     },
-                    onExcerpt: onExcerpt,
+                    onExcerpt: { source in
+                        var excerpt = source
+                        excerpt.recognizeText = captureOCR && activeTool == .marquee
+                        onExcerpt(excerpt)
+                    },
                     onCreateCardWithColor: onCreateCardWithColor,
                     onEditCard: onEditCard,
                     onChangeCardColor: onChangeCardColor,
@@ -668,6 +673,12 @@ public struct MarginNotePDFContainerView: View {
                                     showTableOfContentsPopover = false
                                     showTypographyPopover = true
                                 }
+                            },
+                            captureOCR: captureOCR,
+                            onCaptureOCR: {
+                                captureOCR.toggle()
+                                activeTool = captureOCR ? .marquee : .hand
+                                showMoreOptionsPopover = false
                             },
                             onImportHighlights: onImportHighlights.map { fn in
                                 {
@@ -879,11 +890,14 @@ public struct MarginNotePDFContainerView: View {
 
     private func toolButton(_ tool: MarginNotePDFTool) -> some View {
         let isSelected = activeTool == tool
+        let recognizing = tool == .marquee && captureOCR
+        let label = recognizing ? "Capture Image + OCR" : tool.tooltipTitle
         return Button {
+            captureOCR = false
             activeTool = tool
         } label: {
             ZStack(alignment: .bottom) {
-                Image(systemName: tool.icon)
+                Image(systemName: recognizing ? "text.viewfinder" : tool.icon)
                     .font(.system(size: MarginNoteTheme.Toolbar.iconSize, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? MarginNoteTheme.Toolbar.selection : MarginNoteTheme.subtleInk)
                     .frame(width: 26, height: 26)
@@ -902,8 +916,8 @@ public struct MarginNotePDFContainerView: View {
             .enlargedHitTarget(width: MarginNoteTheme.Toolbar.toolWidth, height: 28)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(tool.tooltipTitle)
-        .marginNoteTooltip(tool.tooltipTitle)
+        .accessibilityLabel(label)
+        .marginNoteTooltip(label)
     }
 }
 

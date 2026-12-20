@@ -7,6 +7,7 @@ public struct PDFExcerpt: Sendable {
     public var bounds: CGRect
     public var text: String
     public var croppedImageData: Data?
+    public var recognizeText = false
 
     public init(
         bookMD5: String,
@@ -79,7 +80,11 @@ public final class ExcerptCoordinator: @unchecked Sendable {
         title: String? = nil,
         colorIndex: Int = 0
     ) throws -> NoteCard {
-        let imageHash = try excerpt.croppedImageData.map { try mediaStorage.saveImage($0, format: "heic") }
+        // The rectangle renderer already supplies PNG bytes. Keep those
+        // pixels for OCR instead of doing a second, lossy encode on capture.
+        let imageHash = try excerpt.croppedImageData.map {
+            try mediaStorage.saveImage($0, format: excerpt.recognizeText ? "png" : "heic")
+        }
         let card = NoteCard(
             topicId: topicId,
             bookMD5: excerpt.bookMD5,

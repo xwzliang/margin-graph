@@ -1301,6 +1301,7 @@ struct Reader: View {
   @State private var share: SharedFile?
   @State private var search = false
   @FocusState private var findingText: Bool
+  @State private var captureOCR = false
   @State private var pdfTool: MarginNotePDFTool = .hand
   private var capturingImage: Bool { pdfTool == .marquee || pdfTool == .lasso }
   @State private var crop: CropSource?
@@ -2714,6 +2715,14 @@ struct Reader: View {
         isReflowable: store.library.canReflow(menu.book), displayMode: pages.displayMode,
         onSelectDisplayMode: { options = nil; pages.setDisplayMode($0) },
         onOpenReadingAppearance: openAppearance,
+        captureOCR: captureOCR,
+        onCaptureOCR: {
+          options = nil
+          captureOCR.toggle()
+          pdfTool = captureOCR ? .marquee : .hand
+          pdfToolbarID = nil
+          pages.view.clearSelection()
+        },
         onImportHighlights: { options = nil; importing = menu.book },
         onReplacePDF: menu.book.supportsPDFReplacement ? { openVersion(menu.book, .replace) } : nil,
         onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,
@@ -2976,18 +2985,41 @@ struct Reader: View {
     crop = CropSource(book: book, page: page)
   }
 
-  private func insertCapture(_ card: NoteCard) throws {
+  @discardableResult private func insertCapture(_ card: NoteCard) throws -> NoteCard {
     let edit = try MapNoteCreation(card: card, layer: layer).insert(in: db)
     mapHistory.record(edit)
     try refresh()
+    return edit.card
+  }
+
+  private func recognizeCapture(_ saved: NoteCard) {
+    let media = MediaStorage(library: store.library)
+    Task {
+      do {
+        let text = try await ImageTextRecognizer.shared.read(card: saved, media: media, database: db)
+        guard store.db === db, editing?.id != saved.id else { return }
+        let edit: MapCardEdit? = try db.transaction(immediate: true) {
+          guard let next = saved.applyingCaptureOCR(text, to: try db.getCard(id: saved.id)) else { return nil }
+          return try MapCardEdit.save(next, replacing: saved, layer: nil,
+                                      links: LinkDraft(card: saved, links: links), deck: nil, in: db)
+        }
+        if let edit {
+          mapHistory.record(.editor(edit))
+          try refresh()
+        }
+      } catch {
+        if store.db === db { store.run { throw error } }
+      }
+    }
   }
 
   private func saveCapture(_ region: PDFCaptureRegion) {
     guard let book = pages.book else { return }
     store.run {
       let card = try region.excerpt(in: pages.view, book: book, topic: topic.id, library: store.library)
-      try insertCapture(card)
-      showSaved(card)
+      let saved = try insertCapture(card)
+      showSaved(saved)
+      if captureOCR && pdfTool == .marquee { recognizeCapture(saved) }
       UIAccessibility.post(notification: .announcement, argument: "Excerpt saved")
     }
   }
@@ -3033,7 +3065,8 @@ struct Reader: View {
                    selected: pdfTool == tool) { pdfTool = tool }
             .id(tool)
         }
-        PaneTool(title: "Capture area", icon: MarginNotePDFTool.marquee.icon, width: width,
+        PaneTool(title: captureOCR ? "Capture Image + OCR" : "Capture area",
+                 icon: captureOCR ? "text.viewfinder" : MarginNotePDFTool.marquee.icon, width: width,
                  selected: pdfTool == .marquee) { toggleCapture(.marquee) }
           .accessibilityHint(pdfTool == .marquee ? "Finish capture" : "Drag a rectangle to save an image card")
           .id(MarginNotePDFTool.marquee)
@@ -3618,7 +3651,10 @@ struct Reader: View {
         .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.pdfNote: $0] }
         .onChange(of: ObjectIdentifier(pdf)) { pdfNoteMenu = nil }
         .onChange(of: selected) { pdfNoteMenu = nil }
-        .onChange(of: pdfTool) { pdfNoteMenu = nil }
+        .onChange(of: pdfTool) {
+          pdfNoteMenu = nil
+          if pdfTool != .marquee { captureOCR = false }
+        }
         .onChange(of: findingText) { pdfNoteMenu = nil }
         .onDisappear { pdfNoteMenu = nil }
       }

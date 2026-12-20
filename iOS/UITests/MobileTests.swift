@@ -5857,7 +5857,7 @@ extension MobileTests {
     tap("Image · Page 1")
     openSelectedEditor(app)
     XCTAssertTrue(app.images["Image excerpt"].waitForExistence(timeout: 5))
-    tap("Recognize text")
+    tap("Recognize Text (OCR)")
     XCTAssertTrue(again.waitForExistence(timeout: 60))
     tap("Replace")
     tap("Apply")
@@ -5921,7 +5921,7 @@ extension MobileTests {
     excerpt.typeText("Temporary correction")
     XCTAssertEqual(excerpt.value as? String, "Temporary correction")
     assertWritingFieldVisible(excerpt, in: app)
-    tapCardEditorButton("Recognize text", in: app)
+    tapCardEditorButton("Recognize Text (OCR)", in: app)
     XCTAssertTrue(again.waitForExistence(timeout: 60))
     tap("Replace")
     tap("Apply")
@@ -7103,8 +7103,11 @@ private func assertWritingFieldVisible(_ field: XCUIElement, in app: XCUIApplica
       let line = field.frame.minY + lineOffset
       return (line - 5) >= top && (line + 5) <= bottom
     }
-    let visibleHeight = min(field.frame.maxY, bottom) - max(field.frame.minY, top)
-    return visibleHeight > 0 && visibleHeight >= min(80, field.frame.height, bottom - top - 8)
+    // Query one frame while the keyboard settles. Subtraction of fractional
+    // origins can round a fully visible single line just below its height.
+    let frame = field.frame
+    let visibleHeight = min(frame.maxY, bottom) - max(frame.minY, top)
+    return visibleHeight > 0 && visibleHeight + 0.001 >= min(80, frame.height, bottom - top - 8)
   }
   let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: fits, object: app)], timeout: 4)
   if result != .completed {
@@ -14075,6 +14078,70 @@ extension MobileTests {
       XCTAssertTrue(body.waitForExistence(timeout: 6), app.debugDescription)
       XCTAssertEqual(body.value as? String, "River log from spring")
       XCTAssertTrue(app.textFields["Abstract"].firstMatch.exists)
+      app.terminate()
+    }
+  }
+}
+
+extension MobileTests {
+  func testImageExcerptOCR() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), name + app.debugDescription)
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name + app.debugDescription)
+      button.tap()
+    }
+    for appearance in ["light", "dark"] {
+      XCUIDevice.shared.orientation = .portrait
+      app.launchArguments = ["-isolatedStudyTest", "-sampleOCR", "-sampleMapBranch",
+                             "-validSampleTitle", "-TestAppearance", appearance]
+      app.launch()
+      tap("library-Notes")
+      tap("Literature")
+      let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'We learn from field observations'")).firstMatch
+      XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+      row.tap()
+      tap("Recognize Text (OCR)")
+      let excerpt = app.textFields["Excerpt"].firstMatch
+      let result = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS[c] 'evidence'"), object: excerpt)
+      XCTAssertEqual(XCTWaiter.wait(for: [result], timeout: 45), .completed, app.debugDescription)
+      captureNotebookShelf(appearance + " OCR notes draft")
+      tap("Save")
+      if app.buttons["Note list"].exists { tap("Note list") }
+      tap("notesUndo")
+      tap("notesRedo")
+      app.terminate()
+
+      XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+      app.launchArguments = ["-isolatedStudyTest", "-sampleOCR", "-TestAppearance", appearance]
+      app.launch()
+      openStudy(app)
+      let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
+      XCTAssertTrue(book.waitForExistence(timeout: 10))
+      book.tap()
+      revealDocumentControlsIfNeeded(app)
+      tap("Document Options")
+      captureNotebookShelf(appearance + " OCR capture menu")
+      tap("Capture Image + OCR")
+      let crop = app.otherElements["Page crop"].firstMatch
+      XCTAssertTrue(crop.waitForExistence(timeout: 6), app.debugDescription)
+      crop.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.48)).press(
+        forDuration: 0.15, thenDragTo: crop.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.08)))
+      let undo = app.buttons["Undo"].firstMatch
+      let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Undo Edit Card'"), object: undo)
+      XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 45), .completed, app.debugDescription)
+      captureNotebookShelf(appearance + " OCR captured")
+      undo.tap()
+      tap("Redo")
+      if !app.buttons["Edit Card"].firstMatch.exists { tap("Restore study pane") }
+      tap("Edit Card")
+      let input = app.descendants(matching: .any)["cardEditor.excerptInput"].firstMatch
+      XCTAssertTrue(input.waitForExistence(timeout: 8), app.debugDescription)
+      XCTAssertTrue((input.value as? String ?? "").localizedCaseInsensitiveContains("evidence"), app.debugDescription)
+      XCTAssertTrue(app.buttons["Save"].firstMatch.isEnabled)
+      captureNotebookShelf(appearance + " OCR review")
       app.terminate()
     }
   }

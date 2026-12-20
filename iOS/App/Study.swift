@@ -891,7 +891,7 @@ struct Editor: View {
     return cards.filter { !excluded.contains($0.id) }
   }
   private var titleValidation: NoteAbstractValidator.ValidationResult {
-    NoteAbstractValidator.validateMindMapCardTitle(card.title, hasExcerpt: card.hasExcerptContent && (original?.isFleetingExcerpt ?? true))
+    NoteAbstractValidator.validateMindMapCardTitle(card.title, hasExcerpt: card.hasExcerptContent && (original?.isFleetingExcerpt ?? true), original: original)
   }
   private var canSave: Bool {
     // Link-only and map-anchor sheets have no editable title.
@@ -1006,13 +1006,13 @@ struct Editor: View {
             addingExcerpt = false
           }
         } label: {
-          Label("Recognize text", systemImage: "text.viewfinder").frame(minHeight: 44)
+          Label("Recognize Text (OCR)", systemImage: "text.viewfinder").frame(minHeight: 44)
         }
         Spacer()
         if hasText {
           Button { expandedImage.toggle() } label: {
             Image(systemName: expandedImage ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-              .frame(width: 44, height: 44).contentShape(Rectangle())
+              .frame(width: 45, height: 45).contentShape(Rectangle())
           }
           .accessibilityLabel(expandedImage ? "Collapse image" : "Expand image")
         }

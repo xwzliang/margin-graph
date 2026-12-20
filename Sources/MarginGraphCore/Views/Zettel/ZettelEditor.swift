@@ -42,6 +42,7 @@ struct ZettelEditor: View {
     let pickImage: () -> Void
     @State private var completion = InlineCompletion()
     @State private var enrolled: Bool?
+    @State private var scanning = false
     @State private var editingCitation = false
     @State private var deleting = false
     @State private var linking = false
@@ -61,7 +62,8 @@ struct ZettelEditor: View {
             card.highlightText = draft.note.excerpt
             return NoteAbstractValidator.validateMindMapCardTitle(draft.note.title, hasExcerpt: card.hasExcerptContent)
         }
-        return NoteAbstractValidator.validateAbstract(draft.note.title)
+        return NoteAbstractValidator.validateMindMapCardTitle(draft.note.title, hasExcerpt: false,
+                                                               original: draft.study?.card)
     }
 
     @State private var menuHeight: CGFloat = 0
@@ -229,6 +231,12 @@ struct ZettelEditor: View {
                 action("Open Reference", "book.closed") { store.openReference(for: draft) }
             }
             if let item = draft.study {
+                if item.card.highlightPicHash?.isEmpty == false {
+                    action(scanning ? "Cancel OCR" : "Recognize Text (OCR)", "text.viewfinder") {
+                        scanning.toggle()
+                        focus = .excerpt
+                    }
+                }
                 action(item.card.isFleetingExcerpt ? "Convert to Permanent" : "Promote to Permanent", "globe") {
                     store.show(.promote(item.card))
                 }
@@ -321,6 +329,10 @@ struct ZettelEditor: View {
                     .background(MarginNoteTheme.raised.opacity(0.7), in: Capsule())
                     .focused($focus, equals: .location)
             }.font(.system(size: 12, weight: .medium))
+            if let card = draft.study?.card, card.highlightPicHash?.isEmpty == false {
+                ExcerptRecognition(card: card, media: store.media, database: store.database,
+                                   text: $draft.note.excerpt, scanning: $scanning)
+            }
             TextField("Excerpt", text: $draft.note.excerpt, axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: proseSize, design: .serif)).lineSpacing(5)
                 .foregroundStyle(MarginNoteTheme.Notes.ink)
