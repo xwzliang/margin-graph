@@ -709,6 +709,72 @@ extension CloudSyncTests {
     }
 
     @MainActor
+    func testMobileDefaultsToExistingMainAndPreservesExplicitSelection() async throws {
+        let local = try fixture()
+        let root = MemoryCloud(), main = MemoryCloud(), testing = MemoryCloud()
+        let server: [CloudLibrarySpace: MemoryCloud] = [.legacyRoot: root, .named("main"): main, .named("testing"): testing]
+        let binding = CloudBinding(support: local.storage, account: fixtureAccount, identifier: local.media.path)
+        func phone(_ name: String, primary: Bool = true) -> CloudController {
+            let device = CloudController(fixture: .init(account: fixtureAccount, support: local.storage) { server[$0]! })
+            device.attach(database: local.db, libraryName: name, media: local.media,
+                          policy: .mobile(primary: primary), image: { _ in nil }) { _, _ in }
+            return device
+        }
+        let separate = phone("Archive", primary: false)
+        await separate.run()
+        XCTAssertNil(separate.boundSpace)
+        let isolated = phone("Testing")
+        await isolated.run()
+        XCTAssertNil(isolated.boundSpace)
+        let fresh = phone("My library")
+        await fresh.run()
+        XCTAssertEqual(fresh.boundSpace, .named("main"))
+        XCTAssertEqual(try binding.load(), .named("main"))
+        XCTAssertNil(fresh.error)
+        XCTAssertTrue(fresh.overview.selected.isEmpty)
+        let created = await root.spacesCreated
+        XCTAssertEqual(created, [])
+        await fresh.selectSpace(.named("testing"))
+        let resumed = phone("main")
+        await resumed.run()
+        XCTAssertEqual(resumed.boundSpace, .named("testing"))
+        let rootLists = await root.lists
+        XCTAssertEqual(rootLists, 0)
+    }
+
+    @MainActor
+    func testMobileRetiresImplicitAndSavedRootWithoutCopyingSubscriptions() async throws {
+        for saved in [false, true] {
+            let local = try fixture()
+            let binding = CloudBinding(support: local.storage, account: fixtureAccount, identifier: local.media.path)
+            let root = MemoryCloud(), main = MemoryCloud()
+            let old = CloudLibrary(db: local.db, storage: binding.root, media: local.media)
+            let legacy = try CloudSync(library: old, transport: root)
+            let book = try addBook("Legacy", to: local)
+            try await legacy.select(.book(book))
+            if saved { try binding.save(.legacyRoot) }
+            let file = binding.root.appendingPathComponent("subscriptions.json")
+            let original = try Data(contentsOf: file)
+            let device = CloudController(fixture: .init(account: fixtureAccount, support: local.storage) {
+                $0 == .named("main") ? main : root
+            })
+            device.attach(database: local.db, libraryName: "My library", media: local.media,
+                          policy: .mobile(primary: true), image: { _ in nil }) { _, _ in }
+            XCTAssertNil(device.boundSpace)
+            await device.run()
+            XCTAssertNil(device.error)
+            XCTAssertEqual(device.boundSpace, .named("main"))
+            XCTAssertEqual(try binding.load(), .named("main"))
+            XCTAssertTrue(device.overview.selected.isEmpty)
+            XCTAssertEqual(try Data(contentsOf: file), original)
+            let rootWrites = await root.writes
+            let mainWrites = await main.writes
+            XCTAssertEqual(rootWrites, 0)
+            XCTAssertEqual(mainWrites, 0)
+        }
+    }
+
+    @MainActor
     func testLegacyMigrationAndSwitchingKeepSeparateSubscriptionsAndBases() async throws {
         let local = try fixture()
         let server: [CloudLibrarySpace: MemoryCloud] = [.legacyRoot: MemoryCloud(), .named("one"): MemoryCloud(),

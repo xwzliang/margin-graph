@@ -5506,3 +5506,7 @@ file integrity even when an older catalog has the wrong count.
 Keep the outer viewport bounded and scrollable. Give rows minimum heights so scaled text can wrap, and stack secondary labels at accessibility sizes. Use a stable action label for repeated controls such as Move Up and expose the affected title as the accessibility value. Exercise both touch and ⌘K in isolated simulator tests. In short landscape windows, scroll the shelf sidebar to reveal a control before checking its hit target and window bounds.
 
 - In a landscape phone window, XCTest can find a guide result underneath the keyboard. Use the available height to reclaim header space, dismiss the keyboard on Search, and check result visibility after submission.
+
+### Mobile cloud defaults and legacy retirement
+
+Resolve a mobile default from the server’s list of named folders before starting a sync engine. An old root subscriptions file may exist without space.json. Never run that root writer while checking for main, copy root selections into main, or redirect testing. Preserve explicit named choices and keep the picker usable when main is absent. Root (Legacy) consists of direct DAV files and shares its parent with every named library. Never delete the parent folder.

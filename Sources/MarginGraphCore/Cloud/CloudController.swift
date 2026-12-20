@@ -65,13 +65,13 @@ struct CloudBinding {
 
     private var file: URL { root.appendingPathComponent("space.json") }
 
-    func load() throws -> CloudLibrarySpace? {
+    func load(persistLegacy: Bool = true) throws -> CloudLibrarySpace? {
         if FileManager.default.fileExists(atPath: file.path) {
             return try JSONDecoder().decode(CloudLibrarySpace.self, from: Data(contentsOf: file)).validated()
         }
         guard FileManager.default.fileExists(atPath: root.appendingPathComponent("subscriptions.json").path)
         else { return nil }
-        try save(.legacyRoot)
+        if persistLegacy { try save(.legacyRoot) }
         return .legacyRoot
     }
 
@@ -102,7 +102,11 @@ private struct PickerFixture: CloudDAV {
         #endif
     }
     func listSpaces() async throws -> CloudSpaceDirectory {
-        CloudSpaceDirectory(names: ["Reference", "testing"], hasLegacyObjects: true)
+        var names = ["Reference", "testing"]
+        #if os(iOS)
+        if CommandLine.arguments.contains("-cloudMainTest") { names.insert("main", at: 0) }
+        #endif
+        return CloudSpaceDirectory(names: names, hasLegacyObjects: true)
     }
     func createSpace(_ name: String) async throws {}
     func list() async throws -> Set<String> { [] }
@@ -149,6 +153,19 @@ final class CloudController {
     private var binding: CloudBinding?
     private var session = UUID()
 
+    enum LibraryPolicy: Equatable {
+        case desktop
+        case mobile(primary: Bool)
+
+        func prefersMain(saved: CloudLibrarySpace?, name: String) -> Bool {
+            guard case .mobile(let primary) = self, saved == nil || saved == .legacyRoot else { return false }
+            let alias = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return alias != "testing" && (primary || alias == "main" || saved == .legacyRoot)
+        }
+    }
+    private var policy: LibraryPolicy = .desktop
+    private var needsDefault = false
+
     // An isolated fixture replaces both Keychain and network access.
     struct Fixture {
         let account: CloudAccount
@@ -180,6 +197,7 @@ final class CloudController {
         overviewTask?.cancel()
         session = UUID()
         engine = nil
+        needsDefault = false
         binding = nil
         boundSpace = nil
         choosingSpace = false
@@ -193,12 +211,15 @@ final class CloudController {
         error = nil
     }
 
-    func attach(database: Database?, libraryName: String, media: URL?, image: @escaping @Sendable (String) -> Data?,
+    func attach(database: Database?, libraryName: String, media: URL?, policy: LibraryPolicy = .desktop,
+                image: @escaping @Sendable (String) -> Data?,
                 refresh: @escaping (URL?, Set<UUID>) -> Void) {
         self.refresh = refresh
+        let sameLibrary = database === db && self.policy == policy && localLibraryName == libraryName
         localLibraryName = libraryName
-        guard database !== db else { return }
+        guard !sameLibrary else { return }
         reset()
+        self.policy = policy
         db = database
         self.media = media
         self.image = image
@@ -248,11 +269,30 @@ final class CloudController {
 
     private func restore(_ value: CloudAccount, testSpace: CloudLibrarySpace? = nil, saveAccount: Bool = false) throws {
         let binding = try makeBinding(value)
-        let space = try testSpace ?? binding.load()
+        let saved = try testSpace ?? binding.load(persistLegacy: policy == .desktop)
+        // Never start a root engine while waiting for the mobile catalog. Keep
+        // the named space's own writer, selections and merge bases independent.
+        let space = testSpace == nil && policy != .desktop && saved == .legacyRoot ? nil : saved
         let service = try space.map { try makeEngine(value, binding: binding, space: $0) }
         if saveAccount, fixture == nil { try AccountStore.save(value) }
         account = value
         self.binding = binding
+        install(service, space: space)
+        needsDefault = testSpace == nil && policy.prefersMain(saved: saved, name: localLibraryName)
+    }
+
+    private func useDirectory(_ directory: CloudSpaceDirectory) throws {
+        availableSpaces = directory.names
+        hasLegacyRoot = policy == .desktop && directory.hasLegacyObjects
+        guard needsDefault, let account, let binding else { return }
+        guard directory.names.contains("main") else {
+            // Leave the picker available. Never create a server folder implicitly.
+            needsDefault = false
+            return
+        }
+        let space = CloudLibrarySpace.named("main")
+        let service = try makeEngine(account, binding: binding, space: space)
+        try binding.save(space)
         install(service, space: space)
     }
 
@@ -265,6 +305,7 @@ final class CloudController {
     private func install(_ service: CloudSync?, space: CloudLibrarySpace?) {
         overviewTask?.cancel()
         engine = service
+        needsDefault = false
         boundSpace = space
         overview = CloudOverview()
         lastSync = nil
@@ -314,8 +355,7 @@ final class CloudController {
             let directory = try await transport(value).listSpaces()
             guard current == session else { return }
             try restore(value, saveAccount: true)
-            availableSpaces = directory.names
-            hasLegacyRoot = directory.hasLegacyObjects
+            try useDirectory(directory)
             busy = false
             await run()
         } catch { if current == session { self.error = message(error) } }
@@ -339,8 +379,7 @@ final class CloudController {
         do {
             let directory = try await transport(account).listSpaces()
             guard current == session else { return }
-            availableSpaces = directory.names
-            hasLegacyRoot = directory.hasLegacyObjects
+            try useDirectory(directory)
             error = nil
         } catch {
             if current == session, !Task.isCancelled { self.error = message(error) }
@@ -383,6 +422,11 @@ final class CloudController {
     enum Action { case sync, select(CloudID, URL?), stop(CloudID), remove(CloudID) }
 
     func run(_ action: Action = .sync) async {
+        if needsDefault {
+            let current = session
+            await refreshSpaces()
+            guard current == session, !Task.isCancelled else { return }
+        }
         guard let engine, !busy, !(presented && choosingSpace) else { return }
         overviewTask?.cancel()
         busy = true

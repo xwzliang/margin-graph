@@ -1826,6 +1826,28 @@ extension MobileTests {
     app.buttons["Done"].tap()
   }
 
+  func testCloudDefaultsToMainWithoutLegacyUploads() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-largeStudy", "-sampleShelfFolders", "-cloudPickerTest", "-cloudMainTest"]
+    app.launch()
+    let open = app.buttons["Cloud options for Field notes"].firstMatch
+    XCTAssertTrue(open.waitForExistence(timeout: 10))
+    open.tap()
+    let title = app.staticTexts["Cloud Library: main"].firstMatch
+    XCTAssertTrue(title.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(title.frame))
+    XCTAssertTrue(app.buttons["Sync to Cloud"].isHittable)
+    captureNotebookShelf("Default cloud library")
+    app.buttons["Switch…"].tap()
+    XCTAssertTrue(app.buttons["testing"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Root (Legacy)"].exists)
+    app.buttons["testing"].tap()
+    XCTAssertTrue(app.staticTexts["Cloud Library: testing"].waitForExistence(timeout: 5))
+    app.buttons["Done"].tap()
+  }
+
   func testCloudLibraryPickerPreservesFocus() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
@@ -1840,7 +1862,7 @@ extension MobileTests {
     }
     button("Cloud options for Field notes").tap()
     XCTAssertTrue(app.staticTexts["Choose Cloud Library"].waitForExistence(timeout: 6))
-    _ = button("Root (Legacy)")
+    XCTAssertFalse(app.buttons["Root (Legacy)"].exists)
     _ = button("Create & Use")
     button("Refresh").tap()
     captureNotebookShelf("Cloud library picker")

@@ -6,20 +6,24 @@ device builds. The Mac app still builds through Swift Package Manager.
 
 ## OpenCloud libraries
 
-Connect once per device to the same WebDAV root as the Mac. Open each
-local library and tap the cloud in **Document**. In **Choose Cloud
-Library**, select its matching subfolder or enter a new name and tap
-**Create & Use**. **Recommended** follows the local display name.
-New libraries stay idle until you choose. **Cloud Only** lets you
-download individual items from that folder.
+Connect once per device to the same WebDAV root as the Mac. The built-in
+and default libraries use the existing `main/` folder unless you already
+chose a named cloud library. The same applies to a local library named
+`main`. A local library named `testing` never defaults to `main/`.
+
+Open **Document → OpenCloud** to check the current folder. Use **Switch…**
+to choose another folder. If `main/` is absent or another local library
+has no binding, choose a folder or tap **Create & Use**. **Cloud Only**
+lets you download individual items.
 
 Keep separate local libraries for separate cloud libraries. Personal
 `main` belongs with `main/`. Agent tests use `testing` with `testing/`
 or isolated fixtures. Books, notebooks, decks, bibliographies and Zettel
 vaults stay isolated by cloud folder. **Switch…** keeps local files and
-cloud copies and restores the selected folder’s subscriptions. Existing
-single-folder installations keep **Root (Legacy)** and their downloads.
-On a new device, choose that option only to join an existing root catalog.
+cloud copies and restores the selected folder’s subscriptions. iPhone and
+iPad no longer offer **Root (Legacy)**. When an old root binding switches
+to `main/`, its local files stay in place. Select items again in `main/`
+if they were only subscribed in the old root.
 See [OpenCloud setup and switching](../docs/opencloud.md).
 
 ## Notes

@@ -40,7 +40,9 @@ Each cloud library has its own subfolder, such as `main/` or `testing/`.
 1. Open the local library on the Mac, iPhone or iPad. In **Document**,
    open the cloud button. **Choose Cloud Library** lists existing folders.
    **Recommended** means the folder matches the local display name,
-   ignoring case. No folder is selected automatically for a new library.
+   ignoring case. On iPhone and iPad the built-in and default libraries
+   and libraries named `main` prefer an existing `main/` folder. An explicit
+   named choice takes precedence. A library named `testing` stays separate.
 2. Choose the matching folder or enter a name under **Create New Cloud
    Library** and choose **Create & Use**. Use **Refresh** to find folders
    another device created. Opening the panel from an item brings you back
@@ -76,8 +78,14 @@ library and its matching `testing/` folder or isolated disposable fixtures.
 
 ### Existing single-folder installations
 
-A local library with an existing root-level `subscriptions.json` keeps
-**Root (Legacy)** on upgrade. Its selections, merge bases and downloads
+On iPhone and iPad, old **Root (Legacy)** bindings use the existing
+`main/` folder on the next successful connection, except for `testing`.
+If no matching default is available, choose a named folder. Local files
+stay on the device. The app uses the named folder’s subscriptions and
+merge history, so select any items previously synced only in Legacy.
+
+On Mac, a local library with an existing root-level `subscriptions.json`
+keeps **Root (Legacy)** on upgrade. Its selections, merge bases and downloads
 stay in place without a new download. New devices see this option only
 if the root contains legacy sync objects. Choose it explicitly to join
 that older collection. Switching to a named folder leaves the old

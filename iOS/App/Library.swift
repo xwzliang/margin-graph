@@ -96,7 +96,9 @@ struct MobileApp: App {
   let cloud = CloudController()
 
   func attachCloud() {
-    cloud.attach(database: db, libraryName: library.name, media: library.media, image: { _ in nil }) { [weak self] file, topics in
+    let primary = catalog.isEmpty || catalog.first?.id == library.id || defaultLibraryID == library.id
+    cloud.attach(database: db, libraryName: library.name, media: library.media,
+                 policy: .mobile(primary: primary), image: { _ in nil }) { [weak self] file, topics in
       guard let self else { return }
       self.run { try self.refresh() }
       for id in topics { self.notebookChanges.send((id, ObjectIdentifier(self))) }
