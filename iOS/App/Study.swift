@@ -736,6 +736,7 @@ private struct MapCardBody: View, Equatable {
       }
       if notes {
         NotePreview(card: card, compact: true, mapLinks: true)
+          .mapCommentPreview(card.notesText, comments: card.richComments ?? [])
           .font(.system(size: MapCardMetrics.text, weight: .bold))
           .foregroundStyle(MarginNoteTheme.subtleInk).lineSpacing(2)
       }
@@ -1098,6 +1099,7 @@ struct Editor: View {
                 NotePreview(card: card).lineLimit(12)
                   .modifier(CardWritingBox(minHeight: 110))
               }
+              TechnicalCommentPreview(source: card.notesText)
             }
             .listRowInsets(EdgeInsets())
             CardEditorTags(tags: $card.tags, input: $tagInput, acceptsCommaSeparated: true)

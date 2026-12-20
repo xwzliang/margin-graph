@@ -145,10 +145,10 @@ struct ZettelFlashcardReviewView: View {
                             Text(note.kind.rawValue.capitalized).zettelBadge()
                             if let key = note.citationKey { Text(key).lineLimit(1) }
                         }.font(.subheadline).foregroundStyle(MarginNoteTheme.Notes.teal)
-                        Text(note.title).font(.title2.weight(.semibold)).lineSpacing(4).accessibilityAddTraits(.isHeader)
+                        TechnicalText(note.title).font(.title2.weight(.semibold)).lineSpacing(4).accessibilityAddTraits(.isHeader)
                         if revealed {
                             if !note.excerpt.isEmpty {
-                                Text(note.excerpt).font(.system(.body, design: .serif)).lineSpacing(5)
+                                TechnicalText(note.excerpt).font(.system(.body, design: .serif)).lineSpacing(5)
                                     .padding().background(.brown.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
                             }
                             ZettelPreview(store: store, text: note.body, navigate: open)

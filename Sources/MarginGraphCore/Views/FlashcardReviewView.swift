@@ -78,9 +78,9 @@ public struct FlashcardReviewView: View {
                 } answer: {
                     if showingAnswer {
                         if !card.notesText.isEmpty {
-                            Text(ClozeParser.revealed(NoteTextLinks.displayText(card.notesText)))
+                            TechnicalText(ClozeParser.revealed(NoteTextLinks.displayText(card.notesText)))
                                 .font(.body)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.primary)
                                 .frame(maxWidth: ReviewSessionLayout.contentWidth, alignment: .leading)
                         }
 

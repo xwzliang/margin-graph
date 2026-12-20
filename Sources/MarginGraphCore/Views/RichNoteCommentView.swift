@@ -45,7 +45,19 @@ enum RichNoteCommentText {
 }
 
 /// TextKit 1 keeps RTF paragraph styles and NSTextTable blocks intact.
-struct RichNoteCommentView: NSViewRepresentable {
+struct RichNoteCommentView: View {
+    let text: String
+    let comments: [RichNoteComment]
+    var onEdit: ((String, [RichNoteComment]?) -> Void)?
+
+    var body: some View {
+        let original = RichCommentSurface(text: text, comments: comments, onEdit: onEdit)
+        if onEdit == nil { original.mapCommentPreview(text, comments: comments) }
+        else { original }
+    }
+}
+
+private struct RichCommentSurface: NSViewRepresentable {
     let text: String
     let comments: [RichNoteComment]
     var onEdit: ((String, [RichNoteComment]?) -> Void)?

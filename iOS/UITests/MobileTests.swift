@@ -14317,3 +14317,85 @@ extension MobileTests {
     }
   }
 }
+
+extension MobileTests {
+  func testOfflineTechnicalPreviews() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let device = XCUIDevice.shared, prior = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), label + app.debugDescription)
+      button.tap()
+    }
+    func verify(_ name: String) {
+      let math = app.staticTexts["math.rendered"].firstMatch
+      XCTAssertTrue(math.waitForExistence(timeout: 8), name + app.debugDescription)
+      XCTAssertTrue(app.staticTexts["PYTHON"].firstMatch.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.staticTexts[#"$\missingcommand{n}$"#].firstMatch.exists)
+      captureNotebookShelf(name)
+      if name.hasPrefix("Math Study") {
+        let grade = app.buttons["Good"].firstMatch
+        if !grade.isHittable {
+          app.scrollViews["Review session"].firstMatch.swipeUp()
+          captureNotebookShelf(name + " controls")
+        }
+        XCTAssertTrue(grade.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+      }
+    }
+    for mode in ["light", "dark"] {
+      let args = ["-isolatedStudyTest", "-sampleMath", "-TestAppearance", mode]
+      app.launchArguments = args + ["-sampleMapBranch", "-validSampleTitle", "-sampleZettelConnections"]
+      app.launch()
+      tap("library-Notes")
+      tap("Literature")
+      let river = app.buttons.matching(NSPredicate(format: "label CONTAINS 'River surveys'")).firstMatch
+      XCTAssertTrue(river.waitForExistence(timeout: 8))
+      river.tap()
+      tap("Preview Formatted Note")
+      verify("Math note " + mode)
+      tap("More Actions")
+      tap("Add to Review")
+      if app.buttons["Note list"].exists { tap("Note list") }
+      tap("library-Review")
+      tap("review.zettel")
+      tap("Show Answer")
+      verify("Math Zettel review " + mode)
+      app.terminate()
+
+      app.launchArguments = args + ["-sampleReview", "-sampleReviewShelf"]
+      app.launch()
+      tap("library-Review")
+      tap("Practice")
+      tap("Show Answer")
+      verify("Math Study review " + mode)
+      app.terminate()
+    }
+  }
+
+  func testTechnicalCommentSourceAndPreview() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleMath"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    app.buttons["We learn from field observations"].firstMatch.tap()
+    app.buttons["Edit Card"].firstMatch.tap()
+    let notes = app.textViews["Comments & Notes"].firstMatch
+    XCTAssertTrue(notes.waitForExistence(timeout: 6))
+    let raw = notes.value as? String
+    XCTAssertTrue(raw?.contains(#"\frac{1}{n}"#) == true)
+    let preview = app.buttons["Preview math and code"].firstMatch
+    XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
+    preview.tap()
+    XCTAssertTrue(app.staticTexts["PYTHON"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+    let code = app.staticTexts["PYTHON"].firstMatch
+    if !code.wait(for: \.isHittable, toEqual: true, timeout: 2) { app.collectionViews["cardEditor.form"].firstMatch.swipeUp() }
+    captureNotebookShelf("Math comment")
+    XCTAssertEqual(notes.value as? String, raw)
+    app.buttons["Cancel"].firstMatch.tap()
+  }
+}

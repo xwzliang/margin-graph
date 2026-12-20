@@ -70,13 +70,13 @@ struct ReviewCardFace<Picture: View, Answer: View>: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Text(title.isEmpty ? "Flashcard" : title)
+            TechnicalText(title.isEmpty ? "Flashcard" : title)
                 .font(.system(size: titleSize, weight: .semibold, design: .serif))
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.center)
             picture()
             if !passage.isEmpty {
-                Text(passage)
+                TechnicalText(passage)
                     .font(.system(size: passageSize)).lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.center)

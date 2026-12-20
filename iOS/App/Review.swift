@@ -416,8 +416,8 @@ struct Review: View {
         if !card.notesText.isEmpty {
           Group {
             if ClozeParser.revealed(card.notesText) == card.notesText { NotePreview(card: card) }
-            else { Text(ClozeParser.revealed(NoteTextLinks.displayText(card.notesText))) }
-          }.font(.system(size: bodySize)).foregroundStyle(.secondary)
+            else { TechnicalText(ClozeParser.revealed(NoteTextLinks.displayText(card.notesText))) }
+          }.font(.system(size: bodySize)).foregroundStyle(.primary)
             .frame(maxWidth: ReviewSessionLayout.contentWidth, alignment: .leading)
         }
         if !card.tags.isEmpty {

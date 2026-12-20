@@ -724,6 +724,7 @@ struct MobileApp: App {
                 evidence.colorIndex = 4
                 evidence.groupNoteId = observation.id
               }
+              if CommandLine.arguments.contains("-sampleMath") { observation.notesText = mathSample }
               if CommandLine.arguments.contains("-sampleZettelConnections") {
                 let target = ZettelNote(kind: .permanent, title: "Seasons shape the migration of swallows",
                                         tags: CommandLine.arguments.contains("-sampleInlineTags") ? ["wiki", "winter"] : [])
@@ -749,7 +750,7 @@ struct MobileApp: App {
                     body: target.orgLink, projectId: project.id))
                 }
                 try fixture.saveZettelNote(ZettelNote(kind: .literature, title: "River surveys reveal seasonal change",
-                  body: "Earlier surveys.\nFollow [[id:\(target.id)]] along the river.", citationKey: "River2026"))
+                  body: CommandLine.arguments.contains("-sampleMath") ? mathSample : "Earlier surveys.\nFollow [[id:\(target.id)]] along the river.", citationKey: "River2026"))
               }
               for card in [observation, evidence] { try fixture.insertCard(card) }
               if !hierarchy {
@@ -817,7 +818,7 @@ struct MobileApp: App {
                 card.endPos = CGPoint(x: line.bounds.maxX - 1, y: line.bounds.midY)
                 card.highlightRects = []
               }
-              card.notesText = "Recall the idea before checking your notes."
+              card.notesText = CommandLine.arguments.contains("-sampleMath") ? mathSample : "Recall the idea before checking your notes."
               card.tags = ["practice"]
               try fixture.insertCard(card)
               if CommandLine.arguments.contains("-sampleReviewShelf") {
@@ -1931,3 +1932,15 @@ private struct CardMatches: View {
     }
   }
 }
+
+#if DEBUG
+private let mathSample = #"""
+Estimate $\mu$ from samples.
+$$\bar{x}=\frac{1}{n}\sum_{i=1}^n x_i$$
+```python
+def mean(xs):
+    return sum(xs) / len(xs)
+```
+$\missingcommand{n}$
+"""#
+#endif

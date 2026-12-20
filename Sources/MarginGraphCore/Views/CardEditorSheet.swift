@@ -156,6 +156,7 @@ public struct CardEditorSheet: View {
                         #else
                         plainNotes
                         #endif
+                        TechnicalCommentPreview(source: notesText)
                     }
 
                     CardEditorTags(tags: $tags, input: $newTagText)

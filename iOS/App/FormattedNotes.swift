@@ -8,7 +8,11 @@ struct NotePreview: View {
   @State private var styled: RenderedNote?
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      if case .table(let table) = styled { TablePreview(value: table, onMap: mapLinks) }
+      if !compact, TechnicalMarkup.mayContainMarkup(card.notesText),
+         card.richComments?.contains(where: FormattedNote.containsTable) != true {
+        TechnicalText(card.notesText)
+      }
+      else if case .table(let table) = styled { TablePreview(value: table, onMap: mapLinks) }
       else if case .text(let value) = styled { Text(value) }
       else if mapLinks { Text(NoteTextLinks.attributed(card.notesText)) }
       else { Text(NoteTextLinks.displayText(card.notesText)) }

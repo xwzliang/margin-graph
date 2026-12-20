@@ -169,6 +169,7 @@ public struct CardNodeView: View {
                                     .allowsHitTesting(false)
                             } else {
                                 Text(NoteTextLinks.attributed(card.notesText))
+                                    .mapCommentPreview(card.notesText, comments: [])
                                     .font(.system(size: MapCardMetrics.text, weight: .bold))
                                     .foregroundStyle(MarginNoteTheme.subtleInk)
                                     .lineSpacing(2)

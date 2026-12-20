@@ -4,8 +4,7 @@ set -euo pipefail
 # Build a discoverable macOS app for native computer-use tools.
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
-swift build --product MarginGraphApp
-swift build --product margingraph-org-sync
+bash scripts/build-mac-bundle.sh debug
 bin_dir="$(swift build --show-bin-path)"
 app_dir="$repo_root/.build/UITesting/MarginGraph.app"
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
@@ -15,6 +14,7 @@ cp "$bin_dir/margingraph-org-sync" "$cli"
 core_bundle="MarginGraph_MarginGraphCore.bundle"
 ditto "$bin_dir/$core_bundle" "$app_dir/Contents/Resources/$core_bundle"
 swift scripts/make-mac-icon.swift "$app_dir/Contents/Resources/MarginGraph.icns"
+ditto "$bin_dir/SwiftMath_SwiftMath.bundle" "$app_dir/Contents/Resources/SwiftMath_SwiftMath.bundle"
 plist_file="$(mktemp)"
 trap 'rm -f "$plist_file"' EXIT
 cat > "$plist_file" <<'PLIST'

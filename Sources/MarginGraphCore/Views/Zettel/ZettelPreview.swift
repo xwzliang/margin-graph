@@ -1,18 +1,47 @@
 import SwiftUI
 
 struct ZettelProse: Sendable {
-    enum Style: Equatable { case paragraph, heading(Int), quote, list(String), image(String) }
+    enum Style: Equatable { case paragraph, heading(Int), quote, list(String), image(String), display, code(String) }
     struct Block: Sendable {
         let style: Style
         let text: AttributedString
+        var runs: [TechnicalRun] = []
     }
 
-    static func parse(_ text: String, titles: [UUID: String] = [:]) throws -> [Block] {
+    static func render(_ input: [Block], size: CGFloat) async throws -> [Block] {
+        var blocks = input
+        for i in blocks.indices {
+            for j in blocks[i].runs.indices {
+                guard case .formula(let raw, _) = blocks[i].runs[j] else { continue }
+                try Task.checkCancellation()
+                let bitmap = await FormulaCache.shared.render(raw, size: blocks[i].style == .display ? size * 1.22 : size)
+                blocks[i].runs[j] = .formula(raw, bitmap)
+            }
+        }
+        return blocks
+    }
+
+    static func parse(_ text: String, titles: [UUID: String] = [:], plain: Bool = false) throws -> [Block] {
         var blocks = [Block]()
         var quoting = false
         let org = text.contains("[[id:") || text.contains("#+") || text.contains(/(?:^|\n)\*+\s/)
-        for line in text.split(whereSeparator: \.isNewline) {
+        for segment in try TechnicalMarkup.blocks(text) {
             try Task.checkCancellation()
+            let line: String
+            switch segment {
+            case .code(let language, let source):
+                blocks.append(Block(style: .code(language), text: CodeTint.highlight(source, language: language)))
+                continue
+            case .display(let raw):
+                blocks.append(Block(style: .display, text: AttributedString(raw), runs: [.formula(raw)]))
+                continue
+            case .line(let value): line = value
+            }
+            if plain {
+                let runs = TechnicalRun.parse(line) { NoteTextLinks.attributed($0) }
+                blocks.append(Block(style: .paragraph, text: AttributedString(line), runs: runs))
+                continue
+            }
             var content = line.trimmingCharacters(in: .whitespaces)
             var style: Style = quoting ? .quote : .paragraph
             if content.lowercased() == "#+begin_quote" { quoting = true; continue }
@@ -29,7 +58,11 @@ struct ZettelProse: Sendable {
             }
             func append(_ part: Substring) {
                 guard !part.isEmpty else { return }
-                blocks.append(Block(style: style, text: inline(String(part), titles: titles, org: org)))
+                let runs = TechnicalRun.parse(String(part)) { inline($0, titles: titles, org: org) }
+                let text: AttributedString
+                if runs.count == 1, case .text(let styled) = runs[0] { text = styled }
+                else { text = AttributedString(part) }
+                blocks.append(Block(style: style, text: text, runs: runs))
                 style = quoting ? .quote : .paragraph
             }
             var cursor = content.startIndex
@@ -78,14 +111,17 @@ struct ZettelPreview: View {
     @State private var blocks = [ZettelProse.Block]()
     @State private var image: Picture?
     private struct Picture: Identifiable { let id: String }
-    private struct Request: Equatable { let text: String; let revision: Int }
+    @ScaledMetric private var size: CGFloat = 16
+    private struct Request: Equatable { let text: String; let revision: Int; let size: CGFloat }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(blocks.indices, id: \.self) { index in
                 let block = blocks[index]
-                let prose = Text(block.text).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+                let prose = TechnicalLine(runs: block.runs).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
                 switch block.style {
+                case .display: TechnicalDisplay(runs: block.runs)
+                case .code(let language): TechnicalCode(language: language, text: block.text)
                 case .paragraph: prose
                 case .heading(let depth):
                     prose.font(depth == 1 ? .title2.bold() : .headline).accessibilityAddTraits(.isHeader)
@@ -121,13 +157,16 @@ struct ZettelPreview: View {
             .frame(width: 660, height: 520)
             #endif
         }
-        .task(id: Request(text: text, revision: store.graphRevision)) {
+        .task(id: Request(text: text, revision: store.graphRevision, size: size)) {
             do {
-                blocks = try await store.database.zettelRead { [text] db in
+                let parsed = try await store.database.zettelRead { [text] db in
                     let ids = Set(ZettelLinkSyntax.references(in: text).compactMap(\.targetId))
                     let titles = try db.linkLabels(ids) { title, body in title.isEmpty ? String(body.prefix(120)) : title }
                     return try ZettelProse.parse(text, titles: titles.mapValues(\.0))
                 }
+                let rendered = try await ZettelProse.render(parsed, size: size)
+                try Task.checkCancellation()
+                blocks = rendered
             } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
         }
     }

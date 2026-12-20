@@ -5595,3 +5595,9 @@ Use the already loaded page count or media duration to refresh catalog metadata 
 Normalize and validate identifiers before looking up local entries. Only send a missing identifier to its catalog, validate the returned identifier and pass the record through the BibTeX draft parser before offering a save. Exercise all three transports with offline data. Never rewrite the source just to format a citation.
 
 Rank PDF suggestions on the catalog snapshot without opening files. A suggestion is distinct from a saved link or exact attachment. Recheck both ends inside a transaction at click time to avoid replacing a concurrent manual link. Keep iOS security-scoped access in the bibliography loader. The reverse sheet must never authorize a path read based solely on a saved database link.
+
+### Offline math and code previews
+
+Recognize fenced code before Markdown, Org emphasis or links. Keep edit buffers, RTF tables, sync payloads and exports separate from all rendered runs. A price before a code span can otherwise swallow the next dollar delimiter. Rasterize AppKit's lazy MathImage off the main actor and bound the bitmap cache by bytes. Keep map previews inside their original measured frames so background rendering cannot shift a branch.
+
+Native SwiftPM generates a SwiftMath Bundle.module accessor pointing at the package root and an absolute build directory. A signed .app uses Contents/Resources. Use `bash scripts/build-mac-bundle.sh release` for packaging both products, then copy SwiftMath_SwiftMath.bundle beside MarginGraph_MarginGraphCore.bundle under Contents/Resources. The script uses a compiler file overlay only for the generated SwiftMath accessor. The wrapper follows the same path for debug. Check that a rendered formula survives moving the build-tree font bundle aside. Xcode embeds the package resources automatically on mobile.
