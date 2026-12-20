@@ -11,8 +11,14 @@ public struct ZettelSearchMatcher: Sendable {
     private let terms: [String]
     private let expression: NSRegularExpression?
 
-    public init(query: String) {
+    public init(query: String) { self.init(query: query, literal: false) }
+
+    init(query: String, literal: Bool) {
         terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        if literal {
+            expression = nil
+            return
+        }
         // Anchor once. Retrying the lookaheads at every offset is quadratic on a miss.
         let pattern = terms.map { "(?=.*(?:\($0)))" }.joined()
         // A single term needs no lookahead. Let ICU seek its first match
@@ -23,7 +29,12 @@ public struct ZettelSearchMatcher: Sendable {
 
     // Trigrams preserve infix matches. Regex syntax or short terms need the exact matcher.
     var ftsQuery: String? {
-        guard expression != nil else { return nil }
+        guard expression != nil else {
+            // Literal completion queries can contain regex metacharacters (C++, [x]).
+            // Leave short terms to the Unicode-aware final pass.
+            let words = terms.filter { $0.count >= 3 && $0.allSatisfy { $0.isASCII && $0.isLetter } }
+            return words.isEmpty ? nil : words.map { "\"\($0)\"" }.joined(separator: " AND ")
+        }
         // Plain runs on either side of a wildcard are still mandatory.
         // Fall back for alternation, optional literals and other syntax.
         var literals = [Substring]()

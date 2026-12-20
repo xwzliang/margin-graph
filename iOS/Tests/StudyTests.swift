@@ -8,6 +8,60 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  @MainActor func testInlineCompletionKeyboard() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let database = try Database(inMemory: true)
+    let note = ZettelNote(kind: .permanent, title: "Seasons shape the migration of swallows", tags: ["wiki", "winter"])
+    try database.saveZettelNote(note)
+    let completion = InlineCompletion()
+    let field = CompletionTextView()
+    field.completion = completion
+    field.database = database
+    field.owner = UUID()
+    let controller = UIViewController()
+    controller.view = field
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    XCTAssertTrue(field.becomeFirstResponder())
+    func type(_ text: String) async throws {
+      for character in text {
+        field.insertText(String(character))
+        field.updateSuggestions()
+      }
+      let deadline = ContinuousClock.now + .seconds(3)
+      while completion.choices.isEmpty, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      XCTAssertFalse(completion.choices.isEmpty)
+    }
+    func press(_ key: String) throws {
+      let command = try XCTUnwrap(field.keyCommands?.first { $0.input == key && $0.modifierFlags == [] })
+      XCTAssertTrue(command.wantsPriorityOverSystemBehavior)
+      XCTAssertTrue(UIApplication.shared.sendAction(try XCTUnwrap(command.action), to: field, from: command, for: nil))
+    }
+    try await type("📝 [[Seas")
+    try press(UIKeyCommand.inputEscape)
+    XCTAssertEqual(field.text, "📝 [[Seas")
+    XCTAssertTrue(completion.choices.isEmpty)
+    try await type("on")
+    try press("\t")
+    let link = ZettelLinkSyntax.orgLink(id: note.id, label: note.title)
+    XCTAssertEqual(field.text, "📝 " + link)
+    try await type(" #wi")
+    try press(UIKeyCommand.inputDownArrow)
+    XCTAssertEqual(completion.selected, 1)
+    try press(UIKeyCommand.inputUpArrow)
+    XCTAssertEqual(completion.selected, 0)
+    try press("\r")
+    XCTAssertEqual(field.text, "📝 " + link + " #wiki")
+    XCTAssertTrue(field.isFirstResponder)
+    field.insertText("\n")
+    XCTAssertTrue(field.text.hasSuffix("#wiki\n"))
+  }
+
   @MainActor func testMapPresentationCoalescesPageUpdatesAndFinishesEachTapOnce() async throws {
     let pages = Pages()
     let position = MapScrollPosition()

@@ -426,7 +426,9 @@ final class MobileTests: XCTestCase {
     tap("Filter by Tag")
     XCTAssertTrue(app.staticTexts["No matching tags"].waitForExistence(timeout: 6))
     capture("Tag filter")
+    app.typeKey(.command, modifierFlags: [])
     app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(app.staticTexts["No matching tags"].waitForNonExistence(timeout: 4))
     tap("Insert Note Link")
     XCTAssertTrue(app.staticTexts["No matching notes"].waitForExistence(timeout: 6))
     capture("Link picker")
@@ -13775,5 +13777,66 @@ extension MobileTests {
     XCTAssertTrue(titles[1].waitForExistence(timeout: 5))
     titles[0].tap()
     XCTAssertTrue(app.buttons["More Actions"].waitForExistence(timeout: 6), app.debugDescription)
+  }
+}
+
+extension MobileTests {
+  func testInlineNoteSuggestions() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    for mode in ["light", "dark"] {
+      app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleZettelConnections",
+                             "-sampleInlineTags", "-TestAppearance", mode]
+      app.launch()
+      XCTAssertTrue(app.buttons["book-Field notes"].firstMatch.waitForExistence(timeout: 12))
+      app.buttons["library-Notes"].tap()
+      app.buttons["Literature"].tap()
+      app.buttons.matching(NSPredicate(format: "label CONTAINS 'River surveys'")).firstMatch.tap()
+      let editor = app.textViews["Detail"].firstMatch
+      XCTAssertTrue(editor.waitForExistence(timeout: 6))
+      editor.tap()
+      editor.typeText("\n")
+      editor.typeText("[[")
+      XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Insert ' AND label != 'Insert Note Link' AND label != 'Insert Image' AND label != 'Insert URL'")).firstMatch.waitForExistence(timeout: 5))
+      editor.typeText("Seas")
+      let result = app.buttons["Insert Seasons shape the migration of swallows"].firstMatch
+      XCTAssertTrue(result.waitForExistence(timeout: 6), app.debugDescription)
+      XCTAssertTrue(app.frame.contains(result.frame) && result.isHittable)
+      captureNotebookShelf(mode + " inline link")
+      result.tap()
+      XCTAssertTrue((editor.value as? String)?.contains("][Seasons shape the migration of swallows]]") == true)
+      editor.typeText(" #wi")
+      let tag = app.buttons["Insert #wiki"].firstMatch
+      XCTAssertTrue(tag.waitForExistence(timeout: 6), app.debugDescription)
+      XCTAssertTrue(app.frame.contains(tag.frame) && tag.isHittable)
+      captureNotebookShelf(mode + " inline tags")
+      tag.tap()
+      XCTAssertTrue(tag.waitForNonExistence(timeout: 4))
+      XCTAssertTrue((editor.value as? String)?.contains("#wiki") == true)
+      app.terminate()
+    }
+  }
+
+  func testInlineStudySuggestions() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle", "-sampleZettelConnections"]
+    app.launch()
+    app.buttons["book-Field notes"].tap()
+    chooseStudyMode("Map", in: app)
+    app.buttons["We learn from field observations"].firstMatch.tap()
+    app.buttons["Edit Card"].firstMatch.tap()
+    let editor = app.textViews["Comments & Notes"].firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 6))
+    editor.tap()
+    editor.typeText("\n[[River")
+    let result = app.buttons["Insert River surveys reveal seasonal change"].firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(result.frame) && result.isHittable)
+    captureNotebookShelf("Study inline link")
+    result.tap()
+    XCTAssertTrue((editor.value as? String)?.contains("][River surveys reveal seasonal change]]") == true)
+    XCTAssertTrue(app.navigationBars["Edit Card"].exists)
   }
 }

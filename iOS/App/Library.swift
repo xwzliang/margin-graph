@@ -708,7 +708,8 @@ struct MobileApp: App {
                 evidence.groupNoteId = observation.id
               }
               if CommandLine.arguments.contains("-sampleZettelConnections") {
-                let target = ZettelNote(kind: .permanent, title: "Seasons shape the migration of swallows")
+                let target = ZettelNote(kind: .permanent, title: "Seasons shape the migration of swallows",
+                                        tags: CommandLine.arguments.contains("-sampleInlineTags") ? ["wiki", "winter"] : [])
                 try fixture.saveZettelNote(target)
                 if CommandLine.arguments.contains("-sampleOutline") {
                   let project = ZettelProject(name: "Migration draft")

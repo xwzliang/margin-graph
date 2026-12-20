@@ -477,11 +477,11 @@ extension Database {
     // One cursor across both sources. Page narrow keys before decoding map
     // payloads, advancing past rejected regex candidates and synthetic roots too.
     func notesPage(_ scope: NotesList, offset: Int, limit: Int, query: String = "",
-                   tag: String? = nil, sort: NotesSort = .updated) throws
+                   tag: String? = nil, sort: NotesSort = .updated, literal: Bool = false) throws
         -> (items: [ZettelListItem], next: Int?) {
         guard limit != 0 else { return ([], nil) }
         let whitespace = "\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{200b}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
-        let matcher = ZettelSearchMatcher(query: query)
+        let matcher = ZettelSearchMatcher(query: query, literal: literal)
         let study = [.all, .literature, .titled, .excerpts].contains(scope)
         var values = study ? [whitespace] : []
         func parameter(_ value: String) -> String {

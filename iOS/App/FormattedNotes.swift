@@ -115,7 +115,8 @@ private struct TablePreview: UIViewRepresentable {
 
   init(card: NoteCard) {
     editingTable = card.richComments?.contains(where: FormattedNote.containsTable) == true
-    view = editingTable ? UITextView(usingTextLayoutManager: false) : UITextView()
+    view = editingTable ? CompletionTextView(usingTextLayoutManager: false) : CompletionTextView()
+    (view as? CompletionTextView)?.owner = card.id
     super.init()
     view.backgroundColor = .systemBackground
     view.textColor = .label
@@ -141,9 +142,13 @@ private struct TablePreview: UIViewRepresentable {
   func textViewDidChange(_ textView: UITextView) {
     changed = true
     onTextChange?(textView.text)
+    (textView as? CompletionTextView)?.updateSuggestions()
     refreshStyle()
   }
-  func textViewDidChangeSelection(_ textView: UITextView) { refreshStyle() }
+  func textViewDidChangeSelection(_ textView: UITextView) {
+    refreshStyle()
+    (textView as? CompletionTextView)?.updateSuggestions()
+  }
   func textViewDidChangeTypingAttributes(_ textView: UITextView) { refreshStyle() }
 
   func refreshStyle() {
@@ -241,6 +246,8 @@ private struct TablePreview: UIViewRepresentable {
 
 struct NoteSurface: UIViewRepresentable {
   let draft: NoteDraft
+  let completion: InlineCompletion
+  let database: Database
   var onTextChange: ((String) -> Void)?
 
   func makeUIView(context: Context) -> UITextView {
@@ -258,7 +265,11 @@ struct NoteSurface: UIViewRepresentable {
     }
     return draft.view
   }
-  func updateUIView(_ uiView: UITextView, context: Context) { draft.onTextChange = onTextChange }
+  func updateUIView(_ uiView: UITextView, context: Context) {
+    draft.onTextChange = onTextChange
+    (uiView as? CompletionTextView)?.completion = completion
+    (uiView as? CompletionTextView)?.database = database
+  }
   static func dismantleUIView(_ uiView: UITextView, coordinator: ()) {
     (uiView.delegate as? NoteDraft)?.onTextChange = nil
   }
@@ -266,6 +277,8 @@ struct NoteSurface: UIViewRepresentable {
 
 struct FormattedEditor: View {
   @ObservedObject var draft: NoteDraft
+  let database: Database
+  @State private var completion = InlineCompletion()
   let cancel: () -> Void
   let apply: () -> Void
   @State private var expanded = false
@@ -371,8 +384,9 @@ struct FormattedEditor: View {
           }.padding(.horizontal)
         }
         Divider()
-        NoteSurface(draft: draft)
+        NoteSurface(draft: draft, completion: completion, database: database).completionSource()
       }
+      .completionPanel(completion)
       .navigationTitle("Formatted notes").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

@@ -5528,3 +5528,11 @@ A cloud book can be an EPUB archive itself or a rendered PDF plus an original. P
 
 ### Cloud catalog names and related rows
 Group a notebook under a same-named document only through its cloud ID and an explicit inclusion link. Filter first, preserve independent actions, and keep unrelated editions distinct. Use the same stable display fallback for blank or literal “(null)” notebook names on the shelf and in the catalog. Never persist a generated display label into the synchronized record.
+
+### Inline links in native text editors
+
+- Keep a single focus owner for each editor. In particular, combining SwiftUI FocusState with an independent updateUIView call to resignFirstResponder can discard all but the first character on iOS. Let the focused modifier control the responder and distinguish external binding changes from selection notifications during typing.
+- TextKit selection ranges are UTF-16. Check the active trigger and marked text again before replacement, and use native text replacement to preserve undo and styles. Scope keyboard handlers to the active editor and release them on blur or teardown.
+- Anchor suggestions to the text view and clamp them inside the keyboard-adjusted editor viewport. A ScrollView or Form cell alone clips the suggestions. Cancel previous snapshot reads when the token changes, and suppress dismissed tokens until the user moves or edits.
+
+For iOS autocomplete tests, exercise the actual priority UIKeyCommand actions in a hosted text view, including normal Return behavior after dismissal. Use simulator UI tests for tapping and layout, and verify that the unfiltered list appears before entering the query. XCTest on iOS 18.1 can drop a synthetic Escape. See [Apple’s key command priority documentation](https://developer.apple.com/documentation/uikit/uikeycommand/wantspriorityoversystembehavior) and the [hardware keyboard session notes](https://github.com/JoshHrach/WWDC-Summaries/blob/main/WWDC2020/02-swiftui-and-ui-frameworks/10109-support-hardware-keyboards-in-your-app.md).

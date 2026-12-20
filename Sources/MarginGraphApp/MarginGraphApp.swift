@@ -3300,7 +3300,7 @@ struct StudyWorkspaceView: View {
         }
         .sheet(item: $model.editingCard) { card in
             CardEditorSheet(
-                card: card,
+                card: card, database: model.database,
                 onSave: { updated in
                     model.updateCard(updated)
                 },
@@ -3310,7 +3310,7 @@ struct StudyWorkspaceView: View {
             )
         }
         .sheet(item: $model.freeNoteDraft) { draft in
-            CardEditorSheet(card: draft, isNewNote: true, onSave: model.saveFreeNote)
+            CardEditorSheet(card: draft, database: model.database, isNewNote: true, onSave: model.saveFreeNote)
         }
         .sheet(item: $model.cardForAddToDeck) { card in
             AddToDeckSheet(

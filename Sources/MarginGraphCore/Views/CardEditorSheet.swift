@@ -31,6 +31,8 @@ struct TitleValidationHint: View {
 public struct CardEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
+    @State private var completion = InlineCompletion()
+    private let database: Database?
     @State private var title: String
     @State private var notesText: String
     @State private var richComments: [RichNoteComment]?
@@ -46,10 +48,12 @@ public struct CardEditorSheet: View {
 
     public init(
         card: NoteCard,
+        database: Database? = nil,
         isNewNote: Bool = false,
         onSave: @escaping (NoteCard) throws -> Void,
         onDelete: ((UUID) -> Void)? = nil
     ) {
+        self.database = database
         self.card = card
         self.isNewNote = isNewNote
         self.onSave = onSave
@@ -131,6 +135,8 @@ public struct CardEditorSheet: View {
                                 richComments = comments
                             }
                             .frame(height: CardEditorLayout.richCommentHeight)
+                            .background(CompletionProbe(state: completion, database: database, owner: card.id))
+                            .completionSource()
                             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.82), lineWidth: 1))
                         } else {
                             plainNotes
@@ -183,6 +189,7 @@ public struct CardEditorSheet: View {
                idealHeight: CardEditorLayout.plainSize.height, maxHeight: .infinity)
         #endif
         .background(MarginNoteTheme.shelfBackground)
+        .completionPanel(completion)
         .alert("Could not save", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
             Button("OK") { saveError = nil }
         } message: { Text(saveError ?? "") }
@@ -191,6 +198,10 @@ public struct CardEditorSheet: View {
     private var plainNotes: some View {
         TextEditor(text: $notesText)
             .accessibilityLabel("Comments & Notes")
+            #if os(macOS)
+            .background(CompletionProbe(state: completion, database: database, owner: card.id))
+            .completionSource()
+            #endif
             .font(.system(size: 12))
             .frame(minHeight: 110)
             .padding(4)

@@ -40,6 +40,7 @@ struct ZettelEditor: View {
     let close: () -> Void
     let openCard: (UUID) -> Void
     let pickImage: () -> Void
+    @State private var completion = InlineCompletion()
     @State private var enrolled: Bool?
     @State private var editingCitation = false
     @State private var deleting = false
@@ -99,6 +100,7 @@ struct ZettelEditor: View {
         .background(MarginNoteTheme.Notes.paper)
         .foregroundStyle(MarginNoteTheme.Notes.ink)
         .tint(MarginNoteTheme.Notes.teal)
+        .completionPanel(completion)
         .overlayPreferenceValue(MoreAnchor.self) { anchor in
             if store.showingActions, let anchor {
                 GeometryReader { proxy in
@@ -380,10 +382,20 @@ struct ZettelEditor: View {
                     .padding(.horizontal, 6).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)
                     .overlay {
+                        let label = fleeting ? "Quick Note" : project ? "Content" : "Detail"
+                        #if os(macOS)
                         TextEditor(text: $draft.note.body)
                             .scrollContentBackground(.hidden).scrollDisabled(true)
                             .focused($focus, equals: .body)
-                            .accessibilityLabel(fleeting ? "Quick Note" : project ? "Content" : "Detail")
+                            .accessibilityLabel(label)
+                            .background(CompletionProbe(state: completion, database: store.database, owner: draft.id))
+                            .completionSource()
+                        #else
+                        InlineTextEditor(text: $draft.note.body, label: label, size: proseSize, scrolls: false,
+                                         state: completion, database: store.database, owner: draft.id)
+                            .focused($focus, equals: .body)
+                            .completionSource()
+                        #endif
                     }
                     .font(.system(size: proseSize)).lineSpacing(5)
                     .padding(10).background(MarginNoteTheme.raised.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))

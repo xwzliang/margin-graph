@@ -878,6 +878,7 @@ struct Editor: View {
   @State private var expandedImage = false
   @State private var appliedRecognition = false
   private enum WritingField { case title, excerpt, notes }
+  @State private var completion = InlineCompletion()
   @FocusState private var writing: WritingField?
   @State private var deck: UUID?
   @State private var formatter: NoteDraft?
@@ -1072,17 +1073,18 @@ struct Editor: View {
               .accessibilityLabel("Formatted notes")
             }) {
               if (card.richComments ?? []).isEmpty {
-                TextEditor(text: $card.notesText).font(.system(size: 12))
+                InlineTextEditor(text: $card.notesText, label: "Comments & Notes", size: 12, scrolls: true,
+                  state: completion, database: db, owner: card.id)
                   .focused($writing, equals: .notes)
-                  .scrollContentBackground(.hidden)
-                  .accessibilityLabel("Comments & Notes")
+                  .completionSource()
                   .modifier(CardWritingBox(minHeight: 110))
                   .frame(height: 110)
               } else if let inlineDraft, !inlineDraft.readOnly {
-                NoteSurface(draft: inlineDraft) { text in
+                NoteSurface(draft: inlineDraft, completion: completion, database: db) { text in
                   if card.notesText != text { card.notesText = text }
                 }
                 .frame(height: CardEditorLayout.richCommentHeight)
+                .completionSource()
                 .background { CardWritingViewport() }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.4)).allowsHitTesting(false) }
@@ -1231,6 +1233,7 @@ struct Editor: View {
   private var editor: some View {
     NavigationStack {
       editorContent
+      .completionPanel(completion)
       .toolbar {
         if writing != nil {
           ToolbarItemGroup(placement: .keyboard) {
@@ -1250,7 +1253,7 @@ struct Editor: View {
         }
       }
       .sheet(item: $formatter) { draft in
-        FormattedEditor(draft: draft, cancel: cancelEditor, apply: saveEditor)
+        FormattedEditor(draft: draft, database: db, cancel: cancelEditor, apply: saveEditor)
       }
       .onChange(of: wantsInlineComments, initial: true) { _, wanted in
         if wanted {
