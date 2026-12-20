@@ -176,6 +176,9 @@
   label.addEventListener('pointerenter', () => clearTimeout(leaveTimer));
   label.addEventListener('pointerleave', () => onHover(null));
   document.getElementById('open').onclick = () => open(hover);
+  document.getElementById('local').onclick = () => {
+    if (hover) window.webkit.messageHandlers.zettelGraph.postMessage({ type: 'focusNode', id: hover.id });
+  };
   document.getElementById('done').onclick = () => highlight(null);
 
   // Draw priority labels first. Reserve screen rectangles, not world-space
@@ -196,13 +199,27 @@
       const y = p.y + 5 * scale + 12;
       if (y < 8 || y > host.clientHeight - 8 || p.x < 0 || p.x > host.clientWidth) continue;
       const limit = scale >= 1.4 ? 64 : 24;
-      let text = Array.from(n.label.replace(/\s+/g, ' '));
-      text = text.length > limit ? text.slice(0, limit).join('') + '…' : text.join('');
+      const chars = Array.from(n.label.replace(/\s+/g, ' '));
+      const available = host.clientWidth - 16;
+      const measure = count => chars.slice(0, count).join('') + (count < chars.length ? '…' : '');
+      const count = Math.min(limit, chars.length);
+      let text = measure(count);
+      if (ctx.measureText(text).width * scale > available) {
+        let low = 0, high = count;
+        while (low < high) {
+          const mid = Math.ceil((low + high) / 2);
+          if (ctx.measureText(measure(mid)).width * scale <= available) low = mid;
+          else high = mid - 1;
+        }
+        if (!low) continue;
+        text = measure(low);
+      }
       const half = ctx.measureText(text).width * scale / 2 + 5;
-      if (boxes.some(b => Math.abs(y - b.y) < 18 && Math.abs(p.x - b.x) < half + b.half)) continue;
-      boxes.push({ x: p.x, y, half });
+      const x = Math.max(half, Math.min(host.clientWidth - half, p.x));
+      if (boxes.some(b => Math.abs(y - b.y) < 18 && Math.abs(x - b.x) < half + b.half)) continue;
+      boxes.push({ x, y, half });
       ctx.fillStyle = priority(n) >= 2 ? '#fff8dc' : '#cacbe1';
-      ctx.fillText(text, n.x, n.y + 5 + 12 / scale);
+      ctx.fillText(text, n.x + (x - p.x) / scale, n.y + 5 + 12 / scale);
     }
     ctx.restore();
   }

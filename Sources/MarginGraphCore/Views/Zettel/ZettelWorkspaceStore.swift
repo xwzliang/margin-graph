@@ -422,7 +422,26 @@ public final class ZettelWorkspaceStore {
         return index < notes.count ? .note(notes[index]) : .study(excerpts[index - notes.count])
     }
 
-    var showingGraph = false
+    var showingGraph = false {
+        didSet { if !showingGraph { graphCenter = nil } }
+    }
+    private(set) var graphCenter: UUID?
+
+    func focusInGraph(_ id: UUID) {
+        inspector = false
+        showingActions = false
+        graphCenter = id
+        showingGraph = true
+    }
+
+    func linkMention(_ mention: UnlinkedMention) {
+        guard let current = draft, let saved = current.saved, current.study == nil,
+              saved.id == mention.target else { return }
+        run {
+            _ = try record { try database.linkMention(mention, to: saved) }
+            refresh()
+        }
+    }
 
     func presentNew(_ kind: ZettelNoteKind) {
         present(ZettelNote(kind: kind), saved: false)

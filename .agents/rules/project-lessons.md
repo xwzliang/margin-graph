@@ -5536,3 +5536,9 @@ Group a notebook under a same-named document only through its cloud ID and an ex
 - Anchor suggestions to the text view and clamp them inside the keyboard-adjusted editor viewport. A ScrollView or Form cell alone clips the suggestions. Cancel previous snapshot reads when the token changes, and suppress dismissed tokens until the user moves or edits.
 
 For iOS autocomplete tests, exercise the actual priority UIKeyCommand actions in a hosted text view, including normal Return behavior after dismissal. Use simulator UI tests for tapping and layout, and verify that the unfiltered list appears before entering the query. XCTest on iOS 18.1 can drop a synthetic Escape. See [Apple’s key command priority documentation](https://developer.apple.com/documentation/uikit/uikeycommand/wantspriorityoversystembehavior) and the [hardware keyboard session notes](https://github.com/JoshHrach/WWDC-Summaries/blob/main/WWDC2020/02-swiftui-and-ui-frameworks/10109-support-hardware-keyboards-in-your-app.md).
+
+### Keep unlinked mentions separate from graph edges
+
+Use distinct SwiftUI identities for a suggested mention and a backlink in one LazyVStack. Linking moves the same source UUID between those sections. Reusing the ID can leave a stale Link button where a backlink should be, including after Undo. Exercise this transition while Backlinks is selected. Recheck source and target revisions inside the write transaction and keep quotation text and rich comment runs intact.
+
+Compute the local graph from an immutable snapshot. Walk edges in both directions for distance, retain original directed edges between visible nodes, and send only the resulting subgraph to WebKit. Keep the full index for changing depth or choosing another center without reopening SQLite.

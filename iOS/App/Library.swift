@@ -711,6 +711,13 @@ struct MobileApp: App {
                 let target = ZettelNote(kind: .permanent, title: "Seasons shape the migration of swallows",
                                         tags: CommandLine.arguments.contains("-sampleInlineTags") ? ["wiki", "winter"] : [])
                 try fixture.saveZettelNote(target)
+                if CommandLine.arguments.contains("-sampleMentions") {
+                  let source = ZettelNote(kind: .permanent, title: "Coastal winds influence migration patterns",
+                    body: "In the field we saw how seasons shape the migration of swallows.")
+                  try fixture.saveZettelNote(source)
+                  try fixture.saveZettelNote(ZettelNote(kind: .permanent, title: "Storms shape local wind patterns", body: source.orgLink))
+                  try fixture.saveZettelNote(ZettelNote(kind: .permanent, title: "A separate line of research"))
+                }
                 if CommandLine.arguments.contains("-sampleOutline") {
                   let project = ZettelProject(name: "Migration draft")
                   try fixture.saveZettelProject(project)

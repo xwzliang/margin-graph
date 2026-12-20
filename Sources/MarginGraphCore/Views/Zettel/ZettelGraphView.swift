@@ -42,6 +42,18 @@ private struct GraphOptions: Equatable {
 struct ZettelGraphView: View {
     let database: Database
     let revision: Int
+    let initialCenter: UUID?
+    let selection: UUID?
+    @State private var neighborhood: ZettelNeighborhood?
+    @State private var center: UUID?
+    @State private var depth = 0
+
+    private struct Scope: Equatable {
+        let revision: Int
+        let center: UUID?
+        let depth: Int
+        let loaded: Bool
+    }
     let close: () -> Void
     let open: (UUID) -> Void
     @State private var payload: GraphPayload?
@@ -58,7 +70,7 @@ struct ZettelGraphView: View {
                 header(width: proxy.size.width)
                 ZStack {
                     if let payload, let url = ZettelGraphResources.index {
-                        GraphWebView(url: url, payload: payload, options: options, open: open) { result in
+                        GraphWebView(url: url, payload: payload, options: options, open: open, focusNode: focusNode) { result in
                             ready = result != nil
                             failed = !ready
                             if let result { counts = result }
@@ -80,13 +92,69 @@ struct ZettelGraphView: View {
         .onReceive(NotificationCenter.default.publisher(for: .notesFind)) { _ in searching = true }
         #endif
         .task(id: revision) {
+            neighborhood = nil
             do {
-                payload = try await database.zettelRead { reader in
-                    try GraphPayload(reader.zettelGraphDataInSnapshot())
+                let root = center ?? initialCenter ?? selection
+                let index = try await database.zettelRead { reader in
+                    var data = try reader.zettelGraphDataInSnapshot()
+                    if let root, !data.nodes.contains(where: { $0.id == root }) {
+                        // An isolated Study card is absent from the normal vault graph.
+                        let extra = try reader.studyGraphNodes(ids: [root.uuidString])
+                        data = ZettelGraphData(nodes: data.nodes + extra, links: data.links)
+                    }
+                    return ZettelNeighborhood(data)
                 }
+                guard !Task.isCancelled else { return }
+                if center == nil, initialCenter != nil { depth = 1 }
+                center = root.flatMap { index.labels[$0] == nil ? nil : $0 } ?? index.graph.nodes.first?.id
+                neighborhood = index
             } catch {
                 if !Task.isCancelled { failed = true }
             }
+        }
+        .task(id: Scope(revision: revision, center: center, depth: depth, loaded: neighborhood != nil)) {
+            guard let neighborhood else { return }
+            let work = Task.detached(priority: .userInitiated) { [center, depth] in
+                try Task.checkCancellation()
+                return try GraphPayload(neighborhood.data(around: center, hops: depth))
+            }
+            do {
+                let next = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+                guard !Task.isCancelled else { return }
+                payload = next
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+
+    private func focusNode(_ id: UUID) {
+        guard neighborhood?.labels[id] != nil else { return }
+        center = id
+        if depth == 0 { depth = 1 }
+        options.query = ""
+        options.hidden.removeAll()
+        options.connected = false
+        searching = false
+    }
+
+    @ViewBuilder private var depthBar: some View {
+        if let center, let title = neighborhood?.labels[center] {
+            HStack(spacing: 4) {
+                Text(depth == 0 ? "Local Graph" : title)
+                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(.white.opacity(0.85))
+                ForEach([1, 2, 0], id: \.self) { value in
+                    Button {
+                        if value > 0 && depth == 0 { focusNode(center) }
+                        depth = value
+                    } label: {
+                        Text(value == 0 ? "Full" : value == 1 ? "1 hop" : "2 hops")
+                            .frame(minWidth: 54, minHeight: 30)
+                            .background(depth == value ? Color.indigo : .clear, in: Capsule())
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(value == depth ? .isSelected : [])
+                }
+            }.padding(.horizontal, 8).accessibilityElement(children: .contain)
+                .accessibilityLabel("Local Graph")
         }
     }
 
@@ -103,6 +171,7 @@ struct ZettelGraphView: View {
                 if inline { filters }
                 controls
             }
+            depthBar
             if compact {
                 HStack(spacing: 4) {
                     search
@@ -220,6 +289,7 @@ private struct GraphWebView: GraphRepresentable {
     let payload: GraphPayload
     let options: GraphOptions
     let open: (UUID) -> Void
+    let focusNode: (UUID) -> Void
     let loaded: ((Int, Int, Int)?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -307,8 +377,9 @@ private struct GraphWebView: GraphRepresentable {
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, let body = message.body as? [String: String],
-                  body["type"] == "openNode", let raw = body["id"], let id = UUID(uuidString: raw) else { return }
-            parent.open(id)
+                  let raw = body["id"], let id = UUID(uuidString: raw) else { return }
+            if body["type"] == "openNode" { parent.open(id) }
+            if body["type"] == "focusNode" { parent.focusNode(id) }
         }
     }
 }

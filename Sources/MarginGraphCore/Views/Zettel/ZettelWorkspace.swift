@@ -120,6 +120,7 @@ public struct ZettelWorkspace: View {
             .overlay {
                 if showingGraph {
                     ZettelGraphView(database: store.database, revision: store.graphRevision,
+                                    initialCenter: store.graphCenter, selection: store.draft?.saved?.id,
                                     close: { showingGraph = false }) { id in
                         showingGraph = false
                         store.open(id)

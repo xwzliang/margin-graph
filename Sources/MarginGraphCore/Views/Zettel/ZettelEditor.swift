@@ -214,6 +214,9 @@ struct ZettelEditor: View {
                     }
                 }
             }
+            if draft.saved?.canReview == true || draft.study != nil {
+                action("Focus in Graph", "point.3.connected.trianglepath.dotted") { store.focusInGraph(draft.id) }
+            }
             if let id = draft.note.sourceCardId {
                 action("Jump to Source Card", "arrow.up.right.square") { openCard(id) }
             }

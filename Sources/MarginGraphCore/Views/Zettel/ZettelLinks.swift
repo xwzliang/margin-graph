@@ -56,9 +56,17 @@ struct ZettelInspector: View {
     let draft: ZettelDraft
     var drawer = false
     @State private var rows: [ZettelConnection] = []
+    @State private var mentions: [UnlinkedMention] = []
 
     var body: some View {
         VStack(spacing: 0) {
+            if draft.saved?.canReview == true || draft.study != nil {
+                Button { store.focusInGraph(draft.id) } label: {
+                    Label("Focus in Graph", systemImage: "point.3.connected.trianglepath.dotted")
+                        .font(.callout.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
+            }
             Picker("Links", selection: $store.backwards) {
                 Text("Forward Links").tag(false)
                 Text("Backlinks").tag(true)
@@ -96,8 +104,33 @@ struct ZettelInspector: View {
                             .accessibilityIdentifier("noteConnection." + row.id.uuidString)
                         Divider()
                     }
+                    if !mentions.isEmpty {
+                        Text("Unlinked Mentions").notesEyebrow().padding(12)
+                        ForEach(mentions, id: \.rowID) { mention in
+                            VStack(alignment: .leading, spacing: 5) {
+                                Label(mention.title, systemImage: mention.study ? "arrow.triangle.branch" : "note.text")
+                                    .font(.system(size: 14, weight: .medium)).lineLimit(2)
+                                Text(verbatim: mention.snippet).font(.system(size: 13)).lineSpacing(2)
+                                    .lineLimit(4).foregroundStyle(MarginNoteTheme.Notes.muted)
+                                Button { store.linkMention(mention) } label: {
+                                    Label("Link", systemImage: "link").font(.callout.weight(.medium))
+                                        .frame(minHeight: 44).contentShape(Rectangle())
+                                }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
+                                    .accessibilityLabel("Link " + mention.title)
+                            }.padding(.horizontal, 12).padding(.top, 8)
+                            Divider()
+                        }
+                    }
                 }
             }
+        }
+        .task(id: MentionRequest(id: draft.id, updated: draft.saved?.updatedAt, revision: store.graphRevision)) {
+            mentions = []
+            guard draft.study == nil, let saved = draft.saved, saved.canReview else { return }
+            do {
+                let result = try await store.database.zettelRead { try $0.unlinkedMentions(of: saved) }
+                if !Task.isCancelled { mentions = result }
+            } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
         }
         .task(id: Request(id: draft.id, updated: draft.saved?.updatedAt, backwards: store.backwards,
                           body: draft.study == nil ? nil : draft.note.body, revision: store.graphRevision)) {
@@ -111,6 +144,12 @@ struct ZettelInspector: View {
                 if !Task.isCancelled { rows = result }
             } catch { if !Task.isCancelled { store.error = error.localizedDescription } }
         }
+    }
+
+    private struct MentionRequest: Equatable {
+        let id: UUID
+        let updated: Date?
+        let revision: Int
     }
 
     private struct Request: Equatable {

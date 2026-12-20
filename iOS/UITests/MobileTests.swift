@@ -211,6 +211,8 @@ final class MobileTests: XCTestCase {
     XCTAssertTrue(app.webViews.firstMatch.frame.contains(preview.frame))
     captureNotebookShelf("Knowledge graph 2D")
     tap("Clear Graph Search")
+    // Wait for SwiftUI to remove the match controls and restore field focus.
+    XCTAssertTrue(app.buttons["Clear Graph Search"].firstMatch.waitForNonExistence(timeout: 4))
     search.typeText("deepens\n")
     XCTAssertTrue(preview.waitForExistence(timeout: 5))
 
@@ -13838,5 +13840,58 @@ extension MobileTests {
     result.tap()
     XCTAssertTrue((editor.value as? String)?.contains("][River surveys reveal seasonal change]]") == true)
     XCTAssertTrue(app.navigationBars["Edit Card"].exists)
+  }
+}
+
+extension MobileTests {
+  func testUnlinkedMentionsAndLocalGraph() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    func tap(_ title: String) {
+      let button = app.buttons[title].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 7), title + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame) && button.isHittable, title)
+      button.tap()
+    }
+    func check(_ nodes: Int, _ links: Int) {
+      let count = app.staticTexts["\(nodes) nodes · \(links) links"]
+      XCTAssertTrue(count.waitForExistence(timeout: 8), app.debugDescription)
+    }
+    for mode in ["light", "dark"] {
+      app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle",
+        "-sampleZettelConnections", "-sampleMentions", "-TestAppearance", mode]
+      app.launch()
+      XCTAssertTrue(app.buttons["book-Field notes"].firstMatch.waitForExistence(timeout: 10))
+      tap("library-Notes")
+      tap("Permanent")
+      let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Seasons shape the migration of swallows'")).firstMatch
+      XCTAssertTrue(row.waitForExistence(timeout: 5))
+      row.tap()
+      tap("Links Inspector")
+      let link = "Link Coastal winds influence migration patterns"
+      XCTAssertTrue(app.buttons[link].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+      captureNotebookShelf(mode + " unlinked mentions")
+      tap(link)
+      XCTAssertTrue(app.buttons[link].firstMatch.waitForNonExistence(timeout: 5))
+      tap("Backlinks")
+      let backlink = app.buttons.matching(NSPredicate(
+        format: "identifier BEGINSWITH 'noteConnection.' AND label CONTAINS 'Coastal winds'")).firstMatch
+      XCTAssertTrue(backlink.waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertFalse(app.buttons[link].exists)
+      tap("Focus in Graph")
+      check(3, 2)
+      XCTAssertTrue(app.buttons["1 hop"].firstMatch.isSelected)
+      captureNotebookShelf(mode + " local graph")
+      tap("2 hops")
+      check(4, 3)
+      tap("Full")
+      check(5, 3)
+      tap("1 hop")
+      check(3, 2)
+      tap("Close Graph")
+      XCTAssertEqual(app.textFields["Abstract"].firstMatch.value as? String, "Seasons shape the migration of swallows")
+      app.terminate()
+    }
   }
 }
