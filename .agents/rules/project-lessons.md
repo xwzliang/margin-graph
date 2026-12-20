@@ -5518,3 +5518,7 @@ Use the app-wide Info.plist setting for status bar visibility so opening a full-
 ### Keep e-book PDFs readable while replacing an edition
 
 The Mac library syncs the rendered PDF as well as the original e-book. Deleting the active PDF before reflow, or copying directly over it, lets a concurrent OpenCloud pass see a missing or incomplete book. Stage new conversions and cached editions beside the destination, validate the PDF, then rename it into place. Check that a failed conversion leaves the prior bytes and file stamp intact. The sync panel keeps the preceding failure visible during a retry until that pass finishes.
+
+### Keep e-book conversion off the Mac UI thread
+
+Sampling a 477-page EPUB showed the main thread waiting for an external converter on both open and font changes. Serialize editions on the reader actor and check cancellation before publishing. Select the book before loading so navigation still targets it, and use the latest reading position when a reflow completes. A managed PDF with matching document hash, path and layout can open without probing the original network volume. Test offline reopening and profile first open, scrolling, reflow and reopening with an isolated copy.

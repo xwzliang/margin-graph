@@ -158,6 +158,29 @@ public final class EBookConverter: Sendable {
         return nil
     }
 
+    private static func layoutVersion(_ ext: String, _ options: TypographyOptions) -> String {
+        guard MediaDocumentHelper.isReflowableFormat(ext) else { return "v1_fixed" }
+        // Older custom HTML editions were printed at default typography.
+        let customHTML = ["html", "htm", "xhtml", "webarchive"].contains(ext) && options != .default
+        return options.cacheKey + (customHTML ? "_html2" : "")
+    }
+
+    // A managed edition can open without waking a network volume just to
+    // rediscover its source hash. Only trust our own matching layout and path.
+    static func cachedSource(for pdf: URL, md5: String, options: TypographyOptions) -> URL? {
+        guard pdf.lastPathComponent == md5 + ".pdf",
+              pdf.deletingLastPathComponent().standardizedFileURL.path == documentsDirectory().standardizedFileURL.path
+        else { return nil }
+        let stem = pdf.deletingPathExtension()
+        guard let path = try? String(contentsOf: stem.appendingPathExtension("source_path"), encoding: .utf8),
+              path.hasPrefix("/") else { return nil }
+        let source = URL(fileURLWithPath: path, isDirectory: false)
+        guard isSupported(url: source),
+              (try? String(contentsOf: stem.appendingPathExtension("layout_ver"), encoding: .utf8))
+                == layoutVersion(FictionBookPublication.sourceExtension(source), options) else { return nil }
+        return source
+    }
+
     public static func ensureConvertedPDF(for ebookURL: URL, options: TypographyOptions = .default) throws -> ConvertedEBookResult {
         guard FileManager.default.fileExists(atPath: ebookURL.path) else {
             throw EBookConverterError.fileNotFound(ebookURL.path)
@@ -173,9 +196,7 @@ public final class EBookConverter: Sendable {
         let targetPDF = docsDir.appendingPathComponent("\(md5).pdf")
 
         let isReflowable = MediaDocumentHelper.isReflowableFormat(ext)
-        // Older custom HTML editions were cached with the requested key but printed at default typography.
-        let usesCustomHTML = ["html", "htm", "xhtml", "webarchive"].contains(ext) && options != .default
-        let currentLayoutVersion = isReflowable ? options.cacheKey + (usesCustomHTML ? "_html2" : "") : "v1_fixed"
+        let currentLayoutVersion = layoutVersion(ext, options)
         let variantPDF = docsDir.appendingPathComponent("\(md5)_\(currentLayoutVersion).pdf")
         let sidecarVer = targetPDF.deletingPathExtension().appendingPathExtension("layout_ver")
         let sidecarSource = targetPDF.deletingPathExtension().appendingPathExtension("source_path")
@@ -270,6 +291,7 @@ public final class EBookConverter: Sendable {
         guard let doc = PDFDocument(url: staged), doc.pageCount > 0 else {
             throw EBookConverterError.conversionFailed("Conversion produced empty or invalid PDF")
         }
+        try Task.checkCancellation()
         guard rename(staged.path, target.path) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }

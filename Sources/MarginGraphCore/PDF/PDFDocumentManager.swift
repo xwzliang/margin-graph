@@ -3,6 +3,17 @@ import AppKit
 import PDFKit
 import CryptoKit
 
+// Serialize competing layout changes away from AppKit. A cancelled request
+// waiting behind a conversion must never replace a more recent edition.
+public actor EBookReader {
+    public init() {}
+
+    public func open(url: URL, md5: String, options: TypographyOptions? = nil) throws -> PDFDocumentManager {
+        try Task.checkCancellation()
+        return try PDFDocumentManager(url: url, md5: md5, typographyOptions: options)
+    }
+}
+
 public final class PDFDocumentManager: @unchecked Sendable {
     public let url: URL
     public let document: PDFDocument
@@ -21,38 +32,36 @@ public final class PDFDocumentManager: @unchecked Sendable {
     }
 
     public init(url: URL, md5: String? = nil, typographyOptions: TypographyOptions? = nil) throws {
-        let isEBook = MediaDocumentHelper.isEBook(url: url)
         let effectiveURL: URL
         let ebookMD5: String?
         let resolvedOriginalURL: URL?
-
-        if isEBook {
-            let docMD5 = md5 ?? MediaDocumentHelper.computeFileMD5(url: url)
-            let options = typographyOptions ?? TypographyPreferences.shared.options(forDocumentMD5: docMD5)
-            let converted = try EBookConverter.ensureConvertedPDF(for: url, options: options)
+        var cached: PDFDocument?
+        let options = typographyOptions ?? md5.map { TypographyPreferences.shared.options(forDocumentMD5: $0) }
+        if let md5, !md5.isEmpty, let options,
+           let original = EBookConverter.cachedSource(for: url, md5: md5, options: options),
+           let edition = PDFDocument(url: url), edition.pageCount > 0 {
+            effectiveURL = url
+            ebookMD5 = md5
+            resolvedOriginalURL = original
+            self.typographyOptions = options
+            cached = edition
+        } else if let source = MediaDocumentHelper.isEBook(url: url) ? url : MediaDocumentHelper.resolveSourceURL(for: url),
+                  MediaDocumentHelper.isEBook(url: source) {
+            let layout = options ?? TypographyPreferences.shared.options(forDocumentMD5: MediaDocumentHelper.computeFileMD5(url: source))
+            let converted = try EBookConverter.ensureConvertedPDF(for: source, options: layout)
             effectiveURL = converted.pdfURL
             ebookMD5 = converted.md5
-            resolvedOriginalURL = url
-            self.typographyOptions = options
+            resolvedOriginalURL = source
+            self.typographyOptions = layout
         } else {
-            if let source = MediaDocumentHelper.resolveSourceURL(for: url), MediaDocumentHelper.isEBook(url: source) {
-                let docMD5 = md5 ?? MediaDocumentHelper.computeFileMD5(url: source)
-                let options = typographyOptions ?? TypographyPreferences.shared.options(forDocumentMD5: docMD5)
-                let converted = try EBookConverter.ensureConvertedPDF(for: source, options: options)
-                effectiveURL = converted.pdfURL
-                ebookMD5 = converted.md5
-                resolvedOriginalURL = source
-                self.typographyOptions = options
-            } else {
-                effectiveURL = url
-                ebookMD5 = nil
-                resolvedOriginalURL = nil
-                self.typographyOptions = nil
-            }
+            effectiveURL = url
+            ebookMD5 = nil
+            resolvedOriginalURL = nil
+            self.typographyOptions = nil
         }
         self.originalURL = resolvedOriginalURL
 
-        guard let document = PDFDocument(url: effectiveURL) else {
+        guard let document = cached ?? PDFDocument(url: effectiveURL) else {
             throw CocoaError(.fileReadCorruptFile)
         }
         self.url = effectiveURL

@@ -49,6 +49,46 @@ final class EBookConverterTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target), original)
     }
 
+    @MainActor
+    func testReaderOpensManagedEditionOfflineAndChecksLayoutBeforeReuse() async throws {
+        let folder = try XCTUnwrap(testDocsDir)
+        let original = folder.appendingPathComponent("Slow volume.txt")
+        try "Chapter 1: Local reading\nA cached page.".write(to: original, atomically: true, encoding: .utf8)
+        let md5 = MediaDocumentHelper.computeFileMD5(url: original)
+        let reader = EBookReader()
+        let first = try await reader.open(url: original, md5: md5, options: .default)
+        let stamp = try CloudFileStamp(first.url)
+        XCTAssertNil(EBookConverter.cachedSource(for: first.url, md5: md5, options: TypographyOptions(fontSize: 22)))
+        XCTAssertNil(EBookConverter.cachedSource(for: first.url, md5: "a different book", options: .default))
+
+        try FileManager.default.removeItem(at: original)
+        let reopened = try await reader.open(url: first.url, md5: md5, options: .default)
+        XCTAssertEqual(reopened.originalURL?.path, original.path)
+        XCTAssertEqual(reopened.typographyOptions, .default)
+        XCTAssertEqual(reopened.pageCount, first.pageCount)
+        XCTAssertEqual(try CloudFileStamp(first.url), stamp)
+        XCTAssertTrue(reopened.text(onPage: 0).contains("Local reading"))
+    }
+
+    func testCancelledReaderRequestDoesNotReplaceCurrentEdition() async throws {
+        let folder = try XCTUnwrap(testDocsDir)
+        let original = folder.appendingPathComponent("Book.md")
+        try "# Title\nA line of text.".write(to: original, atomically: true, encoding: .utf8)
+        let reader = EBookReader()
+        let md5 = MediaDocumentHelper.computeFileMD5(url: original)
+        let first = try await reader.open(url: original, md5: md5, options: .default)
+        let stamp = try CloudFileStamp(first.url)
+        let request = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await reader.open(url: original, md5: md5, options: TypographyOptions(fontSize: 18))
+        }
+        do {
+            _ = try await request.value
+            XCTFail("Expected the superseded layout to be cancelled")
+        } catch is CancellationError {}
+        XCTAssertEqual(try CloudFileStamp(first.url), stamp)
+    }
+
     func testSupportedExtensionsAndMediaDocumentHelper() {
         let extensions = [
             ("book.epub", "epub", true),

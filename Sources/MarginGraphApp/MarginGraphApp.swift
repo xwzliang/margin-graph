@@ -147,7 +147,16 @@ final class AppModel: ObservableObject {
     @Published var documentCardCounts: [UUID: Int] = [:]
     @Published var selectedTopicID: UUID?
     @Published var studyDocuments: [Document] = []
-    @Published var activeDocument: Document?
+    private let bookReader = EBookReader()
+    private var editionTask: Task<Void, Never>?
+    @Published var activeDocument: Document? {
+        didSet {
+            if oldValue?.id != activeDocument?.id || oldValue?.filePath != activeDocument?.filePath {
+                editionTask?.cancel()
+                editionTask = nil
+            }
+        }
+    }
     @Published var manager: PDFDocumentManager?
     @Published var documentCards: [NoteCard] = []
     @Published var mindMapCards: [NoteCard] = []
@@ -1583,7 +1592,7 @@ final class AppModel: ObservableObject {
 
         reloadLibrary()
         reloadStudySet()
-        switchToDocument(document)
+        switchToDocument(document, prepared: loadedPDFManager)
 
         if let pdfDoc = loadedPDFManager?.document {
             if isNewDocument && !handledHighlightImportMD5s.contains(document.md5) {
@@ -1838,28 +1847,64 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func switchToDocument(_ document: Document, clearSelection: Bool = true) {
+    func switchToDocument(_ document: Document, clearSelection: Bool = true, prepared: PDFDocumentManager? = nil) {
         flushPendingPositions()
         if clearSelection && activeDocument?.id != document.id {
             selectedCardID = nil
             jumpTarget = nil
         }
-        let docType = document.documentType.isEmpty ? MediaDocumentHelper.documentType(for: URL(fileURLWithPath: document.filePath)) : document.documentType
-        if docType == "video" || docType == "audio" {
-            activeDocument = document
-            manager = nil
-            recordDocumentVisit(document)
-            loadBookmarks()
-            reloadDocumentCards()
-            return
-        }
-        guard let loaded = Self.loadPDFManager(for: document) else { return }
+        let url = URL(fileURLWithPath: document.filePath, isDirectory: false)
+        let type = document.documentType.isEmpty ? MediaDocumentHelper.documentType(for: url) : document.documentType
+        let media = type == "video" || type == "audio"
+        let needsEdition = !media && prepared == nil && (type != "pdf" || MediaDocumentHelper.isEBook(url: url))
+        let loaded = prepared ?? (media || needsEdition ? nil : Self.loadPDFManager(for: document))
+        guard media || needsEdition || loaded != nil else { return }
+
+        editionTask?.cancel()
+        editionTask = nil
         activeDocument = document
         manager = loaded
         recordDocumentVisit(document)
         loadBookmarks()
         reloadDocumentCards()
+        if needsEdition { prepareEdition(document, url: url) }
     }
+
+    // Select the document immediately so card jumps, bookmarks and tab changes
+    // still refer to the requested book while its pages are being prepared.
+    private func prepareEdition(_ document: Document, url: URL, options: TypographyOptions? = nil) {
+        editionTask?.cancel()
+        editionTask = Task { [weak self, bookReader, database] in
+            do {
+                if options != nil { try await Task.sleep(for: .milliseconds(180)) }
+                let loaded = try await bookReader.open(url: url, md5: document.md5, options: options)
+                guard !Task.isCancelled, let self, self.database === database,
+                      self.activeDocument?.id == document.id, self.activeDocument?.filePath == document.filePath else { return }
+                if options != nil {
+                    // The user can keep scrolling during conversion. Use the latest position.
+                    let oldPage = self.documentCurrentPage[document.md5] ?? document.lastPageIndex
+                    let oldCount = max(1, self.manager?.pageCount ?? document.totalPages)
+                    let page = min(max(0, loaded.pageCount - 1),
+                                   max(0, Int((Double(oldPage) * Double(loaded.pageCount) / Double(oldCount)).rounded())))
+                    self.updatePDFPosition(md5: document.md5, pageIndex: page, pageOffsetY: 0)
+                    self.activeDocument?.lastPageIndex = page
+                    self.activeDocument?.lastPageOffsetY = 0
+                    self.activeDocument?.totalPages = loaded.pageCount
+                    try? database.updateDocumentPages(id: document.id, pages: loaded.pageCount)
+                }
+                self.manager = loaded
+                self.editionTask = nil
+                self.reloadDocumentCards()
+            } catch {
+                guard !Task.isCancelled, let self, self.database === database,
+                      self.activeDocument?.id == document.id else { return }
+                self.editionTask = nil
+                self.databaseErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    var preparingEdition: Bool { editionTask != nil }
 
     private nonisolated static func loadPDFManager(for document: Document) -> PDFDocumentManager? {
         let url = URL(fileURLWithPath: document.filePath)
@@ -1897,48 +1942,10 @@ final class AppModel: ObservableObject {
     }
 
     func updateTypography(options: TypographyOptions) {
-        guard let doc = activeDocument else { return }
+        guard let doc = activeDocument, let manager else { return }
+        let original = manager.originalURL ?? URL(fileURLWithPath: doc.filePath, isDirectory: false)
         TypographyPreferences.shared.setOptions(options, forDocumentMD5: doc.md5)
-
-        var sourceURL: URL? = nil
-        let directURL = URL(fileURLWithPath: doc.filePath)
-        if MediaDocumentHelper.isEBook(url: directURL) {
-            sourceURL = directURL
-        } else if let sidecarSource = MediaDocumentHelper.resolveSourceURL(for: directURL) {
-            sourceURL = sidecarSource
-        } else if let orig = manager?.originalURL {
-            sourceURL = orig
-        }
-
-        if sourceURL == nil {
-            if let match = try? database.allDocuments().first(where: { $0.md5 == doc.md5 && MediaDocumentHelper.isEBook(url: URL(fileURLWithPath: $0.filePath)) }) {
-                sourceURL = URL(fileURLWithPath: match.filePath)
-            }
-        }
-
-        guard let source = sourceURL else { return }
-
-        let currentIdx = documentCurrentPage[doc.md5] ?? doc.lastPageIndex
-        let oldTotal = max(1, manager?.pageCount ?? doc.totalPages)
-        let progress = Double(currentIdx) / Double(oldTotal)
-
-        do {
-            let converted = try EBookConverter.ensureConvertedPDF(for: source, options: options)
-            guard let newDoc = PDFDocument(url: converted.pdfURL) else { return }
-            let newTotal = newDoc.pageCount
-            let newPage = min(max(0, Int(round(progress * Double(newTotal)))), newTotal - 1)
-
-            let newManager = try PDFDocumentManager(url: source, md5: doc.md5, typographyOptions: options)
-            self.manager = newManager
-            self.documentCurrentPage[doc.md5] = newPage
-            self.activeDocument?.totalPages = newTotal
-            self.activeDocument?.lastPageIndex = newPage
-            try? database.updateDocumentPages(id: doc.id, pages: newTotal)
-            try? database.updateDocumentPosition(id: doc.id, pageIndex: newPage, pageOffsetY: 0.0)
-            self.reloadDocumentCards()
-        } catch {
-            print("Failed to re-convert with typography options: \(error)")
-        }
+        prepareEdition(doc, url: original, options: options)
     }
 
     func createVideoExcerptCard(startTime: Double, endTime: Double, title: String) {
@@ -3722,6 +3729,17 @@ struct StudyWorkspaceView: View {
                 onCleanPageNumbers: { [weak model] in model?.cleanExistingNotePageNumbers() },
                 onOpenBibliography: { bibliographyDocument = model.activeDocument }
             )
+        } else if let doc = model.activeDocument, !doc.isMedia {
+            VStack(spacing: 12) {
+                readerNavigation
+                if model.preparingEdition {
+                    ProgressView("Opening “\(doc.title)”…")
+                } else {
+                    Text("Couldn’t open “\(doc.title)”")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(MarginNoteTheme.control)
         } else if let doc = model.activeDocument, doc.documentType == "video" || doc.documentType == "audio" {
             MediaPlaybackContainerView(
                 document: doc,
