@@ -1774,7 +1774,7 @@ struct Reader: View {
     @Bindable var filter = mapSearch
     let matches = filter.matches(in: displayed)
     return NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText, editingPage: jump,
-                      drawing: ink != nil,
+                      drawing: ink != nil, closeTransientMenu: closeMenu,
                       allowViewShortcuts: mapPosition.titleCard == nil && !mapPosition.selecting
                         && !mapPosition.arranging && mapSearch.panel == nil && editing == nil,
                       revealSource: revealSource,
@@ -1793,6 +1793,16 @@ struct Reader: View {
         if search && pages.view.document != nil { findBar }
         if showControls && !books.isEmpty { documentTabs.disabled(ink != nil) }
         reader(wide: wide, split: layout.both)
+          .background {
+            if pages.view.document != nil, UIDevice.current.userInterfaceIdiom == .pad {
+              PencilTools(pdf: pages.view) { preference in
+                guard InkSession.supports(preference), !capturingImage, !findingText,
+                      menuAnchor == nil, !jump, !store.busy, !store.cloud.presented else { return }
+                if let ink { ink.pencil(preference) }
+                else { openInk(.pen) }
+              }
+            }
+          }
           .overlay {
             if paneMenu == .appearance, let appearancePreview {
               BookLayoutPreview(edition: appearancePreview, original: pages.view, position: appearancePosition)
@@ -3128,6 +3138,7 @@ struct Reader: View {
   @discardableResult private func insertCapture(_ card: NoteCard) throws -> NoteCard {
     let edit = try MapNoteCreation(card: card, layer: layer).insert(in: db)
     mapHistory.record(edit)
+    MobileFeedback.saved()
     try refresh()
     return edit.card
   }
@@ -3342,6 +3353,7 @@ struct Reader: View {
         card.highlightPicHash = poster
         let creation = try MapNoteCreation(card: card, layer: targetLayer).insert(in: database, attachedTo: book)
         mapHistory.record(creation)
+        MobileFeedback.saved()
         try refresh()
         if pages.book?.id == book.id {
           focusMapCard(creation.card.id)
@@ -3724,6 +3736,7 @@ struct Reader: View {
         excerpt.colorIndex = index
         let creation = try MapNoteCreation(card: excerpt, layer: layer).insert(in: db)
         mapHistory.record(creation)
+        MobileFeedback.saved()
         pages.view.clearSelection()
         try refresh()
         showSaved(creation.card)

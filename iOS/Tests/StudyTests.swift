@@ -8,6 +8,59 @@ import XCTest
 @testable import MarginGraph
 
 final class StudyTests: XCTestCase {
+  @MainActor func testShortcutCaptureAndDelivery() throws {
+    let store = Store()
+    let db = try Database(inMemory: true)
+    store.db = db
+    let start = ContinuousClock.now
+    let id = try store.captureThought("潮汐\n#river")
+    XCTAssertLessThan(start.duration(to: .now), .seconds(1))
+    let captured = try XCTUnwrap(db.getZettelNote(id: id))
+    XCTAssertEqual(captured.kind, .fleeting)
+    XCTAssertEqual(captured.body, "潮汐\n#river")
+    XCTAssertEqual(store.capturedThought, id)
+    XCTAssertThrowsError(try store.captureThought("\n\t"))
+    store.busy = true
+    XCTAssertThrowsError(try store.captureThought("Wrong library"))
+    XCTAssertEqual(try db.allZettelNotes().count, 1)
+    store.route(.search("河"))
+    XCTAssertEqual(store.shortcut?.destination, .search("河"))
+    XCTAssertEqual(store.shortcut?.library, store.library.id)
+    let first = store.shortcut
+    store.route(.search("河"))
+    XCTAssertNotEqual(first?.id, store.shortcut?.id)
+    store.db = nil
+    store.route(.due)
+    XCTAssertNil(store.shortcut?.library)
+    XCTAssertEqual(store.shortcut?.destination, .due)
+  }
+
+  @MainActor func testPencilToolPreferences() throws {
+    let pages = Pages()
+    let ink = InkSession(pages: pages, tool: .marker)
+    ink.pencil(.switchEraser)
+    XCTAssertEqual(ink.tool, .erase)
+    ink.pencil(.switchEraser)
+    XCTAssertEqual(ink.tool, .marker)
+    ink.select(.pen)
+    ink.pencil(.switchPrevious)
+    XCTAssertEqual(ink.tool, .marker)
+    ink.pencil(.ignore)
+    XCTAssertEqual(ink.tool, .marker)
+    ink.pencil(.showColorPalette)
+    XCTAssertFalse(ink.showsPalette)
+    if #available(iOS 17.5, *) {
+      ink.pencil(.showContextualPalette)
+      XCTAssertTrue(ink.showsPalette)
+      ink.pencil(.runSystemShortcut)
+      XCTAssertEqual(ink.tool, .marker)
+    }
+    ink.saving = true
+    ink.pencil(.switchEraser)
+    XCTAssertEqual(ink.tool, .marker)
+    XCTAssertFalse(ink.hasChanges)
+  }
+
   @MainActor func testInlineCompletionKeyboard() async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let previous = scene.keyWindow

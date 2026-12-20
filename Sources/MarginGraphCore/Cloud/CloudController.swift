@@ -401,6 +401,10 @@ final class CloudController {
         } catch { self.error = message(error) }
     }
 
+    func isBound(to database: Database, space: CloudLibrarySpace) -> Bool {
+        db === database && boundSpace == space && engine != nil
+    }
+
     func changeSpace() { choosingSpace = true }
 
     func refreshSpaces() async {

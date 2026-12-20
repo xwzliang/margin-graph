@@ -256,7 +256,7 @@ struct ShelfGrid<Content: View>: View {
             content()
           }.padding(.horizontal, margin).padding(.top, topPadding).padding(.bottom, ShelfLayout.padding - footerInset)
         }
-      }
+      }.modifier(PullToSync())
     }.background(MarginNoteTheme.shelfBackground)
   }
 }

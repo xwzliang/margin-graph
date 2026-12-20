@@ -9,6 +9,11 @@ public struct ZettelWorkspace: View {
     @State private var menu: NotesMenu?
     @State private var browsing = false
     @State private var selection = NoteSelection()
+    #if os(iOS)
+    @State private var tagging: ZettelListItem?
+    @State private var tagText = ""
+    @State private var receipt: (id: UUID, message: String)?
+    #endif
     @State private var exporting = false
     @State private var health = false
 
@@ -549,28 +554,82 @@ public struct ZettelWorkspace: View {
     #endif
 
     private var listContent: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if !store.searching && store.mode == .fleeting { Text("Quick Notes").font(.headline).padding(14) }
-                if !store.loaded {
-                    ProgressView().frame(maxWidth: .infinity).padding()
-                } else if store.mixedList ? store.results.isEmpty : store.notes.isEmpty {
-                    let filtering = store.tag != nil || store.searching || !store.query.isEmpty
-                    VStack(spacing: 8) {
-                        Image(systemName: filtering ? "magnifyingglass" : store.mode.icon).font(.title3)
-                        Text(filtering ? "No matches" : store.mode == .fleeting ? "No quick notes yet" : "No notes yet").font(.callout.weight(.medium))
-                    }.frame(maxWidth: .infinity).padding(.vertical, 28).foregroundStyle(MarginNoteTheme.Notes.muted)
+        Group {
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                List {
+                    listRows
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                 }
-                if store.mixedList {
-                    ForEach(store.results) { item in row(item) }
-                    loadMore
-                } else {
-                    ForEach(store.notes) { note in row(.note(note)) }
-                    if store.mode == .fleeting { readingExcerpts } else { loadMore }
+                .listStyle(.plain).scrollContentBackground(.hidden)
+                .environment(\.defaultMinListRowHeight, 0)
+                .safeAreaInset(edge: .bottom) { undoBanner }
+                .alert("Add Tags", isPresented: Binding(get: { tagging != nil }, set: { if !$0 { tagging = nil } }),
+                       presenting: tagging) { item in
+                    TextField("Tags separated by commas", text: $tagText).textInputAutocapitalization(.never)
+                    Button("Cancel", role: .cancel) {}
+                    Button("Add") { apply(.tag(tagText, remove: false), item, "Tags added") }
                 }
-            }
+            } else { scrollingRows }
+            #else
+            scrollingRows
+            #endif
         }.id([store.mode.rawValue, store.globalQuery, store.query, store.tag ?? "", store.sort.rawValue])
     }
+
+    private var scrollingRows: some View {
+        ScrollView { LazyVStack(alignment: .leading, spacing: 0) { listRows } }
+    }
+
+    @ViewBuilder private var listRows: some View {
+        if !store.searching && store.mode == .fleeting { Text("Quick Notes").font(.headline).padding(14) }
+        if !store.loaded {
+            ProgressView().frame(maxWidth: .infinity).padding()
+        } else if store.mixedList ? store.results.isEmpty : store.notes.isEmpty {
+            let filtering = store.tag != nil || store.searching || !store.query.isEmpty
+            VStack(spacing: 8) {
+                Image(systemName: filtering ? "magnifyingglass" : store.mode.icon).font(.title3)
+                Text(filtering ? "No matches" : store.mode == .fleeting ? "No quick notes yet" : "No notes yet").font(.callout.weight(.medium))
+            }.frame(maxWidth: .infinity).padding(.vertical, 28).foregroundStyle(MarginNoteTheme.Notes.muted)
+        }
+        if store.mixedList {
+            ForEach(store.results) { item in row(item) }
+            loadMore
+        } else {
+            ForEach(store.notes) { note in row(.note(note)) }
+            if store.mode == .fleeting { readingExcerpts } else { loadMore }
+        }
+    }
+
+    #if os(iOS)
+    private func apply(_ action: NoteBatch, _ item: ZettelListItem, _ message: String) {
+        store.run {
+            try store.performBatch(action, items: [item])
+            receipt = (store.undoRevision, message)
+        }
+    }
+
+    @ViewBuilder private var undoBanner: some View {
+        if let receipt, receipt.id == store.undoRevision {
+            HStack(spacing: 8) {
+                Text(receipt.message).font(.callout)
+                Spacer(minLength: 0)
+                Button("Undo") {
+                    store.undo(ifCurrent: receipt.id)
+                    self.receipt = nil
+                }.frame(minWidth: 52, minHeight: 44).accessibilityIdentifier("swipe.undo")
+            }
+            .padding(.horizontal, 12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .padding(8)
+            .task(id: receipt.id) {
+                do { try await Task.sleep(for: .seconds(6)) } catch { return }
+                if self.receipt?.id == receipt.id { self.receipt = nil }
+            }
+        }
+    }
+    #endif
 
     @ViewBuilder private var loadMore: some View {
         if let offset = store.nextExcerpt {
@@ -661,6 +720,33 @@ public struct ZettelWorkspace: View {
                 }.padding(.horizontal, 14)
             }
         }.id(item.id)
+        #if os(iOS)
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if !selection.active {
+                if study == nil && note.canReview {
+                    Button { apply(.review, item, "Enrolled in Review") } label: {
+                        Label("Review", systemImage: "rectangle.stack")
+                    }.buttonStyle(.automatic).tint(MarginNoteTheme.Notes.teal)
+                }
+                let marked = note.tags.contains { VaultTag.clean($0).lowercased() == "bookmark" }
+                Button {
+                    apply(.tag("bookmark", remove: marked), item, marked ? "Bookmark removed" : "Bookmarked")
+                } label: {
+                    Label(marked ? "Unbookmark" : "Bookmark", systemImage: marked ? "bookmark.slash" : "bookmark")
+                }.buttonStyle(.automatic).tint(.blue)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !selection.active {
+                Button(role: .destructive) {
+                    apply(.delete, item, study == nil ? "Note deleted" : "Study card deleted")
+                } label: { Label("Delete", systemImage: "trash") }.buttonStyle(.automatic).tint(.red)
+                Button { tagText = ""; tagging = item } label: {
+                    Label("Tag", systemImage: "tag")
+                }.buttonStyle(.automatic).tint(MarginNoteTheme.Notes.teal)
+            }
+        }
+        #endif
     }
 
     private func newButton(_ title: String, action: @escaping () -> Void) -> some View {

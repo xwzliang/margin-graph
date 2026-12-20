@@ -233,12 +233,15 @@ struct NotebookNavigation: ViewModifier {
   let mountedLibrary: UUID?
   let folder: UUID?
   let blocked: Bool
+  let receivesShortcuts: Bool
+  let openShortcut: (ShelfShortcut) -> Void
+  @Environment(\.scenePhase) private var phase
   let openFile: (URL, UUID?) -> Void
   let openZettel: (UUID) -> Void
   let open: (NavigationPath) -> Void
 
   private var available: Bool {
-    mountedLibrary == store.library.id && store.db != nil && !store.busy && store.error == nil
+    mountedLibrary == store.library.id && store.db != nil && !store.busy && store.error == nil && !store.cloud.presented
       && !blocked && dismissShelfMenu == nil && !checkingAnnotations && !managingLibraries && !choosingDestination && !pickingDocuments
   }
 
@@ -310,6 +313,23 @@ struct NotebookNavigation: ViewModifier {
         guard url.isFileURL || url.scheme?.lowercased() == "margin-graph" else { return }
         // A cold launch may deliver the URL before the startup library opens.
         pending.append(Request(url: url, library: store.db == nil ? nil : store.library.id, folder: folder))
+      }
+      // Only the library scene consumes foreground shortcuts. Keep reader
+      // drafts and sheets intact, even for a delivery during a transition.
+      .task(id: receivesShortcuts && available && !suspended && ready == nil && phase == .active
+            ? store.shortcut?.id : nil) {
+        guard receivesShortcuts, available, !suspended, ready == nil, phase == .active,
+              let request = store.shortcut else { return }
+        while !Task.isCancelled {
+          if let root = probe.view?.window?.rootViewController,
+             root.presentedViewController == nil, root.transitionCoordinator == nil {
+            guard store.shortcut?.id == request.id else { return }
+            store.shortcut = nil
+            if request.library == nil || request.library == store.library.id { openShortcut(request) }
+            return
+          }
+          do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+        }
       }
       .task(id: ready) {
         guard let delivery = ready else { return }

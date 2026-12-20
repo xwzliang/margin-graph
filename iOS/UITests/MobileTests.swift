@@ -15,6 +15,106 @@ final class MobileTests: XCTestCase {
     }
   }
 
+  func testAppShortcutDestinations() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = ["-isolatedStudyTest", "-emptyShelf", "-sampleThoughtIntent", "-TestAppearance", "light"]
+    app.launch()
+    let match = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'zettelMatch.'")).firstMatch
+    XCTAssertTrue(match.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(match.label.contains("tidal observation"), match.label)
+    XCTAssertTrue(match.isHittable && app.frame.contains(match.frame))
+    captureNotebookShelf("Shortcut search")
+    app.terminate()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleReview", "-sampleDueIntent", "-TestAppearance", "dark"]
+    app.launch()
+    let review = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Review library'")).firstMatch
+    XCTAssertTrue(review.waitForExistence(timeout: 10), app.debugDescription)
+    captureNotebookShelf("Shortcut reviews")
+    review.tap()
+    XCTAssertTrue(app.buttons["Show Answer"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+  }
+
+  func testNotesRowSwipesAndUndo() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), name + app.debugDescription)
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name + app.debugDescription)
+      button.tap()
+    }
+    for mode in ["light", "dark"] {
+      app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle",
+                             "-sampleZettelConnections", "-TestAppearance", mode]
+      app.launch()
+      tap("library-Notes")
+      tap("Literature")
+      let river = app.buttons.matching(NSPredicate(format: "label CONTAINS 'River surveys reveal'")).firstMatch
+      XCTAssertTrue(river.waitForExistence(timeout: 8), app.debugDescription)
+      if UIDevice.current.userInterfaceIdiom == .phone {
+        river.swipeRight()
+        captureNotebookShelf(mode + " swipe leading")
+        tap("Bookmark")
+        XCTAssertTrue(app.buttons["#bookmark"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        tap("swipe.undo")
+        XCTAssertTrue(app.buttons["#bookmark"].firstMatch.waitForNonExistence(timeout: 4))
+        river.swipeLeft()
+        tap("Tag")
+        let alert = app.alerts["Add Tags"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.textFields.firstMatch.typeText("tidal")
+        alert.buttons["Add"].tap()
+        XCTAssertTrue(app.buttons["#tidal"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        river.swipeLeft()
+        captureNotebookShelf(mode + " swipe trailing")
+        tap("Delete")
+        XCTAssertTrue(river.waitForNonExistence(timeout: 4))
+        captureNotebookShelf(mode + " swipe undo")
+        tap("swipe.undo")
+        XCTAssertTrue(river.waitForExistence(timeout: 4))
+        river.swipeRight()
+        let review = app.buttons.matching(NSPredicate(format: "label == 'Review' AND identifier != 'library-Review'")).firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 4), app.debugDescription)
+        review.tap()
+        XCTAssertTrue(app.staticTexts["Enrolled in Review"].waitForExistence(timeout: 4))
+        tap("library-Review")
+        XCTAssertTrue(app.buttons["review.zettel"].waitForExistence(timeout: 5))
+      } else {
+        river.tap()
+        XCTAssertTrue(app.textFields["Abstract"].firstMatch.waitForExistence(timeout: 5))
+        captureNotebookShelf(mode + " wide Notes")
+      }
+      app.terminate()
+    }
+  }
+
+  func testPullToSyncTestingShelf() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleShelfFolders", "-cloudPickerTest"]
+    app.launch()
+    let options = app.buttons["Cloud options for Field notes"].firstMatch
+    XCTAssertTrue(options.waitForExistence(timeout: 10))
+    options.tap()
+    app.buttons["testing"].tap()
+    XCTAssertTrue(app.staticTexts["Cloud Library: testing"].waitForExistence(timeout: 6))
+    app.buttons["Done"].tap()
+    XCTAssertTrue(options.waitForExistence(timeout: 5))
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.27))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.84))
+    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.25)
+    if !app.staticTexts["Sync complete"].waitForExistence(timeout: 5) {
+      options.tap()
+      app.buttons["Sync health"].firstMatch.tap()
+      XCTFail(app.debugDescription)
+    }
+    captureNotebookShelf("Pull to sync")
+  }
+
   func testShelfShortcutsAndCleanNoteRows() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
@@ -12041,7 +12141,10 @@ extension MobileTests {
       let bounds = panel.frame
       XCTAssertTrue(app.frame.contains(bounds))
       XCTAssertEqual(bounds.width, width, accuracy: 1)
-      XCTAssertLessThan(bounds.height, labels.contains("Continuous Scroll") ? 440 : 270)
+      // Each 32-point action has two points of spacing. Budget the
+      // section heading, separators and outer padding independently.
+      let chrome: CGFloat = labels.contains("Continuous Scroll") ? 60 : 48
+      XCTAssertLessThanOrEqual(bounds.height, CGFloat(labels.count) * 34 + chrome)
       XCTAssertGreaterThanOrEqual(bounds.minX, pane.minX)
       XCTAssertLessThanOrEqual(bounds.maxX, pane.maxX)
       var previous = bounds.minY
@@ -12054,7 +12157,8 @@ extension MobileTests {
       }
     }
     button("Document Options").tap()
-    let primary = ["Continuous Scroll", "Single Page", "Import PDF Highlights…", "Replace PDF…", "More document actions"]
+    let primary = ["Continuous Scroll", "Single Page", "Capture Image + OCR", "Export Annotated PDF…",
+                   "Import PDF Highlights…", "Replace PDF…", "More document actions"]
     let modes = ["Document Only (1-View)", "Split View (2-View)", "Three View (3-View)", "MindMap Only"]
     checkMenu(modes + primary + (tablet ? [] : ["Notebook Settings"]), in: document, width: 218)
     XCTAssertTrue(button(tablet ? "Split View (2-View)" : "Document Only (1-View)").isSelected)
@@ -12091,7 +12195,7 @@ extension MobileTests {
     button("Search MindMap").tap()
     button("Notebook Settings").tap()
     checkMenu(["Document Only (1-View)", "Split View (2-View)", "Three View (3-View)",
-               "MindMap Only", "Review Flashcards", "More notebook actions"], in: study, width: 218)
+               "MindMap Only", "Review Flashcards", "Quick Fleeting Capture", "More notebook actions"], in: study, width: 218)
     XCTAssertTrue(button(tablet ? "Split View (2-View)" : "MindMap Only").isSelected)
     capture("Study settings panel")
     let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.75))
@@ -12355,6 +12459,41 @@ extension MobileTests {
     XCTAssertFalse(match.exists)
   }
 
+  func testResizeReleasesTransientMenus() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let app = XCUIApplication()
+    device.orientation = .landscapeLeft
+    app.launchArguments = ["-isolatedStudyTest", "-sampleMapText"]
+    app.launch()
+    let book = app.buttons["book-Field notes"]
+    XCTAssertTrue(book.waitForExistence(timeout: 10))
+    book.tap()
+    let initiallySplit = app.buttons["Resize panes"].firstMatch
+    XCTAssertTrue(initiallySplit.waitForExistence(timeout: 8), app.debugDescription)
+    notebookSetting("Three View (3-View)", in: app)
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertTrue(app.textFields["Search notes or #tag"].waitForExistence(timeout: 6))
+    }
+    openNotebookSettings(app)
+    let menu = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+    XCTAssertTrue(app.frame.contains(menu.frame))
+    device.orientation = .portrait
+    XCTAssertTrue(menu.waitForNonExistence(timeout: 6), app.debugDescription)
+    let settings = app.buttons["Notebook Settings"].firstMatch
+    XCTAssertTrue(settings.waitForExistence(timeout: 6))
+    XCTAssertTrue(settings.isHittable && app.frame.contains(settings.frame))
+    captureNotebookShelf("Resized notebook")
+    device.orientation = .landscapeLeft
+    let document = app.buttons["Document Options"].firstMatch
+    XCTAssertTrue(document.waitForExistence(timeout: 6))
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertTrue(app.textFields["Search notes or #tag"].waitForExistence(timeout: 6))
+    }
+    XCTAssertTrue(document.isHittable && app.frame.contains(document.frame))
+    captureNotebookShelf("Restored notebook")
+  }
+
   func testThreeViewAdaptsAndRestoresOutline() {
     continueAfterFailure = false
     let device = XCUIDevice.shared
@@ -12368,6 +12507,9 @@ extension MobileTests {
     let book = app.buttons["book-Field notes"]
     XCTAssertTrue(book.waitForExistence(timeout: 10))
     book.tap()
+    if tablet {
+      XCTAssertTrue(app.buttons["Resize panes"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+    }
     notebookSetting("Three View (3-View)", in: app)
     let search = app.textFields["Search notes or #tag"]
     let settings = app.buttons["Notebook Settings"].firstMatch

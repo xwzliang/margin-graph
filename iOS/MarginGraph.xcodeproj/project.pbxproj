@@ -188,6 +188,7 @@
 		CF00D0C00000000000000001 /* WordPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF00D0C00000000000000002 /* WordPublication.swift */; };
 		AD2C7934BDEC4150AEE4170F /* MapDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */; };
 		2CDA0A0409264901A59CC635 /* MapKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E640F01D9B31409BA24927CA /* MapKeyboard.swift */; };
+		B76105525AD84CF69F76D73C /* MobileActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6BADEF4B7E34ABD90D95932 /* MobileActions.swift */; };
 		17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5185D85647492E88AB84F0 /* Review.swift */; };
 		75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27F9504C0AD420DA38F6F7A /* Ink.swift */; };
 		64C9120BBAB04017A8EB3217 /* PDFTextBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64C9120BBAB04017A8EB3218 /* PDFTextBox.swift */; };
@@ -277,6 +278,7 @@
 		CF00D0C00000000000000002 /* WordPublication.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WordPublication.swift; path = App/WordPublication.swift; sourceTree = "<group>"; };
 		ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapDrag.swift; path = App/MapDrag.swift; sourceTree = "<group>"; };
 		E640F01D9B31409BA24927CA /* MapKeyboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MapKeyboard.swift; path = App/MapKeyboard.swift; sourceTree = "<group>"; };
+		A6BADEF4B7E34ABD90D95932 /* MobileActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MobileActions.swift; path = App/MobileActions.swift; sourceTree = "<group>"; };
 		EB5185D85647492E88AB84F0 /* Review.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Review.swift; path = App/Review.swift; sourceTree = "<group>"; };
 		C27F9504C0AD420DA38F6F7A /* Ink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Ink.swift; path = App/Ink.swift; sourceTree = "<group>"; };
 		64C9120BBAB04017A8EB3218 /* PDFTextBox.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFTextBox.swift; path = App/PDFTextBox.swift; sourceTree = "<group>"; };
@@ -534,6 +536,7 @@
 				CF00D0C00000000000000002 /* WordPublication.swift */,
 				ACD9CE8424B04D47BEDBB4BA /* MapDrag.swift */,
 				E640F01D9B31409BA24927CA /* MapKeyboard.swift */,
+				A6BADEF4B7E34ABD90D95932 /* MobileActions.swift */,
 				EB5185D85647492E88AB84F0 /* Review.swift */,
 				C27F9504C0AD420DA38F6F7A /* Ink.swift */,
 				64C9120BBAB04017A8EB3218 /* PDFTextBox.swift */,
@@ -931,6 +934,7 @@
 				CF00D0C00000000000000001 /* WordPublication.swift in Sources */,
 				AD2C7934BDEC4150AEE4170F /* MapDrag.swift in Sources */,
 				2CDA0A0409264901A59CC635 /* MapKeyboard.swift in Sources */,
+				B76105525AD84CF69F76D73C /* MobileActions.swift in Sources */,
 				17AAF34973FD4D40AFA6A545 /* Review.swift in Sources */,
 				75A017E25A1746D88A4C5AEF /* Ink.swift in Sources */,
 				64C9120BBAB04017A8EB3217 /* PDFTextBox.swift in Sources */,

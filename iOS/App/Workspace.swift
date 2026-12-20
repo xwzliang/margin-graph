@@ -374,6 +374,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   var findingText: FocusState<Bool>.Binding
   var editingPage: Bool
   var drawing = false
+  let closeTransientMenu: () -> Void
   var allowViewShortcuts = true
   let revealSource: Int
   @State var showWide = true
@@ -550,6 +551,12 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         }
         .allowsHitTesting(menuAnchor != nil)
       }
+      // When shrinking hides a pane, its menu can lose its anchor while
+      // continuing to disable input. Keep the mode and preferred sizes intact.
+      .onChange(of: [wide, tall, outlineSplit.width(outlineWidth) > 0]) { _, _ in
+        if menuAnchor != nil { closeTransientMenu() }
+        if sidebarWidth > 0 { compactOutline = false }
+      }
       .onChange(of: current) { _, value in
         if value != "Read" { lastStudy = value }
       }
@@ -693,6 +700,9 @@ struct NotebookToolbar<Content: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .frame(height: MarginNoteTheme.topToolbarHeight)
+    // The system multitasking control can intercept taps on the adjacent
+    // Settings and Hand controls at the split, even with status bars hidden.
+    .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 12 : 0)
     .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.headerBarBackground)
     .overlay(alignment: .bottom) {
       Rectangle().fill(scheme == .dark ? Color(uiColor: .separator) : MarginNoteTheme.separatorColor).frame(height: 0.5)
@@ -766,7 +776,8 @@ struct PaneTool: View {
         .background(highlight, in: RoundedRectangle(cornerRadius: 4))
         .frame(width: width, height: MarginNoteTheme.topToolbarHeight)
         .contentShape(Rectangle())
-    }.accessibilityLabel(title).accessibilityIdentifier(title)
+    }.hoverEffect(.highlight)
+      .accessibilityLabel(title).accessibilityIdentifier(title)
       .accessibilityAddTraits(selected ? .isSelected : []).help(title)
   }
 }

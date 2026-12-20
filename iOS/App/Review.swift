@@ -139,6 +139,7 @@ struct StudySchedule: Sendable {
 
 
 struct ReviewLibrary: View {
+  @Environment(\.reviewWorkspace) private var notes
   @EnvironmentObject var store: Store
   @Environment(\.scenePhase) private var phase
   @State private var schedule: StudySchedule?
@@ -179,6 +180,7 @@ struct ReviewLibrary: View {
         Text(failure).foregroundStyle(.red)
       } else if let schedule {
         let due = schedule.due(schedule.ids)
+        if let notes, query.isEmpty { ZettelReviewDeck(store: notes) }
         Section {
           NavigationLink {
             Review()
@@ -324,6 +326,7 @@ struct Review: View {
       let change = try ReviewChange.apply(
         rating, card: card.id, group: deck ?? card.topicId, db: db, deck: deck)
       try advance(change, db: db)
+      MobileFeedback.saved()
     } catch { self.error = error.localizedDescription }
   }
   private func pause(_ action: ReviewPause) {

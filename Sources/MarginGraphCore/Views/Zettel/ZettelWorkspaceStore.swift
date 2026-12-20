@@ -175,6 +175,13 @@ public final class ZettelWorkspaceStore {
     var mixedList: Bool { searching || mode == .literature }
     var supportsInspector: Bool { draft?.study != nil || draft?.note.kind != .fleeting }
     private var history = ZettelUndoStack()
+    private(set) var undoRevision = UUID()
+
+    func undo(ifCurrent revision: UUID) {
+        guard revision == undoRevision else { return }
+        undo()
+    }
+
     var canUndo: Bool { !history.undo.isEmpty }
     var canRedo: Bool { !history.redo.isEmpty }
     var undoTitle: String { history.undo.last.map { "Undo " + $0.name } ?? "Undo" }
@@ -703,6 +710,7 @@ public final class ZettelWorkspaceStore {
     }
 
     private func publish(_ change: ZettelChange, forward: Bool) {
+        undoRevision = UUID()
         for entry in change.entries {
             let target = forward ? entry.after : entry.before
             if let card = target.card?.card { onCardUpdated?(card) }

@@ -40,6 +40,7 @@ struct ShelfButtonStyle: ButtonStyle {
     .frame(minWidth: 44, maxWidth: interval == nil ? nil : .infinity, minHeight: 44)
     .contentShape(Rectangle())
     .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.65 : 1)
+    .hoverEffect(.highlight)
   }
 }
 
@@ -54,7 +55,7 @@ struct NotebookWindow: Hashable, Codable {
 
 @main
 struct MobileApp: App {
-  @StateObject private var store = Store()
+  @StateObject private var store = Store.shared
   @Environment(\.scenePhase) private var phase
 
   var body: some Scene {
@@ -72,7 +73,25 @@ struct MobileApp: App {
     Shelf(window: window).environmentObject(store).tint(MarginNoteTheme.Notes.teal)
       .preferredColorScheme(MarginNoteTheme.testAppearance)
       .persistentSystemOverlays(.hidden)
-      .task { if store.db == nil { store.start() } }
+      .task {
+        if store.db == nil { store.start() }
+        #if DEBUG
+        if LibraryStorage.current.isolated, window == nil {
+          do {
+            if CommandLine.arguments.contains("-sampleThoughtIntent") {
+              let capture = CaptureThoughtIntent()
+              capture.thought = "Record a tidal observation"
+              _ = try await capture.perform()
+              let search = SearchLibraryIntent()
+              search.query = "tidal observation"
+              _ = try await search.perform()
+            } else if CommandLine.arguments.contains("-sampleDueIntent") {
+              _ = try await OpenDueIntent().perform()
+            }
+          } catch { store.error = error.localizedDescription }
+        }
+        #endif
+      }
       .task(id: "\(store.db.map { ObjectIdentifier($0) }.debugDescription)-\(store.busy)-\(phase)-\(store.library.name)") {
         guard phase == .active, !store.busy else { return }
         store.attachCloud()
@@ -90,6 +109,9 @@ struct MobileApp: App {
 }
 
 @MainActor final class Store: ObservableObject {
+  static let shared = Store()
+  @Published var shortcut: ShelfShortcut?
+  @Published var capturedThought: UUID?
   static let refreshID = "com.broliang.MarginGraph.refresh"
   let cloud = CloudController()
 
@@ -1386,6 +1408,12 @@ struct Shelf: View {
       .navigationDestination(isPresented: $showingHelp) {
         WorkflowGuide().navigationTitle("Library help")
       }
+      .navigationDestination(for: ShelfShortcut.self) { request in
+        switch request.destination {
+        case .due: ReviewLibrary().environment(\.reviewWorkspace, notes)
+        case .search(let term): LibrarySearch(switching: $switching, query: term)
+        }
+      }
       .navigationDestination(for: ReviewShelfDestination.self) { destination in
         switch destination {
         case .manage(let id): DeckDetail(id: id)
@@ -1546,6 +1574,7 @@ struct Shelf: View {
         return workspace
       }
     }
+    .onChange(of: store.capturedThought) { notes?.refresh(afterSync: true) }
     .sheet(isPresented: $capturing) {
       if let notes { QuickFleetingCapture(store: notes) }
     }
@@ -1594,6 +1623,7 @@ struct Shelf: View {
                                  choosingDestination: $choosingDestination, mountedLibrary: mountedLibrary,
                                  folder: tab == .document ? folder : nil,
                                  blocked: picking || pickingPackage || pending != nil || newPDFs != nil,
+                                 receivesShortcuts: window == nil, openShortcut: { path.append($0) },
                                  openFile: openFile, openZettel: { id in
       path = NavigationPath()
       tab = .notes
@@ -1793,6 +1823,12 @@ private struct LibrarySearch: View {
   @Binding var switching: Bool
   @EnvironmentObject private var store: Store
   @State private var query = ""
+
+  init(switching: Binding<Bool>, query: String = "") {
+    _switching = switching
+    _query = State(initialValue: query)
+  }
+
   private func matches(_ title: String) -> Bool { title.localizedCaseInsensitiveContains(query) }
   var body: some View {
     List {

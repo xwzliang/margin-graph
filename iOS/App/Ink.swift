@@ -169,6 +169,7 @@ enum InkEdit: Sendable {
     self.pages = pages
     editedPDF = pages.view.document
     self.tool = tool
+    if tool == .marker { drawingTool = tool }
   }
 
   // InkEdit.save verifies the same edits already applied to the live pages.
@@ -184,7 +185,28 @@ enum InkEdit: Sendable {
     return true
   }
 
+  private var previousTool: InkTool = .pen
+  private var drawingTool: InkTool = .pen
+
+  static func supports(_ preference: UIPencilPreferredAction) -> Bool {
+    if #available(iOS 17.5, *), preference == .showContextualPalette { return true }
+    return [.switchEraser, .switchPrevious, .showColorPalette, .showInkAttributes].contains(preference)
+  }
+
+  func pencil(_ preference: UIPencilPreferredAction) {
+    guard !saving, boxDraft == nil, Self.supports(preference) else { return }
+    switch preference {
+    case .switchEraser: select(tool == .erase ? drawingTool : .erase)
+    case .switchPrevious: select(previousTool == tool ? .erase : previousTool)
+    default:
+      if tool == .move || tool == .erase { select(drawingTool) }
+      else { showsPalette.toggle() }
+    }
+  }
+
   func select(_ tool: InkTool) {
+    if self.tool != tool { previousTool = self.tool }
+    if tool == .pen || tool == .marker { drawingTool = tool }
     showsPalette = self.tool != tool || !showsPalette
     self.tool = tool
     pages.view.clearSelection()
@@ -313,6 +335,7 @@ private final class InkInput: UIGestureRecognizer, UIGestureRecognizerDelegate {
   private var segments: [[CGPoint]] = []
   private var points: [CGPoint] = []
   private weak var active: UITouch?
+  var drawing: Bool { active != nil }
   private weak var startPage: PDFPage?
   private var index = -1
 
@@ -633,5 +656,56 @@ struct InkToolbar: View {
         finish(updated, tool)
       } catch { session.problem = error.localizedDescription }
     }
+  }
+}
+
+// Install on the actual PDF view for this pane. A detached reader should
+// never handle gestures intended for a second Stage Manager window.
+struct PencilTools: UIViewRepresentable {
+  let pdf: PDFView
+  let perform: (UIPencilPreferredAction) -> Void
+
+  final class Host: UIView, UIPencilInteractionDelegate {
+    weak var pdf: PDFView?
+    let pencil = UIPencilInteraction()
+    var action: ((UIPencilPreferredAction) -> Void)?
+
+    func deliver(_ preference: UIPencilPreferredAction) {
+      guard let pdf, let window, pdf.window === window, window.isKeyWindow,
+            window.rootViewController?.presentedViewController == nil,
+            !(pdf.gestureRecognizers ?? []).contains(where: { ($0 as? InkInput)?.drawing == true }) else { return }
+      action?(preference)
+    }
+
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+      deliver(UIPencilInteraction.preferredTapAction)
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+      deliver(UIPencilInteraction.preferredTapAction)
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+      if squeeze.phase == .ended { deliver(UIPencilInteraction.preferredSqueezeAction) }
+    }
+  }
+
+  func makeUIView(context: Context) -> Host { Host() }
+
+  func updateUIView(_ host: Host, context: Context) {
+    host.action = perform
+    if host.pdf !== pdf {
+      host.pdf?.removeInteraction(host.pencil)
+      host.pdf = pdf
+      host.pencil.delegate = host
+      pdf.addInteraction(host.pencil)
+    }
+  }
+
+  static func dismantleUIView(_ host: Host, coordinator: ()) {
+    host.pdf?.removeInteraction(host.pencil)
+    host.action = nil
   }
 }

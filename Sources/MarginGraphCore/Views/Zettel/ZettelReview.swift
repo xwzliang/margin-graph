@@ -211,6 +211,9 @@ struct ZettelFlashcardReviewView: View {
         guard index < queue.count, note != nil else { return }
         do {
             changes.append(try action(queue[index]))
+            #if os(iOS)
+            MobileFeedback.saved()
+            #endif
             revealed = false
             note = nil
             index += 1

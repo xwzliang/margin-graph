@@ -11,6 +11,27 @@ final class ZettelBatchTests: XCTestCase {
         }
     }
 
+    @MainActor func testSwipeUndoCannotRevertNewerWork() throws {
+        let db = try Database(inMemory: true)
+        let items = try fixture(db)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try ZettelWorkspaceStore(database: db, media: MediaStorage(directoryURL: root))
+        try store.performBatch(.delete, items: [items[0]])
+        let deletion = store.undoRevision
+        XCTAssertNil(try db.getZettelNote(id: items[0].note.id))
+        try store.performBatch(.tag("bookmark", remove: false), items: [items[1]])
+        let mark = store.undoRevision
+        store.undo(ifCurrent: deletion)
+        XCTAssertEqual(try db.getZettelNote(id: items[1].note.id)?.tags, ["bookmark"])
+        store.undo(ifCurrent: mark)
+        XCTAssertEqual(try db.getZettelNote(id: items[1].note.id)?.tags, [])
+        store.undo(ifCurrent: mark)
+        XCTAssertNil(try db.getZettelNote(id: items[0].note.id))
+        store.undo()
+        XCTAssertEqual(try db.getZettelNote(id: items[0].note.id), items[0].note)
+    }
+
     func testRangesAndSynthesisPreserveVisibleOrder() throws {
         var selection = NoteSelection()
         let visible = ["a", "b", "c", "d"]

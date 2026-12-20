@@ -1012,6 +1012,9 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                 .padding(.top, ShelfLayout.padding).padding(.bottom, ShelfLayout.padding - extra)
             }
         }.scrollDismissesKeyboard(.interactively)
+        #if os(iOS)
+        .modifier(PullToSync())
+        #endif
     }
 
     var body: some View {
