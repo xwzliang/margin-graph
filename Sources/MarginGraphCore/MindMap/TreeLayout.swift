@@ -210,7 +210,7 @@ public enum TreeLayout {
         #if canImport(UIKit)
         // Mobile reserves the image slot even on lookup failure. Desktop can
         // fall back to displaying the excerpt when its thumbnail is missing.
-        let showsExcerpt = hasExcerpt && !hasImage
+        let showsExcerpt = hasExcerpt && (!hasImage || isVideo)
         #else
         let showsExcerpt = hasExcerpt
         #endif

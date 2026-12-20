@@ -363,6 +363,21 @@ struct MobileApp: App {
               let file = try AVAudioFile(forWriting: url, settings: format.settings)
               for _ in 0..<36 { try file.write(from: buffer) }
             }
+            if CommandLine.arguments.contains("-sampleCaptions") {
+              let vtt = """
+              WEBVTT
+
+              00:00.000 --> 00:05.000
+              River measurements
+
+              00:05.000 --> 00:09.000
+              A gradient points uphill
+
+              00:10.000 --> 00:15.000
+              Follow the river downstream
+              """
+              try vtt.write(to: url.deletingPathExtension().appendingPathExtension("vtt"), atomically: true, encoding: .utf8)
+            }
             load(url) { recording in
               let many = CommandLine.arguments.contains("-manyTabs")
               guard many || CommandLine.arguments.contains("-sampleTabs"),

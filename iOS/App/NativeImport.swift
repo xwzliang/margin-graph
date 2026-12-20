@@ -21,6 +21,8 @@ public struct MediaStorage {
   func generateVideoPosterFrame(url: URL, timestampSeconds: Double) throws -> String {
     let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
     generator.appliesPreferredTrackTransform = true
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
     generator.maximumSize = CGSize(width: 1280, height: 1280)
     let image = try generator.copyCGImage(at: CMTime(seconds: timestampSeconds, preferredTimescale: 600), actualTime: nil)
     guard let png = UIImage(cgImage: image).pngData() else { throw DatabaseError.open("Missing video frame.") }

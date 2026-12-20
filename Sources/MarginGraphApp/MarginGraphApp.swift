@@ -971,9 +971,8 @@ final class AppModel: ObservableObject {
             } else {
                 await importMarginNoteOrPackage(url: url)
             }
-        } else if MediaDocumentHelper.isEBook(url: url) {
-            // The synchronous converter waits for WebKit's main-queue callbacks.
-            // Leave the main queue available while preparing the managed copy.
+        } else if MediaDocumentHelper.isEBook(url: url) || MediaDocumentHelper.isMedia(url: url) {
+            // Keep the main queue free for WebKit callbacks and during large recording copies and hashes.
             guard pdfUpdateStatus == nil else { return }
             pdfUpdateStatus = "Preparing " + url.lastPathComponent + "…"
             defer { pdfUpdateStatus = nil }
@@ -981,12 +980,17 @@ final class AppModel: ObservableObject {
             let intendedLibrary = database
             let intendedTopic = selectedTopicID
             do {
-                let (copy, manager) = try await Task.detached(priority: .userInitiated) {
+                let (copy, manager, media) = try await Task.detached(priority: .userInitiated) { () -> (URL, PDFDocumentManager?, (String, Int)?) in
                     let copy = try ManagedDocumentImport.copySource(url, into: destination)
-                    return (copy, try PDFDocumentManager(url: copy))
+                    if MediaDocumentHelper.isMedia(url: copy) {
+                        let hash = MediaDocumentHelper.computeFileMD5(url: copy)
+                        let seconds = await MediaDocumentHelper.mediaDuration(url: copy)
+                        return (copy, nil, (hash, Int(min(seconds.rounded(), Double(Int32.max)))))
+                    }
+                    return (copy, try PDFDocumentManager(url: copy), nil)
                 }.value
                 guard database === intendedLibrary, !attachToTopic || selectedTopicID == intendedTopic else { return }
-                openDocument(url: copy, attachToTopic: attachToTopic, preparedPDF: manager)
+                openDocument(url: copy, attachToTopic: attachToTopic, preparedPDF: manager, preparedMedia: media)
             } catch {
                 NSAlert(error: error).runModal()
             }
@@ -1552,7 +1556,8 @@ final class AppModel: ObservableObject {
     }
 
     @discardableResult
-    func openDocument(url: URL, attachToTopic: Bool = false, preparedPDF: PDFDocumentManager? = nil) -> Document? {
+    func openDocument(url: URL, attachToTopic: Bool = false, preparedPDF: PDFDocumentManager? = nil,
+                      preparedMedia: (hash: String, seconds: Int)? = nil) -> Document? {
         let importedURL: URL
         do {
             importedURL = try ManagedDocumentImport.copySource(url, into: importedDocumentsDirectory)
@@ -1567,18 +1572,17 @@ final class AppModel: ObservableObject {
         var isNewDocument = false
         var document: Document
         if docType == "video" || docType == "audio" {
-            let md5 = MediaDocumentHelper.computeFileMD5(url: url)
+            let md5 = preparedMedia?.hash ?? MediaDocumentHelper.computeFileMD5(url: url)
             var existing = try? database.getDocumentByMD5(md5: md5)
             existing?.filePath = url.path
             isNewDocument = (existing == nil)
-            let duration = MediaDocumentHelper.mediaDuration(url: url)
             let title = url.deletingPathExtension().lastPathComponent
             document = existing ?? Document(
                 id: Document.stableUUID(md5),
                 title: title,
                 filePath: url.path,
                 md5: md5,
-                totalPages: Int(duration.rounded()),
+                totalPages: preparedMedia?.seconds ?? 0,
                 lastVisited: Date(),
                 documentType: docType
             )
@@ -1996,16 +2000,23 @@ final class AppModel: ObservableObject {
         prepareEdition(doc, url: original, options: options)
     }
 
-    func createVideoExcerptCard(startTime: Double, endTime: Double, title: String) {
-        guard let activeDocument, let topicID = selectedTopicID else { return }
-        guard let range = MediaExcerpt(start: startTime, end: endTime) else { return }
-        let poster = activeDocument.documentType == "audio" ? nil : try? mediaStorage.generateVideoPosterFrame(
-            url: URL(fileURLWithPath: activeDocument.filePath), timestampSeconds: startTime)
-        let card = range.card(for: activeDocument, topic: topicID, title: title, after: mindMapCards, poster: poster)
-        try? database.insertCard(card)
-        reloadStudySet()
-        selectedCardID = card.id
-        objectWillChange.send()
+    func createVideoExcerptCard(_ range: MediaExcerpt) {
+        guard let book = activeDocument, let topicID = selectedTopicID else { return }
+        let storage = mediaStorage, db = database
+        Task {
+            let poster = book.documentType == "audio" ? nil : await Task.detached(priority: .userInitiated) {
+                try? storage.generateVideoPosterFrame(url: URL(fileURLWithPath: book.filePath), timestampSeconds: range.start)
+            }.value
+            guard database === db else { return }
+            do {
+                let card = range.card(for: book, topic: topicID, after: try db.cardsForTopic(id: topicID), poster: poster)
+                try db.insertCard(card)
+                guard selectedTopicID == topicID else { return }
+                reloadStudySet()
+                if activeDocument?.id == book.id { selectedCardID = card.id }
+                objectWillChange.send()
+            } catch { databaseErrorMessage = error.localizedDescription }
+        }
     }
 
     func loadBookmarks() {
@@ -3905,9 +3916,7 @@ struct StudyWorkspaceView: View {
                     model.studyDocumentSheetMode = .manage
                     model.isManagingDocuments = true
                 },
-                onCreateVideoCard: { startTime, endTime, title in
-                    model.createVideoExcerptCard(startTime: startTime, endTime: endTime, title: title)
-                },
+                onSaveExcerpt: model.createVideoExcerptCard,
                 onSelectCard: { cardID in model.select(cardID: cardID) },
                 onOpenBibliography: { bibliographyDocument = doc }
             )

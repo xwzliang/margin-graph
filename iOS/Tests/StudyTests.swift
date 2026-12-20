@@ -8779,3 +8779,46 @@ extension StudyTests {
   }
 }
 #endif
+
+extension StudyTests {
+  @MainActor func testLectureKeysAndMapFocus() throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let previous = scene.keyWindow
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true; previous?.makeKey() }
+    let controller = UIViewController()
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    let player = LectureKeys.Host()
+    var steps = [Double]()
+    player.action = { steps.append($0) }
+    controller.view.addSubview(player)
+    let left = UIKeyCommand.inputLeftArrow, right = UIKeyCommand.inputRightArrow
+    let inputs: [(String, UIKeyModifierFlags)] = [("j", []), ("k", []), ("l", []),
+                                                   (left, []), (right, []), (left, .shift), (right, .shift)]
+    for (input, flags) in inputs {
+      let command = try XCTUnwrap(controller.keyCommands?.first {
+        $0.input == input && $0.modifierFlags == flags && $0.wantsPriorityOverSystemBehavior
+      })
+      let action = try XCTUnwrap(command.action)
+      XCTAssertTrue(UIApplication.shared.sendAction(action, to: window, from: command, for: nil))
+    }
+    XCTAssertEqual(steps, [-5, 0, 5, -5, 5, -15, 15])
+    func enabled() -> Bool { controller.keyCommands?.contains { $0.input == "j" } ?? false }
+    let field = UITextField()
+    controller.view.addSubview(field)
+    NotificationCenter.default.post(name: UITextField.textDidBeginEditingNotification, object: field)
+    XCTAssertFalse(enabled())
+    NotificationCenter.default.post(name: UITextField.textDidEndEditingNotification, object: field)
+    XCTAssertTrue(enabled())
+    let map = MapKeyView()
+    map.action = { _ in }
+    controller.view.addSubview(map)
+    map.selectMap()
+    XCTAssertFalse(enabled())
+    map.leaveMap()
+    XCTAssertTrue(enabled())
+    player.removeFromSuperview()
+    XCTAssertFalse(enabled())
+  }
+}

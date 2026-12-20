@@ -116,6 +116,7 @@ final class MapKeyView: UIView, UIGestureRecognizerDelegate {
     window.endEditing(true)
     ownsInput = true
     Self.activeViews.setObject(self, forKey: window)
+    LectureKeys.Host.active.object(forKey: window)?.updateCommands()
     window.addGestureRecognizer(outsideTouch)
     let center = NotificationCenter.default
     for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
@@ -145,6 +146,7 @@ final class MapKeyView: UIView, UIGestureRecognizerDelegate {
     updateCommands()
     if let window, Self.activeViews.object(forKey: window) === self {
       Self.activeViews.removeObject(forKey: window)
+      LectureKeys.Host.active.object(forKey: window)?.updateCommands()
     }
     outsideTouch.view?.removeGestureRecognizer(outsideTouch)
   }
@@ -213,5 +215,85 @@ private extension UIWindow {
     guard let view = MapKeyView.activeViews.object(forKey: self),
           let key = view.keys.first(where: { $0.input == command.input && $0.modifiers == command.modifierFlags }) else { return }
     view.enqueue(key)
+  }
+}
+
+// SwiftUI keyboardShortcut can keep the original playhead and collapse
+// shifted arrow variants. Register native shortcuts only for the owning window.
+struct LectureKeys: UIViewRepresentable {
+  let action: (Double) -> Void
+  func makeUIView(context: Context) -> Host { Host() }
+  func updateUIView(_ view: Host, context: Context) { view.action = action }
+
+  final class Host: UIView {
+    static let active = NSMapTable<UIWindow, Host>.weakToWeakObjects()
+    var action: ((Double) -> Void)?
+    private weak var controller: UIViewController?
+    private weak var editing: UIView?
+    private lazy var commands: [UIKeyCommand] = {
+      let left = UIKeyCommand.inputLeftArrow, right = UIKeyCommand.inputRightArrow
+      return ["j", "k", "l", left, right, left, right].enumerated().map { i, key in
+        let item = UIKeyCommand(input: key, modifierFlags: i >= 5 ? .shift : [],
+                                action: #selector(UIWindow.runLectureCommand(_:)))
+        item.wantsPriorityOverSystemBehavior = true
+        return item
+      }
+    }()
+
+    override func willMove(toWindow next: UIWindow?) {
+      if let window, window !== next {
+        if Self.active.object(forKey: window) === self { Self.active.removeObject(forKey: window) }
+        NotificationCenter.default.removeObserver(self)
+        editing = nil
+        updateCommands()
+      }
+      super.willMove(toWindow: next)
+    }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      guard let window else { return }
+      let previous = Self.active.object(forKey: window)
+      Self.active.setObject(self, forKey: window)
+      previous?.updateCommands()
+      for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification,
+                   UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
+        NotificationCenter.default.addObserver(self, selector: #selector(field(_:)), name: name, object: nil)
+      }
+      updateCommands()
+    }
+
+    @objc private func field(_ note: Notification) {
+      guard let field = note.object as? UIView, field.window === window else { return }
+      if note.name == UITextView.textDidBeginEditingNotification || note.name == UITextField.textDidBeginEditingNotification {
+        editing = field
+      } else if editing === field { editing = nil }
+      updateCommands()
+    }
+
+    func updateCommands() {
+      let next = window.flatMap { window in
+        editing == nil && Self.active.object(forKey: window) === self &&
+        MapKeyView.activeViews.object(forKey: window) == nil ? window.rootViewController : nil
+      }
+      guard controller !== next else { return }
+      if let controller { commands.forEach(controller.removeKeyCommand) }
+      controller = next
+      if let next { commands.forEach(next.addKeyCommand) }
+    }
+  }
+}
+
+private extension UIWindow {
+  @objc func runLectureCommand(_ command: UIKeyCommand) {
+    guard let host = LectureKeys.Host.active.object(forKey: self), host.window === self,
+          rootViewController?.presentedViewController == nil else { return }
+    let step = command.modifierFlags.contains(.shift) ? 15.0 : 5.0
+    switch command.input {
+    case "k": host.action?(0)
+    case "j", UIKeyCommand.inputLeftArrow: host.action?(-step)
+    case "l", UIKeyCommand.inputRightArrow: host.action?(step)
+    default: break
+    }
   }
 }

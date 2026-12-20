@@ -6466,7 +6466,7 @@ extension MobileTests {
     XCTAssertTrue(grip.waitForExistence(timeout: 5))
     let timeline = app.descendants(matching: .any)["Media timeline"].firstMatch
     let transport = ["Rewind 5 seconds", "Play", "Forward 5 seconds"].map { app.buttons[$0] }
-    let speeds = ["0.5", "0.75", "1x", "1.25", "1.5x", "2x"].map { app.buttons["Playback speed " + $0] }
+    let speeds = ["0.5", "0.75", "1x", "1.25", "1.5x", "1.75", "2x"].map { app.buttons["Playback speed " + $0] }
     let mark = app.buttons["Mark Excerpt"]
     let finish = app.buttons["Finish Excerpt (00:05)"]
     let cancel = app.buttons["Cancel marking"]
@@ -14541,6 +14541,64 @@ extension MobileTests {
       XCTAssertTrue(callouts.waitForExistence(timeout: 6), app.debugDescription)
       callouts.tap()
       prepare(mode + " Annotated PDF")
+      app.terminate()
+    }
+    XCUIDevice.shared.orientation = .portrait
+  }
+}
+
+extension MobileTests {
+  func testLectureTransportAndTranscript() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), name + app.debugDescription)
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name + app.debugDescription)
+      button.tap()
+    }
+    func checkTime(_ value: String) {
+      let clock = app.staticTexts["media.clock"]
+      let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", value), object: clock)
+      XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 4), .completed, app.debugDescription)
+    }
+    for mode in ["light", "dark"] {
+      XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+      app.launchArguments = ["-isolatedStudyTest", "-sampleMedia", "-sampleCaptions", "-TestAppearance", mode]
+      app.launch()
+      tap("book-Field recording")
+      checkTime("00:00 / 00:36")
+      tap("Playback speed 1.75")
+      XCTAssertTrue(app.buttons["Playback speed 1.75"].isSelected)
+      app.typeKey("l", modifierFlags: [])
+      checkTime("00:05")
+      // Exercise consecutive seeks. Hosted UIKit tests dispatch both
+      // arrow variants because iOS 18.1 XCTest can drop special keys.
+      app.typeKey("l", modifierFlags: [])
+      checkTime("00:10")
+      app.typeKey("j", modifierFlags: [])
+      checkTime("00:05")
+      tap("Set loop start A")
+      tap("Forward 5 seconds")
+      tap("Set loop end B")
+      XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 4))
+      captureNotebookShelf(mode + " lecture loop")
+      tap("Pause")
+      tap("Clear loop")
+      XCTAssertFalse(app.buttons["Clear loop"].exists)
+      tap("Transcript")
+      let line = "00:05 A gradient points uphill"
+      tap(line)
+      XCTAssertTrue(app.buttons[line].firstMatch.isSelected)
+      captureNotebookShelf(mode + " lecture transcript")
+      let search = app.textFields["Search transcript"].firstMatch
+      search.tap()
+      search.typeText("gradient")
+      XCTAssertTrue(app.buttons["00:00 River measurements"].waitForNonExistence(timeout: 4))
+      tap(line)
+      tap("transcript.excerpt.1")
+      tap("Close transcript")
+      playSavedExcerpt("00:05 - 00:09", in: app)
       app.terminate()
     }
     XCUIDevice.shared.orientation = .portrait

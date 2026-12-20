@@ -158,12 +158,10 @@ public enum MediaDocumentHelper {
     }
 
     #if os(macOS)
-    // Only the desktop import and playback paths need a synchronous duration.
-    public static func mediaDuration(url: URL) -> Double {
-        let asset = AVURLAsset(url: url)
-        let duration = asset.duration
-        let sec = CMTimeGetSeconds(duration)
-        return sec.isFinite && !sec.isNaN ? max(0, sec) : 0
+    public static func mediaDuration(url: URL) async -> Double {
+        guard let duration = try? await AVURLAsset(url: url).load(.duration),
+              duration.seconds.isFinite else { return 0 }
+        return max(0, duration.seconds)
     }
     #endif
 

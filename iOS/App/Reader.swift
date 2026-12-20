@@ -625,10 +625,13 @@ extension PDFView {
     player?.pause()
   }
 
+  let lecture = LectureSession()
+
   func playPassage(from start: Double, to end: Double?) {
     guard let player, let item = player.currentItem, start.isFinite, start >= 0 else { return }
     let stop = end ?? (start + 5)
     guard stop.isFinite, stop > start else { return }
+    lecture.clear()
     pauseMedia()
     item.forwardPlaybackEndTime = .invalid
     // A cold item can accept a requested rate before its initial seek completes.
@@ -783,6 +786,8 @@ extension PDFView {
     findInFlight = false
     mediaEvents.removeAll()
     mediaDuration = 0
+    lecture.clear()
+    lecture.showing = false
     pauseMedia()
     player = nil
     if let book, book.isMedia, FileManager.default.fileExists(atPath: library.source(book).path) {
@@ -3733,7 +3738,8 @@ struct Reader: View {
   @ViewBuilder private func reader(wide: Bool, split: Bool) -> some View {
     if let player = pages.player, let book = pages.book {
       let sourceCards = displayed.filter { $0.videoStartTime != nil && $0.reviewSource(in: books)?.id == book.id }
-      MediaReaderPlayback(player: player, book: book, url: store.library.source(book), expanded: fullScreenVideo,
+      MediaReaderPlayback(player: player, book: book, url: store.library.source(book), storage: store.library.media,
+                         lecture: pages.lecture, expanded: fullScreenVideo,
                          duration: pages.mediaDuration, cards: sourceCards, selected: selected,
                          mark: $mediaMark, save: saveMediaExcerpt, cancelPassageStart: pages.cancelPassageStart) { id in
         guard let card = sourceCards.first(where: { $0.id == id }) else { return }
@@ -4111,6 +4117,8 @@ private struct MediaReaderPlayback: View {
   let player: AVPlayer
   let book: Document
   let url: URL
+  let storage: URL
+  let lecture: LectureSession
   let expanded: Bool
   let duration: Double
   let cards: [NoteCard]
@@ -4127,7 +4135,8 @@ private struct MediaReaderPlayback: View {
   @State private var scrubbing = false
 
   var body: some View {
-    VStack(spacing: 0) {
+    LectureSurface(session: lecture, player: player, url: url, storage: storage, hash: book.md5,
+                   time: time, duration: duration, playing: playing, seek: seek, toggle: toggle, excerpt: save) {
       if book.documentType == "audio" {
         MediaAudioArtwork(title: book.title, time: time, duration: duration)
           .background(Color.black).contentShape(Rectangle()).onTapGesture(perform: toggle)
@@ -4143,9 +4152,10 @@ private struct MediaReaderPlayback: View {
         .accessibilityLabel(playing ? "Pause video" : "Play video")
         .accessibilityIdentifier("media.video")
       }
+    } timeline: {
       MediaTimeline(url: url, isVideo: book.documentType != "audio", cards: cards, selectedCardID: selected,
                     currentTime: time, duration: duration, isPlaying: playing, playbackRate: rate,
-                    markInTime: $mark, seek: seek, togglePlayPause: toggle, setRate: { speed in
+                    loop: lecture.loop, markInTime: $mark, seek: seek, togglePlayPause: toggle, setRate: { speed in
                       player.defaultRate = speed
                       if player.rate != 0 { player.rate = speed }
                     }, save: save, select: select, scrubbingChanged: { active in
@@ -4172,6 +4182,7 @@ private struct MediaReaderPlayback: View {
   }
 
   private func seek(_ seconds: Double) {
+    lecture.willSeek(to: seconds)
     cancelPassageStart()
     player.currentItem?.forwardPlaybackEndTime = .invalid
     time = seconds

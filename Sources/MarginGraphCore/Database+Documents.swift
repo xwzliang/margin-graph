@@ -351,13 +351,12 @@ public extension Database {
                     let title = fileURL.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
                     if try titleInUse(title) { continue }
                     let docMD5 = md5 ?? MediaDocumentHelper.computeFileMD5(url: fileURL)
-                    let duration = MediaDocumentHelper.mediaDuration(url: fileURL)
                     let newDoc = Document(
                         id: Document.stableUUID(docMD5),
                         title: title,
                         filePath: fileURL.path,
                         md5: docMD5,
-                        totalPages: Int(duration.rounded()),
+                        totalPages: 0, // Filled when the player loads the duration.
                         lastVisited: nil,
                         documentType: docType
                     )

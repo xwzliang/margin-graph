@@ -94,6 +94,7 @@ struct MediaTimeline: View {
     let duration: Double
     let isPlaying: Bool
     let playbackRate: Float
+    let loop: LectureLoop
     @Binding var markInTime: Double?
     let seek: (Double) -> Void
     let togglePlayPause: () -> Void
@@ -112,6 +113,7 @@ struct MediaTimeline: View {
         (1.0, "1x"),
         (1.25, "1.25"),
         (1.5, "1.5x"),
+        (1.75, "1.75"),
         (2.0, "2x")
     ]
 
@@ -171,7 +173,8 @@ struct MediaTimeline: View {
                 .background(circle ? Color.secondary.opacity(0.12) : .clear, in: Circle())
                 .frame(minWidth: controlWidth, minHeight: rowHeight).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityLabel(title).hoverHint(title)
+        .buttonStyle(.plain).appTooltip(title, shortcut: circle ? "Space / K" :
+            (icon == "gobackward.5" ? "J / ←, ⇧← 15s" : "L / →, ⇧→ 15s"))
     }
 
     #if os(iOS)
@@ -194,7 +197,7 @@ struct MediaTimeline: View {
                     Text(opt.label)
                         .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
                         .foregroundStyle(isSelected ? Color.white : Color.primary)
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 3.5)
                         .frame(height: 20)
                         .fixedSize(horizontal: true, vertical: false)
                         .background(isSelected ? Color.accentColor : Color.clear)
@@ -327,6 +330,17 @@ struct MediaTimeline: View {
                 // 5. Active In-Progress Excerpt Box
                 if let inTime = markInTime, duration > 0 {
                     activeMarkRangeView(inTime: inTime, totalW: totalW, bodyH: bodyH, rulerH: rulerH)
+                }
+
+                if let a = loop.a, duration > 0 {
+                    let x = totalW * a / duration
+                    let right = totalW * (loop.b ?? a) / duration
+                    Rectangle().fill(.mint.opacity(0.25)).frame(width: max(0, right - x), height: bodyH)
+                        .offset(x: x, y: rulerH)
+                    Rectangle().fill(.mint).frame(width: 2, height: totalH).offset(x: x)
+                    if loop.b != nil {
+                        Rectangle().fill(.mint).frame(width: 2, height: totalH).offset(x: max(0, right - 2))
+                    }
                 }
 
                 // 6. Playhead Indicator Needle & Vertical Bar (Dark grey, center-aligned)

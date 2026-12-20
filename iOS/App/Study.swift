@@ -664,7 +664,7 @@ struct MapCardLabel: View {
 
   var body: some View {
     let image = !(card.highlightPicHash ?? "").isEmpty
-    let excerpt = !image && !card.highlightText.isEmpty
+    let excerpt = (!image || card.videoStartTime != nil || card.mediaType == "video") && !card.highlightText.isEmpty
     let notes = !card.notesText.isEmpty
     let untitled = card.title.isEmpty && !excerpt && !notes && !image
     VStack(alignment: .leading, spacing: 0) {

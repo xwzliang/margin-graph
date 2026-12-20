@@ -135,8 +135,10 @@ struct Library: Identifiable {
     // Files may need to download or coordinate the original. Release the
     // provider as soon as the copy is safe, before rendering or indexing.
     try Self.copyIncomingFile(url, to: staged)
-    return try await importStagedSource(staged, originalName: url.lastPathComponent, db: db,
-                                        replacing: replacing, topic: topic, folder: folder)
+    let book = try await importStagedSource(staged, originalName: url.lastPathComponent, db: db,
+                                            replacing: replacing, topic: topic, folder: folder)
+    if book.isMedia { LectureTranscript.importSidecar(from: url, to: source(book)) }
+    return book
   }
 
   // The caller owns the temporary copy. A successful PDF or media import

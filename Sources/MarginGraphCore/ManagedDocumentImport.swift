@@ -17,6 +17,9 @@ public enum ManagedDocumentImport {
                     break
                 }
             }
+            if ["audio", "video"].contains(MediaDocumentHelper.documentType(for: source)) {
+                LectureTranscript.importSidecar(from: source, to: copy)
+            }
             return copy
         } catch {
             try? FileManager.default.removeItem(at: folder)

@@ -15,12 +15,14 @@ public struct MediaPlaybackContainerView: View {
     public var onAddDocument: (() -> Void)?
     public var onManageDocuments: (() -> Void)?
     public var onCreateVideoCard: ((_ startTime: Double, _ endTime: Double, _ title: String) -> Void)?
+    public var onSaveExcerpt: ((MediaExcerpt) -> Void)?
     public var onSelectCard: ((UUID) -> Void)?
     public var onOpenBibliography: (() -> Void)?
     public var showsHeader: Bool
     private let navigation: ReaderNavigation?
 
     @StateObject private var coordinator = MediaPlaybackCoordinator()
+    @State private var lecture = LectureSession()
     @State private var showingDocuments = false
     @State private var markInTime: Double? = nil
 
@@ -45,6 +47,7 @@ public struct MediaPlaybackContainerView: View {
         onAddDocument: (() -> Void)? = nil,
         onManageDocuments: (() -> Void)? = nil,
         onCreateVideoCard: ((_ startTime: Double, _ endTime: Double, _ title: String) -> Void)? = nil,
+        onSaveExcerpt: ((MediaExcerpt) -> Void)? = nil,
         onSelectCard: ((UUID) -> Void)? = nil,
         onOpenBibliography: (() -> Void)? = nil
     ) {
@@ -62,6 +65,7 @@ public struct MediaPlaybackContainerView: View {
         self.onAddDocument = onAddDocument
         self.onManageDocuments = onManageDocuments
         self.onCreateVideoCard = onCreateVideoCard
+        self.onSaveExcerpt = onSaveExcerpt
         self.onSelectCard = onSelectCard
         self.onOpenBibliography = onOpenBibliography
     }
@@ -98,41 +102,12 @@ public struct MediaPlaybackContainerView: View {
                 .showingProgress(position: ReadingProgress.seconds(currentTime), total: ReadingProgress.seconds(duration))
             }
 
-            // 3. Playback Canvas
-            ZStack {
-                Color.black
-
-                if isVideo {
-                    if let player {
-                        NativeVideoPlayerView(
-                            player: player,
-                            onTogglePlayPause: {
-                                togglePlayPause()
-                            }
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        loadingPlaceholder
-                    }
-                } else {
-                    audioPlayerView
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            togglePlayPause()
-                        }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            .overlay(alignment: .bottomLeading) {
-                if history.trail.canGoBack || history.trail.canGoForward {
-                    PDFHistoryControls(trail: history.trail, step: history.step)
-                        .padding(18)
-                }
-            }
-
-            // 3. Filmstrip & Transport Controls Bar
-            controlsBar
+            LectureSurface(session: lecture, player: player, url: URL(fileURLWithPath: document.filePath),
+                           storage: mediaStorage?.directoryURL, hash: document.md5, time: currentTime, duration: duration,
+                           playing: isPlaying, seek: seek, toggle: togglePlayPause, excerpt: saveExcerpt) {
+                playbackCanvas
+            } timeline: { controlsBar }
+            .id(document.filePath)
         }
         .background(MarginNoteTheme.control)
         .documentChooser()
@@ -144,6 +119,7 @@ public struct MediaPlaybackContainerView: View {
                 }
             }
         }
+        .onChange(of: duration) { _, _ in saveTime() }
         .onChange(of: ReadingProgress.seconds(currentTime)) { _, seconds in
             history.updateMedia(document.md5, seconds: seconds)
             if seconds % 5 == 0 || !isPlaying { saveTime() }
@@ -164,6 +140,40 @@ public struct MediaPlaybackContainerView: View {
         }
         .onChange(of: selectedCardID) { _, cardID in
             handleCardSelected(cardID)
+        }
+    }
+
+    private var playbackCanvas: some View {
+        ZStack {
+            Color.black
+
+            if isVideo {
+                if let player {
+                    NativeVideoPlayerView(
+                        player: player,
+                        onTogglePlayPause: {
+                            togglePlayPause()
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    loadingPlaceholder
+                }
+            } else {
+                audioPlayerView
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        togglePlayPause()
+                    }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        .overlay(alignment: .bottomLeading) {
+            if history.trail.canGoBack || history.trail.canGoForward {
+                PDFHistoryControls(trail: history.trail, step: history.step)
+                    .padding(18)
+            }
         }
     }
 
@@ -237,12 +247,8 @@ public struct MediaPlaybackContainerView: View {
                           card.videoStartTime != nil && card.bookMD5.map { Database.bookHashesMatch($0, document.md5) } == true
                       }, selectedCardID: selectedCardID,
                       currentTime: currentTime, duration: duration, isPlaying: isPlaying, playbackRate: playbackRate,
-                      markInTime: $markInTime, seek: { time in
-                          coordinator.stopAtTime = nil
-                          coordinator.seek(to: time)
-                      }, togglePlayPause: togglePlayPause, setRate: coordinator.setRate, save: { range in
-                          onCreateVideoCard?(range.start, range.end, "")
-                      }, select: { id in
+                      loop: lecture.loop, markInTime: $markInTime, seek: seek,
+                      togglePlayPause: togglePlayPause, setRate: coordinator.setRate, save: saveExcerpt, select: { id in
                           onSelectCard?(id)
                           handleCardSelected(id)
                       }, scrubbingChanged: { coordinator.isScrubbing = $0 })
@@ -251,10 +257,19 @@ public struct MediaPlaybackContainerView: View {
     // MARK: - Player Management
 
     private func setupPlayer() {
-        coordinator.setup(filePath: document.filePath)
-        if document.lastPageIndex > 0 && Double(document.lastPageIndex) < duration {
-            coordinator.seek(to: Double(document.lastPageIndex))
-        }
+        coordinator.setup(filePath: document.filePath, resume: Double(document.lastPageIndex))
+    }
+
+    private func seek(_ time: Double) {
+        lecture.willSeek(to: time)
+        coordinator.stopAtTime = nil
+        coordinator.seek(to: time)
+    }
+
+    private func saveExcerpt(_ range: MediaExcerpt) {
+        lecture.clear()
+        if let onSaveExcerpt { onSaveExcerpt(range) }
+        else { onCreateVideoCard?(range.start, range.end, range.quote) }
     }
 
     private func saveTime() {
@@ -272,7 +287,7 @@ public struct MediaPlaybackContainerView: View {
 
     private func quickExcerpt() {
         guard let range = MediaExcerpt.nextThirtySeconds(at: currentTime, duration: duration) else { return }
-        onCreateVideoCard?(range.start, range.end, "")
+        saveExcerpt(range)
     }
 
     private func handleCardSelected(_ cardID: UUID?) {
@@ -280,6 +295,7 @@ public struct MediaPlaybackContainerView: View {
               let card = cards.first(where: { $0.id == cardID }),
               let start = card.videoStartTime else { return }
         let end = card.videoEndTime ?? (start + 5.0)
+        lecture.clear()
         coordinator.seek(to: start)
         coordinator.play(until: end)
     }
@@ -301,13 +317,14 @@ public final class MediaPlaybackCoordinator: ObservableObject {
         }
     }
 
+    private var loading: Task<Void, Never>?
     private var timeObserverToken: Any?
     private var endObserverToken: Any?
     private var lastToggleTimestamp: TimeInterval = 0
 
     public init() {}
 
-    public func setup(filePath: String) {
+    public func setup(filePath: String, resume: Double = 0) {
         teardown()
         guard FileManager.default.fileExists(atPath: filePath) else { return }
         let url = URL(fileURLWithPath: filePath)
@@ -319,16 +336,25 @@ public final class MediaPlaybackCoordinator: ObservableObject {
         self.currentTime = 0
         self.isPlaying = false
         self.stopAtTime = nil
-        self.duration = MediaDocumentHelper.mediaDuration(url: url)
+        self.duration = 0
+        newPlayer.defaultRate = playbackRate
+        loading = Task { [weak self, weak newPlayer] in
+            let seconds = await MediaDocumentHelper.mediaDuration(url: url)
+            guard let self, let newPlayer, !Task.isCancelled, self.player === newPlayer else { return }
+            self.duration = seconds
+            if resume > 0, resume < seconds, self.currentTime == 0, self.stopAtTime == nil, newPlayer.rate == 0 {
+                self.seek(to: resume)
+            }
+        }
 
         // Observe end of media playback so pause button automatically becomes play button
         endObserverToken = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: playerItem,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self, weak newPlayer] _ in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, let newPlayer, self.player === newPlayer, newPlayer.rate == 0 else { return }
                 self.isPlaying = false
                 self.stopAtTime = nil
                 self.player?.pause()
@@ -364,6 +390,8 @@ public final class MediaPlaybackCoordinator: ObservableObject {
     }
 
     public func teardown() {
+        loading?.cancel()
+        loading = nil
         if let token = endObserverToken {
             NotificationCenter.default.removeObserver(token)
             endObserverToken = nil
@@ -385,7 +413,7 @@ public final class MediaPlaybackCoordinator: ObservableObject {
         if duration > 0 && currentTime >= max(0, duration - 0.25) {
             seek(to: 0)
         }
-        player.rate = playbackRate
+        player.defaultRate = playbackRate
         player.play()
         isPlaying = true
     }
@@ -424,6 +452,7 @@ public final class MediaPlaybackCoordinator: ObservableObject {
 
     public func setRate(_ rate: Float) {
         playbackRate = rate
+        player?.defaultRate = rate
         if isPlaying {
             player?.rate = rate
         }

@@ -5638,3 +5638,9 @@ by renaming a closed hidden file inside the destination directory.
 Render saved PDF annotations from a private PDFDocument. The page draw already applies crop and rotation. Apply the CGPDFPage drawing transform separately to page-space card geometry and restore the graphics state before laying out comments. Check a nonzero crop origin at both 0° and 90° by rasterizing the copy, and compare the original bytes after export.
 
 Resolve note filenames and link targets within one read snapshot. Build backlinks from the rendered links, excluding fenced code and omitted outline members. Treat imported filenames as untrusted even after percent decoding. Stage a new directory and finish all attachments before publishing it so an interrupted export cannot replace an earlier copy.
+
+### Lecture transport, transcript cues and posters
+
+- Read the playhead from the current player at key-down. SwiftUI shortcut closures can retain an earlier tick, especially on repeated seeks. Scope native key handling to the active reader window and yield to text entry, sheets and focused map navigation. On iOS 18.1 XCTest can drop shifted arrow events. Exercise UIKit commands through the responder chain in hosted tests as well as testing repeated J/L in the UI.
+- Observe loop boundaries independently from progress publishing. Remove observers when switching players and cancel loops when jumping to another excerpt. Preserve matched sidecars when copying media into managed storage and parse them off the main actor.
+- Image-only card layout normally hides OCR text. Video excerpts with a poster also carry a deliberate transcript quote. Include that text in both platform renderers and shared height calculations.

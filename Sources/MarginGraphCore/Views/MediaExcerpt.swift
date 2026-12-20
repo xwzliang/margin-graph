@@ -1,13 +1,15 @@
 import SwiftUI
 
-public struct MediaExcerpt {
-    let start: Double
-    let end: Double
+public struct MediaExcerpt: Sendable {
+    public let start: Double
+    public let end: Double
+    public let quote: String
 
-    public init?(start: Double, end: Double) {
+    public init?(start: Double, end: Double, quote: String = "") {
         guard start.isFinite, end.isFinite, start >= 0, end > start else { return nil }
         self.start = start
         self.end = end
+        self.quote = quote
     }
 
     static func nextThirtySeconds(at time: Double, duration: Double) -> Self? {
@@ -27,11 +29,13 @@ public struct MediaExcerpt {
               after cards: [NoteCard], poster: String?) -> NoteCard {
         let previous = cards.last?.mindPos ?? CGPoint(x: 100, y: 100)
         let height = cards.last.map { TreeLayout.estimatedCardHeight(for: $0, width: 220) } ?? 100
-        return NoteCard(topicId: topic, bookMD5: document.md5, title: title,
+        var card = NoteCard(topicId: topic, bookMD5: document.md5, title: title,
                         mindPos: CGPoint(x: previous.x, y: previous.y + height + 56),
                         startPage: 0, endPage: 0, colorIndex: cards.count % 6, highlightPicHash: poster,
                         mediaType: document.documentType == "audio" ? "audio" : "video",
                         videoStartTime: start, videoEndTime: end)
+        card.highlightText = quote
+        return card
     }
 }
 

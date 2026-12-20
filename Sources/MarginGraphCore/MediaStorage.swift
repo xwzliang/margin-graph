@@ -91,6 +91,8 @@ public final class MediaStorage: @unchecked Sendable {
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
         generator.maximumSize = CGSize(width: 1280, height: 720)
 
         let targetTime = CMTime(seconds: max(0, timestampSeconds), preferredTimescale: 600)

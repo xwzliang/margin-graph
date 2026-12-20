@@ -152,8 +152,8 @@ public struct CardNodeView: View {
                             MapVideoBadge(text: badgeText)
                         }
 
-                        // Highlight / Excerpt text (shown when card does not have an image thumbnail)
-                        if hasExcerpt && !hasImage {
+                        // Video posters illustrate the quote. Image excerpts may duplicate OCR text.
+                        if hasExcerpt && (!hasImage || isVideo) {
                             Text(NoteTextLinks.attributed(card.highlightText, emphasis: card.emphasisList))
                                 .font(.system(size: MapCardMetrics.text, weight: .regular))
                                 .foregroundStyle(MarginNoteTheme.Notes.ink)
