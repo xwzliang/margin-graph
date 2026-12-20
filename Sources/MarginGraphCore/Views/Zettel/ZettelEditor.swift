@@ -119,7 +119,7 @@ struct ZettelEditor: View {
             }
         }
         .onDisappear { store.showingActions = false }
-        .task(id: draft.saved?.id) {
+        .task(id: "\(draft.saved?.id.uuidString ?? "")-\(store.graphRevision)") {
             guard draft.saved?.canReview == true, draft.study == nil else { return }
             do {
                 enrolled = try await store.database.zettelRead { [id = draft.id] db in

@@ -134,7 +134,7 @@ extension Database {
         }
     }
 
-    private func zettelID(_ row: OpaquePointer, _ column: Int32) throws -> UUID {
+    func zettelID(_ row: OpaquePointer, _ column: Int32) throws -> UUID {
         guard let id = text(row, column).flatMap(UUID.init(uuidString:)) else { throw DatabaseError.encoding }
         return id
     }

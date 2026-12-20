@@ -8,6 +8,7 @@ struct ZettelChange {
         var notes: [ZettelNote] = []
         var project: ZettelProject?
         var card: CardState?
+        var schedule: ReviewItem?
     }
 
     struct CardState: Equatable {
@@ -26,6 +27,10 @@ struct ZettelChange {
     var before = State()
     var after = State()
     var deletion: Connections?
+    var scheduleID: UUID?
+    var steps: [ZettelChange] = []
+
+    var entries: [ZettelChange] { steps.isEmpty ? [self] : steps }
 
     static var conflict: ZettelValidationError {
         ZettelValidationError(message: "This item or its links changed elsewhere. Reopen it to review the changes.")
@@ -79,57 +84,74 @@ struct ZettelChange {
     }
 
     func replay(in db: Database, forward: Bool) throws {
+        try db.transaction(immediate: true) {
+            // Deleting a Study parent can reparent the next selected card.
+            // Undo in reverse so every intermediate snapshot matches.
+            if forward {
+                for entry in entries { try entry.apply(in: db, forward: true) }
+            } else {
+                for entry in entries.reversed() { try entry.apply(in: db, forward: false) }
+            }
+        }
+    }
+
+    private func apply(in db: Database, forward: Bool) throws {
         let from = forward ? before : after
         let to = forward ? after : before
-        try db.transaction(immediate: true) {
-            if let id = (from.project ?? to.project)?.id {
-                guard try db.getZettelProject(id: id) == from.project else { throw Self.conflict }
-                if let project = to.project { try db.writeZettelProject(project) }
-                else {
-                    guard try db.zettelNotes(projectId: id) == from.notes else { throw Self.conflict }
-                    try db.zettelDelete("DELETE FROM zettel_projects WHERE id=?", id: id)
-                }
+        if let scheduleID {
+            guard try db.zettelReviews(id: scheduleID).first == from.schedule else { throw Self.conflict }
+        }
+        if let id = (from.project ?? to.project)?.id {
+            guard try db.getZettelProject(id: id) == from.project else { throw Self.conflict }
+            if let project = to.project { try db.writeZettelProject(project) }
+            else {
+                guard try db.zettelNotes(projectId: id) == from.notes else { throw Self.conflict }
+                try db.zettelDelete("DELETE FROM zettel_projects WHERE id=?", id: id)
             }
-            if from.project == nil || to.project != nil {
-                let prior = Dictionary(uniqueKeysWithValues: from.notes.map { ($0.id, $0) })
-                for note in to.notes {
-                    guard try db.getZettelNote(id: note.id) == prior[note.id] else { throw Self.conflict }
-                    try db.writeZettelNote(note, validate: false)
-                }
-                for note in from.notes where to.notes.isEmpty {
-                    guard try db.getZettelNote(id: note.id) == note else { throw Self.conflict }
-                    try db.zettelDelete("DELETE FROM zettel_notes WHERE id=?", id: note.id)
-                }
+        }
+        if from.project == nil || to.project != nil {
+            let prior = Dictionary(uniqueKeysWithValues: from.notes.map { ($0.id, $0) })
+            for note in to.notes {
+                guard try db.getZettelNote(id: note.id) == prior[note.id] else { throw Self.conflict }
+                try db.writeZettelNote(note, validate: false)
             }
-            if let id = (from.card ?? to.card)?.card.id {
-                let current = try db.getCard(id: id)
-                guard current == from.card?.card else { throw Self.conflict }
-                let decks = try db.memberships(of: id)
-                let review = try db.reviewItem(cardId: id)
-                if deletion != nil || from.card?.decks != to.card?.decks || from.card?.review != to.card?.review {
-                    guard decks == (from.card?.decks ?? [:]), review == from.card?.review else { throw Self.conflict }
-                }
-                if let target = to.card {
-                    if let parent = target.card.groupNoteId, try db.getCard(id: parent) == nil { throw Self.conflict }
-                    try db.writeCardSnapshot(target.card)
-                    try deletion?.restore(in: db)
-                    if from.card?.decks != target.decks {
-                        for deck in decks.keys where target.decks[deck] == nil {
-                            try db.deleteDeckMembership(cardId: id, deckId: deck)
-                        }
-                        for (deck, date) in target.decks where decks[deck] == nil {
-                            try db.restoreMembership(card: id, deck: deck, date: date)
-                        }
+            for note in from.notes where to.notes.isEmpty {
+                guard try db.getZettelNote(id: note.id) == note else { throw Self.conflict }
+                try db.zettelDelete("DELETE FROM zettel_notes WHERE id=?", id: note.id)
+            }
+        }
+        if let id = (from.card ?? to.card)?.card.id {
+            let current = try db.getCard(id: id)
+            guard current == from.card?.card else { throw Self.conflict }
+            let decks = try db.memberships(of: id)
+            let review = try db.reviewItem(cardId: id)
+            if deletion != nil || from.card?.decks != to.card?.decks || from.card?.review != to.card?.review {
+                guard decks == (from.card?.decks ?? [:]), review == from.card?.review else { throw Self.conflict }
+            }
+            if let target = to.card {
+                if let parent = target.card.groupNoteId, try db.getCard(id: parent) == nil { throw Self.conflict }
+                try db.writeCardSnapshot(target.card)
+                try deletion?.restore(in: db)
+                if from.card?.decks != target.decks {
+                    for deck in decks.keys where target.decks[deck] == nil {
+                        try db.deleteDeckMembership(cardId: id, deckId: deck)
                     }
-                    if from.card?.review != target.review {
-                        if let review = target.review { try db.insertReviewItem(review) }
-                        else { try db.zettelDelete("DELETE FROM review_items WHERE card_id=?", id: id) }
+                    for (deck, date) in target.decks where decks[deck] == nil {
+                        try db.restoreMembership(card: id, deck: deck, date: date)
                     }
-                } else if let current, let deletion {
-                    guard try Connections(current, in: db) == deletion else { throw Self.conflict }
-                    try deletion.remove(current, in: db)
                 }
+                if from.card?.review != target.review {
+                    if let review = target.review { try db.insertReviewItem(review) }
+                    else { try db.zettelDelete("DELETE FROM review_items WHERE card_id=?", id: id) }
+                }
+            } else if let current, let deletion {
+                guard try Connections(current, in: db) == deletion else { throw Self.conflict }
+                try deletion.remove(current, in: db)
             }
+        }
+        if let scheduleID {
+            if let schedule = to.schedule { try db.writeZettelReview(schedule) }
+            else { try db.removeZettelReview(scheduleID) }
         }
     }
 }
@@ -224,6 +246,8 @@ extension Database {
             guard let note = try getZettelNote(id: expected.id), note == expected else { throw ZettelChange.conflict }
             var change = ZettelChange(name: "Delete Note")
             change.before.notes = [note]
+            change.scheduleID = note.id
+            change.before.schedule = try zettelReviews(id: note.id).first
             try zettelDelete("DELETE FROM zettel_notes WHERE id=?", id: note.id)
             return change
         }

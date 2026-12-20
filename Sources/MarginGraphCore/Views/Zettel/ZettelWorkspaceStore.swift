@@ -644,6 +644,23 @@ public final class ZettelWorkspaceStore {
         }
     }
 
+    func synthesize(_ items: [ZettelListItem]) {
+        guard !items.isEmpty else { return }
+        present(NoteBatch.synthesis(items), saved: false)
+    }
+
+    func performBatch(_ action: NoteBatch, items: [ZettelListItem]) throws {
+        if let draft, draft.hasChanges {
+            let selected = items.contains { $0.note.id == draft.id }
+            let rewritesLinks: Bool = if case .merge = action { true } else { false }
+            if selected || rewritesLinks {
+                throw ZettelValidationError(message: "Save or cancel your draft before changing these notes.")
+            }
+        }
+        _ = try record { try database.batch(action, items: items) }
+        refresh(afterSync: true)
+    }
+
     private func record(_ operation: () throws -> ZettelChange) throws -> ZettelChange {
         let resume = loadingExcerpts
         let reload = loading != nil
@@ -659,9 +676,11 @@ public final class ZettelWorkspaceStore {
     }
 
     private func publish(_ change: ZettelChange, forward: Bool) {
-        let target = forward ? change.after : change.before
-        if let card = target.card?.card { onCardUpdated?(card) }
-        else if let card = change.before.card?.card { onCardDeleted?(card) }
+        for entry in change.entries {
+            let target = forward ? entry.after : entry.before
+            if let card = target.card?.card { onCardUpdated?(card) }
+            else if let card = entry.before.card?.card { onCardDeleted?(card) }
+        }
         graphRevision += 1
         NotificationCenter.default.post(name: .zettelDidChange, object: database)
     }
@@ -671,8 +690,13 @@ public final class ZettelWorkspaceStore {
 
     private func replay(forward: Bool) {
         guard let change = forward ? history.redo.last : history.undo.last else { return }
-        let from = forward ? change.before : change.after
-        let to = forward ? change.after : change.before
+        let affected = change.entries.first { entry in
+            guard let draft else { return false }
+            let from = forward ? entry.before : entry.after
+            return draft.study != nil ? from.card?.card.id == draft.id : from.notes.contains { $0.id == draft.id }
+        } ?? change
+        let from = forward ? affected.before : affected.after
+        let to = forward ? affected.after : affected.before
         let affectsDraft = draft.map { draft in
             draft.study != nil ? from.card?.card.id == draft.id :
                 from.notes.contains { $0.id == draft.id } || (from.project != nil && draft.note.projectId == from.project?.id && to.project == nil)

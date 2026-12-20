@@ -13952,3 +13952,68 @@ extension MobileTests {
     }
   }
 }
+
+extension MobileTests {
+  func testNoteSelectionAndSynthesis() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let device = XCUIDevice.shared
+    func tap(_ title: String) {
+      let button = app.buttons[title].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 7), title + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame) && button.isHittable, title + app.debugDescription)
+      button.tap()
+    }
+    func select() {
+      tap("Select Notes")
+      for label in ["River surveys", "Seasons shape"] {
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        row.tap()
+        XCTAssertTrue(row.isSelected)
+      }
+      XCTAssertTrue(app.staticTexts["2 selected"].firstMatch.exists, app.debugDescription)
+    }
+    for mode in ["light", "dark"] {
+      device.orientation = .portrait
+      app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle",
+                             "-sampleZettelConnections", "-TestAppearance", mode]
+      app.launch()
+      XCTAssertTrue(app.buttons["book-Field notes"].firstMatch.waitForExistence(timeout: 10))
+      tap("library-Notes")
+      tap("Permanent")
+      select()
+      captureNotebookShelf(mode + " selection bar")
+      tap("Selection Actions")
+      XCTAssertFalse(app.buttons["Merge Fleeting Notes"].firstMatch.isEnabled)
+      let delete = app.buttons["Delete Selection"].firstMatch
+      XCTAssertTrue(delete.isHittable && app.frame.contains(delete.frame), app.debugDescription)
+      captureNotebookShelf(mode + " selection actions")
+      tap("Add Tags")
+      let field = app.textFields["Tags separated by commas"].firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 6))
+      field.tap()
+      field.typeText("seabird")
+      tap("Add Tags")
+      let tag = app.buttons["#seabird"].firstMatch
+      XCTAssertTrue(tag.waitForExistence(timeout: 6), app.debugDescription)
+      tap("notesUndo")
+      XCTAssertTrue(tag.waitForNonExistence(timeout: 6))
+      tap("notesRedo")
+      XCTAssertTrue(tag.waitForExistence(timeout: 6))
+      tap("notesUndo")
+      XCTAssertTrue(tag.waitForNonExistence(timeout: 6))
+      select()
+      device.orientation = .landscapeLeft
+      tap("Selection Actions")
+      tap("Synthesize into Permanent Note")
+      let body = app.textViews["Detail"].firstMatch
+      XCTAssertTrue(body.waitForExistence(timeout: 6), app.debugDescription)
+      let bullets = body.value as? String ?? ""
+      XCTAssertEqual(bullets.components(separatedBy: "- [[id:").count, 3)
+      XCTAssertTrue(bullets.contains(" — River surveys") && bullets.contains(" — Seasons shape"))
+      captureNotebookShelf(mode + " selection synthesis")
+      app.terminate()
+    }
+  }
+}

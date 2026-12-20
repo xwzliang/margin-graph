@@ -8,6 +8,34 @@ public struct ZettelWorkspace: View {
     @FocusState private var filterFocused: Bool
     @State private var menu: NotesMenu?
     @State private var browsing = false
+    @State private var selection = NoteSelection()
+
+    private var selectionScope: [String] {
+        [store.mode.rawValue, store.projectID?.uuidString ?? "", store.globalQuery, store.query,
+         store.tag ?? "", store.sort.rawValue, expanded.description]
+    }
+
+    private var visibleItems: [ZettelListItem] {
+        if store.mixedList { return store.results }
+        let cards = expanded && store.mode == .fleeting ? store.excerpts.map(ZettelListItem.study) : []
+        return store.notes.map(ZettelListItem.note) + cards
+    }
+
+    private func select(_ item: ZettelListItem) -> Bool {
+        #if os(macOS)
+        let modifiers = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+        let range = modifiers.contains(.shift)
+        guard selection.active || range || modifiers.contains(.command) else { return false }
+        #else
+        let range = false
+        guard selection.active else { return false }
+        #endif
+        let current = store.draft.flatMap { draft in
+            draft.study.map(ZettelListItem.study) ?? draft.saved.map(ZettelListItem.note)
+        }
+        selection.select(item.id, range: range, visible: range ? visibleItems.map(\.id) : [], current: current?.id)
+        return true
+    }
     @State private var contextItem: ZettelListItem?
     @State private var deleting: ZettelListItem?
     let openCard: (UUID) -> Void
@@ -124,7 +152,8 @@ public struct ZettelWorkspace: View {
                     }
                 }
             }
-            .onChange(of: compact) { browsing = false; menu = nil }
+            .onChange(of: compact) { browsing = compact && selection.active; menu = nil }
+            .onChange(of: selectionScope) { selection = NoteSelection() }
             .onChange(of: store.draft?.id) { browsing = false; menu = nil }
             .opacity(showingGraph ? 0 : 1)
             .disabled(showingGraph)
@@ -237,6 +266,7 @@ public struct ZettelWorkspace: View {
     #if os(iOS)
     private var dismissOverlay: (() -> Void)? {
         if menu != nil { return { menu = nil } }
+        if selection.active { return { selection = NoteSelection() } }
         if showingGraph { return { showingGraph = false } }
         if contextItem != nil { return { contextItem = nil } }
         if store.showingActions { return { store.showingActions = false } }
@@ -397,7 +427,10 @@ public struct ZettelWorkspace: View {
             }
             let folders = !store.searching && store.mode == .projects && store.projectID == nil
             HStack(spacing: 0) {
-                if store.searching {
+                if selection.active {
+                    Text("Select notes").font(.headline).padding(.leading, 14)
+                    Spacer(minLength: 0)
+                } else if store.searching {
                     Text("All Notes").notesEyebrow().padding(.leading, 14)
                     Spacer()
                 } else if folders {
@@ -407,6 +440,9 @@ public struct ZettelWorkspace: View {
                         searchFocused = false
                         store.newNote()
                     }
+                }
+                if !folders && !selection.active {
+                    ZettelTool("Select Notes", "checkmark.circle") { selection.active = true }
                 }
                 ZettelTool("Filter by Tag", "tag") { menu = .tags }
                     .anchorPreference(key: NotesMenuAnchor.self, value: .bounds) { menu == .tags ? $0 : nil }
@@ -432,6 +468,12 @@ public struct ZettelWorkspace: View {
             }
             rule
             if folders { projectsList } else { noteList }
+            if selection.active && !folders {
+                rule
+                NoteBatchBar(store: store, items: visibleItems.filter { selection.ids.contains($0.id) }) {
+                    selection = NoteSelection()
+                }
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(MarginNoteTheme.shelfBackground)
     }
@@ -470,7 +512,7 @@ public struct ZettelWorkspace: View {
             listContent
                 #if os(macOS)
                 .background {
-                    if menu == nil && !showingGraph && !store.showingActions && !store.confirmingDiscard {
+                    if !selection.active && menu == nil && !showingGraph && !store.showingActions && !store.confirmingDiscard {
                         ListArrowKeys { moveSelection($0, proxy: proxy) }
                     }
                 }
@@ -546,19 +588,28 @@ public struct ZettelWorkspace: View {
                 // A simultaneous long press can also send Button's release.
                 guard contextItem == nil else { return }
                 #endif
+                if select(item) { return }
                 if NoteSplitLayout.optionClick { pin(item); return }
                 searchFocused = false
                 browsing = false
                 if let study { store.editStudy(study) } else { store.show(.existing(note)) }
             } label: {
-                ZettelRow(note: note, study: study, preview: preview, kind: store.searching ? kind : nil, selected: store.draft?.id == note.id)
+                HStack(spacing: 0) {
+                    if selection.active {
+                        Image(systemName: selection.ids.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(MarginNoteTheme.Notes.teal).padding(.leading, 10)
+                    }
+                    ZettelRow(note: note, study: study, preview: preview, kind: store.searching ? kind : nil,
+                              selected: selection.active ? selection.ids.contains(item.id) : store.draft?.id == note.id)
+                }.contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .accessibilityLabel(kind + " · " + preview.title)
                 .accessibilityValue(preview.detail)
+                .accessibilityAddTraits(selection.ids.contains(item.id) ? .isSelected : [])
                 #if os(macOS)
-                .overlay { SecondaryClick { contextItem = item } }
+                .overlay { SecondaryClick { if !selection.active { contextItem = item } } }
                 #else
-                .simultaneousGesture(LongPressGesture().onEnded { _ in contextItem = item })
+                .simultaneousGesture(LongPressGesture().onEnded { _ in if !selection.active { contextItem = item } })
                 #endif
                 .anchorPreference(key: RowMenuAnchor.self, value: .bounds) { contextItem?.id == item.id ? $0 : nil }
             if !note.tags.isEmpty {
@@ -579,7 +630,7 @@ public struct ZettelWorkspace: View {
                     Spacer(minLength: 0)
                 }.padding(.leading, 40).padding(.trailing, 12).padding(.bottom, 5)
             }
-            if let study, !store.searching && note.kind == .fleeting {
+            if let study, !selection.active && !store.searching && note.kind == .fleeting {
                 HStack(spacing: 4) {
                     Button("Open in Study") { openCard(study.id) }
                         .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
@@ -594,10 +645,13 @@ public struct ZettelWorkspace: View {
 
     private func newButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: "plus").font(.headline).lineLimit(1).minimumScaleFactor(0.72)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 14)
+            ViewThatFits(in: .horizontal) {
+                Label(title, systemImage: "plus").fixedSize()
+                Label("New", systemImage: "plus")
+            }.font(.headline).lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12)
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
+        }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal).accessibilityLabel(title)
     }
 }
 
@@ -711,12 +765,12 @@ extension View {
             .background(MarginNoteTheme.sidebarActiveIndicator.opacity(0.13), in: Capsule())
     }
 
-    func zettelSheet(height: CGFloat) -> some View {
+    func zettelSheet(height: CGFloat, sized: Bool = false) -> some View {
         self.tooltipContainer().background(MarginNoteTheme.shelfBackground)
             #if os(macOS)
             .frame(width: 460, height: height)
             #else
-            .presentationDetents([.medium, .large])
+            .presentationDetents([sized ? .height(height) : .medium, .large])
             #endif
     }
 }

@@ -5553,3 +5553,14 @@ Compute the local graph from an immutable snapshot. Walk edges in both direction
   the compact and wide view branches. Refresh a saved reference independently
   of the editor. Keep drag feedback local to the divider until release and
   restrict its expanded hit area to the center handle.
+
+### Multi-selection history in Notes
+
+- Validate every selected record under one immediate transaction before the
+  first mutation. Deleting a parent can detach its selected child, so capture
+  each card and its links at the step that removes it. Replay those steps in
+  reverse for Undo. Publish one history item after commit and retain the
+  original stack on conflict or mid-batch SQLite failure.
+- Deleting a Zettel cascades to its review row. Include the precise schedule
+  in deletion history and check for later grading before undoing enrollment.
+  Append project members through the outline without changing their kind.
