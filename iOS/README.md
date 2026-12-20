@@ -30,6 +30,38 @@ to `main/`, its local files stay in place. Select items again in `main/`
 if they were only subscribed in the old root.
 See [OpenCloud setup and switching](../docs/opencloud.md).
 
+On a connected Document, Study or Review shelf, pull down at the top to
+sync the selected items. **Sync complete** confirms a new successful
+check. If an error opens the cloud panel, inspect **Sync health**. For a
+book that shares its name with several notebooks, expand **Show notebooks**
+to see each one. Download the document to read a source-only EPUB. Its
+first opening can take longer while the device prepares the reading copy.
+
+## Shortcuts and input
+
+Open the intended library once before setting up Shortcuts. Find MarginGraph
+in Shortcuts and choose one of these actions.
+
+- **Capture Fleeting Note** accepts text without opening the shelf. Try
+  “Capture a thought in MarginGraph” with Siri, or assign the shortcut to
+  a supported Action Button or Lock Screen control. If the database is
+  protected, unlock the device and open the library first.
+- **Open Due Reviews** opens **Study schedule**. Start a library review
+  or choose a deck, notebook or Zettel Notes.
+- **Search MarginGraph** opens the switcher with your search text.
+
+In a compact Notes list, swipe right to bookmark a row with `#bookmark`
+or enroll an eligible Permanent or Literature note in Review. Swipe left
+to tag or delete. Tap **Undo** on the confirmation to reverse the change.
+For multiple rows, close the swipe actions and tap **Select**.
+
+On iPad, double-tap or squeeze a compatible Pencil in the reader. The
+system preference determines whether to switch to the eraser, restore the
+previous tool or show its palette. Disabled actions stay disabled. Haptics
+after grading and excerpt capture depend on device support. Changing
+between compact and wide layouts closes transient menus. The selected layout returns when
+there is enough room, including after a rotation or split-window resize.
+
 ## Notes
 
 Tap the bolt on the shelf or **Quick Fleeting Capture** in Notebook
@@ -115,6 +147,13 @@ the filter. Use **Sort Notes** to order matches by date, title or links.
   A narrow window opens the editor from the list and shows links in a
   sheet. Wider windows show the list beside the editor and dock the
   inspector when it fits. Resizing keeps the current draft.
+
+Type `[[` or `#` in a note or Study comment for link and tag suggestions.
+The compact editor keeps the choices above the keyboard. **Open in Split
+View** pins a reference alongside your draft when space allows. Use
+**Vault Health & Inbox Triage** to review orphans and broken links. See
+[working with Notes](../README.md#working-with-notes) for linked drafts,
+offline math, exports and the local graph.
 
 ## Study on mobile
 

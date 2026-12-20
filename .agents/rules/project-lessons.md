@@ -5656,3 +5656,7 @@ Resolve note filenames and link targets within one read snapshot. Build backlink
 - A private SQLite connection cannot see another connection’s in-memory database. Hold the existing recursive lock around the entire synchronous read in that case. Locking each SELECT separately lets a committed write split one snapshot across two revisions. Exercise the separate WAL reader on a disposable file too.
 - Read-only snapshots of pre-v30 libraries can supply schedules and grades without a review_settings table. Show their history and forecast with default scheduling. Only skip the missing table, so invalid stored preferences still surface.
 - Benchmark local catalog metadata on a single offline copy. Never follow book or media paths from a copied database into personal storage. Use generated pixels for comparable OCR timings, and include database lifetime checks after repeated snapshots.
+
+### Release verification and offline equation fonts
+
+Build the two macOS products separately via `bash scripts/build-mac-bundle.sh release`. The generated SwiftPM resource accessor needs the overlay for a relocatable application. Include both MarginGraph_MarginGraphCore.bundle and SwiftMath_SwiftMath.bundle in Contents/Resources before signing. Check the installed math font and helper signature as well as the outer app. Keep the test wrapper and production preference domains separate. Installing a build never requires opening a personal library.

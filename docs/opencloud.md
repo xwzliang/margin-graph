@@ -147,6 +147,27 @@ you edit it. Changes apply to that field alone and travel on the next
 sync. If you edited the field again, the app keeps the newer edit and
 refuses to overwrite it. A pending comparison survives a restart.
 
+### Check a download on another device
+
+1. Confirm the same named cloud library on both devices. Sync the source
+   device and check that the selection has finished. For a folder, this
+   includes the linked notebooks and their images.
+2. On the receiving device choose **Download & Sync** for the document.
+   Expanding **Show notebooks** reveals the related notebooks without
+   requiring another copy of the book. An EPUB can arrive as its original
+   source before the local reading edition is ready.
+3. On iPhone or iPad, pull down from the top of a bound Document, Study
+   or Review shelf to check for changes. This runs a manual sync for the
+   current selections. It does not subscribe every visible row.
+4. Run **Verify Local Integrity** on the receiving device. Open the
+   notebook to check its image cards. If a file is missing, keep the
+   source copy and sync it again before removing any downloads.
+
+Review settings travel with the relevant notebook, deck or Notes vault.
+Older schedules keep their due dates. The default scheduler remains SM-2
+until you choose FSRS. A bookmark added by swiping in Notes travels as
+the `bookmark` tag with its note or Study card.
+
 ## Upload a whole library from the Mac
 
 Quit MarginGraph and keep the source library and its files available until

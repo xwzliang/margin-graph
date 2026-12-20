@@ -182,6 +182,25 @@ desired external edits to the original and save. Remove the recovery
 copy after checking both sides. If a deletion races an edit, the edited
 side is restored and counted as recovered.
 
+## Choose a sync workflow
+
+| Task | Command or control |
+| --- | --- |
+| Bring an existing vault into Notes once | **Import Vault…** or `import-vault` |
+| Edit the same notes in both apps | Pair a separate mirror and use `margin-graph-roam-sync-all` |
+| Process saves with the Mac app closed | Run `watch` on that mirror |
+| Send the resulting notes to another device | Sync **Zettelkasten Notes** in OpenCloud |
+
+Before switching local libraries, stop the watcher and update both paths
+in Emacs. A deep link opens an ID in the active library. It does not
+select a database. After installing an updated app, restart a running
+watcher to load the bundled CLI. If a capture seems missing, check its
+file in `fleeting/` and the last sync report before capturing it again.
+
+Keep equations and fenced code as source in Org. The formatted preview
+in MarginGraph is local to the reader. Use **Export Notes…** to create
+a separate Markdown collection or an offline HTML site outside the mirror.
+
 ## CLI and verification
 
 Run these commands from the repository root.
