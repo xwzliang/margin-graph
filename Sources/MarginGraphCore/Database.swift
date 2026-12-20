@@ -125,7 +125,9 @@ public final class Database: @unchecked Sendable {
     }
 
     func withReadSnapshot<T>(cancellable: Bool = false, _ read: (Database) throws -> T) throws -> T {
-        if isInMemory { return try read(self) }
+        // A second :memory: connection would be empty. Hold the recursive lock
+        // across all statements so a writer cannot commit between two reads.
+        if isInMemory { return try withDatabaseLock { try read(self) } }
         let reader = try Database(readOnlyPath: path, immutable: immutableSource)
         if cancellable {
             // Only interrupt this private connection. On rollback-journal volumes

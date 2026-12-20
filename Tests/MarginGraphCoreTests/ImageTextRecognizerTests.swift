@@ -4,7 +4,7 @@ import XCTest
 @testable import MarginGraphCore
 
 @MainActor final class ImageTextRecognizerTests: XCTestCase {
-    private func pixels(_ text: String) throws -> CGImage {
+    static func pixels(_ text: String) throws -> CGImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: 1250, height: 260, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(CGColor(gray: 1, alpha: 1))
@@ -22,7 +22,7 @@ import XCTest
         let languages = try await service.languages()
         for (code, text) in [("en-US", "Notebook evidence"), ("zh-Hans", "读书笔记 学习计划"), ("zh-Hant", "讀書筆記 學習計畫")] {
             guard languages.contains(code) else { XCTFail("Missing recognition language \(code)"); continue }
-            let image = try pixels(text)
+            let image = try Self.pixels(text)
             var started = false
             var finished = false
             let work = Task { @MainActor in
@@ -38,14 +38,14 @@ import XCTest
     }
 
     func testCancellationAndInvalidData() async throws {
-        let image = try pixels("Field notes")
+        let image = try Self.pixels("Field notes")
         let work = Task { try await ImageTextRecognizer.shared.read(image) }
         work.cancel()
         do { _ = try await work.value; XCTFail("Cancelled recognition returned text") }
         catch is CancellationError {}
         do { _ = try await ImageTextRecognizer.shared.read(data: Data([0, 1])); XCTFail("Invalid image accepted") }
         catch is DatabaseError {}
-        let empty = try await ImageTextRecognizer.shared.read(pixels(""))
+        let empty = try await ImageTextRecognizer.shared.read(Self.pixels(""))
         XCTAssertTrue(empty.isEmpty)
     }
 
@@ -53,7 +53,7 @@ import XCTest
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let media = try MediaStorage(directoryURL: root)
-        let data = try XCTUnwrap(NSBitmapImageRep(cgImage: pixels("Observation")).representation(using: .png, properties: [:]))
+        let data = try XCTUnwrap(NSBitmapImageRep(cgImage: Self.pixels("Observation")).representation(using: .png, properties: [:]))
         let key = try media.saveImage(data, format: "png")
         let db = try Database(inMemory: true)
         let topic = Topic(title: "Birds")

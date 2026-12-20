@@ -110,11 +110,15 @@ private enum FSRS {
 }
 
 extension Database {
+    func hasReviewSettings() throws -> Bool {
+        try !zettelRows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_settings'",
+                        decode: { _ in true }).isEmpty
+    }
+
     // Fetch both levels at once for every cloud snapshot, including those
     // backed by a read-only archive that predates the settings table.
     func reviewPreferences(for scope: CloudID?) throws -> (library: ReviewPreference?, group: ReviewPreference?) {
-        guard try !zettelRows("SELECT 1 FROM sqlite_master WHERE name='review_settings'", decode: { _ in true }).isEmpty
-        else { return (nil, nil) }
+        guard try hasReviewSettings() else { return (nil, nil) }
         let values: [(String, ReviewPreference)] = try zettelRows(
             "SELECT scope,preference FROM review_settings WHERE scope IN ('library',?)", [scope?.id ?? ""]
         ) { row in

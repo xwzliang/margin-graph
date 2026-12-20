@@ -61,6 +61,7 @@ struct ReviewStatistics: Sendable {
         due = days.map { forecast[$0, default: 0] }
         let start = activity[today] == nil ? -1 : 0
         while streak < activity.count, activity[day(start - streak)] != nil { streak += 1 }
+        guard try db.hasReviewSettings() else { return }
         let rows: [(String, ReviewPreference)] = try db.zettelRows("SELECT scope, preference FROM review_settings") {
             guard let key = db.text($0, 0), let raw = db.text($0, 1) else { throw CloudError.changed }
             return (key, try JSONDecoder().decode(ReviewPreference.self, from: Data(raw.utf8)))
