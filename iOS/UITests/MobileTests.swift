@@ -1806,6 +1806,46 @@ extension MobileTests {
 }
 
 extension MobileTests {
+  func testCloudHealthAndConflictSheet() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let device = XCUIDevice.shared, previous = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), name + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame), name)
+      button.tap()
+    }
+    for mode in ["light", "dark"] {
+      app.launchArguments = ["-isolatedStudyTest", "-sampleShelfFolders", "-cloudPickerTest",
+                             "-CloudConflictTest", "YES", "-TestAppearance", mode]
+      app.launch()
+      tap("Cloud options for Field notes")
+      tap("testing")
+      tap("Sync health")
+      tap("Verify Local Integrity")
+      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'No local integrity issues'"))
+        .firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+      XCTAssertEqual(app.switches["Smart Auto-Sync"].firstMatch.value as? String, "0")
+      captureNotebookShelf("Cloud health " + mode)
+      tap("Conflicts (1)")
+      XCTAssertTrue(app.staticTexts["Swallows returned in May."].waitForExistence(timeout: 5), app.debugDescription)
+      captureNotebookShelf("Conflict diff " + mode)
+      tap("Merge Manually")
+      let merged = app.textViews["Merged text"].firstMatch
+      XCTAssertTrue(merged.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.frame.contains(merged.frame))
+      tap("Cancel")
+      tap("Keep Mine")
+      XCTAssertTrue(app.buttons["Conflicts (1)"].waitForNonExistence(timeout: 5))
+      tap("Sync health")
+      tap("Done")
+      app.terminate()
+    }
+  }
+
   func testCloudUploadProgressStaysInsidePanel() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait

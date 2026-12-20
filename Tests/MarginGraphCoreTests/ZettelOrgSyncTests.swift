@@ -320,3 +320,45 @@ final class ZettelOrgSyncTests: XCTestCase {
         try run(["sync"], 1)
     }
 }
+
+extension ZettelOrgSyncTests {
+    func testConflictChoicesValidateIDAndKeepRecoveryCopies() throws {
+        let file = try exported()
+        for choice in ["mine", "other", "manual"] {
+            let before = note.body
+            note.body = "Database " + choice
+            try db.saveZettelNote(note)
+            try edit(file, before, "Emacs " + choice)
+            let report = try sync()
+            let pending = try XCTUnwrap(report.reviews.first)
+            let copy = root.appendingPathComponent(try XCTUnwrap(report.conflicts.first))
+            XCTAssertFalse(String(decoding: try JSONEncoder().encode(report), as: UTF8.self).contains(note.body))
+            let bad = pending.mine.replacingOccurrences(of: note.id.uuidString, with: UUID().uuidString)
+            XCTAssertThrowsError(try ZettelOrgSyncEngine.resolve(pending, text: bad, database: db, mirrorRoot: root))
+            let selected = choice == "mine" ? pending.mine : choice == "other" ? pending.other :
+                pending.mine.replacingOccurrences(of: note.body, with: "Combined")
+            try ZettelOrgSyncEngine.resolve(pending, text: selected, database: db, mirrorRoot: root)
+            note = try XCTUnwrap(db.getZettelNote(id: note.id))
+            XCTAssertEqual(note.body, choice == "mine" ? "Database mine" : choice == "other" ? "Emacs other" : "Combined")
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), selected)
+            XCTAssertTrue(fm.fileExists(atPath: copy.path))
+            XCTAssertTrue(try sync().reviews.isEmpty)
+        }
+    }
+
+    func testConflictResolutionRefusesNewerFileOrDatabaseText() throws {
+        let file = try exported()
+        note.body = "Local"
+        try db.saveZettelNote(note)
+        try edit(file, "First draft", "First save")
+        let first = try XCTUnwrap(sync().reviews.first)
+        try edit(file, "First save", "Another save")
+        XCTAssertThrowsError(try ZettelOrgSyncEngine.resolve(first, text: first.mine, database: db, mirrorRoot: root))
+        let second = try XCTUnwrap(sync().reviews.first)
+        note.body = "New local draft"
+        try db.saveZettelNote(note)
+        XCTAssertThrowsError(try ZettelOrgSyncEngine.resolve(second, text: second.other, database: db, mirrorRoot: root))
+        XCTAssertEqual(try db.getZettelNote(id: note.id)?.body, note.body)
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("Another save"))
+    }
+}

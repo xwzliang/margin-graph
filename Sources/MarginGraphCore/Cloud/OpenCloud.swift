@@ -232,6 +232,7 @@ protocol CloudDAV: CloudTransport {
 }
 
 final class OpenCloud: CloudDAV {
+    @TaskLocal static var restrictCellular = false
     private let session: URLSession
     private let delegate: CloudTLS
     private let root: URL
@@ -274,6 +275,9 @@ final class OpenCloud: CloudDAV {
                       download: URL? = nil) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
+        #if os(iOS)
+        if OpenCloud.restrictCellular { request.allowsCellularAccess = false }
+        #endif
         request.setValue(auth, forHTTPHeaderField: "Authorization")
         if method == "PROPFIND" {
             request.setValue("1", forHTTPHeaderField: "Depth")
@@ -325,6 +329,9 @@ final class OpenCloud: CloudDAV {
     func verifyDigest(_ digest: String, at key: String) async throws -> Bool {
         var request = URLRequest(url: try object(key))
         request.httpMethod = "GET"
+        #if os(iOS)
+        if OpenCloud.restrictCellular { request.allowsCellularAccess = false }
+        #endif
         request.setValue(auth, forHTTPHeaderField: "Authorization")
         var retry = 0
         var networkRetries = 0

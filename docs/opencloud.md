@@ -124,6 +124,29 @@ collection intact. Unbound libraries do no background sync.
   background refresh. iOS controls when it runs. Changes saved offline
   or while the account is inaccessible retry on the next successful sync.
 
+## Check sync health
+
+Open **OpenCloud → Sync health** to see the active space, last successful
+sync, verified, pending and cloud-only counts, and the last twelve events
+in this session. **Verify Local Integrity** checks SQLite and re-reads the
+selected local files, including notebook images. It reports missing data
+and changes since the last sync. This check runs offline. Use **Sync Now**
+to contact the server.
+
+Turn on **Smart Auto-Sync** for this library to check saved changes after
+two quiet seconds. Typing postpones automatic work. Regular checks still
+run every 30 seconds. Low Power Mode pauses automatic checks. On iPhone
+and iPad, **Automatic sync on Wi-Fi only** restricts automatic transfers
+to Wi-Fi. You can still choose **Sync Now** over cellular.
+
+An orange dot on the cloud button signals a pending comparison. Open
+**Conflicts** to inspect competing titles and overlapping changes to
+notes, excerpts, comments or highlights. **Keep Mine** and **Keep Other**
+select one side. **Merge Manually** starts with the merged text and lets
+you edit it. Changes apply to that field alone and travel on the next
+sync. If you edited the field again, the app keeps the newer edit and
+refuses to overwrite it. A pending comparison survives a restart.
+
 ## Upload a whole library from the Mac
 
 Quit MarginGraph and keep the source library and its files available until

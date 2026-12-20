@@ -1269,3 +1269,203 @@ extension CloudSyncTests {
         XCTAssertTrue(try b.db.zettelReviews().isEmpty)
     }
 }
+
+extension CloudSyncTests {
+    func testLocalIntegrityFindsMissingImagesAndChangedFilesWithoutNetwork() async throws {
+        let local = try fixture(), server = MemoryCloud()
+        let sync = try CloudSync(library: local, transport: server)
+        let book = try addBook("Field notes", to: local)
+        let topic = Topic(title: "Observations")
+        try local.db.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id, title: "Seasonal change")
+        card.highlightPicHash = "autumn.png"
+        try local.db.insertCard(card)
+        try FileManager.default.createDirectory(at: local.media, withIntermediateDirectories: true)
+        let image = local.media.appendingPathComponent("autumn.png")
+        try Data("image".utf8).write(to: image)
+        try await sync.select(.book(book))
+        try await sync.select(CloudID(.notebook, topic.id))
+        let before = try await sync.sync()
+        XCTAssertEqual(before.counts.verified, 2)
+        XCTAssertEqual(before.counts.pending, 0)
+        let writes = await server.writes, reads = await server.objectReads, lists = await server.lists
+        await server.setOffline(true)
+        let result = try await sync.verifyLocal()
+        XCTAssertTrue(result.issues.isEmpty)
+        XCTAssertEqual(result.checked, 2)
+        try Data("different".utf8).write(to: URL(fileURLWithPath: book.filePath))
+        try FileManager.default.removeItem(at: image)
+        let damaged = try await sync.verifyLocal()
+        XCTAssertEqual(damaged.issues.count, 2)
+        XCTAssertTrue(damaged.message.contains("autumn.png"))
+        let after = try await sync.overview()
+        XCTAssertEqual(before.verified, after.verified)
+        let finalWrites = await server.writes, finalReads = await server.objectReads, finalLists = await server.lists
+        XCTAssertEqual(writes, finalWrites)
+        XCTAssertEqual(reads, finalReads)
+        XCTAssertEqual(lists, finalLists)
+    }
+
+    func testCompetingTitlesAndBodySurviveRestartAndManualResolution() async throws {
+        let a = try fixture(), b = try fixture(), server = MemoryCloud()
+        let one = try CloudSync(library: a, transport: server), two = try CloudSync(library: b, transport: server)
+        let topic = Topic(title: "Field notes")
+        let id = CloudID(.notebook, topic.id)
+        var card = NoteCard(topicId: topic.id, title: "First idea", notesText: "Intro\nOne\nEnd")
+        try a.db.insertTopic(topic)
+        try a.db.insertCard(card)
+        try await one.select(id)
+        _ = try await one.sync()
+        try await two.select(id)
+        _ = try await two.sync()
+        var other = try XCTUnwrap(b.db.getCard(id: card.id))
+        card.title = "First title"
+        other.title = "Second title"
+        card.notesText = "Intro\nTwo\nEnd"
+        other.notesText = "Intro\nThree\nEnd"
+        try a.db.updateCard(card)
+        try b.db.updateCard(other)
+        _ = try await one.sync()
+        let receipt = try await two.sync()
+        XCTAssertEqual(receipt.conflicts.count, 2)
+        let restarted = try CloudSync(library: b, transport: server)
+        let restored = try await restarted.overview()
+        XCTAssertEqual(restored.conflicts, receipt.conflicts)
+        let title = try XCTUnwrap(receipt.conflicts.first { $0.mine == "Second title" })
+        let body = try XCTUnwrap(receipt.conflicts.first { $0.mine == other.notesText })
+        XCTAssertEqual(title.other, "First title")
+        XCTAssertEqual(body.lines().map(\.text), ["Intro", "Three", "Two", "End"])
+        XCTAssertEqual(body.lines().map(\.kind), [.same, .mine, .other, .same])
+        _ = try await restarted.resolve(title, text: title.mine)
+        let done = try await restarted.resolve(body, text: "Intro\nBoth\nEnd")
+        XCTAssertTrue(done.conflicts.isEmpty)
+        _ = try await restarted.sync()
+        let applied = try await one.sync()
+        XCTAssertTrue(applied.conflicts.isEmpty)
+        XCTAssertEqual(try a.db.getCard(id: card.id)?.title, other.title)
+        XCTAssertEqual(try a.db.getCard(id: card.id)?.notesText, "Intro\nBoth\nEnd")
+        do { _ = try await restarted.resolve(body, text: "Stale"); XCTFail("Replayed a resolved conflict") }
+        catch CloudError.changed {}
+    }
+
+    func testZettelConflictRejectsStaleChoiceAndPreservesOtherFields() async throws {
+        let a = try fixture(), b = try fixture(), server = MemoryCloud()
+        let one = try CloudSync(library: a, transport: server), two = try CloudSync(library: b, transport: server)
+        var note = ZettelNote(kind: .fleeting, body: "Earlier draft")
+        try a.db.saveZettelNote(note)
+        try await one.select(.zettelVault)
+        _ = try await one.sync()
+        try await two.select(.zettelVault)
+        _ = try await two.sync()
+        note.body = "Remote revision"
+        try a.db.saveZettelNote(note)
+        note.body = "Local revision"
+        try b.db.saveZettelNote(note)
+        _ = try await one.sync()
+        let result = try await two.sync()
+        let item = try XCTUnwrap(result.conflicts.first)
+        var merged = try XCTUnwrap(b.db.getZettelNote(id: note.id))
+        note.body = "Edited while comparing"
+        try b.db.saveZettelNote(note)
+        do { _ = try await two.resolve(item, text: item.other); XCTFail("Stale choice overwrote an edit") }
+        catch CloudError.invalid {}
+        XCTAssertEqual(try b.db.getZettelNote(id: note.id)?.body, note.body)
+        let refreshed = try await two.overview()
+        let fresh = try XCTUnwrap(refreshed.conflicts.first)
+        XCTAssertEqual(fresh.newerDraft, note.body)
+        XCTAssertEqual(fresh.mine, item.mine)
+        XCTAssertEqual(fresh.other, item.other)
+        merged.body = note.body
+        merged.tags = ["updated"]
+        try b.db.saveZettelNote(merged)
+        _ = try await two.resolve(fresh, text: fresh.other)
+        let saved = try XCTUnwrap(b.db.getZettelNote(id: note.id))
+        XCTAssertEqual(saved.body, "Remote revision")
+        XCTAssertEqual(saved.tags, ["updated"])
+    }
+
+    func testTextDivergenceAndBoundedDiff() {
+        XCTAssertFalse(CloudMerge.overlaps("one two three", "ONE two three", "one two THREE"))
+        XCTAssertTrue(CloudMerge.overlaps("abc", "a1bc", "a2bc"))
+        let a = String(repeating: "水\n", count: 3_500)
+        let item = SyncConflict(source: .org(UUID(), "note.org"), title: "", mine: a + "朝", other: a + "夜", expected: a)
+        XCTAssertEqual(item.lines().suffix(2).map(\.text), ["朝", "夜"])
+    }
+
+    @MainActor func testActiveSyncCancelsOnTypingAndBoundsRecentEvents() async throws {
+        let a = try fixture()
+        let auto = CloudAutomation()
+        var started = false, cancelled = false
+        auto.bind(database: a.db, storage: a.storage) {
+            started = true
+            do { try await Task.sleep(for: .seconds(5)) } catch { cancelled = Task.isCancelled }
+        }
+        for i in 0...20 { auto.record("Event " + String(i)) }
+        XCTAssertEqual(auto.events.count, 12)
+        XCTAssertEqual(auto.events.first?.message, "Event 20")
+        XCTAssertEqual(auto.events.last?.message, "Event 9")
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        let task = Task { await auto.run() }
+        for _ in 0..<100 where !started { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(started)
+        auto.typing()
+        await task.value
+        XCTAssertTrue(cancelled)
+        auto.watch(false)
+    }
+
+    @MainActor func testSmartChecksDebounceTypingCancellationAndLibraryIsolation() async throws {
+        let a = try fixture(), b = try fixture()
+        let key = CloudAutomation.preferenceKey(a.storage)
+        defer {
+            for suffix in [".enabled", ".wifiOnly", ".lastSync"] {
+                UserDefaults.standard.removeObject(forKey: key + suffix)
+            }
+        }
+        let path = "/MarginGraph/Cloud/account/library/spaces/testing"
+        XCTAssertEqual(CloudAutomation.preferenceKey(URL(fileURLWithPath: "/old" + path)),
+                       CloudAutomation.preferenceKey(URL(fileURLWithPath: "/new" + path)))
+        XCTAssertNotEqual(CloudAutomation.preferenceKey(URL(fileURLWithPath: "/old" + path)),
+                          CloudAutomation.preferenceKey(URL(fileURLWithPath: "/old" + path + "2")))
+        let auto = CloudAutomation(delay: .milliseconds(100))
+        var checks = 0
+        auto.bind(database: a.db, storage: a.storage) { checks += 1 }
+        auto.watch(true)
+        XCTAssertFalse(auto.enabled)
+        XCTAssertFalse(CloudAutomation.allowed(lowPower: true, wifiOnly: false, wifi: true, quiet: true))
+        XCTAssertFalse(CloudAutomation.allowed(lowPower: false, wifiOnly: true, wifi: false, quiet: true))
+        XCTAssertFalse(CloudAutomation.allowed(lowPower: false, wifiOnly: false, wifi: true, quiet: false))
+        XCTAssertTrue(CloudAutomation.allowed(lowPower: false, wifiOnly: true, wifi: true, quiet: true))
+        auto.configure(enabled: true, wifiOnly: false)
+        for index in 0..<6 { try a.db.insertTopic(Topic(title: "Topic \(index)")) }
+        try await Task.sleep(for: .milliseconds(55))
+        auto.typing()
+        try await Task.sleep(for: .milliseconds(65))
+        XCTAssertEqual(checks, 0)
+        try await Task.sleep(for: .milliseconds(150))
+        let expected = ProcessInfo.processInfo.isLowPowerModeEnabled ? 0 : 1
+        XCTAssertEqual(checks, expected)
+        try a.db.transaction {
+            try a.db.insertTopic(Topic(title: "Committed"))
+            try a.db.insertTopic(Topic(title: "Also committed"))
+        }
+        try await Task.sleep(for: .milliseconds(210))
+        XCTAssertEqual(checks, expected * 2)
+        XCTAssertThrowsError(try a.db.transaction {
+            try a.db.insertTopic(Topic(title: "Rolled back"))
+            throw CloudError.changed
+        })
+        try Database.$applyingCloudChanges.withValue(true) { try a.db.insertTopic(Topic(title: "Remote")) }
+        try await Task.sleep(for: .milliseconds(170))
+        XCTAssertEqual(checks, expected * 2)
+        auto.changed()
+        auto.bind(database: b.db, storage: b.storage) { checks += 10 }
+        XCTAssertFalse(auto.enabled)
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(checks, expected * 2)
+        auto.bind(database: a.db, storage: a.storage) { checks += 1 }
+        XCTAssertTrue(auto.enabled)
+        auto.configure(enabled: false, wifiOnly: false)
+        auto.watch(false)
+    }
+}

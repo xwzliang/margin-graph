@@ -93,6 +93,12 @@ Org-roam index if loaded. Unsaved buffers stay intact. Org-roam is optional.
 
 ### Resolving conflicts
 
+Open **Conflicts** in the Mac mirror status or settings to compare the
+database version (**Mine**) with the Org file (**Other**) line by line.
+Choose **Keep Mine**, **Keep Other** or **Merge Manually**. Keep the
+original Org ID in a manual merge. If either side changes during review,
+run **Re-sync** and compare again. The recovery copy remains on disk.
+
 **Reveal in Finder** shows the database version in a timestamped
 `.conflict-*.org` copy. The original file holds the external edits.
 The copy uses `:MG_CONFLICT_ID:` to avoid duplicating Org-roam IDs.

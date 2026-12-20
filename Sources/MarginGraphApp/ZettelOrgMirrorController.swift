@@ -16,6 +16,7 @@ final class ZettelOrgMirrorController {
     private(set) var lastSyncDate: Date?
     private(set) var lastSummary = ""
     private(set) var conflicts: [String] = []
+    private(set) var reviews: [SyncConflict] = []
     private(set) var validationIssues: [ZettelOrgSyncReport.Issue] = []
     private(set) var lastError: String?
     var hasWarning: Bool { !conflicts.isEmpty || !validationIssues.isEmpty || lastError != nil }
@@ -81,6 +82,7 @@ final class ZettelOrgMirrorController {
         lastSummary = ""
         lastError = nil
         conflicts = []
+        reviews = []
         validationIssues = []
     }
 
@@ -105,6 +107,34 @@ final class ZettelOrgMirrorController {
                 else { self.lastError = "Could not watch this folder. Check its location and access." }
             }
         }
+    }
+
+    func resolve(_ item: SyncConflict, text: String) async throws {
+        guard let database, let root = mirrorDirectory, !isSyncing, reviews.contains(item)
+        else { throw ZettelOrgSyncError.changed("Review the latest sync.") }
+        let token = generation
+        debounce?.cancel()
+        isSyncing = true
+        let task = Task.detached(priority: .userInitiated) {
+            let connection = try Database(path: database.path)
+            try Task.checkCancellation()
+            try ZettelOrgSyncEngine.resolve(item, text: text, database: connection, mirrorRoot: root)
+            return try ZettelOrgSyncEngine.syncAll(database: connection, mirrorRoot: root)
+        }
+        worker = task
+        let result = await task.result
+        guard generation == token else { throw CancellationError() }
+        isSyncing = false
+        worker = nil
+        defer { if needsInventory || !changedFiles.isEmpty { schedule(changedFiles) } }
+        let report = try result.get()
+        reviews = report.reviews
+        conflicts = report.conflicts
+        validationIssues = report.validationIssues
+        lastError = nil
+        lastSyncDate = Date()
+        lastSummary = report.summary
+        NotificationCenter.default.post(name: .zettelVaultDidRefresh, object: database, userInfo: ["orgMirror": true])
     }
 
     func syncNow() { schedule(immediately: true) }
@@ -149,6 +179,7 @@ final class ZettelOrgMirrorController {
             lastSyncDate = Date()
             lastSummary = report.summary
             conflicts = report.conflicts
+            reviews = report.reviews
             validationIssues = report.validationIssues
             // The CLI can finish importing before FSEvents delivers the save.
             if external || !report.imported.isEmpty || !report.deletedNotes.isEmpty {

@@ -12,6 +12,11 @@ public struct ZettelOrgSyncReport: Codable, Sendable {
     public fileprivate(set) var deletedNotes: [UUID] = []
     public fileprivate(set) var recovered: [String] = []
     public fileprivate(set) var conflicts: [String] = []
+    // The CLI summary carries paths only. Keep note bodies out of JSON reports.
+    public fileprivate(set) var reviews: [SyncConflict] = []
+    private enum CodingKeys: CodingKey {
+        case imported, exported, deletedFiles, deletedNotes, recovered, conflicts, validationIssues
+    }
     public fileprivate(set) var validationIssues: [Issue] = []
 
     public var summary: String {
@@ -61,6 +66,11 @@ public enum ZettelOrgSyncEngine {
         } catch {
             return .init(path: url.path, isValid: false, message: error.localizedDescription)
         }
+    }
+
+    public static func resolve(_ conflict: SyncConflict, text: String, database: Database, mirrorRoot: URL) throws {
+        let mirror = try Mirror(database, mirrorRoot)
+        try mirror.resolve(conflict, text: text)
     }
 
     public static func syncAll(database: Database, mirrorRoot: URL) throws -> ZettelOrgSyncReport {
@@ -408,7 +418,42 @@ public enum ZettelOrgSyncEngine {
             report.exported.append(target)
         }
 
+        func resolve(_ item: SyncConflict, text: String) throws {
+            guard case .org(let id, let path) = item.source,
+                  let note = try db.getZettelNote(id: id), let file = try read(path), file.id == id,
+                  file.text.utf8.elementsEqual(item.other.utf8)
+            else { throw ZettelOrgSyncError.changed(item.title) }
+            let name = try projectName(note)
+            guard serialize(note, name).utf8.elementsEqual(item.mine.utf8)
+            else { throw ZettelOrgSyncError.changed(path) }
+            let target = try url(path)
+            let keepMine = text.utf8.elementsEqual(item.mine.utf8)
+            let parsed = try ZettelOrgCodec.parse(text, defaultKind: note.kind)
+            guard parsed.note.id == id else { throw ZettelOrgSyncError.invalid("Keep the original Org ID.") }
+            if !keepMine, let message = parsed.note.validationError { throw ZettelOrgSyncError.invalid(message) }
+            let replacing = !text.utf8.elementsEqual(file.text.utf8)
+            if replacing { try write(text, at: target, expected: file.text) }
+            do {
+                if keepMine {
+                    try db.transaction(immediate: true) {
+                        guard try db.getZettelNote(id: id) == note, try projectName(note) == name
+                        else { throw ZettelOrgSyncError.changed(path) }
+                        try remember(id, path, ZettelOrgCodec.dbHash(note, projectName: name), text)
+                    }
+                } else {
+                    let resolved = File(path: path, text: text, hash: ZettelOrgCodec.orgHash(text), parsed: parsed)
+                    try importOrg(resolved, replacing: note, project: name)
+                }
+            } catch {
+                // Never overwrite a newer Emacs save, even during rollback.
+                if replacing { try write(file.text, at: target, expected: text) }
+                throw error
+            }
+        }
+
         private func conflict(_ file: File, _ text: String) throws {
+            report.reviews.append(.init(source: .org(file.id, file.path), title: file.path,
+                                        mine: text, other: file.text, expected: text))
             let original = try url(file.path)
             let folder = original.deletingLastPathComponent()
             let stem = original.deletingPathExtension().lastPathComponent

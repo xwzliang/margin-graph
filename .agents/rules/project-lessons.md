@@ -5607,3 +5607,18 @@ Native SwiftPM generates a SwiftMath Bundle.module accessor pointing at the pack
 - A card enrolled in a custom deck may already have a schedule before its first grade. Undo must restore the SQLite round-trip value and the previous visit, or remove the new row when there was none. Bury until local midnight without shortening an existing interval. Exclude held cards from both the due queue and early practice.
 - Store memory and attempts alongside the schedule, including Zettel JSON. Resolve concurrent schedules as a unit, retaining distinct grades from both devices. Keep deck and notebook preference keys separate even for identical UUIDs. Fetch both preference levels together to keep notebook capture under the existing eight-statement limit. Immutable pre-v30 snapshots can lack both the settings table and the memory column.
 - Score only recorded attempts. Older schedules provide a last visit but do not establish which grades were earned. Read the heatmap, forecast and retention from one cancellable snapshot.
+
+### Sync activity and competing text
+
+Observe committed outer SQLite writes and exclude imports with task-local
+scope. A hook on every SQL statement schedules sync for rolled-back edits
+and echoes remote downloads back into the queue. Cancel queued and active
+work on library changes and recheck cancellation at publish and install.
+Keep automatic work gated by editing, power and network state.
+
+Persist each competing version before publishing the merged header. Show
+a fixed comparison while someone is editing it and recheck the affected
+field or exact Org bytes before saving. Reassign an Automerge register
+even when the chosen title equals its visible winner, or the next merge
+can surface the same alternatives again. Verify local assets from fresh
+reads without changing merge bases or contacting the server.

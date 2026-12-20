@@ -27,6 +27,11 @@ struct CloudToolbarButton: View {
                     #endif
                     .contentShape(Rectangle())
             }
+            .overlay(alignment: .topTrailing) {
+                if !cloud.conflicts.isEmpty {
+                    Circle().fill(.orange).frame(width: 7, height: 7).allowsHitTesting(false)
+                }
+            }
             .appTooltip("OpenCloud")
             .buttonStyle(.plain)
         }
@@ -141,6 +146,7 @@ struct CloudPanel: View {
     @State private var importing = false
     @State private var filter = 0
     @State private var expanded = Set<CloudID>()
+    @State private var diagnostics = false
 
     private var connecting: Bool { settings || controller.account == nil }
 
@@ -180,6 +186,7 @@ struct CloudPanel: View {
             search = ""
             filter = 0
             expanded.removeAll()
+            diagnostics = false
             newName = ""
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
@@ -343,7 +350,17 @@ struct CloudPanel: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.padding(.horizontal, 16)
             CloudSyncStatus(controller: controller).padding(.horizontal, 16)
-            if let focus = controller.focus {
+            HStack {
+                Button { diagnostics.toggle() } label: {
+                    Label("Sync health", systemImage: diagnostics ? "chevron.down" : "chevron.right")
+                        .font(.callout.bold()).frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Spacer()
+                SyncConflictButton(items: controller.conflicts, resolve: controller.resolve)
+            }.padding(.horizontal, 16)
+            if diagnostics {
+                CloudHealth(controller: controller)
+            } else if let focus = controller.focus {
                 ScrollView {
                     VStack(spacing: 4) {
                         if controller.belongsToAnotherSpace(controller.file) {

@@ -175,16 +175,84 @@ struct CloudMerge {
     let bytes: Data
     let record: CloudRecord
     let upload: Bool
+    private(set) var alternatives: [String: (mine: String, other: String)] = [:]
 
     init(base: Data?, baseline: CloudRecord?, local: CloudRecord?, peers: [Data]) throws {
         let doc = try base.map { try Automerge.Document($0) } ?? Automerge.Document()
         let changed = local != nil && local != baseline
         if let local, changed { try local.apply(to: doc, from: baseline ?? CloudRecord()) }
+        var concurrent: [(Automerge.Document, Set<ChangeHash>)] = []
         for bytes in peers where bytes != base {
-            try doc.merge(other: Automerge.Document(bytes))
+            let peer = try Automerge.Document(bytes)
+            let here = doc.heads(), there = peer.heads()
+            try doc.merge(other: peer)
+            let heads = doc.heads()
+            if local != nil, !here.subtracting(there).isDisjoint(with: heads),
+               !there.subtracting(here).isDisjoint(with: heads) {
+                concurrent.append((peer, here))
+            }
         }
         record = try CloudRecord(doc)
+        if !peers.isEmpty {
+            alternatives = try Self.copies(in: doc, local: local, result: record, concurrent: concurrent)
+        }
         bytes = doc.save()
         upload = changed
+    }
+}
+
+extension CloudMerge {
+    // Registers retain both whole titles. For Text objects, ask for the
+    // common revision only when two causally independent edits differ.
+    private static func copies(in doc: Automerge.Document, local: CloudRecord?, result: CloudRecord,
+                               concurrent: [(Automerge.Document, Set<ChangeHash>)]) throws
+        -> [String: (mine: String, other: String)] {
+        var copies: [String: (String, String)] = [:]
+        for key in result.fields.keys where (key.hasPrefix("card.") || key.hasPrefix("zettelNote.")) && key.hasSuffix(".title") {
+            let versions = try doc.getAll(obj: .ROOT, key: key)
+            guard versions.count > 1 else { continue }
+            let values: [String] = try versions.compactMap {
+                guard case .Scalar(.Bytes(let data)) = $0 else { return nil }
+                return try JSONDecoder().decode(String.self, from: data)
+            }
+            let mine = try (try? local?.read(key, as: String.self)) ?? result.read(key, as: String.self)
+            if let alternative = values.sorted().first(where: { $0 != mine }) { copies[key] = (mine, alternative) }
+        }
+        guard let local else { return copies }
+        for (peer, here) in concurrent {
+            let remote = try CloudRecord(peer)
+            var common: Set<ChangeHash>?
+            for (key, mine) in local.fields {
+                guard result.fields[key] != nil, let other = remote.fields[key], mine != other,
+                      (key.hasPrefix("card.") && (key.hasSuffix(".notesText") || key.hasSuffix(".highlightText")))
+                        || (key.hasPrefix("zettelNote.") && (key.hasSuffix(".body") || key.hasSuffix(".excerpt"))) else { continue }
+                if common == nil { common = Set(try doc.forkAt(heads: here).getHistory()).intersection(peer.getHistory()) }
+                guard let common else { continue }
+                let old: String
+                switch try doc.getAt(obj: .ROOT, key: key, heads: common) {
+                case .Object(let text, .Text): old = try doc.textAt(obj: text, heads: common)
+                case .Scalar(.Bytes(let data)): old = try JSONDecoder().decode(String.self, from: data)
+                default: old = ""
+                }
+                let a: String = try local.read(key), b: String = try remote.read(key)
+                guard a != old, b != old, a != b, overlaps(old, a, b) else { continue }
+                copies[key] = (a, b)
+            }
+        }
+        return copies
+    }
+
+    // Edits to opposite ends of a passage can merge silently. Simultaneous
+    // insertions at the same cursor or overlapping replacements need review.
+    static func overlaps(_ old: String, _ a: String, _ b: String) -> Bool {
+        func range(_ text: String) -> Range<Int> {
+            let prefix = old.commonPrefix(with: text).count
+            let suffix = zip(old.dropFirst(prefix).reversed(), text.dropFirst(prefix).reversed())
+                .prefix(while: { $0 == $1 }).count
+            return prefix..<(old.count - suffix)
+        }
+        let lhs = range(a), rhs = range(b)
+        return lhs.overlaps(rhs) || lhs.lowerBound == rhs.lowerBound
+            || lhs.contains(rhs.lowerBound) || rhs.contains(lhs.lowerBound)
     }
 }

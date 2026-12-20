@@ -14,6 +14,7 @@ struct CloudOverview: Sendable {
     var active: Set<CloudID> = []
     var verified: Set<CloudID> = []
     var downloaded: Set<CloudID> = []
+    var conflicts: [SyncConflict] = []
     var changed = false
     var refreshedZettel = false
     var refreshedNotebooks: Set<UUID> = []
@@ -33,6 +34,7 @@ struct CloudOverview: Sendable {
 }
 
 private struct Subscriptions: Codable {
+    var conflicts: [SyncConflict]?
     var writer = UUID()
     var selected: Set<CloudID> = []
     var excluded: Set<CloudID> = []
@@ -42,7 +44,7 @@ private struct Subscriptions: Codable {
     var remote: [CloudID: CloudEntry] = [:]
     var header: String { "mg1-" + writer.uuidString + ".json" }
 
-    enum CodingKeys: CodingKey { case writer, selected, excluded, downloaded, verified, references, remote }
+    enum CodingKeys: CodingKey { case writer, selected, excluded, downloaded, verified, references, remote, conflicts }
 }
 
 private struct MergeBase: Codable {
@@ -140,7 +142,57 @@ actor CloudSync {
         let local = try localCatalog(remote: state.remote)
         var result = CloudOverview(local: local, remote: state.remote, selected: state.selected,
                                    verified: state.verified, downloaded: state.downloaded)
+        result.conflicts = try (state.conflicts ?? []).map(comparison)
         result.active = CloudOverview.expand(state.selected, in: result.all, skipping: state.excluded)
+        return result
+    }
+
+    // Local verification must not publish a header, mutate a base or trust
+    // cached file stamps. Compare content changes separately from missing bytes.
+    func verifyLocal() throws -> LocalIntegrity {
+        guard !running else { throw CloudError.changed }
+        let report = try library.db.withReadSnapshot(cancellable: true) { db in
+            let check = try db.zettelRows("PRAGMA quick_check(5)") { db.text($0, 0) }
+            var result = LocalIntegrity()
+            if check != ["ok"] { result.issues += check }
+            let violations = try db.zettelRows("PRAGMA foreign_key_check") { db.text($0, 0) }
+            if !violations.isEmpty { result.issues.append("\(violations.count) broken database references") }
+            return result
+        }
+        var result = report
+        let info = try overview()
+        let source = try library.indexedForCapture()
+        for id in info.active.sorted() {
+            try Task.checkCancellation()
+            guard let entry = info.local[id] else {
+                if info.verified.contains(id) { result.issues.append("Missing item · " + (info.remote[id]?.displayTitle ?? id.id)) }
+                continue
+            }
+            result.checked += 1
+            do {
+                guard let snapshot = try source.capture(id, catalog: info.local) else { throw CloudError.changed }
+                try snapshot.record.requireNotebookImages(snapshot.missingNotebookImages, title: entry.displayTitle)
+                if id == .zettelVault {
+                    let names = CloudLibrary.zettelImages(try snapshot.record.rows("zettelNote", as: ZettelNote.self))
+                    if let missing = names.sorted().first(where: { snapshot.record.fields["asset.image-" + $0] == nil }) {
+                        throw CloudError.invalid("Missing image " + missing)
+                    }
+                }
+                if let saved = try base(id) {
+                    if saved.baseline != snapshot.record { result.changed += 1 }
+                    for (key, data) in saved.baseline.fields where key.hasPrefix("asset.") && data != snapshot.record.fields[key] {
+                        if snapshot.record.fields[key] != nil {
+                            result.issues.append(entry.displayTitle + " · file differs from the last sync")
+                        } else if key == "asset.original" || key == "asset.book" {
+                            result.issues.append(entry.displayTitle + " · original file unavailable")
+                        }
+                    }
+                }
+            } catch {
+                try Task.checkCancellation()
+                result.issues.append(entry.displayTitle + " · " + error.localizedDescription)
+            }
+        }
         return result
     }
 
@@ -156,6 +208,89 @@ actor CloudSync {
 
     private func save(_ base: MergeBase, id: CloudID) throws {
         try CloudRecord.encode(base).write(to: baseURL(id), options: .atomic)
+    }
+
+    private func comparison(_ saved: SyncConflict) throws -> SyncConflict {
+        guard case .cloud(let owner, let key) = saved.source else { return saved }
+        let parts = key.split(separator: ".")
+        guard parts.count == 3, let id = UUID(uuidString: String(parts[1])) else { return saved }
+        let field: String
+        if owner == .zettelVault, let note = try library.db.getZettelNote(id: id) {
+            switch parts[2] {
+            case "title": field = note.title
+            case "body": field = note.body
+            case "excerpt": field = note.excerpt
+            default: return saved
+            }
+        } else if owner.kind == .notebook, let card = try library.db.getCard(id: id), card.topicId == owner.uuid {
+            switch parts[2] {
+            case "title": field = card.title
+            case "highlightText": field = card.highlightText
+            case "notesText": field = card.notesText
+            default: return saved
+            }
+        } else { return saved }
+        var result = saved
+        if field != saved.expected { result.newerDraft = field }
+        return result
+    }
+
+    func resolve(_ conflict: SyncConflict, text: String) throws -> CloudOverview {
+        var saved = conflict
+        saved.newerDraft = nil
+        guard !running, let pending = state.conflicts, pending.contains(saved),
+              case .cloud(let owner, let key) = conflict.source else { throw CloudError.changed }
+        let parts = key.split(separator: ".")
+        guard parts.count == 3, let id = UUID(uuidString: String(parts[1])) else { throw CloudError.changed }
+        let db = library.db
+        func check(_ current: String) throws {
+            guard current == (conflict.newerDraft ?? conflict.expected) || current == text else {
+                throw CloudError.invalid("This field changed again. Reopen OpenCloud to compare your latest edits.")
+            }
+        }
+        try Task.checkCancellation()
+        try db.transaction(immediate: true) {
+            switch (owner.kind, parts[0]) {
+            case (.zettel, "zettelNote"):
+                guard owner == .zettelVault, var note = try db.getZettelNote(id: id) else { throw CloudError.changed }
+                switch parts[2] {
+                case "title": try check(note.title); note.title = text
+                case "body": try check(note.body); note.body = text
+                case "excerpt": try check(note.excerpt); note.excerpt = text
+                default: throw CloudError.changed
+                }
+                note.updatedAt = Date()
+                try db.writeZettelNote(note, validate: true)
+            case (.notebook, "card"):
+                guard var card = try db.getCard(id: id), card.topicId == owner.uuid else { throw CloudError.changed }
+                switch parts[2] {
+                case "title": try check(card.title); card.title = text
+                case "highlightText": try check(card.highlightText); card.highlightText = text
+                case "notesText":
+                    try check(card.notesText)
+                    if card.notesText != text { card.richComments = RichNoteComment.matching(card.richComments ?? [], in: text) }
+                    card.notesText = text
+                default: throw CloudError.changed
+                }
+                card.updatedAt = Date()
+                try db.updateCard(card)
+            default: throw CloudError.changed
+            }
+        }
+        // Reassign a register even when the user chose the current winner.
+        // Otherwise the competing title would return on the next peer merge.
+        if key.hasSuffix(".title"), var saved = try base(owner) {
+            saved.baseline.fields[key] = nil
+            try save(saved, id: owner)
+        }
+        state.verified.remove(owner)
+        state.conflicts = pending.filter { $0.id != conflict.id }
+        do { try save() } catch { state.conflicts = pending; throw error }
+        var result = try overview()
+        result.changed = true
+        result.refreshedZettel = owner == .zettelVault
+        if owner.kind == .notebook { result.refreshedNotebooks = [owner.uuid] }
+        return result
     }
 
     func select(_ id: CloudID, file: URL? = nil) throws {
@@ -180,6 +315,7 @@ actor CloudSync {
     }
 
     private func verifiedPut(_ data: Data, key: String) async throws {
+        try Task.checkCancellation()
         try await transport.put(data, at: key)
         guard try await transport.get(key) == data else { throw CloudError.invalid("Upload verification failed. Local files were kept.") }
     }
@@ -195,6 +331,7 @@ actor CloudSync {
                          verifyExisting: Bool = false) async throws {
         let key = "mg1-" + digest
         if !known.contains(key) {
+            try Task.checkCancellation()
             switch source {
             case .file(let url): try await transport.putFile(url, at: key)
             case .data(let data):
@@ -248,6 +385,7 @@ actor CloudSync {
         func report(_ phase: String, _ item: String = "") {
             progress?(CloudSyncProgress(completed: completed, total: total, currentItem: item, phase: phase))
         }
+        try Task.checkCancellation()
         report("Checking catalog…")
         try save()
         let (names, peers, previous) = try await catalogs()
@@ -314,6 +452,20 @@ actor CloudSync {
             let merged = try CloudMerge(base: base?.bytes, baseline: base?.baseline,
                                         local: projection, peers: changes)
             try merged.record.requireNotebookImages(missing, title: title)
+            // Persist the alternatives before publishing or installing a
+            // winner, including when the next DAV acknowledgement is lost.
+            for (key, alternatives) in merged.alternatives.sorted(by: { $0.key < $1.key }) {
+                let field = key.split(separator: ".").last.map(String.init) ?? "text"
+                let prefix = String(key.dropLast(field.count))
+                let name = (try? merged.record.read(prefix + "title", as: String.self)) ?? title
+                let label = ["notesText": "Comment", "highlightText": "Highlight"][field] ?? field.capitalized
+                let copy = SyncConflict(source: .cloud(id, key), title: (name.isEmpty ? title : name) + " · " + label,
+                    mine: alternatives.mine, other: alternatives.other, expected: try merged.record.read(key))
+                if state.conflicts?.contains(where: { $0.id == copy.id }) != true {
+                    state.conflicts = (state.conflicts ?? []) + [copy]
+                    try save()
+                }
+            }
             let priorAssets = Set(try base?.baseline.values("asset", as: CloudAsset.self).map(\.digest) ?? [])
             var assets: [String: CloudAssetSource] = [:]
             for asset in try merged.record.values("asset", as: CloudAsset.self) {
@@ -349,6 +501,7 @@ actor CloudSync {
                 entry.generation = (remote[id]?.generation ?? 0) + 1
                 next.seen.insert(entry.digest)
                 // Keep the precise Automerge operations across a lost acknowledgement.
+                try Task.checkCancellation()
                 try save(next, id: id)
                 report("Uploading…", title)
                 try await publish(.data(merged.bytes), digest: entry.digest, known: names, verifyExisting: true)
@@ -372,6 +525,7 @@ actor CloudSync {
         var installed: [CloudID: [String: CloudFileStamp]] = [:]
         if !updates.isEmpty {
             try library.db.transaction(immediate: true) {
+                try Task.checkCancellation()
                 let now = try library.catalog(includeEmptyVault: local[.zettelVault] != nil)
                 for plan in updates {
                     guard try library.capture(plan.id, catalog: now, inTransaction: true)?.record == plan.local else { throw CloudError.changed }
@@ -381,6 +535,7 @@ actor CloudSync {
                     .union(updates.filter { $0.id.kind == .folder }.map(\.id.uuid))
                 for kind in CloudKind.allCases {
                     for plan in updates where plan.id.kind == kind {
+                        try Task.checkCancellation()
                         if plan.topicOnly {
                             try library.applyTopic(plan.id, plan.merged)
                         } else {
@@ -467,6 +622,11 @@ extension CloudSync {
         var remove = branch.subtracting(remaining)
         for (key, item) in current.local where !remove.contains(key) && [.document, .deck].contains(key.kind) {
             remove.subtract(item.includes)
+        }
+        for conflict in current.conflicts {
+            if case .cloud(let owner, _) = conflict.source, remove.contains(owner) {
+                throw CloudError.invalid("Resolve conflicting edits before removing this download.")
+            }
         }
         guard remove.contains(id) else { throw CloudError.invalid("Another local item still needs this download.") }
         var retired: [URL] = []

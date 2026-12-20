@@ -76,10 +76,7 @@ struct MobileApp: App {
       .task(id: "\(store.db.map { ObjectIdentifier($0) }.debugDescription)-\(store.busy)-\(phase)-\(store.library.name)") {
         guard phase == .active, !store.busy else { return }
         store.attachCloud()
-        while !Task.isCancelled {
-          await store.cloud.run()
-          do { try await Task.sleep(for: .seconds(30)) } catch { return }
-        }
+        await store.cloud.monitor()
       }
       .alert(
         "MarginGraph",
@@ -128,7 +125,7 @@ struct MobileApp: App {
     if db == nil { start() }
     attachCloud()
     scheduleRefresh()
-    await cloud.run()
+    await cloud.automation.run()
   }
 
   func finishSync() {
@@ -142,7 +139,7 @@ struct MobileApp: App {
         do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
       }
       guard !busy, !Task.isCancelled else { return }
-      await cloud.run()
+      await cloud.automation.run()
     }
     let app = UIApplication.shared
     let token = app.beginBackgroundTask(withName: "Sync reading changes") { attempt.cancel() }

@@ -143,7 +143,10 @@ final class CloudController {
     var error: String?
     var busy = false
     private(set) var progress: CloudSyncProgress?
-    var lastSync: Date?
+    let automation = CloudAutomation()
+    var lastSync: Date? { automation.lastSync }
+    @ObservationIgnored private var verification: Task<Void, Never>?
+    @ObservationIgnored private var monitors = Set<UUID>()
     @ObservationIgnored private var overviewTask: Task<Void, Never>?
     private var engine: CloudSync?
     private var db: Database?
@@ -182,6 +185,23 @@ final class CloudController {
     }
     private let fixture: Fixture?
 
+    #if DEBUG
+    // The offline picker owns no user records. Preview the conflict sheet
+    // without writing a simulated conflict to a real testing library.
+    private var preview: SyncConflict? = PickerFixture.enabled && UserDefaults.standard.bool(forKey: "CloudConflictTest")
+        ? SyncConflict(source: .cloud(.zettelVault, "sample"), title: "Field observations",
+                       mine: "River surveys\nSwallows returned in April.\nSee field notes.",
+                       other: "River surveys\nSwallows returned in May.\nSee field notes.",
+                       expected: "River surveys\nSwallows returned in April.\nSee field notes.") : nil
+    #endif
+
+    var conflicts: [SyncConflict] {
+        #if DEBUG
+        if let preview { return [preview] }
+        #endif
+        return overview.conflicts
+    }
+
     init(fixture: Fixture? = nil) {
         #if DEBUG
         if PickerFixture.enabled {
@@ -199,7 +219,7 @@ final class CloudController {
         return try OpenCloud(account, space: space)
     }
 
-    deinit { overviewTask?.cancel() }
+    deinit { overviewTask?.cancel(); verification?.cancel() }
 
     private func reset() {
         overviewTask?.cancel()
@@ -213,7 +233,8 @@ final class CloudController {
         availableSpaces = []
         hasLegacyRoot = false
         overview = CloudOverview()
-        lastSync = nil
+        verification?.cancel()
+        automation.bind(database: nil, storage: nil) {}
         progress = nil
         busy = false
         error = nil
@@ -316,7 +337,10 @@ final class CloudController {
         needsDefault = false
         boundSpace = space
         overview = CloudOverview()
-        lastSync = nil
+        verification?.cancel()
+        automation.bind(database: db, storage: service?.storage, persistent: fixture == nil) { [weak self] in
+            await self?.run(automatic: true)
+        }
         progress = nil
         choosingSpace = false
         error = nil
@@ -429,13 +453,61 @@ final class CloudController {
 
     enum Action { case sync, select(CloudID, URL?), stop(CloudID), remove(CloudID) }
 
-    func run(_ action: Action = .sync) async {
+    func resolve(_ conflict: SyncConflict, text: String) async throws {
+        guard let engine, !busy else { throw CloudError.changed }
+        busy = true
+        defer { if engine === self.engine { busy = false } }
+        #if DEBUG
+        if preview == conflict { preview = nil; return }
+        #endif
+        let result = try await engine.resolve(conflict, text: text)
+        guard engine === self.engine else { return }
+        overview = result
+        automation.record("Resolved a conflict locally")
+        reload()
+    }
+
+    func verifyLocalIntegrity() {
+        guard let engine, !busy else { return }
+        busy = true
+        progress = .init(completed: 0, total: 0, currentItem: "", phase: "Checking local files…")
+        verification = Task { [weak self] in
+            let message: String
+            do { message = try await engine.verifyLocal().message }
+            catch { message = "Local check failed. " + error.localizedDescription }
+            guard let self, self.engine === engine, !Task.isCancelled else { return }
+            automation.verified(message)
+            progress = nil
+            busy = false
+        }
+    }
+
+    func mirrorChanged(_ database: Database?) {
+        if database === db { automation.changed() }
+    }
+
+    func monitor() async {
+        let id = UUID()
+        monitors.insert(id)
+        automation.watch(true)
+        defer {
+            monitors.remove(id)
+            if monitors.isEmpty { automation.watch(false) }
+        }
+        if needsDefault { await refreshSpaces() }
+        while !Task.isCancelled {
+            if fixture == nil { await automation.run() }
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        }
+    }
+
+    func run(_ action: Action = .sync, automatic: Bool = false) async {
         if needsDefault {
             let current = session
             await refreshSpaces()
             guard current == session, !Task.isCancelled else { return }
         }
-        guard let engine, !busy, !(presented && choosingSpace) else { return }
+        guard let engine, !busy, !Task.isCancelled, !(presented && choosingSpace) else { return }
         overviewTask?.cancel()
         busy = true
         // Buffer only the newest item while the UI is waiting for its next frame.
@@ -454,21 +526,26 @@ final class CloudController {
             if engine === self.engine { progress = nil; busy = false }
         }
         do {
-            let result: CloudOverview
-            switch action {
-            case .select(let id, let file):
-                guard !belongsToAnotherSpace(file) else {
-                    throw CloudError.invalid("This bibliography belongs to another cloud library.")
+            let result = try await Database.$applyingCloudChanges.withValue(true) {
+                switch action {
+                case .select(let id, let file):
+                    guard !belongsToAnotherSpace(file) else {
+                        throw CloudError.invalid("This bibliography belongs to another cloud library.")
+                    }
+                    try await engine.select(id, file: file?.standardizedFileURL == bibliography?.standardizedFileURL ? nil : file)
+                    return try await engine.sync(progress: report)
+                case .sync: return try await engine.sync(progress: report)
+                case .stop(let id): return try await engine.stop(id)
+                case .remove(let id): return try await engine.removeDownload(id, progress: report)
                 }
-                try await engine.select(id, file: file?.standardizedFileURL == bibliography?.standardizedFileURL ? nil : file)
-                result = try await engine.sync(progress: report)
-            case .sync: result = try await engine.sync(progress: report)
-            case .stop(let id): result = try await engine.stop(id)
-            case .remove(let id): result = try await engine.removeDownload(id, progress: report)
             }
             guard engine === self.engine else { return }
             overview = result
-            if case .stop = action {} else { lastSync = Date() }
+            if case .stop = action { automation.record("Stopped syncing an item") }
+            else {
+                let count = result.verified.intersection(result.active).count
+                automation.record((automatic ? "Automatic sync" : "Sync") + " · \(count) verified", success: true)
+            }
             error = nil
             if result.changed { reload() }
         } catch {
@@ -476,7 +553,10 @@ final class CloudController {
             let latest = try? await engine.overview()
             guard engine === self.engine else { return }
             if let latest { overview = latest }
-            if !(error is CancellationError) { self.error = message(error) }
+            if !Task.isCancelled, !(error is CancellationError) {
+                self.error = message(error)
+                automation.record("Sync interrupted · local changes kept")
+            }
         }
     }
 }
@@ -490,6 +570,19 @@ struct CloudPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            #if os(macOS)
+            .onReceive(NotificationCenter.default.publisher(for: NSText.didChangeNotification)) { _ in controller.automation.typing() }
+            .onReceive(NotificationCenter.default.publisher(for: NSControl.textDidChangeNotification)) { _ in controller.automation.typing() }
+            #else
+            .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { _ in controller.automation.typing() }
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification)) { _ in controller.automation.typing() }
+            #endif
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
+                .receive(on: DispatchQueue.main)) { _ in controller.automation.powerChanged() }
+            .onReceive(NotificationCenter.default.publisher(for: .zettelVaultDidRefresh)
+                .receive(on: DispatchQueue.main)) { notification in
+                if notification.userInfo?["orgMirror"] != nil { controller.mirrorChanged(notification.object as? Database) }
+            }
             .disabled(controller.presented)
             .environment(\.marginCloud, controller)
             .overlay {
@@ -526,10 +619,7 @@ private struct CloudHost: ViewModifier {
             .task(id: "\(db.map { ObjectIdentifier($0) }.debugDescription)-\(paused)-\(libraryName)") {
                 controller.attach(database: db, libraryName: libraryName, media: media, image: image, refresh: refresh)
                 guard !paused else { return }
-                while !Task.isCancelled {
-                    await controller.run()
-                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                }
+                await controller.monitor()
             }
     }
 }

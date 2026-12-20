@@ -91,6 +91,7 @@ private struct OrgMirrorBanner: View {
 
     private func actions(root: URL, path: String?) -> some View {
         HStack {
+            SyncConflictButton(items: mirror.reviews, resolve: mirror.resolve)
             Button("Reveal in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([path.map { root.appendingPathComponent($0) } ?? root])
             }
@@ -146,6 +147,7 @@ private struct OrgMirrorSettings: View {
                                 Text("\(date.formatted()) · \(mirror.lastSummary)").font(.callout)
                             }
                             if let error = mirror.lastError { Text(error).foregroundStyle(.red) }
+                            SyncConflictButton(items: mirror.reviews, resolve: mirror.resolve)
                             ForEach(mirror.conflicts, id: \.self) { path in Text("Conflict · \(path)") }
                             ForEach(mirror.validationIssues, id: \.path) { issue in
                                 Text("\(issue.path) · \(issue.message)")

@@ -93,6 +93,8 @@ public final class Database: @unchecked Sendable {
     public var isInMemory: Bool { path == ":memory:" }
     private var db: OpaquePointer?
     private let lock = NSRecursiveLock()
+    private var commitListeners: [UUID: AsyncStream<Void>.Continuation] = [:]
+    @TaskLocal static var applyingCloudChanges = false
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -189,6 +191,7 @@ public final class Database: @unchecked Sendable {
     }
 
     deinit {
+        for listener in commitListeners.values { listener.finish() }
         sqlite3_close(db)
     }
 
@@ -662,10 +665,30 @@ public final class Database: @unchecked Sendable {
         }
     }
 
+    func localCommits() -> AsyncStream<Void> {
+        let id = UUID()
+        let (stream, sink) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        sink.onTermination = { [weak self] _ in
+            guard let self else { return }
+            self.lock.withLock { self.commitListeners[id] = nil }
+        }
+        lock.withLock { commitListeners[id] = sink }
+        return stream
+    }
+
     private func withDatabaseLock<T>(_ block: () throws -> T) rethrows -> T {
         lock.lock()
         defer { lock.unlock() }
-        return try block()
+        // The outer transaction observes completed writes. Nested statements,
+        // rolled-back transactions, read snapshots and remote imports are silent.
+        guard !commitListeners.isEmpty, !Self.applyingCloudChanges, sqlite3_get_autocommit(db) != 0
+        else { return try block() }
+        let before = sqlite3_total_changes64(db)
+        let result = try block()
+        if sqlite3_get_autocommit(db) != 0, sqlite3_total_changes64(db) != before {
+            for listener in commitListeners.values { listener.yield() }
+        }
+        return result
     }
 
     internal func withStatement<T>(_ sql: String, _ body: (OpaquePointer) throws -> T) throws -> T {
