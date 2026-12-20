@@ -401,6 +401,7 @@ struct CardEditorTags: View {
 }
 
 struct StudyCardContextMenu: View {
+    var focusBranch: (() -> Void)? = nil
     let card: NoteCard
     let editable: Bool
     let maxHeight: CGFloat
@@ -435,6 +436,9 @@ struct StudyCardContextMenu: View {
                     Divider()
                     MapCardContextColors(card: card, perform: perform)
                 } else {
+                    if let focusBranch {
+                        Button("Focus Branch", systemImage: "scope") { dismiss(); focusBranch() }
+                    }
                     MapCardContextActions(card: card, editable: editable, editTitle: editTitle, perform: perform,
                                           showColors: { colors = true }, copied: dismiss)
                     if editable, let navigation {

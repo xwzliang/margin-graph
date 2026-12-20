@@ -85,13 +85,17 @@ struct ZettelChange {
 
     func replay(in db: Database, forward: Bool) throws {
         try db.transaction(immediate: true) {
-            // Deleting a Study parent can reparent the next selected card.
-            // Undo in reverse so every intermediate snapshot matches.
-            if forward {
-                for entry in entries { try entry.apply(in: db, forward: true) }
-            } else {
-                for entry in entries.reversed() { try entry.apply(in: db, forward: false) }
-            }
+            try replayInTransaction(in: db, forward: forward)
+        }
+    }
+
+    func replayInTransaction(in db: Database, forward: Bool) throws {
+        // Deleting a Study parent can reparent the next selected card.
+        // Undo in reverse so every intermediate snapshot matches.
+        if forward {
+            for entry in entries { try entry.apply(in: db, forward: true) }
+        } else {
+            for entry in entries.reversed() { try entry.apply(in: db, forward: false) }
         }
     }
 

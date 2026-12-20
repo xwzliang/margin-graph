@@ -498,13 +498,13 @@ final class StudyTests: XCTestCase {
     XCTAssertFalse(map.canPerformAction(#selector(UIResponder.selectAll(_:)), withSender: nil))
     for key in MapKey.cardKeys {
       let command = try XCTUnwrap(controller.keyCommands?.first {
-        $0.input == key.input && $0.modifierFlags.isEmpty && $0.wantsPriorityOverSystemBehavior
+        $0.input == key.input && $0.modifierFlags == key.modifiers && $0.wantsPriorityOverSystemBehavior
       }, "Missing \(key) in \(controller.keyCommands?.compactMap(\.input) ?? [])")
       let selector = try XCTUnwrap(command.action)
       XCTAssertTrue(UIApplication.shared.sendAction(selector, to: window, from: command, for: nil))
     }
     await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
-    XCTAssertEqual(handled, [.left, .right, .up, .down, .child, .sibling, .edit, .delete])
+    XCTAssertEqual(handled, [.left, .right, .up, .down, .child, .sibling, .edit, .delete, .focusBranch])
     let field = UITextField(frame: CGRect(x: 0, y: 410, width: 200, height: 44))
     controller.view.addSubview(field)
     // The text-entry notification is scoped to its own window and pane.

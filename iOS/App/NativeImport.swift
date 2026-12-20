@@ -436,7 +436,7 @@ final class PendingMarginNote: Identifiable {
       // Match endpoints when merging so a second import cannot duplicate them.
       var existingLinks = [UUID: Set<UUID>]()
       for match in matches where choices[match.id] == .merge {
-        for link in try db.linksForTopic(id: match.existing.id) where link.label == nil && !link.isBidirectional {
+        for link in try db.linksForTopic(id: match.existing.id) where link.stroke == nil && link.label == nil && !link.isBidirectional {
           existingLinks[link.sourceCardId, default: []].insert(link.targetCardId)
         }
       }

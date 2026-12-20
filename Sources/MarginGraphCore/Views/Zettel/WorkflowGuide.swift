@@ -26,6 +26,9 @@ struct GuideTopic: Identifiable, Sendable {
         GuideTopic(id: "Study & MindMap", icon: "point.3.connected.trianglepath.dotted", steps: [
             Step("Turn a highlight into a note", "Open the shortcut menu on a highlight’s Study card and choose Distill to Literature Note. Write a one-sentence abstract, check the excerpt and save. Jump to Source Card returns to the passage."),
             Step("Navigate the map", "Use + and − to zoom, the percentage to reset and the diagonal arrows to fit the map. Drag in the overview to center a region.", "⌘+  ⌘−  ⌘0"),
+            Step("Focus Branch", "Choose Focus Branch on a card to see its subtree. Select the parent above it to move up, or use Notebook or Escape to restore the previous view.", "⌘."),
+            Step("Select cards together", "Command-click cards or choose Select and drag a rectangle. Open Selection actions to change colors, add tags, add cards to a deck, create a parent, or distill a permanent note with links to the cards."),
+            Step("Label a cross-link", "Select two cards and open Selection actions, then Cross-Link. Choose the arrow direction and line style. Select the same pair to edit the label."),
             Step("Work on a branch", "Select a card to add a child or sibling. On a narrow pane, scroll the card toolbar to reach more actions. Fold a branch to keep nearby ideas visible.")
         ]),
         GuideTopic(id: "Notes & Zettelkasten", icon: "rectangle.stack", steps: [

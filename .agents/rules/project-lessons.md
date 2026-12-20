@@ -5575,3 +5575,11 @@ Resolve references against both Study and vault identifiers on one read snapshot
 Keep Vision requests and bounded ImageIO decoding on a shared actor. Propagate cancellation to the specific VNRequest and check for cancellation before applying results. Keep the original image hash and source anchor. Read back the saved card after insertion so the comparison uses SQLite timestamp precision. A late result must skip a switched library, deletion, revised card or open editor. Apply through the normal card history and FTS write path. Generated image captions such as “Image · Page 1” can be shorter than the title rule. Allow an unchanged caption through the editor and persistence validation when correcting the excerpt. Continue to validate edited titles.
 
 On iPad a single-line correction can report a fractional origin through XCTest. Compare visible height with one frame snapshot and 0.001 point of rounding tolerance, as for toolbar hit areas.
+
+### Focused MindMap projections and batch history
+
+- Scope the branch to the repaired parent graph of its layer. Keep the original viewport separate, including the paper inset on mobile. Never save the focused zoom or temporary fold flags as notebook preferences. Fetch the actual rows before editing because a layer can infer parents and a focus can clear positions.
+- A user-created title-only parent covering the notebook needs an explicit map order. Without one, imported document root detection can remove the group on reload. Create the parent before changing the anchor or children and undo in reverse order, checking for new references before deleting the parent.
+- Include deck memberships, review schedules and tag side effects in the transaction for multi-card operations. Read snapshots at SQLite precision. Keep stroke optional to decode older cloud data and upgrade the link table before a deferred catalog index build returns.
+
+- A single tap competing with double-click title editing can fire after Command is up. Use the window-scoped mouse-down event for Command-click. On mobile, align the breadcrumb to the top of the whole overlay and extend the connector canvas to include label and curve bounds. Keep the original scroll geometry intact. Check captures for cropped pills in both appearances.

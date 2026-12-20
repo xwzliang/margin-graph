@@ -72,8 +72,11 @@ struct MapSelectionOverlay: View {
     let cards: [NoteCard]
     let bounds: [UUID: Anchor<CGRect>]
     var copyText: (String) -> Void = MapCardCopyActions.copy
+    var batch: MapBatchActions? = nil
+    var seed: Set<UUID> = []
     let done: () -> Void
     @State private var selection = MapSelection()
+    @State private var showingActions = false
     #if os(iOS)
     @State private var keyboard = MapKeyboardFocus()
     #else
@@ -122,6 +125,12 @@ struct MapSelectionOverlay: View {
         }
         #endif
         .onChange(of: cards.map(\.id)) { _, ids in selection.ids.formIntersection(ids) }
+        .onAppear { selection.ids = seed.intersection(cards.map(\.id)) }
+        .sheet(isPresented: $showingActions) {
+            if let batch {
+                MapBatchSheet(ids: cards.filter { selection.ids.contains($0.id) }.map(\.id), actions: batch, finish: done)
+            }
+        }
         .accessibilityAction(.escape, done)
     }
 
@@ -212,6 +221,10 @@ struct MapSelectionOverlay: View {
                 .disabled(selection.ids.isEmpty)
             command("Copy selected cards", "doc.on.doc", action: copySelection)
                 .disabled(selection.ids.isEmpty)
+            if batch != nil {
+                command("Selection actions", "ellipsis.circle") { showingActions = true }
+                    .disabled(selection.ids.isEmpty)
+            }
             command("Finish selecting", "xmark", action: done)
         }
         .buttonStyle(.plain)

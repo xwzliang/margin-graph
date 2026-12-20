@@ -4151,6 +4151,69 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["map.mode.drag"].isSelected)
   }
 
+  func testMapFocusAndBatch() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), name + app.debugDescription)
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name + app.debugDescription)
+      button.tap()
+    }
+    func pair() {
+      tap("map.mode.select")
+      tap("Select all cards")
+      XCTAssertEqual(app.staticTexts["map.selection.count"].label, "2 selected")
+      tap("Selection actions")
+    }
+    for appearance in ["light", "dark"] {
+      XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+      app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-TestAppearance", appearance]
+      app.launch()
+      tap("book-Field notes")
+      chooseStudyMode("Map", in: app)
+      let root = app.buttons["Observation"].firstMatch
+      let child = app.buttons["Evidence"].firstMatch
+      XCTAssertTrue(child.waitForExistence(timeout: 6))
+      let starting = root.frame
+      child.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.45)).press(forDuration: 0.8)
+      tap("Focus Branch")
+      XCTAssertTrue(app.buttons["map.focus.parent"].waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertLessThan(app.buttons["map.focus.parent"].frame.maxY, child.frame.minY)
+      captureNotebookShelf("Map focus " + appearance)
+      tap("map.focus.parent")
+      XCTAssertTrue(child.waitForExistence(timeout: 4))
+      tap("map.focus.return")
+      XCTAssertTrue(app.buttons["Mind maps"].waitForExistence(timeout: 5))
+      XCTAssertEqual(root.frame.width, starting.width, accuracy: 2)
+      XCTAssertEqual(root.frame.midX, starting.midX, accuracy: 4)
+      pair()
+      XCTAssertTrue(app.buttons["Cross-Link"].waitForExistence(timeout: 6), app.debugDescription)
+      captureNotebookShelf("Map batch " + appearance)
+      tap("Cross-Link")
+      tap("Both ways")
+      let label = app.textFields["Link label"].firstMatch
+      label.tap()
+      label.typeText("Supports")
+      let save = app.buttons["Save Cross-Link"].firstMatch
+      if !save.isHittable { app.staticTexts["Cross-Link"].firstMatch.swipeUp() }
+      tap("Save Cross-Link")
+      XCTAssertTrue(app.buttons["Mind maps"].waitForExistence(timeout: 6), app.debugDescription)
+      captureNotebookShelf("Map link " + appearance)
+      tap("Undo")
+      tap("Redo")
+      pair()
+      tap("Cross-Link")
+      XCTAssertEqual(label.value as? String, "Supports")
+      tap("Back")
+      tap("Change Color")
+      tap("Green")
+      tap("Undo")
+      tap("Redo")
+      app.terminate()
+    }
+  }
+
   func testMapMultiSelection() {
     continueAfterFailure = false
     let device = XCUIDevice.shared

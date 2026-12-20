@@ -115,6 +115,10 @@ struct CardLinks: View {
               .multilineTextAlignment(.trailing)
               .accessibilityLabel("Link label").accessibilityIdentifier("Link label")
             }
+            Picker("Line", selection: Binding(get: { link.stroke ?? .dashed }, set: { link.stroke = $0 })) {
+              Text("Solid").tag(CardLink.Stroke.solid)
+              Text("Dashed").tag(CardLink.Stroke.dashed)
+            }.pickerStyle(.segmented)
             Picker(
               "Direction",
               selection: Binding(

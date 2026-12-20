@@ -2257,6 +2257,19 @@ final class AppModel: ObservableObject {
         objectWillChange.send()
     }
 
+    func registerBatchUndo(_ change: MapBatchChange, forward: Bool = false) {
+        undoManager.registerUndo(withTarget: self) { target in
+            MainActor.assumeIsolated {
+                do {
+                    try change.replay(in: target.database, forward: forward)
+                    target.registerBatchUndo(change, forward: !forward)
+                    target.reloadStudySet()
+                } catch { NSAlert(error: error).runModal() }
+            }
+        }
+        undoManager.setActionName(change.name)
+    }
+
     private func registerMapUndo(_ move: MapMove) {
         undoManager.registerUndo(withTarget: self) { target in
             MainActor.assumeIsolated {
@@ -3588,6 +3601,11 @@ struct StudyWorkspaceView: View {
             MindMapCanvasView(
                 cards: model.mindMapCards,
                 links: model.links,
+                batchDatabase: model.database,
+                onBatch: { change in
+                    model.registerBatchUndo(change)
+                    model.reloadStudySet()
+                },
                 selectedCardID: model.selectedCardID,
                 cardIDToCenter: $model.cardIDToCenter,
                 editingCardTitleID: $model.editingCardTitleID,

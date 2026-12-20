@@ -7,10 +7,29 @@ public enum ReferenceLinkGeometry {
         public let path: CGPath
         public let arrow: CGPath
 
+        let stroke: CardLink.Stroke?
+        let label: String
+        let pill: CGRect?
+
         func draw(in context: GraphicsContext, scale: CGFloat) {
-            context.stroke(Path(path), with: .color(.gray.opacity(0.20)),
-                           style: StrokeStyle(lineWidth: 1.2 / scale, dash: [6 / scale, 4 / scale]))
-            context.fill(Path(arrow), with: .color(.gray.opacity(0.40)))
+            let tint: Color = stroke == nil && label.isEmpty ? .gray : MarginNoteTheme.Toolbar.selection
+            let dash: [CGFloat] = stroke == .solid ? [] : [6 / scale, 4 / scale]
+            context.stroke(Path(path), with: .color(tint.opacity(stroke == nil ? 0.32 : 0.74)),
+                           style: StrokeStyle(lineWidth: 1.5 / scale, dash: dash))
+            context.fill(Path(arrow), with: .color(tint.opacity(0.85)))
+            guard let pill, scale >= 0.5 else { return }
+            let center = CGPoint(x: pill.midX, y: pill.midY)
+            let size = 12 / min(1.3, scale)
+            let text = context.resolve(Text(label).font(.system(size: size, weight: .medium)).foregroundColor(.primary))
+            let measured = text.measure(in: CGSize(width: pill.width, height: pill.height))
+            let rect = CGRect(x: center.x - min(pill.width, measured.width + size) / 2, y: center.y - size,
+                              width: min(pill.width, measured.width + size), height: size * 2)
+            let shape = Path(roundedRect: rect, cornerRadius: size)
+            context.fill(shape, with: .style(.background))
+            context.stroke(shape, with: .color(tint.opacity(0.65)), lineWidth: 1 / scale)
+            var clipped = context
+            clipped.clip(to: shape)
+            clipped.draw(text, at: center)
         }
     }
 
@@ -27,29 +46,42 @@ public enum ReferenceLinkGeometry {
         var twoWay = Set<Pair>()
         let visible = eligible.filter { link in
             let pair = Pair(link.sourceCardId, link.targetCardId)
-            if link.isBidirectional {
+            if link.isBidirectional || link.stroke != nil || link.label?.isEmpty == false {
                 twoWay.insert(pair)
+                guard link.isBidirectional else { return true }
                 twoWay.insert(Pair(link.targetCardId, link.sourceCardId))
                 return true
             }
             return !textPairs.contains(pair)
         }
-        return visible + text.filter { !twoWay.contains(Pair($0.sourceCardId, $0.targetCardId)) }
+        // Inline link descriptions already appear inside the card.
+        return visible + text.compactMap { item in
+            guard !twoWay.contains(Pair(item.sourceCardId, item.targetCardId)) else { return nil }
+            var edge = item
+            edge.label = nil
+            return edge
+        }
     }
 
     static func paths(links: [CardLink], frames: [UUID: CGRect]) -> [UUID: Geometry] {
         let visible = links.filter { frames[$0.sourceCardId] != nil && frames[$0.targetCardId] != nil }
-        return visible.reduce(into: [:]) { paths, link in
-            paths[link.id] = make(link: link, links: visible, frames: frames)
+        guard !visible.isEmpty else { return [:] }
+        var occupied = Array(frames.values)
+        var paths: [UUID: Geometry] = [:]
+        for link in visible {
+            let geometry = make(link: link, links: visible, occupied: occupied, frameFor: { frames[$0] })
+            paths[link.id] = geometry
+            if let pill = geometry?.pill { occupied.append(pill) }
         }
+        return paths
     }
 
     /// Separate collinear overlapping references while preserving center endpoints.
     public static func make(link: CardLink, links: [CardLink], frames: [UUID: CGRect]) -> Geometry? {
-        make(link: link, links: links, frameFor: { frames[$0] })
+        make(link: link, links: links, occupied: Array(frames.values), frameFor: { frames[$0] })
     }
 
-    static func make(link: CardLink, links: [CardLink], frameFor: (UUID) -> CGRect?) -> Geometry? {
+    static func make(link: CardLink, links: [CardLink], occupied: [CGRect] = [], frameFor: (UUID) -> CGRect?) -> Geometry? {
         guard let source = frameFor(link.sourceCardId), let target = frameFor(link.targetCardId) else { return nil }
         let start = CGPoint(x: source.midX, y: source.midY)
         let end = CGPoint(x: target.midX, y: target.midY)
@@ -75,27 +107,41 @@ public enum ReferenceLinkGeometry {
         }.sorted { $0.id.uuidString < $1.id.uuidString }
         let lane = peers.firstIndex(where: { $0.id == link.id }) ?? 0
         let offset = peers.count > 1 ? (CGFloat(lane) - CGFloat(peers.count - 1) / 2) * 10 : 0
-        let shift = CGPoint(x: nx * offset, y: ny * offset)
-        let lead = min(length / 3, 30 + abs(offset))
-        let direction = CGPoint(x: dx / length, y: dy / length)
-        let a = CGPoint(x: start.x + direction.x * lead + shift.x, y: start.y + direction.y * lead + shift.y)
-        let b = CGPoint(x: end.x - direction.x * lead + shift.x, y: end.y - direction.y * lead + shift.y)
+        let label = (link.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let display = label.count > 24 ? String(label.prefix(23)) + "…" : label
+        var bend = offset == 0 && (link.stroke != nil || !display.isEmpty) ? min(52, length / 5) : offset
+        var pill: CGRect?
+        // Reserve the maximum painted extent at half zoom. Move the curve
+        // itself to the free lane so the pill always sits on its reference.
+        if !display.isEmpty && !occupied.isEmpty {
+            let width = CGFloat(display.reduce(0) { $0 + ($1.isASCII ? 15 : 25) }) + 30
+            for step in 0..<32 {
+                let delta = CGFloat(step / 2) * 30 + abs(bend)
+                let candidate = (step.isMultiple(of: 2) == (bend >= 0)) ? delta : -delta
+                let box = CGRect(x: start.x + dx / 2 + nx * candidate - width / 2,
+                                 y: start.y + dy / 2 + ny * candidate - 25, width: width, height: 50)
+                guard !occupied.contains(where: { $0.intersects(box.insetBy(dx: -4, dy: -4)) }) else { continue }
+                bend = candidate
+                pill = box
+                break
+            }
+        }
+        let control = CGPoint(x: start.x + dx / 2 + 2 * nx * bend, y: start.y + dy / 2 + 2 * ny * bend)
         let path = CGMutablePath()
         path.move(to: start)
-        path.addLine(to: a)
-        path.addLine(to: b)
-        path.addLine(to: end)
-
-        let arrow = CGMutablePath()
-        addArrow(to: arrow, toward: target, points: [end, b, a, start])
-        if link.isBidirectional {
-            addArrow(to: arrow, toward: source, points: [start, a, b, end])
+        path.addQuadCurve(to: end, control: control)
+        func point(_ t: CGFloat) -> CGPoint {
+            let h = 4 * t * (1 - t) * bend
+            return CGPoint(x: start.x + dx * t + nx * h, y: start.y + dy * t + ny * h)
         }
-        return Geometry(path: path, arrow: arrow)
+        let samples = bend == 0 ? [start, end] : (0...32).map { point(CGFloat($0) / 32) }
+        let arrow = CGMutablePath()
+        addArrow(to: arrow, toward: target, points: samples.reversed())
+        if link.isBidirectional { addArrow(to: arrow, toward: source, points: samples) }
+        return Geometry(path: path, arrow: arrow, stroke: link.stroke, label: display, pill: pill)
     }
 
-    // Follow the routed lane out of the card. On wide cards its final
-    // bend can be hidden, so the arrow belongs on the preceding segment.
+    // Follow the curve to the first sample outside the card.
     private static func addArrow(to arrow: CGMutablePath, toward card: CGRect, points: [CGPoint]) {
         var clearance: CGFloat = 7
         var crossedEdge = false

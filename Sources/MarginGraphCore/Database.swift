@@ -276,7 +276,7 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 28
+    private static let currentSchemaVersion: Int32 = 29
 
     /// Returns true only when a separate connection must finish the index.
     @discardableResult
@@ -288,8 +288,17 @@ public final class Database: @unchecked Sendable {
             }
         }
         if version >= Self.currentSchemaVersion { return false }
-        let pendingIndex = deferCatalogIndex && version != 24 && version != 26
-        if pendingIndex && version == 27 { return true }
+        let pendingIndex = deferCatalogIndex && version < 28 && version != 24 && version != 26
+        if version >= 27 {
+            // Link readers need the new column even while catalog indexes are deferred.
+            try transaction {
+                if try !hasColumn("stroke", in: "card_links") {
+                    try execute("ALTER TABLE card_links ADD COLUMN stroke TEXT;")
+                }
+                if version == 28 { try execute("PRAGMA user_version = 29;") }
+            }
+            if version == 28 || pendingIndex { return pendingIndex }
+        }
 
         if version < 6 { try initializeLegacySchema(from: version) }
         try execute("""
@@ -327,6 +336,9 @@ public final class Database: @unchecked Sendable {
             try execute("ALTER TABLE cards ADD COLUMN rich_comments TEXT;")
         }
         try transaction {
+            if version < 27, try !hasColumn("stroke", in: "card_links") {
+                try execute("ALTER TABLE card_links ADD COLUMN stroke TEXT;")
+            }
             if try !hasColumn("map_order", in: "cards") {
                 try execute("ALTER TABLE cards ADD COLUMN map_order INTEGER;")
             }
@@ -1539,13 +1551,14 @@ public final class Database: @unchecked Sendable {
     }
 
     public func insertLink(_ link: CardLink) throws {
-        try withStatement("INSERT OR REPLACE INTO card_links(id,topic_id,source_card_id,target_card_id,label,is_bidirectional) VALUES(?,?,?,?,?,?)") { statement in
+        try withStatement("INSERT OR REPLACE INTO card_links(id,topic_id,source_card_id,target_card_id,label,is_bidirectional,stroke) VALUES(?,?,?,?,?,?,?)") { statement in
             bind(link.id.uuidString, to: 1, in: statement)
             bind(link.topicId.uuidString, to: 2, in: statement)
             bind(link.sourceCardId.uuidString, to: 3, in: statement)
             bind(link.targetCardId.uuidString, to: 4, in: statement)
             bind(link.label, to: 5, in: statement)
             bind(link.isBidirectional ? 1 : 0, to: 6, in: statement)
+            bind(link.stroke?.rawValue, to: 7, in: statement)
             try requireDone(statement)
         }
     }
@@ -1555,7 +1568,7 @@ public final class Database: @unchecked Sendable {
     }
 
     public func linksForTopic(id: UUID) throws -> [CardLink] {
-        try withStatement("SELECT id,topic_id,source_card_id,target_card_id,label,is_bidirectional FROM card_links WHERE topic_id=?") { statement in
+        try withStatement("SELECT id,topic_id,source_card_id,target_card_id,label,is_bidirectional,stroke FROM card_links WHERE topic_id=?") { statement in
             bind(id.uuidString, to: 1, in: statement)
             var result: [CardLink] = []
             while sqlite3_step(statement) == SQLITE_ROW {
@@ -1569,7 +1582,8 @@ public final class Database: @unchecked Sendable {
                         sourceCardId: source,
                         targetCardId: target,
                         label: text(statement, 4),
-                        isBidirectional: (int(statement, 5) ?? 0) != 0
+                        isBidirectional: (int(statement, 5) ?? 0) != 0,
+                        stroke: text(statement, 6).flatMap(CardLink.Stroke.init(rawValue:))
                     ))
                 }
             }

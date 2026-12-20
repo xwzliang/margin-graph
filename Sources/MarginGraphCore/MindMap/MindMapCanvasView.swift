@@ -49,7 +49,14 @@ public struct MindMapCanvasView: View {
     @State private var dragTargets: MindMapDragTargets?
     @State private var lastDropTargetCheck: TimeInterval = 0
     @State private var dragLocations: [UUID: CGPoint] = [:]
+    private let batchDatabase: Database?
+    private let onBatch: (MapBatchChange) -> Void
     @State private var selecting = false
+    @State private var selectionSeed: Set<UUID> = []
+    @State private var branchID: UUID?
+    @State private var branchFolds: Set<UUID> = []
+    @State private var trail: [NoteCard] = []
+    @State private var savedViewport: CanvasViewport?
     @State private var isHoveringScrollbars = false
     @State private var showMiniMap = true
     @State private var selectedMapLayerID: UUID?
@@ -74,6 +81,8 @@ public struct MindMapCanvasView: View {
     public init(
         cards: [NoteCard],
         links: [CardLink] = [],
+        batchDatabase: Database? = nil,
+        onBatch: @escaping (MapBatchChange) -> Void = { _ in },
         selectedCardID: UUID? = nil,
         cardIDToCenter: Binding<UUID?> = .constant(nil),
         editingCardTitleID: Binding<UUID?> = .constant(nil),
@@ -108,6 +117,8 @@ public struct MindMapCanvasView: View {
         self.expandedOnMap = expandedOnMap
         self.onOpenNoteLink = onOpenNoteLink
         self.onSaveNoteLinks = onSaveNoteLinks
+        self.batchDatabase = batchDatabase
+        self.onBatch = onBatch
         self.cards = cards
         self.links = links
         self.selectedCardID = selectedCardID
@@ -172,6 +183,18 @@ public struct MindMapCanvasView: View {
 
             canvasZStack(proxy: proxy, layout: layout, frames: frames, visibleCards: visibleCards)
                 .coordinateSpace(name: "MindMapCanvas")
+                .background {
+                    if !selecting, editingCardTitleID == nil, menuTarget == nil {
+                        if let id = selectedCardID, layout.visibleCardIDs.contains(id) {
+                            Button("Focus Branch") { focusBranch(id) }.keyboardShortcut(".", modifiers: .command)
+                                .hidden().accessibilityHidden(true)
+                        }
+                        if branchID != nil {
+                            Button("Return to Notebook") { focusBranch(nil) }.keyboardShortcut(.escape, modifiers: [])
+                                .hidden().accessibilityHidden(true)
+                        }
+                    }
+                }
                 .onChange(of: expandedOnMap) { previous, expanded in
                     rebuildCanvasCache()
                     if let id = cardIDToCenter, let frame = layoutResult.frames[id] {
@@ -187,6 +210,7 @@ public struct MindMapCanvasView: View {
                     }
                 }
                 .onChange(of: cards) { _, newCards in
+                    if let branchID, !newCards.contains(where: { $0.id == branchID }) { focusBranch(nil) }
                     let oldFrames = layoutResult.frames
                     rebuildCanvasCache()
                     if viewport.viewportSize.width < 50 && proxy.size.width > 50 {
@@ -287,7 +311,7 @@ public struct MindMapCanvasView: View {
                     }
                 }
                 .onChange(of: initialPanOffset) { _, newPan in
-                    if requestedCenter == nil, let newPan, let newZoom = initialZoomScale {
+                    if branchID == nil, requestedCenter == nil, let newPan, let newZoom = initialZoomScale {
                         viewport.panOffset = newPan
                         viewport.zoomScale = newZoom
                         hasInitialFitted = true
@@ -319,6 +343,7 @@ public struct MindMapCanvasView: View {
                     if let newID {
                         let layer = MindMapLayers.layer(for: newID, cards: cards)
                         if layer != selectedMapLayerID { selectMapLayer(layer) }
+                        else if branchID != nil && !layoutResult.visibleCardIDs.contains(newID) { focusBranch(nil) }
                     }
                     if let newID, let frame = layoutResult.frames[newID] {
                         if cardIDToCenter == newID {
@@ -356,6 +381,7 @@ public struct MindMapCanvasView: View {
     }
 
     private func scheduleViewportChange(pan: CGPoint, zoom: CGFloat) {
+        guard branchID == nil else { return }
         viewportDebounceWorkItem?.cancel()
         let item = DispatchWorkItem {
             onViewportChanged?(pan, zoom)
@@ -441,7 +467,9 @@ public struct MindMapCanvasView: View {
             .allowsHitTesting(!selecting)
             .overlayPreferenceValue(MapSelectionBounds.self) { anchors in
                 if selecting {
-                    MapSelectionOverlay(cards: visibleCards, bounds: anchors) { selecting = false }
+                    MapSelectionOverlay(cards: visibleCards, bounds: anchors, batch: batchDatabase.map {
+                        MapBatchActions(db: $0, layer: selectedMapLayerID, complete: onBatch)
+                    }, seed: selectionSeed) { selecting = false }
                 }
             }
 
@@ -473,7 +501,10 @@ public struct MindMapCanvasView: View {
             }
 
             if !selecting {
-                mainMindMapHeader
+                Group {
+                    if trail.isEmpty { mainMindMapHeader }
+                    else { MapBreadcrumbs(path: trail, focus: focusBranch) }
+                }
                     .padding(.top, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .zIndex(150)
@@ -541,13 +572,20 @@ public struct MindMapCanvasView: View {
             .background(
                 ScrollWheelCatcherView(
                     menuOpen: menuTarget != nil,
-                    onContext: { point in
+                    onContext: { point, command in
                         guard !selecting, editingCardTitleID == nil else { return false }
                         let canvas = viewport.screenToCanvas(point)
                         let card = visibleCards.last { card in
                             guard var rect = frames[card.id] else { return false }
                             if card.id == selectedCardID { rect.size.height += 28 }
                             return rect.contains(canvas)
+                        }
+                        if command {
+                            guard let card, menuTarget == nil, !showingMapLayers else { return false }
+                            selectionSeed = [card.id]
+                            if let selectedCardID, frames[selectedCardID] != nil { selectionSeed.insert(selectedCardID) }
+                            selecting = true
+                            return true
                         }
                         menuTarget = MenuTarget(point: point, cardID: card?.id)
                         return true
@@ -600,14 +638,13 @@ public struct MindMapCanvasView: View {
                     mediaStorage: mediaStorage,
                     isEditingTitle: editingCardTitleID == card.id,
                     onSelect: {
-                        print("[MindMap] CardNodeView onSelect: \(card.title)")
                         if editingCardTitleID != card.id {
                             editingCardTitleID = nil
                         }
                         onSelect(card)
                     },
-                    onToggleFold: { onToggleFold(card.id, !card.isFolded) },
-                    onEdit: { onEditCard?(card) },
+                    onToggleFold: { toggleFold(card.id, !card.isFolded) },
+                    onEdit: { onEditCard?(cardIndex[card.id] ?? card) },
                     onStartEditTitle: {
                         editingCardTitleID = card.id
                         if selectedCardID != card.id {
@@ -618,8 +655,8 @@ public struct MindMapCanvasView: View {
                         onUpdateTitle?(card.id, newTitle)
                         editingCardTitleID = nil
                     },
-                    onComment: { onEditCard?(card) },
-                    onLink: { linkEditorCard = card },
+                    onComment: { onEditCard?(cardIndex[card.id] ?? card) },
+                    onLink: { linkEditorCard = cardIndex[card.id] ?? card },
                     onMerge: {},
                     onBranchStyle: {
                         onChangeColor?(card.id, (card.colorIndex + 1) % 6)
@@ -658,7 +695,7 @@ public struct MindMapCanvasView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 7 * viewport.zoomScale))
                 .gesture(
                     nodeDrag(card: card, initialFrame: staticFrames[card.id] ?? frame, staticFrames: staticFrames),
-                    including: editingCardTitleID == nil ? .all : .none
+                    including: editingCardTitleID == nil && branchID == nil ? .all : .subviews
                 )
                 .offset(
                     x: viewport.canvasToScreen(frame.origin).x,
@@ -699,12 +736,12 @@ public struct MindMapCanvasView: View {
     @ViewBuilder
     private func branchFoldButton(card: NoteCard, frame: CGRect) -> some View {
         let accentColor = MarginNoteTheme.cardColors(for: card.colorIndex).accent
-        let isFolded = card.isFolded && !expandedOnMap.contains(card.id)
+        let isFolded = card.isFolded && (branchID != nil || !expandedOnMap.contains(card.id))
         let hitSize: CGFloat = max(26.0, 15 * viewport.zoomScale + 10)
         let screenCenter = viewport.canvasToScreen(MindMapBranchGeometry.foldCenter(frame))
 
         Button {
-            onToggleFold(card.id, !isFolded)
+            toggleFold(card.id, !isFolded)
         } label: {
             MapFoldSymbol(accentColor: accentColor, isFolded: isFolded, scale: viewport.zoomScale)
                 .frame(width: hitSize, height: hitSize)
@@ -726,7 +763,7 @@ public struct MindMapCanvasView: View {
 
     @ViewBuilder
     private func cardContextMenu(for card: NoteCard, height: CGFloat) -> some View {
-        StudyCardContextMenu(card: card, editable: true, maxHeight: max(1, height - 32)) {
+        StudyCardContextMenu(focusBranch: { focusBranch(card.id) }, card: card, editable: true, maxHeight: max(1, height - 32)) {
             menuTarget = nil
             editingCardTitleID = card.id
             onSelect(card)
@@ -748,6 +785,7 @@ public struct MindMapCanvasView: View {
                 MapModeButton(selecting: false, active: !selecting) { selecting = false }
                 MapModeButton(selecting: true, active: selecting) {
                     showingMapLayers = false
+                    selectionSeed = []
                     selecting = true
                 }
                 .disabled(editingCardTitleID != nil)
@@ -769,14 +807,42 @@ public struct MindMapCanvasView: View {
         .padding(.bottom, MapControlMetrics.bottom)
     }
 
+    private func toggleFold(_ id: UUID, _ folded: Bool) {
+        guard branchID != nil else { onToggleFold(id, folded); return }
+        if folded { branchFolds.insert(id) } else { branchFolds.remove(id) }
+        rebuildCanvasCache()
+    }
+
+    private func focusBranch(_ id: UUID?) {
+        branchFolds.removeAll()
+        if branchID == nil && id != nil { savedViewport = viewport }
+        branchID = id
+        showingMapLayers = false
+        rebuildCanvasCache()
+        if let id, let root = layoutResult.frames[id] {
+            viewport.zoomToFit(nodes: Array(layoutResult.frames.values))
+            if viewport.zoomScale < 0.6 {
+                viewport.zoomScale = 0.8
+                viewport.center(on: root)
+            }
+        } else if let savedViewport {
+            viewport.panOffset = savedViewport.panOffset
+            viewport.zoomScale = savedViewport.zoomScale
+            self.savedViewport = nil
+        }
+    }
+
     private func rebuildCanvasCache() {
-        layerCards = MindMapLayers.cards(in: selectedMapLayerID, all: cards)
+        let layer = MindMapLayers.cards(in: selectedMapLayerID, all: cards)
+        let focus = MapFocus(branchID, in: layer, folded: branchFolds)
+        trail = focus?.path ?? []
+        layerCards = focus?.cards ?? layer
         cardIndex = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
         parentIDs = Set(layerCards.compactMap(\.groupNoteId))
         cachedTextLinks = NoteTextLinks.connections(in: layerCards)
         // Only layout and connectors receive temporary fold flags. Editors and
         // drag transactions still read the original cards in this layer.
-        let displayed = OutlineHierarchy.expanding(expandedOnMap, in: layerCards)
+        let displayed = branchID == nil ? OutlineHierarchy.expanding(expandedOnMap, in: layerCards) : layerCards
         layoutResult = TreeLayout.layout(cards: displayed)
         branchGeometry = MindMapBranchGeometry.build(cards: displayed, frames: layoutResult.frames, visible: layoutResult.visibleCardIDs)
         contentBounds = layoutResult.frames.values.reduce(CGRect.null) { $0.union($1) }
@@ -794,6 +860,8 @@ public struct MindMapCanvasView: View {
     }
 
     private func selectMapLayer(_ id: UUID?) {
+        branchID = nil
+        savedViewport = nil
         selectedMapLayerID = id
         showingMapLayers = false
         rebuildCanvasCache()
@@ -968,7 +1036,7 @@ public struct MindMapCanvasView: View {
 
 private struct ScrollWheelCatcherView: NSViewRepresentable {
     var menuOpen: Bool
-    var onContext: (CGPoint) -> Bool
+    var onContext: (CGPoint, Bool) -> Bool
     var onScroll: (CGFloat, CGFloat) -> Void
     var onZoom: ((CGFloat, CGPoint) -> Void)?
 
@@ -988,7 +1056,7 @@ private struct ScrollWheelCatcherView: NSViewRepresentable {
 
     final class ScrollMonitorNSView: NSView {
         var menuOpen = false
-        var onContext: ((CGPoint) -> Bool)?
+        var onContext: ((CGPoint, Bool) -> Bool)?
         var onScroll: ((CGFloat, CGFloat) -> Void)?
         var onZoom: ((CGFloat, CGPoint) -> Void)?
         private var monitor: Any?
@@ -1011,12 +1079,15 @@ private struct ScrollWheelCatcherView: NSViewRepresentable {
                         guard let self = self, let window = self.window, event.window == window else {
                             return event
                         }
-                        if event.type == .leftMouseDown && !event.modifierFlags.contains(.control) { return event }
+                        // SwiftUI delays single taps to rule out a title double-click.
+                        // Read Command at press time, before it can be released.
+                        let command = event.type == .leftMouseDown && event.modifierFlags.contains(.command)
+                        if event.type == .leftMouseDown && !command && !event.modifierFlags.contains(.control) { return event }
                         let pointInView = self.convert(event.locationInWindow, from: nil)
                         if self.bounds.contains(pointInView) {
                             if event.type != .scrollWheel {
                                 let point = CGPoint(x: pointInView.x, y: self.bounds.maxY - pointInView.y)
-                                return self.onContext?(point) == true ? nil : event
+                                return self.onContext?(point, command) == true ? nil : event
                             }
                             if self.menuOpen { return event }
                             if event.modifierFlags.contains(.command) {

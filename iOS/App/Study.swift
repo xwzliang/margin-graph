@@ -174,6 +174,9 @@ extension Database {
 }
 
 struct MapEdits {
+  let batch: MapBatchActions
+  let focused: Bool
+  let focusBranch: (UUID?) -> Void
   let navigate: (NoteCard) -> Void
   let action: (UUID, MapCardAction) -> Void
   let beginTitle: (NoteCard) -> Void
@@ -379,14 +382,17 @@ struct Study: View {
       }
       let nodes = snapshot.nodes
       ZoomCanvas(
+        batch: edits?.batch, focused: edits?.focused ?? false, focusBranch: edits?.focusBranch,
         memory: viewportMemory, layoutInset: placement.inset, drag: drag, commit: commit, history: edits?.history ?? MapHistory(), browsing: edits == nil,
         projection: snapshot, controlMetrics: metrics, actionRowID: actions, projectedRowID: passage ? actions : nil,
         keyboard: keys, keyAction: { key in
           guard let edits else { return }
+          if key == .leaveBranch { edits.focusBranch(nil); return }
           guard let selected else {
             if key.direction != nil, let first = visibleCards.first { edits.navigate(first) }
             return
           }
+          if key == .focusBranch { edits.focusBranch(selected); return }
           if let dir = key.direction,
              let id = MindMapKeyboard.nextCardID(from: selected, direction: dir, cards: visibleCards, frames: layout.frames, visibleCardIDs: layout.visibleCardIDs),
              let card = visibleCards.first(where: { $0.id == id }) {
@@ -1294,6 +1300,7 @@ private struct MapConnectors: View {
     let nodes: [MindMapBranchGeometry.Node]
     let frames: [UUID: CGRect]
   }
+  @State private var bleed: CGFloat = 0
   @State private var restingPaths: [UUID: ReferenceLinkGeometry.Geometry] = [:]
   private struct ReferenceLayout: Equatable {
     let links: [CardLink]
@@ -1320,13 +1327,24 @@ private struct MapConnectors: View {
       branches = MindMapBranchGeometry.build(nodes: layout.nodes, frames: layout.frames)
     }
     .onChange(of: ReferenceLayout(links: links, frames: frames), initial: true) { _, layout in
-      restingPaths = ReferenceLinkGeometry.paths(links: layout.links, frames: layout.frames)
+      let paths = ReferenceLinkGeometry.paths(links: layout.links, frames: layout.frames)
+      restingPaths = paths
+      // A curve can clear every card by leaving the paper. Grow only
+      // the drawing surface, never the scroll content or its saved origin.
+      let outer = paths.values.reduce(CGRect.null) { bounds, geometry in
+        bounds.union(geometry.path.boundingBoxOfPath).union(geometry.pill ?? .null)
+      }
+      if outer.isNull { bleed = 0 }
+      else {
+        let paper = layout.frames.values.reduce(CGRect.null) { $0.union($1) }
+        bleed = max(0, -outer.minX, -outer.minY, outer.maxX - paper.maxX, outer.maxY - paper.maxY) + 4
+      }
     }
   }
 
   private func layer(_ branches: [MindMapBranchGeometry], _ links: [CardLink], drag: FreeformDrag? = nil) -> some View {
     MapConnectorLayer(branches: branches, links: links, peers: self.links, frames: frames, drag: drag,
-                      restingPaths: restingPaths, scale: scale, searching: searching, matches: matches)
+                      restingPaths: restingPaths, bleed: bleed, scale: scale, searching: searching, matches: matches)
   }
 }
 
@@ -1337,6 +1355,7 @@ private struct MapConnectorLayer: View {
   let frames: [UUID: CGRect]
   let drag: FreeformDrag?
   let restingPaths: [UUID: ReferenceLinkGeometry.Geometry]
+  let bleed: CGFloat
   let scale: CGFloat
   let searching: Bool
   let matches: Set<UUID>
@@ -1349,6 +1368,7 @@ private struct MapConnectorLayer: View {
       return id == moving ? card.offsetBy(dx: offset.width, dy: offset.height) : card
     }
     return Canvas { context, _ in
+      context.translateBy(x: bleed, y: bleed)
       for branch in branches {
         let path = moving == nil ? branch : branch.moving(frameFor: frame)
         let dimmed = searching && branch.targetID.map { !matches.contains($0) && !matches.contains(branch.sourceID) } == true
@@ -1359,7 +1379,7 @@ private struct MapConnectorLayer: View {
           : ReferenceLinkGeometry.make(link: link, links: peers, frameFor: frame)
         geometry?.draw(in: context, scale: scale)
       }
-    }
+    }.padding(-bleed)
   }
 }
 
@@ -2049,6 +2069,16 @@ struct MapPaperOrigin: UIViewRepresentable {
     var selection: UUID? {
       didSet { if selection != oldValue { feedback.clear() } }
     }
+    var toggleCard: ((UUID) -> Void)?
+    private lazy var commandClick: UITapGestureRecognizer = {
+      let tap = UITapGestureRecognizer(target: self, action: #selector(toggleSelected(_:)))
+      tap.delegate = self
+      tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+      return tap
+    }()
+    @objc private func toggleSelected(_ tap: UITapGestureRecognizer) {
+      if let hit = cardAt?(tap.location(in: self)) { toggleCard?(hit.id) }
+    }
     var openCard: ((UUID, CGPoint) -> Void)?
     private var heldCard: (id: UUID, local: CGPoint, window: CGPoint)?
     private lazy var press: UILongPressGestureRecognizer = {
@@ -2109,19 +2139,20 @@ struct MapPaperOrigin: UIViewRepresentable {
       if window == nil { clearNeighbors(); discardDrawings() }
       guard wheel.view !== scroll else { return }
       feedback.clear()
-      for recognizer in [wheel, click, press, feedback] as [UIGestureRecognizer] {
+      for recognizer in [wheel, click, commandClick, press, feedback] as [UIGestureRecognizer] {
         recognizer.view?.removeGestureRecognizer(recognizer)
         scroll?.addGestureRecognizer(recognizer)
       }
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
-      recognizer !== wheel || (event.type == .scroll && event.modifierFlags.contains(.command))
+      if recognizer === commandClick { return event.modifierFlags.contains(.command) }
+      return recognizer !== wheel || (event.type == .scroll && event.modifierFlags.contains(.command))
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer,
                            shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-      recognizer === click || (recognizer === wheel && other.view === recognizer.view && other is UIPanGestureRecognizer)
+      recognizer === commandClick || recognizer === click || (recognizer === wheel && other.view === recognizer.view && other is UIPanGestureRecognizer)
     }
 
     @objc func scrolled(_ pan: UIPanGestureRecognizer) {
@@ -2142,6 +2173,7 @@ struct MapPaperOrigin: UIViewRepresentable {
   let selection: UUID?
   let actions: MapExcerptControl.Actions?
   let cardAt: (CGPoint) -> MapTouchFeedback.Hit?
+  let toggleCard: (UUID) -> Void
   let openCard: (UUID, CGPoint) -> Void
   let wheelZoom: (CGFloat, CGPoint, CGPoint, UIGestureRecognizer.State) -> Void
 
@@ -2169,6 +2201,7 @@ struct MapPaperOrigin: UIViewRepresentable {
     view.wheelZoom = wheelZoom
     view.selection = selection
     view.cardAt = cardAt
+    view.toggleCard = toggleCard
     view.openCard = openCard
   }
 }
@@ -2357,6 +2390,9 @@ struct MapPaperPlacement: Equatable {
   @MainActor func finishPresentation() { presentation?.finish() }
 
   var selecting = false
+  var selectionSeed: Set<UUID> = []
+  var savedOrigin: CGPoint?
+  var restoreOrigin: CGPoint?
   var arranging = false
   var titleCard: NoteCard? {
     didSet {
@@ -2844,6 +2880,9 @@ private struct MapSearchJump: Equatable {
 
 // Pinching changes the transform only. Keep hierarchy traversal and text measurement outside it.
 private struct ZoomCanvas<Content: View>: View {
+  let batch: MapBatchActions?
+  let focused: Bool
+  let focusBranch: ((UUID?) -> Void)?
   let memory: NotebookMapViewport?
   let layoutInset: CGPoint
   @State private var viewportReady = false
@@ -2998,6 +3037,10 @@ private struct ZoomCanvas<Content: View>: View {
                 guard let id = card(at: canvas)?.id, let rect = frames[id] else { return nil }
                 return MapTouchFeedback.Hit(id: id, frame: rect.applying(CGAffineTransform(scaleX: scale, y: scale)),
                                             scale: scale)
+              }, toggleCard: { id in
+                position.selectionSeed = [id]
+                if let selection { position.selectionSeed.insert(selection) }
+                position.selecting = true
               }, openCard: { id, point in
                 menu = MenuTarget(point: CGPoint(x: point.x / scale, y: point.y / scale), cardID: id)
               }) { delta, point, pointer, state in
@@ -3203,7 +3246,9 @@ private struct ZoomCanvas<Content: View>: View {
             center(id ?? selection, proxy, geometry)
             if id == nil, titleViewportHeight == viewportSize.height { titleViewportHeight = nil }
           }
-          .onChange(of: history.revision) { revealFocus(arranging ? toolbarID : focus, proxy, geometry) }
+          .onChange(of: history.revision) {
+            if !history.lastWasBatch { revealFocus(arranging ? toolbarID : focus, proxy, geometry) }
+          }
           .task(id: readySearchJump) {
             guard let searchJump = readySearchJump else { return }
             // ScrollViewReader resolves the anchor against the installed paper
@@ -3228,7 +3273,11 @@ private struct ZoomCanvas<Content: View>: View {
             }
             await Task.yield()
             guard !Task.isCancelled else { return }
-            if let target = position.requestedCard, frames[target] != nil {
+            if !viewportReady, let origin = position.restoreOrigin {
+              position.restoreOrigin = nil
+              let visible = geometry.visible(origin: origin)
+              proxy.scrollTo("Map origin", anchor: geometry.anchor(center: visible.origin, at: .topLeading))
+            } else if let target = position.requestedCard, frames[target] != nil {
               center(target, proxy, geometry)
               position.requestedCard = nil
             } else if position.fitRequested {
@@ -3278,7 +3327,7 @@ private struct ZoomCanvas<Content: View>: View {
         .accessibilityHidden(position.selecting)
         .overlayPreferenceValue(MapSelectionBounds.self) { anchors in
           if position.selecting {
-            MapSelectionOverlay(cards: cards, bounds: anchors) {
+            MapSelectionOverlay(cards: cards, bounds: anchors, batch: batch, seed: position.selectionSeed) {
               position.selecting = false
             }
           }
@@ -3325,7 +3374,8 @@ private struct ZoomCanvas<Content: View>: View {
                                        containerWidth: viewportSize.width, containerHeight: viewportSize.height,
                                        popoverWidth: target.cardID == nil ? 160 : 258, onDismiss: { menu = nil }) {
                 if let id = target.cardID, let card = cards.first(where: { $0.id == id }) {
-                  StudyCardContextMenu(card: card, editable: !browsing && !MindMapLayers.isAnchor(card),
+                  StudyCardContextMenu(focusBranch: focusBranch.map { focus in { focus(id) } },
+                                        card: card, editable: !browsing && !MindMapLayers.isAnchor(card),
                                         maxHeight: max(1, viewportSize.height - 32), editTitle: {
                     menu = nil
                     editTitle(card)
@@ -3387,7 +3437,8 @@ private struct ZoomCanvas<Content: View>: View {
       if visible == false { menu = nil }
     }
     .background {
-      MapKeyRoute(focus: keyboard, enabled: acceptsKeyboardCommands, action: keyAction)
+      MapKeyRoute(focus: keyboard, enabled: acceptsKeyboardCommands,
+                  keys: MapKey.cardKeys + (focused ? [.leaveBranch] : []), action: keyAction)
     }
     .onChange(of: scale, initial: true) { _, value in position.scale = value }
   }
@@ -3458,6 +3509,7 @@ private struct ZoomCanvas<Content: View>: View {
       MapModeButton(selecting: true, active: position.selecting) {
         endArrangement()
         keyboard.abandon()
+        position.selectionSeed = []
         position.selecting = true
       }.disabled(editingTitleID != nil)
     }

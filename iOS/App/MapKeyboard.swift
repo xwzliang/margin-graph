@@ -2,14 +2,14 @@ import SwiftUI
 
 enum MapKey: CaseIterable {
   case left, right, up, down, child, sibling, edit, delete
-  case selectAll, copySelection, finishSelection
+  case selectAll, copySelection, finishSelection, focusBranch, leaveBranch
 
   static let selectionKeys: [Self] = [.selectAll, .copySelection, .finishSelection]
-  static let cardKeys = allCases.filter { !selectionKeys.contains($0) }
+  static let cardKeys = allCases.filter { !selectionKeys.contains($0) && $0 != .leaveBranch }
 
   var modifiers: UIKeyModifierFlags {
     switch self {
-    case .selectAll, .copySelection: .command
+    case .selectAll, .copySelection, .focusBranch: .command
     default: []
     }
   }
@@ -26,7 +26,8 @@ enum MapKey: CaseIterable {
     case .delete: UIKeyCommand.inputDelete
     case .selectAll: "a"
     case .copySelection: "c"
-    case .finishSelection: UIKeyCommand.inputEscape
+    case .focusBranch: "."
+    case .finishSelection, .leaveBranch: UIKeyCommand.inputEscape
     }
   }
 
@@ -83,7 +84,7 @@ final class MapKeyView: UIView, UIGestureRecognizerDelegate {
 
   init(frame: CGRect = .zero, keys: [MapKey] = MapKey.cardKeys) {
     self.keys = keys
-    focusOnAttachment = keys == MapKey.selectionKeys
+    focusOnAttachment = keys == MapKey.selectionKeys || keys.contains(.leaveBranch)
     super.init(frame: frame)
   }
 

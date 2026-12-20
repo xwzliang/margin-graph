@@ -380,8 +380,8 @@ public enum DocumentLibraryMove {
         }
         for link in notebook.links where movingIDs.contains(link.sourceCardId) && movingIDs.contains(link.targetCardId) {
             try source.transferMoveRows(
-                "SELECT id, source_card_id, target_card_id, label, is_bidirectional FROM card_links WHERE id = ?",
-                "INSERT INTO card_links(id, source_card_id, target_card_id, label, is_bidirectional, topic_id) VALUES (?, ?, ?, ?, ?, ?)",
+                "SELECT id, source_card_id, target_card_id, label, is_bidirectional, stroke FROM card_links WHERE id = ?",
+                "INSERT INTO card_links(id, source_card_id, target_card_id, label, is_bidirectional, stroke, topic_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 link.id.uuidString, extra: topic.id.uuidString, to: target
             )
         }

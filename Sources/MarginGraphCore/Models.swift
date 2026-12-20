@@ -552,14 +552,18 @@ public struct CardLink: Codable, Hashable, Sendable {
     public var targetCardId: UUID
     public var label: String?
     public var isBidirectional: Bool
+    public enum Stroke: String, Codable, Sendable { case solid, dashed }
+    // nil preserves legacy imported hierarchy edges and inline text links.
+    public var stroke: Stroke?
 
-    public init(id: UUID = UUID(), topicId: UUID, sourceCardId: UUID, targetCardId: UUID, label: String? = nil, isBidirectional: Bool = false) {
+    public init(id: UUID = UUID(), topicId: UUID, sourceCardId: UUID, targetCardId: UUID, label: String? = nil, isBidirectional: Bool = false, stroke: Stroke? = nil) {
         self.id = id
         self.topicId = topicId
         self.sourceCardId = sourceCardId
         self.targetCardId = targetCardId
         self.label = label
         self.isBidirectional = isBidirectional
+        self.stroke = stroke
     }
 }
 

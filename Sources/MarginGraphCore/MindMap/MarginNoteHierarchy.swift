@@ -14,7 +14,7 @@ enum MarginNoteHierarchy {
             cards[index].mindLinks.isEmpty ? nil : (id, Set(cards[index].mindLinks))
         })
         let imported = links.filter { link in
-            guard link.label == nil, !link.isBidirectional,
+            guard link.stroke == nil, link.label == nil, !link.isBidirectional,
                   sourceTargets[link.sourceCardId]?.contains(link.targetCardId) == true,
                   let source = indices[link.sourceCardId], let target = indices[link.targetCardId] else { return false }
             return cards[source].topicId == link.topicId && cards[target].topicId == link.topicId

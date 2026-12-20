@@ -1256,6 +1256,9 @@ struct Reader: View {
   @State private var maps = MindMapLayers.Index([])
   @State private var layer: UUID?
   @State private var displayed: [NoteCard] = []
+  @State private var branch: MapFocus?
+  @State private var branchFolds: Set<UUID> = []
+  @State private var originalZoom: CGFloat?
   @State private var layerSheet: LayerSheet?
   @State private var textLines: [CardLink] = []
   @State private var destination: (card: LinkedDestination, showMap: Bool)?
@@ -1448,6 +1451,9 @@ struct Reader: View {
   private func switchMap(_ id: UUID?) {
     let next = maps.anchors.first { $0.id == id }?.id
     if next != layer {
+      branch = nil
+      originalZoom = nil
+      mapPosition.savedOrigin = nil
       viewportMemory?.flush()
       mapZoom = next == nil ? viewportMemory?.location?.zoom ?? 1 : 1
       mapActions.toolbarID = nil
@@ -1457,6 +1463,33 @@ struct Reader: View {
     }
     layer = next
     displayed = maps.cards(in: next)
+    if let id = branch?.path.last?.id {
+      if let updated = MapFocus(id, in: displayed, folded: branchFolds) { branch = updated }
+      else { focusBranch(nil) }
+    }
+  }
+
+  private func focusBranch(_ id: UUID?) {
+    branchFolds.removeAll()
+    let next = MapFocus(id, in: displayed)
+    if next != nil && branch == nil {
+      viewportMemory?.flush()
+      originalZoom = mapZoom
+      mapPosition.savedOrigin = mapPosition.origin
+    }
+    if next == nil {
+      if let originalZoom { mapZoom = originalZoom }
+      originalZoom = nil
+      mapPosition.restoreOrigin = mapPosition.savedOrigin
+      mapPosition.savedOrigin = nil
+    } else {
+      mapZoom = 1
+    }
+    mapActions.toolbarID = nil
+    mapPosition.arranging = false
+    mapPosition.requestedCard = nil
+    mapPosition.fitRequested = next != nil
+    branch = next
   }
 
   private func locate(_ id: UUID) {
@@ -1508,7 +1541,7 @@ struct Reader: View {
   }
 
   private var visibleMapCards: [NoteCard] {
-    OutlineHierarchy.expanding(revealedParents.union(outlineFilter.expandedOnMap), in: displayed)
+    branch?.cards ?? OutlineHierarchy.expanding(revealedParents.union(outlineFilter.expandedOnMap), in: displayed)
   }
 
   private func selectOutlineCard(_ card: NoteCard, showActions: Bool) {
@@ -1716,7 +1749,7 @@ struct Reader: View {
     studyHeader(map: map, matches: matches)
       .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapPosition.headerHeight = $0 }
     Study(
-      viewportMemory: layer == nil ? viewportMemory : nil, panelPresented: menuAnchor != nil, position: mapPosition,
+      viewportMemory: layer == nil && branch == nil ? viewportMemory : nil, panelPresented: menuAnchor != nil, position: mapPosition,
       cards: map ? visibleMapCards : cards, links: ReferenceLinkGeometry.displayed(explicit: links, text: textLines, selected: selected), map: map, selected: $selected,
       matchIDs: Set(matches.map(\.id)), search: mapSearch,
       select: { projected in
@@ -1750,7 +1783,10 @@ struct Reader: View {
         }
       },
       toolbarID: $mapActions.toolbarID, rowID: mapActions.rowID, passageRowID: pdfToolbarID,
-      edits: MapEdits(navigate: { card in
+      edits: MapEdits(batch: MapBatchActions(db: db, layer: layer) { change in
+        mapHistory.record(.batch(change))
+        store.run { try refresh() }
+      }, focused: branch != nil, focusBranch: focusBranch, navigate: { card in
         selected = card.id
         mapActions.toolbarID = card.id
         reveal(card)
@@ -1784,6 +1820,11 @@ struct Reader: View {
       },
       dropBranch: applyBranchMove, layer: layer, moveOutline: moveOutlineCard, history: mapHistory),
       fold: { card in
+        if map, let root = branch?.path.last?.id {
+          if !branchFolds.insert(card.id).inserted { branchFolds.remove(card.id) }
+          branch = MapFocus(root, in: displayed, folded: branchFolds)
+          return
+        }
         if map, closeTemporaryFold(card.id) { return }
         revealedParents.remove(card.id)
         store.run {
@@ -1792,8 +1833,12 @@ struct Reader: View {
           try db.updateCard(c)
           try refresh()
         }
-      }, freeform: freeformMapEnabled, zoom: $mapZoom, overviewExpanded: $overviewExpanded, outlineFilter: $outlineFilter
+      }, freeform: branch == nil && freeformMapEnabled, zoom: $mapZoom, overviewExpanded: $overviewExpanded, outlineFilter: $outlineFilter
     ).id(map ? layer : nil)
+      .id(map ? branch?.path.last?.id : nil)
+      .onChange(of: selected) { _, id in
+        if map, let id, let branch, !branch.cards.contains(where: { $0.id == id }) { focusBranch(nil) }
+      }
       .environment(\.openURL, OpenURLAction { url in
         if map, case let .openZettel(id) = DeepLinkHandler.parse(url), let zettelNavigation {
           zettelNavigation.open(.linked(id))
@@ -1808,7 +1853,12 @@ struct Reader: View {
       }
       .overlayPreferenceValue(MapToolbarBesideLayer.self) { compact in
         if map && !mapPosition.hidesCardControls(in: mapSearch) && !mapSearch.hidesLayer {
-          mapHeader(compact: compact).padding(.top, MapCornerLayout.layerInset)
+          if let branch {
+            MapBreadcrumbs(path: branch.path, focus: focusBranch).padding(.top, MapCornerLayout.layerInset)
+              .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+          } else {
+            mapHeader(compact: compact).padding(.top, MapCornerLayout.layerInset)
+          }
         }
       }
       .onChange(of: mapSearch.jump) {

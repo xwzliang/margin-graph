@@ -189,10 +189,12 @@ struct MapHistory {
     case deletion(MapNoteDeletion)
     case editor(MapCardEdit)
     case color(MapColorEdit)
+    case batch(MapBatchChange)
   }
   private var undo: [Change] = []
   private var redo: [Change] = []
   private(set) var revision = 0
+  private(set) var lastWasBatch = false
 
   func changesPosition(redoing: Bool) -> Bool {
     if case .position = redoing ? redo.last : undo.last { return true }
@@ -214,6 +216,7 @@ struct MapHistory {
     case .title: return redoing ? "Redo Edit Title" : "Undo Edit Title"
     case .deletion: return redoing ? "Redo Delete Note" : "Undo Delete Note"
     case .editor(let edit): return (redoing ? "Redo " : "Undo ") + edit.name
+    case .batch(let edit): return (redoing ? "Redo " : "Undo ") + edit.name
     case .color: return redoing ? "Redo Change Color" : "Undo Change Color"
     case .creation: return passageLabel(redoing: redoing) ?? (redoing ? "Redo Create Note" : "Undo Create Note")
     case .move, .position: return redoing ? "Redo map move" : "Undo map move"
@@ -248,6 +251,7 @@ struct MapHistory {
   mutating func record(_ note: MapNoteCreation) { record(.creation(note)) }
   mutating func record(_ deletion: MapNoteDeletion) { record(.deletion(deletion)) }
   mutating func record(_ change: Change) {
+    if case .batch = change { lastWasBatch = true } else { lastWasBatch = false }
     undo.append(change)
     redo.removeAll()
     revision += 1
@@ -256,7 +260,11 @@ struct MapHistory {
   mutating func reverse(redoing: Bool, db: Database) throws -> UUID? {
     guard let change = redoing ? redo.last : undo.last else { return nil }
     let id: UUID
+    lastWasBatch = false
     switch change {
+    case .batch(let edit):
+      try edit.replay(in: db, forward: redoing)
+      id = edit.first
     case .selection(let edit):
       try edit.apply(in: db, forward: redoing)
       id = edit.before.id
