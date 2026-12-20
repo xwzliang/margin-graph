@@ -1992,7 +1992,7 @@ struct Reader: View {
       case .edit(let card): layerEditor(LayerDraft(card))
       }
     }
-    .navigationTitle(topic.title).navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(topic.displayTitle).navigationBarTitleDisplayMode(.inline)
     .navigationBarBackButtonHidden(ink != nil)
     .toolbar(.hidden, for: .navigationBar)
     .sheet(item: $preview, onDismiss: {

@@ -107,6 +107,11 @@ collection intact. Unbound libraries do no background sync.
   The local BibTeX `file` field stays private. A downloaded entry goes
   into `OpenCloud.bib`. External bibliography files must stay accessible.
   If a file moves, stop syncing the entry and select it again in its new file.
+- When a document and its linked notebooks share a title, use **Show
+  notebooks** under the document to manage each notebook separately.
+  A short identifier distinguishes the notebooks. Blank names and the
+  legacy placeholder `(null)` appear as **Untitled Notebook** with a
+  stable identifier. This leaves saved titles and links unchanged.
 - On another device, open the cloud in **Document**, select **Cloud Only**
   and choose **Download & Sync**. The filled cloud marks a successful
   sync. An orange warning means the selection needs attention. Open

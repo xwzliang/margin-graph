@@ -8,10 +8,10 @@ enum NotebookFilter: String, CaseIterable {
         return topics.filter { topic in
             let hasCards = counts[topic.id, default: 0] > 0
             return (self == .all || hasCards == (self == .populated))
-                && (term.isEmpty || topic.title.localizedCaseInsensitiveContains(term))
+                && (term.isEmpty || topic.displayTitle.localizedCaseInsensitiveContains(term))
         }.sorted {
             if recent && $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
-            let order = $0.title.localizedCaseInsensitiveCompare($1.title)
+            let order = $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle)
             return order == .orderedSame ? $0.id.uuidString < $1.id.uuidString : order == .orderedAscending
         }
     }
@@ -95,7 +95,7 @@ struct NotebookTile<Artwork: View>: View {
     @ViewBuilder let artwork: () -> Artwork
 
     private var detail: String { count == 1 ? "1 card" : "\(count) cards" }
-    private var label: String { "Actions for notebook " + topic.title }
+    private var label: String { "Actions for notebook " + topic.displayTitle }
     private var active: Bool { menu?.topicID == topic.id }
 
     private func showActions() {
@@ -118,7 +118,7 @@ struct NotebookTile<Artwork: View>: View {
                             .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                     }
                     Image(systemName: "book.closed").foregroundStyle(.secondary)
-                    Text(verbatim: topic.title).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(verbatim: topic.displayTitle).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer()
                     Text(verbatim: detail).font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                 }
@@ -126,12 +126,12 @@ struct NotebookTile<Artwork: View>: View {
             } else {
                 VStack(spacing: 6) {
                     artwork().shelfSelection(enabled: selecting, selected: selected, cornerRadius: 3)
-                    ShelfTitle(title: topic.title)
+                    ShelfTitle(title: topic.displayTitle)
                 }.contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: topic.title + ", " + detail))
+        .accessibilityLabel(Text(verbatim: topic.displayTitle + ", " + detail))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             if !selecting {
@@ -152,7 +152,7 @@ struct NotebookTile<Artwork: View>: View {
             HStack(spacing: 4) {
                 cover
                 if !selecting {
-                    CloudItemButton(id: .init(.notebook, topic.id), title: topic.title)
+                    CloudItemButton(id: .init(.notebook, topic.id), title: topic.displayTitle)
                     Button(action: showActions) {
                         Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).appTooltip(label)
@@ -163,7 +163,7 @@ struct NotebookTile<Artwork: View>: View {
             VStack(spacing: 0) {
                 cover
                 ShelfFooter(active: active, label: label, action: showActions, selecting: selecting,
-                            cloudID: .init(.notebook, topic.id), cloudTitle: topic.title) {
+                            cloudID: .init(.notebook, topic.id), cloudTitle: topic.displayTitle) {
                     Text(verbatim: detail).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: 56, alignment: .leading)
                 }
             }.frame(width: ShelfLayout.coverWidth)
@@ -266,7 +266,7 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
                 open(topic)
             }
         } rename: {
-            title = topic.title
+            title = topic.displayTitle
             renaming = topic
         } delete: {
             removal = NotebookRemoval(topics: [topic], counts: counts)

@@ -3,6 +3,29 @@ import XCTest
 @testable import MarginGraphCore
 
 final class CloudTitleTests: XCTestCase {
+    func testCloudRowsPreserveDistinctDocumentsAndFilteredNotebookActions() throws {
+        let title = "球状闪电"
+        let a = CloudEntry(id: .init(.notebook, UUID()), title: title)
+        let b = CloudEntry(id: .init(.notebook, UUID()), title: title)
+        let other = CloudEntry(id: .init(.notebook, UUID()), title: title)
+        let empty = CloudEntry(id: .init(.notebook, UUID()), title: " (NULL) ")
+        let blank = CloudEntry(id: .init(.notebook, UUID()), title: "")
+        let book = CloudEntry(id: .init(.document, UUID()), title: title, includes: [a.id, b.id, b.id])
+        let edition = CloudEntry(id: .init(.document, UUID()), title: title)
+        let entries = [book, edition, a, b, other, empty, blank]
+        var info = CloudOverview(remote: Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) }))
+        info.local[book.id] = CloudEntry(id: book.id, title: title)
+        info.active = [a.id]
+        let rows = info.catalogRows(filter: 0, search: "闪电")
+        XCTAssertEqual(Set(rows.map(\.id)), [book.id, edition.id, other.id])
+        XCTAssertEqual(rows.first { $0.id == book.id }?.notebooks.map(\.id), [a.id, b.id].sorted())
+        XCTAssertEqual(info.catalogRows(filter: 1, search: "").map(\.id), [a.id])
+        XCTAssertEqual(Set(info.catalogRows(filter: 2, search: title).map(\.id)), [a.id, b.id, other.id, edition.id])
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "Untitled Notebook").count, 2)
+        XCTAssertNotEqual(empty.displayTitle, blank.displayTitle)
+        XCTAssertEqual(info.remote[empty.id]?.title, " (NULL) ")
+    }
+
     func testLegacyCardTitleReplacementsKeepOneWholeTitleAndBothRevisions() throws {
         let key = "card.\(UUID().uuidString).title"
         let original = "The questions must always be asked before reading"

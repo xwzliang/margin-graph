@@ -109,8 +109,16 @@ private struct PickerFixture: CloudDAV {
         return CloudSpaceDirectory(names: names, hasLegacyObjects: true)
     }
     func createSpace(_ name: String) async throws {}
-    func list() async throws -> Set<String> { [] }
-    func get(_ key: String) async throws -> Data { throw CloudError.http(404) }
+    private let header = "mg1-00000000-0000-0000-0000-000000000001.json"
+    func list() async throws -> Set<String> { [header] }
+    func get(_ key: String) async throws -> Data {
+        guard key == header else { throw CloudError.http(404) }
+        let notebooks = ["first", "second"].map { CloudID(.notebook, Document.stableUUID($0)) }
+        let title = "A cloud book"
+        let book = CloudEntry(id: .init(.document, Document.stableUUID(title)), title: title, includes: notebooks)
+        let blank = CloudEntry(id: .init(.notebook, Document.stableUUID("blank")), title: "(null)")
+        return try CloudRecord.encode([book, blank] + notebooks.map { CloudEntry(id: $0, title: title) })
+    }
     // Keep the progress banner observable before this read-only fixture rejects writes.
     func put(_ data: Data, at key: String) async throws {
         try await Task.sleep(for: .seconds(5))

@@ -5525,3 +5525,6 @@ Sampling a 477-page EPUB showed the main thread waiting for an external converte
 
 ### Source-only EPUB downloads on iOS
 A cloud book can be an EPUB archive itself or a rendered PDF plus an original. Preserve the primary asset and its suffix when syncing. Render source-only archives on first read into a separate local PDF, recheck the active document before publishing, and recognize older ZIP bytes stored under a PDF revision name. Test a second sync as well as the reader. On compact phones, wait for the rendered page count or immersive reader before tapping controls that change during preparation.
+
+### Cloud catalog names and related rows
+Group a notebook under a same-named document only through its cloud ID and an explicit inclusion link. Filter first, preserve independent actions, and keep unrelated editions distinct. Use the same stable display fallback for blank or literal “(null)” notebook names on the shelf and in the catalog. Never persist a generated display label into the synchronized record.

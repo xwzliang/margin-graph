@@ -1827,6 +1827,35 @@ extension MobileTests {
     app.buttons["Done"].tap()
   }
 
+  func testCloudGroupsNotebooksAndLabelsEmptyTitles() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleShelfFolders", "-cloudPickerTest"]
+    app.launch()
+    let button = app.buttons["Cloud options for Field notes"].firstMatch
+    XCTAssertTrue(button.waitForExistence(timeout: 12))
+    button.tap()
+    app.buttons["testing"].tap()
+    app.buttons["Show All Items"].tap()
+    app.buttons["Cloud Only"].tap()
+    let show = app.buttons["Show notebooks (2)"].firstMatch
+    XCTAssertTrue(show.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.frame.contains(show.frame))
+    XCTAssertEqual(app.staticTexts.matching(identifier: "A cloud book").count, 1)
+    XCTAssertFalse(app.staticTexts["(null)"].exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Untitled Notebook'")).firstMatch.exists)
+    captureNotebookShelf("Grouped cloud books")
+    show.tap()
+    let children = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Notebook · ' AND NOT label CONTAINS 'Cloud only'"))
+    XCTAssertTrue(children.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertNotEqual(children.element(boundBy: 0).label, children.element(boundBy: 1).label)
+    captureNotebookShelf("Expanded cloud book")
+    app.buttons["Hide notebooks"].tap()
+    XCTAssertTrue(show.waitForExistence(timeout: 5))
+    app.buttons["Done"].tap()
+  }
+
   func testCloudDefaultsToMainWithoutLegacyUploads() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait

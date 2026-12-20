@@ -93,6 +93,44 @@ public struct CloudCitationButton: View {
     }
 }
 
+extension CloudEntry {
+    var displayTitle: String {
+        id.kind == .notebook ? Topic.displayTitle(title, id: id.uuid) : title
+    }
+}
+
+struct CloudCatalogRow: Identifiable {
+    let entry: CloudEntry
+    var notebooks: [CloudEntry] = []
+    var id: CloudID { entry.id }
+}
+
+extension CloudOverview {
+    // Group only a document's own same-named notebooks. Filter first so a
+    // notebook stays reachable when the parent is absent from this tab.
+    func catalogRows(filter: Int, search: String) -> [CloudCatalogRow] {
+        let visible = all.filter { id, entry in
+            (filter == 0 || (filter == 1 ? active.contains(id) : local[id] == nil))
+                && (search.isEmpty || entry.displayTitle.localizedCaseInsensitiveContains(search))
+        }
+        var nested = Set<CloudID>()
+        var groups = [CloudID: [CloudEntry]]()
+        for book in visible.values.filter({ $0.id.kind == .document }).sorted(by: { $0.id < $1.id }) {
+            let ids = Set(book.includes + (remote[book.id]?.includes ?? []))
+            for id in ids.sorted() where id.kind == .notebook {
+                guard let notebook = visible[id],
+                      notebook.displayTitle.localizedCaseInsensitiveCompare(book.title) == .orderedSame,
+                      nested.insert(id).inserted else { continue }
+                groups[book.id, default: []].append(notebook)
+            }
+        }
+        return visible.values.filter { !nested.contains($0.id) }.sorted {
+            let order = $0.displayTitle.localizedStandardCompare($1.displayTitle)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }.map { CloudCatalogRow(entry: $0, notebooks: groups[$0.id] ?? []) }
+    }
+}
+
 struct CloudPanel: View {
     @Bindable var controller: CloudController
     @State private var account = CloudAccount(folder: "", username: "", token: "")
@@ -102,6 +140,7 @@ struct CloudPanel: View {
     @State private var settings = false
     @State private var importing = false
     @State private var filter = 0
+    @State private var expanded = Set<CloudID>()
 
     private var connecting: Bool { settings || controller.account == nil }
 
@@ -140,6 +179,7 @@ struct CloudPanel: View {
             confirming = nil
             search = ""
             filter = 0
+            expanded.removeAll()
             newName = ""
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
@@ -194,14 +234,6 @@ struct CloudPanel: View {
             #endif
             .disabled(controller.busy).padding(18)
         }
-    }
-
-    private var results: [CloudEntry] {
-        let info = controller.overview
-        return info.all.values.filter {
-            (filter == 0 || (filter == 1 ? info.active.contains($0.id) : info.local[$0.id] == nil))
-                && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search))
-        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
     private var spacePicker: some View {
@@ -333,9 +365,30 @@ struct CloudPanel: View {
                 TextField("Search titles", text: $search).textFieldStyle(.roundedBorder).padding(.horizontal, 16)
                 ScrollView {
                     LazyVStack(spacing: 0) {
+                        let results = controller.overview.catalogRows(filter: filter, search: search)
                         if results.isEmpty { Text("No matching items").foregroundStyle(.secondary).padding() }
-                        ForEach(results) { entry in
-                            item(entry, file: nil)
+                        ForEach(results) { row in
+                            item(row.entry, file: nil)
+                            if !row.notebooks.isEmpty {
+                                let open = expanded.contains(row.id)
+                                Button {
+                                    if open { expanded.remove(row.id) } else { expanded.insert(row.id) }
+                                    confirming = nil
+                                } label: {
+                                    Label(open ? "Hide notebooks" : "Show notebooks (\(row.notebooks.count))",
+                                          systemImage: open ? "chevron.down" : "chevron.right")
+                                        .font(.callout)
+                                        .cloudTouchTarget("Manage linked notebooks individually")
+                                }
+                                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 16).padding(.bottom, 8)
+                                if open {
+                                    ForEach(row.notebooks) { notebook in
+                                        item(notebook, file: nil, nested: true).padding(.leading, 20)
+                                    }
+                                }
+                            }
                             Divider()
                         }
                     }
@@ -344,7 +397,7 @@ struct CloudPanel: View {
         }.padding(.top, 12)
     }
 
-    private func item(_ entry: CloudEntry, file: URL?) -> some View {
+    private func item(_ entry: CloudEntry, file: URL?, nested: Bool = false) -> some View {
         let info = controller.overview
         let id = entry.id
         let active = info.active.contains(id)
@@ -357,7 +410,7 @@ struct CloudPanel: View {
                 Label(CloudEntry.zettelVault.title, systemImage: "note.text").font(.body.weight(.medium))
                 Text("All notes, projects and images · " + status).font(.caption).foregroundStyle(.secondary)
             } else {
-                Text(entry.title).font(.body.weight(.medium)).lineLimit(3)
+                Text(nested ? "Notebook · " + id.uuid.uuidString.prefix(6) : entry.displayTitle).font(.body.weight(.medium)).lineLimit(3)
                 Text(id.kind.rawValue.capitalized + " · " + status).font(.caption).foregroundStyle(.secondary)
             }
             if !entry.includes.isEmpty {

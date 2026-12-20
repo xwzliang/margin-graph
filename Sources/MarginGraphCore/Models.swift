@@ -100,6 +100,14 @@ public struct Topic: Codable, Hashable, Sendable, Identifiable {
     public var mindZoomScale: Double?
     public var lastDocumentMD5: String?
 
+    static func displayTitle(_ title: String, id: UUID) -> String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.isEmpty || name.lowercased() == "(null)" else { return title }
+        return "Untitled Notebook · " + id.uuidString.prefix(6)
+    }
+
+    public var displayTitle: String { Self.displayTitle(title, id: id) }
+
     public var exportBasename: String {
         let name = title.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? "Notebook" : name
