@@ -9,6 +9,7 @@ public struct ZettelWorkspace: View {
     @State private var menu: NotesMenu?
     @State private var browsing = false
     @State private var selection = NoteSelection()
+    @State private var health = false
 
     private var selectionScope: [String] {
         [store.mode.rawValue, store.projectID?.uuidString ?? "", store.globalQuery, store.query,
@@ -230,6 +231,7 @@ public struct ZettelWorkspace: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { store.run { try store.deleteProject(item) } }
         } message: { Text($0.name) }
+        .sheet(isPresented: $health) { VaultHealthView(store: store) }
         .sheet(item: $outline) { item in
             ProjectOutline(store: store, projectID: item.id)
         }
@@ -313,7 +315,7 @@ public struct ZettelWorkspace: View {
                 .background { Capsule().fill(.brown.opacity(0.09)).frame(height: 36) }
                 .animation(.easeOut(duration: 0.16), value: store.mode)
             if !stacked { Spacer(minLength: 4) }
-            if width < 332 {
+            if width < 380 {
                 ScrollView(.horizontal, showsIndicators: false) { headerTools(compact: compact, condensed: true) }
             } else { headerTools(compact: compact, condensed: condensed) }
         }.padding(.horizontal, compact ? 6 : 14)
@@ -330,6 +332,11 @@ public struct ZettelWorkspace: View {
             .keyboardShortcut("f", modifiers: .command)
             #endif
             ZettelHistoryTools(store: store)
+            ZettelTool("Vault Health & Inbox Triage", "checklist") {
+                filterFocused = false
+                searchFocused = false
+                health = true
+            }
             mirrorButton?(condensed)
             CloudZettelButton()
             if store.mode == .permanent {

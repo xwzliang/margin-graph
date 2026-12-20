@@ -507,6 +507,25 @@ extension ZettelGraphAndCloudTests {
         XCTAssertEqual(graph.links.count, 200)
         XCTAssertEqual(Set(graph.nodes.filter { $0.kind == .study }.map(\.id)), Set(connections.map(\.id)))
         XCTAssertLessThan(try JSONEncoder().encode(graph).count, 200_000)
+
+        let missing = UUID()
+        let orphan = ZettelNote(kind: .permanent, title: "Wetland habitats change over time", body: "[[id:\(missing)]]")
+        try db.saveZettelNote(orphan)
+        try db.saveZettelNote(ZettelNote(kind: .fleeting, body: "Today"))
+        try db.saveZettelNote(ZettelNote(kind: .fleeting, body: "Earlier", createdAt: .distantPast))
+        let health = try measured("vault health", budget: .milliseconds(250), db: db, statements: 6) {
+            try db.vaultHealth()
+        }
+        XCTAssertEqual(health.hubs.first?.id, target.id)
+        XCTAssertEqual(health.hubs.first?.count, 200)
+        XCTAssertEqual(health.orphans.map(\.id), [orphan.id])
+        XCTAssertEqual(health.orphans.first?.suggestions.first?.id, target.id)
+        XCTAssertEqual(health.inbox.map(\.body), ["Earlier", "Today"])
+        let broken = try XCTUnwrap(health.broken.first)
+        let fix = try db.repairLink(broken, with: .init(title: target.title, detail: "", target: target.id))
+        XCTAssertTrue(try db.vaultHealth().orphans.isEmpty)
+        try fix.replay(in: db, forward: false)
+        XCTAssertEqual(try db.vaultHealth().broken.first?.missing, missing)
     }
 
     @MainActor func testLargeNotebookLayoutAndPreparedFrames() async throws {

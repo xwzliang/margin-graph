@@ -5567,3 +5567,6 @@ Compute the local graph from an immutable snapshot. Walk edges in both direction
 
 ### Full-screen graph controls on iPad
 Hiding the status bar leaves the multitasking control at top center. In portrait it can intercept Clear Graph Search even when XCTest reports a hittable button. Keep the graph toolbar below that system control on iPad. Check the button frame and verify that tapping it actually removes the query before typing again.
+
+### Vault Health and repair
+Resolve references against both Study and vault identifiers on one read snapshot. Count distinct inbound sources, and prefilter candidate Study text with the trigram index before parsing references. A displayed broken link can be stale after sync. Inside the undoable write transaction, check the source revision, the absence of the old target and the existence of any replacement before changing the text. Preserve labels and unrelated rich comments.

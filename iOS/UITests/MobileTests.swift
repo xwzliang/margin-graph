@@ -14020,3 +14020,62 @@ extension MobileTests {
     }
   }
 }
+
+extension MobileTests {
+  func testVaultHealthAndTriage() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let device = XCUIDevice.shared
+    func tap(_ title: String) {
+      let button = app.buttons[title].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), title + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame) && button.isHittable, title + app.debugDescription)
+      button.tap()
+    }
+    func shows(_ label: String) {
+      XCTAssertTrue(app.staticTexts[label].firstMatch.waitForExistence(timeout: 6), label + app.debugDescription)
+    }
+    for mode in ["light", "dark"] {
+      device.orientation = .portrait
+      app.launchArguments = ["-isolatedStudyTest", "-validSampleTitle", "-sampleMapBranch",
+                             "-sampleZettelConnections", "-sampleVaultHealth", "-TestAppearance", mode]
+      app.launch()
+      XCTAssertTrue(app.buttons["book-Field notes"].firstMatch.waitForExistence(timeout: 12))
+      tap("library-Notes")
+      tap("Permanent")
+      tap("Vault Health & Inbox Triage")
+      shows("0 distilled from Study")
+      captureNotebookShelf(mode + " health pulse")
+      tap("Inbox")
+      shows("River log from spring")
+      tap("Next")
+      shows("River log from autumn")
+      tap("Keep")
+      shows("River log from spring")
+      captureNotebookShelf(mode + " health inbox")
+      tap("Orphans")
+      captureNotebookShelf(mode + " health orphan")
+      tap("Connect to Seasons shape the migration of swallows")
+      shows("Every Permanent note has a connection.")
+      tap("Links")
+      shows("missing observations")
+      captureNotebookShelf(mode + " health broken links")
+      tap("Strip Broken Link")
+      shows("All internal links resolve.")
+      tap("notesUndo")
+      shows("missing observations")
+      tap("Relink…")
+      let target = app.buttons.matching(NSPredicate(format: "label CONTAINS 'River surveys'")).firstMatch
+      XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
+      target.tap()
+      shows("All internal links resolve.")
+      tap("Inbox")
+      tap("Promote")
+      let body = app.textViews["Detail"].firstMatch
+      XCTAssertTrue(body.waitForExistence(timeout: 6), app.debugDescription)
+      XCTAssertEqual(body.value as? String, "River log from spring")
+      XCTAssertTrue(app.textFields["Abstract"].firstMatch.exists)
+      app.terminate()
+    }
+  }
+}

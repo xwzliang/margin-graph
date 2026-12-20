@@ -644,6 +644,33 @@ public final class ZettelWorkspaceStore {
         }
     }
 
+    func promoteInbox(_ note: ZettelNote) {
+        guard draft?.hasChanges != true else {
+            error = "Save or cancel your draft before promoting this note."
+            return
+        }
+        present(note, saved: true)
+        convert(to: .permanent)
+    }
+
+    func connectOrphan(_ note: ZettelNote, to target: ZettelNote) throws {
+        if draft?.id == note.id && draft?.hasChanges == true {
+            throw ZettelValidationError(message: "Save or cancel your draft before adding a connection.")
+        }
+        let mention = UnlinkedMention(id: note.id, study: false, title: note.title, snippet: "",
+                                      updated: note.updatedAt, target: target.id)
+        _ = try record { try database.linkMention(mention, to: target) }
+        refresh(afterSync: true)
+    }
+
+    func repairLink(_ issue: VaultHealth.Broken, with choice: InlineChoice?) throws {
+        if draft?.id == issue.source && draft?.hasChanges == true {
+            throw ZettelValidationError(message: "Save or cancel your draft before repairing its links.")
+        }
+        _ = try record { try database.repairLink(issue, with: choice) }
+        refresh(afterSync: true)
+    }
+
     func synthesize(_ items: [ZettelListItem]) {
         guard !items.isEmpty else { return }
         present(NoteBatch.synthesis(items), saved: false)
