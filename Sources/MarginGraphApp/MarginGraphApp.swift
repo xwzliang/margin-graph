@@ -3478,7 +3478,11 @@ struct StudyWorkspaceView: View {
             let database = model.database
             let topicID = model.selectedTopicID
             let includesNotebookLink = model.studyDocuments.count == 1 && model.studyDocuments.first?.id == document.id
-            DocumentBibliographySheet {
+            DocumentBibliographySheet(link: { match in
+                guard database === model.database else { throw ReferenceStudyError.cannotOpenNotebook }
+                try database.linkSuggestedPDF(document, bibliography: match.bibliography,
+                                              key: match.entry.key, topicID: topicID)
+            }) {
                 try await model.referenceWorkspace.bibliography(for: document, database: database, topicID: topicID,
                                                                 includesNotebookLink: includesNotebookLink)
             }

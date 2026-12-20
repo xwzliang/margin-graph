@@ -1,6 +1,22 @@
 import SwiftUI
 
 public extension View {
+    func referenceLookupAlert(isPresented: Binding<Bool>, input: Binding<String>,
+                              submit: @escaping (String) -> Void) -> some View {
+        alert("Look up a reference", isPresented: isPresented) {
+            TextField("DOI, arXiv ID or ISBN", text: input)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                #endif
+            Button("Cancel", role: .cancel) {}
+            Button("Look Up") { submit(input.wrappedValue) }
+                .disabled(input.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("If no local entry matches, MarginGraph sends the identifier to Crossref, arXiv or Open Library.")
+        }
+    }
+
     func isbnLookupAlert(isPresented: Binding<Bool>, isbn: Binding<String>,
                          submit: @escaping (String) -> Void) -> some View {
         alert("Look up a book by ISBN", isPresented: isPresented) {
@@ -89,7 +105,7 @@ private struct ReferencePrompt: View {
 extension BibTeXEntry {
     public func matchesReferenceSearch(_ search: String) -> Bool {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty || [title, author, year, type, key, fields["isbn"] ?? ""]
+        return query.isEmpty || [title, author, year, type, key, fields["isbn"] ?? "", fields["doi"] ?? "", fields["eprint"] ?? ""]
             .contains { $0.localizedCaseInsensitiveContains(query) }
     }
 }
@@ -165,6 +181,7 @@ public struct ReferenceEntryDetail<Edits: View, Study: View>: View {
                 .buttonStyle(ShelfButtonStyle())
                 .padding(.vertical, -12)
                 #endif
+                CitationCopy(entry: entry).id(entry.source)
                 study
                 Divider()
                 Text(entry.source)

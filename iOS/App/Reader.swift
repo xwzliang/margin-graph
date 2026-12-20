@@ -2410,7 +2410,10 @@ struct Reader: View {
       }
     }
     .fullScreenCover(item: $bibliographyDocument) { document in
-      DocumentBibliographySheet {
+      DocumentBibliographySheet(link: { match in
+        guard db === store.db else { throw ReferenceStudyError.cannotOpenNotebook }
+        try db.linkSuggestedPDF(document, bibliography: match.bibliography, key: match.entry.key, topicID: topic.id)
+      }) {
         try await store.bibliographies.bibliography(for: document, database: db, topicID: topic.id,
           includesNotebookLink: books.count == 1 && books.first?.id == document.id,
           localPDF: store.library.source(document))

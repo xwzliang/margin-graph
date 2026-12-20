@@ -6167,11 +6167,11 @@ extension StudyTests {
     let files = Bibliographies(defaults: nil)
     await files.openSelection([second, first])
     do {
-      _ = try await files.proposeISBN("9780140328722")
+      _ = try await files.proposeIdentifier("9780140328722")
       XCTFail("Expected a checksum error")
     } catch ISBNLookup.LookupError.invalidISBN {}
     XCTAssertEqual(files.file?.url, second)
-    let draft = try await files.proposeISBN("9780140328721")
+    let draft = try await files.proposeIdentifier("9780140328721")
     XCTAssertNil(draft)
     XCTAssertEqual(files.file?.url, first)
     XCTAssertEqual(files.selectedKey, "local")

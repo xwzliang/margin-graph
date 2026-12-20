@@ -226,6 +226,14 @@ public struct ISBNLookup: Sendable {
 
     public static func fetch(_ isbn: String, session: URLSession = .shared) async throws -> ReferenceMetadata {
         guard let number = ISBN.canonical(isbn) else { throw LookupError.invalidISBN }
+        let (data, response) = try await session.data(for: request(number))
+        guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+            throw LookupError.unavailable
+        }
+        return try decode(data, key: "ISBN:" + number, isbn: number)
+    }
+
+    static func request(_ number: String) throws -> URLRequest {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "openlibrary.org"
@@ -237,11 +245,7 @@ public struct ISBNLookup: Sendable {
         guard let url = components.url else { throw LookupError.unavailable }
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
-        guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
-            throw LookupError.unavailable
-        }
-        return try decode(data, key: key, isbn: number)
+        return request
     }
 
     static func decode(_ data: Data, key: String, isbn: String) throws -> ReferenceMetadata {

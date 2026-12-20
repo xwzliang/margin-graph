@@ -78,7 +78,7 @@ final class ReferenceWorkspace: ObservableObject {
                       includesNotebookLink: Bool) async throws -> [DocumentBibliographyEntry] {
         let files = files
         return try await Task.detached {
-            try DocumentBibliographyEntry.lookup(for: document, database: database, topicID: topicID,
+            try await DocumentBibliographyEntry.records(for: document, database: database, topicID: topicID,
                 includesNotebookLink: includesNotebookLink, files: files) { try BibTeXLibrary.load($0).entries }
         }.value
     }
@@ -179,9 +179,9 @@ final class ReferenceWorkspace: ObservableObject {
         return panel.url
     }
 
-    func proposeISBN(_ isbn: String) async throws -> Proposal {
+    func proposeIdentifier(_ input: String) async throws -> Proposal {
         let located = try await catalogByFile()
-        let entry = try await ISBNLookup.resolve(isbn, in: located.flatMap(\.entries))
+        let entry = try await ReferenceLookup().resolve(input, in: located.flatMap(\.entries))
         return proposal(entry, in: located)
     }
 

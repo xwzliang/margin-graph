@@ -5589,3 +5589,9 @@ On iPad a single-line correction can report a fractional origin through XCTest. 
 Keep the displayed page and the top-edge page with its unscaled PDF offset together. In continuous mode those pages can differ. Store only value types in a notebook trail, keyed by the book hash. Capture the outgoing position before replacing PDFKit's document. Resolve the destination tab’s provisional resume point with the linked excerpt once it opens, so another jump cannot leave an extra Back stop on that tab's previous page. A replay must leave the forward path intact. Drop visits for detached books and reset on notebook changes.
 
 Use the already loaded page count or media duration to refresh catalog metadata on open. Shelf labels must work with unavailable sources. For media, total pages and last page index are whole seconds. Keep clock updates local to the active tab and coalesce persistence. On iPhone the map may open alone, so expose the document pane before testing tab labels and history.
+
+### Reference lookup and PDF suggestions
+
+Normalize and validate identifiers before looking up local entries. Only send a missing identifier to its catalog, validate the returned identifier and pass the record through the BibTeX draft parser before offering a save. Exercise all three transports with offline data. Never rewrite the source just to format a citation.
+
+Rank PDF suggestions on the catalog snapshot without opening files. A suggestion is distinct from a saved link or exact attachment. Recheck both ends inside a transaction at click time to avoid replacing a concurrent manual link. Keep iOS security-scoped access in the bibliography loader. The reverse sheet must never authorize a path read based solely on a saved database link.

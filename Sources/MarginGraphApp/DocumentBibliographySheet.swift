@@ -6,6 +6,7 @@ import MarginGraphCore
 struct DocumentBibliographyEntry: Identifiable, Sendable {
     let bibliography: URL
     let entry: BibTeXEntry
+    var suggested = false
     var id: String { bibliography.absoluteString + "#" + entry.key }
 }
 
@@ -26,6 +27,7 @@ extension DocumentBibliographyEntry {
     // reader so a stored path never substitutes for an iOS Files grant.
     static func lookup(for document: Document, database: Database, topicID: UUID?,
                        includesNotebookLink: Bool, files: [URL], localPDF: URL? = nil,
+                       unmatched: ([Database.SuggestedReference]) -> Void = { _ in },
                        read: (URL) throws -> [BibTeXEntry]) throws -> [Self] {
         let citations = try database.referenceStudyCitations(bookMD5: document.md5, topicID: topicID,
                                                             includesNotebookLink: includesNotebookLink)
@@ -67,11 +69,30 @@ extension DocumentBibliographyEntry {
         }
         if let citation = citations.first { throw UnavailableBibliographyEntry(citation: citation) }
         if let firstReadError { throw firstReadError }
+        if document.documentType == "pdf" {
+            unmatched(files.flatMap { file in
+                entries(in: file).map { Database.SuggestedReference(bibliography: file, entry: $0) }
+            })
+        }
         return []
+    }
+
+    static func records(for document: Document, database: Database, topicID: UUID?,
+                        includesNotebookLink: Bool, files: [URL], localPDF: URL? = nil,
+                        read: (URL) throws -> [BibTeXEntry]) async throws -> [Self] {
+        var catalog = [Database.SuggestedReference]()
+        let saved = try lookup(for: document, database: database, topicID: topicID,
+                               includesNotebookLink: includesNotebookLink, files: files, localPDF: localPDF,
+                               unmatched: { catalog = $0 }, read: read)
+        guard saved.isEmpty, !catalog.isEmpty else { return saved }
+        return try await database.suggestedReferences(for: document, in: catalog).map {
+            Self(bibliography: $0.bibliography, entry: $0.entry, suggested: true)
+        }
     }
 }
 
 struct DocumentBibliographySheet: View {
+    let link: (DocumentBibliographyEntry) throws -> Void
     let load: () async throws -> [DocumentBibliographyEntry]
 
     @Environment(\.dismiss) private var dismiss
@@ -100,7 +121,7 @@ struct DocumentBibliographySheet: View {
     private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Linked BibTeX")
+                Text((try? result?.get().first?.suggested) == true ? "Suggested references" : "Linked BibTeX")
                     #if os(iOS)
                     .font(.system(size: heading, weight: .bold))
                     #else
@@ -144,6 +165,20 @@ struct DocumentBibliographySheet: View {
                                         #endif
                                         .foregroundStyle(.secondary)
                                         .hoverHint(record.bibliography.path)
+                                    if record.suggested {
+                                        Button("Link reference") {
+                                            do {
+                                                try link(record)
+                                                var saved = record
+                                                saved.suggested = false
+                                                self.result = .success([saved])
+                                            } catch { self.result = .failure(error) }
+                                        }
+                                        .accessibilityHint(record.entry.key)
+                                        #if os(iOS)
+                                        .buttonStyle(ShelfButtonStyle())
+                                        #endif
+                                    }
                                     Text(record.entry.source)
                                         #if os(iOS)
                                         .font(.system(size: sourceSize, design: .monospaced))

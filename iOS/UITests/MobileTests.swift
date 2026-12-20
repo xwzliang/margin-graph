@@ -9407,6 +9407,64 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Citation · coast1"].waitForExistence(timeout: 6))
   }
 
+  func testReferenceLookupCopyAndMatching() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    let device = XCUIDevice.shared, original = device.orientation
+    defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+    device.orientation = .portrait
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 8), name + app.debugDescription)
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name + app.debugDescription)
+      button.tap()
+    }
+    for appearance in ["light", "dark"] {
+      app.launchArguments = ["-isolatedStudyTest", "-sampleBibliography", "-sampleLookup", "-TestAppearance", appearance]
+      app.launch()
+      openStudy(app)
+      tap("library-Reference")
+      tap("Open sample bibliography")
+      tap("Lookup…")
+      let field = app.textFields["DOI, arXiv ID or ISBN"].firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 6))
+      field.typeText("10.1234/field")
+      tap("Look Up")
+      let title = app.textFields["citation-field-title"]
+      XCTAssertTrue(title.waitForExistence(timeout: 8), app.debugDescription)
+      XCTAssertEqual(title.value as? String, "Ocean samples")
+      captureNotebookShelf("Reference lookup draft " + appearance)
+      tap("Cancel")
+      tap("reference-reading")
+      tap("Copy citation")
+      for format in ["BibTeX", "Org-cite", "Pandoc", "APA", "Chicago", "IEEE"] {
+        tap("Copy " + format)
+        XCTAssertTrue(app.staticTexts["Copied " + format].waitForExistence(timeout: 4))
+      }
+      captureNotebookShelf("Reference copy choices " + appearance)
+      tap("Copy citation")
+      if appearance == "light" {
+        tap("Link PDF")
+        XCTAssertTrue(app.buttons["Change Link…"].waitForExistence(timeout: 5), app.debugDescription)
+        tap("Open PDF & Mind Map")
+      } else {
+        tap("library-Document")
+        tap("book-Field notes")
+        revealDocumentControlsIfNeeded(app)
+      }
+      tap("Bibliography")
+      if appearance == "dark" {
+        XCTAssertTrue(app.staticTexts["Suggested references"].waitForExistence(timeout: 6), app.debugDescription)
+        captureNotebookShelf("Reference reverse suggestions " + appearance)
+        tap("Link reference")
+      }
+      XCTAssertTrue(app.staticTexts["Linked BibTeX"].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.staticTexts["Reading.bib"].exists)
+      tap("Done")
+      app.terminate()
+    }
+  }
+
   func testReferenceISBN() {
     continueAfterFailure = false
     let app = XCUIApplication()
@@ -9425,15 +9483,15 @@ extension MobileTests {
     }
     tap("library-Reference")
     tap("Open sample bibliography")
-    let alert = app.alerts["Look up a book by ISBN"].firstMatch
-    let field = alert.textFields["ISBN-10 or ISBN-13"].firstMatch
+    let alert = app.alerts["Look up a reference"].firstMatch
+    let field = alert.textFields["DOI, arXiv ID or ISBN"].firstMatch
     func prompt() {
-      tap("From ISBN…")
+      tap("Lookup…")
       XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
       XCTAssertTrue(app.frame.contains(alert.frame))
-      XCTAssertEqual(field.placeholderValue, "ISBN-10 or ISBN-13")
+      XCTAssertEqual(field.placeholderValue, "DOI, arXiv ID or ISBN")
       XCTAssertTrue((field.value as? String ?? "").isEmpty || field.value as? String == field.placeholderValue)
-      XCTAssertTrue(alert.staticTexts["MarginGraph sends the ISBN to Open Library to fetch citation details."].exists)
+      XCTAssertTrue(alert.staticTexts["If no local entry matches, MarginGraph sends the identifier to Crossref, arXiv or Open Library."].exists)
     }
     prompt()
     captureNotebookShelf("ISBN lookup")

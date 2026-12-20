@@ -14,8 +14,8 @@ struct ReferencePage: View {
     @State private var pendingDelete: Deletion?
     @State private var pendingNote: BibTeXEntry?
     @State private var noteToOpen: (BibTeXEntry, OrgExporter.ReferenceKind)?
-    @State private var isISBNPresented = false
-    @State private var isbn = ""
+    @State private var isLookupPresented = false
+    @State private var lookupInput = ""
 
     private struct StudyRequest: Equatable {
         let file: URL
@@ -120,9 +120,9 @@ struct ReferencePage: View {
                 workspace.selectedEntryKey = entry.key
             }
         }
-        .isbnLookupAlert(isPresented: $isISBNPresented, isbn: $isbn) { number in
+        .referenceLookupAlert(isPresented: $isLookupPresented, input: $lookupInput) { number in
             guard let file = workspace.selectedFile else { return }
-            workspace.execute { try await show(workspace.proposeISBN(number), in: file) }
+            workspace.execute { try await show(workspace.proposeIdentifier(number), in: file) }
         }
         .sheet(item: $pendingNote, onDismiss: openPendingNote) { entry in
             LiteratureNoteChoice(entry: entry, cancel: { pendingNote = nil }) { kind in
@@ -195,7 +195,7 @@ struct ReferencePage: View {
                         guard let file = workspace.selectedFile else { return }
                         editor = Editor(file: file, original: nil, draft: BibTeXEntryDraft())
                     }
-                    Button("From ISBN…") { isbn = ""; isISBNPresented = true }
+                    Button("Lookup…") { lookupInput = ""; isLookupPresented = true }
                     Button("From PDF…") {
                         guard let file = workspace.selectedFile else { return }
                         workspace.execute {
@@ -236,6 +236,13 @@ struct ReferencePage: View {
                     Divider()
                     studySection(studyMatch)
                         .disabled(workspace.busy)
+                    if !studyMatch.target.isSaved {
+                        SuggestedPDFs(entry: entry, bibliography: file, database: model.database) {
+                            model.reloadLibrary()
+                            linkRevision += 1
+                        }
+                        .id(studyMatch.request.library)
+                    }
                     ReferenceZettelNotesSection(entry: entry, document: studyMatch.target.document)
                 }
             }

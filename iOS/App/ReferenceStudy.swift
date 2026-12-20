@@ -87,6 +87,13 @@ struct ReferenceStudySection<Notes: View>: View {
         } copy: {
           copyToNotebook()
         }
+        if !target.isSaved, let db = store.db {
+          SuggestedPDFs(entry: entry, bibliography: file, database: db) {
+            store.run { try store.refresh() }
+            revision += 1
+          }
+          .padding(.vertical, 8)
+        }
       } else if let failure {
         Text(failure).font(.footnote).foregroundStyle(.secondary)
         Button("Copy to notebook…", action: copyToNotebook).buttonStyle(ShelfButtonStyle())

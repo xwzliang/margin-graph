@@ -245,7 +245,7 @@ struct BibliographyFile: Sendable {
           return nil
         }
       }
-      let records = try DocumentBibliographyEntry.lookup(for: document, database: database, topicID: topicID,
+      let records = try await DocumentBibliographyEntry.records(for: document, database: database, topicID: topicID,
         includesNotebookLink: includesNotebookLink, files: files, localPDF: localPDF) { requested in
           guard let url = files.first(where: { $0.standardizedFileURL.path == requested.standardizedFileURL.path })
           else { throw DatabaseError.open("Reopen " + requested.lastPathComponent + " in Reference.") }
@@ -274,9 +274,20 @@ struct BibliographyFile: Sendable {
     return try await review(entry, in: records)
   }
 
-  func proposeISBN(_ number: String) async throws -> BibTeXEntryDraft? {
+  func proposeIdentifier(_ number: String) async throws -> BibTeXEntryDraft? {
     let records = try await catalog()
-    let entry = try await ISBNLookup.resolve(number, in: records.map { $0.1 })
+    var service = ReferenceLookup()
+    #if DEBUG
+    if LibraryStorage.current.isolated, CommandLine.arguments.contains("-sampleLookup") {
+      service = ReferenceLookup { request in
+        guard let url = request.url, url.host == "api.crossref.org", url.path == "/works/10.1234/field",
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+        else { throw URLError(.badURL) }
+        return (Data(#"{"message":{"title":["Ocean samples"],"DOI":"10.1234/field","author":[{"family":"Li"}]}}"#.utf8), response)
+      }
+    }
+    #endif
+    let entry = try await service.resolve(number, in: records.map { $0.1 })
     return try await review(entry, in: records)
   }
 
@@ -606,8 +617,8 @@ private struct BibliographyBrowser: View {
   @State private var deletion: BibTeXEntry?
   @State private var copying: BibTeXEntry?
   @State private var choosingPDF = false
-  @State private var askingISBN = false
-  @State private var isbn = ""
+  @State private var askingLookup = false
+  @State private var lookupInput = ""
   @State private var listSize = CGSize.zero
 
   private struct ListPosition: Equatable {
@@ -653,8 +664,8 @@ private struct BibliographyBrowser: View {
     } message: { entry in
       Text("Remove “\(entry.key)” from \(file.url.lastPathComponent)? Existing Org notes may still cite this key. Notebook copies stay unchanged.")
     }
-    .isbnLookupAlert(isPresented: $askingISBN, isbn: $isbn) { number in
-      files.run { review(try await files.proposeISBN(number)) }
+    .referenceLookupAlert(isPresented: $askingLookup, input: $lookupInput) { number in
+      files.run { review(try await files.proposeIdentifier(number)) }
     }
     .referenceFilePicker(.pdf, isPresented: $choosingPDF) { url in
       files.run {
@@ -678,7 +689,7 @@ private struct BibliographyBrowser: View {
 
   @ViewBuilder private var entryActions: some View {
     Button("Add Entry…") { edit = Edit(snapshot: file, original: nil, draft: BibTeXEntryDraft()) }
-    Button("From ISBN…") { isbn = ""; askingISBN = true }
+    Button("Lookup…") { lookupInput = ""; askingLookup = true }
     Button("From PDF…") { choosingPDF = true }
   }
 
