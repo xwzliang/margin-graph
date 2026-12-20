@@ -489,9 +489,7 @@ extension CloudSync {
                     guard let book = try library.db.allDocuments().first(where: { CloudID.book($0) == key }) else {
                         throw CloudError.changed
                     }
-                    let source = library.source(book)
-                    let paths = [source, library.original(book)].compactMap { $0 }
-                    for path in paths {
+                    for path in library.downloadPaths(book) {
                         #if os(iOS)
                         guard path.deletingLastPathComponent().standardizedFileURL == library.root.standardizedFileURL,
                               path.lastPathComponent.hasPrefix(book.id.uuidString) else { continue }
@@ -523,7 +521,7 @@ extension CloudSync {
             }
             if !retired.isEmpty {
                 let retained = try library.db.allDocuments().flatMap { book in
-                    [library.source(book), library.original(book)].compactMap { $0?.standardizedFileURL }
+                    library.downloadPaths(book).map(\.standardizedFileURL)
                 }
                 let shared = Set(retained)
                 retired = Array(Set(retired)).filter { !shared.contains($0.standardizedFileURL) }

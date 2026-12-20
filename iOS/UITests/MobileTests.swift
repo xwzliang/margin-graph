@@ -11121,6 +11121,30 @@ extension MobileTests {
     XCTAssertTrue(app.buttons["Increase font size"].waitForExistence(timeout: 5))
   }
 
+  func testCloudEPUBOpensWithoutReconnecting() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleCloudEPUB"]
+    app.launch()
+    let book = app.buttons["book-Field notes.epub"]
+    XCTAssertTrue(book.waitForExistence(timeout: 15))
+    book.tap()
+    let ready = NSPredicate { _, _ in
+      app.descendants(matching: .any)["document.reading"].firstMatch.exists ||
+        (app.buttons["Document tab Field notes.epub"].firstMatch.value as? String)?.contains(" / ") == true
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: app)], timeout: 25), .completed)
+    revealDocumentControlsIfNeeded(app)
+    let options = app.buttons["Document Options"].firstMatch
+    XCTAssertTrue(options.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Locate source"].exists)
+    captureNotebookShelf("Cloud EPUB reader")
+    options.tap()
+    let appearance = app.buttons["Reading Appearance…"].firstMatch
+    XCTAssertTrue(appearance.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(appearance.frame))
+  }
+
   func testNativeEPUBAppearance() {
     checkBookAppearance("-sampleEPUB", book: "Field notes", chapter: "Recall")
   }

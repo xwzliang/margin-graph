@@ -86,7 +86,8 @@ struct CloudLibrary: Sendable {
 
     func source(_ book: Document) -> URL {
         #if os(iOS)
-        return Library(cloudRoot: root).source(book)
+        let library = Library(cloudRoot: root)
+        return book.isSourceEPUB ? library.ebookSource(book) : library.source(book)
         #else
         return URL(fileURLWithPath: book.filePath)
         #endif
@@ -95,10 +96,18 @@ struct CloudLibrary: Sendable {
     func original(_ book: Document) -> URL? {
         #if os(iOS)
         let library = Library(cloudRoot: root)
+        if book.isSourceEPUB { return nil }
         return library.hasEBook(book) ? library.ebookSource(book) : nil
         #else
         return MediaDocumentHelper.resolveSourceURL(for: source(book))
         #endif
+    }
+
+    func downloadPaths(_ book: Document) -> [URL] {
+        #if os(iOS)
+        if book.isSourceEPUB { return [source(book), Library(cloudRoot: root).source(book)] }
+        #endif
+        return [source(book), original(book)].compactMap { $0 }
     }
 
     func bibliography(_ id: CloudID) -> URL {
@@ -236,8 +245,16 @@ struct CloudLibrary: Sendable {
             try snapshot.record.row(folder, "folder." + folder.id.uuidString)
         case .document:
             guard var book = try indexedBooks?[id] ?? db.allDocuments().first(where: { CloudID.book($0) == id }) else { throw CloudError.changed }
-            try snapshot.attach(source(book), name: "book", cached: cached)
-            if let other = original(book), other != source(book) { try snapshot.attach(other, name: "original", cached: cached) }
+            let file = source(book)
+            var suffix: String?
+            #if os(iOS)
+            // Preserve the wire format even before the first open repairs a legacy download.
+            if Library.isDisguisedEPUB(book, at: file) { suffix = "epub" }
+            #endif
+            try snapshot.attach(file, name: "book", suffix: suffix, cached: cached)
+            if suffix == nil, let other = original(book), other != file {
+                try snapshot.attach(other, name: "original", cached: cached)
+            }
             book.id = id.uuid
             book.filePath = ""
             try snapshot.record.row(book, "book." + id.uuid.uuidString)

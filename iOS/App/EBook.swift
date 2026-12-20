@@ -512,7 +512,58 @@ extension MobileEBook {
   }
 }
 
+extension Document {
+  var isSourceEPUB: Bool { documentType == "epub" && filePath == id.uuidString + ".epub" }
+}
+
 extension Library {
+  // Earlier downloads stored the original archive under a PDF revision name.
+  static func isDisguisedEPUB(_ book: Document, at url: URL) -> Bool {
+    guard book.documentType == "epub", book.ownsPDF(book.filePath),
+          let handle = try? FileHandle(forReadingFrom: url) else { return false }
+    defer { try? handle.close() }
+    return (try? handle.read(upToCount: 4)) == Data([0x50, 0x4b, 3, 4])
+  }
+
+  func prepareCloudEPUB(_ book: Document, db: Database) async throws -> Document {
+    let original = ebookSource(book)
+    let previous = source(book)
+    var updated = book
+    updated.filePath = original.lastPathComponent
+    let pdf = source(updated)
+    let fm = FileManager.default
+    if !book.isSourceEPUB {
+      guard Self.isDisguisedEPUB(book, at: previous) else { throw CloudError.changed }
+      if fm.fileExists(atPath: original.path) {
+        guard fm.contentsEqual(atPath: original.path, andPath: previous.path) else { throw CloudError.changed }
+      } else {
+        try Self.copyFile(previous, to: original)
+      }
+    }
+    let options = TypographyPreferences.shared.options(forDocumentMD5: book.md5)
+    let edition = try await prepareLayout(updated, options: options)
+    try Task.checkCancellation()
+    try db.transaction(immediate: true) {
+      guard let current = try db.getDocument(id: book.id), current.md5 == book.md5,
+            current.filePath == book.filePath, fm.fileExists(atPath: original.path) else { throw CloudError.changed }
+      // Publish only a complete, validated PDF. Preserve the source's cloud page metadata.
+      if !fm.fileExists(atPath: pdf.path) {
+        try fm.moveItem(at: edition.url, to: pdf)
+      } else if (PDFDocument(url: pdf)?.pageCount ?? 0) == 0 {
+        _ = try fm.replaceItemAt(pdf, withItemAt: edition.url)
+      }
+      if !book.isSourceEPUB {
+        try db.withStatement("UPDATE documents SET file_path = ? WHERE id = ?") { row in
+          db.bind(updated.filePath, to: 1, in: row)
+          db.bind(book.id.uuidString, to: 2, in: row)
+          try db.requireDone(row)
+        }
+      }
+    }
+    if !book.isSourceEPUB { try? fm.removeItem(at: previous) }
+    return updated
+  }
+
   func ebookSource(_ book: Document, in directory: URL? = nil, attaching input: URL? = nil) -> URL {
     let base = (directory ?? root).appending(path: book.id.uuidString)
     let format = MobileBookFormat(rawValue: book.documentType)

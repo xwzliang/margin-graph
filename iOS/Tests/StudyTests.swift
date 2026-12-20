@@ -7757,6 +7757,50 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testCloudEPUBKeepsOriginalAcrossDownloadRenderAndSync() async throws {
+    for legacy in [false, true] {
+      let db = try Database(inMemory: true)
+      let library = Library(stagingIn: .temporaryDirectory)
+      defer { try? FileManager.default.removeItem(at: library.root) }
+      try FileManager.default.createDirectory(at: library.root, withIntermediateDirectories: true)
+      let local = CloudLibrary(db: db, storage: library.root.appending(path: "Sync"), media: library.media)
+      let input = try sampleEPUB(in: library.root)
+      let bytes = try Data(contentsOf: input)
+      var book = Document(title: "Field notes.epub", filePath: "", md5: bytes.cloudDigest,
+                          totalPages: 50, documentType: "epub")
+      let id = CloudID.book(book)
+      book.id = id.uuid
+      var snapshot = CloudSnapshot()
+      try snapshot.attach(bytes, suffix: "epub", name: "book")
+      try snapshot.record.row(book, "book." + id.uuid.uuidString)
+      if legacy {
+        book.filePath = book.id.uuidString + "-" + UUID().uuidString + ".pdf"
+        try bytes.write(to: library.source(book))
+        try db.insertDocument(book)
+      } else {
+        try local.apply(id, record: snapshot.record, assets: snapshot.files, folders: [])
+      }
+      let downloaded = try XCTUnwrap(db.getDocument(id: book.id))
+      XCTAssertEqual(downloaded.isSourceEPUB, !legacy)
+      func checkAsset() throws {
+        let record = try XCTUnwrap(local.capture(id, catalog: local.catalog())).record
+        XCTAssertEqual(record.fields["asset.book"], snapshot.record.fields["asset.book"])
+        XCTAssertNil(record.fields["asset.original"])
+      }
+      try checkAsset()
+      let result = try await library.prepareCloudEPUB(downloaded, db: db)
+      XCTAssertTrue(result.isSourceEPUB)
+      XCTAssertEqual(try Data(contentsOf: library.ebookSource(result)), bytes)
+      let pdf = try XCTUnwrap(PDFDocument(url: library.source(result)))
+      XCTAssertTrue(pdf.string?.contains("Observation") == true)
+      try checkAsset()
+      try local.apply(id, record: snapshot.record, assets: snapshot.files, folders: [])
+      XCTAssertEqual(try db.allDocuments().count, 1)
+      XCTAssertEqual(try db.getDocument(id: book.id)?.filePath, result.filePath)
+      XCTAssertEqual(PDFDocument(url: library.source(result))?.pageCount, pdf.pageCount)
+    }
+  }
+
   @MainActor func testEPUBPackageRoundTripAndOriginalIdentity() async throws {
     let input = try sampleEPUB(in: library.root)
     let archive = try sampleMarginNote(in: library.root, document: input)

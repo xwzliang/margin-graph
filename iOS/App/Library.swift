@@ -406,6 +406,17 @@ struct MobileApp: App {
             load(try sampleFictionBook(in: library.root, compressed: true))
             return
           }
+          if CommandLine.arguments.contains("-sampleCloudEPUB") {
+            let input = try sampleEPUB(in: library.root)
+            var book = Document(title: "Field notes.epub", filePath: "", md5: try MobileEBook.hash(input),
+                                totalPages: 50, documentType: "epub")
+            book.filePath = book.id.uuidString + "-" + UUID().uuidString + ".pdf"
+            try Library.copyFile(input, to: library.source(book))
+            try fixture.insertDocument(book)
+            try fixture.insertTopic(Topic(title: "Field notes", bookMD5List: [book.md5]))
+            try refresh()
+            return
+          }
           if CommandLine.arguments.contains("-sampleEPUB") {
             load(try sampleEPUB(in: library.root))
             return

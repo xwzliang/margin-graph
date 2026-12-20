@@ -77,6 +77,7 @@ struct Library: Identifiable {
 
   var database: URL { root.appending(path: "MarginGraph.sqlite") }
   func source(_ book: Document) -> URL {
+    if book.isSourceEPUB { return root.appending(path: book.id.uuidString + "-reading.pdf") }
     if !book.isMedia, book.ownsPDF(book.filePath) { return root.appending(path: book.filePath) }
     let ext = book.isMedia ? URL(fileURLWithPath: book.filePath).pathExtension : "pdf"
     return root.appending(path: book.id.uuidString).appendingPathExtension(ext)

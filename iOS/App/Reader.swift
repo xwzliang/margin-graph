@@ -1295,6 +1295,8 @@ struct Reader: View {
   @State private var closing: Document?
   @State private var tabContentWidth: CGFloat?
   @State private var reconnect: Document?
+  @State private var epubFailure: String?
+  @State private var epubRetry = 0
   @State private var review = false
   @State private var share: SharedFile?
   @State private var search = false
@@ -3619,6 +3621,27 @@ struct Reader: View {
         .onChange(of: pdfTool) { pdfNoteMenu = nil }
         .onChange(of: findingText) { pdfNoteMenu = nil }
         .onDisappear { pdfNoteMenu = nil }
+      }
+    } else if let book = pages.book, book.isSourceEPUB || Library.isDisguisedEPUB(book, at: store.library.source(book)) {
+      VStack(spacing: 12) {
+        if let epubFailure {
+          Text(epubFailure).multilineTextAlignment(.center)
+          Button("Retry") { epubRetry += 1 }
+        } else {
+          ProgressView("Preparing EPUB…")
+        }
+      }
+      .padding()
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .task(id: book.filePath + String(epubRetry)) {
+        epubFailure = nil
+        do {
+          let updated = try await store.library.prepareCloudEPUB(book, db: db)
+          guard !Task.isCancelled, pages.book?.id == book.id else { return }
+          show(updated)
+        } catch {
+          if !Task.isCancelled { epubFailure = error.localizedDescription }
+        }
       }
     } else {
       ContentUnavailableView {

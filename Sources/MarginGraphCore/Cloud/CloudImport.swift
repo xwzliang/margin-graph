@@ -151,15 +151,16 @@ extension CloudLibrary {
         let keep = try old.map { try CloudAssetSource.file($0).digest() == asset.digest } ?? false
         let local: URL
         #if os(iOS)
-        let name = book.isMedia ? book.id.uuidString + "." + suffix : book.id.uuidString + "-" + UUID().uuidString + ".pdf"
-        local = keep ? old! : root.appendingPathComponent(name)
+        let rawEPUB = suffix == "epub" && book.documentType == "epub" && record.fields["asset.original"] == nil
+        let name = book.isMedia || rawEPUB ? book.id.uuidString + "." + suffix : book.id.uuidString + "-" + UUID().uuidString + ".pdf"
+        local = keep && !rawEPUB ? old! : root.appendingPathComponent(name)
         book.filePath = local.lastPathComponent
         #else
         let directory = storage.appendingPathComponent("Downloads").appendingPathComponent(book.id.uuidString)
         local = keep ? old! : directory.appendingPathComponent(asset.digest).appendingPathExtension(suffix)
         book.filePath = local.path
         #endif
-        if !keep { try install(asset, files: files, to: local) }
+        if !keep || local != old { try install(asset, files: files, to: local) }
         if record.fields["asset.original"] != nil {
             let other: CloudAsset = try record.read("asset.original")
             try Self.checkName(other.suffix)
