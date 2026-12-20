@@ -318,6 +318,11 @@ final class ZettelOrgSyncTests: XCTestCase {
         try run(["sync"] + opts, 3)
         try run(["import-file"] + opts + [file.path], 3)
         try run(["sync"], 1)
+        try run(["watch"] + opts + ["--debounce-ms", "0"], 1)
+        try run(["watch"] + opts + ["--debounce-ms", "60001"], 1)
+        try run(["watch", "--dir", root.path], 1)
+        try run(["study-cards", "--db", root.appendingPathComponent("absent.db").path], 1)
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("absent.db").path))
     }
 }
 
@@ -362,3 +367,106 @@ extension ZettelOrgSyncTests {
         XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("Another save"))
     }
 }
+
+#if os(macOS)
+extension ZettelOrgSyncTests {
+    func testWatcherCoalescesPathsAndEscalatesMissingFilesToInventory() throws {
+        let file = try exported()
+        var batch = OrgWatchBatch()
+        batch.add([root.appendingPathComponent(".#draft.org"), root.appendingPathComponent("copy.conflict-1.org")])
+        XCTAssertNil(try batch.drain(database: db, root: root))
+        try edit(file, note.body, "Emacs")
+        let other = ZettelNote(kind: .fleeting, body: "Keep out of incremental work")
+        try db.saveZettelNote(other)
+        batch.add([file])
+        batch.add([file])
+        let increment = try XCTUnwrap(batch.drain(database: db, root: root))
+        XCTAssertEqual(increment.imported.count, 1)
+        XCTAssertTrue(increment.exported.isEmpty)
+        XCTAssertNil(try batch.drain(database: db, root: root))
+        batch.add(nil)
+        batch.add([file])
+        XCTAssertEqual(try batch.drain(database: db, root: root)?.exported.count, 1)
+        let moved = root.appendingPathComponent("moved.org")
+        try fm.moveItem(at: file, to: moved)
+        batch.add([file, moved])
+        _ = try batch.drain(database: db, root: root)
+        XCTAssertEqual(try db.getZettelNote(id: note.id)?.body, "Emacs")
+        XCTAssertEqual(try db.zettelOrgSyncState(noteId: note.id)?.relativePath, "moved.org")
+    }
+
+    func testWatcherConflictPreservesBothDraftsAcrossRepeatedEvents() throws {
+        let file = try exported()
+        var batch = OrgWatchBatch()
+        try edit(file, note.body, "Emacs version")
+        note.body = "Local version"
+        try db.saveZettelNote(note)
+        batch.add([file])
+        let first = try XCTUnwrap(batch.drain(database: db, root: root))
+        XCTAssertEqual(first.reviews.count, 1)
+        batch.add([file])
+        XCTAssertEqual(try batch.drain(database: db, root: root)?.conflicts, first.conflicts)
+        XCTAssertEqual(try db.getZettelNote(id: note.id)?.body, note.body)
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("Emacs version"))
+    }
+
+    func testWatchCLIImportsAtomicSavesAndStopsOnSignals() throws {
+        // A child process needs a separate store. Keep it outside the mirror.
+        let store = try Database(path: root.appendingPathComponent("watch.sqlite").path)
+        let folder = root.appendingPathComponent("notes")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        let file = folder.appendingPathComponent("test.org")
+        let cli = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("margingraph-org-sync")
+        func eventually(_ condition: () throws -> Bool) throws -> Bool {
+            let limit = Date().addingTimeInterval(8)
+            repeat {
+                if try condition() { return true }
+                Thread.sleep(forTimeInterval: 0.05)
+            } while Date() < limit
+            return false
+        }
+        for signal in [SIGTERM, SIGINT] {
+            let log = root.appendingPathComponent("watch-\(signal).jsonl")
+            try Data().write(to: log)
+            let handle = try FileHandle(forWritingTo: log)
+            let process = Process()
+            process.executableURL = cli
+            process.arguments = ["watch", "--db", store.path, "--dir", folder.path, "--debounce-ms", "120", "--json"]
+            process.standardOutput = handle
+            try process.run()
+            defer {
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                try? handle.close()
+            }
+            guard try eventually({ try Data(contentsOf: log).contains(10) }) else { return XCTFail("No initial inventory") }
+            for i in 0...4 {
+                note.body = "保存 \(signal)-\(i)"
+                try ZettelOrgCodec.serialize(note).write(to: file, atomically: true, encoding: .utf8)
+            }
+            XCTAssertTrue(try eventually { try store.getZettelNote(id: note.id)?.body == note.body })
+            XCTAssertEqual(kill(process.processIdentifier, signal), 0)
+            guard try eventually({ !process.isRunning }) else { return XCTFail("Watcher did not stop") }
+            XCTAssertEqual(process.terminationReason, .exit)
+            XCTAssertEqual(process.terminationStatus, 0)
+            let reports = try Data(contentsOf: log).split(separator: 10).map {
+                try JSONDecoder().decode(ZettelOrgSyncReport.self, from: $0)
+            }
+            XCTAssertEqual(reports.flatMap(\.imported), ["test.org"])
+        }
+    }
+
+    func testStudyCardCompletionsPreserveIDsAndExcludeMapAnchors() throws {
+        let topic = Topic(title: "Study\nnotes")
+        try db.insertTopic(topic)
+        let a = NoteCard(topicId: topic.id, title: "引文 ]]", notesText: "Private commentary")
+        let b = NoteCard(topicId: topic.id, title: "", highlightText: "引文\n]]")
+        let map = NoteCard(topicId: topic.id, title: "Child Map 1", mindLinks: [a.id])
+        for card in [a, b, map] { try db.insertCard(card) }
+        let rows = try ZettelOrgSyncEngine.studyCards(in: db)
+        XCTAssertEqual(Set(rows.map(\.id)), [a.id, b.id])
+        XCTAssertEqual(rows.map(\.label), ["引文 ]]", "引文 ]]"])
+        XCTAssertEqual(Set(rows.map(\.notebook)), ["Study notes"])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(rows), as: UTF8.self).contains("Private commentary"))
+    }
+}
+#endif

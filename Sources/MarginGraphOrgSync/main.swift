@@ -6,6 +6,8 @@ Usage: margingraph-org-sync <command> [--json]
   cloud-upload --db <sqlite-path> --space <space-name> [--profile <json-path> | --keychain-service <service>]
                [--bib <refs.bib>] [--batch-size <N>] [--skip-missing-files] [--json]
   sync [--db <path>] --dir <mirror-dir>
+  watch --db <path> --dir <mirror-dir> [--debounce-ms <1...60000>]
+  study-cards --db <path>
   import-vault --db <path> --vault <path>
   import-file [--db <path>] --dir <mirror-dir> <file.org>
   export-note [--db <path>] --dir <mirror-dir> <uuid>
@@ -78,6 +80,71 @@ private struct Command {
         return summary.error == nil ? 0 : 1
     }
 
+    private func report(_ value: ZettelOrgSyncReport) throws {
+        let details = value.conflicts.map { "Conflict: \($0)" }
+            + value.validationIssues.map { "\($0.path): \($0.message)" }
+        try output(value, ([value.summary] + details).joined(separator: "\n"))
+    }
+
+    private enum WatchEvent: Sendable {
+        case started(Bool), changes(Set<URL>?), settle(UInt64), stop
+    }
+
+    private func watch(db: Database, root: URL, delay: Int) async throws {
+        let (events, sink) = AsyncStream<WatchEvent>.makeStream()
+        let signals = [SIGINT, SIGTERM].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler { sink.yield(.stop) }
+            source.resume()
+            return source
+        }
+        let watcher = OrgEvents { sink.yield(.changes($0)) }
+        var timer: Task<Void, Never>?
+        defer {
+            timer?.cancel()
+            watcher.stop()
+            signals.forEach { $0.cancel() }
+            sink.finish()
+        }
+        // Start listening before the first inventory to cover saves during it.
+        watcher.start(root) { sink.yield(.started($0)) }
+        var batch = OrgWatchBatch()
+        var generation: UInt64 = 0
+        func flush() throws {
+            if let value = try batch.drain(database: db, root: root) {
+                try report(value)
+                fflush(nil)
+            }
+        }
+        for await event in events {
+            switch event {
+            case .started(false): throw ZettelOrgSyncError.invalid("Cannot watch the mirror directory.")
+            case .started(true):
+                batch.add(nil)
+                try flush()
+            case .changes(let paths):
+                batch.add(paths)
+                timer?.cancel()
+                generation &+= 1
+                timer = Task { [generation] in
+                    do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                    sink.yield(.settle(generation))
+                }
+            case .settle(let token):
+                guard token == generation else { continue }
+                do { try flush() }
+                catch {
+                    // Keep the batch for the next save if a writer raced us.
+                    FileHandle.standardError.write(Data(("Mirror check failed: " + error.localizedDescription + "\n").utf8))
+                }
+            case .stop:
+                try flush()
+                return
+            }
+        }
+    }
+
     func run() async throws -> Int32 {
         var args = arguments[...]
         guard let command = args.popFirst() else { throw invalid }
@@ -85,6 +152,7 @@ private struct Command {
         var operands = [String]()
         let values: Set<String> = command == "cloud-upload"
             ? ["--db", "--space", "--profile", "--keychain-service", "--bib", "--batch-size"]
+            : command == "watch" ? ["--db", "--dir", "--debounce-ms"]
             : command == "import-vault" ? ["--db", "--dir", "--vault"] : ["--db", "--dir"]
         while let arg = args.popFirst() {
             if command == "cloud-upload" && arg == "--skip-missing-files" {
@@ -100,6 +168,22 @@ private struct Command {
         if command == "cloud-upload" {
             guard operands.isEmpty else { throw invalid }
             return try await upload(options)
+        }
+        if command == "study-cards" {
+            guard let path = options["--db"], options.count == 1, operands.isEmpty else { throw invalid }
+            let cards = try ZettelOrgSyncEngine.studyCards(at: url(path))
+            try output(cards, json ? "" : cards.map { "\($0.id)\t\($0.notebook)\t\($0.label)" }.joined(separator: "\n"))
+            return 0
+        }
+        if command == "watch" {
+            guard let path = options["--db"], let directory = options["--dir"], operands.isEmpty,
+                  let delay = Int(options["--debounce-ms"] ?? "350"), (1...60000).contains(delay),
+                  FileManager.default.fileExists(atPath: url(path).path),
+                  (try? url(directory).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            else { throw invalid }
+            try await watch(db: Database(path: url(path).path, preserveJournalMode: true),
+                            root: url(directory).standardizedFileURL, delay: delay)
+            return 0
         }
         if command == "validate" {
             guard options.isEmpty, operands.count == 1 else { throw invalid }
@@ -129,8 +213,7 @@ private struct Command {
         switch command {
         case "sync":
             let report = try ZettelOrgSyncEngine.syncAll(database: db, mirrorRoot: root)
-            let details = report.conflicts.map { "Conflict: \($0)" } + report.validationIssues.map { "\($0.path): \($0.message)" }
-            try output(report, ([report.summary] + details).joined(separator: "\n"))
+            try self.report(report)
             return !report.conflicts.isEmpty ? 3 : report.validationIssues.isEmpty ? 0 : 2
         case "import-file":
             switch try ZettelOrgSyncEngine.importFile(at: url(operands[0]), mirrorRoot: root, database: db) {

@@ -1,7 +1,7 @@
 ;;; margin-graph-roam.el --- Mirror MarginGraph Zettel notes -*- lexical-binding: t; -*-
 
 ;; Package-Requires: ((emacs "27.1"))
-;; Version: 0.1
+;; Version: 0.2
 
 ;;; Commentary:
 ;; Configure the dedicated zettel directory, then enable margin-graph-roam-mode.
@@ -10,6 +10,9 @@
 ;;; Code:
 (require 'subr-x)
 (require 'seq)
+(require 'json)
+(declare-function org-id-uuid "org-id" ())
+(declare-function org-link-make-string "ol" (link &optional description))
 (require 'ucs-normalize)
 (declare-function org-roam-db-update-file "org-roam-db" (&optional file-path no-require))
 (declare-function org-roam-db-sync "org-roam-db" (&optional force))
@@ -182,22 +185,89 @@
   (interactive)
   (margin-graph-roam--run "sync"))
 
+(defun margin-graph-roam--uuid-p (id)
+  (and id (string-match-p
+           "\\`[[:xdigit:]]\\{8\\}\\(?:-[[:xdigit:]]\\{4\\}\\)\\{3\\}-[[:xdigit:]]\\{12\\}\\'" id)))
+
+;;;###autoload
+(defun margin-graph-roam-capture-fleeting (text)
+  "Capture TEXT as a new fleeting note and import it asynchronously."
+  (interactive (list (read-string "Fleeting thought: ")))
+  (require 'org-id)
+  (when (string-empty-p (margin-graph-roam--trim text))
+    (user-error "Enter a thought to capture"))
+  (let* ((root (directory-file-name (expand-file-name margin-graph-roam-directory)))
+         (dir (expand-file-name "fleeting" root))
+         (id (org-id-uuid))
+         (file (expand-file-name (concat id ".org") dir))
+         (coding-system-for-write 'utf-8-unix))
+    (when (or (file-remote-p root) (file-symlink-p root) (file-symlink-p dir)
+              (not (file-directory-p root)))
+      (user-error "Choose an existing local MarginGraph mirror"))
+    (unless (file-directory-p dir) (make-directory dir t))
+    ;; Publish a complete file. Retain the capture if import fails.
+    (let ((tmp (make-temp-file (expand-file-name ".capture-" dir))))
+      (unwind-protect
+          (progn
+            (with-temp-file tmp
+              (insert ":PROPERTIES:\n:ID: " id "\n:END:\n#+nodeType: fleeting\n\n")
+              ;; Separate keyword-like prose from the file header.
+              (when (string-match-p "\\`[ \t]*\\(?:#\\+\\|:.*:\\)" text) (insert "\n"))
+              (insert text "\n"))
+            (rename-file tmp file))
+        (when (file-exists-p tmp) (delete-file tmp))))
+    (margin-graph-roam--run "import-file" file)
+    file))
+
 ;;;###autoload
 (defun margin-graph-roam-open-in-app ()
-  "Open the current file's note in MarginGraph on macOS."
+  "Open the current file's unique file-level note in MarginGraph."
   (interactive)
   (save-restriction
     (widen)
     (save-excursion
       (goto-char (point-min))
-      (let ((case-fold-search t))
-        (unless (and (re-search-forward "^[ \t]*:PROPERTIES:[ \t]*$" (margin-graph-roam--header-end) t)
-                     (re-search-forward
-                      "^[ \t]*:ID:[ \t]*\\([[:xdigit:]]\\{8\\}\\(?:-[[:xdigit:]]\\{4\\}\\)\\{3\\}-[[:xdigit:]]\\{12\\}\\)[ \t]*$"
-                      (save-excursion (re-search-forward "^[ \t]*:END:[ \t]*$" nil t)) t))
-          (user-error "Missing file-level Org UUID"))
-        (start-process "MarginGraph open" nil "open"
-                       (concat "margin-graph://zettel/" (match-string-no-properties 1)))))))
+      (let ((case-fold-search t) (end (margin-graph-roam--header-end)) id)
+        (while (re-search-forward "^[ \t]*:PROPERTIES:[ \t]*$" end t)
+          (let ((stop (save-excursion (re-search-forward "^[ \t]*:END:[ \t]*$" end t))))
+            (unless stop (user-error "Unterminated file properties"))
+            (while (re-search-forward "^[ \t]*:ID:[ \t]*\\(.*\\)$" stop t)
+              (when id (user-error "Repeated file-level Org UUID"))
+              (setq id (string-trim (match-string-no-properties 1))))
+            (goto-char stop)))
+        (unless (margin-graph-roam--uuid-p id)
+          (user-error "Missing or invalid file-level Org UUID"))
+        (start-process "MarginGraph open" nil "open" (concat "margin-graph://zettel/" id))))))
+
+(defun margin-graph-roam--study-cards ()
+  "Read Study labels with one read-only CLI call."
+  (let ((db (expand-file-name margin-graph-roam-database))
+        (coding-system-for-read 'utf-8-unix))
+    (when (file-remote-p db) (user-error "Choose a local library path"))
+    (with-temp-buffer
+      (unless (equal 0 (process-file margin-graph-roam-cli-path nil t nil
+                                     "study-cards" "--db" db "--json"))
+        (user-error "Could not list Study cards: %s" (string-trim (buffer-string))))
+      (goto-char (point-min))
+      (json-parse-buffer :array-type 'list :object-type 'alist))))
+
+;;;###autoload
+(defun margin-graph-roam-insert-study-card-link ()
+  "Choose a Study card by notebook, label or UUID and insert its Org link."
+  (interactive)
+  (require 'org)
+  (let ((choices
+         (mapcar (lambda (card)
+                   (cons (format "%s · %s · %s" (alist-get 'label card)
+                                 (alist-get 'notebook card) (alist-get 'id card)) card))
+                 (margin-graph-roam--study-cards))))
+    (unless choices (user-error "No Study cards in this library"))
+    (let* ((name (completing-read "Study card: " choices nil t))
+           (card (cdr (assoc name choices)))
+           (id (alist-get 'id card)))
+      (unless (margin-graph-roam--uuid-p id)
+        (user-error "No valid Study card selected"))
+      (insert (org-link-make-string (concat "id:" id) (alist-get 'label card))))))
 
 ;;;###autoload
 (defun margin-graph-roam-convert-fleeting-to-permanent ()

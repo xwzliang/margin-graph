@@ -58,6 +58,78 @@ via emacsclient** and start an Emacs server in your init file.
 The callback reloads an unmodified visiting buffer and refreshes the
 Org-roam index if loaded. Unsaved buffers stay intact. Org-roam is optional.
 
+## Capture and follow links
+
+- Run `M-x margin-graph-roam-capture-fleeting`, type a thought and press
+  Return. Emacs publishes a UTF-8 file with a fresh UUID in `fleeting/`
+  and imports it asynchronously. The file remains available if the CLI
+  fails. Fix the connection and run `M-x margin-graph-roam-sync-all`.
+- Run `M-x margin-graph-roam-open-in-app` from anywhere in a note to open
+  its file-level UUID in MarginGraph. Open the matching library on the
+  Mac first. Subtree IDs and recovery copies cannot redirect this action.
+- Run `M-x margin-graph-roam-insert-study-card-link` for a searchable list
+  of card labels, notebooks and UUIDs. Choosing a row inserts an Org link
+  such as `[[id:UUID][Label]]`. The CLI reads only the configured library,
+  and the command works without Org-roam.
+
+## Watch the mirror while MarginGraph is closed
+
+Use the existing database and dedicated mirror shown in **Notes → Org-roam**.
+The first pass reconciles both directions, including previously tracked
+deletions. Back up both sides before pairing them. The watcher responds to
+file events, so use `sync` to export database-only changes made by a separate
+process. The Mac app already watches its mirror while running.
+
+```sh
+cli=/Applications/MarginGraph.app/Contents/MacOS/margingraph-org-sync
+"$cli" watch --db "$HOME/Library/Application Support/MarginGraph/MarginGraph.sqlite" \
+    --dir "$HOME/org-roam/zettel" --debounce-ms 350 --json
+```
+
+The delay defaults to 350 ms and accepts 1 through 60000 ms. FSEvents
+coalesces rapid saves. Missing files, directory changes and dropped events
+trigger a full inventory. Ordinary saves reconcile just the changed notes.
+The watcher ignores temporary files and recovery copies. Each pass prints
+one report, with one JSON object per line when using `--json`. Review
+conflicts and validation issues in those reports. Watching continues until
+Ctrl-C or SIGTERM, which finishes any pending batch before exit.
+
+For a login agent, replace both example paths with absolute paths. Save the
+following as `~/Library/LaunchAgents/local.margingraph.org-watch.plist`.
+The agent runs as the signed-in user. It needs read and write access to both
+locations. The plist uses literal paths because launchd does not expand
+shell variables.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.margingraph.org-watch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Applications/MarginGraph.app/Contents/MacOS/margingraph-org-sync</string>
+    <string>watch</string>
+    <string>--db</string><string>/Users/you/Library/Application Support/MarginGraph/MarginGraph.sqlite</string>
+    <string>--dir</string><string>/Users/you/org-roam/zettel</string>
+    <string>--debounce-ms</string><string>350</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Background</string>
+</dict>
+</plist>
+```
+
+Load or stop the agent from Terminal.
+
+```sh
+plist="$HOME/Library/LaunchAgents/local.margingraph.org-watch.plist"
+plutil -lint "$plist"
+launchctl bootstrap "gui/$(id -u)" "$plist"
+# Later, stop the agent before changing library paths.
+launchctl bootout "gui/$(id -u)" "$plist"
+```
+
 ## Workflow
 
 - Save a UTF-8 Org file with a file-level `:ID:` UUID and `#+nodeType:` of
@@ -120,6 +192,7 @@ cli=.build/debug/margingraph-org-sync
 dir="$HOME/org-roam/zettel"
 db="$HOME/Library/Application Support/MarginGraph/MarginGraph.sqlite"
 "$cli" sync --db "$db" --dir "$dir" --json
+"$cli" study-cards --db "$db" --json
 "$cli" validate "$file" --json
 "$cli" import-file --db "$db" --dir "$dir" "$file"
 "$cli" export-note --db "$db" --dir "$dir" "$uuid"
@@ -131,4 +204,4 @@ Set `file` to an Org path and `uuid` to a note ID. The default database is
 the built-in library shown above. All commands accept `--json`. Exit codes
 are 0 for success or no change, 1 for usage or runtime errors, 2 for
 validation failures and 3 for conflicts. Run a full sync after moving or
-deleting files while the app is closed.
+deleting files while neither the app nor the watcher is running.

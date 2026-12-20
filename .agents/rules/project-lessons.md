@@ -5622,3 +5622,13 @@ field or exact Org bytes before saving. Reassign an Automerge register
 even when the chosen title equals its visible winner, or the next merge
 can surface the same alternatives again. Verify local assets from fresh
 reads without changing merge bases or contacting the server.
+
+### Org mirror watcher and Emacs capture
+
+Install the FSEvents stream before the first inventory. An atomic save
+can set both rename and removal flags on a file that still exists. Let
+the mirror recheck the path, match UUIDs and inventory missing paths.
+A directory event must take priority over file events in the same batch.
+Drain batches serially and flush each CLI report so launch agents and
+pipe readers see it while the watcher is running. Publish new captures
+by renaming a closed hidden file inside the destination directory.

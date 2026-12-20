@@ -27,6 +27,7 @@
 		8140C1E3A0D244A4A35F5A45 /* ZettelLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 711736FBCF454BB4B813649D /* ZettelLinks.swift */; };
 		059C76307B8E4E20BA419D9E /* ReferenceZettelNotesSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5644C0C60AE34B00A1F854BD /* ReferenceZettelNotesSection.swift */; };
 		519508C059D242478773B68C /* ZettelEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D70C974BA2A41DF829C958B /* ZettelEditor.swift */; };
+		56A4A9948F73411C8FF20B72 /* OrgEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A7508EB0B8D49ACBE70F261 /* OrgEvents.swift */; };
 		3EFA1816439247BBB804DEFE /* SyncConflict.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1398874699349449D9330D5 /* SyncConflict.swift */; };
 		78489759689740ED84ED50A7 /* CloudHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 989FB49A06A34DEC96273E2E /* CloudHealth.swift */; };
 		EE95A6A205624D59945FE9D4 /* CloudAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0672613E29AD4F91814BAC87 /* CloudAutomation.swift */; };
@@ -360,6 +361,7 @@
 		711736FBCF454BB4B813649D /* ZettelLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelLinks.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelLinks.swift; sourceTree = "<group>"; };
 		5644C0C60AE34B00A1F854BD /* ReferenceZettelNotesSection.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReferenceZettelNotesSection.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ReferenceZettelNotesSection.swift; sourceTree = "<group>"; };
 		9D70C974BA2A41DF829C958B /* ZettelEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelEditor.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelEditor.swift; sourceTree = "<group>"; };
+		9A7508EB0B8D49ACBE70F261 /* OrgEvents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OrgEvents.swift; path = ../Sources/MarginGraphCore/Zettel/OrgEvents.swift; sourceTree = "<group>"; };
 		C1398874699349449D9330D5 /* SyncConflict.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncConflict.swift; path = ../Sources/MarginGraphCore/Cloud/SyncConflict.swift; sourceTree = "<group>"; };
 		989FB49A06A34DEC96273E2E /* CloudHealth.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CloudHealth.swift; path = ../Sources/MarginGraphCore/Cloud/CloudHealth.swift; sourceTree = "<group>"; };
 		0672613E29AD4F91814BAC87 /* CloudAutomation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CloudAutomation.swift; path = ../Sources/MarginGraphCore/Cloud/CloudAutomation.swift; sourceTree = "<group>"; };
@@ -646,6 +648,7 @@
 				711736FBCF454BB4B813649D /* ZettelLinks.swift */,
 				5644C0C60AE34B00A1F854BD /* ReferenceZettelNotesSection.swift */,
 				9D70C974BA2A41DF829C958B /* ZettelEditor.swift */,
+				9A7508EB0B8D49ACBE70F261 /* OrgEvents.swift */,
 				C1398874699349449D9330D5 /* SyncConflict.swift */,
 				989FB49A06A34DEC96273E2E /* CloudHealth.swift */,
 				0672613E29AD4F91814BAC87 /* CloudAutomation.swift */,
@@ -973,6 +976,7 @@
 				8140C1E3A0D244A4A35F5A45 /* ZettelLinks.swift in Sources */,
 				059C76307B8E4E20BA419D9E /* ReferenceZettelNotesSection.swift in Sources */,
 				519508C059D242478773B68C /* ZettelEditor.swift in Sources */,
+				56A4A9948F73411C8FF20B72 /* OrgEvents.swift in Sources */,
 				3EFA1816439247BBB804DEFE /* SyncConflict.swift in Sources */,
 				78489759689740ED84ED50A7 /* CloudHealth.swift in Sources */,
 				EE95A6A205624D59945FE9D4 /* CloudAutomation.swift in Sources */,

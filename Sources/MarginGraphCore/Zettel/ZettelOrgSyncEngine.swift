@@ -51,6 +51,35 @@ public enum ZettelOrgSyncError: LocalizedError {
 /// Synchronous entry points for a background worker or the command-line tool.
 /// Both processes take the same directory lock. Never hold SQLite over file I/O.
 public enum ZettelOrgSyncEngine {
+    public struct StudyChoice: Encodable, Equatable, Sendable {
+        public let id: UUID
+        public let label: String
+        public let notebook: String
+    }
+
+    public static func studyCards(at url: URL) throws -> [StudyChoice] {
+        try studyCards(in: Database(readOnlyPath: url.path))
+    }
+
+    static func studyCards(in database: Database) throws -> [StudyChoice] {
+        // One bounded text projection. Do not materialize geometry, image
+        // attachments, or the full rich comment for every completion.
+        try database.zettelRows("""
+            SELECT c.id,substr(c.title,1,160),substr(c.highlight_text,1,160),
+                   substr(c.notes_text,1,160),substr(t.title,1,100)
+            FROM cards c JOIN topics t ON t.id=c.topic_id
+            WHERE NOT (c.title GLOB 'Child Map *' AND c.highlight_text=''
+                       AND c.highlight_pic_hash IS NULL AND c.mind_links<>'[]')
+            ORDER BY c.updated_at DESC,c.id
+            """) { row in
+            func cleaned(_ column: Int32) -> String {
+                (database.text(row, column) ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            }
+            let label = [cleaned(1), cleaned(2), cleaned(3)].first { !$0.isEmpty } ?? "Study card"
+            return StudyChoice(id: try database.zettelID(row, 0), label: label, notebook: cleaned(4))
+        }
+    }
+
     public static func isNoteFile(_ url: URL) -> Bool {
         let name = url.lastPathComponent.lowercased()
         return name.hasSuffix(".org") && !name.hasPrefix(".") && !name.hasPrefix("#")

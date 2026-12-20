@@ -98,3 +98,54 @@
               (should (equal calls (list (list "import-file" file))))
               (should (equal (buffer-string) source)))))
       (delete-directory margin-graph-roam-directory t))))
+
+(ert-deftest margin-graph-roam-capture-publishes-complete-file ()
+  (let ((margin-graph-roam-directory (make-temp-file "mg-capture-" t)) calls)
+    (unwind-protect
+        (cl-letf (((symbol-function 'margin-graph-roam--run)
+                   (lambda (cmd path)
+                     (should (file-exists-p path))
+                     (push (list cmd path) calls))))
+          (should-error (margin-graph-roam-capture-fleeting " \n ") :type 'user-error)
+          (let ((file (margin-graph-roam-capture-fleeting "想法\nSecond line")))
+            (should (equal calls (list (list "import-file" file))))
+            (should (margin-graph-roam--mirror-p file))
+            (with-temp-buffer
+              (insert-file-contents file)
+              (should (equal "fleeting" (margin-graph-roam--kind)))
+              (should (string-match-p (regexp-quote (file-name-base file)) (buffer-string)))
+              (should (string-suffix-p "\n\n想法\nSecond line\n" (buffer-string)))))
+          (should (= 1 (length (directory-files-recursively margin-graph-roam-directory ".")))))
+      (delete-directory margin-graph-roam-directory t))))
+
+(ert-deftest margin-graph-roam-rejects-ambiguous-file-id ()
+  (with-temp-buffer
+    (let ((id "e78af68e-b61b-42d7-83fe-e7c9d1b4249f"))
+      (insert ":PROPERTIES:\n:ID: " id "\n:ID: " id "\n:END:\n\nBody")
+      (save-restriction
+        (narrow-to-region (- (point-max) 3) (point-max))
+        (should-error (margin-graph-roam-open-in-app) :type 'user-error)))))
+
+(ert-deftest margin-graph-roam-study-duplicates-and-bracket-escaping ()
+  (let* ((id "e78af68e-b61b-42d7-83fe-e7c9d1b4249f")
+         (margin-graph-roam-database "/tmp/Empty library.sqlite")
+         (label "章节]]")
+         (cards (list (list (cons 'id "other") (cons 'label label) (cons 'notebook "Book"))
+                      (list (cons 'id id) (cons 'label label) (cons 'notebook "Book")))))
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'process-file)
+                 (lambda (_ _in _to _show &rest args)
+                   (should (equal args (list "study-cards" "--db" margin-graph-roam-database "--json")))
+                   (insert (json-encode cards)) 0))
+                ((symbol-function 'completing-read)
+                 (lambda (_ choices &rest _args) (car (cadr choices)))))
+        (margin-graph-roam-insert-study-card-link)
+        (should (equal (buffer-string) (concat "[[id:" id "][章节]\u200B]\u200B]]")))))))
+
+(ert-deftest margin-graph-roam-study-empty-or-cli-error ()
+  (with-temp-buffer
+    (cl-letf (((symbol-function 'process-file) (lambda (&rest _) (insert "[]") 0)))
+      (should-error (margin-graph-roam-insert-study-card-link) :type 'user-error))
+    (cl-letf (((symbol-function 'process-file) (lambda (&rest _) (insert "Unavailable") 1)))
+      (should-error (margin-graph-roam-insert-study-card-link) :type 'user-error))
+    (should (equal (buffer-string) ""))))
