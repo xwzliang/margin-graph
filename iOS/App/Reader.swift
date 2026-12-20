@@ -1340,6 +1340,7 @@ struct Reader: View {
   @State private var epubFailure: String?
   @State private var epubRetry = 0
   @State private var review = false
+  @State private var exportPDF = false
   @State private var share: SharedFile?
   @State private var search = false
   @FocusState private var findingText: Bool
@@ -2431,6 +2432,12 @@ struct Reader: View {
       Review(topic: topic.id).sheetContent
         .environment(\.openReviewPassage) { card, book in focusLink(card, sourceDocument: book) }
     }
+    .sheet(isPresented: $exportPDF) {
+      if let book = pages.book {
+        PortableExportSheet(source: .pdf(store.library.source(book), book: book.md5,
+            title: book.title, cards: cards, hideNumbers: pages.hidesPageNumbers))
+      }
+    }
     .sheet(item: $share) { ShareSheet(file: $0) }
     .sheet(item: $versions) { request in
       PDFVersions(book: request.book, library: store.library, db: db, initialPage: pages.page,
@@ -2850,6 +2857,7 @@ struct Reader: View {
           pdfToolbarID = nil
           pages.view.clearSelection()
         },
+        onExportPDF: menu.book.supportsPDFReplacement ? { options = nil; exportPDF = true } : nil,
         onImportHighlights: { options = nil; importing = menu.book },
         onReplacePDF: menu.book.supportsPDFReplacement ? { openVersion(menu.book, .replace) } : nil,
         onRestorePreviousPDF: menu.restore ? { openVersion(menu.book, .restore) } : nil,

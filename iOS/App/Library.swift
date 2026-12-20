@@ -1310,7 +1310,7 @@ struct Shelf: View {
       }.navigationTitle("Study")
     case .notes:
       if let notes {
-        ZettelNotes(workspace: notes) { link in
+        ZettelNotes(workspace: notes, references: store.bibliographies.quickEntries) { link in
           guard notes.database === store.db else { return }
           tab = .study
           path = NavigationPath([link])

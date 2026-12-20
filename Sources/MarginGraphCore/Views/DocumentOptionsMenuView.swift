@@ -24,6 +24,7 @@ public struct DocumentOptionsMenuView: View {
     public var onOpenReadingAppearance: () -> Void
     private let captureOCR: Bool
     private let onCaptureOCR: (() -> Void)?
+    public var onExportPDF: (() -> Void)?
     public var onImportHighlights: (() -> Void)?
     public var onReplacePDF: (() -> Void)?
     public var onRestorePreviousPDF: (() -> Void)?
@@ -50,6 +51,7 @@ public struct DocumentOptionsMenuView: View {
         onOpenReadingAppearance: @escaping () -> Void,
         captureOCR: Bool = false,
         onCaptureOCR: (() -> Void)? = nil,
+        onExportPDF: (() -> Void)? = nil,
         onImportHighlights: (() -> Void)? = nil,
         onReplacePDF: (() -> Void)? = nil,
         onRestorePreviousPDF: (() -> Void)? = nil,
@@ -65,6 +67,7 @@ public struct DocumentOptionsMenuView: View {
         self.onOpenReadingAppearance = onOpenReadingAppearance
         self.captureOCR = captureOCR
         self.onCaptureOCR = onCaptureOCR
+        self.onExportPDF = onExportPDF
         self.onImportHighlights = onImportHighlights
         self.onReplacePDF = onReplacePDF
         self.onRestorePreviousPDF = onRestorePreviousPDF
@@ -125,6 +128,10 @@ public struct DocumentOptionsMenuView: View {
                         isSelected: captureOCR, action: onCaptureOCR)
             }
 
+            if let onExportPDF {
+                menuRow(id: "export_pdf", title: "Export Annotated PDF…", icon: "square.and.arrow.up",
+                        isSelected: false, action: onExportPDF)
+            }
             if let onImportHighlights {
                 menuRow(
                     id: "import_highlights",

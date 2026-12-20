@@ -9,6 +9,7 @@ public struct ZettelWorkspace: View {
     @State private var menu: NotesMenu?
     @State private var browsing = false
     @State private var selection = NoteSelection()
+    @State private var exporting = false
     @State private var health = false
 
     private var selectionScope: [String] {
@@ -39,6 +40,7 @@ public struct ZettelWorkspace: View {
     }
     @State private var contextItem: ZettelListItem?
     @State private var deleting: ZettelListItem?
+    let references: @MainActor () async -> [BibTeXEntry]
     let openCard: (UUID) -> Void
     let pick: (Bool) -> Void
     private let mirrorButton: ((Bool) -> AnyView)?
@@ -54,6 +56,7 @@ public struct ZettelWorkspace: View {
     @State private var outline: ZettelProject?
 
     public init(store: ZettelWorkspaceStore, isSearchPresented: Binding<Bool>, searchQuery: Binding<String>,
+                references: @escaping @MainActor () async -> [BibTeXEntry] = { [] },
                 openCard: @escaping (UUID) -> Void, pick: @escaping (Bool) -> Void,
                 mirrorButton: ((Bool) -> AnyView)? = nil, mirrorBanner: (() -> AnyView)? = nil) {
         _isSearchPresented = isSearchPresented
@@ -61,6 +64,7 @@ public struct ZettelWorkspace: View {
         self.mirrorButton = mirrorButton
         self.mirrorBanner = mirrorBanner
         self.store = store
+        self.references = references
         self.openCard = openCard
         self.pick = pick
     }
@@ -231,6 +235,9 @@ public struct ZettelWorkspace: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { store.run { try store.deleteProject(item) } }
         } message: { Text($0.name) }
+        .sheet(isPresented: $exporting) {
+            PortableExportSheet(source: .notes(store, references))
+        }
         .sheet(isPresented: $health) { VaultHealthView(store: store) }
         .sheet(item: $outline) { item in
             ProjectOutline(store: store, projectID: item.id)
@@ -282,7 +289,7 @@ public struct ZettelWorkspace: View {
     private var rule: some View { MarginNoteTheme.separatorColor.frame(height: 1) }
 
     private func header(compact: Bool, width: CGFloat) -> some View {
-        let stacked = width < 760
+        let stacked = width < 810
         let condensed = width < 1040
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return layout {
@@ -315,7 +322,7 @@ public struct ZettelWorkspace: View {
                 .background { Capsule().fill(.brown.opacity(0.09)).frame(height: 36) }
                 .animation(.easeOut(duration: 0.16), value: store.mode)
             if !stacked { Spacer(minLength: 4) }
-            if width < 380 {
+            if width < 420 {
                 ScrollView(.horizontal, showsIndicators: false) { headerTools(compact: compact, condensed: true) }
             } else { headerTools(compact: compact, condensed: condensed) }
         }.padding(.horizontal, compact ? 6 : 14)
@@ -336,6 +343,12 @@ public struct ZettelWorkspace: View {
                 filterFocused = false
                 searchFocused = false
                 health = true
+            }
+            ZettelTool("Export Notes…", "square.and.arrow.up") {
+                filterFocused = false
+                searchFocused = false
+                store.flushFleeting()
+                exporting = true
             }
             mirrorButton?(condensed)
             CloudZettelButton()

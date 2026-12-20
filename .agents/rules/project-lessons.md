@@ -5632,3 +5632,9 @@ A directory event must take priority over file events in the same batch.
 Drain batches serially and flush each CLI report so launch agents and
 pipe readers see it while the watcher is running. Publish new captures
 by renaming a closed hidden file inside the destination directory.
+
+### Portable exports and coordinate systems
+
+Render saved PDF annotations from a private PDFDocument. The page draw already applies crop and rotation. Apply the CGPDFPage drawing transform separately to page-space card geometry and restore the graphics state before laying out comments. Check a nonzero crop origin at both 0° and 90° by rasterizing the copy, and compare the original bytes after export.
+
+Resolve note filenames and link targets within one read snapshot. Build backlinks from the rendered links, excluding fenced code and omitted outline members. Treat imported filenames as untrusted even after percent decoding. Stage a new directory and finish all attachments before publishing it so an interrupted export cannot replace an earlier copy.

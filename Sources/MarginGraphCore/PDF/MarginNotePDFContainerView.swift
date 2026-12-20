@@ -69,6 +69,7 @@ public struct MarginNotePDFContainerView: View {
     @State private var showBookmarksPopover: Bool = false
     @State private var showTableOfContentsPopover: Bool = false
     @State private var showTypographyPopover: Bool = false
+    @State private var exportPDF = false
     @State private var showMoreOptionsPopover: Bool = false
     @State private var pdfReplacementHistory: (current: URL, history: PDFDocumentReplacement.History)?
     @State private var tocButtonFrame: CGRect? = nil
@@ -683,6 +684,10 @@ public struct MarginNotePDFContainerView: View {
                                 activeTool = captureOCR ? .marquee : .hand
                                 showMoreOptionsPopover = false
                             },
+                            onExportPDF: manager.isReflowable ? nil : {
+                                showMoreOptionsPopover = false
+                                exportPDF = true
+                            },
                             onImportHighlights: onImportHighlights.map { fn in
                                 {
                                     withAnimation(.easeInOut(duration: 0.15)) {
@@ -831,6 +836,11 @@ public struct MarginNotePDFContainerView: View {
         .onChange(of: manager.md5, initial: true) { _, md5 in
             hidesPageNumbers = PDFPageNumberPreferences.isHidden(for: md5)
             if hidesPageNumbers { onCleanPageNumbers?() }
+        }
+        .sheet(isPresented: $exportPDF) {
+            PortableExportSheet(source: .pdf(manager.url, book: activeDocument?.md5 ?? manager.md5,
+                title: activeDocument?.title ?? manager.url.deletingPathExtension().lastPathComponent,
+                cards: cards, hideNumbers: hidesPageNumbers))
         }
         .onAppear {
             bookmarkedPages = bookmarks

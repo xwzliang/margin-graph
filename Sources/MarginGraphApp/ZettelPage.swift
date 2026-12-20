@@ -11,7 +11,8 @@ struct ZettelPage: View {
 
     var body: some View {
         let mirror = model.orgMirror
-        ZettelWorkspace(store: model.zettel, isSearchPresented: $isSearchPresented, searchQuery: $searchQuery, openCard: { id in
+        ZettelWorkspace(store: model.zettel, isSearchPresented: $isSearchPresented, searchQuery: $searchQuery,
+                        references: model.referenceWorkspace.quickEntries, openCard: { id in
             // The active notebook stays mounted in the model while editing a note.
             // Reuse its card and PDF instead of decoding the entire graph again.
             if let card = model.mindMapCards.first(where: { $0.id == id && $0.topicId == model.selectedTopicID }) {

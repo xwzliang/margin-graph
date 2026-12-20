@@ -14492,3 +14492,57 @@ extension MobileTests {
     }
   }
 }
+
+extension MobileTests {
+  func testPortableExports() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    func tap(_ name: String) {
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), name + app.debugDescription)
+      XCTAssertTrue(button.isHittable && app.frame.contains(button.frame), name + app.debugDescription)
+      button.tap()
+    }
+    func prepare(_ label: String) {
+      tap("Prepare Copy")
+      let save = app.buttons["Save to Folder…"].firstMatch
+      XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertTrue(save.isHittable && app.frame.contains(save.frame))
+      captureNotebookShelf(label)
+      tap("Done")
+      XCTAssertTrue(save.waitForNonExistence(timeout: 4))
+    }
+    for mode in ["light", "dark"] {
+      XCUIDevice.shared.orientation = .portrait
+      app.launchArguments = ["-isolatedStudyTest", "-validSampleTitle", "-sampleMapBranch",
+                             "-sampleZettelConnections", "-TestAppearance", mode]
+      app.launch()
+      tap("library-Notes")
+      tap("Permanent")
+      tap("Export Notes…")
+      prepare(mode + " Markdown vault")
+      tap("Export Notes…")
+      tap("Offline HTML")
+      prepare(mode + " Offline site")
+      app.terminate()
+
+      XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+      app.launchArguments = ["-isolatedStudyTest", "-sampleOCR", "-TestAppearance", mode]
+      app.launch()
+      openStudy(app)
+      let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Field notes'")).firstMatch
+      XCTAssertTrue(book.waitForExistence(timeout: 10))
+      book.tap()
+      revealDocumentControlsIfNeeded(app)
+      tap("Document Options")
+      captureNotebookShelf(mode + " Export menu")
+      tap("Export Annotated PDF…")
+      let callouts = app.switches["Include note callouts"].firstMatch
+      XCTAssertTrue(callouts.waitForExistence(timeout: 6), app.debugDescription)
+      callouts.tap()
+      prepare(mode + " Annotated PDF")
+      app.terminate()
+    }
+    XCUIDevice.shared.orientation = .portrait
+  }
+}

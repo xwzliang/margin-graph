@@ -7,6 +7,7 @@ extension EnvironmentValues {
 
 struct ZettelNotes: View {
   let workspace: ZettelWorkspaceStore
+  let references: @MainActor () async -> [BibTeXEntry]
   let openCard: (NotebookLink) -> Void
   @State private var requestedCard: UUID?
   @State private var searching = false
@@ -15,7 +16,8 @@ struct ZettelNotes: View {
   @State private var vault = false
 
   var body: some View {
-    ZettelWorkspace(store: workspace, isSearchPresented: $searching, searchQuery: $query, openCard: { requestedCard = $0 }) { folder in
+    ZettelWorkspace(store: workspace, isSearchPresented: $searching, searchQuery: $query,
+                    references: references, openCard: { requestedCard = $0 }) { folder in
       vault = folder
       picking = true
     }
