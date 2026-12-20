@@ -5564,3 +5564,6 @@ Compute the local graph from an immutable snapshot. Walk edges in both direction
 - Deleting a Zettel cascades to its review row. Include the precise schedule
   in deletion history and check for later grading before undoing enrollment.
   Append project members through the outline without changing their kind.
+
+### Full-screen graph controls on iPad
+Hiding the status bar leaves the multitasking control at top center. In portrait it can intercept Clear Graph Search even when XCTest reports a hittable button. Keep the graph toolbar below that system control on iPad. Check the button frame and verify that tapping it actually removes the query before typing again.

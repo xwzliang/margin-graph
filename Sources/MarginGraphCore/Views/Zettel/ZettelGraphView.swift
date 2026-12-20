@@ -191,6 +191,10 @@ struct ZettelGraphView: View {
         }
         .font(.system(size: 12, weight: .medium))
         .padding(.horizontal, 10).padding(.bottom, 4)
+        #if os(iOS)
+        // Full-screen iPad windows still have a multitasking button at top center.
+        .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 24 : 0)
+        #endif
         .background(Color(red: 0.14, green: 0.14, blue: 0.24))
     }
 

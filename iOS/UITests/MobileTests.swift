@@ -210,6 +210,9 @@ final class MobileTests: XCTestCase {
     XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertTrue(app.webViews.firstMatch.frame.contains(preview.frame))
     captureNotebookShelf("Knowledge graph 2D")
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertGreaterThanOrEqual(app.buttons["Clear Graph Search"].firstMatch.frame.minY, 24)
+    }
     tap("Clear Graph Search")
     // Wait for SwiftUI to remove the match controls and restore field focus.
     XCTAssertTrue(app.buttons["Clear Graph Search"].firstMatch.waitForNonExistence(timeout: 4))
