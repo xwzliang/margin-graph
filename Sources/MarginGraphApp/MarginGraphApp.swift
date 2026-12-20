@@ -3774,89 +3774,6 @@ struct StudyWorkspaceView: View {
     }
 }
 
-struct ExternalDatabaseBannerView: View {
-    let databaseName: String
-    var isCurrentDefault: Bool = false
-    let onSwitchToDefault: () -> Void
-    var onSwitchToBuiltIn: (() -> Void)? = nil
-    let onOpenAnother: () -> Void
-    var onManageLibraries: (() -> Void)? = nil
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "externaldrive.fill.badge.checkmark")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.blue)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text("External Library:")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Text(databaseName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
-
-                    if isCurrentDefault {
-                        HStack(spacing: 3) {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 8))
-                            Text("DEFAULT")
-                                .font(.system(size: 9, weight: .bold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.blue, in: Capsule())
-                    }
-                }
-                Text("Using documents directly in-place without copying • Modifications saved to sidecar folder")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            if let onManageLibraries {
-                Button("Manage Libraries…") {
-                    onManageLibraries()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
-            if !isCurrentDefault {
-                Button("Switch to Default Library") {
-                    onSwitchToDefault()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-            } else if let onSwitchToBuiltIn {
-                Button("Switch to Built-in Library") {
-                    onSwitchToBuiltIn()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
-            Button("Open Another Backup…") {
-                onOpenAnother()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color(NSColor.windowBackgroundColor))
-        .overlay(
-            Rectangle()
-                .frame(height: 0.5)
-                .foregroundStyle(MarginNoteTheme.separatorColor),
-            alignment: .bottom
-        )
-    }
-}
-
 // MARK: - Main Application Shell
 
 @main
@@ -3945,141 +3862,117 @@ struct MarginGraphApp: App {
                     }
 
                     // Main Content View
-                    VStack(spacing: 0) {
-                        if model.isExternalDatabase {
-                            let isCurDef = LibraryManager.shared.defaultLibrary.map {
-                                LibraryManager.shared.isLibrary(entry: $0, matchesPath: model.activeDatabaseURL?.path ?? "")
-                            } ?? false
-                            ExternalDatabaseBannerView(
-                                databaseName: model.activeDatabaseName,
-                                isCurrentDefault: isCurDef,
-                                onSwitchToDefault: {
-                                    model.switchToDefaultDatabase()
-                                },
-                                onSwitchToBuiltIn: {
-                                    model.switchToBuiltInDatabase()
-                                },
-                                onOpenAnother: {
-                                    model.openMarginNoteBackupPicker()
-                                },
-                                onManageLibraries: {
-                                    model.isShowingManageLibraries = true
-                                }
-                            )
-                        }
-
-                        Group {
-                            if model.isInStudyWorkspace {
-                                StudyWorkspaceView(model: model)
-                                    .environment(\.zettelNavigation, model.zettelNavigation)
-                                    .environment(\.zettelSourceDocument, model.activeDocument)
-                            } else {
-                                switch model.selectedMainTab {
-                        case .document:
-                            DocumentShelfView(
-                                documents: model.documents,
-                                folders: model.documentFolders,
-                                topics: model.topics,
-                                documentCardCounts: model.documentCardCounts,
-                                isSearchPresented: $model.isShelfSearchPresented,
-                                searchQuery: $model.shelfSearchQuery,
-                                onOpenDocument: { doc in
-                                    model.openDocumentInReader(document: doc)
-                                },
-                                onImportDocument: {
-                                    model.openDocumentPicker(attachToTopic: false)
-                                },
-                                onImportURLs: { urls in model.openOrImportFiles(urls: urls) },
-                                onDeleteDocument: { doc in
-                                    model.deleteDocument(doc)
-                                },
-                                onRenameDocument: { doc, newTitle in
-                                    model.renameDocument(doc, newTitle: newTitle)
-                                },
-                                onCreateFolder: { name, parentID in
-                                    model.createFolder(name: name, parentId: parentID)
-                                },
-                                onRenameFolder: { id, name in
-                                    model.renameFolder(id: id, newName: name)
-                                },
-                                onDeleteFolder: { id in
-                                    model.deleteFolder(id: id)
-                                },
-                                onMoveDocument: { doc, folderID in
-                                    model.moveDocument(doc, to: folderID)
-                                },
-                                moveLibraries: libraryManager.libraries.filter {
-                                    !libraryManager.isLibrary(entry: $0, matchesPath: model.activeDatabaseURL?.path ?? "")
-                                },
-                                onMoveToLibrary: { ids, library in
-                                    try await model.moveDocuments(ids, to: library)
-                                },
-                                onMoveFolder: { folder, parentID in
-                                    model.moveFolder(folder, to: parentID)
-                                },
-                                onAddToStudy: { docs, topicID, newTitle in
-                                    model.addDocumentsToStudy(documents: docs, targetTopicID: topicID, newTopicTitle: newTitle)
-                                },
-                                onExportDocumentMarginPkg: { doc in
-                                    model.exportDocumentAsMarginPkg(document: doc)
-                                },
-                                onExportFolderMarginPkg: { folder in
-                                    model.exportFolderAsMarginPkg(folder: folder)
-                                },
-                                onManageLibraries: {
-                                    model.isShowingManageLibraries = true
-                                },
-                                onImportHighlights: { doc in
-                                    model.importPDFHighlightsManually(for: doc)
-                                }
-                            )
-                        case .study:
-                            StudyNotebooksView(
-                                topics: model.topics,
-                                documents: model.documents,
-                                database: model.database,
-                                cardCounts: model.cardCounts,
-                                isSearchPresented: $model.isShelfSearchPresented,
-                                searchQuery: $model.shelfSearchQuery,
-                                onOpenTopic: { topic in
-                                    model.enterStudyWorkspace(topic: topic)
-                                },
-                                onCreateTopic: {
-                                    model.createTopic()
-                                },
-                                onDeleteTopic: { topic in
-                                    do { try model.deleteNotebooks(NotebookRemoval(topics: [topic], counts: model.cardCounts)) }
-                                    catch { model.databaseErrorMessage = error.localizedDescription }
-                                },
-                                onRenameTopic: { topic, newTitle in
-                                    model.renameTopic(topic, newTitle: newTitle)
-                                },
-                                onDeleteSelection: model.deleteNotebooks
-                            )
-                        case .notes:
-                            ZettelPage(model: model, isSearchPresented: $model.isShelfSearchPresented,
-                                       searchQuery: $model.shelfSearchQuery)
-                        case .review:
-                            ReviewDecksView(
-                                decks: model.reviewDecks, customDecks: model.customDecks,
-                                topics: model.topics, database: model.database,
-                                isSearchPresented: $model.isShelfSearchPresented,
-                                searchQuery: $model.shelfSearchQuery,
-                                onStartReview: model.startReviewForDeck,
-                                onOpenTopic: model.enterStudyWorkspace,
-                                onChange: model.reloadLibrary
-                            )
-                            .environment(\.reviewWorkspace, model.zettel)
-                            .environment(\.zettelNavigation, model.zettelNavigation)
-                            .onAppear { model.reloadLibrary() }
-                        case .reference:
-                            ReferencePage(workspace: model.referenceWorkspace, model: model, search: $model.shelfSearchQuery)
+                    Group {
+                        if model.isInStudyWorkspace {
+                            StudyWorkspaceView(model: model)
                                 .environment(\.zettelNavigation, model.zettelNavigation)
+                                .environment(\.zettelSourceDocument, model.activeDocument)
+                        } else {
+                            switch model.selectedMainTab {
+                            case .document:
+                                DocumentShelfView(
+                                    documents: model.documents,
+                                    folders: model.documentFolders,
+                                    topics: model.topics,
+                                    documentCardCounts: model.documentCardCounts,
+                                    isSearchPresented: $model.isShelfSearchPresented,
+                                    searchQuery: $model.shelfSearchQuery,
+                                    onOpenDocument: { doc in
+                                        model.openDocumentInReader(document: doc)
+                                    },
+                                    onImportDocument: {
+                                        model.openDocumentPicker(attachToTopic: false)
+                                    },
+                                    onImportURLs: { urls in model.openOrImportFiles(urls: urls) },
+                                    onDeleteDocument: { doc in
+                                        model.deleteDocument(doc)
+                                    },
+                                    onRenameDocument: { doc, newTitle in
+                                        model.renameDocument(doc, newTitle: newTitle)
+                                    },
+                                    onCreateFolder: { name, parentID in
+                                        model.createFolder(name: name, parentId: parentID)
+                                    },
+                                    onRenameFolder: { id, name in
+                                        model.renameFolder(id: id, newName: name)
+                                    },
+                                    onDeleteFolder: { id in
+                                        model.deleteFolder(id: id)
+                                    },
+                                    onMoveDocument: { doc, folderID in
+                                        model.moveDocument(doc, to: folderID)
+                                    },
+                                    moveLibraries: libraryManager.libraries.filter {
+                                        !libraryManager.isLibrary(entry: $0, matchesPath: model.activeDatabaseURL?.path ?? "")
+                                    },
+                                    onMoveToLibrary: { ids, library in
+                                        try await model.moveDocuments(ids, to: library)
+                                    },
+                                    onMoveFolder: { folder, parentID in
+                                        model.moveFolder(folder, to: parentID)
+                                    },
+                                    onAddToStudy: { docs, topicID, newTitle in
+                                        model.addDocumentsToStudy(documents: docs, targetTopicID: topicID, newTopicTitle: newTitle)
+                                    },
+                                    onExportDocumentMarginPkg: { doc in
+                                        model.exportDocumentAsMarginPkg(document: doc)
+                                    },
+                                    onExportFolderMarginPkg: { folder in
+                                        model.exportFolderAsMarginPkg(folder: folder)
+                                    },
+                                    onManageLibraries: {
+                                        model.isShowingManageLibraries = true
+                                    },
+                                    onImportHighlights: { doc in
+                                        model.importPDFHighlightsManually(for: doc)
+                                    }
+                                )
+                            case .study:
+                                StudyNotebooksView(
+                                    topics: model.topics,
+                                    documents: model.documents,
+                                    database: model.database,
+                                    cardCounts: model.cardCounts,
+                                    isSearchPresented: $model.isShelfSearchPresented,
+                                    searchQuery: $model.shelfSearchQuery,
+                                    onOpenTopic: { topic in
+                                        model.enterStudyWorkspace(topic: topic)
+                                    },
+                                    onCreateTopic: {
+                                        model.createTopic()
+                                    },
+                                    onDeleteTopic: { topic in
+                                        do { try model.deleteNotebooks(NotebookRemoval(topics: [topic], counts: model.cardCounts)) }
+                                        catch { model.databaseErrorMessage = error.localizedDescription }
+                                    },
+                                    onRenameTopic: { topic, newTitle in
+                                        model.renameTopic(topic, newTitle: newTitle)
+                                    },
+                                    onDeleteSelection: model.deleteNotebooks
+                                )
+                            case .notes:
+                                ZettelPage(model: model, isSearchPresented: $model.isShelfSearchPresented,
+                                           searchQuery: $model.shelfSearchQuery)
+                            case .review:
+                                ReviewDecksView(
+                                    decks: model.reviewDecks, customDecks: model.customDecks,
+                                    topics: model.topics, database: model.database,
+                                    isSearchPresented: $model.isShelfSearchPresented,
+                                    searchQuery: $model.shelfSearchQuery,
+                                    onStartReview: model.startReviewForDeck,
+                                    onOpenTopic: model.enterStudyWorkspace,
+                                    onChange: model.reloadLibrary
+                                )
+                                .environment(\.reviewWorkspace, model.zettel)
+                                .environment(\.zettelNavigation, model.zettelNavigation)
+                                .onAppear { model.reloadLibrary() }
+                            case .reference:
+                                ReferencePage(workspace: model.referenceWorkspace, model: model, search: $model.shelfSearchQuery)
+                                    .environment(\.zettelNavigation, model.zettelNavigation)
+                            }
                         }
                     }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
                 if model.isOpeningDatabase || model.isImportingMarginNote || model.isExportingDocument || model.isExportingOrg || model.pdfUpdateStatus != nil {
