@@ -4,6 +4,10 @@ Open `iOS/MarginGraph.xcodeproj` in Xcode and choose the MarginGraph scheme.
 The app targets iOS and iPadOS 17 or later. Select your development team for
 device builds. The Mac app still builds through Swift Package Manager.
 
+Both the library and Study windows hide the status bar, including in
+full-screen editors. Toolbars still respect the iPhone camera cutout and
+landscape insets. The system can temporarily reveal its own controls.
+
 ## OpenCloud libraries
 
 Connect once per device to the same WebDAV root as the Mac. The built-in

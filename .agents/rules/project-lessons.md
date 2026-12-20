@@ -5510,3 +5510,7 @@ Keep the outer viewport bounded and scrollable. Give rows minimum heights so sca
 ### Mobile cloud defaults and legacy retirement
 
 Resolve a mobile default from the server’s list of named folders before starting a sync engine. An old root subscriptions file may exist without space.json. Never run that root writer while checking for main, copy root selections into main, or redirect testing. Preserve explicit named choices and keep the picker usable when main is absent. Root (Legacy) consists of direct DAV files and shares its parent with every named library. Never delete the parent folder.
+
+### Hide the mobile status bar across every window
+
+Use the app-wide Info.plist setting for status bar visibility so opening a full-screen editor or leaving a book cannot restore the clock. Apply the overlay preference to both window roots. Keep the reader’s page layout independent of that preference. Preserve camera, keyboard and landscape insets for interactive controls. Inspect the shelf, cloud panel and rotating library menu on both iPhone and iPad.

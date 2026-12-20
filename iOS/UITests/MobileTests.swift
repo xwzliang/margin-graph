@@ -28,6 +28,7 @@ final class MobileTests: XCTestCase {
       XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, name)
     }
     XCTAssertTrue(app.buttons["book-Field notes"].firstMatch.waitForExistence(timeout: 12))
+    XCTAssertFalse(app.statusBars.firstMatch.exists)
     captureNotebookShelf("Document shelf")
     app.typeKey(.command, modifierFlags: [])
     tab("2", "Study")
@@ -1839,6 +1840,7 @@ extension MobileTests {
     XCTAssertTrue(title.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertTrue(app.frame.contains(title.frame))
     XCTAssertTrue(app.buttons["Sync to Cloud"].isHittable)
+    XCTAssertFalse(app.statusBars.firstMatch.exists)
     captureNotebookShelf("Default cloud library")
     app.buttons["Switch…"].tap()
     XCTAssertTrue(app.buttons["testing"].waitForExistence(timeout: 5))
@@ -7477,6 +7479,7 @@ extension MobileTests {
       XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: app)],
                                     timeout: 6), .completed, panel.debugDescription)
       XCTAssertGreaterThanOrEqual(item.frame.height, 44)
+      XCTAssertFalse(app.statusBars.firstMatch.exists)
       XCTAssertEqual(panel.frame.width + 12, min(335, app.frame.width - 16), accuracy: 1)
       if landscape {
         XCTAssertEqual(panel.frame.minX - 6, sidebar.maxX + 6, accuracy: 1)

@@ -1879,8 +1879,6 @@ struct Reader: View {
         }
       }
         .ignoresSafeArea(.container, edges: edgeToEdge ? .vertical : .bottom)
-        .statusBarHidden(edgeToEdge)
-        .persistentSystemOverlays(edgeToEdge ? .hidden : .automatic)
         .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.headerBarBackground)
     }
     .disabled(fullScreenVideo)

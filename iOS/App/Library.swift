@@ -71,6 +71,7 @@ struct MobileApp: App {
   private func root(_ window: NotebookWindow?) -> some View {
     Shelf(window: window).environmentObject(store).tint(MarginNoteTheme.Notes.teal)
       .preferredColorScheme(MarginNoteTheme.testAppearance)
+      .persistentSystemOverlays(.hidden)
       .task { if store.db == nil { store.start() } }
       .task(id: "\(store.db.map { ObjectIdentifier($0) }.debugDescription)-\(store.busy)-\(phase)-\(store.library.name)") {
         guard phase == .active, !store.busy else { return }
