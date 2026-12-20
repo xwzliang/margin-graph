@@ -10,6 +10,69 @@ final class ZettelWorkspaceTests: XCTestCase {
         return try ZettelWorkspaceStore(database: Database(inMemory: true), media: MediaStorage(directoryURL: root))
     }
 
+    func testSplitKeepsUnsavedDraftWhileSwitchingAndRefreshingReferences() async throws {
+        let store = try workspace()
+        let topic = Topic(title: "River surveys")
+        try store.database.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id, title: "Counts", highlightText: "Thirty birds")
+        try store.database.insertCard(card)
+        let source = ZettelNote(kind: .literature, title: "候鸟迁徙 🚀", body: "A passage", citationKey: "River")
+        try store.database.saveZettelNote(source)
+        store.show(.existing(source))
+        store.pin(.note(source))
+        let draft = try XCTUnwrap(store.draft)
+        XCTAssertEqual(draft.note.kind, .permanent)
+        XCTAssertNil(draft.saved)
+        draft.note.body = "Unsaved"
+        draft.newTag = "flock"
+        draft.previewing = true
+        store.insertReference()
+        XCTAssertFalse(draft.previewing)
+        XCTAssertEqual(draft.note.body, "Unsaved\n" + source.orgLink)
+        await store.pinLink(card.id).value
+        XCTAssertEqual(store.reference?.study?.card.highlightText, "Thirty birds")
+        card.highlightText = "Forty birds"
+        try store.database.updateCard(card)
+        await store.refreshReference()
+        XCTAssertEqual(store.reference?.study?.card.highlightText, "Forty birds")
+        store.insertReference()
+        XCTAssertEqual(ZettelLinkSyntax.references(in: draft.note.body).compactMap(\.targetId), [source.id, card.id])
+        let pending = store.pinLink(source.id)
+        store.closeReference()
+        await pending.value
+        XCTAssertNil(store.reference)
+        XCTAssertTrue(draft === store.draft)
+        XCTAssertEqual(draft.newTag, "flock")
+        XCTAssertFalse(store.confirmingDiscard)
+        XCTAssertEqual(try store.database.getZettelNote(id: source.id)?.body, "A passage")
+    }
+
+    func testPinningDirtyNoteShowsSavedTextWithoutSelfLinkOrDiscard() async throws {
+        let store = try workspace()
+        let source = try store.capture("First draft")
+        store.show(.existing(source))
+        let draft = try XCTUnwrap(store.draft)
+        draft.note.body = "Work in progress"
+        store.pin(.note(source))
+        store.insertReference()
+        XCTAssertTrue(store.draft === draft)
+        XCTAssertEqual(draft.note.body, "Work in progress")
+        XCTAssertEqual(store.reference?.note.body, "First draft")
+        try store.database.deleteZettelNote(id: source.id)
+        await store.refreshReference()
+        XCTAssertNil(store.reference)
+        XCTAssertTrue(store.draft === draft)
+    }
+
+    func testSplitClampsDividerWithoutChangingPreferredFraction() {
+        for width in [NoteSplitLayout.minimum, 700, 1024, 1400] {
+            let layout = NoteSplitLayout(width: width, fraction: 0.55)
+            XCTAssertGreaterThanOrEqual(layout.clamped(-100), 272)
+            XCTAssertGreaterThanOrEqual(width - layout.clamped(5000) - NoteSplitLayout.divider, 364)
+            XCTAssertEqual(layout.left, min(width - 376, width * 0.55))
+        }
+    }
+
     func testShelfShortcutOrder() {
         let tabs = MainNavigationTab.allCases
         XCTAssertEqual(tabs, [.document, .study, .notes, .review, .reference])

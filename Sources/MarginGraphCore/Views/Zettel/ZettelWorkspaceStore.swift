@@ -130,6 +130,9 @@ public final class ZettelWorkspaceStore {
     let media: MediaStorage
     private(set) var mode = ZettelMode.fleeting
     private(set) var draft: ZettelDraft?
+    private(set) var reference: ZettelListItem?
+    var referenceFraction: CGFloat = 0.43
+    @ObservationIgnored private var pinning: Task<Void, Never>?
     private(set) var notes: [ZettelNote] = []
     private(set) var excerpts: [FleetingExcerptItem] = []
     private(set) var nextExcerpt: Int?
@@ -217,6 +220,7 @@ public final class ZettelWorkspaceStore {
     }
 
     deinit {
+        pinning?.cancel()
         loading?.cancel()
         excerptTask?.cancel()
         preparing?.cancel()
@@ -331,6 +335,7 @@ public final class ZettelWorkspaceStore {
     }
 
     func suspendReads() {
+        pinning?.cancel()
         loading?.cancel()
         loading = nil
         stopExcerptRead()
@@ -443,6 +448,61 @@ public final class ZettelWorkspaceStore {
         }
     }
 
+    func pin(_ item: ZettelListItem) {
+        pinning?.cancel()
+        cancelPreparation()
+        inspector = false
+        showingActions = false
+        reference = item
+        if draft == nil || (draft?.id == item.note.id && draft?.hasChanges == false) {
+            presentNew(.permanent)
+        }
+    }
+
+    func closeReference() {
+        pinning?.cancel()
+        reference = nil
+    }
+
+    func follow(_ id: UUID) {
+        if NoteSplitLayout.optionClick { pinLink(id) }
+        else { open(id) }
+    }
+
+    @discardableResult
+    func pinLink(_ id: UUID) -> Task<Void, Never> {
+        pinning?.cancel()
+        let task = Task { [weak self, database] in
+            do {
+                let item = try await database.zettelRead { try $0.workspaceItem(id) }
+                guard !Task.isCancelled, let self else { return }
+                if let item { pin(item) }
+                else { self.error = "This note is unavailable in the current library." }
+            } catch {
+                if !Task.isCancelled { self?.error = error.localizedDescription }
+            }
+        }
+        pinning = task
+        return task
+    }
+
+    func refreshReference() async {
+        guard let item = reference else { return }
+        do {
+            let updated = try await database.zettelRead { try $0.workspaceItem(item.note.id) }
+            guard !Task.isCancelled, reference?.id == item.id else { return }
+            reference = updated
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    func insertReference() {
+        guard let reference, let draft, draft.id != reference.note.id else { return }
+        draft.previewing = false
+        draft.append(reference.referenceLink)
+    }
+
     func presentNew(_ kind: ZettelNoteKind) {
         present(ZettelNote(kind: kind), saved: false)
     }
@@ -520,8 +580,7 @@ public final class ZettelWorkspaceStore {
         preparing = Task { [weak self, database] in
             do {
                 let item = try await database.zettelRead { db -> ZettelListItem in
-                    if let note = try db.getZettelNote(id: id) { return .note(note) }
-                    if let study = try db.studyItems(ids: [id.uuidString]).first { return .study(study) }
+                    if let item = try db.workspaceItem(id) { return item }
                     throw ZettelValidationError(message: "This note is unavailable in the current library.")
                 }
                 guard !Task.isCancelled, let self else { return }
@@ -795,5 +854,18 @@ public final class ZettelWorkspaceStore {
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription; refresh() }
         }
+    }
+}
+
+private extension Database {
+    func workspaceItem(_ id: UUID) throws -> ZettelListItem? {
+        if let note = try getZettelNote(id: id) { return .note(note) }
+        return try studyItems(ids: [id.uuidString]).first.map(ZettelListItem.study)
+    }
+}
+
+extension ZettelListItem {
+    var referenceLink: String {
+        ZettelLinkSyntax.orgLink(id: note.id, label: ZettelRowPreview(self).title)
     }
 }

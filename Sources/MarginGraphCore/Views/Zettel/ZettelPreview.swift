@@ -106,7 +106,7 @@ struct ZettelPreview: View {
         .padding(10)
         .environment(\.openURL, OpenURLAction { url in
             if url.scheme == "margin-graph", let id = UUID(uuidString: url.lastPathComponent) {
-                if let navigate { navigate(id) } else { store.open(id) }
+                if let navigate { navigate(id) } else { store.follow(id) }
                 return .handled
             }
             return ["https", "http"].contains(url.scheme?.lowercased()) ? .systemAction : .discarded

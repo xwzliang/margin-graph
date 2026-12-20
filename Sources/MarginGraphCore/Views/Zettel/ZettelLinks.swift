@@ -81,7 +81,7 @@ struct ZettelInspector: View {
                     ForEach(rows) { row in
                         Button {
                             if drawer { store.inspector = false }
-                            store.open(row.id)
+                            store.follow(row.id)
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 Label(row.title, systemImage: row.icon)
@@ -198,7 +198,7 @@ struct ZettelAttachments: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(links) { link in
                 Button {
-                    if let id = link.reference.targetId { store.open(id) }
+                    if let id = link.reference.targetId { store.follow(id) }
                     else { openURL(link.reference.url) }
                 } label: {
                     HStack(spacing: 10) {

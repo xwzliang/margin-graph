@@ -5542,3 +5542,14 @@ For iOS autocomplete tests, exercise the actual priority UIKeyCommand actions in
 Use distinct SwiftUI identities for a suggested mention and a backlink in one LazyVStack. Linking moves the same source UUID between those sections. Reusing the ID can leave a stale Link button where a backlink should be, including after Undo. Exercise this transition while Backlinks is selected. Recheck source and target revisions inside the write transaction and keep quotation text and rich comment runs intact.
 
 Compute the local graph from an immutable snapshot. Walk edges in both directions for distance, retain original directed edges between visible nodes, and send only the resulting subgraph to WebKit. Keep the full index for changing depth or choosing another center without reopening SQLite.
+
+### Reading beside a Notes draft
+
+- Read Option from the current AppKit mouse event when invoking a row or link.
+  Global modifier state can already differ when SwiftUI calls the action.
+  Verify both paths with an unsaved draft. Ordinary navigation can trigger a
+  discard prompt, while pinning must leave the same draft in place.
+- Own the pinned snapshot and split fraction in the library workspace, outside
+  the compact and wide view branches. Refresh a saved reference independently
+  of the editor. Keep drag feedback local to the divider until release and
+  restrict its expanded hit area to the center handle.

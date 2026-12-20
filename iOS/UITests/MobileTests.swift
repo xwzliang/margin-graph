@@ -13895,3 +13895,60 @@ extension MobileTests {
     }
   }
 }
+
+extension MobileTests {
+  func testNoteSplit() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let app = XCUIApplication()
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 6), label + app.debugDescription)
+      XCTAssertTrue(app.frame.contains(button.frame) && button.isHittable, label + app.debugDescription)
+      button.tap()
+    }
+    for mode in ["light", "dark"] {
+      device.orientation = .portrait
+      app.launchArguments = ["-isolatedStudyTest", "-sampleMapBranch", "-validSampleTitle",
+                             "-sampleZettelConnections", "-TestAppearance", mode]
+      app.launch()
+      XCTAssertTrue(app.buttons["book-Field notes"].firstMatch.waitForExistence(timeout: 12))
+      tap("library-Notes")
+      tap("Literature")
+      app.buttons.matching(NSPredicate(format: "label CONTAINS 'River surveys'")).firstMatch.tap()
+      tap("More Actions")
+      tap("Open in Split View")
+      let title = app.textFields["Abstract"].firstMatch
+      XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+      title.tap()
+      let abstract = "Seasons determine local river levels"
+      title.typeText(abstract)
+      if !pad {
+        tap("Read reference")
+        XCTAssertTrue(app.staticTexts["River2026"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+        captureNotebookShelf(mode + " split compact reference")
+        tap("Done")
+      }
+      tap("Insert Reference Link")
+      let detail = app.textViews["Detail"].firstMatch
+      func verify() {
+        XCTAssertTrue(detail.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(title.value as? String, abstract)
+        XCTAssertTrue((detail.value as? String)?.contains("][River surveys reveal seasonal change]]") == true,
+                      app.debugDescription)
+      }
+      verify()
+      captureNotebookShelf(mode + " split portrait")
+      device.orientation = .landscapeLeft
+      XCTAssertTrue(app.staticTexts["River2026"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+      verify()
+      captureNotebookShelf(mode + " split landscape")
+      device.orientation = .portrait
+      verify()
+      tap("Close Reference")
+      verify()
+      app.terminate()
+    }
+  }
+}

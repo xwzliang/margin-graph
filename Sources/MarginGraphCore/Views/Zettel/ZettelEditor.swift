@@ -214,6 +214,11 @@ struct ZettelEditor: View {
                     }
                 }
             }
+            if let saved = draft.saved {
+                action("Open in Split View", "rectangle.split.2x1") {
+                    store.pin(draft.study.map(ZettelListItem.study) ?? .note(saved))
+                }
+            }
             if draft.saved?.canReview == true || draft.study != nil {
                 action("Focus in Graph", "point.3.connected.trianglepath.dotted") { store.focusInGraph(draft.id) }
             }

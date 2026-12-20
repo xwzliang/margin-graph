@@ -39,8 +39,9 @@ public struct ZettelWorkspace: View {
     public var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
-            let compact = width < 640
-            let splitInspector = width >= 930
+            let pinned = store.reference != nil && store.draft != nil
+            let compact = width < (pinned ? NoteSplitLayout.minimum + 301 : 640)
+            let splitInspector = width >= (pinned ? NoteSplitLayout.minimum + 562 : 930)
             VStack(spacing: 0) {
                 if !compact || store.draft == nil || searchFocused || browsing {
                     header(compact: compact, width: width)
@@ -51,12 +52,14 @@ public struct ZettelWorkspace: View {
                     // Keep compact editing in this tab. A pushed destination can outlive the
                     // shelf underneath it when a citation switches to Reference.
                     if store.draft == nil || searchFocused || browsing { sidebar }
-                    else { editor(compact: true, splitInspector: false) }
+                    else { ZettelSplit(store: store) { editor(compact: true, splitInspector: false) } }
                 } else {
                     HStack(spacing: 0) {
                         sidebar.frame(width: min(300, width * 0.38))
                         MarginNoteTheme.separatorColor.frame(width: 1)
-                        editor(compact: false, splitInspector: splitInspector)
+                        ZettelSplit(store: store) {
+                            editor(compact: false, splitInspector: splitInspector)
+                        }
                         if splitInspector, store.inspector, store.supportsInspector, let draft = store.draft {
                             MarginNoteTheme.separatorColor.frame(width: 1)
                             ZettelInspector(store: store, draft: draft)
@@ -79,17 +82,26 @@ public struct ZettelWorkspace: View {
                         let width = min(200, max(0, proxy.size.width - 16))
                         ZStack(alignment: .topLeading) {
                             Color.black.opacity(0.001).onTapGesture { self.contextItem = nil }
-                            Button(role: .destructive) {
-                                deleting = contextItem
-                                self.contextItem = nil
-                            } label: {
-                                Label(contextItem.study == nil ? "Delete Note" : "Delete Study Card", systemImage: "trash")
-                                    .frame(width: width, height: 44).contentShape(Rectangle())
-                            }.buttonStyle(.plain).foregroundStyle(.red)
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                                .shadow(radius: 4)
-                                .offset(x: min(max(8, row.midX - width / 2), proxy.size.width - width - 8),
-                                        y: max(8, min(row.midY, proxy.size.height - 52)))
+                            VStack(spacing: 0) {
+                                Button {
+                                    self.contextItem = nil
+                                    pin(contextItem)
+                                } label: {
+                                    Label("Open in Split View", systemImage: "rectangle.split.2x1")
+                                        .frame(width: width, height: 44).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                Button(role: .destructive) {
+                                    deleting = contextItem
+                                    self.contextItem = nil
+                                } label: {
+                                    Label(contextItem.study == nil ? "Delete Note" : "Delete Study Card", systemImage: "trash")
+                                        .frame(width: width, height: 44).contentShape(Rectangle())
+                                }.buttonStyle(.plain).foregroundStyle(.red)
+                            }
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                            .shadow(radius: 4)
+                            .offset(x: min(max(8, row.midX - width / 2), proxy.size.width - width - 8),
+                                    y: max(8, min(row.midY, proxy.size.height - 96)))
                         }
                         .background {
                             Button("Dismiss") { self.contextItem = nil }
@@ -170,6 +182,7 @@ public struct ZettelWorkspace: View {
         #else
         .preference(key: WorkspaceDismissal.self, value: dismissOverlay)
         #endif
+        .task(id: store.graphRevision) { await store.refreshReference() }
         .onAppear { store.refresh(afterSync: true) }
         .onDisappear { store.cancelPreparation(); store.suspendReads(); store.flushFleeting() }
         .onChange(of: scenePhase) { _, phase in
@@ -302,8 +315,15 @@ public struct ZettelWorkspace: View {
         }
     }
 
+    private func pin(_ item: ZettelListItem) {
+        searchFocused = false
+        browsing = false
+        store.pin(item)
+    }
+
     private func closeEditor() {
-        store.choose(store.mode, project: store.projectID)
+        if store.reference != nil { browsing = true }
+        else { store.choose(store.mode, project: store.projectID) }
     }
 
     @ViewBuilder private func editor(compact: Bool, splitInspector: Bool) -> some View {
@@ -526,6 +546,7 @@ public struct ZettelWorkspace: View {
                 // A simultaneous long press can also send Button's release.
                 guard contextItem == nil else { return }
                 #endif
+                if NoteSplitLayout.optionClick { pin(item); return }
                 searchFocused = false
                 browsing = false
                 if let study { store.editStudy(study) } else { store.show(.existing(note)) }
