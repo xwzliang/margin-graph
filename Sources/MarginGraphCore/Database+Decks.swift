@@ -166,14 +166,12 @@ public extension Database {
     }
 
     func dueCardsForDeck(deckId: UUID, date: Date = Date()) throws -> [NoteCard] {
-        let cards = try cardsForDeck(deckId: deckId)
-        let reviews = Dictionary(
-            uniqueKeysWithValues: try dueReviewItems(asOf: .distantFuture).map { ($0.cardId, $0) }
-        )
-        return cards.filter { card in
-            guard let review = reviews[card.id] else { return true }
-            return review.dueDate <= date
-        }
+        try cards(sql: """
+            SELECT c.* FROM cards c JOIN deck_cards dc ON dc.card_id=c.id
+            LEFT JOIN review_items r ON r.card_id=c.id
+            WHERE dc.deck_id=? AND (r.due_date IS NULL OR r.due_date<=CAST(? AS REAL))
+            ORDER BY dc.created_at
+            """, values: [deckId.uuidString, String(date.timeIntervalSince1970)])
     }
 
     func deckCardCounts() throws -> [UUID: Int] {
@@ -189,13 +187,19 @@ public extension Database {
     }
 
     func dueDeckCardCounts(date: Date = Date()) throws -> [UUID: Int] {
-        let decks = try allDecks()
-        var result: [UUID: Int] = [:]
-        for deck in decks {
-            let due = try dueCardsForDeck(deckId: deck.id, date: date)
-            result[deck.id] = due.count
+        try withStatement("""
+            SELECT d.id, count(CASE WHEN r.due_date IS NULL OR r.due_date<=? THEN c.id END)
+            FROM card_decks d LEFT JOIN deck_cards dc ON d.id=dc.deck_id
+            LEFT JOIN cards c ON c.id=dc.card_id LEFT JOIN review_items r ON r.card_id=c.id
+            GROUP BY d.id
+            """) { stmt in
+            bind(date.timeIntervalSince1970, to: 1, in: stmt)
+            var counts: [UUID: Int] = [:]
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let id = text(stmt, 0).flatMap(UUID.init(uuidString:)) { counts[id] = int(stmt, 1) ?? 0 }
+            }
+            return counts
         }
-        return result
     }
 
     func recordDeckReview(id: UUID, date: Date = Date()) throws {

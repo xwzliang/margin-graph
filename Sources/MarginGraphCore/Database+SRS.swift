@@ -25,24 +25,29 @@ public extension Database {
     }
 
     func reviewItem(cardId: UUID) throws -> ReviewItem? {
-        try withStatement("SELECT card_id,ease_factor,interval_days,repetitions,due_date,last_reviewed FROM review_items WHERE card_id = ?") { statement in
+        try withStatement("SELECT * FROM review_items WHERE card_id = ?") { statement in
             bind(cardId.uuidString, to: 1, in: statement)
             switch sqlite3_step(statement) {
             case SQLITE_DONE: return nil
-            case SQLITE_ROW: return decodeReviewItem(statement)
+            case SQLITE_ROW: return try decodeReviewItem(statement)
             default: throw DatabaseError.sqlite("Could not read the review schedule.")
             }
         }
     }
 
-    internal func decodeReviewItem(_ statement: OpaquePointer) -> ReviewItem? {
+    internal func decodeReviewItem(_ statement: OpaquePointer) throws -> ReviewItem? {
         guard let id = text(statement, 0).flatMap(UUID.init(uuidString:)) else { return nil }
-        return ReviewItem(
+        var item = ReviewItem(
             cardId: id, easeFactor: double(statement, 1) ?? 2.5,
             intervalDays: int(statement, 2) ?? 0, repetitions: int(statement, 3) ?? 0,
             dueDate: Date(timeIntervalSince1970: double(statement, 4) ?? 0),
             lastReviewed: double(statement, 5).map(Date.init(timeIntervalSince1970:))
         )
+        if sqlite3_column_count(statement) > 6, let data = text(statement, 6) {
+            item.memory = try JSONDecoder().decode(ReviewMemory.self, from: Data(data.utf8))
+            try item.validateSchedule()
+        }
+        return item
     }
 
     func dueCardsForTopic(id: UUID, date: Date = Date()) throws -> [NoteCard] {
@@ -67,12 +72,14 @@ public extension Database {
     }
 
     @discardableResult
-    func recordCardReview(id: UUID, quality: Int) throws -> ReviewItem {
-        guard try getCard(id: id) != nil else {
+    func recordCardReview(id: UUID, quality: Int, deck: UUID? = nil, at date: Date = Date()) throws -> ReviewItem {
+        guard let card = try getCard(id: id) else {
             throw DatabaseError.sqlite("Card not found: \(id.uuidString)")
         }
         let current = try reviewItem(cardId: id) ?? ReviewItem(cardId: id)
-        let updated = SRSEngine.calculate(item: current, quality: quality)
+        guard !current.paused(at: date) else { throw CloudError.changed }
+        let scope = deck.map { CloudID(.deck, $0) } ?? CloudID(.notebook, card.topicId)
+        let updated = try current.scheduled(quality, using: reviewScheduler(scope), at: date)
         try insertReviewItem(updated)
         return updated
     }

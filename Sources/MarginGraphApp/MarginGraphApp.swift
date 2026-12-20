@@ -187,6 +187,7 @@ final class AppModel: ObservableObject {
     @Published var deckCardCounts: [UUID: Int] = [:]
     @Published var dueDeckCounts: [UUID: Int] = [:]
     @Published var cardForAddToDeck: NoteCard? = nil
+    var activeReviewDeckID: UUID?
     @Published var activeReviewCards: [NoteCard] = []
     @Published var activeReviewDocuments: [Document] = []
     @Published var isReviewPresented = false
@@ -3008,6 +3009,7 @@ final class AppModel: ObservableObject {
             try? database.recordDeckReview(id: topicID, date: Date())
             reloadLibrary()
         }
+        activeReviewDeckID = nil
         activeReviewCards = dueFlashcards
         activeReviewDocuments = studyDocuments
         isReviewPresented = true
@@ -3019,11 +3021,13 @@ final class AppModel: ObservableObject {
                 let now = Date()
                 if let id = deck.deckId {
                     return try deck.beginShelfReview(due: database.dueCardsForDeck(deckId: id, date: now),
-                                                     all: database.cardsForDeck(deckId: id), database: database, now: now)
+                                                     all: database.availableForEarlyReview(database.cardsForDeck(deckId: id), now: now),
+                                                     database: database, now: now)
                 }
                 guard let id = deck.topicId else { throw DatabaseError.sqlite("Missing review notebook.") }
                 return try deck.beginShelfReview(due: database.dueCardsForTopic(id: id, date: now),
-                                                 all: database.cardsForTopic(id: id), database: database, now: now)
+                                                 all: database.availableForEarlyReview(database.cardsForTopic(id: id), now: now),
+                                                     database: database, now: now)
             }
             reloadLibrary()
             guard !queue.isEmpty else { return }
@@ -3034,6 +3038,7 @@ final class AppModel: ObservableObject {
                 let md5s = Set(queue.compactMap { $0.bookMD5 })
                 activeReviewDocuments = documents.filter { md5s.contains($0.md5) }
             }
+            activeReviewDeckID = deck.deckId
             activeReviewCards = queue
             isReviewPresented = true
         } catch {
@@ -4252,7 +4257,7 @@ struct MarginGraphApp: App {
             }
             .sheet(isPresented: $model.isReviewPresented) {
                 FlashcardReviewView(
-                    cards: model.activeReviewCards,
+                    cards: model.activeReviewCards, deck: model.activeReviewDeckID,
                     documents: model.activeReviewDocuments.isEmpty ? model.studyDocuments : model.activeReviewDocuments,
                     database: model.database,
                     mediaStorage: model.mediaStorage,

@@ -31,6 +31,9 @@ struct TitleValidationHint: View {
 public struct CardEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
+    #if os(iOS)
+    @State private var formattedDraft: NoteDraft?
+    #endif
     @State private var completion = InlineCompletion()
     private let database: Database?
     private let media: MediaStorage?
@@ -154,7 +157,19 @@ public struct CardEditorSheet: View {
                             plainNotes
                         }
                         #else
-                        plainNotes
+                        if let database, richComments != nil {
+                            if let draft = formattedDraft, !draft.readOnly {
+                                NoteSurface(draft: draft, completion: completion, database: database) { notesText = $0 }
+                                    .frame(height: CardEditorLayout.richCommentHeight)
+                                    .completionSource()
+                            } else {
+                                NotePreview(card: card).onAppear {
+                                    if formattedDraft == nil { formattedDraft = NoteDraft(card: card) }
+                                }
+                            }
+                        } else {
+                            plainNotes
+                        }
                         #endif
                         TechnicalCommentPreview(source: notesText)
                     }
@@ -236,6 +251,9 @@ public struct CardEditorSheet: View {
         updated.tags = CardEditorTags.adding(newTagText, to: tags, commaSeparated: false)
         updated.updatedAt = Date()
         do {
+            #if os(iOS)
+            try formattedDraft?.apply(to: &updated)
+            #endif
             try onSave(updated)
             dismiss()
         } catch {

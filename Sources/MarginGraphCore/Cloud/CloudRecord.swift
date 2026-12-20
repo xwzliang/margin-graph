@@ -98,11 +98,50 @@ struct CloudRecord: Codable, Equatable, Sendable {
     init(_ doc: Automerge.Document) throws {
         for (key, value) in try doc.mapEntries(obj: .ROOT) {
             switch value {
-            case .Scalar(.Bytes(let bytes)): fields[key] = bytes
+            case .Scalar(.Bytes(let bytes)):
+                fields[key] = bytes
+                if key.hasPrefix("review.") || key.hasPrefix("zettelReview.") || key.hasPrefix("scheduler.") {
+                    let versions = try doc.getAll(obj: .ROOT, key: key)
+                    if versions.count > 1 {
+                        let candidates = try versions.map { value -> Data in
+                            guard case .Scalar(.Bytes(let data)) = value else { throw CloudError.changed }
+                            return data
+                        }
+                        fields[key] = try Self.resolveReview(key, candidates)
+                    }
+                }
             case .Object(let obj, .Text): try set(doc.text(obj: obj), key)
             default: throw CloudError.invalid("Unsupported cloud field format.")
             }
         }
+    }
+
+    // Preserve concurrent grades, but never splice two devices' intervals
+    // and memory parameters together. Break timestamp ties by canonical bytes.
+    static func resolveReview(_ key: String, _ candidates: [Data]) throws -> Data {
+        let ordered = candidates.sorted { $0.lexicographicallyPrecedes($1) }
+        let decoder = JSONDecoder()
+        if key.hasPrefix("scheduler.") {
+            let settings = try ordered.map { try decoder.decode(ReviewPreference.self, from: $0) }
+            guard let winner = settings.max(by: { $0.updated < $1.updated }) else { throw CloudError.changed }
+            return try encode(winner)
+        }
+        let schedules = try ordered.map { try decoder.decode(ReviewItem.self, from: $0) }
+        func modified(_ value: ReviewItem) -> Date { value.memory?.changed ?? value.lastReviewed ?? .distantPast }
+        guard var latest = schedules.max(by: { modified($0) < modified($1) }) else { throw CloudError.changed }
+        var history = Set<ReviewMemory.Attempt>()
+        for item in schedules {
+            guard key == "review." + item.cardId.uuidString || key == "zettelReview." + item.cardId.uuidString
+            else { throw CloudError.changed }
+            try item.validateSchedule()
+            history.formUnion(item.memory?.attempts ?? [])
+        }
+        if !history.isEmpty {
+            var state = latest.memory ?? ReviewMemory(changed: modified(latest))
+            state.attempts = history.sorted { ($0.date, $0.quality) < ($1.date, $1.quality) }
+            latest.memory = state
+        }
+        return try encode(latest)
     }
 
     func apply(to doc: Automerge.Document, from old: CloudRecord) throws {

@@ -126,6 +126,8 @@ struct ReviewBrowser<Tools: View>: View {
     @State private var removal: Removal?
     @Environment(\.reviewWorkspace) private var workspace
     @State private var editingTags = false
+    @State private var statistics = false
+    @State private var revision = 0
 
     private struct Removal {
         let decks: [CardDeck]
@@ -201,9 +203,21 @@ struct ReviewBrowser<Tools: View>: View {
             }
         } tools: { tools() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let workspace, !selecting, !searching {
-                ZettelReviewDeck(store: workspace).id(ObjectIdentifier(workspace))
+            if !selecting, !searching {
+                VStack(spacing: 0) {
+                    Divider()
+                    Button { statistics = true } label: {
+                        Label("Review statistics", systemImage: "chart.bar")
+                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
+                    if let workspace {
+                        ZettelReviewDeck(store: workspace).id(ObjectIdentifier(workspace))
+                    }
+                }.background(MarginNoteTheme.Notes.paper).id(revision)
             }
+        }
+        .sheet(isPresented: $statistics, onDismiss: { revision += 1; tagsChanged() }) {
+            ReviewStatisticsView(database: database, items: items, custom: customDecks)
         }
         .sheet(isPresented: $editingTags) {
             ReviewTagEditor(database: database) {

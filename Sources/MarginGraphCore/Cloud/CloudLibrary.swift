@@ -124,12 +124,12 @@ struct CloudLibrary: Sendable {
     }
 
     // Never return a partial set of relationships on an interrupted read.
-    private func rows(_ sql: String, topic: UUID? = nil, visit: (OpaquePointer) -> Void) throws {
+    private func rows(_ sql: String, topic: UUID? = nil, visit: (OpaquePointer) throws -> Void) throws {
         try db.withStatement(sql) { row in
             if let topic { db.bind(topic.uuidString, to: 1, in: row) }
             while true {
                 switch sqlite3_step(row) {
-                case SQLITE_ROW: visit(row)
+                case SQLITE_ROW: try visit(row)
                 case SQLITE_DONE: return
                 default: throw DatabaseError.sqlite(String(cString: sqlite3_errmsg(sqlite3_db_handle(row))))
                 }
@@ -238,6 +238,11 @@ struct CloudLibrary: Sendable {
                  cached: [String: CloudFileStamp] = [:]) throws -> CloudSnapshot? {
         guard let entry = catalog[id] else { return nil }
         var snapshot = CloudSnapshot()
+        if [.notebook, .deck, .zettel].contains(id.kind) {
+            let settings = try db.reviewPreferences(for: id)
+            if let value = settings.library { try snapshot.record.set(value, "scheduler.library") }
+            if let value = settings.group { try snapshot.record.set(value, "scheduler.group") }
+        }
         for child in entry.includes { try snapshot.record.set(child, "include." + child.id) }
         switch id.kind {
         case .folder:
@@ -269,10 +274,10 @@ struct CloudLibrary: Sendable {
             let graph = (cards: try db.cardsForTopic(id: id.uuid), links: try db.linksForTopic(id: id.uuid))
             var reviews = [UUID: ReviewItem]()
             try rows("""
-                SELECT r.card_id,r.ease_factor,r.interval_days,r.repetitions,r.due_date,r.last_reviewed
+                SELECT r.*
                 FROM cards c JOIN review_items r ON r.card_id=c.id WHERE c.topic_id=?
                 """, topic: id.uuid) { row in
-                if let item = db.decodeReviewItem(row) { reviews[item.cardId] = item }
+                if let item = try db.decodeReviewItem(row) { reviews[item.cardId] = item }
             }
             for var card in graph.cards {
                 let key = card.id.uuidString

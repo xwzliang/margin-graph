@@ -115,3 +115,50 @@ struct ReviewCompletion: View {
         }.multilineTextAlignment(.center)
     }
 }
+
+struct ReviewActions: View {
+    let item: ReviewItem?
+    let label: String
+    let edit: () -> Void
+    let pause: (ReviewPause) -> Void
+
+    var body: some View {
+        VStack(spacing: 2) {
+            if let item, item.leech {
+                Text("Leech · \(item.memory?.lapses ?? 0) lapses").font(.caption.bold()).foregroundStyle(.orange)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 18) { editButton; pauses }
+                VStack(spacing: 0) { editButton; pauses }
+            }
+        }.font(.callout).buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal)
+    }
+
+    private var editButton: some View {
+        Button(action: edit) {
+            Text(item?.leech == true ? "Edit / Simplify" : label).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.keyboardShortcut("e", modifiers: [])
+    }
+
+    private var pauses: some View {
+        HStack(spacing: 18) {
+            Button { pause(.bury) } label: {
+                Text("Bury").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }.accessibilityHint("Hide until tomorrow")
+            Button { pause(.suspend) } label: {
+                Text("Suspend").frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityHint("Hide until resumed in Review statistics")
+        }
+    }
+}
+
+extension Database {
+    func editReviewedCard(_ original: NoteCard, _ updated: NoteCard) throws -> NoteCard {
+        try transaction(immediate: true) {
+            guard original.id == updated.id, try getCard(id: original.id) == original else { throw CloudError.changed }
+            try updateCard(updated)
+            guard let saved = try getCard(id: updated.id) else { throw CloudError.changed }
+            return saved
+        }
+    }
+}

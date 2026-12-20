@@ -20,6 +20,7 @@ enum StudyGroup: Hashable, Sendable {
 struct StudySchedule: Sendable {
   var ids: [UUID] = []
   var dates: [UUID: Date] = [:]
+  var paused: Set<UUID> = []
   var groups: [StudyGroup: [UUID]] = [:]
   var last: [UUID: Date] = [:]
   var dueCounts: [StudyGroup: Int] = [:]
@@ -35,7 +36,7 @@ struct StudySchedule: Sendable {
   }
   var upcoming: [Date: Int] {
     dates.values.reduce(into: [:]) { counts, date in
-      if date > now { counts[Calendar.current.startOfDay(for: date), default: 0] += 1 }
+      if date > now && date < .distantFuture { counts[Calendar.current.startOfDay(for: date), default: 0] += 1 }
     }
   }
 
@@ -107,7 +108,7 @@ struct StudySchedule: Sendable {
     } else {
       filter = ""
     }
-    try db.withStatement("SELECT r.card_id,r.due_date,r.last_reviewed FROM review_items r" + filter)
+    try db.withStatement("SELECT r.card_id,r.due_date,r.last_reviewed,json_extract(r.memory,'$.pausedUntil') FROM review_items r" + filter)
     { stmt in
       if let group = topic ?? deck { db.bind(group.uuidString, to: 1, in: stmt) }
       while true {
@@ -117,6 +118,9 @@ struct StudySchedule: Sendable {
             let seconds = db.double(stmt, 1)
           {
             let date = Date(timeIntervalSince1970: seconds)
+            if let until = db.double(stmt, 3), until > now.timeIntervalSinceReferenceDate {
+              result.paused.insert(id)
+            }
             result.dates[id] = date
             if date <= now && db.double(stmt, 2) != nil { result.previouslyReviewedDue += 1 }
           }
@@ -133,64 +137,6 @@ struct StudySchedule: Sendable {
   }
 }
 
-struct ReviewChange {
-  let grade: ReviewGrade
-  let before: ReviewItem?
-  let after: ReviewItem
-  let group: UUID
-  let previousVisit: Date?
-
-  private static func visit(_ group: UUID, db: Database) throws -> Date? {
-    try db.withStatement("SELECT last_reviewed FROM deck_reviews WHERE deck_id = ?") { stmt in
-      db.bind(group.uuidString, to: 1, in: stmt)
-      switch sqlite3_step(stmt) {
-      case SQLITE_DONE: return nil
-      case SQLITE_ROW: return db.double(stmt, 0).map(Date.init(timeIntervalSince1970:))
-      default: throw DatabaseError.sqlite("Could not read the last review date.")
-      }
-    }
-  }
-
-  static func apply(_ grade: ReviewGrade, card: UUID, group: UUID, db: Database) throws -> Self {
-    try db.transaction {
-      let before = try db.reviewItem(cardId: card)
-      let previous = try Self.visit(group, db: db)
-      let updated = try db.recordCardReview(id: card, quality: grade.rawValue)
-      try db.recordDeckReview(id: group, date: updated.lastReviewed ?? Date())
-      guard let after = try db.reviewItem(cardId: card) else {
-        throw DatabaseError.sqlite("Grade was not saved.")
-      }
-      return Self(grade: grade, before: before, after: after, group: group, previousVisit: previous)
-    }
-  }
-
-  func undo(_ db: Database) throws {
-    try db.transaction {
-      guard try db.reviewItem(cardId: after.cardId) == after,
-        try Self.visit(group, db: db) == after.lastReviewed
-      else {
-        throw DatabaseError.sqlite(
-          "This schedule changed in another review. Reopen Review to refresh.")
-      }
-      if let before {
-        try db.insertReviewItem(before)
-      } else {
-        try db.withStatement("DELETE FROM review_items WHERE card_id = ?") { stmt in
-          db.bind(after.cardId.uuidString, to: 1, in: stmt)
-          try db.requireDone(stmt)
-        }
-      }
-      if let previousVisit {
-        try db.recordDeckReview(id: group, date: previousVisit)
-      } else {
-        try db.withStatement("DELETE FROM deck_reviews WHERE deck_id = ?") { stmt in
-          db.bind(group.uuidString, to: 1, in: stmt)
-          try db.requireDone(stmt)
-        }
-      }
-    }
-  }
-}
 
 struct ReviewLibrary: View {
   @EnvironmentObject var store: Store
@@ -340,6 +286,8 @@ struct Review: View {
   @State private var changes: [ReviewChange] = []
   @State private var card: NoteCard?
   @State private var current: ReviewItem?
+  @State private var scheduler = ReviewScheduler.sm2
+  @State private var editing: NoteCard?
   @State private var revealed = false
   @State private var source: Document?
   @State private var error = ""
@@ -359,6 +307,7 @@ struct Review: View {
       throw DatabaseError.sqlite("Card unavailable. Reopen Review.")
     }
     current = try db.reviewItem(cardId: id) ?? ReviewItem(cardId: id)
+    scheduler = try db.reviewScheduler(deck.map { CloudID(.deck, $0) } ?? CloudID(.notebook, next.topicId))
     card = next
   }
   private func start(_ ids: [UUID], db: Database) {
@@ -373,13 +322,24 @@ struct Review: View {
     guard let db = store.db, let card, revealed, source == nil else { return }
     do {
       let change = try ReviewChange.apply(
-        rating, card: card.id, group: deck ?? card.topicId, db: db)
-      changes.append(change)
-      schedule?.dates[card.id] = change.after.dueDate
-      revealed = false
-      self.card = nil
-      try loadCard(queue.dropFirst(changes.count).first, db: db)
+        rating, card: card.id, group: deck ?? card.topicId, db: db, deck: deck)
+      try advance(change, db: db)
     } catch { self.error = error.localizedDescription }
+  }
+  private func pause(_ action: ReviewPause) {
+    guard let db = store.db, let card else { return }
+    do {
+      try advance(ReviewChange.pause(action, card: card.id, group: deck ?? card.topicId, db: db), db: db)
+    } catch { self.error = error.localizedDescription }
+  }
+  private func advance(_ change: ReviewChange, db: Database) throws {
+    guard let card else { return }
+    changes.append(change)
+    if change.grade == nil { schedule?.paused.insert(card.id) }
+    schedule?.dates[card.id] = change.after.dueDate
+    revealed = false
+    self.card = nil
+    try loadCard(queue.dropFirst(changes.count).first, db: db)
   }
   private func undo() {
     guard let db = store.db, let change = changes.last else { return }
@@ -387,8 +347,9 @@ struct Review: View {
       try change.undo(db)
       changes.removeLast()
       schedule?.dates[change.after.cardId] = change.before?.dueDate
+      schedule?.paused.remove(change.after.cardId)
       try loadCard(change.after.cardId, db: db)
-      revealed = true
+      revealed = change.grade != nil
     } catch { self.error = error.localizedDescription }
   }
   @Environment(\.dismiss) private var dismiss
@@ -459,16 +420,13 @@ struct Review: View {
   private func grades(_ current: ReviewItem) -> some View {
     ReviewGradeRow {
       ForEach(Array(ReviewGrade.allCases.enumerated()), id: \.element) { index, rating in
-        let days = SRSEngine.calculate(item: current, quality: rating.rawValue).intervalDays
+        let days = current.scheduled(rating.rawValue, using: scheduler, at: Date()).intervalDays
         let interval = days == 1 ? "1 day" : "\(days) days"
         Button(rating.title) { grade(rating) }
           .buttonStyle(ShelfButtonStyle(kind: .prominent, interval: interval, accent: MarginNoteTheme.Notes.teal))
           .accessibilityLabel(rating.title).accessibilityValue(interval)
           .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
       }
-    }.background {
-      Button("Grade good") { grade(.good) }.keyboardShortcut(.space, modifiers: [])
-        .frame(width: 0, height: 0).clipped().accessibilityHidden(true).allowsHitTesting(false)
     }
   }
 
@@ -486,6 +444,7 @@ struct Review: View {
         Spacer(minLength: 8)
         face(card).textSelection(.enabled).padding(.top, desktop ? 12 : 0)
         Spacer(minLength: 8)
+        ReviewActions(item: current, label: "Edit", edit: { editing = card }, pause: pause)
         if revealed, let current { grades(current) }
         else {
           Button("Show Answer") { revealed = true }.buttonStyle(ShelfButtonStyle(kind: .prominent, accent: MarginNoteTheme.Notes.teal))
@@ -494,7 +453,7 @@ struct Review: View {
       }
       // Offset the larger touch bounds around the Mac header and action row.
       .padding(.top, desktop ? ReviewSessionLayout.inset - 12 : 16)
-      .padding(.bottom, desktop ? (revealed ? 58 : 70) : 16)
+      .padding(.bottom, desktop ? 12 : 16)
       .frame(minHeight: height)
     } else if changes.count < queue.count {
       ContentUnavailableView("Review interrupted", systemImage: "exclamationmark.circle",
@@ -505,11 +464,11 @@ struct Review: View {
         if changes.isEmpty {
           Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.tint)
           Text("No cards due").font(.largeTitle.bold())
-          if let next = schedule.dates.values.min() { Text("Next due \(next.formatted())").foregroundStyle(.secondary) }
+          if let next = schedule.dates.values.filter({ $0 < .distantFuture }).min() { Text("Next due \(next.formatted())").foregroundStyle(.secondary) }
           closeButton
         } else {
-          ReviewCompletion(reviewed: changes.count, successful: changes.filter { $0.grade.successful }.count,
-                           next: schedule.dates.values.min()) { dismiss() }
+          ReviewCompletion(reviewed: changes.compactMap(\.grade).count, successful: changes.filter { $0.grade?.successful == true }.count,
+                           next: schedule.dates.values.filter { $0 < .distantFuture }.min()) { dismiss() }
           DisclosureGroup("Grade details") {
             ForEach(ReviewGrade.allCases, id: \.self) { rating in
               LabeledContent(rating.title, value: String(changes.filter { $0.grade == rating }.count))
@@ -518,7 +477,7 @@ struct Review: View {
           }.frame(maxWidth: 300)
           undoButton
         }
-        if !schedule.ids.isEmpty { Button("Review all cards early") { early = true } }
+        if !schedule.ids.allSatisfy(schedule.paused.contains) { Button("Review all cards early") { early = true } }
       }.padding(.vertical, 16).frame(minHeight: height)
     } else {
       if loadFailed {
@@ -530,7 +489,8 @@ struct Review: View {
   }
 
   private var undoButton: some View {
-    Button("Undo last grade", systemImage: "arrow.uturn.backward", action: undo)
+    Button(changes.last?.grade == nil ? "Undo pause" : "Undo last grade", systemImage: "arrow.uturn.backward", action: undo)
+      .keyboardShortcut("z", modifiers: [])
       .buttonStyle(ShelfButtonStyle(kind: .link, accent: MarginNoteTheme.Notes.teal))
   }
 
@@ -551,12 +511,19 @@ struct Review: View {
     }.background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.shelfBackground)
       .tint(scheme == .dark ? Color(uiColor: .systemBlue) : MarginNoteTheme.Notes.teal)
       .toolbar(.hidden, for: .navigationBar)
+      .sheet(item: $editing) { original in
+        if let db = store.db {
+          CardEditorSheet(card: original, database: db) { updated in
+            card = try db.editReviewedCard(original, updated)
+          }
+        }
+      }
       .sheet(item: $source) { book in
         if let card { ReviewSource(book: book, card: card) }
       }
       .alert("Review all cards?", isPresented: $early) {
         Button("Start review") {
-          if let schedule, let db = store.db { start(schedule.ids, db: db) }
+          if let schedule, let db = store.db { start(schedule.ids.filter { !schedule.paused.contains($0) }, db: db) }
         }
         Button("Cancel", role: .cancel) {}
       } message: {
@@ -577,7 +544,7 @@ struct Review: View {
           }.value
           guard !Task.isCancelled else { return }
           let due = value.due(value.ids)
-          let initial = try shelf?.beginShelfReview(due: due, all: value.ids, database: db) ?? due
+          let initial = try shelf?.beginShelfReview(due: due, all: value.ids.filter { !value.paused.contains($0) }, database: db) ?? due
           schedule = value
           start(initial, db: db)
         } catch {

@@ -9,7 +9,10 @@ public enum ReviewGrade: Int, CaseIterable, Sendable {
 
 public enum SRSEngine {
     public static func review(_ item: ReviewItem, grade: Int, at reviewDate: Date = Date(), calendar: Calendar = .current) -> ReviewItem {
-        let grade = min(5, max(0, grade))
+        item.scheduled(grade, using: .sm2, at: reviewDate, calendar: calendar)
+    }
+
+    static func sm2(_ item: ReviewItem, grade: Int, at reviewDate: Date, calendar: Calendar) -> ReviewItem {
         let q = Double(grade)
         let ease = max(1.3, item.easeFactor + (0.1 - (5.0 - q) * (0.08 + (5.0 - q) * 0.02)))
 

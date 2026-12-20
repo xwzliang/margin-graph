@@ -66,7 +66,7 @@ final class ZettelCoreTests: XCTestCase {
         func checkSchema() throws {
             try db.withStatement("PRAGMA user_version") { row in
                 XCTAssertEqual(sqlite3_step(row), SQLITE_ROW)
-                XCTAssertEqual(sqlite3_column_int(row, 0), 29)
+                XCTAssertEqual(sqlite3_column_int(row, 0), 30)
             }
             let note = ZettelNote(kind: .permanent, title: title)
             try db.saveZettelNote(note)

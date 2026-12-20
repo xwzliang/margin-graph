@@ -14399,3 +14399,56 @@ extension MobileTests {
     app.buttons["Cancel"].firstMatch.tap()
   }
 }
+
+extension MobileTests {
+  func testReviewHistoryAndPauses() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared, previous = device.orientation
+    device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    defer { device.orientation = previous.isValidInterfaceOrientation ? previous : .portrait }
+    let app = XCUIApplication()
+    func tap(_ label: String) {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), label + app.debugDescription)
+      if !button.isHittable, app.scrollViews["Review charts"].exists {
+        app.scrollViews["Review charts"].firstMatch.swipeUp()
+      }
+      XCTAssertTrue(app.frame.contains(button.frame), label + app.debugDescription)
+      button.tap()
+    }
+    for mode in ["light", "dark"] {
+      app.launchArguments = ["-isolatedStudyTest", "-sampleReview", "-sampleReviewShelf", "-TestAppearance", mode]
+      app.launch()
+      tap("library-Review")
+      tap("Review statistics")
+      tap("FSRS")
+      tap("Done")
+      tap("Practice")
+      tap("Bury")
+      tap("Undo pause")
+      tap("Show Answer")
+      XCTAssertEqual(app.buttons["Good"].firstMatch.value as? String, "2 days")
+      captureNotebookShelf("Review actions " + mode)
+      tap("Good")
+      tap("Done")
+      tap("Review statistics")
+      XCTAssertTrue(app.staticTexts["1-day streak"].waitForExistence(timeout: 8), app.debugDescription)
+      XCTAssertTrue(app.staticTexts["1 of 1"].exists)
+      captureNotebookShelf("Review history " + mode)
+      tap("Done")
+      tap("Practice")
+      tap("Suspend")
+      tap("Done")
+      tap("Review statistics")
+      tap("Resume")
+      XCTAssertTrue(app.buttons["Resume"].waitForNonExistence(timeout: 8))
+      tap("Done")
+      tap("Practice")
+      tap("Edit")
+      XCTAssertTrue(app.buttons["Cancel"].firstMatch.waitForExistence(timeout: 8))
+      tap("Cancel")
+      tap("Close")
+      app.terminate()
+    }
+  }
+}

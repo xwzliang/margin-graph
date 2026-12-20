@@ -276,7 +276,14 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 29
+    private static let currentSchemaVersion: Int32 = 30
+
+    private func migrateReviewSettings() throws {
+        if try !hasColumn("memory", in: "review_items") {
+            try execute("ALTER TABLE review_items ADD COLUMN memory TEXT;")
+        }
+        try execute("CREATE TABLE IF NOT EXISTS review_settings(scope TEXT PRIMARY KEY, preference TEXT NOT NULL);")
+    }
 
     /// Returns true only when a separate connection must finish the index.
     @discardableResult
@@ -295,9 +302,10 @@ public final class Database: @unchecked Sendable {
                 if try !hasColumn("stroke", in: "card_links") {
                     try execute("ALTER TABLE card_links ADD COLUMN stroke TEXT;")
                 }
-                if version == 28 { try execute("PRAGMA user_version = 29;") }
+                try migrateReviewSettings()
+                if version >= 28 { try execute("PRAGMA user_version = \(Self.currentSchemaVersion);") }
             }
-            if version == 28 || pendingIndex { return pendingIndex }
+            if version >= 28 || pendingIndex { return pendingIndex }
         }
 
         if version < 6 { try initializeLegacySchema(from: version) }
@@ -367,6 +375,7 @@ public final class Database: @unchecked Sendable {
                     schedule TEXT NOT NULL
                 );
                 """)
+            try migrateReviewSettings()
             if version == 22 { try execute("DROP INDEX IF EXISTS idx_cards_topic_book") }
             if !pendingIndex {
                 // Include creation time so ordered book repair can also avoid
@@ -1600,23 +1609,25 @@ public final class Database: @unchecked Sendable {
     }
 
     public func upsertReviewItem(_ item: ReviewItem) throws {
-        try withStatement("INSERT OR REPLACE INTO review_items(card_id,ease_factor,interval_days,repetitions,due_date,last_reviewed) VALUES(?,?,?,?,?,?)") { statement in
+        try item.validateSchedule()
+        try withStatement("INSERT OR REPLACE INTO review_items(card_id,ease_factor,interval_days,repetitions,due_date,last_reviewed,memory) VALUES(?,?,?,?,?,?,?)") { statement in
             bind(item.cardId.uuidString, to: 1, in: statement)
             bind(item.easeFactor, to: 2, in: statement)
             bind(item.intervalDays, to: 3, in: statement)
             bind(item.repetitions, to: 4, in: statement)
             bind(item.dueDate.timeIntervalSince1970, to: 5, in: statement)
             bind(item.lastReviewed?.timeIntervalSince1970, to: 6, in: statement)
+            bind(try item.memory.map { String(decoding: try CloudRecord.encode($0), as: UTF8.self) }, to: 7, in: statement)
             try requireDone(statement)
         }
     }
 
     public func dueReviewItems(asOf date: Date = Date()) throws -> [ReviewItem] {
-        try withStatement("SELECT card_id,ease_factor,interval_days,repetitions,due_date,last_reviewed FROM review_items WHERE due_date<=? ORDER BY due_date") { statement in
+        try withStatement("SELECT * FROM review_items WHERE due_date<=? ORDER BY due_date") { statement in
             bind(date.timeIntervalSince1970, to: 1, in: statement)
             var result: [ReviewItem] = []
             while sqlite3_step(statement) == SQLITE_ROW {
-                if let item = decodeReviewItem(statement) { result.append(item) }
+                if let item = try decodeReviewItem(statement) { result.append(item) }
             }
             return result
         }

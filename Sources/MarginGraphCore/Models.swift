@@ -574,6 +574,7 @@ public struct ReviewItem: Codable, Hashable, Sendable {
     public var repetitions: Int
     public var dueDate: Date
     public var lastReviewed: Date?
+    var memory: ReviewMemory?
 
     public init(cardId: UUID, easeFactor: Double = 2.5, intervalDays: Int = 0, repetitions: Int = 0, dueDate: Date = Date(), lastReviewed: Date? = nil) {
         self.cardId = cardId

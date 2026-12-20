@@ -12,13 +12,16 @@ public struct FlashcardReviewView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var index = 0
     @State private var showingAnswer = false
-    @State private var reviewedCount = 0
-    @State private var successfulCount = 0
-    @State private var nextDueDates: [Date] = []
+    private let deck: UUID?
+    @State private var changes = [ReviewChange]()
+    @State private var edited = [UUID: NoteCard]()
+    @State private var editing: NoteCard?
+    @State private var current: ReviewItem?
+    @State private var failure: String?
     @State private var finished = false
 
     public init(
-        cards: [NoteCard],
+        cards: [NoteCard], deck: UUID? = nil,
         documents: [Document] = [],
         database: Database,
         mediaStorage: MediaStorage? = nil,
@@ -26,6 +29,7 @@ public struct FlashcardReviewView: View {
         onDismiss: @escaping () -> Void
     ) {
         self.cards = cards
+        self.deck = deck
         self.documents = documents
         self.database = database
         self.mediaStorage = mediaStorage
@@ -39,7 +43,11 @@ public struct FlashcardReviewView: View {
                 ContentUnavailableView("No cards due", systemImage: "checkmark.circle")
                 Button("Close", action: onDismiss).keyboardShortcut(.cancelAction)
             } else if finished {
-                summaryView
+                ReviewCompletion(reviewed: changes.compactMap(\.grade).count,
+                                 successful: changes.filter { $0.grade?.successful == true }.count,
+                                 next: changes.map(\.after.dueDate).filter { $0 < .distantFuture }.min(),
+                                 done: onDismiss)
+                undoButton
             } else {
                 reviewView
             }
@@ -49,15 +57,30 @@ public struct FlashcardReviewView: View {
         .background(scheme == .dark ? Color(nsColor: .windowBackgroundColor) : MarginNoteTheme.shelfBackground)
         .tint(scheme == .dark ? .accentColor : MarginNoteTheme.Notes.teal)
         .tooltipContainer()
+        .task(id: index) {
+            guard index < cards.count else { return }
+            let id = cards[index].id
+            do { current = try await database.zettelRead { try $0.reviewItem(cardId: id) } }
+            catch { if !Task.isCancelled { failure = error.localizedDescription } }
+        }
+        .sheet(item: $editing) { original in
+            CardEditorSheet(card: original, database: database, media: mediaStorage) { updated in
+                edited[original.id] = try database.editReviewedCard(original, updated)
+            }
+        }
+        .alert("Review", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("Done") {}
+        } message: { Text(failure ?? "") }
     }
 
     private var reviewView: some View {
-        let card = cards[index]
+        let card = edited[cards[index].id] ?? cards[index]
         return VStack(spacing: ReviewSessionLayout.spacing) {
             HStack {
                 Text("Card \(index + 1) of \(cards.count)")
                     .font(.headline).monospacedDigit()
                 Spacer()
+                if !changes.isEmpty { undoButton }
                 Button("Close", action: onDismiss).keyboardShortcut(.cancelAction)
             }
 
@@ -106,6 +129,10 @@ public struct FlashcardReviewView: View {
             .scrollBounceBehavior(.basedOnSize)
             .id(card.id)
 
+            ReviewActions(item: current, label: "Edit", edit: { editing = card }) { action in
+                advance { try ReviewChange.pause(action, card: card.id, group: deck ?? card.topicId, db: database) }
+            }
+
             if showingAnswer {
                 ReviewGradeRow {
                     ForEach(Array(ReviewGrade.allCases.enumerated()), id: \.element) { index, rating in
@@ -113,7 +140,6 @@ public struct FlashcardReviewView: View {
                             Text(rating.title).frame(maxWidth: .infinity, minHeight: 24)
                         }
                         .buttonStyle(.borderedProminent)
-                        .hoverHint("Grade " + rating.title + " (" + String(index + 1) + ")")
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
                     }
                 }
@@ -123,42 +149,40 @@ public struct FlashcardReviewView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .hoverHint("Show Answer (Space)")
+                .keyboardShortcut(.space, modifiers: [])
             }
-        }
-        .background {
-            Button("") {
-                if showingAnswer {
-                    grade(.good)
-                } else {
-                    showingAnswer = true
-                }
-            }
-            .keyboardShortcut(.space, modifiers: [])
-            .frame(width: 0, height: 0).hidden()
         }
     }
 
-    private var summaryView: some View {
-        ReviewCompletion(reviewed: reviewedCount, successful: successfulCount,
-                         next: nextDueDates.min(), done: onDismiss)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var undoButton: some View {
+        Button(changes.last?.grade == nil ? "Undo pause" : "Undo last grade") {
+            guard let change = changes.last else { return }
+            do {
+                try change.undo(database)
+                changes.removeLast()
+                index = changes.count
+                current = change.before
+                showingAnswer = change.grade != nil
+                finished = false
+            } catch { failure = error.localizedDescription }
+        }.keyboardShortcut("z", modifiers: [])
     }
 
     private func grade(_ rating: ReviewGrade) {
-        guard index < cards.count else { return }
-        if let item = try? database.recordCardReview(id: cards[index].id, quality: rating.rawValue) {
-            nextDueDates.append(item.dueDate)
-        }
-        reviewedCount += 1
-        if rating.successful { successfulCount += 1 }
+        guard showingAnswer, index < cards.count else { return }
+        let card = cards[index]
+        advance { try ReviewChange.apply(rating, card: card.id, group: deck ?? card.topicId, db: database, deck: deck) }
+    }
 
-        if index + 1 >= cards.count {
-            finished = true
-        } else {
-            index += 1
+    private func advance(_ action: () throws -> ReviewChange) {
+        guard !finished, editing == nil else { return }
+        do {
+            changes.append(try action())
             showingAnswer = false
-        }
+            current = nil
+            index += 1
+            finished = index == cards.count
+        } catch { failure = error.localizedDescription }
     }
 
     private func image(for card: NoteCard) -> NSImage? {

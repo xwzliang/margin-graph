@@ -366,10 +366,9 @@ public enum DocumentLibraryMove {
                 "INSERT INTO deck_cards(deck_id,card_id,created_at) VALUES (?,?,?)",
                 card.id.uuidString, to: target
             )
-            try source.transferMoveRows(
-                "SELECT * FROM review_items WHERE card_id = ?",
-                "INSERT INTO review_items VALUES (?, ?, ?, ?, ?, ?)", card.id.uuidString, to: target
-            )
+            if let review = try source.reviewItem(cardId: card.id) {
+                try target.upsertReviewItem(review)
+            }
             // Import the original schedule before initializing any new one.
             for deck in tagDecks { try target.addCardsToDeck(cardIds: [card.id], deckId: deck) }
             try source.transferMoveRows(

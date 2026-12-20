@@ -20,6 +20,18 @@ extension CloudLibrary {
     }
 
     func apply(_ id: CloudID, record: CloudRecord, assets: [String: CloudAssetSource], folders available: Set<UUID>) throws {
+        if [.notebook, .deck, .zettel].contains(id.kind) {
+            for key in ["scheduler.library", "scheduler.group"] where record.fields[key] != nil {
+                let scope = key == "scheduler.library" ? nil : id
+                let incoming = try record.read(key, as: ReviewPreference.self)
+                if let current = try db.reviewPreference(scope) {
+                    if current.updated > incoming.updated { continue }
+                    if current.updated == incoming.updated,
+                       try !CloudRecord.encode(incoming).lexicographicallyPrecedes(CloudRecord.encode(current)) { continue }
+                }
+                try db.saveReviewPreference(incoming, scope: scope)
+            }
+        }
         switch id.kind {
         case .folder:
             var folder = try record.value("folder", as: DocumentFolder.self)
@@ -251,6 +263,9 @@ extension CloudLibrary {
                 let review: ReviewItem = try record.read("review." + key)
                 guard review.cardId == card.id else { throw CloudError.changed }
                 try db.upsertReviewItem(review)
+            } else if try db.reviewItem(cardId: card.id) != nil {
+                // Undo of the first review removes its register from the merged snapshot.
+                try db.zettelDelete("DELETE FROM review_items WHERE card_id=?", id: card.id)
             }
         }
         for link in old.links { try db.deleteLink(id: link.id) }

@@ -20,10 +20,7 @@ extension Database {
     }
 
     func writeZettelReview(_ item: ReviewItem) throws {
-        guard item.easeFactor.isFinite, (1...100).contains(item.easeFactor),
-              (0...1_000_000).contains(item.intervalDays), (0...1_000_000).contains(item.repetitions) else {
-            throw ZettelValidationError(message: "Invalid review schedule.")
-        }
+        try item.validateSchedule()
         try withStatement("INSERT OR REPLACE INTO zettel_reviews(note_id,schedule) VALUES(?,?)") { statement in
             bind(item.cardId.uuidString, to: 1, in: statement)
             bind(String(decoding: try CloudRecord.encode(item), as: UTF8.self), to: 2, in: statement)
@@ -50,7 +47,8 @@ extension Database {
             guard try zettelReviews(id: item.cardId).first == item else {
                 throw ZettelValidationError(message: "The review changed on another device. Reopen Zettel Notes.")
             }
-            let result = SRSEngine.review(item, grade: grade.rawValue, at: date)
+            guard !item.paused(at: date) else { throw CloudError.changed }
+            let result = try item.scheduled(grade.rawValue, using: reviewScheduler(.zettelVault), at: date)
             try writeZettelReview(result)
             return result
         }
@@ -112,7 +110,7 @@ struct ZettelReviewDeck: View {
     }
 }
 
-// The Study flashcard view is AppKit-only. Use the same SM-2 grades in
+// The Study flashcard view is AppKit-only. Use the same grades in
 // a shared note session, with no synthetic Study card or notebook.
 struct ZettelFlashcardReviewView: View {
     let store: ZettelWorkspaceStore
@@ -123,6 +121,7 @@ struct ZettelFlashcardReviewView: View {
     @State private var note: ZettelNote?
     @State private var links: [ZettelConnection] = []
     @State private var revealed = false
+    @State private var changes = [ReviewItem]()
     @State private var failure: String?
 
     var body: some View {
@@ -132,6 +131,19 @@ struct ZettelFlashcardReviewView: View {
                 Spacer()
                 Text("\(index) / \(queue.count)").monospacedDigit()
                     .accessibilityLabel("\(index) of \(queue.count) reviewed")
+                if !changes.isEmpty {
+                    Button("Undo") {
+                        guard let after = changes.last, index > 0 else { return }
+                        do {
+                            try store.database.replaceSchedule(after, with: queue[index - 1], zettel: true)
+                            changes.removeLast()
+                            failure = nil
+                            revealed = !after.paused(at: Date())
+                            note = nil
+                            index -= 1
+                        } catch { failure = error.localizedDescription }
+                    }.keyboardShortcut("z", modifiers: []).frame(minWidth: 44, minHeight: 44)
+                }
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).frame(minHeight: 44)
             }
             Divider()
@@ -162,7 +174,11 @@ struct ZettelFlashcardReviewView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.id(note.id)
-                Button("Open in Notes") { open(note.id) }.frame(minHeight: 44)
+                ReviewActions(item: queue[index], label: "Open in Notes", edit: { open(note.id) }) { action in
+                    advance { item in
+                        try store.database.replaceSchedule(item, with: item.pausing(action), zettel: true)
+                    }
+                }
                 if revealed {
                     ViewThatFits(in: .horizontal) {
                         HStack { grades }
@@ -170,7 +186,7 @@ struct ZettelFlashcardReviewView: View {
                     }
                 } else {
                     Button("Show Answer") { revealed = true }.buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction).frame(minHeight: 44)
+                        .keyboardShortcut(.space, modifiers: []).frame(minHeight: 44)
                 }
             } else { ProgressView().frame(maxHeight: .infinity) }
         }
@@ -191,18 +207,24 @@ struct ZettelFlashcardReviewView: View {
         }
     }
 
+    private func advance(_ action: (ReviewItem) throws -> ReviewItem) {
+        guard index < queue.count, note != nil else { return }
+        do {
+            changes.append(try action(queue[index]))
+            revealed = false
+            note = nil
+            index += 1
+        } catch { failure = error.localizedDescription }
+    }
+
     private var grades: some View {
-        ForEach(ReviewGrade.allCases, id: \.rawValue) { grade in
+        ForEach(Array(ReviewGrade.allCases.enumerated()), id: \.element) { offset, grade in
             Button {
-                do {
-                    try store.database.rateZettel(queue[index], grade: grade)
-                    revealed = false
-                    note = nil
-                    index += 1
-                } catch { failure = error.localizedDescription }
+                advance { try store.database.rateZettel($0, grade: grade) }
             } label: {
                 Text(grade.title).frame(minWidth: 44, minHeight: 44)
-            }.buttonStyle(.bordered).tint(grade == .again ? .red : MarginNoteTheme.Notes.teal)
+            }.keyboardShortcut(KeyEquivalent(Character(String(offset + 1))), modifiers: [])
+                .buttonStyle(.bordered).tint(grade == .again ? .red : MarginNoteTheme.Notes.teal)
         }
     }
 }

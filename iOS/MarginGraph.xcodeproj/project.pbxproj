@@ -27,6 +27,8 @@
 		8140C1E3A0D244A4A35F5A45 /* ZettelLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 711736FBCF454BB4B813649D /* ZettelLinks.swift */; };
 		059C76307B8E4E20BA419D9E /* ReferenceZettelNotesSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5644C0C60AE34B00A1F854BD /* ReferenceZettelNotesSection.swift */; };
 		519508C059D242478773B68C /* ZettelEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D70C974BA2A41DF829C958B /* ZettelEditor.swift */; };
+		6001AAFD400C45068A63FD11 /* ReviewStatistics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00C6B884811048A0818B2460 /* ReviewStatistics.swift */; };
+		1510A69BE6F4454CA7D41BA4 /* ReviewScheduling.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92221B939F1F4DD381AEB857 /* ReviewScheduling.swift */; };
 		42DC3D33261F438D9C6E76D2 /* TechnicalMarkup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CE37173614D43158880154A /* TechnicalMarkup.swift */; };
 		50EFBCE79B2C4716B2388B1D /* ReferenceSuggestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = F100F42969B6472F9194481C /* ReferenceSuggestions.swift */; };
 		DF721697E13D4057B1973134 /* CitationCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33946394ECC9476CB54F5F27 /* CitationCopy.swift */; };
@@ -355,6 +357,8 @@
 		711736FBCF454BB4B813649D /* ZettelLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelLinks.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelLinks.swift; sourceTree = "<group>"; };
 		5644C0C60AE34B00A1F854BD /* ReferenceZettelNotesSection.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReferenceZettelNotesSection.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ReferenceZettelNotesSection.swift; sourceTree = "<group>"; };
 		9D70C974BA2A41DF829C958B /* ZettelEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZettelEditor.swift; path = ../Sources/MarginGraphCore/Views/Zettel/ZettelEditor.swift; sourceTree = "<group>"; };
+		00C6B884811048A0818B2460 /* ReviewStatistics.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReviewStatistics.swift; path = ../Sources/MarginGraphCore/Views/ReviewStatistics.swift; sourceTree = "<group>"; };
+		92221B939F1F4DD381AEB857 /* ReviewScheduling.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReviewScheduling.swift; path = ../Sources/MarginGraphCore/ReviewScheduling.swift; sourceTree = "<group>"; };
 		3CE37173614D43158880154A /* TechnicalMarkup.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TechnicalMarkup.swift; path = ../Sources/MarginGraphCore/Views/TechnicalMarkup.swift; sourceTree = "<group>"; };
 		F100F42969B6472F9194481C /* ReferenceSuggestions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReferenceSuggestions.swift; path = ../Sources/MarginGraphCore/Reference/ReferenceSuggestions.swift; sourceTree = "<group>"; };
 		33946394ECC9476CB54F5F27 /* CitationCopy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CitationCopy.swift; path = ../Sources/MarginGraphCore/Reference/CitationCopy.swift; sourceTree = "<group>"; };
@@ -636,6 +640,8 @@
 				711736FBCF454BB4B813649D /* ZettelLinks.swift */,
 				5644C0C60AE34B00A1F854BD /* ReferenceZettelNotesSection.swift */,
 				9D70C974BA2A41DF829C958B /* ZettelEditor.swift */,
+				00C6B884811048A0818B2460 /* ReviewStatistics.swift */,
+				92221B939F1F4DD381AEB857 /* ReviewScheduling.swift */,
 				3CE37173614D43158880154A /* TechnicalMarkup.swift */,
 				F100F42969B6472F9194481C /* ReferenceSuggestions.swift */,
 				33946394ECC9476CB54F5F27 /* CitationCopy.swift */,
@@ -958,6 +964,8 @@
 				8140C1E3A0D244A4A35F5A45 /* ZettelLinks.swift in Sources */,
 				059C76307B8E4E20BA419D9E /* ReferenceZettelNotesSection.swift in Sources */,
 				519508C059D242478773B68C /* ZettelEditor.swift in Sources */,
+				6001AAFD400C45068A63FD11 /* ReviewStatistics.swift in Sources */,
+				1510A69BE6F4454CA7D41BA4 /* ReviewScheduling.swift in Sources */,
 				42DC3D33261F438D9C6E76D2 /* TechnicalMarkup.swift in Sources */,
 				50EFBCE79B2C4716B2388B1D /* ReferenceSuggestions.swift in Sources */,
 				DF721697E13D4057B1973134 /* CitationCopy.swift in Sources */,
