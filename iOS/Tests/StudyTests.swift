@@ -7864,6 +7864,27 @@ extension StudyTests {
 }
 
 extension StudyTests {
+  @MainActor func testEPUBClickBeforePassageResolution() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(sampleEPUB(in: library.root), db: db)
+    let pages = Pages()
+    pages.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+    let quote = NoteCard(topicId: UUID(), bookMD5: book.md5, highlightText: "Observation 50.", startPage: 0)
+    pages.show(book, library: library, cards: [quote], page: 0)
+    pages.reveal(quote)
+    for _ in 0..<100 where pages.resolvedTextLines[quote.id]?.first == nil {
+      try await Task.sleep(for: .milliseconds(30))
+    }
+    let line = try XCTUnwrap(pages.resolvedTextLines[quote.id]?.first)
+    XCTAssertGreaterThan(line.page, 0)
+    XCTAssertEqual(pages.page, line.page)
+    XCTAssertTrue(pages.owners(of: [line]).contains(quote.id))
+    XCTAssertTrue(pages.cardsOnPage(0, cards: [quote]).isEmpty)
+    XCTAssertEqual(pages.cardsOnPage(line.page, cards: [quote]).first?.id, quote.id)
+    pages.show(nil, library: library, cards: [])
+    XCTAssertTrue(pages.resolvedTextLines.isEmpty)
+  }
+
   @MainActor func testCloudEPUBKeepsOriginalAcrossDownloadRenderAndSync() async throws {
     for legacy in [false, true] {
       let db = try Database(inMemory: true)

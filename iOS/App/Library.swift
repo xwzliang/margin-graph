@@ -897,8 +897,9 @@ struct MobileApp: App {
     let t = try db.allTopics()
     let b = try db.allDocuments()
     let d = try db.allDecks()
-    let c = try db.cardCountsByTopic()
-    documentCounts = try db.cardCountsByDocument()
+    let hidden = b.contains { $0.documentType == "epub" } ? try db.epubShelfExclusions() : nil
+    let c = try db.cardCountsByTopic().subtractingHiddenHeadings(hidden?.topics ?? [:])
+    documentCounts = try db.cardCountsByDocument().subtractingHiddenHeadings(hidden?.books ?? [:])
     folders = try db.allFolders()
     topics = t
     books = b

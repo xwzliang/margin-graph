@@ -169,7 +169,13 @@ final class AppModel: ObservableObject {
             }
         }
     }
-    @Published var manager: PDFDocumentManager?
+    private let epub = EPUBPassages()
+    @Published var manager: PDFDocumentManager? {
+        didSet {
+            // A pending click may arrive before initial conversion finishes.
+            if oldValue != nil && manager !== oldValue { epub.reset() }
+        }
+    }
     @Published var documentCards: [NoteCard] = []
     @Published var mindMapCards: [NoteCard] = []
     @Published var links: [CardLink] = []
@@ -423,6 +429,11 @@ final class AppModel: ObservableObject {
     }
 
     var activePDFCards: [NoteCard] {
+        guard activeDocument?.documentType == "epub", let pdf = manager?.document else { return matchingPDFCards }
+        return matchingPDFCards.compactMap { epub.located($0, in: pdf) }
+    }
+
+    private var matchingPDFCards: [NoteCard] {
         if selectedTopicID != nil {
             // When inside a notebook / study workspace, cards shown on documents MUST strictly
             // belong to the active topic. Notes from other notebooks are isolated.
@@ -487,10 +498,11 @@ final class AppModel: ObservableObject {
             deckCounts = (try? database.deckCardCounts()) ?? [:]
             dueDeckCounts = (try? database.dueDeckCardCounts()) ?? [:]
             let counts = try? database.cardCountsAndDueCountsByTopic()
-            topicCounts = counts?.total ?? [:]
-            dueTopicCounts = counts?.due ?? [:]
+            let hidden = documents.contains { $0.documentType == "epub" } ? try? database.epubShelfExclusions() : nil
+            topicCounts = (counts?.total ?? [:]).subtractingHiddenHeadings(hidden?.topics ?? [:])
+            dueTopicCounts = (counts?.due ?? [:]).subtractingHiddenHeadings(hidden?.due ?? [:])
             deckReviews = (try? database.allDeckReviews()) ?? [:]
-            documentCounts = (try? database.cardCountsByDocument()) ?? [:]
+            documentCounts = ((try? database.cardCountsByDocument()) ?? [:]).subtractingHiddenHeadings(hidden?.books ?? [:])
         }
     }
 
@@ -1905,6 +1917,7 @@ final class AppModel: ObservableObject {
 
         editionTask?.cancel()
         editionTask = nil
+        epub.reset()
         var book = document
         book.lastPageIndex = restoring?.0 ?? documentCurrentPage[book.md5] ?? book.lastPageIndex
         book.lastPageOffsetY = restoring?.1 ?? documentPageOffsets[book.md5] ?? book.lastPageOffsetY
@@ -2639,6 +2652,17 @@ final class AppModel: ObservableObject {
             return
         }
 
+        var card = card
+        epub.pending = nil
+        if activeDocument?.documentType == "epub" {
+            guard let pdf = manager?.document, let located = epub.located(card, in: pdf) else {
+                epub.pending = card.id
+                jumpTarget = nil
+                return
+            }
+            card = located
+        }
+
         let allRects = !card.effectiveSegments.flatMap(\.rects).isEmpty
             ? card.effectiveSegments.flatMap(\.rects)
             : card.highlightRects
@@ -3160,10 +3184,25 @@ final class AppModel: ObservableObject {
         return topic
     }
 
+    private func resumeEPUBJump(in pdf: PDFDocument) {
+        guard let id = epub.pending, id == selectedCardID,
+              let card = matchingPDFCards.first(where: { $0.id == id }),
+              epub.located(card, in: pdf) != nil else { return }
+        navigateToCard(card)
+    }
+
     private func reloadDocumentCards() {
         guard let md5 = manager?.md5 else {
             documentCards = []
             return
+        }
+        if let book = activeDocument, book.documentType == "epub", let pdf = manager?.document {
+            let visible = EPUBPassages.visibleCards(mindMapCards, links: links, book: book, pdf: pdf)
+            if visible.count != mindMapCards.count {
+                mindMapCards = visible
+                let ids = Set(visible.map(\.id))
+                dueFlashcards.removeAll { !ids.contains($0.id) }
+            }
         }
         // Notebook rendering already owns the topic's cards. Do not fetch every
         // matching card from every notebook again (twice during shelf opening).
@@ -3172,10 +3211,18 @@ final class AppModel: ObservableObject {
                 guard let bookMD5 = $0.bookMD5 else { return false }
                 return bookMD5 == md5 || bookMD5.hasPrefix(md5) || md5.hasPrefix(bookMD5)
             }
-            return
+        } else {
+            let rawCards = (try? database.cardsForDocument(md5: md5)) ?? []
+            documentCards = NoteCard.filterMarginNoteDocumentRootCard(from: rawCards)
         }
-        let rawCards = (try? database.cardsForDocument(md5: md5)) ?? []
-        documentCards = NoteCard.filterMarginNoteDocumentRootCard(from: rawCards)
+        if activeDocument?.documentType == "epub", let pdf = manager?.document {
+            epub.prepare(matchingPDFCards, in: pdf) { [weak self, weak pdf] in
+                guard let self, let pdf, self.manager?.document === pdf else { return }
+                self.objectWillChange.send()
+                self.resumeEPUBJump(in: pdf)
+            }
+            resumeEPUBJump(in: pdf)
+        }
     }
 }
 

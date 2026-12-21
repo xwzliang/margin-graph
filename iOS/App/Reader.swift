@@ -595,6 +595,8 @@ extension PDFView {
 }
 
 @MainActor final class Pages: ObservableObject {
+  private let epub = EPUBPassages()
+  private var markedCards: [NoteCard] = []
   let view = NotebookPDFView()
   @Published private(set) var hidesPageNumbers = false
   func setPageNumbersHidden(_ hidden: Bool) {
@@ -809,6 +811,7 @@ extension PDFView {
     view.hidesPageNumbers = hidesPageNumbers
     view.draggedLines = []
     sourceMarkup.reset(in: view)
+    epub.reset()
     view.document = book.flatMap { $0.isMedia ? nil : PDFDocument(url: library.source($0)) }
     observeFind()
     view.applySubtlePageSeparators()
@@ -1002,10 +1005,24 @@ extension PDFView {
     anchors.removeAll()
     resolvedTextLines.removeAll()
     emphasisAnchors.removeAll()
+    markedCards = []
     guard let pdf = view.document, let book else { return }
     let matching = cards.filter { Database.bookHashesMatch($0.bookMD5 ?? "", book.md5) }
     sourceMarkup.update(matching, in: view)
-    resolvedTextLines = NoteCard.resolvePageQuotes(matching, in: pdf, imageSource: book)
+    if book.documentType == "epub" {
+      markedCards = matching
+      epub.prepare(matching, in: pdf) { [weak self, weak pdf] in
+        guard let self, let pdf, self.view.document === pdf else { return }
+        self.mark(self.markedCards)
+        if let id = self.epub.pending, let card = self.markedCards.first(where: { $0.id == id }),
+           self.resolvedTextLines[id]?.first != nil {
+          self.reveal(card)
+        }
+      }
+      resolvedTextLines = epub.lines
+    } else {
+      resolvedTextLines = NoteCard.resolvePageQuotes(matching, in: pdf, imageSource: book)
+    }
     for card in matching {
       var lines = resolvedTextLines[card.id] ?? card.lines(in: pdf)
       // Resolve once per annotation refresh, never during scrolling or
@@ -1118,6 +1135,10 @@ extension PDFView {
     return cards.filter { card in
       guard Database.bookHashesMatch(card.bookMD5 ?? "", book.md5) else { return false }
       if first[card.id] != nil { return true }
+      if book.documentType == "epub" {
+        if EPUBPassages.needsSearch(card) { return false }
+        if let chapter = EPUBPassages.chapterPage(card, in: pdf) { return chapter == index }
+      }
       guard let start = card.startPage else { return false }
       return start == index
         || (card.highlightRects.isEmpty && card.excerptSegments.isEmpty
@@ -1133,6 +1154,11 @@ extension PDFView {
 
   func reveal(_ card: NoteCard, at target: HighlightRect? = nil) {
     guard let pdf = view.document else { return }
+    epub.pending = nil
+    if book?.documentType == "epub", EPUBPassages.needsSearch(card), resolvedTextLines[card.id]?.first == nil {
+      epub.pending = card.id
+      return
+    }
     let lines = resolvedTextLines[card.id] ?? card.lines(in: pdf)
     if let line = target.flatMap({ lines.contains($0) ? $0 : nil }) ?? lines.first,
       let page = pdf.page(at: line.page) {
@@ -1161,6 +1187,8 @@ extension PDFView {
       if self.page != line.page { self.page = line.page }
       MapSelectionSample.navigate(card.id, view: view, page: page, rect: line.bounds)
       recordJump(from: origin)
+    } else if book?.documentType == "epub", let page = EPUBPassages.chapterPage(card, in: pdf) {
+      go(page)
     } else if let index = card.startPage {
       go(index)
     }
@@ -1432,9 +1460,16 @@ struct Reader: View {
     books = try db.documentsForTopic(id: topic.id)
     let graph = try db.notebookGraph(id: topic.id)
     cards = NoteCard.filterMarginNoteDocumentRootCard(from: graph.cards)
+    links = graph.links
+    refreshMap()
+  }
+
+  private func refreshMap() {
+    if let book = pages.book, let pdf = pages.view.document {
+      cards = EPUBPassages.visibleCards(cards, links: links, book: book, pdf: pdf)
+    }
     maps = MindMapLayers.Index(cards)
     switchMap(layer)
-    links = graph.links
     textLines = NoteTextLinks.connections(in: cards)
   }
   private func savePosition(_ hash: String, _ index: Int, _ offset: Double) {
@@ -1489,6 +1524,7 @@ struct Reader: View {
     }
     pages.show(destination, library: store.library, cards: cards, page: page,
                continuingFind: search && continuingFind, replay: restoring != nil)
+    if destination?.documentType == "epub" { refreshMap() }
     if let pdf = pages.view.document { cacheLength(pdf.pageCount) }
     if search && pages.view.document == nil { closeFind() }
     if let book {

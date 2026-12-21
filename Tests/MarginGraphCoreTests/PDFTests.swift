@@ -326,6 +326,90 @@ final class PDFTests: XCTestCase {
         annot.draw(with: .cropBox, in: context)
     }
 
+    func testEPUBShelfExcludesOnlyUntouchedRowsOfImportedChapterBatch() throws {
+        let db = try Database(inMemory: true), date = Date()
+        let book = Document(title: "Novel", filePath: "/offline", md5: "abc", totalPages: 50, documentType: "epub")
+        try db.insertDocument(book)
+        let topic = Topic(title: "Novel", bookMD5List: [book.md5])
+        try db.insertTopic(topic)
+        let root = NoteCard(topicId: topic.id, bookMD5: book.md5, title: book.title)
+        try db.insertCard(root)
+        var headings = (1...5).map { (index: Int) in
+            NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Part \(index)",
+                     startPage: index, endPage: index, createdAt: date, updatedAt: date)
+        }
+        headings[0].groupNoteId = root.id
+        headings[1].notesText = "Keep this"
+        headings[2].tags = ["Important"]
+        for row in headings { try db.insertCard(row) }
+        XCTAssertTrue(try db.epubShelfExclusions().topics.isEmpty)
+        try db.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, highlightText: "Excerpt",
+                                  groupNoteId: headings[0].id, startPage: 1))
+        let hidden = try db.epubShelfExclusions()
+        XCTAssertEqual(hidden.topics[topic.id], 2)
+        XCTAssertEqual(hidden.books[book.md5], 2)
+        XCTAssertEqual(try db.cardCountsByDocument().subtractingHiddenHeadings(hidden.books)[book.md5], 5)
+        XCTAssertEqual(try db.cardCountsByTopic()[topic.id], 7)
+    }
+
+    func testEPUBOutlinePreservesChaptersWithNotesAndUnrelatedTitles() throws {
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        let outline = PDFOutline(), chapter = PDFOutline(), topic = UUID(), date = Date()
+        chapter.label = "第 十五章"
+        chapter.destination = PDFDestination(page: try XCTUnwrap(pdf.page(at: 0)), at: .zero)
+        outline.insertChild(chapter, at: 0)
+        pdf.outlineRoot = outline
+        var book = Document(title: "Story", filePath: "", md5: "abc", totalPages: 1, documentType: "epub")
+        func heading() -> NoteCard {
+            NoteCard(topicId: topic, bookMD5: book.md5, title: "第十五章", startPage: 1, endPage: 1,
+                     createdAt: date, updatedAt: date)
+        }
+        let unused = heading(), group = heading(), linked = heading()
+        var edited = heading(), tagged = heading(), other = heading(), different = heading(), child = heading()
+        edited.updatedAt.addTimeInterval(1)
+        tagged.tags = ["Read"]
+        other.bookMD5 = "xyz"
+        different.title = "My chapter"
+        child.groupNoteId = group.id
+        let keep = [group, linked, edited, tagged, other, different, child]
+        let link = CardLink(topicId: topic, sourceCardId: other.id, targetCardId: linked.id)
+        XCTAssertEqual(EPUBPassages.visibleCards(keep + [unused], links: [link], book: book, pdf: pdf), keep)
+        XCTAssertEqual(EPUBPassages.chapterPage(group, in: pdf), 0)
+        book.documentType = "pdf"
+        XCTAssertEqual(EPUBPassages.visibleCards([unused], links: [], book: book, pdf: pdf), [unused])
+    }
+
+    func testEPUBPassagesUseRenderedTextAndRejectAmbiguityAndStaleEditions() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeMultiPageSyntheticPDF(at: url)
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        let topic = UUID(), locator = EPUBPassages()
+        let quote = NoteCard(topicId: topic, bookMD5: "abc", highlightText: "Page TWO continuation", startPage: 22)
+        let repeated = NoteCard(topicId: topic, bookMD5: "abc", highlightText: "text here", startPage: 0)
+        let parent = NoteCard(topicId: topic, bookMD5: "abc", title: "Part Two", startPage: 1, endPage: 1)
+        var scoped = NoteCard(topicId: topic, bookMD5: "abc", highlightText: "text here", startPage: 1)
+        scoped.groupNoteId = parent.id
+        let outline = PDFOutline(), section = PDFOutline()
+        section.label = parent.title
+        section.destination = PDFDestination(page: try XCTUnwrap(pdf.page(at: 1)), at: .zero)
+        outline.insertChild(section, at: 0)
+        pdf.outlineRoot = outline
+        let ready = expectation(description: "Resolved excerpts")
+        locator.prepare([quote, repeated, parent, scoped], in: pdf) { ready.fulfill() }
+        await fulfillment(of: [ready], timeout: 5)
+        let result = try XCTUnwrap(locator.located(quote, in: pdf))
+        XCTAssertEqual(result.startPage, 1)
+        XCTAssertEqual(result.highlightRects.first?.page, 1)
+        XCTAssertEqual(quote.startPage, 22)
+        XCTAssertNil(locator.located(repeated, in: pdf))
+        XCTAssertEqual(locator.located(scoped, in: pdf)?.highlightRects.first?.page, 1)
+        XCTAssertNil(locator.located(quote, in: try XCTUnwrap(PDFDocument(url: url))))
+        locator.reset()
+        XCTAssertNil(locator.located(quote, in: pdf))
+    }
+
     func testUniqueReflowedPassagesVerifySelectionsAcrossPages() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: url) }

@@ -1,0 +1,183 @@
+import PDFKit
+
+/// MarginNote can export a one-based EPUB outline index as startPage.
+/// Keep the source cards intact. Each rendered edition has its own pagination.
+@MainActor
+public final class EPUBPassages {
+    private weak var document: PDFDocument?
+    private struct Quote: Hashable, Sendable {
+        let text: String
+        let pages: Range<Int>?
+    }
+    private var quotes: [UUID: Quote] = [:]
+    private var task: Task<Void, Never>?
+    public private(set) var lines: [UUID: [HighlightRect]] = [:]
+    public var pending: UUID?
+
+    public init() {}
+    deinit { task?.cancel() }
+
+    private nonisolated static func unpositioned(_ card: NoteCard) -> Bool {
+        card.highlightRects.isEmpty && card.excerptSegments.isEmpty &&
+        card.startPos == nil && card.endPos == nil && (card.highlightPicHash ?? "").isEmpty &&
+        card.videoStartTime == nil && card.videoEndTime == nil
+    }
+
+    public static func needsSearch(_ card: NoteCard) -> Bool {
+        !card.highlightText.isEmpty && unpositioned(card)
+    }
+
+    private static func chapter(_ card: NoteCard, in pdf: PDFDocument) -> PDFOutline? {
+        guard let number = card.startPage, number > 0, card.endPage == number,
+              !card.title.isEmpty, card.highlightText.isEmpty, unpositioned(card),
+              let root = pdf.outlineRoot, number <= root.numberOfChildren,
+              let entry = root.child(at: number - 1), let label = entry.label,
+              label.filter({ !$0.isWhitespace }) == card.title.filter({ !$0.isWhitespace })
+        else { return nil }
+        return entry
+    }
+
+    public static func chapterPage(_ card: NoteCard, in pdf: PDFDocument) -> Int? {
+        chapter(card, in: pdf)?.destination?.page.map { pdf.index(for: $0) }
+    }
+
+    /// Only hide untouched, isolated copies of actual outline entries. An
+    /// attached heading is part of the author's map, even without an excerpt.
+    public static func visibleCards(_ cards: [NoteCard], links: [CardLink], book: Document,
+                                    pdf: PDFDocument) -> [NoteCard] {
+        guard book.documentType == "epub", pdf.outlineRoot != nil else { return cards }
+        let candidates = isolatedHeadings(cards, links: links)
+        return cards.filter { card in
+            !candidates.contains(card.id) || !Database.bookHashesMatch(card.bookMD5 ?? "", book.md5)
+                || chapter(card, in: pdf) == nil
+        }
+    }
+
+    fileprivate nonisolated static func isolatedHeadings(_ cards: [NoteCard], links: [CardLink]) -> Set<UUID> {
+        var referenced = Set(cards.compactMap(\.groupNoteId))
+        for card in cards { referenced.formUnion(card.mindLinks) }
+        for link in links { referenced.insert(link.sourceCardId); referenced.insert(link.targetCardId) }
+        return Set(cards.compactMap { card -> UUID? in
+            guard card.groupNoteId == nil, !referenced.contains(card.id), card.mindLinks.isEmpty,
+                  card.mindPos == nil, card.mapOrder == nil, !card.isFolded,
+                  card.createdAt == card.updatedAt, card.colorIndex == 0, card.tags.isEmpty,
+                  card.notesText.isEmpty, (card.richComments ?? []).isEmpty,
+                  card.emphasisList.isEmpty, card.emphasisRects.isEmpty, card.citationLocation == nil,
+                  (card.importedPDFMarks ?? []).isEmpty, !card.title.isEmpty, card.highlightText.isEmpty,
+                  card.startPage != nil, card.startPage == card.endPage, unpositioned(card) else { return nil }
+            return card.id
+        })
+    }
+
+    // A phrase may occur in more than one chapter. Trust an index only
+    // when its parent heading matches the rendered table of contents.
+    private static func scope(_ card: NoteCard, parents: [UUID: NoteCard], in pdf: PDFDocument) -> Range<Int>? {
+        guard let id = card.groupNoteId, let parent = parents[id], parent.bookMD5 == card.bookMD5,
+              let number = card.startPage, number == parent.startPage, let root = pdf.outlineRoot,
+              let start = chapterPage(parent, in: pdf), start < pdf.pageCount else { return nil }
+        if number == root.numberOfChildren { return start..<pdf.pageCount }
+        guard let next = root.child(at: number)?.destination?.page else { return nil }
+        let end = pdf.index(for: next)
+        return end > start && end <= pdf.pageCount ? start..<end : nil
+    }
+
+    /// Use an independent PDFKit document off the main actor. A second view
+    /// or a new font size can have different line breaks for the same card.
+    private nonisolated static func locate(_ quotes: Set<Quote>, at url: URL) async throws -> [Quote: [HighlightRect]] {
+        guard let pdf = PDFDocument(url: url) else { return [:] }
+        var result: [Quote: [HighlightRect]] = [:]
+        for (scope, group) in Dictionary(grouping: quotes, by: \.pages) {
+            let matches = try PDFHighlightResolver.uniquePassages(Set(group.map(\.text)), in: pdf, within: scope)
+            for quote in group { result[quote] = matches[quote.text] }
+        }
+        return result
+    }
+
+    public func reset() {
+        task?.cancel()
+        task = nil
+        pending = nil
+        document = nil
+        quotes = [:]
+        lines = [:]
+    }
+
+    public func prepare(_ cards: [NoteCard], in pdf: PDFDocument, ready: @escaping @MainActor () -> Void) {
+        let parents = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var requested: [UUID: Quote] = [:]
+        for card in cards where Self.needsSearch(card) {
+            requested[card.id] = Quote(text: card.highlightText, pages: Self.scope(card, parents: parents, in: pdf))
+        }
+        guard document !== pdf || quotes != requested else { return }
+        task?.cancel()
+        document = pdf
+        quotes = requested
+        lines = requested.mapValues { _ in [] }
+        guard !requested.isEmpty, let url = pdf.documentURL else { return }
+        task = Task { [weak self, weak pdf] in
+            let matches = try? await Self.locate(Set(requested.values), at: url)
+            guard !Task.isCancelled, let self, let pdf, self.document === pdf else { return }
+            self.lines = requested.mapValues { matches?[$0] ?? [] }
+            self.task = nil
+            ready()
+        }
+    }
+
+    /// For the PDF overlay and jump target only. Never persist these copies.
+    public func located(_ card: NoteCard, in pdf: PDFDocument) -> NoteCard? {
+        var result = card
+        if Self.needsSearch(card) {
+            guard pdf === document, quotes[card.id]?.text == card.highlightText,
+                  let rects = lines[card.id], let first = rects.first else { return nil }
+            result.startPage = first.page
+            result.endPage = rects.last?.page
+            result.highlightRects = rects
+        } else if let page = Self.chapterPage(card, in: pdf) {
+            result.startPage = page
+            result.endPage = page
+        }
+        return result
+    }
+}
+
+extension Database {
+    /// Shelf metadata must work without opening protected or remote books.
+    /// Recognize the legacy import batch only when the numbered headings
+    /// form a complete one-based outline and include a real excerpt group.
+    /// Never change stored totals, sync manifests, or the underlying cards.
+    public func epubShelfExclusions() throws -> (topics: [UUID: Int], books: [String: Int], due: [UUID: Int]) {
+        let batches = try cards(sql: """
+            SELECT * FROM cards WHERE book_md5 IN (
+                SELECT md5 FROM documents WHERE document_type = 'epub'
+            ) AND title != '' AND highlight_text = '' AND start_page > 0 AND end_page = start_page
+            ORDER BY created_at
+            """, values: [])
+        var topics: [UUID: Int] = [:], books: [String: Int] = [:], due: [UUID: Int] = [:]
+        for (topic, headings) in Dictionary(grouping: batches, by: \.topicId) {
+            for (hash, rows) in Dictionary(grouping: headings, by: \.bookMD5) {
+                guard let hash, rows.count >= 3, let first = rows.first, let last = rows.last,
+                      last.createdAt.timeIntervalSince(first.createdAt) < 1,
+                      Set(rows.compactMap(\.startPage)) == Set(1...rows.count) else { continue }
+                let all = try cardsForTopic(id: topic)
+                let parents = Set(all.filter { $0.bookMD5 == hash && !$0.highlightText.isEmpty }.compactMap(\.groupNoteId))
+                guard rows.contains(where: { $0.groupNoteId != nil && parents.contains($0.id) }) else { continue }
+                let isolated = EPUBPassages.isolatedHeadings(all, links: try linksForTopic(id: topic))
+                let hidden = isolated.intersection(rows.map(\.id))
+                topics[topic, default: 0] += hidden.count
+                books[hash, default: 0] += hidden.count
+                due[topic, default: 0] += try dueCardIDsForTopic(id: topic).intersection(hidden).count
+            }
+        }
+        return (topics, books, due)
+    }
+}
+
+public extension Dictionary where Value == Int {
+    func subtractingHiddenHeadings(_ hidden: [Key: Int]) -> Self {
+        var totals = self
+        for (id, count) in hidden where totals[id] != nil {
+            totals[id] = Swift.max(0, totals[id, default: 0] - count)
+        }
+        return totals
+    }
+}

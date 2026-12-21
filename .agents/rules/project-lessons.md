@@ -5667,3 +5667,8 @@ Resolve note filenames and link targets within one read snapshot. Build backlink
 ### Release verification and offline equation fonts
 
 Build the two macOS products separately via `bash scripts/build-mac-bundle.sh release`. The generated SwiftPM resource accessor needs the overlay for a relocatable application. Include both MarginGraph_MarginGraphCore.bundle and SwiftMath_SwiftMath.bundle in Contents/Resources before signing. Check the installed math font and helper signature as well as the outer app. Keep the test wrapper and production preference domains separate. Installing a build never requires opening a personal library.
+
+### Imported EPUB chapters and excerpts
+
+- A MarginNote EPUB can contain a batch of unused table-of-contents entries and store a one-based chapter index on the excerpts. Compare chapter labels with the open edition and keep attached, edited and referenced headings. Shelf counts can recognize complete imported batches from metadata without reading any book files. Keep raw database and sync counts intact.
+- Resolve excerpt text in the rendered edition on a separate PDFKit document. A sentence can occur in two different chapters. Use a verified parent heading to scope the match and reject ambiguity. Check line wrapping at CJK punctuation, repeated text, a click before resolution and a change of edition. Never write projected page numbers or rectangles into the imported cards.

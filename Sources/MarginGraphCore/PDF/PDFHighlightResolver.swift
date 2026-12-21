@@ -43,13 +43,14 @@ public enum PDFHighlightResolver {
     /// Find excerpts in one particular pagination. A page number from a different
     /// edition cannot disambiguate repeated wording, even on the same page.
     static func uniquePassages(_ excerpts: Set<String>, in document: PDFDocument,
-                               onPage pageIndex: Int? = nil) throws -> [String: [HighlightRect]] {
+                               onPage pageIndex: Int? = nil, within scope: Range<Int>? = nil) throws -> [String: [HighlightRect]] {
         let quotes = excerpts.filter { $0.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains) }
         guard !quotes.isEmpty else { return [:] }
 
         // A transferred PDF can retain its page anchors even when the card
         // has no coordinates. Index that page just once for all its quotes.
         var indices = 0..<document.pageCount
+        if let scope { indices = scope.clamped(to: indices) }
         if let pageIndex {
             guard indices.contains(pageIndex) else { return [:] }
             indices = pageIndex..<(pageIndex + 1)
@@ -111,7 +112,8 @@ public enum PDFHighlightResolver {
         // PDFKit inserts line breaks even between adjacent Chinese characters.
         static func needsSpace(_ left: Character?, _ right: Character?) -> Bool {
             guard let left, let right else { return false }
-            return !(left.isIdeograph && right.isIdeograph)
+            return !(left.isIdeograph && (right.isIdeograph || right.isPunctuation)
+                     || left.isPunctuation && right.isIdeograph)
         }
 
         static func splitsWord(at index: String.Index, in string: String) -> Bool {
