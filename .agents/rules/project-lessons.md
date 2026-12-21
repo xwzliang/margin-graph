@@ -5686,3 +5686,7 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 
 - Refresh review counts on a cancellable snapshot without opening a PDF, and retain existing shelf rows until the new counts arrive. Combine quick captures and the first excerpt page in one snapshot, keeping the excerpt cursor independent of capture count. Release a bibliography reader before ranking suggested matches. Serialize debounced position writes against their originating database and drain them at termination.
 - Track temporary PDFKit overlays by document and lifetime, keeping weak references so that clearing a selection touches only reader-owned annotations. Prioritize visible pages and cancel pending work on document changes. A missing source can still have synced cards, so use book identity to scope the map even when only one file is available.
+
+### Reader access during sync
+
+- Coordinate network library snapshots with writes. On rollback journals a reserved writer can block BEGIN IMMEDIATE, and a reader can delay COMMIT. Roll back an optional visit on SQLite busy and read a consistent snapshot. Required changes such as attaching a document, creating a notebook or saving a manual link must still succeed before navigation.

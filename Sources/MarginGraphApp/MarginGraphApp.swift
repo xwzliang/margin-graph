@@ -280,13 +280,13 @@ final class AppModel: ObservableObject {
         if changed { schedulePositionSave() }
     }
 
-    private func schedulePositionSave() {
+    private func schedulePositionSave(after delay: TimeInterval = 0.4) {
         positionSaveWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             self?.flushPendingPositions()
         }
         positionSaveWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     func flushPendingPositions() {
@@ -310,7 +310,7 @@ final class AppModel: ObservableObject {
         // Preserve write order across tab changes and retain the original library.
         positionWriter.async { [weak self, database] in
             do {
-                try database.transaction(immediate: true) {
+                let saved = try database.readerTransaction(allowSnapshot: true) {
                     for (md5, pos) in positions {
                         try database.updateDocumentPosition(md5: md5, pageIndex: pos.page, pageOffsetY: pos.offset)
                     }
@@ -319,6 +319,27 @@ final class AppModel: ObservableObject {
                     }
                     for (id, mm) in notebooks {
                         try database.updateTopicMindMapPosition(id: id, panX: mm.pan.x, panY: mm.pan.y, zoomScale: mm.zoom)
+                    }
+                    return true
+                } snapshot: { _ in false }
+                if !saved {
+                    // Retry only the latest viewport for each book. A newer save
+                    // can already be enqueued while this batch waits on SQLite.
+                    Task { @MainActor [weak self] in
+                        guard let self, self.database === database else { return }
+                        for (key, value) in positions where self.documentCurrentPage[key] == value.page
+                            && self.documentPageOffsets[key] == value.offset {
+                            self.pendingDocPositions[key] = value
+                        }
+                        for (key, value) in maps where self.documentMindPan[key] == value.pan
+                            && self.documentMindZoom[key] == value.zoom {
+                            self.pendingDocMindMaps[key] = value
+                        }
+                        for (key, value) in notebooks where self.topicMindPan[key] == value.pan
+                            && self.topicMindZoom[key] == value.zoom {
+                            self.pendingTopicMindMaps[key] = value
+                        }
+                        self.schedulePositionSave(after: 2)
                     }
                 }
             } catch {
@@ -673,7 +694,14 @@ final class AppModel: ObservableObject {
             }
             try Task.checkCancellation()
             let now = Date()
-            let result = try database.transaction(immediate: true) {
+            // Never fall back for a new notebook, attachment or explicit link.
+            let existing = topics.contains { $0.id == topic.id }
+            let attached = requestedBook.map { source in
+                !topic.bookMD5List.isEmpty && tabs.contains { $0.id == source.id }
+            } ?? true
+            let canRead = existing && attached && !(pinned && reference != nil)
+            let originalBook = book, originalTabs = tabs
+            let result = try database.readerTransaction(allowSnapshot: canRead) {
                 try Task.checkCancellation()
                 if requested == nil && !topics.contains(where: { $0.id == topic.id }) {
                     try database.insertTopic(topic)
@@ -711,6 +739,15 @@ final class AppModel: ObservableObject {
                 try Task.checkCancellation()
                 let data = StudySetData(documents: tabs, cards: graph.cards, links: graph.links, dueCardIDs: due)
                 return PreparedReader(topic: topic, data: data, book: book, pdf: pdf, needsEdition: needsEdition, bookmarks: bookmarks)
+            } snapshot: { reader in
+                guard let saved = try reader.getTopic(id: topic.id),
+                      saved.bookMD5List == topic.bookMD5List else { throw ReferenceStudyError.cannotOpenNotebook }
+                let data = try StudySetData(documents: originalTabs, cards: reader.cardsForTopic(id: saved.id),
+                                            links: reader.linksForTopic(id: saved.id),
+                                            dueCardIDs: reader.dueCardIDsForTopic(id: saved.id))
+                let marks = try originalBook.map { try reader.getBookmarks(for: $0.md5) } ?? []
+                return PreparedReader(topic: saved, data: data, book: originalBook, pdf: pdf,
+                                      needsEdition: needsEdition, bookmarks: marks)
             }
             return result
         }

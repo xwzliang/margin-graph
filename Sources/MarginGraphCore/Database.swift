@@ -110,6 +110,7 @@ public final class Database: @unchecked Sendable {
     // Background archive reads must not take the reader's connection lock
     // for the duration of a large ZIP extraction or initialize a new catalog.
     private var immutableSource = false
+    private var networkLibrary = false
     internal init(readOnlyPath: String, immutable: Bool = false) throws {
         path = readOnlyPath
         immutableSource = immutable
@@ -135,6 +136,19 @@ public final class Database: @unchecked Sendable {
         // A second :memory: connection would be empty. Hold the recursive lock
         // across all statements so a writer cannot commit between two reads.
         if isInMemory { return try withDatabaseLock { try read(self) } }
+        // Rollback journals on network shares cannot commit while a background
+        // snapshot holds a shared lock. Serialize these with our writes, keeping
+        // the separate read-only connection and its cancellation handler.
+        if networkLibrary {
+            return try lock.withLock {
+                if cancellable { try Task.checkCancellation() }
+                return try privateSnapshot(cancellable: cancellable, read)
+            }
+        }
+        return try privateSnapshot(cancellable: cancellable, read)
+    }
+
+    private func privateSnapshot<T>(cancellable: Bool, _ read: (Database) throws -> T) throws -> T {
         let reader = try Database(readOnlyPath: path, immutable: immutableSource)
         if cancellable {
             // Only interrupt this private connection. On rollback-journal volumes
@@ -155,6 +169,7 @@ public final class Database: @unchecked Sendable {
             resolvedPath = directory.appendingPathComponent("MarginGraph.sqlite").path
         }
         self.path = resolvedPath
+        networkLibrary = Self.isNetworkVolume(path: resolvedPath)
 
         // If database is on a network volume (SMB/NFS), sanitize it to DELETE mode if needed before opening
         if resolvedPath != ":memory:", !preserveJournalMode {
@@ -172,7 +187,7 @@ public final class Database: @unchecked Sendable {
             try execute("PRAGMA foreign_keys = ON;")
             try execute("PRAGMA busy_timeout = 5000;")
             if resolvedPath != ":memory:", !preserveJournalMode {
-                if Self.isNetworkVolume(path: resolvedPath) {
+                if networkLibrary {
                     try? execute("PRAGMA journal_mode = DELETE;")
                 } else {
                     try? execute("PRAGMA journal_mode = WAL;")
@@ -645,6 +660,45 @@ public final class Database: @unchecked Sendable {
             }
         }
     }
+
+    // An existing book is readable even when another connection holds a
+    // RESERVED lock, or an old reader prevents our visit from committing.
+    // Only callers with an optional write may supply a read-only fallback.
+    public func readerTransaction<T>(allowSnapshot: Bool, write: () throws -> T,
+                                     snapshot: (Database) throws -> T) throws -> T {
+        guard allowSnapshot, !isInMemory else { return try transaction(immediate: true, write) }
+        do {
+            return try withDatabaseLock {
+                let timeout = try withStatement("PRAGMA busy_timeout") { row -> Int32 in
+                    guard try nextRow(row) else { throw DatabaseError.encoding }
+                    return sqlite3_column_int(row, 0)
+                }
+                sqlite3_busy_timeout(db, 150)
+                defer { sqlite3_busy_timeout(db, timeout) }
+                do {
+                    try execute("BEGIN IMMEDIATE")
+                    do {
+                        let value = try write()
+                        try execute("COMMIT")
+                        return value
+                    } catch {
+                        let busy = sqlite3_errcode(db) == SQLITE_BUSY
+                        try execute("ROLLBACK")
+                        if busy { throw ReaderBusy() }
+                        throw error
+                    }
+                } catch {
+                    if sqlite3_errcode(db) == SQLITE_BUSY { throw ReaderBusy() }
+                    throw error
+                }
+            }
+        } catch is ReaderBusy {
+            try Task.checkCancellation()
+            return try withReadSnapshot(cancellable: true, snapshot)
+        }
+    }
+
+    private struct ReaderBusy: Error {}
 
     // A retained package can contain entire books. Stream SQLite pages to the
     // temporary ZIP instead of materializing the archive in mobile memory.

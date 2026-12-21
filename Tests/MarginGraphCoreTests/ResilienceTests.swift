@@ -126,6 +126,41 @@ final class ResilienceTests: XCTestCase {
         XCTAssertEqual(try db.backlinks(forZettelId: saved.id).count, 3)
     }
 
+    func testReaderCanOpenWhileVisitIsBlockedAtBeginOrCommit() throws {
+        // Two rollback-journal connections model a reader and a competing sync.
+        let db = try Database(url: root.appendingPathComponent("visits.sqlite"))
+        try db.checkpointAndRevertToRollbackJournal()
+        let other = try Database(path: db.path, preserveJournalMode: true)
+        let topic = Topic(title: "Anatomy of a Premise Line")
+        let card = NoteCard(topicId: topic.id, title: "Original")
+        try db.insertTopic(topic)
+        try db.insertCard(card)
+        try db.execute("PRAGMA busy_timeout=25")
+        for begin in ["BEGIN IMMEDIATE", "BEGIN; SELECT * FROM topics"] {
+            try other.execute(begin)
+            defer { try? other.execute("ROLLBACK") }
+            let seen = try db.readerTransaction(allowSnapshot: true) {
+                try db.renameTopic(id: topic.id, newTitle: "Uncommitted")
+                return [NoteCard]()
+            } snapshot: { reader in
+                XCTAssertEqual(try reader.getTopic(id: topic.id)?.title, topic.title)
+                return try reader.cardsForTopic(id: topic.id)
+            }
+            XCTAssertEqual(seen.map(\.id), [card.id])
+            XCTAssertThrowsError(try db.readerTransaction(allowSnapshot: false) {
+                try db.renameTopic(id: topic.id, newTitle: "Required")
+            } snapshot: { _ in XCTFail("Required write must never be skipped") })
+        }
+        XCTAssertThrowsError(try db.readerTransaction(allowSnapshot: true) {
+            throw DatabaseError.encoding
+        } snapshot: { _ in XCTFail("Do not hide unrelated failures") })
+        XCTAssertEqual(try db.getTopic(id: topic.id)?.title, topic.title)
+        try db.readerTransaction(allowSnapshot: true) {
+            try db.renameTopic(id: topic.id, newTitle: "Saved")
+        } snapshot: { _ in XCTFail() }
+        XCTAssertEqual(try db.getTopic(id: topic.id)?.title, "Saved")
+    }
+
     func testSnapshotWaitsForRollbackJournalWriter() async throws {
         // Independent SQLite connections require a disposable on-disk fixture.
         let db = try Database(url: root.appendingPathComponent("busy.sqlite"))

@@ -28,7 +28,7 @@ public extension Database {
         try withStatement("SELECT page_index FROM document_bookmarks WHERE document_md5=? ORDER BY page_index") { statement in
             bind(md5, to: 1, in: statement)
             var pages = Set<Int>()
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 if let p = int(statement, 0) {
                     pages.insert(p)
                 }

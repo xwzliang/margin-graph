@@ -62,7 +62,7 @@ public extension Database {
             bind(id.uuidString, to: 1, in: statement)
             bind(date.timeIntervalSince1970, to: 2, in: statement)
             var ids = Set<UUID>()
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 if let id = text(statement, 0).flatMap(UUID.init(uuidString:)) {
                     ids.insert(id)
                 }
