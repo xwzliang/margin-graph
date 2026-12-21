@@ -3,6 +3,42 @@ import AppKit
 import PDFKit
 import QuartzCore
 
+/// PDFKit owns the annotations. Track only overlays installed by this reader,
+/// including across SwiftUI view recreation for the same open document.
+/// Selecting a card must never fault in every page of a large or remote PDF.
+@MainActor
+final class ReaderAnnotations {
+    enum Kind { case base, handle, pendingHandle, pending, bracket, drag, emphasis }
+    private static let documents = NSMapTable<PDFDocument, ReaderAnnotations>.weakToStrongObjects()
+    private var groups: [Kind: NSHashTable<PDFAnnotation>] = [:]
+
+    static func add(_ annotation: PDFAnnotation, to page: PDFPage, as kind: Kind) {
+        guard let document = page.document else { return }
+        let index: ReaderAnnotations
+        if let current = documents.object(forKey: document) {
+            index = current
+        } else {
+            index = ReaderAnnotations()
+            documents.setObject(index, forKey: document)
+        }
+        page.addAnnotation(annotation)
+        if index.groups[kind] == nil { index.groups[kind] = .weakObjects() }
+        index.groups[kind]?.add(annotation)
+    }
+
+    static func clear(_ kinds: Kind..., in document: PDFDocument) {
+        guard let index = documents.object(forKey: document) else { return }
+        for kind in kinds {
+            guard let annotations = index.groups.removeValue(forKey: kind) else { continue }
+            for annotation in annotations.allObjects {
+                if let page = annotation.page, page.document === document {
+                    page.removeAnnotation(annotation)
+                }
+            }
+        }
+    }
+}
+
 public enum PDFSelectionTool: String, CaseIterable, Identifiable, Sendable {
     case textSelection
     case rectMarquee
@@ -684,7 +720,7 @@ public struct PDFReaderView: NSViewRepresentable {
             context.coordinator.lastDocument = view.document
             context.coordinator.lastSelectedCardID = selectedCardID
             context.coordinator.lastToolbarOwner = activeToolbarOwner
-            applyBaseHighlights(to: view)
+            applyBaseHighlights(to: view, coordinator: context.coordinator)
             applyActiveSelection(to: view)
         } else if selectionChanged || toolbarOwnerChanged {
             context.coordinator.lastSelectedCardID = selectedCardID
@@ -809,89 +845,100 @@ public struct PDFReaderView: NSViewRepresentable {
         }
     }
 
-    private func applyBaseHighlights(to view: InteractivePDFView) {
+    private func applyBaseHighlights(to view: InteractivePDFView, coordinator: Coordinator) {
+        coordinator.highlightTask?.cancel()
         guard let document = view.document else { return }
+        ReaderAnnotations.clear(.base, in: document)
 
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            for annotation in page.annotations where annotation.contents == "MarginGraph-card-highlight"
-                || annotation.contents == "MarginGraph-card-emphasis" {
-                page.removeAnnotation(annotation)
+        // PDFKit must mutate the displayed document on the main thread. Paint
+        // the current spread first, then yield between short batches of work.
+        let page = jumpTarget?.pageIndex ?? coordinator.lastPageIndex
+        var later = [NoteCard]()
+        for card in cards {
+            let start = card.startPage ?? card.highlightRects.first?.page
+            if cards.count < 64 || card.id == selectedCardID ||
+                (start.map { $0 <= page + 1 && (card.endPage ?? $0) >= page - 1 } ?? false) {
+                addHighlights(for: card, to: document)
+            } else {
+                later.append(card)
+            }
+        }
+        view.setNeedsDisplay(view.bounds)
+        guard !later.isEmpty else { return }
+        coordinator.highlightTask = Task { @MainActor [weak view] in
+            let clock = ContinuousClock()
+            var deadline = clock.now + .milliseconds(6)
+            for card in later {
+                guard !Task.isCancelled, view?.document === document else { return }
+                addHighlights(for: card, to: document)
+                if clock.now >= deadline {
+                    try? await Task.sleep(for: .milliseconds(1))
+                    deadline = clock.now + .milliseconds(6)
+                }
+            }
+            if let view, view.document === document { view.setNeedsDisplay(view.bounds) }
+        }
+    }
+
+    private func addHighlights(for card: NoteCard, to document: PDFDocument) {
+        if let bookMD5 = card.bookMD5, !bookMD5.isEmpty {
+            let matchesBook = bookMD5 == manager.md5 ||
+                bookMD5.hasPrefix(manager.md5) ||
+                manager.md5.hasPrefix(bookMD5)
+            guard matchesBook else { return }
+        }
+
+        let lineRects = PDFHighlightResolver.lineRects(for: card, in: document)
+        guard !lineRects.isEmpty else { return }
+
+        let accent = NSColor(MarginNoteTheme.cardColors(for: card.colorIndex).accent)
+        for line in lineRects {
+            guard let page = document.page(at: line.page) else { continue }
+            if let outline = line.lassoAnnotation() {
+                outline.color = accent
+                outline.contents = "MarginGraph-card-highlight"
+                ReaderAnnotations.add(outline, to: page, as: .base)
+                continue
+            }
+            let rect = CGRect(x: line.x, y: line.y, width: line.width, height: line.height)
+            let annotation = PDFHighlightResolver.createHighlightAnnotation(
+                bounds: rect,
+                color: accent.withAlphaComponent(0.65),
+                contents: "MarginGraph-card-highlight"
+            )
+            ReaderAnnotations.add(annotation, to: page, as: .base)
+        }
+
+        // Draw thick blue dotted underline for emphasized text in this card
+        var drawnEmphasisKeys = Set<String>()
+
+        let addDottedLine = { (line: HighlightRect) in
+            let key = "\(line.page)_\(Int(line.y))_\(Int(line.x))_\(Int(line.width))"
+            if drawnEmphasisKeys.insert(key).inserted {
+                if let page = document.page(at: line.page) {
+                    ReaderAnnotations.add(DottedLineAnnotation(line: line), to: page, as: .base)
+                }
             }
         }
 
-        for card in cards {
-            if let bookMD5 = card.bookMD5, !bookMD5.isEmpty {
-                let matchesBook = bookMD5 == manager.md5 ||
-                    bookMD5.hasPrefix(manager.md5) ||
-                    manager.md5.hasPrefix(bookMD5)
-                guard matchesBook else { continue }
+        if !card.emphasisRects.isEmpty {
+            for line in card.emphasisRects {
+                addDottedLine(line)
             }
-
-            let lineRects = PDFHighlightResolver.lineRects(for: card, in: document)
-            guard !lineRects.isEmpty else { continue }
-
-            let accent = NSColor(MarginNoteTheme.cardColors(for: card.colorIndex).accent)
-            for line in lineRects {
-                guard let page = document.page(at: line.page) else { continue }
-                if let outline = line.lassoAnnotation() {
-                    outline.color = accent
-                    outline.contents = "MarginGraph-card-highlight"
-                    page.addAnnotation(outline)
-                    continue
-                }
-                let rect = CGRect(x: line.x, y: line.y, width: line.width, height: line.height)
-                let annotation = PDFHighlightResolver.createHighlightAnnotation(
-                    bounds: rect,
-                    color: accent.withAlphaComponent(0.65),
-                    contents: "MarginGraph-card-highlight"
-                )
-                page.addAnnotation(annotation)
-            }
-
-            // Draw thick blue dotted underline for emphasized text in this card
-            var drawnEmphasisKeys = Set<String>()
-
-            let addDottedLine = { (line: HighlightRect) in
-                let key = "\(line.page)_\(Int(line.y))_\(Int(line.x))_\(Int(line.width))"
-                if drawnEmphasisKeys.insert(key).inserted {
-                    if let page = document.page(at: line.page) {
-                        page.addAnnotation(DottedLineAnnotation(line: line))
-                    }
-                }
-            }
-
-            if !card.emphasisRects.isEmpty {
-                for line in card.emphasisRects {
+        } else {
+            for phrase in card.emphasisList {
+                let rects = PDFHighlightResolver.lineRects(forPhrase: phrase, in: card, in: document)
+                for line in rects {
                     addDottedLine(line)
                 }
-            } else {
-                for phrase in card.emphasisList {
-                    let rects = PDFHighlightResolver.lineRects(forPhrase: phrase, in: card, in: document)
-                    for line in rects {
-                        addDottedLine(line)
-                    }
-                }
             }
         }
-        view.layoutDocumentView()
-        view.setNeedsDisplay(view.bounds)
     }
 
     private func applyActiveSelection(to view: InteractivePDFView) {
         guard let document = view.document else { return }
 
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            for annotation in page.annotations
-            where annotation.contents == "MarginGraph-active-highlight"
-                || annotation.contents?.contains("handle") == true
-                || annotation.contents == "MarginGraph-drag-highlight"
-                || annotation.contents == "MarginGraph-target-bracket"
-                || annotation.contents == "MarginGraph-jump" {
-                page.removeAnnotation(annotation)
-            }
-        }
+        ReaderAnnotations.clear(.handle, .pendingHandle, .drag, .bracket, in: document)
 
         if let selected = cards.first(where: { isActive(card: $0) }) {
             let matchingSegments = selected.effectiveSegments.filter { seg in
@@ -955,6 +1002,7 @@ public struct PDFReaderView: NSViewRepresentable {
 
         var lastJump: PDFJumpTarget?
         var lastPageIndex: Int = 0
+        var highlightTask: Task<Void, Never>?
         var lastCards: [NoteCard] = []
         var lastSelectedCardID: UUID?
         var lastToolbarOwner: ToolbarOwner = .none
@@ -972,6 +1020,8 @@ public struct PDFReaderView: NSViewRepresentable {
         }
 
         func removeObserver() {
+            highlightTask?.cancel()
+            highlightTask = nil
             if let observer {
                 NotificationCenter.default.removeObserver(observer)
                 self.observer = nil
@@ -1841,7 +1891,7 @@ public final class InteractivePDFView: PDFView {
                 color: MarginNoteTheme.nsCursorColor.withAlphaComponent(0.35),
                 contents: "MarginGraph-emphasis-selected-highlight"
             )
-            page.addAnnotation(annot)
+            ReaderAnnotations.add(annot, to: page, as: .emphasis)
         }
         if let first = emp.rects.first, let last = emp.rects.last,
            let firstPage = document.page(at: first.page),
@@ -1856,12 +1906,7 @@ public final class InteractivePDFView: PDFView {
 
     func clearEmphasisSelectionHighlight() {
         guard let document else { return }
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            for annot in page.annotations where annot.contents == "MarginGraph-emphasis-selected-highlight" {
-                page.removeAnnotation(annot)
-            }
-        }
+        ReaderAnnotations.clear(.emphasis, in: document)
         setNeedsDisplay(bounds)
     }
 
@@ -2048,7 +2093,7 @@ public final class InteractivePDFView: PDFView {
         // Immediately add DottedLineAnnotation to the PDF view for instant visual feedback
         for line in rects {
             guard let doc = document, let page = doc.page(at: line.page) else { continue }
-            page.addAnnotation(DottedLineAnnotation(line: line))
+            ReaderAnnotations.add(DottedLineAnnotation(line: line), to: page, as: .base)
         }
 
         // Update local in-memory card immediately so redraw won't drop emphasis
@@ -2105,16 +2150,7 @@ public final class InteractivePDFView: PDFView {
 
     func clearPendingSelection() {
         guard let document else { pendingSelection = nil; return }
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            for annotation in page.annotations where annotation.contents == "MarginGraph-pending-highlight"
-                || annotation.contents == "MarginGraph-pending-handle-start"
-                || annotation.contents == "MarginGraph-pending-handle-end"
-                || annotation.contents == "MarginGraph-pending-handle-knob-start"
-                || annotation.contents == "MarginGraph-pending-handle-knob-end" {
-                page.removeAnnotation(annotation)
-            }
-        }
+        ReaderAnnotations.clear(.pending, .pendingHandle, in: document)
         pendingSelection = nil
         setNeedsDisplay(bounds)
     }
@@ -2163,7 +2199,7 @@ public final class InteractivePDFView: PDFView {
         startTopArm.color = bracketColor
         startTopArm.interiorColor = bracketColor
         startTopArm.contents = "MarginGraph-target-bracket"
-        firstPage.addAnnotation(startTopArm)
+        ReaderAnnotations.add(startTopArm, to: firstPage, as: .bracket)
 
         let startLeftArm = PDFAnnotation(
             bounds: CGRect(x: first.x, y: first.y + first.height - armLength, width: thickness, height: armLength),
@@ -2173,7 +2209,7 @@ public final class InteractivePDFView: PDFView {
         startLeftArm.color = bracketColor
         startLeftArm.interiorColor = bracketColor
         startLeftArm.contents = "MarginGraph-target-bracket"
-        firstPage.addAnnotation(startLeftArm)
+        ReaderAnnotations.add(startLeftArm, to: firstPage, as: .bracket)
 
         // Bottom-right bracket: ┘ on lastPage
         let endBottomArm = PDFAnnotation(
@@ -2184,7 +2220,7 @@ public final class InteractivePDFView: PDFView {
         endBottomArm.color = bracketColor
         endBottomArm.interiorColor = bracketColor
         endBottomArm.contents = "MarginGraph-target-bracket"
-        lastPage.addAnnotation(endBottomArm)
+        ReaderAnnotations.add(endBottomArm, to: lastPage, as: .bracket)
 
         let endRightArm = PDFAnnotation(
             bounds: CGRect(x: last.x + last.width - thickness, y: last.y, width: thickness, height: armLength),
@@ -2194,19 +2230,14 @@ public final class InteractivePDFView: PDFView {
         endRightArm.color = bracketColor
         endRightArm.interiorColor = bracketColor
         endRightArm.contents = "MarginGraph-target-bracket"
-        lastPage.addAnnotation(endRightArm)
+        ReaderAnnotations.add(endRightArm, to: lastPage, as: .bracket)
 
         setNeedsDisplay(bounds)
     }
 
     func clearBrackets() {
         guard let document else { return }
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            for annotation in page.annotations where annotation.contents == "MarginGraph-target-bracket" {
-                page.removeAnnotation(annotation)
-            }
-        }
+        ReaderAnnotations.clear(.bracket, in: document)
         setNeedsDisplay(bounds)
     }
 
@@ -2224,7 +2255,7 @@ public final class InteractivePDFView: PDFView {
                 color: lightBlue,
                 contents: "MarginGraph-pending-highlight"
             )
-            page.addAnnotation(annotation)
+            ReaderAnnotations.add(annotation, to: page, as: .pending)
         }
 
         if let first = pending.rects.first, let last = pending.rects.last {
@@ -2946,7 +2977,7 @@ public final class InteractivePDFView: PDFView {
         let prefix = isPending ? (isStart ? "MarginGraph-pending-handle-start" : "MarginGraph-pending-handle-end")
                                : (isStart ? "MarginGraph-handle-start" : "MarginGraph-handle-end")
 
-        for old in page.annotations where old.contents == prefix {
+        for old in page.annotations where old is CursorHandleAnnotation && old.contents == prefix {
             page.removeAnnotation(old)
         }
 
@@ -2958,7 +2989,7 @@ public final class InteractivePDFView: PDFView {
         handle.fillColor = cursorColor
         handle.contents = prefix
         // Adding at the end of page.annotations guarantees it is drawn on top of all page text and highlights
-        page.addAnnotation(handle)
+        ReaderAnnotations.add(handle, to: page, as: isPending ? .pendingHandle : .handle)
     }
 
     public func bringHandlesToFront(on page: PDFPage) {
@@ -3202,7 +3233,7 @@ public final class InteractivePDFView: PDFView {
                 color: accent.withAlphaComponent(0.65),
                 contents: "MarginGraph-drag-highlight"
             )
-            page.addAnnotation(annotation)
+            ReaderAnnotations.add(annotation, to: page, as: .drag)
         }
         addHandle(
             to: startPage,
@@ -3223,24 +3254,13 @@ public final class InteractivePDFView: PDFView {
 
     private func clearLiveHighlight() {
         guard let document else { return }
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            for annotation in page.annotations where annotation.contents == "MarginGraph-drag-highlight" {
-                page.removeAnnotation(annotation)
-            }
-        }
+        ReaderAnnotations.clear(.drag, in: document)
     }
 
     func clearHandles() {
         selectionCursorOverlay?.clear()
         guard let document else { return }
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            for annotation in page.annotations where annotation.contents?.hasPrefix("MarginGraph-handle") == true
-                || annotation.contents?.hasPrefix("MarginGraph-pending-handle") == true {
-                page.removeAnnotation(annotation)
-            }
-        }
+        ReaderAnnotations.clear(.handle, .pendingHandle, in: document)
     }
 
     private func endpoint(for rect: HighlightRect, start: Bool) -> CGPoint {

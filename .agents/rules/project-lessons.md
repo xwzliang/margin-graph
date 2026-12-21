@@ -5685,3 +5685,4 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 ### Keeping navigation and reading responsive
 
 - Refresh review counts on a cancellable snapshot without opening a PDF, and retain existing shelf rows until the new counts arrive. Combine quick captures and the first excerpt page in one snapshot, keeping the excerpt cursor independent of capture count. Release a bibliography reader before ranking suggested matches. Serialize debounced position writes against their originating database and drain them at termination.
+- Track temporary PDFKit overlays by document and lifetime, keeping weak references so that clearing a selection touches only reader-owned annotations. Prioritize visible pages and cancel pending work on document changes. A missing source can still have synced cards, so use book identity to scope the map even when only one file is available.

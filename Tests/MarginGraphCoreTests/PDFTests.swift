@@ -7,6 +7,33 @@ import SwiftUI
 
 @MainActor
 final class PDFTests: XCTestCase {
+    func testReaderClearsOnlyItsOwnOverlaysInTheRequestedDocument() {
+        let document = PDFDocument(), other = PDFDocument()
+        let first = PDFPage(), last = PDFPage(), separate = PDFPage()
+        document.insert(first, at: 0)
+        document.insert(last, at: 1)
+        other.insert(separate, at: 0)
+        func mark() -> PDFAnnotation {
+            let annotation = PDFAnnotation(bounds: CGRect(x: 10, y: 10, width: 12, height: 12),
+                                           forType: .square, withProperties: nil)
+            annotation.contents = "MarginGraph-card-highlight"
+            return annotation
+        }
+        let original = mark()
+        first.addAnnotation(original)
+        ReaderAnnotations.add(mark(), to: first, as: .base)
+        ReaderAnnotations.add(mark(), to: last, as: .handle)
+        ReaderAnnotations.add(mark(), to: separate, as: .handle)
+        ReaderAnnotations.clear(.handle, .pendingHandle, in: document)
+        XCTAssertEqual(first.annotations.count, 2)
+        XCTAssertTrue(last.annotations.isEmpty)
+        XCTAssertEqual(separate.annotations.count, 1)
+        ReaderAnnotations.clear(.base, in: document)
+        ReaderAnnotations.clear(.base, in: document)
+        XCTAssertEqual(first.annotations.count, 1)
+        XCTAssertTrue(first.annotations.first === original)
+    }
+
     func testShelfProgressUsesOnlyTheCatalogAndActiveOverrides() throws {
         var book = Document(title: "Study", filePath: "/unmounted/book", md5: "a", totalPages: 310)
         XCTAssertNil(ReadingProgress(book))
