@@ -486,7 +486,8 @@ struct ShelfFooter<Detail: View>: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .appTooltip(label)
+            .hoverHint("More actions")
+            .accessibilityLabel(label)
             .opacity(selecting ? 0 : 1)
             .allowsHitTesting(!selecting)
             .accessibilityHidden(selecting)
