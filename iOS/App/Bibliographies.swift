@@ -801,7 +801,7 @@ private struct NotebookCopyPicker: View {
 
   var body: some View {
     NavigationStack {
-      List(store.topics.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { topic in
+      List(store.topics.filter { !$0.isBackup && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }) { topic in
         Button(topic.title) { selected = topic }
       }
       .searchable(text: $search)

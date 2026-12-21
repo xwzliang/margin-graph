@@ -138,42 +138,15 @@ public extension Database {
         }
         let title = document.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let fileName = ((document.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
-        // Older imports lost the BACKUP$ marker. Dated snapshots of one notebook
-        // share its creation timestamp. A live MarginNote document root is stronger
-        // evidence than these copies, even if another book was added to its tabs.
-        let singles = topics.filter {
-            !excluded.contains($0.id) && $0.bookMD5List.count == 1 &&
-                Self.bookHashesMatch($0.bookMD5List[0], document.md5)
-        }
-        let families = Dictionary(grouping: singles, by: \.createdAt)
-        let repeatedSnapshots = !families.isEmpty && families.values.allSatisfy { family in
-            family.count > 1 && Set(family.map(\.title)).count == 1
-        }
         var best: Topic?
         var score = (0, 0, 0, 0)
-        for topic in topics where !excluded.contains(topic.id) {
+        for topic in topics where !topic.isBackup && !excluded.contains(topic.id) {
             let attached = topic.bookMD5List.contains { Self.bookHashesMatch($0, document.md5) }
             let dedicated = attached && topic.bookMD5List.count == 1
             let topicTitle = topic.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let named = !topicTitle.isEmpty && (topicTitle.localizedCaseInsensitiveCompare(title) == .orderedSame
                 || topicTitle.localizedCaseInsensitiveCompare(fileName) == .orderedSame)
-            var tier = dedicated ? 1 : 0
-            if repeatedSnapshots, attached, !dedicated, counts[topic.id] != nil {
-                let hasRoot = try withStatement("""
-                    SELECT 1 FROM cards WHERE topic_id=? AND book_md5=? AND group_note_id IS NULL
-                    AND start_page IS NULL AND mind_x=10000 AND mind_y=10000
-                    AND (mind_links!='[]' OR EXISTS (SELECT 1 FROM cards child
-                        WHERE child.topic_id=cards.topic_id AND child.group_note_id=cards.id))
-                    AND title IN (?, ?) LIMIT 1
-                    """) { row in
-                    bind(topic.id.uuidString, to: 1, in: row)
-                    bind(document.md5, to: 2, in: row)
-                    bind(title, to: 3, in: row)
-                    bind(fileName, to: 4, in: row)
-                    return try nextRow(row)
-                }
-                if hasRoot { tier = 2 }
-            }
+            let tier = dedicated ? 1 : 0
             let rank = (tier, counts[topic.id] ?? 0, attached ? 1 : 0, named ? 1 : 0)
             guard rank > (0, 0, 0, 0) else { continue }
             if rank > score || (rank == score && topic.id.uuidString < (best?.id.uuidString ?? "")) {

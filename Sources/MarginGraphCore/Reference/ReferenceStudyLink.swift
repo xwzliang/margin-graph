@@ -161,7 +161,7 @@ public enum ReferenceStudyMatcher {
 
     public static func topic(for entry: BibTeXEntry, in topics: [Topic]) -> Topic? {
         let referenceWords = normalizedWords(entry.title)
-        let ranked = topics.map { ($0, titleRank(referenceWords, matches: $0.title)) }
+        let ranked = topics.filter { !$0.isBackup }.map { ($0, titleRank(referenceWords, matches: $0.title)) }
         for rank in [2, 1] {
             let matches = ranked.filter { $0.1 == rank }
             if !matches.isEmpty { return matches.count == 1 ? matches.first?.0 : nil }
@@ -268,7 +268,8 @@ public extension Database {
         let stored = try storedStudyLink(bibliography: bibliography, key: entry.key)
         let attachments = ReferenceStudyMatcher.pdfAttachments(for: entry, bibliography: bibliography)
         let attachment = attachments.first(where: canOpenAttachment)
-        if let saved = stored?.link, let topic = topics.first(where: { $0.id == saved.topicID }) {
+        if let saved = stored?.link, let topic = topics.first(where: { $0.id == saved.topicID }),
+           !topic.isBackup || stored?.pinned == true || saved.bookMD5 == nil {
             // Before v31, opening an inferred match saved it just like a manual choice.
             // Only reconsider groups when the citation independently identifies the saved PDF.
             if stored?.pinned == false, topic.bookMD5List.count > 1, let hash = saved.bookMD5,

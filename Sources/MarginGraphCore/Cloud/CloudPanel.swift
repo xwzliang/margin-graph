@@ -100,7 +100,11 @@ public struct CloudCitationButton: View {
 
 extension CloudEntry {
     var displayTitle: String {
-        id.kind == .notebook ? Topic.displayTitle(title, id: id.uuid) : title
+        guard id.kind == .notebook else { return title }
+        let name = Topic.displayTitle(title, id: id.uuid)
+        guard let date = Topic.backupStamp(Database.legacyBackupIDs[id.uuid], for: id.uuid),
+              !name.hasPrefix("Backup \(date) · ") else { return name }
+        return "Backup \(date) · \(name)"
     }
 }
 

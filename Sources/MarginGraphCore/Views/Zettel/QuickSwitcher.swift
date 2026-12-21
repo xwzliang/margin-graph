@@ -55,7 +55,7 @@ struct QuickMatch: Identifiable, Sendable {
             for book in try db.allDocuments() {
                 try add(Self(.document(book), book.title, "Document", book.documentType.uppercased()))
             }
-            for topic in try db.allTopics() { try add(Self(.notebook(topic), topic.title, "Study")) }
+            for topic in try db.allTopics() where !topic.isBackup { try add(Self(.notebook(topic), topic.title, "Study")) }
             let items = try db.notesPage(.zettels, offset: 0, limit: 100, query: term).items
             let previews = try db.rowPreviews(items)
             for item in items {

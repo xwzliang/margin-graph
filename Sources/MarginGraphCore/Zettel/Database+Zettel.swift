@@ -552,7 +552,7 @@ extension Database {
             let text = query.isEmpty ? "" : ",title,notes_text,highlight_text,tags"
             sources.append("""
                 SELECT id,1 AS study,updated_at\(text)\(extra) FROM cards\(join)
-                WHERE (\(predicate))\(filter("cards", fts: "study_notes_fts"))
+                WHERE cards.topic_id \(try activeTopicSQL) AND (\(predicate))\(filter("cards", fts: "study_notes_fts"))
                 """)
         }
         let predicate: String? = switch scope {

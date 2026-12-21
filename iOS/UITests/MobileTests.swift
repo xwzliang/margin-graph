@@ -13599,13 +13599,26 @@ extension MobileTests {
     XCTAssertTrue(winter.waitForExistence(timeout: 5))
     captureNotebookShelf("Study notebook list")
     func filter(_ name: String) {
-      app.buttons["Filter notebooks"].tap()
+      let control = app.buttons["Filter notebooks"]
+      if UIDevice.current.userInterfaceIdiom == .pad {
+        XCTAssertGreaterThanOrEqual(control.frame.minY - app.frame.minY, 24)
+      }
+      control.tap()
       let panel = app.scrollViews["notebook.actions"].firstMatch
       XCTAssertTrue(panel.waitForExistence(timeout: 5))
       XCTAssertTrue(app.frame.contains(panel.frame))
       panel.buttons[name].tap()
     }
+    let backup = app.buttons["Backup 2025-04-05 06:07:08 · Winter, 1 card"]
+    XCTAssertFalse(backup.exists)
+    filter("Backups")
+    XCTAssertTrue(backup.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(backup.frame))
+    captureNotebookShelf("Historical notebook")
+    XCTAssertFalse(winter.exists)
+    XCTAssertFalse(alpha.exists)
     filter("With Cards")
+    XCTAssertTrue(winter.waitForExistence(timeout: 5))
     XCTAssertFalse(alpha.exists)
     app.buttons["Select"].tap()
     app.buttons["Select All"].tap()

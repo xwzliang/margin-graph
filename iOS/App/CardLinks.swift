@@ -370,7 +370,7 @@ private struct TextLinkPicker: View {
   var body: some View {
     NavigationStack {
       List(
-        store.topics.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+        store.topics.filter { !$0.isBackup && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)) }
       ) { topic in
         NavigationLink(topic.title) {
           TextLinkTargets(topic: topic, db: db, owner: owner, choose: choose)
@@ -528,7 +528,7 @@ struct LinkedMapPreview: View {
 
   private var heading: some View {
     Menu {
-      ForEach(store.topics) { item in
+      ForEach(store.topics.filter { !$0.isBackup }) { item in
         Button(item.title) { request = Request(topic: item, target: nil) }
       }
     } label: {

@@ -246,6 +246,37 @@ final class MarginNoteImporterTests: XCTestCase {
         XCTAssertTrue(foundTableCell)
     }
 
+    func testNativeBackupKeysSurviveImportAndCloudRoundTrip() throws {
+        let source = try Database(inMemory: true)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let id = UUID()
+        let key = "BACKUP$\(id)$2025-03-04-05-06-07"
+        try source.execute("""
+            CREATE TABLE ZTOPIC(ZTOPICID TEXT, ZTITLE TEXT);
+            CREATE TABLE ZBOOKNOTE(ZNOTEID TEXT, ZTOPICID TEXT, ZNOTETITLE TEXT);
+            INSERT INTO ZTOPIC VALUES('\(key)', 'Book'), ('\(id)', 'Book');
+            INSERT INTO ZBOOKNOTE VALUES('\(UUID())', '\(key)', 'Historical'), ('\(UUID())', '\(id)', 'Live');
+            VACUUM INTO '\(url.path.replacingOccurrences(of: "'", with: "''"))';
+            """)
+        let db = try Database(inMemory: true)
+        _ = try MarginNoteImporter(url: url).importInto(db)
+        let old = try XCTUnwrap(db.getTopic(id: Document.stableUUID(key)))
+        XCTAssertTrue(old.isBackup)
+        XCTAssertEqual(try db.getTopic(id: id)?.isBackup, false)
+        XCTAssertEqual(try db.cardsForTopic(id: old.id).map(\.title), ["Historical"])
+        let data = try JSONEncoder().encode(old)
+        XCTAssertEqual(try JSONDecoder().decode(Topic.self, from: data).marginNoteBackupID, key)
+        var edited = try XCTUnwrap(db.cardsForTopic(id: old.id).first)
+        edited.notesText = "Later annotation"
+        try db.updateCard(edited)
+        _ = try db.recordCardReview(id: edited.id, quality: 4)
+        _ = try MarginNoteImporter(url: url).importInto(db)
+        XCTAssertEqual(try db.getCard(id: edited.id)?.notesText, edited.notesText)
+        XCTAssertNotNil(try db.reviewItem(cardId: edited.id))
+        XCTAssertEqual(try db.allTopics().count, 2)
+    }
+
     func testImportsTopicsBooksCardsAndParentRelationship() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("mn-\(UUID().uuidString).sqlite")

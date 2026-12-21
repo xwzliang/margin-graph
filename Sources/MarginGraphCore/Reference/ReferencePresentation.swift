@@ -341,7 +341,7 @@ public struct ReferenceNotebookPicker: View {
 
     private var matchingTopics: [Topic] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return topics.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+        return topics.filter { !$0.isBackup && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)) }
             .sorted { lhs, rhs in
                 let titleOrder = lhs.title.localizedStandardCompare(rhs.title)
                 if titleOrder != .orderedSame { return titleOrder == .orderedAscending }

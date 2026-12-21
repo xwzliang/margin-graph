@@ -37,6 +37,46 @@ extension StudyNotebooksTests {
         XCTAssertTrue(NotebookFilter.populated.results(topics, counts: counts, query: "Alp", recent: true).isEmpty)
     }
 
+    func testRecoveryKeepsAllSnapshotContentAndDoesNotGuessFromTitlesOrDates() throws {
+        let db = try Database(inMemory: true)
+        let book = Document(title: "Field notes", filePath: "/tmp/book.pdf", md5: "book", totalPages: 1)
+        let live = Topic(title: book.title, bookMD5List: [book.md5])
+        let twin = Topic(title: live.title, bookMD5List: live.bookMD5List, createdAt: live.createdAt)
+        let key = "BACKUP$\(live.id)$2025-10-01-02-03-04"
+        let old = Topic(id: Document.stableUUID(key), title: live.title, bookMD5List: live.bookMD5List,
+                        createdAt: live.createdAt)
+        try db.insertDocument(book)
+        for topic in [live, old, twin] { try db.insertTopic(topic) }
+        let current = NoteCard(topicId: live.id, bookMD5: book.md5, title: "Current")
+        let one = NoteCard(topicId: old.id, bookMD5: book.md5, title: "Snapshot", notesText: "Unique edit")
+        let two = NoteCard(topicId: old.id, bookMD5: book.md5, title: "Second")
+        for card in [one, two, current] { try db.insertCard(card) }
+        let link = CardLink(topicId: old.id, sourceCardId: one.id, targetCardId: two.id)
+        try db.insertLink(link)
+        _ = try db.recordCardReview(id: one.id, quality: 4)
+        let before = try db.cardsForTopic(id: old.id)
+        let index = Database.backupIndex([key, key, "BACKUP$bad", "DELETED_\(live.id)"])
+        XCTAssertEqual(index, [old.id: key])
+        try db.recoverMarginNoteBackups(index)
+        try db.recoverMarginNoteBackups([live.id: key, old.id: key])
+        try db.insertTopic(old) // Old sync payload with no marker.
+        let topics = try db.allTopics()
+        let counts = try db.cardCountsByTopic()
+        let visible = NotebookFilter.all.results(topics, counts: counts, query: "", recent: false)
+        XCTAssertEqual(Set(visible.map(\.id)), [twin.id, live.id])
+        let history = NotebookFilter.backups.results(topics, counts: counts, query: "2025-10-01", recent: true)
+        XCTAssertEqual(history.map(\.id), [old.id])
+        XCTAssertEqual(history.first?.displayTitle, "Backup 2025-10-01 02:03:04 · Field notes")
+        XCTAssertEqual(try db.preferredTopic(for: book, topics: topics)?.id, live.id)
+        XCTAssertEqual(try db.cardCountsByDocument()[book.md5], 1)
+        XCTAssertTrue(try db.searchCards(query: "Snapshot").isEmpty)
+        XCTAssertEqual(try db.notebookGraph(id: old.id).cards, before)
+        XCTAssertEqual(try db.linksForTopic(id: old.id), [link])
+        XCTAssertNotNil(try db.reviewItem(cardId: one.id))
+        XCTAssertTrue(try MarginNoteImporter.notebookMatches(history, against: visible).isEmpty)
+        XCTAssertTrue(try MarginNoteImporter.notebookMatches(visible, against: history).isEmpty)
+    }
+
     func testStaleShelfChangesDoNotOverwriteNewWork() throws {
         let db = try Database(inMemory: true)
         let topic = Topic(title: "Draft")

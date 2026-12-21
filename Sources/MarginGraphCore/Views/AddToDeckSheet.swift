@@ -24,7 +24,7 @@ public struct ReviewDeckItem: Identifiable, Sendable, Equatable {
         return decks.map {
             Self(id: $0.id, title: $0.title, dueCount: 0, totalCount: counts[$0.id, default: 0], deckId: $0.id)
         } + notebooks.compactMap {
-            guard !custom.contains($0.id), let count = notebookCounts[$0.id], count > 0 else { return nil }
+            guard !$0.isBackup, !custom.contains($0.id), let count = notebookCounts[$0.id], count > 0 else { return nil }
             return Self(id: $0.id, title: $0.title, dueCount: 0, totalCount: count, topicId: $0.id)
         }
     }
@@ -40,7 +40,7 @@ public struct ReviewDeckItem: Identifiable, Sendable, Equatable {
                         deckId: deck.id, lastReviewed: lastReviewed[deck.id])
         }
         return custom + notebooks.compactMap { topic in
-            guard !customIDs.contains(topic.id) else { return nil }
+            guard !topic.isBackup, !customIDs.contains(topic.id) else { return nil }
             let counts = notebookCounts(topic.id)
             guard counts.total > 0 else { return nil }
             return Self(id: topic.id, title: topic.title, dueCount: counts.due, totalCount: counts.total,

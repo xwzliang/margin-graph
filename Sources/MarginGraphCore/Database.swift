@@ -114,6 +114,7 @@ public final class Database: @unchecked Sendable {
     internal init(readOnlyPath: String, immutable: Bool = false) throws {
         path = readOnlyPath
         immutableSource = immutable
+        readOnlySource = true
         let source = immutable ? URL(fileURLWithPath: path).absoluteString + "?immutable=1" : path
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX | (immutable ? SQLITE_OPEN_URI : 0)
         guard sqlite3_open_v2(source, &db, flags, nil) == SQLITE_OK else {
@@ -303,7 +304,74 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 31
+    private static let currentSchemaVersion: Int32 = 32
+
+    // Older imports hashed the entire MarginNote key without retaining it.
+    // The optional recovery index contains only keys from the original source.
+    static let legacyBackupIDs: [UUID: String] = {
+        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        guard let file = directory?.appendingPathComponent("MarginGraph/MarginNoteBackups.json"),
+              let data = try? Data(contentsOf: file),
+              let keys = try? JSONDecoder().decode([String].self, from: data) else { return [:] }
+        return backupIndex(keys)
+    }()
+
+    static func backupIndex(_ keys: [String]) -> [UUID: String] {
+        var result = [UUID: String]()
+        for key in keys {
+            let id = Document.stableUUID(key)
+            if Topic.backupStamp(key, for: id) != nil { result[id] = key }
+        }
+        return result
+    }
+
+    private func migrateBackupIDs() throws {
+        if try !hasColumn("margin_backup_id", in: "topics") {
+            try execute("ALTER TABLE topics ADD COLUMN margin_backup_id TEXT")
+            try recoverMarginNoteBackups(Self.legacyBackupIDs)
+        }
+    }
+
+    func recoverMarginNoteBackups(_ index: [UUID: String]) throws {
+        guard !index.isEmpty else { return }
+        try withStatement("UPDATE topics SET margin_backup_id=? WHERE id=? AND margin_backup_id IS NULL") { stmt in
+            for (id, key) in index where Topic.backupStamp(key, for: id) != nil {
+                sqlite3_reset(stmt)
+                bind(key, to: 1, in: stmt)
+                bind(id.uuidString, to: 2, in: stmt)
+                try requireDone(stmt)
+            }
+        }
+    }
+
+    // Read-only batch tools can still open an unmigrated library.
+    private var readOnlySource = false
+    private var readOnlyBackupColumn: String?
+    private var backupColumn: String {
+        get throws {
+            guard readOnlySource else { return "margin_backup_id" }
+            return try lock.withLock {
+                if let readOnlyBackupColumn { return readOnlyBackupColumn }
+                let column = try hasColumn("margin_backup_id", in: "topics") ? "margin_backup_id" : "NULL"
+                readOnlyBackupColumn = column
+                return column
+            }
+        }
+    }
+
+    // A recovery index may arrive after migration or on a read-only catalog.
+    // Only canonical UUIDs derived here can appear in the statement.
+    private static let legacyTopicPredicate: String = {
+        guard !legacyBackupIDs.isEmpty else { return "" }
+        let ids = legacyBackupIDs.keys.map { "'\($0.uuidString)'" }.joined(separator: ",")
+        return " OR id IN (\(ids))"
+    }()
+
+    var activeTopicSQL: String {
+        get throws {
+            "NOT IN (SELECT id FROM topics WHERE \(try backupColumn) IS NOT NULL\(Self.legacyTopicPredicate))"
+        }
+    }
 
     private func migrateReferencePins() throws {
         if try !hasColumn("pinned", in: "reference_study_links") {
@@ -330,13 +398,15 @@ public final class Database: @unchecked Sendable {
         if version >= Self.currentSchemaVersion { return false }
         let pendingIndex = deferCatalogIndex && version < 28 && version != 24 && version != 26
         if version >= 27 {
-            // Link readers need the new column even while catalog indexes are deferred.
-            try transaction {
+            // Version 27 can be reopened query-only while an index is deferred.
+            // Later upgrades always write the version, so reserve the writer first.
+            try transaction(immediate: version >= 28) {
                 if try !hasColumn("stroke", in: "card_links") {
                     try execute("ALTER TABLE card_links ADD COLUMN stroke TEXT;")
                 }
                 try migrateReviewSettings()
                 try migrateReferencePins()
+                try migrateBackupIDs()
                 if version >= 28 { try execute("PRAGMA user_version = \(Self.currentSchemaVersion);") }
             }
             if version >= 28 || pendingIndex { return pendingIndex }
@@ -411,6 +481,7 @@ public final class Database: @unchecked Sendable {
                 """)
             try migrateReviewSettings()
             try migrateReferencePins()
+            try migrateBackupIDs()
             if version == 22 { try execute("DROP INDEX IF EXISTS idx_cards_topic_book") }
             if !pendingIndex {
                 // Include creation time so ordered book repair can also avoid
@@ -618,7 +689,7 @@ public final class Database: @unchecked Sendable {
 
     private func hasColumn(_ column: String, in table: String) throws -> Bool {
         try withStatement("PRAGMA table_info(\(table))") { statement in
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 if let name = text(statement, 1), name == column {
                     return true
                 }
@@ -1160,12 +1231,13 @@ public final class Database: @unchecked Sendable {
     public func insertTopic(_ topic: Topic) throws {
         let books = try jsonString(topic.bookMD5List)
         try withStatement("""
-            INSERT INTO topics(id,title,book_md5_list,created_at,updated_at,mind_pan_x,mind_pan_y,mind_zoom_scale,last_document_md5)
-            VALUES(?,?,?,?,?,?,?,?,?)
+            INSERT INTO topics(id,title,book_md5_list,created_at,updated_at,mind_pan_x,mind_pan_y,mind_zoom_scale,last_document_md5,margin_backup_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET title=excluded.title, book_md5_list=excluded.book_md5_list,
                 created_at=excluded.created_at, updated_at=excluded.updated_at, mind_pan_x=excluded.mind_pan_x,
                 mind_pan_y=excluded.mind_pan_y, mind_zoom_scale=excluded.mind_zoom_scale,
-                last_document_md5=excluded.last_document_md5
+                last_document_md5=excluded.last_document_md5,
+                margin_backup_id=coalesce(excluded.margin_backup_id,topics.margin_backup_id)
             """) { statement in
             bind(topic.id.uuidString, to: 1, in: statement)
             bind(topic.title, to: 2, in: statement)
@@ -1176,6 +1248,7 @@ public final class Database: @unchecked Sendable {
             bind(topic.mindPanY, to: 7, in: statement)
             bind(topic.mindZoomScale, to: 8, in: statement)
             bind(topic.lastDocumentMD5, to: 9, in: statement)
+            bind(topic.isBackup ? topic.marginNoteBackupID : Self.legacyBackupIDs[topic.id], to: 10, in: statement)
             try requireDone(statement)
         }
     }
@@ -1232,7 +1305,7 @@ public final class Database: @unchecked Sendable {
     }
 
     public func getTopic(id: UUID) throws -> Topic? {
-        try withStatement("SELECT id,title,book_md5_list,created_at,updated_at,mind_pan_x,mind_pan_y,mind_zoom_scale,last_document_md5 FROM topics WHERE id=?") { statement in
+        try withStatement("SELECT id,title,book_md5_list,created_at,updated_at,mind_pan_x,mind_pan_y,mind_zoom_scale,last_document_md5,\(try backupColumn) FROM topics WHERE id=?") { statement in
             bind(id.uuidString, to: 1, in: statement)
             guard try nextRow(statement) else { return nil }
             return try decodeTopic(statement)
@@ -1240,7 +1313,7 @@ public final class Database: @unchecked Sendable {
     }
 
     public func allTopics() throws -> [Topic] {
-        try withStatement("SELECT id,title,book_md5_list,created_at,updated_at,mind_pan_x,mind_pan_y,mind_zoom_scale,last_document_md5 FROM topics ORDER BY title") { statement in
+        try withStatement("SELECT id,title,book_md5_list,created_at,updated_at,mind_pan_x,mind_pan_y,mind_zoom_scale,last_document_md5,\(try backupColumn) FROM topics ORDER BY title") { statement in
             var result: [Topic] = []
             while try nextRow(statement) {
                 if let row = try decodeTopic(statement) { result.append(row) }
@@ -1262,7 +1335,8 @@ public final class Database: @unchecked Sendable {
             mindPanX: double(statement, 5),
             mindPanY: double(statement, 6),
             mindZoomScale: double(statement, 7),
-            lastDocumentMD5: text(statement, 8)
+            lastDocumentMD5: text(statement, 8),
+            marginNoteBackupID: text(statement, 9) ?? Self.legacyBackupIDs[id]
         )
     }
 
@@ -1400,7 +1474,7 @@ public final class Database: @unchecked Sendable {
     }
 
     public func cardCountsByDocument() throws -> [String: Int] {
-        try withStatement("SELECT book_md5, count(*) FROM cards WHERE book_md5 IS NOT NULL AND book_md5 != '' GROUP BY book_md5") { statement in
+        try withStatement("SELECT book_md5, count(*) FROM cards WHERE book_md5 IS NOT NULL AND book_md5 != '' AND topic_id \(try activeTopicSQL) GROUP BY book_md5") { statement in
             var results: [String: Int] = [:]
             while try nextRow(statement) {
                 if let md5 = text(statement, 0) {
@@ -1456,6 +1530,10 @@ public final class Database: @unchecked Sendable {
 
     // Also called inside the import transaction before merging into an older notebook.
     public func restoreMarginNoteHierarchy(in topicID: UUID) throws -> (cards: [NoteCard], links: [CardLink]) {
+        // Viewing history must not coalesce or delete the original fragments.
+        if try getTopic(id: topicID)?.isBackup == true {
+            return try (cardsForTopic(id: topicID), linksForTopic(id: topicID))
+        }
         try ImportedPackageStore.recoverNoteMetadata(database: self, topicID: topicID)
         let storedCards = try cardsForTopic(id: topicID)
         let storedLinks = try linksForTopic(id: topicID)
@@ -1580,7 +1658,7 @@ public final class Database: @unchecked Sendable {
         SELECT c.*
         FROM cards_fts
         JOIN cards c ON c.rowid = cards_fts.rowid
-        WHERE cards_fts MATCH ?
+        WHERE cards_fts MATCH ? AND c.topic_id \(try activeTopicSQL)
         ORDER BY rank
         LIMIT ?;
         """

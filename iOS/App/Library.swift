@@ -466,6 +466,11 @@ struct MobileApp: App {
                 try fixture.insertTopic(topic)
                 if name == "Winter" {
                   try fixture.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Winter review"))
+                  let key = "BACKUP$\(topic.id)$2025-04-05-06-07-08"
+                  let history = Topic(id: Document.stableUUID(key), title: name, bookMD5List: [book.md5],
+                                      marginNoteBackupID: key)
+                  try fixture.insertTopic(history)
+                  try fixture.insertCard(NoteCard(topicId: history.id, bookMD5: book.md5, title: "Older version"))
                 }
               }
               try self.refresh()
@@ -1847,7 +1852,7 @@ private struct LibrarySearch: View {
         ZettelMatches(db: db, query: query).id(store.library.id)
         CardMatches(db: db, query: query).id(store.library.id)
         Section("Notebooks") {
-          ForEach(store.topics.filter { matches($0.title) }) { topic in
+          ForEach(store.topics.filter { !$0.isBackup && matches($0.title) }) { topic in
             NavigationLink(topic.title, value: topic.id)
           }
         }

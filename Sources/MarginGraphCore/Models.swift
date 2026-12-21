@@ -106,7 +106,27 @@ public struct Topic: Codable, Hashable, Sendable, Identifiable {
         return "Untitled Notebook · " + id.uuidString.prefix(6)
     }
 
-    public var displayTitle: String { Self.displayTitle(title, id: id) }
+    // Preserve source identity even if the title, dates or book tabs change.
+    public private(set) var marginNoteBackupID: String?
+
+    static func backupStamp(_ raw: String?, for id: UUID) -> String? {
+        guard let raw, raw.hasPrefix("BACKUP$") else { return nil }
+        let parts = raw.split(separator: "$", omittingEmptySubsequences: false)
+        guard parts.count == 3, UUID(uuidString: String(parts[1])) != nil,
+              Document.stableUUID(raw) == id else { return nil }
+        let stamp = parts[2].split(separator: "-", omittingEmptySubsequences: false)
+        guard stamp.map(\.count) == [4, 2, 2, 2, 2, 2],
+              stamp.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return nil }
+        return stamp.prefix(3).joined(separator: "-") + " " + stamp.suffix(3).joined(separator: ":")
+    }
+
+    public var isBackup: Bool { Self.backupStamp(marginNoteBackupID, for: id) != nil }
+
+    public var displayTitle: String {
+        let name = Self.displayTitle(title, id: id)
+        guard let stamp = Self.backupStamp(marginNoteBackupID, for: id) else { return name }
+        return "Backup \(stamp) · \(name)"
+    }
 
     public var exportBasename: String {
         let name = title.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -122,7 +142,8 @@ public struct Topic: Codable, Hashable, Sendable, Identifiable {
         mindPanX: Double? = nil,
         mindPanY: Double? = nil,
         mindZoomScale: Double? = nil,
-        lastDocumentMD5: String? = nil
+        lastDocumentMD5: String? = nil,
+        marginNoteBackupID: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -133,6 +154,7 @@ public struct Topic: Codable, Hashable, Sendable, Identifiable {
         self.mindPanY = mindPanY
         self.mindZoomScale = mindZoomScale
         self.lastDocumentMD5 = lastDocumentMD5
+        self.marginNoteBackupID = Self.backupStamp(marginNoteBackupID, for: id) == nil ? nil : marginNoteBackupID
     }
 }
 

@@ -1024,6 +1024,10 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
             VStack(spacing: 0) {
                 if !tight {
                     header.padding(.horizontal, min(24, max(4, (proxy.size.width - 344) / 2)))
+                        #if os(iOS)
+                        // The iPad multitasking control can intercept the filter after rotation.
+                        .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 24 : 0)
+                        #endif
                 }
                 if searching { search.padding(.horizontal, 16) }
                 if !tight {
@@ -1122,6 +1126,7 @@ public struct AddToStudyNotebookSheet: View {
     }
 
     private var filteredTopics: [Topic] {
+        let topics = topics.filter { !$0.isBackup }
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return topics
         }

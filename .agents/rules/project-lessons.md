@@ -5690,3 +5690,9 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 ### Reader access during sync
 
 - Coordinate network library snapshots with writes. On rollback journals a reserved writer can block BEGIN IMMEDIATE, and a reader can delay COMMIT. Roll back an optional visit on SQLite busy and read a consistent snapshot. Required changes such as attaching a document, creating a notebook or saving a manual link must still succeed before navigation.
+
+### MarginNote snapshot identity
+
+- A MarginNote BACKUP$ key includes the original notebook UUID and the snapshot time. Older imports retained only the deterministic UUID of the full key. Recover identity by deriving that UUID from an original source index. Equal titles, timestamps, PDF hashes and card counts do not prove that a notebook is historical.
+- Keep historical notebooks available through the Study filter. Preserve the original rows, reviews, links and cloud identities. Exclude history from normal document counts and automatic matching, including EPUB heading deductions. Test repeated imports against edited history and compare the original data on a disposable copy.
+- After rotating the iPad to portrait, check that the notebook filter still opens after leaving selection mode. The system multitasking control intercepts top-center touches even with the status bar hidden. Keep the entire filter target below it in both orientations.

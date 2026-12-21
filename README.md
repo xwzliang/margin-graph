@@ -84,6 +84,22 @@ images work. In the PDF reader, use **More → Export Annotated PDF…** to
 flatten ink and highlights into a new file. Enable note callouts to include
 comments. The original PDF stays unchanged.
 
+## MarginNote notebook history
+
+Choose **Study → Filter notebooks → Backups** to browse dated snapshots.
+Open a snapshot to see its own cards and links. Switch to **All** to return
+to current notebooks. Book totals and automatic book and citation matches
+exclude snapshots. Explicit links and existing sync subscriptions remain
+intact.
+
+New imports retain the original snapshot key. For an older import, run
+`python3 scripts/index-marginnote-backups.py /path/to/copy/MarginNotes.sqlite MarginNoteBackups.json`
+against a copy of the original MarginNote database. Place the resulting file
+in the app’s `Library/Application Support/MarginGraph/` directory before
+opening the library. The index contains only snapshot identifiers. The app
+matches the exact imported UUID and leaves unrelated notebooks alone.
+Keep this file private along with the original backup.
+
 ## Reading in Document Only
 
 In Split View or Three View, open the document’s three-dot menu and

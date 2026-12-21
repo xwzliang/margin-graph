@@ -147,7 +147,7 @@ extension Database {
     /// Never change stored totals, sync manifests, or the underlying cards.
     public func epubShelfExclusions() throws -> (topics: [UUID: Int], books: [String: Int], due: [UUID: Int]) {
         let batches = try cards(sql: """
-            SELECT * FROM cards WHERE book_md5 IN (
+            SELECT * FROM cards WHERE topic_id \(try activeTopicSQL) AND book_md5 IN (
                 SELECT md5 FROM documents WHERE document_type = 'epub'
             ) AND title != '' AND highlight_text = '' AND start_page > 0 AND end_page = start_page
             ORDER BY created_at

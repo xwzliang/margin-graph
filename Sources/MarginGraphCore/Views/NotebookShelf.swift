@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum NotebookFilter: String, CaseIterable {
-    case all = "All", populated = "With Cards", empty = "Empty"
+    case all = "All", populated = "With Cards", empty = "Empty", backups = "Backups"
 
     func results(_ topics: [Topic], counts: [UUID: Int], query: String, recent: Bool) -> [Topic] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return topics.filter { topic in
+            guard topic.isBackup == (self == .backups) else { return false }
             let hasCards = counts[topic.id, default: 0] > 0
-            return (self == .all || hasCards == (self == .populated))
+            return (self == .all || self == .backups || hasCards == (self == .populated))
                 && (term.isEmpty || topic.displayTitle.localizedCaseInsensitiveContains(term))
         }.sorted {
             if recent && $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
@@ -266,7 +267,7 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
                 open(topic)
             }
         } rename: {
-            title = topic.displayTitle
+            title = topic.isBackup ? topic.title : topic.displayTitle
             renaming = topic
         } delete: {
             removal = NotebookRemoval(topics: [topic], counts: counts)
@@ -288,13 +289,14 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
                      selecting: $selecting, selected: $selected, typing: $typing, create: create) {
             menu = .filter(filter) { next in
                 menu = nil
+                if (filter == .backups) != (next == .backups) { finishSelection() }
                 filter = next
             }
         } tile: { tile($0) } empty: {
             let empty = topics.isEmpty
             VStack(spacing: 16) {
                 Image(systemName: "square.grid.2x2").font(.system(size: 48))
-                Text(empty ? "No Study Notebooks" : "No Notebooks Found").font(.headline)
+                Text(filter == .backups ? "No Backups Found" : (empty ? "No Study Notebooks" : "No Notebooks Found")).font(.headline)
                 if empty { Button("New Notebook", action: create).buttonStyle(.borderedProminent) }
             }.foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 210)
         } batch: { batch(Set(results.map(\.id))) } tools: { tools() }

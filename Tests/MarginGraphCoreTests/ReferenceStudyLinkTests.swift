@@ -48,7 +48,11 @@ final class ReferenceStudyLinkTests: XCTestCase {
         let other = Document(title: "Other", filePath: "/local/other.pdf", md5: "second", totalPages: 1)
         let group = Topic(title: "Other", bookMD5List: [other.md5, book.md5])
         let date = Date(timeIntervalSince1970: 100)
-        let copies = (0..<2).map { _ in Topic(title: book.title, bookMD5List: [book.md5], createdAt: date) }
+        let copies = (0..<2).map { index in
+            let key = "BACKUP$\(group.id)$2025-12-21-12-30-0\(index)"
+            return Topic(id: Document.stableUUID(key), title: book.title, bookMD5List: [book.md5],
+                         createdAt: date, marginNoteBackupID: key)
+        }
         for topic in copies + [group] { try db.insertTopic(topic) }
         for document in [book, other] { try db.insertDocument(document) }
         let child = NoteCard(topicId: group.id, bookMD5: book.md5, title: "Current")

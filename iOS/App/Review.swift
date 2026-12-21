@@ -63,7 +63,7 @@ struct StudySchedule: Sendable {
         }
       }
     } else {
-      topics = try db.allTopics().map(\.id)
+      topics = try db.allTopics().filter { !$0.isBackup }.map(\.id)
     }
     for id in topics {
       try Task.checkCancellation()
@@ -212,7 +212,7 @@ struct ReviewLibrary: View {
           Toggle("Only show groups with due cards", isOn: $onlyDue)
         }
         let decks = ordered(store.decks, title: \.title, key: StudyGroup.deck, schedule: schedule)
-        let topics = ordered(store.topics, title: \.title, key: StudyGroup.notebook, schedule: schedule)
+        let topics = ordered(store.topics.filter { !$0.isBackup }, title: \.title, key: StudyGroup.notebook, schedule: schedule)
         if !decks.isEmpty {
           Section("Decks") {
             ForEach(decks) { deck in

@@ -276,7 +276,8 @@ struct NotebookCitations: View {
 
   var body: some View {
     let matches = store.topics.filter { topic in
-      query.isEmpty || topic.title.localizedCaseInsensitiveContains(query)
+      guard !topic.isBackup || entries[topic.id] != nil else { return false }
+      return query.isEmpty || topic.displayTitle.localizedCaseInsensitiveContains(query)
         || entries[topic.id]?.source.localizedCaseInsensitiveContains(query) == true
     }
     List {

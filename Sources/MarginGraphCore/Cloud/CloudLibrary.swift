@@ -191,7 +191,7 @@ struct CloudLibrary: Sendable {
         var related: [CloudID: Set<CloudID>] = [:]
         for topic in topics {
             let id = CloudID(.notebook, topic.id)
-            result[id] = CloudEntry(id: id, title: topic.title)
+            result[id] = CloudEntry(id: id, title: topic.isBackup ? topic.displayTitle : topic.title)
             let excluded = exclusions[topic.id] ?? []
             var sources = Set(topic.bookMD5List).union(hashes[topic.id] ?? [])
             if sources.isEmpty, let last = topic.lastDocumentMD5 { sources.insert(last) }

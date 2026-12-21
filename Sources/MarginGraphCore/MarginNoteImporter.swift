@@ -459,14 +459,15 @@ public final class MarginNoteImporter {
                 title: first(row, ["ZTITLE", "ZNAME"]) ?? "Untitled Notebook",
                 bookMD5List: books,
                 createdAt: created,
-                updatedAt: updated
+                updatedAt: updated,
+                marginNoteBackupID: rawKey
             )
         }
 
         if topics.isEmpty {
             topics = [Topic(title: "Imported Notes")]
         }
-        let fallbackTopic = topics[0].id
+        let fallbackTopic = topics.first { !$0.isBackup }?.id ?? topics[0].id
 
         let mediaSearchDirs: [URL] = [
             dbURL.deletingPathExtension().appendingPathExtension("sqlite.files"),
@@ -786,7 +787,9 @@ public final class MarginNoteImporter {
         var decisions: [(Topic, Topic?, NotebookConflictResolution)] = []
         for imported in result.topics {
             let existing = matches[imported.id]
-            let resolution = existing.map { conflictResolver?($0, imported) ?? .replace } ?? .replace
+            let resolution = existing.map {
+                conflictResolver?($0, imported) ?? (imported.isBackup ? .merge : .replace)
+            } ?? .replace
             if case .cancel = resolution { return nil }
             decisions.append((imported, existing, resolution))
         }
@@ -819,7 +822,7 @@ public final class MarginNoteImporter {
             let title = topic.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let exact = current.filter { $0.id == topic.id }
             let candidates = exact.isEmpty ? current.filter {
-                !title.isEmpty && $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                !topic.isBackup && !$0.isBackup && !title.isEmpty && $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
                     .localizedCaseInsensitiveCompare(title) == .orderedSame
             } : exact
             guard let existing = candidates.first else { continue }
@@ -841,11 +844,19 @@ public final class MarginNoteImporter {
         var mapping: [UUID: UUID] = [:]
         var replacementHashes = Set<String>()
         var retiredCandidates = Set<UUID>()
+        var preservedCards = Set<UUID>()
+        var preservedLinks = Set<UUID>()
         let existingDocuments = try database.allDocuments()
         let available = bundledBooks ?? Set(result.documents.map(\.md5))
         for (imported, existing, resolution) in decisions {
             guard resolution != .cancel else { throw CancellationError() }
             if let existing, case .merge = resolution {
+                if imported.isBackup, let key = imported.marginNoteBackupID {
+                    // Reimport can fill gaps without reverting edits or schedules.
+                    try database.recoverMarginNoteBackups([existing.id: key])
+                    preservedCards.formUnion(try database.cardsForTopic(id: existing.id).map(\.id))
+                    preservedLinks.formUnion(try database.linksForTopic(id: existing.id).map(\.id))
+                }
                 _ = try database.restoreMarginNoteHierarchy(in: existing.id)
                 var merged = existing
                 for hash in imported.bookMD5List where !merged.bookMD5List.contains(hash) { merged.bookMD5List.append(hash) }
@@ -870,7 +881,14 @@ public final class MarginNoteImporter {
         // Remove only unused catalog entries, never shared documents or physical source files.
         // Do this before insertDocument's legacy same-title deduplication can adopt the old hash.
         for id in retiredCandidates { _ = try database.retireUnreferencedImportDocument(id: id) }
-        return try insertContents(result, into: database, mapping: mapping, replacementHashes: replacementHashes.union(distinctBooks))
+        var incoming = result
+        if !preservedCards.isEmpty || !preservedLinks.isEmpty {
+            incoming.cards.removeAll { preservedCards.contains($0.id) }
+            incoming.links.removeAll { preservedLinks.contains($0.id) }
+            incoming.reviewItems.removeAll { preservedCards.contains($0.cardId) }
+            incoming.mergedNoteOwners = incoming.mergedNoteOwners.filter { !preservedCards.contains($0.value) }
+        }
+        return try insertContents(incoming, into: database, mapping: mapping, replacementHashes: replacementHashes.union(distinctBooks))
     }
 
     static func insertIntoNewLibrary(_ result: MarginNoteImportResult, database: Database) throws {

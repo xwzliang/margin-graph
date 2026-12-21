@@ -487,7 +487,8 @@ actor CloudSync {
             if id.kind == .document {
                 entry.title = try merged.record.value("book", as: Document.self).title
             } else if id.kind == .notebook {
-                entry.title = try merged.record.value("topic", as: Topic.self).title
+                let topic = try merged.record.value("topic", as: Topic.self)
+                entry.title = topic.isBackup ? topic.displayTitle : topic.title
             } else if id.kind == .deck {
                 entry.title = try merged.record.value("deck", as: CardDeck.self).title
             } else if id.kind == .folder {

@@ -219,9 +219,9 @@ public extension Database {
         func titleKey(_ topic: Topic) -> String {
             topic.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
-        let populated = Dictionary(grouping: allTopicsCached.filter { cardCounts[$0.id, default: 0] > 0 },
+        let populated = Dictionary(grouping: allTopicsCached.filter { !$0.isBackup && cardCounts[$0.id, default: 0] > 0 },
                                    by: titleKey)
-        for topic in allTopicsCached where cardCounts[topic.id, default: 0] == 0 {
+        for topic in allTopicsCached where !topic.isBackup && cardCounts[topic.id, default: 0] == 0 {
             let title = titleKey(topic)
             guard !title.isEmpty, topic.bookMD5List.count == 1, let hash = topic.bookMD5List.first, !hash.isEmpty,
                   let siblings = populated[title],
