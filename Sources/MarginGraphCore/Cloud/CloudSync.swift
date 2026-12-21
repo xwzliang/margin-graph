@@ -390,12 +390,13 @@ actor CloudSync {
         try save()
         let (names, peers, previous) = try await catalogs()
         var own = previous
-        var remote = peers.compactMapValues { $0.max { $0.generation < $1.generation } }
+        var remote = peers.compactMapValues(CloudEntry.latest)
         let local = try localCatalog(remote: remote)
         let source = try state.selected.isEmpty ? library : library.indexedForCapture()
         var graph = remote.merging(local) { there, here in
             var merged = here
             merged.includes = Array(Set(there.includes + here.includes)).sorted()
+            merged.marginNoteBackupID = here.verifiedBackupID ?? there.verifiedBackupID
             return merged
         }
         total = CloudOverview.expand(state.selected, in: graph, skipping: state.excluded).count
@@ -432,8 +433,15 @@ actor CloudSync {
             }
             let known = base?.seen ?? []
             let dirty = projection != nil && projection != base?.baseline
+            let backupID = item.verifiedBackupID
+            // A catalog-only upgrade can arrive without a new object digest.
+            let needsDesignation = backupID != nil && local[id]?.verifiedBackupID != backupID
             if let base, !base.pending, !dirty, let snapshot, !verify, !versions.isEmpty,
-               missing.isEmpty, (id != .zettelVault || snapshot.record == projection), versions.isSubset(of: known) {
+               !needsDesignation, missing.isEmpty, (id != .zettelVault || snapshot.record == projection),
+               versions.isSubset(of: known) {
+                if backupID != nil, remote[id]?.verifiedBackupID == nil {
+                    Self.backfill(item, own: &own, remote: &remote)
+                }
                 if base.stamps != snapshot.stamps {
                     var refreshed = base
                     refreshed.stamps = snapshot.stamps
@@ -450,7 +458,7 @@ actor CloudSync {
                 if !known.contains(digest) { changes.append(bytes) }
             }
             let merged = try CloudMerge(base: base?.bytes, baseline: base?.baseline,
-                                        local: projection, peers: changes)
+                                        local: projection, peers: changes, notebook: item)
             try merged.record.requireNotebookImages(missing, title: title)
             // Persist the alternatives before publishing or installing a
             // winner, including when the next DAV acknowledgement is lost.
@@ -488,7 +496,9 @@ actor CloudSync {
                 entry.title = try merged.record.value("book", as: Document.self).title
             } else if id.kind == .notebook {
                 let topic = try merged.record.value("topic", as: Topic.self)
+                guard topic.id == id.uuid else { throw CloudError.changed }
                 entry.title = topic.isBackup ? topic.displayTitle : topic.title
+                entry.marginNoteBackupID = topic.isBackup ? topic.marginNoteBackupID : nil
             } else if id.kind == .deck {
                 entry.title = try merged.record.value("deck", as: CardDeck.self).title
             } else if id.kind == .folder {
@@ -508,6 +518,8 @@ actor CloudSync {
                 try await publish(.data(merged.bytes), digest: entry.digest, known: names, verifyExisting: true)
                 own[id] = entry
                 remote[id] = entry
+            } else if entry.verifiedBackupID != nil, remote[id]?.verifiedBackupID == nil {
+                Self.backfill(entry, own: &own, remote: &remote)
             }
             plans.append(Plan(id: id, local: snapshot?.record, base: next, merged: merged.record,
                               assets: snapshot?.record == merged.record ? [:] : assets))
@@ -594,6 +606,19 @@ actor CloudSync {
             $0.id.kind == .notebook && !$0.topicOnly ? $0.id.uuid : nil
         })
         return result
+    }
+
+    // Upgrade a verified, subscribed notebook from a pre-marker catalog.
+    // Keep the published digest, generation and relationships untouched.
+    private static func backfill(_ item: CloudEntry, own: inout [CloudID: CloudEntry],
+                                 remote: inout [CloudID: CloudEntry]) {
+        let id = item.id
+        guard let key = item.verifiedBackupID, var published = remote[id] else { return }
+        published.marginNoteBackupID = key
+        remote[id] = published
+        var writer = own[id] ?? published
+        writer.marginNoteBackupID = key
+        own[id] = writer
     }
 }
 
@@ -717,7 +742,7 @@ extension CloudSync {
         let (listed, peers, previous) = try await catalogs()
         var names = listed
         var own = previous
-        var remote = peers.compactMapValues { $0.max { $0.generation < $1.generation } }
+        var remote = peers.compactMapValues(CloudEntry.latest)
         var local = local
         for id in local.keys where id.kind == .folder {
             local[id]?.includes.removeAll { missing.contains($0) && remote[$0] == nil }
@@ -741,6 +766,7 @@ extension CloudSync {
 
         var result = CloudBatchUploader.Summary()
         var batch: [CloudID] = []
+        var catalogChanged = false
         func report(_ id: CloudID, _ phase: String) {
             progress?(CloudSyncProgress(completed: result.uploaded + result.alreadyVerified,
                                         total: order.count, currentItem: local[id]?.title ?? "", phase: phase))
@@ -750,6 +776,9 @@ extension CloudSync {
                 try Task.checkCancellation()
                 guard var entry = local[id] else { throw CloudError.changed }
                 let prior = try base(id)
+                entry.marginNoteBackupID = entry.verifiedBackupID ?? remote[id]?.verifiedBackupID
+                let backupField = "topic." + id.uuid.uuidString + ".marginNoteBackupID"
+                let backupBytes = try entry.verifiedBackupID.map { try CloudRecord.encode($0) }
                 let versions = Set((peers[id] ?? []).map(\.digest))
                 guard versions.isSubset(of: prior?.seen ?? []) else {
                     throw CloudError.invalid("Unmerged cloud changes for “" + entry.title + "”. Sync in the app before resuming.")
@@ -761,9 +790,14 @@ extension CloudSync {
                 // A stable database and unchanged media avoid decoding every card
                 // on restart. Files and external bibliographies can change independently.
                 let canReuse = intact && revision != nil && prior?.uploadRevision == revision &&
+                    (backupBytes == nil || prior?.baseline.fields[backupField] == backupBytes) &&
                     [.notebook, .deck, .zettel].contains(id.kind) &&
                     prior?.stamps?.values.allSatisfy { (try? CloudFileStamp(URL(fileURLWithPath: $0.path))) == $0 } == true
                 var snapshot = canReuse ? nil : try library.capture(id, catalog: local, cached: prior?.stamps ?? [:])
+                if let backupBytes {
+                    snapshot?.record.fields[backupField] = backupBytes
+                    entry.title = entry.displayTitle
+                }
                 let missing = snapshot?.missingNotebookImages ?? []
                 if let prior {
                     try snapshot?.record.retainLinkedImages(from: prior.baseline, id: id, missing: missing)
@@ -779,6 +813,10 @@ extension CloudSync {
                     }
                 }
                 if intact && (canReuse || snapshot?.record == prior?.baseline) {
+                    if backupBytes != nil, remote[id]?.verifiedBackupID == nil {
+                        Self.backfill(entry, own: &own, remote: &remote)
+                        catalogChanged = true
+                    }
                     if var refreshed = prior, let snapshot,
                        refreshed.stamps != snapshot.stamps || refreshed.uploadRevision != revision {
                         refreshed.stamps = snapshot.stamps
@@ -815,10 +853,11 @@ extension CloudSync {
                     batch.append(id)
                 }
 
-                if batch.count == batchSize || (index == order.count - 1 && !batch.isEmpty) {
+                if batch.count == batchSize || (index == order.count - 1 && (!batch.isEmpty || catalogChanged)) {
                     guard try library.uploadRevision() == revision else { throw CloudError.changed }
                     let header = try CloudRecord.encode(own.values.sorted { $0.id < $1.id })
                     try await verifiedPut(header, key: state.header)
+                    catalogChanged = false
                     for key in batch {
                         guard var saved = try base(key) else { throw CloudError.changed }
                         saved.pending = false

@@ -117,7 +117,9 @@ private struct PickerFixture: CloudDAV {
         let title = "A cloud book"
         let book = CloudEntry(id: .init(.document, Document.stableUUID(title)), title: title, includes: notebooks)
         let blank = CloudEntry(id: .init(.notebook, Document.stableUUID("blank")), title: "(null)")
-        return try CloudRecord.encode([book, blank] + notebooks.map { CloudEntry(id: $0, title: title) })
+        let key = "BACKUP$00000000-0000-0000-0000-000000000001$2025-04-05-06-07-08"
+        let backup = CloudEntry(id: .init(.notebook, Document.stableUUID(key)), title: title, marginNoteBackupID: key)
+        return try CloudRecord.encode([book, blank, backup] + notebooks.map { CloudEntry(id: $0, title: title) })
     }
     // Keep the progress banner observable before this read-only fixture rejects writes.
     func put(_ data: Data, at key: String) async throws {

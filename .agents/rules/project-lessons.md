@@ -5696,3 +5696,8 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 - A MarginNote BACKUP$ key includes the original notebook UUID and the snapshot time. Older imports retained only the deterministic UUID of the full key. Recover identity by deriving that UUID from an original source index. Equal titles, timestamps, PDF hashes and card counts do not prove that a notebook is historical.
 - Keep historical notebooks available through the Study filter. Preserve the original rows, reviews, links and cloud identities. Exclude history from normal document counts and automatic matching, including EPUB heading deductions. Test repeated imports against edited history and compare the original data on a disposable copy.
 - After rotating the iPad to portrait, check that the notebook filter still opens after leaving selection mode. The system multitasking control intercepts top-center touches even with the status bar hidden. Keep the entire filter target below it in both orientations.
+
+### OpenCloud notebook backup designations
+
+- A catalog can gain a validated MarginNote backup key while the content digest stays unchanged. Check the designation before skipping a verified subscription or reusing a read-only upload revision. Preserve it across writer generations and repair a missing Automerge field without replacing the cards. Never infer history from a display title or publish a device-wide index.
+- Exercise a source-only recovery, an already subscribed peer editing offline, a fresh download and a stopped subscription. Verify the next unchanged sync performs no writes and the Cloud Only row has exactly one date prefix.

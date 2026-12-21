@@ -102,7 +102,7 @@ extension CloudEntry {
     var displayTitle: String {
         guard id.kind == .notebook else { return title }
         let name = Topic.displayTitle(title, id: id.uuid)
-        guard let date = Topic.backupStamp(Database.legacyBackupIDs[id.uuid], for: id.uuid),
+        guard let date = Topic.backupStamp(verifiedBackupID ?? Database.legacyBackupIDs[id.uuid], for: id.uuid),
               !name.hasPrefix("Backup \(date) · ") else { return name }
         return "Backup \(date) · \(name)"
     }

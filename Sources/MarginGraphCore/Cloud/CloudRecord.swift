@@ -22,6 +22,22 @@ struct CloudEntry: Codable, Equatable, Identifiable, Sendable {
     var includes: [CloudID] = []
     var digest = ""
     var generation = 0
+    var marginNoteBackupID: String?
+
+    var verifiedBackupID: String? {
+        guard id.kind == .notebook, Topic.backupStamp(marginNoteBackupID, for: id.uuid) != nil else { return nil }
+        return marginNoteBackupID
+    }
+
+    // The snapshot identity is immutable. A newer catalog from an older
+    // client can change a notebook's title without knowing its provenance.
+    static func latest(_ entries: [Self]) -> Self? {
+        guard var result = entries.max(by: { $0.generation < $1.generation }) else { return nil }
+        if result.id.kind == .notebook {
+            result.marginNoteBackupID = entries.lazy.compactMap(\.verifiedBackupID).first
+        }
+        return result
+    }
 
     static let zettelVault = CloudEntry(id: .zettelVault, title: "Zettelkasten Notes")
 }
@@ -177,7 +193,8 @@ struct CloudMerge {
     let upload: Bool
     private(set) var alternatives: [String: (mine: String, other: String)] = [:]
 
-    init(base: Data?, baseline: CloudRecord?, local: CloudRecord?, peers: [Data]) throws {
+    init(base: Data?, baseline: CloudRecord?, local: CloudRecord?, peers: [Data],
+         notebook: CloudEntry? = nil) throws {
         let doc = try base.map { try Automerge.Document($0) } ?? Automerge.Document()
         let changed = local != nil && local != baseline
         if let local, changed { try local.apply(to: doc, from: baseline ?? CloudRecord()) }
@@ -192,12 +209,27 @@ struct CloudMerge {
                 concurrent.append((peer, here))
             }
         }
-        record = try CloudRecord(doc)
+        var result = try CloudRecord(doc)
+        var repaired = false
+        if let notebook, let key = notebook.verifiedBackupID {
+            let prefix = "topic." + notebook.id.uuid.uuidString + "."
+            guard try result.read(prefix + "id", as: UUID.self) == notebook.id.uuid else { throw CloudError.changed }
+            let field = prefix + "marginNoteBackupID"
+            let encoded = try CloudRecord.encode(key)
+            if result.fields[field] != encoded {
+                // Repair the register itself so future edits and downloads
+                // retain the designation even after a legacy writer removed it.
+                try doc.put(obj: .ROOT, key: field, value: .Bytes(encoded))
+                result.fields[field] = encoded
+                repaired = true
+            }
+        }
+        record = result
         if !peers.isEmpty {
             alternatives = try Self.copies(in: doc, local: local, result: record, concurrent: concurrent)
         }
         bytes = doc.save()
-        upload = changed
+        upload = changed || repaired
     }
 }
 

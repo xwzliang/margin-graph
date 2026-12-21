@@ -92,9 +92,16 @@ to current notebooks. Book totals and automatic book and citation matches
 exclude snapshots. Explicit links and existing sync subscriptions remain
 intact.
 
-New imports retain the original snapshot key. For an older import, run
+OpenCloud carries the backup designation with each synced notebook. Once
+the source device syncs, other devices can see the date in Cloud Only
+and recognize the backup on download or on their next sync. They need no
+index file. Stopped notebooks stay unchanged until you resume syncing them.
+
+New imports retain the original snapshot key. For an older import that
+has lost the designation on every device, run
 `python3 scripts/index-marginnote-backups.py /path/to/copy/MarginNotes.sqlite MarginNoteBackups.json`
-against a copy of the original MarginNote database. Place the resulting file
+once on the source Mac against a copy of the original MarginNote database.
+Place the resulting file
 in the app’s `Library/Application Support/MarginGraph/` directory before
 opening the library. The index contains only snapshot identifiers. The app
 matches the exact imported UUID and leaves unrelated notebooks alone.

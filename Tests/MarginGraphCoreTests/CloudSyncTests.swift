@@ -93,6 +93,17 @@ private actor MemoryCloud: CloudDAV {
     }
     func setOffline(_ value: Bool) { fail = value }
     func removeObject(_ key: String) { files.removeValue(forKey: key) }
+
+    // Simulate an older writer or a metadata-only catalog upgrade.
+    func setCatalogMarker(_ key: String?, for id: CloudID) throws {
+        for name in files.keys.filter({ $0.hasSuffix(".json") }) {
+            var entries = try JSONDecoder().decode([CloudEntry].self, from: files[name]!)
+            for i in entries.indices where entries[i].id == id {
+                entries[i].marginNoteBackupID = key
+            }
+            files[name] = try CloudRecord.encode(entries)
+        }
+    }
 }
 
 extension CloudSyncTests {
@@ -277,6 +288,110 @@ extension CloudSyncTests {
         XCTAssertFalse(stopped.active.contains(.book(book)))
         XCTAssertTrue(stopped.active.contains(.init(.notebook, topic.id)))
         XCTAssertNotNil(try b.db.getDocumentByMD5(md5: book.md5))
+    }
+
+    func testRecoveredBackupReachesSubscribedAndFreshDevicesWithoutAnIndex() async throws {
+        let server = MemoryCloud()
+        let source = try fixture(), existing = try fixture(), fresh = try fixture()
+        let mac = try CloudSync(library: source, transport: server)
+        let tablet = try CloudSync(library: existing, transport: server)
+        let phone = try CloudSync(library: fresh, transport: server)
+        let key = "BACKUP$\(UUID().uuidString)$2025-04-05-06-07-08"
+        let id = CloudID(.notebook, Document.stableUUID(key))
+        XCTAssertNil(Database.legacyBackupIDs[id.uuid])
+        let book = try addBook("Winter", to: source)
+        let history = Topic(id: id.uuid, title: book.title, bookMD5List: [book.md5])
+        let active = Topic(title: book.title, bookMD5List: [book.md5])
+        try source.db.insertTopic(history)
+        try source.db.insertTopic(active)
+        var card = NoteCard(topicId: id.uuid, title: "Keep this")
+        try source.db.insertCard(card)
+        try await mac.select(.book(book))
+        _ = try await mac.sync()
+        try await tablet.select(.book(book))
+        _ = try await tablet.sync()
+        XCTAssertFalse(try XCTUnwrap(existing.db.getTopic(id: id.uuid)).isBackup)
+
+        // Only the source knows the native key. No title, card or mtime edit.
+        try source.db.recoverMarginNoteBackups([id.uuid: key])
+        card.notesText = "Concurrent offline comment"
+        try existing.db.updateCard(card)
+        await server.dropNextReply()
+        do { _ = try await mac.sync(); XCTFail("Expected a lost catalog acknowledgement") }
+        catch is URLError {}
+        _ = try await mac.sync()
+        let beforeDownload = try await phone.sync()
+        XCTAssertEqual(beforeDownload.remote[id]?.verifiedBackupID, key)
+        XCTAssertEqual(beforeDownload.remote[id]?.displayTitle, "Backup 2025-04-05 06:07:08 · Winter")
+        XCTAssertNil(try fresh.db.getTopic(id: id.uuid))
+        let update = try await tablet.sync()
+        XCTAssertTrue(update.changed)
+        XCTAssertTrue(update.refreshedNotebooks.isEmpty)
+        _ = try await mac.sync()
+        try await phone.select(.book(book))
+        _ = try await phone.sync()
+        for db in [source.db, existing.db, fresh.db] {
+            XCTAssertEqual(try db.getTopic(id: id.uuid)?.marginNoteBackupID, key)
+            XCTAssertEqual(try db.getTopic(id: id.uuid)?.title, book.title)
+            XCTAssertFalse(try XCTUnwrap(db.getTopic(id: active.id)).isBackup)
+            XCTAssertEqual(try db.cardsForTopic(id: id.uuid).map(\.id), [card.id])
+            XCTAssertEqual(try db.getCard(id: card.id)?.notesText, card.notesText)
+        }
+        let writes = await server.writes
+        _ = try await tablet.sync()
+        _ = try await phone.sync()
+        _ = try await mac.sync()
+        let finalWrites = await server.writes
+        XCTAssertEqual(finalWrites, writes)
+    }
+
+    func testBackupCatalogUpgradePreservesDigestAndHonorsStoppedSubscription() async throws {
+        let server = MemoryCloud()
+        let a = try fixture(), b = try fixture()
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        let key = "BACKUP$\(UUID().uuidString)$2025-04-05-06-07-08"
+        let id = CloudID(.notebook, Document.stableUUID(key))
+        try a.db.insertTopic(Topic(id: id.uuid, title: "Notebook"))
+        try await one.select(id)
+        let old = try await one.sync()
+        try await two.select(id)
+        _ = try await two.sync()
+        try await two.stop(id)
+        try await server.setCatalogMarker(key, for: id)
+        let stopped = try await two.sync()
+        XCTAssertEqual(stopped.remote[id]?.digest, old.remote[id]?.digest)
+        XCTAssertFalse(try XCTUnwrap(b.db.getTopic(id: id.uuid)).isBackup)
+        try await two.select(id)
+        let repaired = try await two.sync()
+        XCTAssertTrue(repaired.changed)
+        XCTAssertTrue(try XCTUnwrap(b.db.getTopic(id: id.uuid)).isBackup)
+        XCTAssertNotEqual(repaired.remote[id]?.digest, old.remote[id]?.digest)
+
+        // A build that already published the marker inside the record may
+        // have an older header. Repair that header without uploading content.
+        try await server.setCatalogMarker(nil, for: id)
+        let writes = await server.writes
+        let upgraded = try await two.sync()
+        XCTAssertEqual(upgraded.remote[id]?.digest, repaired.remote[id]?.digest)
+        XCTAssertEqual(upgraded.remote[id]?.verifiedBackupID, key)
+        let after = await server.writes
+        XCTAssertEqual(after, writes + 1)
+        _ = try await one.sync()
+        XCTAssertTrue(try XCTUnwrap(a.db.getTopic(id: id.uuid)).isBackup)
+    }
+
+    func testBackupCatalogRejectsMismatchedKeysAndSurvivesNewerLegacyWriters() throws {
+        let key = "BACKUP$\(UUID().uuidString)$2025-04-05-06-07-08"
+        let id = CloudID(.notebook, Document.stableUUID(key))
+        let marked = CloudEntry(id: id, title: "Winter", marginNoteBackupID: key)
+        let newer = CloudEntry(id: id, title: "Renamed", generation: 7)
+        let result = try XCTUnwrap(CloudEntry.latest([marked, newer]))
+        XCTAssertEqual(result.displayTitle, "Backup 2025-04-05 06:07:08 · Renamed")
+        XCTAssertEqual(result.generation, 7)
+        XCTAssertNil(CloudEntry(id: .init(.notebook, UUID()), title: "Winter", marginNoteBackupID: key).verifiedBackupID)
+        XCTAssertNil(CloudEntry(id: .init(.document, id.uuid), title: "Winter", marginNoteBackupID: key).verifiedBackupID)
+        XCTAssertNil(CloudEntry(id: id, title: result.displayTitle).verifiedBackupID)
     }
 
     func testRemoteViewportDoesNotInvalidateReadingCards() async throws {
@@ -914,6 +1029,34 @@ extension CloudSyncTests {
             XCTAssertEqual(log.last?.completed, 4)
             XCTAssertEqual(log.last?.phase, "Applying changes…")
         }
+    }
+
+    func testBatchBackfillsBackupHeaderWithoutWritingToReadOnlyLibrary() async throws {
+        let server = MemoryCloud()
+        let a = try fixture(), b = try fixture()
+        let one = try CloudSync(library: a, transport: server)
+        let key = "BACKUP$\(UUID().uuidString)$2025-04-05-06-07-08"
+        let id = CloudID(.notebook, Document.stableUUID(key))
+        try a.db.insertTopic(Topic(id: id.uuid, title: "Winter", marginNoteBackupID: key))
+        try a.db.execute("PRAGMA query_only = ON")
+        let catalog = try a.catalog()
+        let first = try await one.uploadCatalog(catalog, references: [:], missing: [], revision: nil,
+                                                batchSize: 1, progress: nil)
+        XCTAssertEqual(first.uploaded, 1)
+        try await server.setCatalogMarker(nil, for: id)
+        let writes = await server.writes
+        let resumed = try await one.uploadCatalog(catalog, references: [:], missing: [], revision: nil,
+                                                  batchSize: 1, progress: nil)
+        XCTAssertEqual(resumed.alreadyVerified, 1)
+        XCTAssertNil(resumed.error)
+        let finalWrites = await server.writes
+        XCTAssertEqual(finalWrites, writes + 1)
+        let two = try CloudSync(library: b, transport: server)
+        let remote = try await two.sync()
+        XCTAssertEqual(remote.remote[id]?.verifiedBackupID, key)
+        try await two.select(id)
+        _ = try await two.sync()
+        XCTAssertTrue(try XCTUnwrap(b.db.getTopic(id: id.uuid)).isBackup)
     }
 
     @MainActor

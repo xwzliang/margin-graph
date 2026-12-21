@@ -2053,6 +2053,9 @@ extension MobileTests {
     XCTAssertTrue(show.waitForExistence(timeout: 8))
     XCTAssertTrue(app.frame.contains(show.frame))
     XCTAssertEqual(app.staticTexts.matching(identifier: "A cloud book").count, 1)
+    let backup = app.staticTexts["Backup 2025-04-05 06:07:08 · A cloud book"]
+    XCTAssertTrue(backup.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.frame.contains(backup.frame))
     XCTAssertFalse(app.staticTexts["(null)"].exists)
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Untitled Notebook'")).firstMatch.exists)
     captureNotebookShelf("Grouped cloud books")
