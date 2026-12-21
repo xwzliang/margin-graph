@@ -5676,3 +5676,8 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 ### Interface appearance
 
 - Store the interface theme per device and apply it at the scene content root. System should remove the appearance override. Keep the isolated test appearance override separate, and leave the ebook’s typography settings alone. Verify a change survives relaunch and that rotation keeps the Settings controls inside the window.
+
+### Book links and imported notebooks
+
+- Compare source topic, book and note IDs before treating a larger count as duplication. MarginNote backup topics may share creation dates, while an active notebook can acquire another book. A synthetic document root can own raw mind links before the first open and parent-linked children afterward. Check both opens and account for merged fragment aliases and hidden roots. A book view must preserve group membership, saved manual choices and the underlying note identities.
+- Opening the requested tab should load one graph and one edition. Prepare them off the UI thread, reject stale results after navigation and avoid a full shelf refresh. When hierarchy repair may write, reserve the transaction before reading. Exercise a private reader during an exclusive rollback-journal commit and propagate SQLite errors instead of returning a partial list.

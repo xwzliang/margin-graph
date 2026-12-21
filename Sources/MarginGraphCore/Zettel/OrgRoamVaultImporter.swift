@@ -307,7 +307,7 @@ public struct OrgRoamVaultImporter {
             }
         }
         if let study {
-            try database.saveReferenceStudyLink(study, bibliography: bibliography, key: key)
+            try database.saveReferenceStudyLink(study, bibliography: bibliography, key: key, pinned: false)
             report.newReferenceLinks += 1
             report.matchedReferences.insert(key)
         }

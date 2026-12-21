@@ -126,6 +126,26 @@ final class ResilienceTests: XCTestCase {
         XCTAssertEqual(try db.backlinks(forZettelId: saved.id).count, 3)
     }
 
+    func testSnapshotWaitsForRollbackJournalWriter() async throws {
+        // Independent SQLite connections require a disposable on-disk fixture.
+        let db = try Database(url: root.appendingPathComponent("busy.sqlite"))
+        let topic = Topic(title: "Notebook")
+        try db.insertTopic(topic)
+        try db.execute("PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE")
+        let started = expectation(description: "Private reader started")
+        let read = Task {
+            try await db.readSnapshot { reader in
+                started.fulfill()
+                return try reader.allTopics()
+            }
+        }
+        await fulfillment(of: [started], timeout: 2)
+        try await Task.sleep(for: .milliseconds(80))
+        try db.execute("ROLLBACK")
+        let found = try await read.value
+        XCTAssertEqual(found.map(\.id), [topic.id])
+    }
+
     func testConcurrentSnapshotsNeverMixCommittedRevisions() async throws {
         // Use a disposable file to exercise independent SQLite connections as well as shared memory.
         for db in [try Database(inMemory: true), try Database(url: root.appendingPathComponent("snapshot.sqlite"))] {

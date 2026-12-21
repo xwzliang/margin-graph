@@ -14,12 +14,21 @@ public struct ReferenceStudyLink: Hashable, Sendable {
 public struct ReferenceStudyCitation: Hashable, Sendable {
     public let bibliography: URL
     public let key: String
+
+    public init(bibliography: URL, key: String) {
+        self.bibliography = bibliography
+        self.key = key
+    }
 }
 
 public extension Database {
     func referenceStudyLink(bibliography: URL, key: String) throws -> ReferenceStudyLink? {
+        try storedStudyLink(bibliography: bibliography, key: key)?.link
+    }
+
+    private func storedStudyLink(bibliography: URL, key: String) throws -> (link: ReferenceStudyLink, pinned: Bool)? {
         try withStatement("""
-            SELECT topic_id, book_md5 FROM reference_study_links
+            SELECT topic_id, book_md5, pinned FROM reference_study_links
             WHERE bibliography_path = ? AND citation_key = ?
             """) { statement in
             bind(bibliography.standardizedFileURL.path, to: 1, in: statement)
@@ -28,7 +37,7 @@ public extension Database {
             if result == SQLITE_DONE { return nil }
             guard result == SQLITE_ROW else { throw DatabaseError.sqlite("Could not read reference link.") }
             guard let raw = text(statement, 0), let topicID = UUID(uuidString: raw) else { return nil }
-            return ReferenceStudyLink(topicID: topicID, bookMD5: text(statement, 1))
+            return (ReferenceStudyLink(topicID: topicID, bookMD5: text(statement, 1)), sqlite3_column_int(statement, 2) != 0)
         }
     }
 
@@ -57,18 +66,19 @@ public extension Database {
         }
     }
 
-    func saveReferenceStudyLink(_ link: ReferenceStudyLink, bibliography: URL, key: String) throws {
+    func saveReferenceStudyLink(_ link: ReferenceStudyLink, bibliography: URL, key: String, pinned: Bool = true) throws {
         try withStatement("""
-            INSERT INTO reference_study_links (bibliography_path, citation_key, topic_id, book_md5)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO reference_study_links (bibliography_path, citation_key, topic_id, book_md5, pinned)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(bibliography_path, citation_key) DO UPDATE
-            SET topic_id = excluded.topic_id, book_md5 = excluded.book_md5
+            SET topic_id = excluded.topic_id, book_md5 = excluded.book_md5, pinned = excluded.pinned
             """) { statement in
             bind(bibliography.standardizedFileURL.path, to: 1, in: statement)
             bind(key, to: 2, in: statement)
             bind(link.topicID.uuidString, to: 3, in: statement)
             if let md5 = link.bookMD5 { bind(md5, to: 4, in: statement) }
             else { sqlite3_bind_null(statement, 4) }
+            bind(pinned ? 1 : 0, to: 5, in: statement)
             try requireDone(statement)
         }
     }
@@ -120,21 +130,29 @@ public enum ReferenceStudyMatcher {
                                      readableDocument: (Document) -> Bool) -> Document? {
         let candidates = documents.filter {
             !$0.filePath.isEmpty && ($0.documentType == "pdf" ||
-                                    URL(fileURLWithPath: $0.filePath).pathExtension.lowercased() == "pdf")
+                                    URL(fileURLWithPath: $0.filePath, isDirectory: false).pathExtension.lowercased() == "pdf")
+        }
+        // Attachment evidence outranks titles. Avoid tokenizing the entire
+        // shelf, or probing unrelated network paths, for a known filename.
+        if !attachments.isEmpty {
+            let names = Set(attachments.map { $0.lastPathComponent.lowercased() })
+            let named = candidates.filter { names.contains(($0.filePath as NSString).lastPathComponent.lowercased()) }
+            let exact = named.filter {
+                attachments.contains(URL(fileURLWithPath: $0.filePath, isDirectory: false).standardizedFileURL)
+            }.filter(readableDocument)
+            if !exact.isEmpty { return exact.count == 1 ? exact[0] : nil }
+            let moved = named.filter(readableDocument)
+            if !moved.isEmpty { return moved.count == 1 ? moved[0] : nil }
         }
         let referenceWords = normalizedWords(entry.title)
         let ranked = candidates.map { document -> (Document, Int) in
-            let url = URL(fileURLWithPath: document.filePath).standardizedFileURL
-            if attachments.contains(url) { return (document, 4) }
-            if attachments.contains(where: { $0.lastPathComponent.caseInsensitiveCompare(url.lastPathComponent) == .orderedSame }) {
-                return (document, 3)
-            }
+            let url = URL(fileURLWithPath: document.filePath, isDirectory: false)
             let titleScore = titleRank(referenceWords, matches: document.title)
             let filenameScore = titleRank(referenceWords, matches: url.deletingPathExtension().lastPathComponent)
             return (document, max(titleScore, filenameScore))
         }
         // Check only candidates with positive evidence. A shelf can hold many files on a network share.
-        for rank in [4, 3, 2, 1] {
+        for rank in [2, 1] {
             let matches = ranked.filter { $0.1 == rank && readableDocument($0.0) }.map(\.0)
             if !matches.isEmpty { return matches.count == 1 ? matches.first : nil }
         }
@@ -180,6 +198,11 @@ public struct ReferenceStudyTarget: Sendable {
     public var document: Document?
     public var attachment: URL?
     public var isSaved = false
+    public var isPinned = false
+
+    public var bookOnly: Bool {
+        !isPinned && document != nil && (topic?.bookMD5List.count ?? 0) > 1
+    }
 
     public init(topic: Topic? = nil, document: Document? = nil, attachment: URL? = nil, isSaved: Bool = false) {
         self.topic = topic
@@ -188,7 +211,10 @@ public struct ReferenceStudyTarget: Sendable {
         self.isSaved = isSaved
     }
 
-    public var title: String? { topic?.title ?? document?.title ?? attachment?.deletingPathExtension().lastPathComponent }
+    public var title: String? {
+        if bookOnly { return document?.title }
+        return topic?.title ?? document?.title ?? attachment?.deletingPathExtension().lastPathComponent
+    }
 
     public enum Action: Equatable, Sendable {
         case openDocument, addPDF(URL), openMap
@@ -230,20 +256,30 @@ public extension Database {
             return
         }
         guard try getTopic(id: topicID) != nil else { throw ReferenceStudyError.cannotOpenNotebook }
-        if try referenceStudyLink(bibliography: bibliography, key: key)?.topicID != topicID {
-            try saveReferenceStudyLink(.init(topicID: topicID), bibliography: bibliography, key: key)
-        }
+        let previous = try referenceStudyLink(bibliography: bibliography, key: key)
+        let hash = previous?.topicID == topicID ? previous?.bookMD5 : nil
+        try saveReferenceStudyLink(.init(topicID: topicID, bookMD5: hash), bibliography: bibliography, key: key)
     }
 
     // A bibliography path may identify a library document without granting access
     // to that path. Each platform supplies its own local and external access rules.
     func resolveStudyTarget(for entry: BibTeXEntry, bibliography: URL, topics: [Topic], documents: [Document],
                             readablePDF: (Document) -> Bool, canOpenAttachment: (URL) -> Bool) throws -> ReferenceStudyTarget {
-        let saved = try referenceStudyLink(bibliography: bibliography, key: entry.key)
+        let stored = try storedStudyLink(bibliography: bibliography, key: entry.key)
         let attachments = ReferenceStudyMatcher.pdfAttachments(for: entry, bibliography: bibliography)
         let attachment = attachments.first(where: canOpenAttachment)
-        if let saved, let topic = topics.first(where: { $0.id == saved.topicID }) {
-            let notebookDocuments = try documentsForTopic(id: topic.id).filter(readablePDF)
+        if let saved = stored?.link, let topic = topics.first(where: { $0.id == saved.topicID }) {
+            // Before v31, opening an inferred match saved it just like a manual choice.
+            // Only reconsider groups when the citation independently identifies the saved PDF.
+            if stored?.pinned == false, topic.bookMD5List.count > 1, let hash = saved.bookMD5,
+               let book = documents.first(where: { $0.md5 == hash }),
+               ReferenceStudyMatcher.document(for: entry, attachments: attachments, in: [book],
+                                              readableDocument: readablePDF) != nil,
+               let single = try preferredTopic(for: book, topics: topics),
+               single.bookMD5List.count == 1, Self.bookHashesMatch(single.bookMD5List[0], hash) {
+                return ReferenceStudyTarget(topic: single, document: book, attachment: attachment)
+            }
+            let notebookDocuments = try StudyDocumentIndex(documents).documents(for: topic, database: self, opening: true).filter(readablePDF)
             let preferred = saved.bookMD5.flatMap { hash in
                 notebookDocuments.first { Database.bookHashesMatch(hash, $0.md5) }
             }
@@ -254,8 +290,10 @@ public extension Database {
                     notebookDocuments.first { Database.bookHashesMatch(hash, $0.md5) }
                 } ?? notebookDocuments.first
                 : nil
-            return ReferenceStudyTarget(topic: topic, document: matched ?? defaultPDF,
-                                        attachment: attachment, isSaved: true)
+            var target = ReferenceStudyTarget(topic: topic, document: matched ?? defaultPDF,
+                                              attachment: attachment, isSaved: true)
+            target.isPinned = stored?.pinned == true || saved.bookMD5 == nil
+            return target
         }
 
         let document = ReferenceStudyMatcher.document(for: entry, attachments: attachments,
@@ -265,7 +303,7 @@ public extension Database {
             return ReferenceStudyTarget(topic: topic, document: document, attachment: attachment)
         }
         if let topic = ReferenceStudyMatcher.topic(for: entry, in: topics) {
-            let notebookDocuments = try documentsForTopic(id: topic.id).filter(readablePDF)
+            let notebookDocuments = try StudyDocumentIndex(documents).documents(for: topic, database: self, opening: true).filter(readablePDF)
             if notebookDocuments.count <= 1 {
                 return ReferenceStudyTarget(topic: topic, document: notebookDocuments.first, attachment: attachment)
             }

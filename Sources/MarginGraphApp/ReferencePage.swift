@@ -255,7 +255,8 @@ struct ReferencePage: View {
         let request = match.request
         return ReferenceStudyControls(target: match.target, canLink: !model.topics.isEmpty) { _ in
             workspace.execute {
-                try model.openReferenceStudy(match.target, entry: request.entry, bibliography: request.file)
+                guard request.library == ObjectIdentifier(model.database) else { return }
+                try await model.openReferenceStudy(match.target, entry: request.entry, bibliography: request.file)
             }
         } link: {
             linkEditor = LinkEditor(match: match)
@@ -263,7 +264,7 @@ struct ReferencePage: View {
             workspace.execute {
                 guard let pdf = await workspace.choosePDF(title: "Locate the Reference PDF"),
                       request.library == ObjectIdentifier(model.database) else { return }
-                try model.openReferenceStudy(match.target, entry: request.entry,
+                try await model.openReferenceStudy(match.target, entry: request.entry,
                                              bibliography: request.file, locatedPDF: pdf)
             }
         }

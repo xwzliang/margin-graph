@@ -34,7 +34,19 @@ public enum WorkspaceViewMode: String, CaseIterable, Identifiable {
 
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var selectedMainTab: MainNavigationTab = .document
+    @Published var selectedMainTab: MainNavigationTab = .document {
+        didSet { if oldValue != selectedMainTab { cancelOpening() } }
+    }
+    private var openingID = UUID()
+    private var opening: Task<PreparedReader, Error>?
+    private var reviewOpening: Task<[NoteCard], Error>?
+    private func cancelOpening() {
+        openingID = UUID()
+        opening?.cancel()
+        opening = nil
+        reviewOpening?.cancel()
+        reviewOpening = nil
+    }
     let referenceWorkspace = ReferenceWorkspace()
     @Published var isExportingOrg = false
     @Published private(set) var pdfUpdateStatus: String?
@@ -85,7 +97,7 @@ final class AppModel: ObservableObject {
     var matchingMindMapCards: [NoteCard] {
         let q = mindMapSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
-        return mindMapCards.filter { MindMapSearchMatcher.matches(card: $0, query: q, scope: mindMapSearchScope) }
+        return displayedMapCards.filter { MindMapSearchMatcher.matches(card: $0, query: q, scope: mindMapSearchScope) }
     }
 
     private func scheduleMindMapSearchJump() {
@@ -178,6 +190,11 @@ final class AppModel: ObservableObject {
     }
     @Published var documentCards: [NoteCard] = []
     @Published var mindMapCards: [NoteCard] = []
+    private var bookOnly = false
+    var displayedMapCards: [NoteCard] {
+        guard bookOnly, let book = activeDocument else { return mindMapCards }
+        return NoteCard.forBook(book.md5, in: mindMapCards)
+    }
     @Published var links: [CardLink] = []
     @Published var selectedCardID: UUID? {
         didSet { if selectedCardID != selectedPDFCard?.id { selectedPDFCard = nil } }
@@ -336,6 +353,7 @@ final class AppModel: ObservableObject {
     let orgMirror = ZettelOrgMirrorController()
     var database: Database {
         didSet {
+            cancelOpening()
             notesStore = nil
             orgMirror.connect(database)
         }
@@ -575,6 +593,8 @@ final class AppModel: ObservableObject {
     }
 
     func selectTopic(_ topic: Topic) {
+        cancelOpening()
+        bookOnly = false
         selectedTopicID = topic.id
         selectedCardID = nil
         activeToolbarOwner = .none
@@ -584,25 +604,136 @@ final class AppModel: ObservableObject {
     }
 
     func enterStudyWorkspace(topic: Topic) {
-        flushPendingPositions()
-        let now = Date()
-        try? database.updateTopicUpdatedAt(id: topic.id, date: now)
-        let associatedDocs = (try? database.documentsForTopic(id: topic.id)) ?? []
-        for doc in associatedDocs {
-            try? database.updateDocumentLastVisited(id: doc.id, date: now)
-        }
-        if associatedDocs.isEmpty {
-            for bmd5 in topic.bookMD5List {
-                try? database.updateDocumentLastVisited(md5: bmd5, date: now)
-            }
-        }
-        reloadLibrary()
+        openFromShelf(topic: topic)
+    }
 
-        selectTopic(topic)
+    private func openFromShelf(topic: Topic? = nil, document: Document? = nil) {
+        Task {
+            do { try await openReader(topic: topic, document: document, focusBook: topic == nil) }
+            catch is CancellationError {}
+            catch { databaseErrorMessage = error.localizedDescription }
+        }
+    }
+
+    private struct PreparedReader: Sendable {
+        var topic: Topic
+        var data: StudySetData
+        var book: Document?
+        var pdf: PDFDocumentManager?
+        var needsEdition: Bool
+        var bookmarks: Set<Int>
+    }
+
+    // Do not visit every tab, reload the shelf, or open the saved tab first
+    // when Reference already identified a specific document.
+    func openReader(topic requested: Topic?, document requestedBook: Document?, focusBook: Bool,
+                    reference: ReferenceStudyCitation? = nil, pinned: Bool = false, requirePDF: Bool = false) async throws {
+        cancelOpening()
+        let token = openingID
+        flushPendingPositions()
+        let worker = Task.detached(priority: .userInitiated) { [database, topics, documents] in
+            try Task.checkCancellation()
+            var topic: Topic
+            if let requested {
+                guard let current = try database.getTopic(id: requested.id) else { throw ReferenceStudyError.cannotOpenNotebook }
+                topic = current
+            } else if let book = requestedBook {
+                topic = try database.preferredTopic(for: book, topics: topics)
+                    ?? Topic(title: book.title, bookMD5List: [book.md5])
+            } else { throw ReferenceStudyError.cannotOpenNotebook }
+            var tabs = try database.documentsForTopic(topic, catalog: documents)
+            var book = requestedBook ?? tabs.first { $0.md5 == topic.lastDocumentMD5 } ?? tabs.first
+            var pdf: PDFDocumentManager?
+            var needsEdition = false
+            if let source = book {
+                let url = URL(fileURLWithPath: source.filePath, isDirectory: false)
+                let type = source.documentType.isEmpty ? MediaDocumentHelper.documentType(for: url) : source.documentType
+                if type == "pdf" && !MediaDocumentHelper.isEBook(url: url) {
+                    pdf = Self.loadPDFManager(for: source)
+                    if pdf == nil && requirePDF { throw ReferenceStudyError.cannotOpenPDF }
+                } else {
+                    needsEdition = type != "video" && type != "audio"
+                }
+            }
+            try Task.checkCancellation()
+            let now = Date()
+            let result = try database.transaction(immediate: true) {
+                try Task.checkCancellation()
+                if requested == nil && !topics.contains(where: { $0.id == topic.id }) {
+                    try database.insertTopic(topic)
+                } else if try database.getTopic(id: topic.id) == nil {
+                    throw ReferenceStudyError.cannotOpenNotebook
+                }
+                if let source = requestedBook {
+                    if !topic.bookMD5List.contains(source.md5) && (topic.bookMD5List.isEmpty || !tabs.contains(where: { $0.id == source.id })) {
+                        try database.addDocument(to: topic.id, md5: source.md5)
+                        topic.bookMD5List.append(source.md5)
+                    }
+                    if !tabs.contains(where: { $0.id == source.id }) { tabs.append(source) }
+                }
+                let graph = try database.restoreMarginNoteHierarchy(in: topic.id)
+                let due = try database.dueCardIDsForTopic(id: topic.id)
+                var bookmarks = Set<Int>()
+                if let source = book {
+                    if let count = pdf?.pageCount, count > 0, count != source.totalPages {
+                        try database.updateDocumentPages(id: source.id, pages: count)
+                        book?.totalPages = count
+                    }
+                    bookmarks = try database.getBookmarks(for: source.md5)
+                    try Self.saveDocumentVisit(source, topicID: topic.id, at: now, in: database)
+                    topic.lastDocumentMD5 = source.md5
+                    book?.lastVisited = now
+                    if let i = tabs.firstIndex(where: { $0.id == source.id }), let book { tabs[i] = book }
+                } else {
+                    try database.updateTopicUpdatedAt(id: topic.id, date: now)
+                }
+                topic.updatedAt = now
+                if let reference {
+                    try database.saveReferenceStudyLink(.init(topicID: topic.id, bookMD5: book?.md5),
+                        bibliography: reference.bibliography, key: reference.key, pinned: pinned)
+                }
+                try Task.checkCancellation()
+                let data = StudySetData(documents: tabs, cards: graph.cards, links: graph.links, dueCardIDs: due)
+                return PreparedReader(topic: topic, data: data, book: book, pdf: pdf, needsEdition: needsEdition, bookmarks: bookmarks)
+            }
+            return result
+        }
+        opening = worker
+        defer { if token == openingID { opening = nil } }
+        let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+        guard token == openingID, !Task.isCancelled else { throw CancellationError() }
+        if let i = topics.firstIndex(where: { $0.id == result.topic.id }) { topics[i] = result.topic }
+        else { topics.append(result.topic) }
+        selectedTopicID = result.topic.id
+        selectedCardID = nil
+        activeToolbarOwner = .none
+        jumpTarget = nil
+        closeMindMapSearch()
+        bookOnly = focusBook
+        editionTask?.cancel()
+        editionTask = nil
+        epub.reset()
+        var book = result.book
+        if var current = book {
+            current.lastPageIndex = documentCurrentPage[current.md5] ?? current.lastPageIndex
+            current.lastPageOffsetY = documentPageOffsets[current.md5] ?? current.lastPageOffsetY
+            if let i = documents.firstIndex(where: { $0.id == current.id }) { documents[i] = current }
+            book = current
+        }
+        activeDocument = book
+        manager = result.pdf
+        documentBookmarks = result.bookmarks
+        updateStudySet(from: result.data)
+        reloadDocumentCards()
         presentWorkspace()
+        if let book, result.needsEdition {
+            prepareEdition(book, url: URL(fileURLWithPath: book.filePath, isDirectory: false))
+        }
     }
 
     func exitStudyWorkspace() {
+        cancelOpening()
+        bookOnly = false
         readingHistory.reset()
         flushPendingPositions()
         closeMindMapSearch()
@@ -610,31 +741,7 @@ final class AppModel: ObservableObject {
     }
 
     func openDocumentInReader(document: Document) {
-        flushPendingPositions()
-        let now = Date()
-
-        // Card ownership outranks title/attachment guesses; explicit removals persist.
-        let matchingTopic = try? database.preferredTopic(for: document, topics: topics)
-        if var matchingTopic {
-            if !matchingTopic.bookMD5List.contains(document.md5) {
-                try? database.addDocument(to: matchingTopic.id, md5: document.md5)
-                matchingTopic.bookMD5List.append(document.md5)
-            }
-            if let index = topics.firstIndex(where: { $0.id == matchingTopic.id }) {
-                topics[index] = matchingTopic
-            }
-            selectedTopicID = matchingTopic.id
-            switchToDocument(document, clearSelection: false)
-            reloadStudySet()
-        } else {
-            let newTopic = Topic(title: document.title, bookMD5List: [document.md5], createdAt: now, updatedAt: now)
-            try? database.insertTopic(newTopic)
-            topics.append(newTopic)
-            selectedTopicID = newTopic.id
-            switchToDocument(document, clearSelection: false)
-            reloadStudySet()
-        }
-        presentWorkspace()
+        openFromShelf(document: document)
     }
 
     func createTopic() {
@@ -787,8 +894,7 @@ final class AppModel: ObservableObject {
         guard let first = selectedDocs.first else { return }
         do {
             let topic = try database.addShelfBooks(selectedDocs, to: targetTopicID, newTitle: newTopicTitle)
-            enterStudyWorkspace(topic: topic)
-            switchToDocument(first)
+            openFromShelf(topic: topic, document: first)
         } catch {
             databaseErrorMessage = error.localizedDescription
         }
@@ -800,6 +906,13 @@ final class AppModel: ObservableObject {
         let links: [CardLink]
         let dueCardIDs: Set<UUID>
 
+        init(documents: [Document], cards: [NoteCard], links: [CardLink], dueCardIDs: Set<UUID>) {
+            self.documents = documents
+            self.cards = cards
+            self.links = links
+            self.dueCardIDs = dueCardIDs
+        }
+
         init(database: Database, topicID: UUID, graph: (cards: [NoteCard], links: [CardLink])? = nil) {
             documents = (try? database.documentsForTopic(id: topicID)) ?? []
             cards = graph?.cards ?? (try? database.cardsForTopic(id: topicID)) ?? []
@@ -809,7 +922,7 @@ final class AppModel: ObservableObject {
     }
 
     private func updateStudySet(from data: StudySetData) {
-        var cards = NoteCard.filterMarginNoteDocumentRootCard(from: data.cards)
+        let cards = NoteCard.filterMarginNoteDocumentRootCard(from: data.cards)
         var topicLinks = data.links
         if cards.count < data.cards.count {
             let removed = Set(data.cards.map(\.id)).subtracting(cards.map(\.id))
@@ -817,9 +930,7 @@ final class AppModel: ObservableObject {
         }
         studyDocuments = data.documents
         readingHistory.retain(studyDocuments)
-        if !cards.isEmpty {
-            backfillHighlightTextsFromDocuments(cards: &cards, documents: studyDocuments.isEmpty ? documents : studyDocuments)
-        }
+        scheduleHighlightBackfill(cards, documents: studyDocuments.isEmpty ? documents : studyDocuments)
         mindMapCards = cards
         links = topicLinks
         dueFlashcards = cards.filter { data.dueCardIDs.contains($0.id) }
@@ -849,14 +960,30 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func backfillHighlightTextsFromDocuments(cards: inout [NoteCard], documents: [Document]) {
-        guard !documents.isEmpty else { return }
-        var docCache: [String: PDFDocument] = [:]
-        var updatedCards: [NoteCard] = []
+    private var backfill: Task<Void, Never>?
+    private func scheduleHighlightBackfill(_ cards: [NoteCard], documents: [Document]) {
+        backfill?.cancel()
+        let missing = cards.filter { !$0.highlightRects.isEmpty && $0.highlightText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !missing.isEmpty, let id = selectedTopicID else { return }
+        backfill = Task { [weak self, database] in
+            let worker = Task.detached(priority: .utility) {
+                Self.backfillHighlightTextsFromDocuments(cards: missing, documents: documents, database: database)
+            }
+            let changes = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, !changes.isEmpty, let self, self.database === database, selectedTopicID == id else { return }
+            mindMapCards = mindMapCards.map { changes[$0.id]?.original == $0 ? changes[$0.id]!.updated : $0 }
+            dueFlashcards = dueFlashcards.map { changes[$0.id]?.original == $0 ? changes[$0.id]!.updated : $0 }
+            reloadDocumentCards()
+        }
+    }
 
-        for i in 0..<cards.count {
-            guard cards[i].highlightText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !cards[i].highlightRects.isEmpty else { continue }
+    private nonisolated static func backfillHighlightTextsFromDocuments(cards: [NoteCard], documents: [Document],
+        database: Database) -> [UUID: (original: NoteCard, updated: NoteCard)] {
+        guard !documents.isEmpty else { return [:] }
+        var docCache: [String: PDFDocument] = [:]
+        var changes = [UUID: (original: NoteCard, updated: NoteCard)]()
+        for i in cards.indices {
+            if Task.isCancelled { return [:] }
 
             let cardMD5 = cards[i].bookMD5
             let matchingDoc = documents.first(where: {
@@ -889,18 +1016,23 @@ final class AppModel: ObservableObject {
             }
             let extracted = pieces.joined(separator: "\n")
             if !extracted.isEmpty {
-                cards[i].highlightText = extracted
-                updatedCards.append(cards[i])
+                var updated = cards[i]
+                updated.highlightText = extracted
+                changes[updated.id] = (cards[i], updated)
             }
         }
-
-        if !updatedCards.isEmpty {
-            try? database.transaction {
-                for card in updatedCards {
-                    try? database.updateCard(card)
-                }
+        guard !changes.isEmpty, !Task.isCancelled else { return [:] }
+        // Never overwrite a note edited or synced while PDFKit was extracting text.
+        return (try? database.transaction(immediate: true) {
+            var saved = [UUID: (original: NoteCard, updated: NoteCard)]()
+            for (id, change) in changes {
+                try Task.checkCancellation()
+                guard try database.getCard(id: id) == change.original else { continue }
+                try database.updateCard(change.updated)
+                saved[id] = change
             }
-        }
+            return saved
+        }) ?? [:]
     }
 
     func promptNotebookConflict(existing: Topic, imported: Topic) -> NotebookConflictResolution {
@@ -1763,7 +1895,7 @@ final class AppModel: ObservableObject {
             reloadStudySet()
 
             // Open document in reader/study workspace so imported cards are immediately visible
-            openDocumentInReader(document: workingDocument)
+            openFromShelf(topic: targetTopic, document: workingDocument)
         } catch {
             NSAlert(error: error).runModal()
         }
@@ -1972,7 +2104,7 @@ final class AppModel: ObservableObject {
     var preparingEdition: Bool { editionTask != nil }
 
     private nonisolated static func loadPDFManager(for document: Document) -> PDFDocumentManager? {
-        let url = URL(fileURLWithPath: document.filePath)
+        let url = URL(fileURLWithPath: document.filePath, isDirectory: false)
         let type = document.documentType.isEmpty ? MediaDocumentHelper.documentType(for: url) : document.documentType
         guard type != "video", type != "audio" else { return nil }
         return try? PDFDocumentManager(url: url, md5: document.md5)
@@ -3130,8 +3262,9 @@ final class AppModel: ObservableObject {
             if selectedTopicID != card.topicId,
                let topic = topics.first(where: { $0.id == card.topicId }) {
                 selectTopic(topic)
+            } else {
+                reloadStudySet()
             }
-            reloadStudySet()
             if !isInStudyWorkspace { workspaceMode = .splitView }
             isInStudyWorkspace = true
             let visibleCard = (try? database.cardForNoteLink(id: cardId)) ?? card
@@ -3715,7 +3848,7 @@ struct StudyWorkspaceView: View {
                 MindMapSearchBarView(model: model, panel: $mapSearchPanel)
             }
             MindMapCanvasView(
-                cards: model.mindMapCards,
+                cards: model.displayedMapCards,
                 links: model.links,
                 batchDatabase: model.database,
                 onBatch: { change in
@@ -3794,7 +3927,7 @@ struct StudyWorkspaceView: View {
 
     private var outlinePane: some View {
         OutlineSidebarView(
-            cards: model.mindMapCards,
+            cards: model.displayedMapCards,
             selectedCardID: model.selectedCardID,
             filter: $outlineFilter,
             onSelect: { card in
@@ -3941,7 +4074,7 @@ struct StudyWorkspaceView: View {
                 document: doc,
                 history: model.readingHistory,
                 savePosition: model.savePlayback,
-                cards: model.mindMapCards,
+                cards: model.displayedMapCards,
                 selectedCardID: model.selectedCardID,
                 studyDocuments: model.studyDocuments,
                 mediaStorage: model.mediaStorage,

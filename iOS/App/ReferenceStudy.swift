@@ -5,6 +5,7 @@ struct ReferenceDestination: Hashable {
   let topic: UUID
   let split: Bool
   var newPDFs: NewPDFs? = nil
+  var bookOnly = false
 }
 
 extension Store {
@@ -38,23 +39,23 @@ extension Store {
     } else if let book {
       id = try openBook(book)
     } else { throw ReferenceStudyError.cannotOpenNotebook }
-    try db.transaction {
+    try db.transaction(immediate: true) {
       if let book {
         guard FileManager.default.isReadableFile(atPath: library.source(book).path) else {
           throw ReferenceStudyError.cannotOpenPDF
         }
-        if try !db.documentsForTopic(id: id).contains(where: { $0.id == book.id }) {
+        if try db.getTopic(id: id)?.bookMD5List.contains(book.md5) != true {
           try db.addDocument(to: id, md5: book.md5)
         }
         try db.updateTopicLastDocument(id: id, md5: book.md5)
       }
       // Retain the preferred PDF when its local copy is temporarily unavailable.
-      if book != nil || !target.isSaved {
-        try db.saveReferenceStudyLink(.init(topicID: id, bookMD5: book?.md5), bibliography: file, key: entry.key)
+      if imported != nil || !target.isSaved {
+        try db.saveReferenceStudyLink(.init(topicID: id, bookMD5: book?.md5), bibliography: file, key: entry.key, pinned: target.isPinned)
       }
     }
-    try refresh()
-    return ReferenceDestination(library: library.id, topic: id, split: book != nil)
+    if imported != nil { try refresh() } else { try refreshOpenedTopic(id) }
+    return ReferenceDestination(library: library.id, topic: id, split: book != nil, bookOnly: target.bookOnly)
   }
 }
 

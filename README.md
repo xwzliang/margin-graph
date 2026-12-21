@@ -185,6 +185,10 @@ two-way sync and the optional mirror watcher.
    Open Library by ISBN. PDF metadata and front matter
    provide a draft when a lookup returns no result or no ISBN is available.
 4. Select an entry and choose **Open PDF & Mind Map** to open its study workspace.
+   Automatic matching prefers the book’s own notebook. If its current notes
+   belong to a multi-book notebook, the map focuses on that book. Open the
+   notebook from **Study** to see all books together. Both views edit the
+   same cards. A notebook you choose with **Change Link…** takes precedence.
    Use **Link Notebook…** or **Locate PDF…** when MarginGraph needs help finding it.
    **Open Literature Note…** opens the Org-roam note for a book or video.
 5. In a study notebook, **Export to Emacs Org** attaches the source PDF to its

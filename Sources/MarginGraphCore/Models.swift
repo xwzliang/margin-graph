@@ -435,6 +435,15 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
         NoteCard.allDescendants(of: id, in: cards)
     }
 
+    /// A book opened from a mixed notebook uses the same card identities as
+    /// Study. Keep unassigned notes and leave stored relationships untouched.
+    public static func forBook(_ hash: String, in cards: [NoteCard]) -> [NoteCard] {
+        cards.filter { card in
+            guard let source = card.bookMD5, !source.isEmpty else { return true }
+            return Database.bookHashesMatch(source, hash)
+        }
+    }
+
     /// For MarginNote libraries, backups (.marginbackupall), or exports (.marginpkg),
     /// MarginNote often creates a top-level synthetic "document note card" that is the father
     /// of all other remaining note cards in the notebook.

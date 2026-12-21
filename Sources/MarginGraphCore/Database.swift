@@ -121,6 +121,13 @@ public final class Database: @unchecked Sendable {
             db = nil
             throw DatabaseError.open(message)
         }
+        // Private readers otherwise fail immediately during the exclusive
+        // commit phase on rollback-journal volumes. Do not block cancelled views.
+        sqlite3_busy_handler(db, { _, attempts in
+            guard !Task.isCancelled, attempts < 250 else { return 0 }
+            sqlite3_sleep(min(20, attempts + 1))
+            return 1
+        }, nil)
         sqlite3_exec(db, "PRAGMA trusted_schema=OFF", nil, nil, nil)
     }
 
@@ -281,7 +288,13 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private static let currentSchemaVersion: Int32 = 30
+    private static let currentSchemaVersion: Int32 = 31
+
+    private func migrateReferencePins() throws {
+        if try !hasColumn("pinned", in: "reference_study_links") {
+            try execute("ALTER TABLE reference_study_links ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;")
+        }
+    }
 
     private func migrateReviewSettings() throws {
         if try !hasColumn("memory", in: "review_items") {
@@ -308,6 +321,7 @@ public final class Database: @unchecked Sendable {
                     try execute("ALTER TABLE card_links ADD COLUMN stroke TEXT;")
                 }
                 try migrateReviewSettings()
+                try migrateReferencePins()
                 if version >= 28 { try execute("PRAGMA user_version = \(Self.currentSchemaVersion);") }
             }
             if version >= 28 || pendingIndex { return pendingIndex }
@@ -381,6 +395,7 @@ public final class Database: @unchecked Sendable {
                 );
                 """)
             try migrateReviewSettings()
+            try migrateReferencePins()
             if version == 22 { try execute("DROP INDEX IF EXISTS idx_cards_topic_book") }
             if !pendingIndex {
                 // Include creation time so ordered book repair can also avoid
@@ -617,7 +632,7 @@ public final class Database: @unchecked Sendable {
         try transaction(immediate: false, block)
     }
 
-    internal func transaction<T>(immediate: Bool, _ block: () throws -> T) throws -> T {
+    public func transaction<T>(immediate: Bool, _ block: () throws -> T) throws -> T {
         try withDatabaseLock {
             try execute(immediate ? "BEGIN IMMEDIATE TRANSACTION;" : "BEGIN TRANSACTION;")
             do {
@@ -691,6 +706,15 @@ public final class Database: @unchecked Sendable {
             for listener in commitListeners.values { listener.yield() }
         }
         return result
+    }
+
+    // SQLITE_BUSY, interruption and IO errors are never a valid end of a list.
+    internal func nextRow(_ statement: OpaquePointer) throws -> Bool {
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW: return true
+        case SQLITE_DONE: return false
+        default: throw DatabaseError.sqlite(String(cString: sqlite3_errmsg(db)))
+        }
     }
 
     internal func withStatement<T>(_ sql: String, _ body: (OpaquePointer) throws -> T) throws -> T {
@@ -932,7 +956,7 @@ public final class Database: @unchecked Sendable {
     public func allDocuments() throws -> [Document] {
         try withStatement("SELECT id,title,file_path,md5,total_pages,last_visited,last_page_index,last_page_offset_y,mind_pan_x,mind_pan_y,mind_zoom_scale,document_type,folder_id FROM documents ORDER BY title") { statement in
             var result: [Document] = []
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 if let row = decodeDocument(statement) { result.append(row) }
             }
             return result
@@ -1156,7 +1180,7 @@ public final class Database: @unchecked Sendable {
     public func getTopic(id: UUID) throws -> Topic? {
         try withStatement("SELECT id,title,book_md5_list,created_at,updated_at,mind_pan_x,mind_pan_y,mind_zoom_scale,last_document_md5 FROM topics WHERE id=?") { statement in
             bind(id.uuidString, to: 1, in: statement)
-            guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+            guard try nextRow(statement) else { return nil }
             return try decodeTopic(statement)
         }
     }
@@ -1164,7 +1188,7 @@ public final class Database: @unchecked Sendable {
     public func allTopics() throws -> [Topic] {
         try withStatement("SELECT id,title,book_md5_list,created_at,updated_at,mind_pan_x,mind_pan_y,mind_zoom_scale,last_document_md5 FROM topics ORDER BY title") { statement in
             var result: [Topic] = []
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 if let row = try decodeTopic(statement) { result.append(row) }
             }
             return result
@@ -1324,7 +1348,7 @@ public final class Database: @unchecked Sendable {
     public func cardCountsByDocument() throws -> [String: Int] {
         try withStatement("SELECT book_md5, count(*) FROM cards WHERE book_md5 IS NOT NULL AND book_md5 != '' GROUP BY book_md5") { statement in
             var results: [String: Int] = [:]
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 if let md5 = text(statement, 0) {
                     results[md5] = Int(sqlite3_column_int(statement, 1))
                 }
@@ -1357,7 +1381,7 @@ public final class Database: @unchecked Sendable {
             bind(date.timeIntervalSince1970, to: 1, in: statement)
             var totals: [UUID: Int] = [:]
             var dueCounts: [UUID: Int] = [:]
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 if let topicIDStr = text(statement, 0), let topicID = UUID(uuidString: topicIDStr) {
                     totals[topicID] = Int(sqlite3_column_int64(statement, 1))
                     let due = Int(sqlite3_column_int64(statement, 2))
@@ -1373,11 +1397,11 @@ public final class Database: @unchecked Sendable {
     }
 
     public func notebookGraph(id: UUID) throws -> (cards: [NoteCard], links: [CardLink]) {
-        try transaction { try restoreMarginNoteHierarchy(in: id) }
+        try transaction(immediate: true) { try restoreMarginNoteHierarchy(in: id) }
     }
 
     // Also called inside the import transaction before merging into an older notebook.
-    func restoreMarginNoteHierarchy(in topicID: UUID) throws -> (cards: [NoteCard], links: [CardLink]) {
+    public func restoreMarginNoteHierarchy(in topicID: UUID) throws -> (cards: [NoteCard], links: [CardLink]) {
         try ImportedPackageStore.recoverNoteMetadata(database: self, topicID: topicID)
         let storedCards = try cardsForTopic(id: topicID)
         let storedLinks = try linksForTopic(id: topicID)
@@ -1525,7 +1549,7 @@ public final class Database: @unchecked Sendable {
                 bind(value, to: Int32(offset + 1), in: statement)
             }
             var result: [NoteCard] = []
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 if let card = try decodeCard(statement) {
                     result.append(card)
                 }
@@ -1613,7 +1637,7 @@ public final class Database: @unchecked Sendable {
         try withStatement("SELECT id,topic_id,source_card_id,target_card_id,label,is_bidirectional,stroke FROM card_links WHERE topic_id=?") { statement in
             bind(id.uuidString, to: 1, in: statement)
             var result: [CardLink] = []
-            while sqlite3_step(statement) == SQLITE_ROW {
+            while try nextRow(statement) {
                 if let linkId = text(statement, 0).flatMap(UUID.init(uuidString:)),
                    let topic = text(statement, 1).flatMap(UUID.init(uuidString:)),
                    let source = text(statement, 2).flatMap(UUID.init(uuidString:)),

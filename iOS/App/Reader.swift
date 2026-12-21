@@ -1286,6 +1286,7 @@ struct Reader: View {
   let db: Database
   var initialCard: UUID? = nil
   var initialStudySplit: Bool? = nil
+  var bookOnly = false
   var initialViewMode: NotebookViewMode? = nil
   var openingLink = false
   var initialSourceDocument: UUID? = nil
@@ -1306,8 +1307,8 @@ struct Reader: View {
 
   // Snapshot the last choice when entering from either shelf. Existing
   // windows, links and jumps to a specific passage keep their own layout.
-  static func fromShelf(topic: Topic, db: Database) -> Reader {
-    Reader(topic: topic, db: db, initialViewMode: NotebookViewMode.lastSelection(in: LibraryStorage.current.defaults))
+  static func fromShelf(topic: Topic, db: Database, bookOnly: Bool = false) -> Reader {
+    Reader(topic: topic, db: db, bookOnly: bookOnly, initialViewMode: NotebookViewMode.lastSelection(in: LibraryStorage.current.defaults))
   }
   @State private var openedInitialCard = false
   @State private var pendingInitialPassage: UUID?
@@ -1468,9 +1469,11 @@ struct Reader: View {
     if let book = pages.book, let pdf = pages.view.document {
       cards = EPUBPassages.visibleCards(cards, links: links, book: book, pdf: pdf)
     }
-    maps = MindMapLayers.Index(cards)
+    let visible = bookOnly
+      ? pages.book.map { NoteCard.forBook($0.md5, in: cards) } ?? cards : cards
+    maps = MindMapLayers.Index(visible)
     switchMap(layer)
-    textLines = NoteTextLinks.connections(in: cards)
+    textLines = NoteTextLinks.connections(in: visible)
   }
   private func savePosition(_ hash: String, _ index: Int, _ offset: Double) {
     store.run { try db.updateDocumentPosition(md5: hash, pageIndex: index, pageOffsetY: offset) }
@@ -1524,7 +1527,7 @@ struct Reader: View {
     }
     pages.show(destination, library: store.library, cards: cards, page: page,
                continuingFind: search && continuingFind, replay: restoring != nil)
-    if destination?.documentType == "epub" { refreshMap() }
+    if destination?.documentType == "epub" || bookOnly { refreshMap() }
     if let pdf = pages.view.document { cacheLength(pdf.pageCount) }
     if search && pages.view.document == nil { closeFind() }
     if let book {

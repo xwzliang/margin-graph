@@ -469,10 +469,10 @@ private extension Database {
         }
     }
 
-    typealias MovedReference = (bibliographyPath: String, citationKey: String, bookMD5: String?)
+    typealias MovedReference = (bibliographyPath: String, citationKey: String, bookMD5: String?, pinned: Int)
 
     func referenceStudyLinks(forTopic id: UUID) throws -> [MovedReference] {
-        try withStatement("SELECT bibliography_path, citation_key, book_md5 FROM reference_study_links WHERE topic_id = ?") { statement in
+        try withStatement("SELECT bibliography_path, citation_key, book_md5, pinned FROM reference_study_links WHERE topic_id = ?") { statement in
             bind(id.uuidString, to: 1, in: statement)
             var links: [MovedReference] = []
             while true {
@@ -480,7 +480,7 @@ private extension Database {
                 case SQLITE_DONE: return links
                 case SQLITE_ROW:
                     guard let path = text(statement, 0), let key = text(statement, 1) else { throw DatabaseError.encoding }
-                    links.append((path, key, text(statement, 2)))
+                    links.append((path, key, text(statement, 2), Int(sqlite3_column_int(statement, 3))))
                 default: throw DatabaseError.sqlite("Unable to read document reference links.")
                 }
             }
@@ -488,11 +488,12 @@ private extension Database {
     }
 
     func insertMovedReference(_ link: MovedReference, topicID: UUID, hash: String?) throws {
-        try withStatement("INSERT INTO reference_study_links(bibliography_path, citation_key, topic_id, book_md5) VALUES (?, ?, ?, ?)") { statement in
+        try withStatement("INSERT INTO reference_study_links(bibliography_path, citation_key, topic_id, book_md5, pinned) VALUES (?, ?, ?, ?, ?)") { statement in
             bind(link.bibliographyPath, to: 1, in: statement)
             bind(link.citationKey, to: 2, in: statement)
             bind(topicID.uuidString, to: 3, in: statement)
             bind(hash, to: 4, in: statement)
+            bind(link.pinned, to: 5, in: statement)
             try requireDone(statement)
         }
     }

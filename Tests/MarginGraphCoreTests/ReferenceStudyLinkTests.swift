@@ -6,6 +6,83 @@ import XCTest
 final class ReferenceStudyLinkTests: XCTestCase {
     private let bibliography = URL(fileURLWithPath: "/sample/refs.bib")
 
+    func testDedicatedBookBeatsLargerGroupAndPreservesExplicitSelectionAfterMigration() throws {
+        let db = try Database(inMemory: true)
+        let entry = try BibTeXLibrary.entry("@book{study,title={Field notes},file={notes.pdf}}")
+        let book = Document(title: "Field notes", filePath: "/local/notes.pdf", md5: "first", totalPages: 1)
+        let other = Document(title: "Other", filePath: "/local/other.pdf", md5: "second", totalPages: 1)
+        let single = Topic(title: "Field notes", bookMD5List: [book.md5])
+        let alternate = Topic(title: "Earlier notebook", bookMD5List: [book.md5])
+        let group = Topic(title: "Other", bookMD5List: [other.md5, book.md5])
+        let topics = [group, alternate, single]
+        for document in [book, other] { try db.insertDocument(document) }
+        for topic in topics { try db.insertTopic(topic) }
+        for topic in [single, group, group, group] {
+            try db.insertCard(NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Excerpt"))
+        }
+        func resolve() throws -> ReferenceStudyTarget {
+            try db.resolveStudyTarget(for: entry, bibliography: bibliography, topics: topics,
+                                      documents: [book, other], readablePDF: { _ in true },
+                                      canOpenAttachment: { _ in false })
+        }
+        XCTAssertEqual(try resolve().topic?.id, single.id)
+        let old = ReferenceStudyLink(topicID: group.id, bookMD5: book.md5)
+        try db.saveReferenceStudyLink(old, bibliography: bibliography, key: entry.key)
+        try db.execute("ALTER TABLE reference_study_links DROP COLUMN pinned; PRAGMA user_version=30")
+        try db.initializeSchema()
+        XCTAssertEqual(try resolve().topic?.id, single.id)
+        XCTAssertEqual(try db.referenceStudyLink(bibliography: bibliography, key: entry.key), old)
+        try db.chooseStudyNotebook(group.id, bibliography: bibliography, key: entry.key)
+        XCTAssertEqual(try resolve().topic?.id, group.id)
+        XCTAssertEqual(try resolve().document?.id, book.id)
+        try db.chooseStudyNotebook(nil, bibliography: bibliography, key: entry.key)
+        try db.removeDocument(from: single.id, md5: book.md5)
+        XCTAssertEqual(try resolve().topic?.id, alternate.id)
+        try db.removeDocument(from: alternate.id, md5: book.md5)
+        XCTAssertEqual(try resolve().topic?.id, group.id)
+    }
+
+    func testLiveBookInMixedNotebookOutranksRepeatedImportedSnapshots() throws {
+        let db = try Database(inMemory: true)
+        let book = Document(title: "Field notes", filePath: "/local/notes.pdf", md5: "first", totalPages: 1)
+        let other = Document(title: "Other", filePath: "/local/other.pdf", md5: "second", totalPages: 1)
+        let group = Topic(title: "Other", bookMD5List: [other.md5, book.md5])
+        let date = Date(timeIntervalSince1970: 100)
+        let copies = (0..<2).map { _ in Topic(title: book.title, bookMD5List: [book.md5], createdAt: date) }
+        for topic in copies + [group] { try db.insertTopic(topic) }
+        for document in [book, other] { try db.insertDocument(document) }
+        let child = NoteCard(topicId: group.id, bookMD5: book.md5, title: "Current")
+        let unrelated = NoteCard(topicId: group.id, bookMD5: other.md5, title: "Other")
+        let root = NoteCard(topicId: group.id, bookMD5: book.md5, title: book.title,
+                            mindPos: CGPoint(x: 10000, y: 10000), mindLinks: [child.id])
+        for card in [root, child, unrelated] { try db.insertCard(card) }
+        let entry = try BibTeXLibrary.entry("@book{study,title={Field notes},file={notes.pdf}}")
+        try db.saveReferenceStudyLink(.init(topicID: group.id, bookMD5: book.md5),
+                                      bibliography: bibliography, key: entry.key, pinned: false)
+        func resolve() throws -> ReferenceStudyTarget {
+            try db.resolveStudyTarget(for: entry, bibliography: bibliography, topics: db.allTopics(),
+                                      documents: [book, other], readablePDF: { _ in true }, canOpenAttachment: { _ in false })
+        }
+        let target = try resolve()
+        XCTAssertTrue(target.bookOnly)
+        XCTAssertEqual(target.title, book.title)
+        XCTAssertEqual(target.topic?.id, group.id)
+        // A second document can be unavailable locally while its cards are synced.
+        let partial = try db.resolveStudyTarget(for: entry, bibliography: bibliography, topics: db.allTopics(),
+            documents: [book], readablePDF: { _ in true }, canOpenAttachment: { _ in false })
+        XCTAssertTrue(partial.bookOnly)
+        XCTAssertEqual(try db.documentsForTopic(group, catalog: [book]).count, 1)
+        XCTAssertEqual(NoteCard.forBook(book.md5, in: [child, unrelated]), [child])
+        XCTAssertEqual(try db.cardsForTopic(id: group.id).count, 3)
+        // The first open converts the raw mind links into parent IDs.
+        _ = try db.notebookGraph(id: group.id)
+        XCTAssertTrue(try resolve().bookOnly)
+        XCTAssertEqual(try resolve().topic?.id, group.id)
+        try db.chooseStudyNotebook(group.id, bibliography: bibliography, key: entry.key)
+        XCTAssertFalse(try resolve().bookOnly)
+        XCTAssertEqual(try resolve().title, group.title)
+    }
+
     func testPrimaryActionPrefersTheExistingDocumentThenTheAttachmentThenTheMap() {
         let pdf = URL(fileURLWithPath: "/sample/reading.pdf")
         var target = ReferenceStudyTarget()

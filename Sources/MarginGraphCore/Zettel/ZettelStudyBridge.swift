@@ -73,6 +73,10 @@ public enum ZettelStudyBridge {
 extension Database {
     // A cancelled view must release its private SQLite reader as well as discard its result.
     func zettelRead<T: Sendable>(_ read: @escaping @Sendable (Database) throws -> T) async throws -> T {
+        try await readSnapshot(read)
+    }
+
+    public func readSnapshot<T: Sendable>(_ read: @escaping @Sendable (Database) throws -> T) async throws -> T {
         let work = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             return try self.withReadSnapshot(cancellable: true, read)

@@ -13,8 +13,18 @@ extension Store {
       try db.insertTopic(topic)
     }
     try db.updateTopicLastDocument(id: topic.id, md5: book.md5)
-    try refresh()
+    try refreshOpenedTopic(topic.id)
     return topic.id
+  }
+
+  // An ordinary visit only changes this notebook's remembered tab.
+  func refreshOpenedTopic(_ id: UUID) throws {
+    guard let topic = try db?.getTopic(id: id) else { throw ReferenceStudyError.cannotOpenNotebook }
+    if let index = topics.firstIndex(where: { $0.id == id }) {
+      if topics[index] != topic { topics[index] = topic }
+    } else {
+      topics.append(topic)
+    }
   }
 }
 
@@ -764,7 +774,7 @@ struct Bookshelf: View {
         if openingStudy {
           Reader(topic: topic, db: db, initialStudySplit: true)
         } else {
-          Reader.fromShelf(topic: topic, db: db)
+          Reader.fromShelf(topic: topic, db: db, bookOnly: topic.bookMD5List.count > 1)
         }
       }
     }

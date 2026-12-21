@@ -348,6 +348,10 @@ offline math, exports and the local graph.
   moves to its own row when space is tight so the link and PDF controls
   can stay together.
 - **Open PDF & Mind Map** shows both panes when they fit.
+  Automatic matching prefers the book’s own notebook. When the current
+  notebook contains several books, the reader focuses on the selected
+  book’s cards. Open the notebook from **Study** for the full map.
+  Manually chosen notebook links take precedence.
   **Locate PDF…** lets Files grant access and copies
   the selected PDF into the library, adding it to the matched notebook
   when one is shown. Desktop attachment paths alone cannot grant iOS access.

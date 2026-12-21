@@ -68,8 +68,11 @@ public extension Database {
 
     func documentsForTopic(id: UUID) throws -> [Document] {
         guard let topic = try getTopic(id: id) else { return [] }
-        let index = StudyDocumentIndex(try allDocuments())
-        return try index.documents(for: topic, database: self, opening: true)
+        return try documentsForTopic(topic, catalog: allDocuments())
+    }
+
+    func documentsForTopic(_ topic: Topic, catalog: [Document]) throws -> [Document] {
+        try StudyDocumentIndex(catalog).documents(for: topic, database: self, opening: true)
     }
 
     // Only needed for notebooks without a resolvable tab. Reading complete
@@ -81,7 +84,7 @@ public extension Database {
             """) { stmt in
             bind(topicID.uuidString, to: 1, in: stmt)
             var hashes: [String] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
+            while try nextRow(stmt) {
                 if let hash = text(stmt, 0) { hashes.append(hash) }
             }
             return hashes
@@ -96,50 +99,89 @@ public extension Database {
         try withStatement("SELECT book_md5 FROM topic_document_exclusions WHERE topic_id = ?") { stmt in
             bind(topicID.uuidString, to: 1, in: stmt)
             var hashes: [String] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
+            while try nextRow(stmt) {
                 if let hash = text(stmt, 0) { hashes.append(hash) }
             }
             return hashes
         }
     }
 
-    /// Rank by cards from this book, never by unrelated cards in a notebook.
+    /// An explicit single-book notebook outranks a larger cross-book collection.
+    /// Count only this book's cards within each tier and respect closed tabs.
     func preferredTopic(for document: Document, topics: [Topic]) throws -> Topic? {
-        let counts: [UUID: Int] = try withStatement("SELECT topic_id, COUNT(*) FROM cards WHERE book_md5 IN (SELECT DISTINCT book_md5 FROM cards WHERE book_md5 != '' AND (book_md5 = ? OR book_md5 LIKE ? OR ? LIKE (book_md5 || '%'))) GROUP BY topic_id") { stmt in
+        guard !document.md5.isEmpty else { return nil }
+        // Keep the nonempty predicate aligned with the covering topic/book index.
+        let counts: [UUID: Int] = try withStatement("""
+            SELECT topic_id, count(*) FROM cards WHERE book_md5 != ''
+                AND (instr(book_md5, ?1) = 1 OR instr(?1, book_md5) = 1) GROUP BY topic_id
+            """) { stmt in
             bind(document.md5, to: 1, in: stmt)
-            bind(document.md5 + "%", to: 2, in: stmt)
-            bind(document.md5, to: 3, in: stmt)
             var result: [UUID: Int] = [:]
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                if let value = text(stmt, 0), let id = UUID(uuidString: value) {
-                    result[id] = Int(sqlite3_column_int(stmt, 1))
+            while true {
+                switch sqlite3_step(stmt) {
+                case SQLITE_DONE: return result
+                case SQLITE_ROW:
+                    if let value = text(stmt, 0), let id = UUID(uuidString: value) {
+                        result[id] = Int(sqlite3_column_int(stmt, 1))
+                    }
+                default: throw DatabaseError.sqlite("Could not read notebook membership.")
                 }
             }
-            return result
         }
-        let excluded: Set<UUID> = try withStatement("SELECT topic_id FROM topic_document_exclusions WHERE book_md5 = ? OR book_md5 LIKE ? OR ? LIKE (book_md5 || '%')") { stmt in
+        let excluded: Set<UUID> = try withStatement("SELECT topic_id FROM topic_document_exclusions WHERE book_md5 != '' AND (instr(book_md5, ?1)=1 OR instr(?1, book_md5)=1)") { stmt in
             bind(document.md5, to: 1, in: stmt)
-            bind(document.md5 + "%", to: 2, in: stmt)
-            bind(document.md5, to: 3, in: stmt)
             var result = Set<UUID>()
-            while sqlite3_step(stmt) == SQLITE_ROW {
+            while try nextRow(stmt) {
                 if let value = text(stmt, 0), let id = UUID(uuidString: value) { result.insert(id) }
             }
             return result
         }
         let title = document.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fileName = URL(fileURLWithPath: document.filePath).deletingPathExtension().lastPathComponent
-        func rank(_ topic: Topic) -> (Int, Int, Int) {
-            let attached = topic.bookMD5List.contains { Self.bookHashesMatch($0, document.md5) }
-            let topicTitle = topic.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let named = !topicTitle.isEmpty && ((!title.isEmpty && topicTitle.localizedCaseInsensitiveCompare(title) == .orderedSame) || (!fileName.isEmpty && topicTitle.localizedCaseInsensitiveCompare(fileName) == .orderedSame))
-            return (counts[topic.id] ?? 0, attached ? 1 : 0, named ? 1 : 0)
+        let fileName = ((document.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
+        // Older imports lost the BACKUP$ marker. Dated snapshots of one notebook
+        // share its creation timestamp. A live MarginNote document root is stronger
+        // evidence than these copies, even if another book was added to its tabs.
+        let singles = topics.filter {
+            !excluded.contains($0.id) && $0.bookMD5List.count == 1 &&
+                Self.bookHashesMatch($0.bookMD5List[0], document.md5)
         }
-        return topics.filter { !excluded.contains($0.id) && rank($0) > (0, 0, 0) }
-            .sorted { lhs, rhs in
-                let left = rank(lhs), right = rank(rhs)
-                return left == right ? lhs.id.uuidString < rhs.id.uuidString : left > right
-            }.first
+        let families = Dictionary(grouping: singles, by: \.createdAt)
+        let repeatedSnapshots = !families.isEmpty && families.values.allSatisfy { family in
+            family.count > 1 && Set(family.map(\.title)).count == 1
+        }
+        var best: Topic?
+        var score = (0, 0, 0, 0)
+        for topic in topics where !excluded.contains(topic.id) {
+            let attached = topic.bookMD5List.contains { Self.bookHashesMatch($0, document.md5) }
+            let dedicated = attached && topic.bookMD5List.count == 1
+            let topicTitle = topic.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let named = !topicTitle.isEmpty && (topicTitle.localizedCaseInsensitiveCompare(title) == .orderedSame
+                || topicTitle.localizedCaseInsensitiveCompare(fileName) == .orderedSame)
+            var tier = dedicated ? 1 : 0
+            if repeatedSnapshots, attached, !dedicated, counts[topic.id] != nil {
+                let hasRoot = try withStatement("""
+                    SELECT 1 FROM cards WHERE topic_id=? AND book_md5=? AND group_note_id IS NULL
+                    AND start_page IS NULL AND mind_x=10000 AND mind_y=10000
+                    AND (mind_links!='[]' OR EXISTS (SELECT 1 FROM cards child
+                        WHERE child.topic_id=cards.topic_id AND child.group_note_id=cards.id))
+                    AND title IN (?, ?) LIMIT 1
+                    """) { row in
+                    bind(topic.id.uuidString, to: 1, in: row)
+                    bind(document.md5, to: 2, in: row)
+                    bind(title, to: 3, in: row)
+                    bind(fileName, to: 4, in: row)
+                    return try nextRow(row)
+                }
+                if hasRoot { tier = 2 }
+            }
+            let rank = (tier, counts[topic.id] ?? 0, attached ? 1 : 0, named ? 1 : 0)
+            guard rank > (0, 0, 0, 0) else { continue }
+            if rank > score || (rank == score && topic.id.uuidString < (best?.id.uuidString ?? "")) {
+                score = rank
+                best = topic
+            }
+        }
+        return best
     }
 
     func updateTopicUpdatedAt(id: UUID, date: Date = Date()) throws {
