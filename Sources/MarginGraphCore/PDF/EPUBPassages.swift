@@ -146,13 +146,30 @@ extension Database {
     /// form a complete one-based outline and include a real excerpt group.
     /// Never change stored totals, sync manifests, or the underlying cards.
     public func epubShelfExclusions() throws -> (topics: [UUID: Int], books: [String: Int], due: [UUID: Int]) {
+        var topics: [UUID: Int] = [:], books: [String: Int] = [:], due: [UUID: Int] = [:]
+        try forEachHiddenHeadingBatch { topic, hash, hidden in
+            topics[topic, default: 0] += hidden.count
+            books[hash, default: 0] += hidden.count
+            due[topic, default: 0] += try dueCardIDsForTopic(id: topic).intersection(hidden).count
+        }
+        return (topics, books, due)
+    }
+
+    func hiddenHeadingIDs(book: String) throws -> Set<UUID> {
+        var result = Set<UUID>()
+        try forEachHiddenHeadingBatch(book: book) { _, _, hidden in result.formUnion(hidden) }
+        return result
+    }
+
+    private func forEachHiddenHeadingBatch(book: String? = nil,
+                                           visit: (UUID, String, Set<UUID>) throws -> Void) throws {
         let batches = try cards(sql: """
             SELECT * FROM cards WHERE topic_id \(try activeTopicSQL) AND book_md5 IN (
                 SELECT md5 FROM documents WHERE document_type = 'epub'
             ) AND title != '' AND highlight_text = '' AND start_page > 0 AND end_page = start_page
+            \(book == nil ? "" : "AND book_md5 = ?")
             ORDER BY created_at
-            """, values: [])
-        var topics: [UUID: Int] = [:], books: [String: Int] = [:], due: [UUID: Int] = [:]
+            """, values: book.map { [$0] } ?? [])
         for (topic, headings) in Dictionary(grouping: batches, by: \.topicId) {
             for (hash, rows) in Dictionary(grouping: headings, by: \.bookMD5) {
                 guard let hash, rows.count >= 3, let first = rows.first, let last = rows.last,
@@ -163,12 +180,9 @@ extension Database {
                 guard rows.contains(where: { $0.groupNoteId != nil && parents.contains($0.id) }) else { continue }
                 let isolated = EPUBPassages.isolatedHeadings(all, links: try linksForTopic(id: topic))
                 let hidden = isolated.intersection(rows.map(\.id))
-                topics[topic, default: 0] += hidden.count
-                books[hash, default: 0] += hidden.count
-                due[topic, default: 0] += try dueCardIDsForTopic(id: topic).intersection(hidden).count
+                try visit(topic, hash, hidden)
             }
         }
-        return (topics, books, due)
     }
 }
 

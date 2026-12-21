@@ -998,3 +998,78 @@ extension Database {
         }
     }
 }
+
+/// A citation can have both independent vault notes and cards in several live notebooks.
+struct ReferenceLiterature: Sendable {
+    struct Card: Identifiable, Sendable {
+        let id: UUID
+        let title: String
+        let location: String?
+        let updated: Date
+        let tags: [String]
+    }
+
+    var cards: [Card] = []
+    var notes: [ZettelNote] = []
+    var count: Int { cards.isEmpty ? notes.count : cards.count }
+
+    static func title(_ title: String, excerpt: String, body: String) -> String? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        for value in [trimmed.lowercased() == "untitled" ? "" : trimmed, excerpt, body] {
+            let preview = ZettelRowPreview.prose(value.trimmingCharacters(in: .whitespacesAndNewlines))
+            if !preview.isEmpty { return preview }
+        }
+        return nil
+    }
+}
+
+extension Database {
+    func referenceLiterature(key: String, book: String?, epub: Bool) throws -> ReferenceLiterature {
+        var result = ReferenceLiterature()
+        result.notes = try zettelNotes(citationKey: key).filter { note in
+            guard note.kind == .literature else { return false }
+            // Some old Org exports contain only a link to a missing MarginNote node.
+            // Keep authored notes and location-only records. Never mutate the vault.
+            guard let metadata = note.extraOrgMetadata, metadata.contains(":MARGINNOTE_LINK:"),
+                  note.sourceCardId == nil, (note.pageOrLocation ?? "").isEmpty,
+                  note.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "untitled"
+            else { return true }
+            return !note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                   !note.excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard let book, !book.isEmpty else { return result }
+        let active = try activeTopicSQL
+        // Read preview columns only. Load the full card in Notes on selection.
+        func rows(_ predicate: String) throws -> [ReferenceLiterature.Card] {
+            try zettelRows("""
+                SELECT id,topic_id,title,substr(highlight_text,1,512),substr(notes_text,1,512),
+                       start_page,end_page,media_type,video_start_time,video_end_time,
+                       citation_location,updated_at,tags,highlight_pic_hash
+                FROM cards WHERE \(predicate) AND topic_id \(active)
+                ORDER BY start_page IS NULL,start_page,video_start_time,created_at,id
+                """, [book]) { row in
+                try Task.checkCancellation()
+                var card = try NoteCard(id: zettelID(row, 0), topicId: zettelID(row, 1),
+                                        startPage: int(row, 5), endPage: int(row, 6),
+                                        mediaType: text(row, 7) ?? "pdf", videoStartTime: double(row, 8),
+                                        videoEndTime: double(row, 9))
+                card.citationLocation = text(row, 10)
+                let location = ZettelStudyBridge.location(for: card)
+                let title = ReferenceLiterature.title(text(row, 2) ?? "", excerpt: text(row, 3) ?? "",
+                                                      body: text(row, 4) ?? "")
+                let tags = try? JSONDecoder().decode([String].self, from: Data((text(row, 12) ?? "[]").utf8))
+                return .init(id: card.id, title: title ?? (text(row, 13) == nil ? "Study card" : "Image excerpt"),
+                             location: location, updated: zettelDate(row, 11), tags: tags ?? [])
+            }
+        }
+        result.cards = try rows("book_md5 = ?1")
+        if result.cards.isEmpty {
+            // Like the document shelf, prefer exact identities over legacy shortened hashes.
+            result.cards = try rows("book_md5 <> '' AND (instr(book_md5,?1)=1 OR instr(?1,book_md5)=1)")
+        } else if epub {
+            let hidden = try hiddenHeadingIDs(book: book)
+            result.cards.removeAll { hidden.contains($0.id) }
+        }
+        return result
+    }
+}

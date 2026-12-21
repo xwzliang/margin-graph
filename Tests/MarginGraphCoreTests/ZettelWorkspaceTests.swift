@@ -10,6 +10,45 @@ final class ZettelWorkspaceTests: XCTestCase {
         return try ZettelWorkspaceStore(database: Database(inMemory: true), media: MediaStorage(directoryURL: root))
     }
 
+    func testReferenceUsesCurrentDocumentCardsAndKeepsIndependentCitationNotes() async throws {
+        let store = try workspace(), db = store.database
+        let topic = Topic(title: "Group", bookMD5List: ["book", "second"])
+        let other = Topic(title: "Dedicated", bookMD5List: ["book"])
+        let stamp = "BACKUP$\(other.id.uuidString)$2026-09-01-12-00-00"
+        let old = Topic(id: Document.stableUUID(stamp), title: "Dedicated", marginNoteBackupID: stamp)
+        for item in [topic, other, old] { try db.insertTopic(item) }
+        let cards = (0..<127).map { index in
+            NoteCard(topicId: index.isMultiple(of: 2) ? topic.id : other.id,
+                     bookMD5: "book", title: "An observation from page \(index + 1)", startPage: index)
+        }
+        for card in cards.reversed() { try db.insertCard(card) }
+        try db.insertCard(NoteCard(topicId: old.id, bookMD5: "book", title: "Historical"))
+        try db.insertCard(NoteCard(topicId: topic.id, bookMD5: "boo", title: "Prefix"))
+        try db.insertCard(NoteCard(topicId: topic.id, bookMD5: "second", highlightText: "Original passage"))
+        for i in 0..<7 {
+            let note = ZettelNote(kind: .literature, title: i < 2 ? "Untitled" : "An independent citation note \(i)",
+                                  citationKey: "reading", sourceBookMD5: "book",
+                                  extraOrgMetadata: ":MARGINNOTE_LINK: marginnote3app://note/\(UUID())")
+            try db.saveZettelNote(note, validate: false)
+        }
+        let rows = try db.referenceLiterature(key: "reading", book: "book", epub: false)
+        XCTAssertEqual(rows.count, try db.cardCountsByDocument()["book"])
+        XCTAssertEqual(rows.cards.map(\.id), cards.map(\.id))
+        XCTAssertEqual(rows.cards.map(\.title), cards.map(\.title))
+        XCTAssertEqual(rows.cards.last?.location, "p. 127")
+        XCTAssertEqual(rows.notes.count, 5)
+        XCTAssertEqual(try db.zettelNotes(citationKey: "reading").count, 7)
+        XCTAssertEqual(try db.referenceLiterature(key: "reading", book: nil, epub: false).count, 5)
+        let changed = try db.referenceLiterature(key: "reading", book: "second", epub: false)
+        XCTAssertEqual(changed.cards.map(\.title), ["Original passage"])
+        XCTAssertEqual(try db.referenceLiterature(key: "x", book: "second-long", epub: false).count, 1)
+        XCTAssertEqual(ReferenceLiterature.title("Untitled", excerpt: "Text", body: ""), "Text")
+        await store.show(.studyCard(cards[42].id))?.value
+        XCTAssertEqual(store.draft?.study?.card.id, cards[42].id)
+        XCTAssertEqual(store.draft?.note.title, cards[42].title)
+        XCTAssertNil(try db.getZettelNote(id: cards[42].id))
+    }
+
     func testSplitKeepsUnsavedDraftWhileSwitchingAndRefreshingReferences() async throws {
         let store = try workspace()
         let topic = Topic(title: "River surveys")

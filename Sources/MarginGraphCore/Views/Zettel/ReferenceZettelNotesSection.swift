@@ -29,7 +29,9 @@ public struct ReferenceZettelNotesSection: View {
     public var body: some View {
         if let navigation {
             Divider()
-            RelatedZettelNotes(navigation: navigation, source: .citation(entry.key)) { count in
+            RelatedZettelNotes(navigation: navigation, source: .citation(
+                entry.key, book: document?.md5, epub: document?.documentType == "epub"
+            )) { count in
                 ViewThatFits(in: .horizontal) {
                     HStack { header(count) }.fixedSize()
                     VStack(alignment: .leading) { header(count) }
@@ -49,13 +51,13 @@ public struct ReferenceZettelNotesSection: View {
 
 struct RelatedZettelNotes<Header: View>: View {
     enum Source: Hashable, Sendable {
-        case citation(String)
+        case citation(String, book: String?, epub: Bool)
         case card(UUID)
     }
     let navigation: ZettelNavigation
     let source: Source
     @ViewBuilder let header: (Int) -> Header
-    @State private var notes: [ZettelNote] = []
+    @State private var literature = ReferenceLiterature()
     @State private var failure: String?
     @State private var loading = true
 
@@ -66,49 +68,70 @@ struct RelatedZettelNotes<Header: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            header(notes.count)
+            header(literature.count)
             if loading { ProgressView().controlSize(.small) }
             if let failure { Text(failure).foregroundStyle(.secondary).font(.caption) }
-            ForEach(notes) { note in
-                let title = ZettelRowPreview.prose(note.title.isEmpty ? note.body : note.title)
-                Button { navigation.open(.existing(note)) } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title)
-                            .font(.body.weight(.medium)).lineLimit(3).multilineTextAlignment(.leading)
-                        HStack {
-                            if case .card = source { Text(note.kind.rawValue.capitalized).zettelBadge() }
-                            if let location = note.pageOrLocation, !location.isEmpty {
-                                Text(location).lineLimit(1).zettelBadge()
-                            }
-                            Text(note.updatedAt, style: .date).foregroundStyle(.secondary)
-                        }.font(.caption)
-                        if !note.tags.isEmpty {
-                            Text(note.tags.map { "#" + $0 }.joined(separator: "  ")).font(.caption)
-                                .foregroundStyle(.secondary).lineLimit(2)
-                        }
-                    }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(MarginNoteTheme.Notes.teal.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(title)
-                    .accessibilityIdentifier("relatedZettel." + note.id.uuidString)
+            if !literature.cards.isEmpty {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(literature.cards) { card in
+                        row(card.title, location: card.location, updated: card.updated, tags: card.tags,
+                            identifier: "referenceCard." + card.id.uuidString, destination: .studyCard(card.id))
+                    }
+                }
+                if !literature.notes.isEmpty {
+                    Text("Citation Notes (\(literature.notes.count))").font(.headline).padding(.top, 6)
+                }
+            }
+            ForEach(literature.notes) { note in
+                let title = ReferenceLiterature.title(note.title, excerpt: note.excerpt, body: note.body)
+                row(title ?? note.pageOrLocation ?? "Note", location: note.pageOrLocation, updated: note.updatedAt,
+                    tags: note.tags, identifier: "relatedZettel." + note.id.uuidString, destination: .existing(note))
             }
         }
         .task(id: Request(source: source, library: ObjectIdentifier(navigation.database))) {
             loading = true
             failure = nil
-            notes = []
+            literature = ReferenceLiterature()
             do {
                 let result = try await navigation.database.zettelRead { [source] db in
                     switch source {
-                    case .citation(let key): try db.zettelNotes(citationKey: key).filter { $0.kind == .literature }
-                    case .card(let id): try db.zettelNotesLinkedToCard(cardId: id).filter { $0.kind != .fleeting }
+                    case .citation(let key, let book, let epub):
+                        try db.referenceLiterature(key: key, book: book, epub: epub)
+                    case .card(let id):
+                        ReferenceLiterature(notes: try db.zettelNotesLinkedToCard(cardId: id))
                     }
                 }
-                if !Task.isCancelled { notes = result }
+                if !Task.isCancelled { literature = result }
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
             if !Task.isCancelled { loading = false }
         }
+    }
+
+    private func row(_ title: String, location: String?, updated: Date, tags: [String],
+                     identifier: String, destination: ZettelDestination) -> some View {
+        Button { navigation.open(destination) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.body.weight(.medium)).lineLimit(3).multilineTextAlignment(.leading)
+                HStack {
+                    if case .card = source, case .existing(let note) = destination {
+                        Text(note.kind.rawValue.capitalized).zettelBadge()
+                    }
+                    if let location, !location.isEmpty {
+                        Text(location).lineLimit(1).zettelBadge()
+                    }
+                    Text(updated, style: .date).foregroundStyle(.secondary)
+                }.font(.caption)
+                if !tags.isEmpty {
+                    Text(tags.map { "#" + $0 }.joined(separator: "  ")).font(.caption)
+                        .foregroundStyle(.secondary).lineLimit(2)
+                }
+            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(MarginNoteTheme.Notes.teal.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier(identifier)
     }
 }

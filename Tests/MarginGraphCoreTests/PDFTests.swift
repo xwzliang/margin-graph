@@ -375,6 +375,9 @@ final class PDFTests: XCTestCase {
         let hidden = try db.epubShelfExclusions()
         XCTAssertEqual(hidden.topics[topic.id], 2)
         XCTAssertEqual(hidden.books[book.md5], 2)
+        let reference = try db.referenceLiterature(key: "novel", book: book.md5, epub: true)
+        XCTAssertEqual(reference.count, 5)
+        XCTAssertTrue(Set(reference.cards.map(\.id)).isDisjoint(with: headings.suffix(2).map(\.id)))
         XCTAssertEqual(try db.cardCountsByDocument().subtractingHiddenHeadings(hidden.books)[book.md5], 5)
         XCTAssertEqual(try db.cardCountsByTopic()[topic.id], 7)
     }

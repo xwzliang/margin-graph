@@ -468,7 +468,13 @@ final class MobileTests: XCTestCase {
     tap("library-Reference")
     tap("Open sample bibliography")
     tap("reference-reading")
-    XCTAssertTrue(app.staticTexts["Literature Notes (0)"].waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue(app.staticTexts["Literature Notes (1)"].waitForExistence(timeout: 6), app.debugDescription)
+    let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'referenceCard.'")).firstMatch
+    // On compact screens the first lazy row starts below the viewport.
+    if !card.exists || !card.isHittable { app.swipeUp() }
+    XCTAssertTrue(card.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertTrue(app.frame.contains(card.frame))
+    XCTAssertTrue(card.label.contains("Active recall"), card.label)
     captureNotebookShelf("Reference literature")
     tap("New Literature Note")
     XCTAssertTrue(app.buttons["Open Reference reading"].waitForExistence(timeout: 6), app.debugDescription)
@@ -478,9 +484,11 @@ final class MobileTests: XCTestCase {
     tap("Save")
     captureNotebookShelf("Literature draft")
     tap("Open Reference reading")
-    XCTAssertTrue(app.staticTexts["Literature Notes (1)"].waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(app.staticTexts["Citation Notes (1)"].waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(app.staticTexts["Literature Notes (1)"].exists)
     let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Reading helps us understand'")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 5))
+    if !row.isHittable { app.swipeUp() }
     row.tap()
     XCTAssertTrue(app.buttons["Open Reference reading"].waitForExistence(timeout: 6))
   }

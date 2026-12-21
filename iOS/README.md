@@ -114,7 +114,11 @@ the filter. Use **Sort Notes** to order matches by date, title or links.
   lists Zettel notes. Undo and Redo in Notes keep up to 100 changes for
   the current library. Long-press a row to delete it with confirmation.
 - In **Reference**, select an entry and use **New Literature Note** below
-  Study. Tap the citation in Notes to return to the matching bibliography.
+  Study. **Literature Notes** lists the linked document’s current cards in
+  reading order. Select a card to open its original in Notes. When cards
+  are present, separate notes saved under the citation key appear below
+  them as **Citation Notes**. Entries without cards show those notes directly.
+  Tap the citation in Notes to return to the matching bibliography.
   Choose **More Actions → Edit Citation Key** to change the key.
 - Hold a MindMap card or open **Edit Card** to distill or promote it.
   Distillation copies the excerpt, location, tags and comments. Turn off

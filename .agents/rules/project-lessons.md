@@ -5701,3 +5701,8 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 
 - A catalog can gain a validated MarginNote backup key while the content digest stays unchanged. Check the designation before skipping a verified subscription or reusing a read-only upload revision. Preserve it across writer generations and repair a missing Automerge field without replacing the cards. Never infer history from a display title or publish a device-wide index.
 - Exercise a source-only recovery, an already subscribed peer editing offline, a fresh download and a stopped subscription. Verify the next unchanged sync performs no writes and the Cloud Only row has exactly one date prefix.
+
+### Reference literature and document counts
+
+- A citation-key query only returns independent vault records. Org imports can include empty “Untitled” link stubs, and matching Study cards may have no vault record at all. For linked books, project the current document cards in page order using the shelf’s exact-first book identity, backup exclusions and EPUB heading rules. Count separate citation notes independently and leave the original data intact.
+- Include the document identity in the asynchronous request so relinking the same citation refreshes its rows. Read preview columns in a cancellable snapshot and fetch full card contents by card ID on selection. A vault record can share a historical card ID, so preserve the destination kind when navigating.

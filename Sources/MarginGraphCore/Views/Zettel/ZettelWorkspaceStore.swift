@@ -119,6 +119,7 @@ struct ZettelRowPreview: Sendable {
 public enum ZettelDestination: Sendable {
     case existing(ZettelNote)
     case linked(UUID)
+    case studyCard(UUID)
     case reference(BibTeXEntry, Document?)
     case distill(NoteCard, document: Document? = nil)
     case promote(NoteCard)
@@ -536,8 +537,9 @@ public final class ZettelWorkspaceStore {
         cancelPreparation()
         switch destination {
         case .linked(let id): return open(id)
+        case .studyCard(let id): return open(id, studyOnly: true)
         case .existing(let note):
-            if draft?.id != note.id { present(note, saved: true) }
+            if draft?.id != note.id || draft?.study != nil { present(note, saved: true) }
         case .reference(let entry, let book):
             present(ZettelNote(kind: .literature, citationKey: entry.key, sourceBookMD5: book?.md5), saved: false)
         case .distill(let card, _), .promote(let card):
@@ -589,12 +591,16 @@ public final class ZettelWorkspaceStore {
 
     @discardableResult
     public func open(_ id: UUID) -> Task<Void, Never>? {
+        open(id, studyOnly: false)
+    }
+
+    private func open(_ id: UUID, studyOnly: Bool) -> Task<Void, Never>? {
         cancelPreparation()
-        guard id != draft?.id else { return nil }
+        guard id != draft?.id || (studyOnly && draft?.study == nil) else { return nil }
         preparing = Task { [weak self, database] in
             do {
                 let item = try await database.zettelRead { db -> ZettelListItem in
-                    if let item = try db.workspaceItem(id) { return item }
+                    if let item = try db.workspaceItem(id, studyOnly: studyOnly) { return item }
                     throw ZettelValidationError(message: "This note is unavailable in the current library.")
                 }
                 guard !Task.isCancelled, let self else { return }
@@ -924,8 +930,8 @@ public final class ZettelWorkspaceStore {
 }
 
 private extension Database {
-    func workspaceItem(_ id: UUID) throws -> ZettelListItem? {
-        if let note = try getZettelNote(id: id) { return .note(note) }
+    func workspaceItem(_ id: UUID, studyOnly: Bool = false) throws -> ZettelListItem? {
+        if !studyOnly, let note = try getZettelNote(id: id) { return .note(note) }
         return try studyItems(ids: [id.uuidString]).first.map(ZettelListItem.study)
     }
 }
