@@ -4881,6 +4881,13 @@ file integrity even when an older catalog has the wrong count.
 
 ## Selective OpenCloud sync
 
+- A connection profile contains a reusable app token. Export only the
+  saved account through the encrypted file format. Keep the transfer
+  password, writer identity, library bindings and subscriptions out of
+  the file. Bound file reads and validate before replacing the form draft.
+  Legacy JSON imports still need explicit review and Connect. Never
+  retry a failed encrypted import as plaintext.
+
 - On macOS, a checkpointed WAL database without sidecars returned
   SQLITE_CANTOPEN on the first read through SQLITE_OPEN_READONLY. For
   a closed upload source, check both WAL header bytes and the absence

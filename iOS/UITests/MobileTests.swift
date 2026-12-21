@@ -91,6 +91,38 @@ final class MobileTests: XCTestCase {
     }
   }
 
+  func testCloudConnectionTransfer() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleShelfFolders", "-cloudPickerTest"]
+    app.launch()
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name)
+      XCTAssertTrue(app.frame.contains(item.frame), name)
+      return item
+    }
+    button("Cloud options for Field notes").tap()
+    button("Account").tap()
+    XCTAssertTrue(button("Import Connection…").isEnabled)
+    captureNotebookShelf("Transfer account")
+    button("Export Connection…").tap()
+    XCTAssertFalse(button("Save File…").isEnabled)
+    XCTAssertTrue(app.secureTextFields["Transfer password"].exists)
+    XCTAssertTrue(app.secureTextFields["Confirm password"].exists)
+    captureNotebookShelf("Export connection")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    XCTAssertTrue(button("Cancel").exists)
+    captureNotebookShelf("Export landscape")
+    XCUIDevice.shared.orientation = .portrait
+    button("Cancel").tap()
+    XCTAssertTrue(button("Export Connection…").isEnabled)
+    button("Disconnect").tap()
+    XCTAssertTrue(button("Import Connection…").isEnabled)
+    XCTAssertFalse(app.buttons["Export Connection…"].exists)
+  }
+
   func testPullToSyncTestingShelf() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait

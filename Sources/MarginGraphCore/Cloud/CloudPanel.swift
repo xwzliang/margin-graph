@@ -136,7 +136,34 @@ extension CloudOverview {
     }
 }
 
+private struct ConnectionDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    let data: Data
+
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        data = bytes
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
 struct CloudPanel: View {
+    private enum Transfer {
+        case export(CloudAccount)
+        case unlock(CloudConnectionFile.Envelope)
+    }
+
+    @State private var transfer: Transfer?
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var processing = false
+    @State private var exporting = false
+    @State private var document: ConnectionDocument?
+    @State private var notice: String?
+    @State private var transferError: String?
     @Bindable var controller: CloudController
     @State private var account = CloudAccount(folder: "", username: "", token: "")
     @State private var newName = ""
@@ -156,11 +183,13 @@ struct CloudPanel: View {
                 Label("OpenCloud", systemImage: "icloud").font(.headline)
                 if controller.busy && (connecting || controller.choosingSpace || controller.boundSpace == nil) { ProgressView().controlSize(.small) }
                 Spacer()
-                if controller.account != nil {
+                if controller.account != nil && transfer == nil {
                     Button(settings ? "Back" : "Account") {
                         settings.toggle()
                         account = controller.account ?? account
-                    }.disabled(controller.busy)
+                        notice = nil
+                        transferError = nil
+                    }.disabled(controller.busy || processing)
                     .cloudTouchTarget(settings ? "Return to the library" : "Manage the OpenCloud account")
                 }
                 Button("Done") { controller.presented = false }.keyboardShortcut(.cancelAction)
@@ -172,7 +201,9 @@ struct CloudPanel: View {
                 Text(message).font(.callout).foregroundStyle(.red).lineLimit(4)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(12)
             }
-            if connecting {
+            if let transfer {
+                transferForm(transfer)
+            } else if connecting {
                 connection
             } else if controller.choosingSpace || controller.boundSpace == nil {
                 spacePicker
@@ -190,13 +221,121 @@ struct CloudPanel: View {
             newName = ""
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            do {
-                let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                account = try JSONDecoder().decode(CloudAccount.self, from: Data(contentsOf: url))
-                _ = try account.validatedURL()
-            } catch { controller.error = "Choose a valid OpenCloud connection file." }
+            guard case .success(let url) = result else {
+                transferError = "Couldn’t open the connection file."
+                return
+            }
+            processing = true
+            Task {
+                defer { processing = false }
+                do {
+                    switch try await CloudConnectionFile.read(url) {
+                    case .legacy(let value): review(value)
+                    case .encrypted(let file): transfer = .unlock(file)
+                    }
+                } catch { transferError = "Choose a valid OpenCloud connection file." }
+            }
+        }
+        .fileExporter(isPresented: $exporting, document: document, contentType: .json,
+                      defaultFilename: "MarginGraph-OpenCloud") { result in
+            document = nil
+            switch result {
+            case .success: notice = "Encrypted connection saved. Keep the password separate from the file."
+            case .failure: transferError = "Couldn’t save the connection file. Try another location."
+            }
+        }
+    }
+
+    private func finishTransfer() {
+        password = ""
+        confirmation = ""
+        transferError = nil
+        transfer = nil
+    }
+
+    private func review(_ value: CloudAccount) {
+        finishTransfer()
+        account = value
+        notice = "Review the folder and username. Choose Connect to verify and save this account."
+    }
+
+    private func transferForm(_ operation: Transfer) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                switch operation {
+                case .export(let saved):
+                    Text("Export Connection").font(.title3.bold())
+                    Text("The encrypted file includes the saved app token for \(saved.username) at \(URL(string: saved.folder)?.host ?? saved.folder). Library selections stay on this device.")
+                    Text("Choose a transfer password of at least 12 characters. You’ll need it on the other device.")
+                        .foregroundStyle(.secondary)
+                    SecureField("Transfer password", text: $password)
+                    SecureField("Confirm password", text: $confirmation)
+                case .unlock:
+                    Text("Import Connection").font(.title3.bold())
+                    Text("Enter the password you chose when exporting this connection.")
+                    SecureField("Transfer password", text: $password)
+                }
+                if let transferError { Text(transferError).foregroundStyle(.red) }
+                HStack {
+                    Button("Cancel") { finishTransfer() }.cloudTouchTarget("Return to account settings")
+                    Spacer()
+                    if processing { ProgressView().controlSize(.small) }
+                    switch operation {
+                    case .export(let saved):
+                        Button("Save File…") {
+                            guard password == confirmation else {
+                                transferError = "The passwords don’t match."
+                                return
+                            }
+                            processing = true
+                            Task {
+                                defer { processing = false }
+                                do {
+                                    let data = try await CloudConnectionFile.export(saved, password: password)
+                                    document = ConnectionDocument(data: data)
+                                    finishTransfer()
+                                    exporting = true
+                                } catch { transferError = "Couldn’t encrypt the saved connection." }
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(password.trimmingCharacters(in: .whitespacesAndNewlines).count < 12 || confirmation.isEmpty)
+                        .cloudTouchTarget("Save the encrypted connection")
+                    case .unlock(let file):
+                        Button("Unlock") {
+                            processing = true
+                            Task {
+                                defer { processing = false }
+                                do { review(try await file.unlock(password: password)) }
+                                catch {
+                                    password = ""
+                                    transferError = "Check the password or choose an undamaged file."
+                                }
+                            }
+                        }
+                        .buttonStyle(.borderedProminent).disabled(password.isEmpty)
+                        .cloudTouchTarget("Unlock this connection for review")
+                    }
+                }
+            }
+            .textFieldStyle(.roundedBorder).autocorrectionDisabled().disabled(processing).padding(18)
+        }
+    }
+
+    @ViewBuilder private var transferButtons: some View {
+        Button("Import Connection…") {
+            notice = nil
+            transferError = nil
+            importing = true
+        }
+        .cloudTouchTarget("Choose an OpenCloud connection file")
+        if let saved = controller.account {
+            Button("Export Connection…") {
+                notice = nil
+                transferError = nil
+                transfer = .export(saved)
+            }
+            .cloudTouchTarget("Export the saved account with a transfer password")
         }
     }
 
@@ -214,16 +353,22 @@ struct CloudPanel: View {
                 SecureField("App token", text: $account.token)
                 Text("Certificate SHA-256 · optional for trusted HTTPS").font(.caption.bold())
                 TextField("Fingerprint from your administrator", text: $account.fingerprint)
-                Button("Import Connection…") { importing = true }
-                    .cloudTouchTarget("Choose an OpenCloud connection file")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) { transferButtons.fixedSize() }
+                    VStack(alignment: .leading, spacing: 4) { transferButtons }
+                }
+                if let transferError { Text(transferError).foregroundStyle(.red) }
+                if let notice { Text(notice).font(.callout).foregroundStyle(.secondary) }
                 HStack {
                     if controller.account != nil {
-                        Button("Disconnect", role: .destructive) { controller.disconnect(); settings = false; account.token = "" }
+                        Button("Disconnect", role: .destructive) { controller.disconnect(); settings = false; account.token = ""; notice = nil; transferError = nil }
                             .hoverHint("Remove the account from this device and keep both copies")
                             .cloudTouchTarget("Remove the account from this device and keep both copies")
                     }
                     Spacer()
                     Button("Connect") {
+                        notice = nil
+                        transferError = nil
                         Task {
                             await controller.connect(account)
                             if controller.error == nil { settings = false }
@@ -239,7 +384,7 @@ struct CloudPanel: View {
             #if os(iOS)
             .textInputAutocapitalization(.never)
             #endif
-            .disabled(controller.busy).padding(18)
+            .disabled(controller.busy || processing).padding(18)
         }
     }
 

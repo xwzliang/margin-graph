@@ -11,8 +11,10 @@ The macOS app supports
 
 ## Selective sync with OpenCloud
 
-Open **Document → cloud → Import Connection…** on each device, choose a
-trusted connection file and press **Connect**. Choose **Sync to Cloud** under
+On a connected device, use **Document → cloud → Account → Export Connection…**
+to save an encrypted connection file. On a new device, open **Document →
+cloud → Import Connection…**, unlock the file, review it and press
+**Connect**. Choose **Sync to Cloud** under
 a book, folder, notebook or deck. On another device, choose **Cloud Only**
 and **Download & Sync**. A filled cloud under a cover indicates a successful
 sync. **Stop Syncing** keeps the local copy. **Remove Download…** verifies

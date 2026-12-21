@@ -7,6 +7,27 @@ Docker Compose installer in `setup_lnx_unx/packages/opencloud` creates the
 `margin-graph` account and a folder of the same name. Connect from the
 same LAN. Allow MarginGraph to access the local network if prompted.
 
+### Copy a saved connection to another device
+
+1. On a connected Mac, iPhone or iPad, open **Document → OpenCloud →
+   Account → Export Connection…**. Choose and confirm a transfer password
+   of at least 12 characters. Choose **Save File…**.
+2. Transfer the encrypted JSON file privately, for example via AirDrop.
+   Keep the password separate. If you forget it, export again.
+3. On the receiving device, open **Document → OpenCloud**. If already
+   connected, choose **Account**. Choose **Import Connection…**, select
+   the file, enter the transfer password and choose **Unlock**.
+4. Check the WebDAV folder, username and certificate fingerprint before
+   choosing **Connect**. This verifies the connection and saves it in
+   the device Keychain. Delete the transfer file when finished.
+
+Export uses the saved account, including its app token. Unsaved edits,
+library selections, books and sync history stay on the source device.
+Revoking the shared token affects both devices. To revoke credentials
+independently, issue a separate token per device instead.
+
+### Create a separate connection
+
 On the Mac, run this from the MarginGraph checkout for each device.
 
 ```sh

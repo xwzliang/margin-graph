@@ -10,6 +10,13 @@ landscape insets. The system can temporarily reveal its own controls.
 
 ## OpenCloud libraries
 
+To reuse a saved account, choose **Document → OpenCloud → Account →
+Export Connection…** on the connected device. Save the encrypted JSON
+file and send it privately to your iPhone or iPad. In **OpenCloud**,
+choose **Import Connection…** (under **Account** if already connected),
+unlock the file with the transfer password, review the settings and
+choose **Connect**. This shares the same app token across devices.
+
 Connect once per device to the same WebDAV root as the Mac. The built-in
 and default libraries use the existing `main/` folder unless you already
 chose a named cloud library. The same applies to a local library named
