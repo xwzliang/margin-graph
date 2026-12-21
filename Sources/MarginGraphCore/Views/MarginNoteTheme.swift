@@ -532,3 +532,90 @@ extension NoteCard {
         return formatVideoTimestamp(start)
     }
 }
+
+private enum InterfaceTheme: String, CaseIterable {
+    case system, light, dark
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max"
+        case .dark: "moon"
+        }
+    }
+}
+
+/// Device-local preferences apply to all library and reader windows.
+public struct AppSettings: ViewModifier {
+    @Binding private var presented: Bool
+    @AppStorage("MarginGraph.InterfaceTheme") private var theme = InterfaceTheme.system
+
+    public init(presented: Binding<Bool>) {
+        self._presented = presented
+    }
+
+    public func body(content: Content) -> some View {
+        content
+            .disabled(presented)
+            .accessibilityHidden(presented)
+            .overlay {
+                if presented {
+                    ZStack {
+                        Color.black.opacity(0.32).ignoresSafeArea()
+                            .onTapGesture { presented = false }.accessibilityHidden(true)
+                        VStack(spacing: 0) {
+                            HStack {
+                                Text("Settings").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                Button("Done") { presented = false }
+                                    .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .keyboardShortcut(.cancelAction)
+                            }
+                            Divider()
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Appearance").font(.headline).padding(.vertical, 6)
+                                    ForEach(InterfaceTheme.allCases, id: \.self) { choice in
+                                        Button { theme = choice } label: {
+                                            HStack(spacing: 12) {
+                                                Image(systemName: choice.symbol).frame(width: 20)
+                                                Text(choice.rawValue.capitalized)
+                                                Spacer()
+                                                if theme == choice {
+                                                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                                                }
+                                            }
+                                            .padding(.horizontal, 12).frame(minHeight: 44)
+                                            .background(theme == choice ? Color.accentColor.opacity(0.12) : Color.clear,
+                                                        in: RoundedRectangle(cornerRadius: 9))
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(choice.rawValue.capitalized)
+                                        .accessibilityAddTraits(theme == choice ? .isSelected : [])
+                                    }
+                                }.padding(.top, 8)
+                            }.frame(maxHeight: 190)
+                        }
+                        .padding(.horizontal, 18).padding(.vertical, 12)
+                        .frame(maxWidth: 380)
+                        .background(MarginNoteTheme.raised, in: RoundedRectangle(cornerRadius: 16))
+                        .shadow(color: .black.opacity(0.16), radius: 16, y: 5)
+                        .padding(12)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAddTraits(.isModal)
+                    }
+                }
+            }
+            .preferredColorScheme(MarginNoteTheme.testAppearance ?? theme.scheme)
+    }
+}

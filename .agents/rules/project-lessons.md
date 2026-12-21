@@ -5672,3 +5672,7 @@ Build the two macOS products separately via `bash scripts/build-mac-bundle.sh re
 
 - A MarginNote EPUB can contain a batch of unused table-of-contents entries and store a one-based chapter index on the excerpts. Compare chapter labels with the open edition and keep attached, edited and referenced headings. Shelf counts can recognize complete imported batches from metadata without reading any book files. Keep raw database and sync counts intact.
 - Resolve excerpt text in the rendered edition on a separate PDFKit document. A sentence can occur in two different chapters. Use a verified parent heading to scope the match and reject ambiguity. Check line wrapping at CJK punctuation, repeated text, a click before resolution and a change of edition. Never write projected page numbers or rectangles into the imported cards.
+
+### Interface appearance
+
+- Store the interface theme per device and apply it at the scene content root. System should remove the appearance override. Keep the isolated test appearance override separate, and leave the ebook’s typography settings alone. Verify a change survives relaunch and that rotation keeps the Settings controls inside the window.

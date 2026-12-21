@@ -20,7 +20,8 @@ public struct MarginNoteSidebar: View {
     public var onCreateFolder: (() -> Void)?
     public var onSettings: () -> Void
 
-    @State private var isHoveringSettings: Bool = false
+    @State private var isHoveringSettings = false
+    @State private var isHoveringLibraries: Bool = false
     @State private var isHoveringHelp: Bool = false
 
     public init(
@@ -97,6 +98,18 @@ public struct MarginNoteSidebar: View {
 
             // Bottom Utility buttons
             VStack(spacing: 12) {
+                Button(action: onSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 17))
+                        .foregroundStyle(isHoveringSettings ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
+                        .frame(width: 36, height: 32)
+                        .background(isHoveringSettings ? Color.white.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .appTooltip("Settings", shortcut: "⌘,").accessibilityLabel("Settings")
+                .onHover { isHoveringSettings = $0 }
+
                 Button(action: onHelp) {
                     Image(systemName: "questionmark")
                         .font(.system(size: 16, weight: .bold))
@@ -116,14 +129,14 @@ public struct MarginNoteSidebar: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle((isMenuPresented || isHoveringSettings) ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
+                        .foregroundStyle((isMenuPresented || isHoveringLibraries) ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
                         .frame(width: 36, height: 32)
-                        .background((isMenuPresented || isHoveringSettings) ? Color.white.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                        .background((isMenuPresented || isHoveringLibraries) ? Color.white.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .appTooltip("Libraries & Actions")
-                .onHover { isHoveringSettings = $0 }
+                .onHover { isHoveringLibraries = $0 }
             }
             .padding(.bottom, 16)
         }

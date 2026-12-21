@@ -3998,6 +3998,7 @@ struct MarginGraphApp: App {
     @State private var isShowingSidebarMenu = false
     @State private var switching = false
     @State private var guide = false
+    @State private var settings = false
 
     private func quickOpen(_ destination: QuickDestination) {
         model.isShelfSearchPresented = false
@@ -4065,7 +4066,8 @@ struct MarginGraphApp: App {
                             },
                             onImportDocument: {
                                 model.openDocumentPicker(attachToTopic: false)
-                            }
+                            },
+                            onSettings: { settings = true }
                         )
                         .onChange(of: model.selectedMainTab) { _, _ in
                             isShowingSidebarMenu = false
@@ -4294,7 +4296,7 @@ struct MarginGraphApp: App {
                 }
                 model.referenceWorkspace.refreshCloud(url)
             }
-            .preferredColorScheme(MarginNoteTheme.testAppearance)
+            .modifier(AppSettings(presented: $settings))
             .alert("Database Error", isPresented: Binding(
                 get: { model.databaseErrorMessage != nil },
                 set: { if !$0 { model.databaseErrorMessage = nil } }
@@ -4364,6 +4366,9 @@ struct MarginGraphApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 920)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { settings = true }.keyboardShortcut(",", modifiers: .command)
+            }
             CommandGroup(replacing: .help) {
                 Button("Shortcuts & Workflows") { guide = true }
                     .keyboardShortcut("/", modifiers: [.command, .shift])

@@ -71,7 +71,6 @@ struct MobileApp: App {
 
   private func root(_ window: NotebookWindow?) -> some View {
     Shelf(window: window).environmentObject(store).tint(MarginNoteTheme.Notes.teal)
-      .preferredColorScheme(MarginNoteTheme.testAppearance)
       .persistentSystemOverlays(.hidden)
       .task {
         if store.db == nil { store.start() }
@@ -1084,6 +1083,15 @@ struct Shelf: View {
 
   @State private var managingLibraries = false
   @State private var showingHelp = false
+  @State private var showingSettings = false
+
+  private var settingsButton: some View {
+    Button { showingSettings = true } label: {
+      Image(systemName: "gearshape").font(.system(size: 17))
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }.accessibilityLabel("Settings").keyboardShortcut(",", modifiers: .command)
+  }
+
   @Environment(\.colorScheme) private var scheme
 
   private func importLibrary(_ type: Selection) {
@@ -1206,6 +1214,7 @@ struct Shelf: View {
       if !wide { captureButton }
       if wide {
         Spacer(minLength: 0)
+        settingsButton
         Button { showingHelp = true } label: {
           Image(systemName: "questionmark").font(.system(size: 16, weight: .bold))
             .frame(width: 44, height: 44)
@@ -1370,7 +1379,7 @@ struct Shelf: View {
       GeometryReader { geometry in
         let wide = geometry.size.width >= Self.sidebarThreshold
         HStack(spacing: 0) {
-          if wide && geometry.size.height >= 560 {
+          if wide && geometry.size.height >= 604 {
             navigation()
           } else if wide {
             // Preserve the shelf and search field when the keyboard leaves less
@@ -1395,7 +1404,7 @@ struct Shelf: View {
         }.toolbar(wide ? .hidden : .visible, for: .navigationBar)
           .toolbar {
             if !wide {
-              ToolbarItem(placement: .topBarLeading) { libraries(sidebar: false) }
+              ToolbarItemGroup(placement: .topBarLeading) { libraries(sidebar: false); settingsButton }
               ToolbarItem(placement: .primaryAction) { addMenu(wide: false) }
             }
           }
@@ -1519,6 +1528,7 @@ struct Shelf: View {
       }
     }
     .id(notesNavigationID)
+    .modifier(AppSettings(presented: $showingSettings))
     .disabled(managingLibraries)
     .allowsHitTesting(!managingLibraries)
     .accessibilityHidden(managingLibraries || showingShelfMenu)

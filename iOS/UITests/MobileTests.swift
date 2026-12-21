@@ -91,6 +91,37 @@ final class MobileTests: XCTestCase {
     }
   }
 
+  func testInterfaceTheme() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-sampleShelfFolders", "-cloudPickerTest"]
+    app.launch()
+    func button(_ name: String) -> XCUIElement {
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 8), name)
+      XCTAssertTrue(item.isHittable && app.frame.contains(item.frame), name)
+      return item
+    }
+    button("Settings").tap()
+    button("Dark").tap()
+    XCTAssertTrue(button("Dark").isSelected)
+    captureNotebookShelf("Dark settings")
+    button("Done").tap()
+    app.terminate()
+    app.launch()
+    button("Settings").tap()
+    XCTAssertTrue(button("Dark").isSelected)
+    XCUIDevice.shared.orientation = .landscapeLeft
+    button("Light").tap()
+    XCTAssertTrue(button("Light").isSelected)
+    captureNotebookShelf("Light settings")
+    button("System").tap()
+    XCTAssertTrue(button("System").isSelected)
+    button("Done").tap()
+    XCTAssertTrue(button("Settings").exists)
+  }
+
   func testCloudConnectionTransfer() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
