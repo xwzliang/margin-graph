@@ -17,7 +17,7 @@ public extension Database {
     func allDecks() throws -> [CardDeck] {
         try withStatement("SELECT id, title, created_at, updated_at FROM card_decks ORDER BY created_at DESC") { stmt in
             var results: [CardDeck] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
+            while try nextRow(stmt) {
                 if let idStr = text(stmt, 0), let id = UUID(uuidString: idStr),
                    let title = text(stmt, 1) {
                     let createdAt = Date(timeIntervalSince1970: double(stmt, 2) ?? 0)
@@ -156,7 +156,7 @@ public extension Database {
         return try withStatement(sql) { stmt in
             bind(deckId.uuidString, to: 1, in: stmt)
             var results: [NoteCard] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
+            while try nextRow(stmt) {
                 if let card = try decodeCard(stmt) {
                     results.append(card)
                 }
@@ -177,7 +177,7 @@ public extension Database {
     func deckCardCounts() throws -> [UUID: Int] {
         try withStatement("SELECT deck_id, count(card_id) FROM deck_cards GROUP BY deck_id") { stmt in
             var counts: [UUID: Int] = [:]
-            while sqlite3_step(stmt) == SQLITE_ROW {
+            while try nextRow(stmt) {
                 if let idStr = text(stmt, 0), let id = UUID(uuidString: idStr) {
                     counts[id] = int(stmt, 1) ?? 0
                 }
@@ -195,7 +195,7 @@ public extension Database {
             """) { stmt in
             bind(date.timeIntervalSince1970, to: 1, in: stmt)
             var counts: [UUID: Int] = [:]
-            while sqlite3_step(stmt) == SQLITE_ROW {
+            while try nextRow(stmt) {
                 if let id = text(stmt, 0).flatMap(UUID.init(uuidString:)) { counts[id] = int(stmt, 1) ?? 0 }
             }
             return counts
@@ -213,7 +213,7 @@ public extension Database {
     func allDeckReviews() throws -> [UUID: Date] {
         try withStatement("SELECT deck_id, last_reviewed FROM deck_reviews") { stmt in
             var result: [UUID: Date] = [:]
-            while sqlite3_step(stmt) == SQLITE_ROW {
+            while try nextRow(stmt) {
                 if let idStr = text(stmt, 0), let id = UUID(uuidString: idStr) {
                     let time = double(stmt, 1) ?? 0
                     result[id] = Date(timeIntervalSince1970: time)

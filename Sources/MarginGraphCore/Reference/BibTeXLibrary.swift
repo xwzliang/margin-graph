@@ -7,15 +7,28 @@ public struct BibTeXEntry: Identifiable, Equatable, Sendable {
     public let source: String
     public var id: String { key }
 
-    public var title: String { Self.visibleText(fields["title"] ?? "") }
-    public var author: String { Self.visibleText(fields["author"] ?? fields["editor"] ?? "") }
+    public let title: String
+    public let author: String
+
+    init(key: String, type: String, fields: [String: String], source: String) {
+        self.key = key
+        self.type = type
+        self.fields = fields
+        self.source = source
+        title = Self.visibleText(fields["title"] ?? "")
+        author = Self.visibleText(fields["author"] ?? fields["editor"] ?? "")
+    }
+
     public var year: String {
         fields["year"] ?? String((fields["date"] ?? "").prefix(4))
     }
 
     /// Strip grouping and common LaTeX punctuation for display. Keep the original BibTeX for saves.
     public static func visibleText(_ text: String) -> String {
-        text.replacingOccurrences(of: "&#39;", with: "'")
+        if !text.utf8.contains(where: { $0 == 38 || $0 == 123 || $0 == 125 || $0 == 92 }) {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return text.replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "{", with: "")
             .replacingOccurrences(of: "}", with: "")

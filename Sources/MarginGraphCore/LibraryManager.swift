@@ -182,8 +182,8 @@ public final class LibraryManager: ObservableObject {
         }
         if entry.path == path { return true }
         if let working = entry.workingFolderPath, working == path { return true }
-        let entryClean = URL(fileURLWithPath: entry.path).deletingPathExtension().path
-        let pathClean = URL(fileURLWithPath: path).deletingPathExtension().path
+        let entryClean = (entry.path as NSString).deletingPathExtension
+        let pathClean = (path as NSString).deletingPathExtension
         return entryClean == pathClean
     }
 

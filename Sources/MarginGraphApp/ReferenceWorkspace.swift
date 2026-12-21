@@ -14,7 +14,20 @@ final class ReferenceWorkspace: ObservableObject {
     @Published private(set) var files: [URL]
     @Published private(set) var selectedFile: URL?
     @Published private(set) var literatureDirectory: URL?
-    @Published private(set) var entries: [BibTeXEntry] = []
+    @Published private(set) var entries: [BibTeXEntry] = [] {
+        didSet { lastSearch = nil }
+    }
+    private var lastSearch: (query: String, rows: [BibTeXEntry])?
+
+    func matching(_ search: String) -> [BibTeXEntry] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return entries }
+        if let lastSearch, lastSearch.query == query { return lastSearch.rows }
+        let rows = entries.filter { $0.matchesReferenceSearch(query) }
+        lastSearch = (query, rows)
+        return rows
+    }
+
     @Published var selectedEntryKey: String?
     @Published private(set) var busy = false
     @Published var message: String?
@@ -71,7 +84,7 @@ final class ReferenceWorkspace: ObservableObject {
             return
         }
         let loaded = try await Task.detached { try BibTeXLibrary.load(selectedFile).entries }.value
-        if selectedFile == self.selectedFile { entries = loaded }
+        if selectedFile == self.selectedFile, entries != loaded { entries = loaded }
     }
 
     func bibliography(for document: Document, database: Database, topicID: UUID?,
@@ -106,6 +119,7 @@ final class ReferenceWorkspace: ObservableObject {
         Task {
             defer { busy = false }
             do { try await work() }
+            catch is CancellationError {}
             catch { message = error.localizedDescription }
         }
     }

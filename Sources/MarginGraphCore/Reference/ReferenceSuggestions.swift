@@ -65,7 +65,7 @@ public extension Database {
                 switch sqlite3_step(stmt) {
                 case SQLITE_ROW:
                     if let file = text(stmt, 0), let key = text(stmt, 1) {
-                        citations.insert(.init(bibliography: URL(fileURLWithPath: file), key: key))
+                        citations.insert(.init(bibliography: URL(fileURLWithPath: file, isDirectory: false), key: key))
                     }
                     if let hash = text(stmt, 2), !hash.isEmpty { hashes.insert(hash) }
                 case SQLITE_DONE: return (citations, hashes)
@@ -76,38 +76,41 @@ public extension Database {
     }
 
     func suggestedPDFs(for entry: BibTeXEntry, bibliography: URL) async throws -> [Document] {
-        try await zettelRead { reader in
+        let (linked, hashes, books) = try await zettelRead { reader in
             let (linked, hashes) = try reader.linkedReferences()
-            guard !linked.contains(.init(bibliography: bibliography.standardizedFileURL, key: entry.key)) else { return [] }
-            let similarity = ReferenceSimilarity(entry)
-            var ranked = [(Document, Double)]()
-            for book in try reader.allDocuments() {
-                try Task.checkCancellation()
-                let score = similarity.score(book)
-                if score > 0 && !hashes.contains(where: { Database.bookHashesMatch($0, book.md5) }) {
-                    ranked.append((book, score))
-                }
-            }
-            return ranked.sorted { lhs, rhs in
-                lhs.1 == rhs.1 ? lhs.0.md5 < rhs.0.md5 : lhs.1 > rhs.1
-            }.prefix(3).map(\.0)
+            let key = ReferenceStudyCitation(bibliography: bibliography.standardizedFileURL, key: entry.key)
+            let saved = linked.contains(key)
+            return (saved, hashes, saved ? [] : try reader.allDocuments())
         }
+        guard !linked else { return [] }
+        // Unicode tokenization can outlast a writer's busy timeout on a large
+        // shelf. Release the SQLite read transaction before ranking candidates.
+        let similarity = ReferenceSimilarity(entry)
+        var ranked = [(Document, Double)]()
+        for book in books {
+            try Task.checkCancellation()
+            let score = similarity.score(book)
+            if score > 0 && !hashes.contains(where: { Database.bookHashesMatch($0, book.md5) }) {
+                ranked.append((book, score))
+            }
+        }
+        return ranked.sorted { lhs, rhs in
+            lhs.1 == rhs.1 ? lhs.0.md5 < rhs.0.md5 : lhs.1 > rhs.1
+        }.prefix(3).map(\.0)
     }
 
     func suggestedReferences(for book: Document, in catalog: [SuggestedReference]) async throws -> [SuggestedReference] {
-        try await zettelRead { reader in
-            let (linked, hashes) = try reader.linkedReferences()
-            guard !hashes.contains(where: { Database.bookHashesMatch($0, book.md5) }) else { return [] }
-            var ranked = [(SuggestedReference, Double)]()
-            for item in catalog {
-                try Task.checkCancellation()
-                guard !linked.contains(.init(bibliography: item.bibliography.standardizedFileURL, key: item.entry.key))
-                else { continue }
-                let score = ReferenceSimilarity(item.entry).score(book)
-                if score > 0 { ranked.append((item, score)) }
-            }
-            return ranked.sorted { $0.1 > $1.1 }.prefix(3).map(\.0)
+        let (linked, hashes) = try await zettelRead { try $0.linkedReferences() }
+        guard !hashes.contains(where: { Database.bookHashesMatch($0, book.md5) }) else { return [] }
+        var ranked = [(SuggestedReference, Double)]()
+        for item in catalog {
+            try Task.checkCancellation()
+            guard !linked.contains(.init(bibliography: item.bibliography.standardizedFileURL, key: item.entry.key))
+            else { continue }
+            let score = ReferenceSimilarity(item.entry).score(book)
+            if score > 0 { ranked.append((item, score)) }
         }
+        return ranked.sorted { $0.1 > $1.1 }.prefix(3).map(\.0)
     }
 
     /// Recheck both ends in the write transaction. Never replace a manual link

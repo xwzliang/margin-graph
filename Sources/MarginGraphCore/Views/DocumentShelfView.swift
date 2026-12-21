@@ -203,7 +203,7 @@ public struct DocumentShelfView: View {
         if !query.isEmpty {
             return documents.filter {
                 $0.title.localizedCaseInsensitiveContains(query) ||
-                URL(fileURLWithPath: $0.filePath).lastPathComponent.localizedCaseInsensitiveContains(query)
+                ($0.filePath as NSString).lastPathComponent.localizedCaseInsensitiveContains(query)
             }
         }
         if let currentFolderID {
@@ -409,7 +409,9 @@ public struct DocumentShelfView: View {
 
                 // Main Content Area
                 ScrollView {
-                    if sortedFolders.isEmpty && sortedDocuments.isEmpty {
+                    let visibleFolders = sortedFolders
+                    let visibleDocuments = sortedDocuments
+                    if visibleFolders.isEmpty && visibleDocuments.isEmpty {
                         EmptyDocumentShelf(
                             folderName: currentFolder?.name, hasParent: currentFolder?.parentId != nil,
                             searching: !searchQuery.isEmpty, onImport: onImportDocument,
@@ -419,12 +421,12 @@ public struct DocumentShelfView: View {
                     } else {
                         LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
                             // Display folders in current scope (both at root and inside nested folders)
-                            ForEach(sortedFolders) { folder in
+                            ForEach(visibleFolders) { folder in
                                 folderCard(folder)
                             }
 
                             // Display documents in the current scope
-                            ForEach(sortedDocuments, id: \.id) { doc in
+                            ForEach(visibleDocuments, id: \.id) { doc in
                                 let isSelected = selectedDocumentIDs.contains(doc.id)
                                 DocumentCardView(
                                     document: doc,

@@ -256,8 +256,16 @@ public final class ZettelWorkspaceStore {
                         let page = try database.notesPage(scope, offset: 0, limit: scope == .quick ? -1 : 64,
                                                           query: query, tag: tag, sort: sort)
                         list.results = page.items
-                        list.previews = try database.rowPreviews(page.items)
                         list.next = page.next
+                        if scope == .quick {
+                            // The first screen combines captures with a bounded excerpt page.
+                            // Resolve both in one snapshot and publish only once.
+                            let excerpts = try database.notesPage(.excerpts, offset: 0, limit: 64,
+                                                                  query: query, tag: tag, sort: sort)
+                            list.results += excerpts.items
+                            list.next = excerpts.next
+                        }
+                        list.previews = try database.rowPreviews(list.results)
                     } else {
                         list.counts = try database.zettelProjectCounts(tag: tag)
                         if tag != nil { list.projects.removeAll { list.counts[$0.id] == nil } }
@@ -287,7 +295,6 @@ public final class ZettelWorkspaceStore {
                     self.counts = list.counts
                 }
                 self.loaded = true
-                if scope == .quick { await self.loadExcerpts(offset: 0).value }
             } catch {
                 if !Task.isCancelled { self?.error = error.localizedDescription }
             }

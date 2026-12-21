@@ -47,7 +47,7 @@ struct ReferencePage: View {
     }
 
     private var matchingEntries: [BibTeXEntry] {
-        workspace.entries.filter { $0.matchesReferenceSearch(search) }
+        workspace.matching(search)
     }
 
     private var selected: BibTeXEntry? {
@@ -210,13 +210,15 @@ struct ReferencePage: View {
             }
             .padding(ReferenceLayout.searchInset)
 
+            let rows = matchingEntries
             List(selection: $workspace.selectedEntryKey) {
-                ForEach(Array(matchingEntries.enumerated()), id: \.offset) { _, entry in
+                ForEach(rows.indices, id: \.self) { index in
+                    let entry = rows[index]
                     ReferenceRow(entry: entry)
                         .tag(entry.key)
                 }
             }
-            Text(ReferenceLayout.countLabel(matchingEntries.count))
+            Text(ReferenceLayout.countLabel(rows.count))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(8)

@@ -270,6 +270,9 @@ final class ZettelWorkspaceTests: XCTestCase {
 
     func testPagedExcerptsKeepEqualDatesAndCaptureDoesNotResetList() async throws {
         let store = try workspace()
+        let target = ZettelNote(kind: .permanent, title: "A chapter can have multiple excerpts")
+        try store.database.saveZettelNote(target)
+        let existing = try store.capture("Already captured [[id:\(target.id)]]")
         let topic = Topic(title: "Reading")
         try store.database.insertTopic(topic)
         let now = Date()
@@ -277,9 +280,13 @@ final class ZettelWorkspaceTests: XCTestCase {
             try store.database.insertCard(NoteCard(topicId: topic.id, highlightText: "Passage \(index)", updatedAt: now))
         }
         await store.refresh().value
+        XCTAssertEqual(store.notes.map(\.id), [existing.id])
+        XCTAssertEqual(store.previews[ZettelListItem.note(existing).id]?.title, "Already captured \(target.title)")
         XCTAssertEqual(store.excerpts.count, 64)
         let next = try XCTUnwrap(store.nextExcerpt)
+        XCTAssertEqual(next, 64)
         await store.loadExcerpts(offset: next).value
+        XCTAssertEqual(store.notes.map(\.id), [existing.id])
         XCTAssertNil(store.nextExcerpt)
         XCTAssertEqual(store.excerpts, try store.database.fleetingMindMapExcerpts())
         let newNote = try store.capture("Visible immediately")

@@ -419,8 +419,10 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
         var queue: [UUID] = [cardId]
         var visited: Set<UUID> = [cardId]
 
-        while !queue.isEmpty {
-            let parentId = queue.removeFirst()
+        var cursor = 0
+        while cursor < queue.count {
+            let parentId = queue[cursor]
+            cursor += 1
             guard let children = childrenByParent[parentId] else { continue }
             for child in children where !visited.contains(child.id) {
                 visited.insert(child.id)
@@ -438,9 +440,10 @@ public struct NoteCard: Codable, Hashable, Sendable, Identifiable {
     /// A book opened from a mixed notebook uses the same card identities as
     /// Study. Keep unassigned notes and leave stored relationships untouched.
     public static func forBook(_ hash: String, in cards: [NoteCard]) -> [NoteCard] {
-        cards.filter { card in
+        let normalized = hash.lowercased()
+        return cards.filter { card in
             guard let source = card.bookMD5, !source.isEmpty else { return true }
-            return Database.bookHashesMatch(source, hash)
+            return source == hash || Database.bookHashesMatch(source.lowercased(), normalized)
         }
     }
 

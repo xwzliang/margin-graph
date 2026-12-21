@@ -1,6 +1,6 @@
 import SwiftUI
 
-public struct ReviewDeckItem: Identifiable, Sendable {
+public struct ReviewDeckItem: Identifiable, Sendable, Equatable {
     public var id: UUID
     public var title: String
     public var dueCount: Int

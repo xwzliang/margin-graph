@@ -570,7 +570,9 @@ extension Database {
                 WHERE \(predicate)\(filter("zettel_notes", fts: "zettel_notes_fts"))
                 """)
         }
-        let sql = prefix + sources.joined(separator: " UNION ALL ") + " ORDER BY \(order),id,study LIMIT -1 OFFSET ?"
+        // A constant discriminator forces an extra sort on single-table pages.
+        let tieBreak = sources.count > 1 ? ",id,study" : ",id"
+        let sql = prefix + sources.joined(separator: " UNION ALL ") + " ORDER BY \(order)\(tieBreak) LIMIT -1 OFFSET ?"
         return try withStatement(sql) { row in
             for (index, value) in values.enumerated() { bind(value, to: Int32(index + 1), in: row) }
             bind(max(0, offset), to: Int32(values.count + 1), in: row)

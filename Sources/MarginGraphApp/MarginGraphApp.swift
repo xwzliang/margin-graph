@@ -229,6 +229,7 @@ final class AppModel: ObservableObject {
     var topicMindPan: [UUID: CGPoint] = [:]
     var topicMindZoom: [UUID: CGFloat] = [:]
 
+    private let positionWriter = DispatchQueue(label: "MarginGraph.readingPositions", qos: .utility)
     private var positionSaveWorkItem: DispatchWorkItem? = nil
     private var pendingDocPositions: [String: (page: Int, offset: Double)] = [:]
     private var pendingDocMindMaps: [String: (pan: CGPoint, zoom: CGFloat)] = [:]
@@ -255,6 +256,7 @@ final class AppModel: ObservableObject {
     }
 
     func updatePDFPosition(md5: String, pageIndex: Int, pageOffsetY: Double) {
+        guard documentCurrentPage[md5] != pageIndex || documentPageOffsets[md5] != pageOffsetY else { return }
         documentCurrentPage[md5] = pageIndex
         documentPageOffsets[md5] = pageOffsetY
         pendingDocPositions[md5] = (pageIndex, pageOffsetY)
@@ -262,17 +264,20 @@ final class AppModel: ObservableObject {
     }
 
     func updateMindMapPosition(pan: CGPoint, zoom: CGFloat) {
-        if let md5 = activeDocument?.md5 {
+        var changed = false
+        if let md5 = activeDocument?.md5, documentMindPan[md5] != pan || documentMindZoom[md5] != zoom {
+            changed = true
             documentMindPan[md5] = pan
             documentMindZoom[md5] = zoom
             pendingDocMindMaps[md5] = (pan, zoom)
         }
-        if let topicID = selectedTopicID {
+        if let topicID = selectedTopicID, topicMindPan[topicID] != pan || topicMindZoom[topicID] != zoom {
+            changed = true
             topicMindPan[topicID] = pan
             topicMindZoom[topicID] = zoom
             pendingTopicMindMaps[topicID] = (pan, zoom)
         }
-        schedulePositionSave()
+        if changed { schedulePositionSave() }
     }
 
     private func schedulePositionSave() {
@@ -288,8 +293,12 @@ final class AppModel: ObservableObject {
         positionSaveWorkItem?.cancel()
         positionSaveWorkItem = nil
 
-        for (md5, pos) in pendingDocPositions {
-            try? database.updateDocumentPosition(md5: md5, pageIndex: pos.page, pageOffsetY: pos.offset)
+        guard !pendingDocPositions.isEmpty || !pendingDocMindMaps.isEmpty || !pendingTopicMindMaps.isEmpty else { return }
+        let positions = pendingDocPositions, maps = pendingDocMindMaps, notebooks = pendingTopicMindMaps
+        pendingDocPositions.removeAll()
+        pendingDocMindMaps.removeAll()
+        pendingTopicMindMaps.removeAll()
+        for (md5, pos) in positions {
             // Only republish a shelf or tab when its displayed progress changed.
             if let i = documents.firstIndex(where: { $0.md5 == md5 }), documents[i].lastPageIndex != pos.page {
                 documents[i].lastPageIndex = pos.page
@@ -298,17 +307,26 @@ final class AppModel: ObservableObject {
                 studyDocuments[i].lastPageIndex = pos.page
             }
         }
-        pendingDocPositions.removeAll()
-
-        for (md5, mm) in pendingDocMindMaps {
-            try? database.updateDocumentMindMapPosition(md5: md5, panX: Double(mm.pan.x), panY: Double(mm.pan.y), zoomScale: Double(mm.zoom))
+        // Preserve write order across tab changes and retain the original library.
+        positionWriter.async { [weak self, database] in
+            do {
+                try database.transaction(immediate: true) {
+                    for (md5, pos) in positions {
+                        try database.updateDocumentPosition(md5: md5, pageIndex: pos.page, pageOffsetY: pos.offset)
+                    }
+                    for (md5, mm) in maps {
+                        try database.updateDocumentMindMapPosition(md5: md5, panX: mm.pan.x, panY: mm.pan.y, zoomScale: mm.zoom)
+                    }
+                    for (id, mm) in notebooks {
+                        try database.updateTopicMindMapPosition(id: id, panX: mm.pan.x, panY: mm.pan.y, zoomScale: mm.zoom)
+                    }
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    if self?.database === database { self?.databaseErrorMessage = error.localizedDescription }
+                }
+            }
         }
-        pendingDocMindMaps.removeAll()
-
-        for (topicID, mm) in pendingTopicMindMaps {
-            try? database.updateTopicMindMapPosition(id: topicID, panX: Double(mm.pan.x), panY: Double(mm.pan.y), zoomScale: Double(mm.zoom))
-        }
-        pendingTopicMindMaps.removeAll()
     }
 
     @Published var capturingThought = false
@@ -437,6 +455,7 @@ final class AppModel: ObservableObject {
         center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.flushPendingPositions()
+                self?.positionWriter.sync {}
                 self?.notesStore?.flushFleeting()
             }
         }
@@ -455,12 +474,8 @@ final class AppModel: ObservableObject {
         if selectedTopicID != nil {
             // When inside a notebook / study workspace, cards shown on documents MUST strictly
             // belong to the active topic. Notes from other notebooks are isolated.
-            return mindMapCards.filter { card in
-                guard let bmd5 = card.bookMD5, let activeDoc = activeDocument else { return true }
-                let b1 = bmd5.lowercased()
-                let b2 = activeDoc.md5.lowercased()
-                return b1 == b2 || b1.hasPrefix(b2) || b2.hasPrefix(b1)
-            }
+            guard let book = activeDocument else { return mindMapCards }
+            return NoteCard.forBook(book.md5, in: mindMapCards)
         }
         var cardMap = [UUID: NoteCard]()
         for card in mindMapCards {
@@ -529,6 +544,7 @@ final class AppModel: ObservableObject {
     }
 
     private func updateLibrary(from catalog: LibraryCatalog) {
+        reviewRevision += 1
         topics = catalog.topics
         documents = catalog.documents
         documentFolders = catalog.folders
@@ -812,6 +828,7 @@ final class AppModel: ObservableObject {
 
     func moveDocuments(_ ids: Set<UUID>, to library: LibraryEntry) async throws -> [DocumentLibraryMove.RetainedPDF] {
         flushPendingPositions()
+        await withCheckedContinuation { continuation in positionWriter.async { continuation.resume() } }
         let source = database
         let sourceFolders = [externalLibraryDirectory, activeDatabaseURL].compactMap { $0 }
         let registeredLibraries = LibraryManager.shared.libraries
@@ -3170,11 +3187,45 @@ final class AppModel: ObservableObject {
         )
     }
 
+    private var reviewRevision = 0
+
+    func refreshReviewShelf() async {
+        reviewRevision += 1
+        let revision = reviewRevision
+        let source = database
+        let hasEPUB = documents.contains { $0.documentType == "epub" }
+        do {
+            let (decks, totals, due, counts, items) = try await source.readSnapshot { [topics] db in
+                let decks = try db.allDecks()
+                let totals = try db.deckCardCounts()
+                let due = try db.dueDeckCardCounts()
+                let raw = try db.cardCountsAndDueCountsByTopic()
+                let hidden = hasEPUB ? try db.epubShelfExclusions() : nil
+                let counts = raw.total.subtractingHiddenHeadings(hidden?.topics ?? [:])
+                let scheduled = raw.due.subtractingHiddenHeadings(hidden?.due ?? [:])
+                let items = ReviewDeckItem.shelf(
+                    decks: decks, notebooks: topics, lastReviewed: try db.allDeckReviews(),
+                    deckCounts: { (totals[$0, default: 0], due[$0, default: 0]) },
+                    notebookCounts: { (counts[$0, default: 0], scheduled[$0, default: 0]) })
+                return (decks, totals, due, counts, items)
+            }
+            guard source === database, revision == reviewRevision, !Task.isCancelled else { return }
+            if customDecks != decks { customDecks = decks }
+            if deckCardCounts != totals { deckCardCounts = totals }
+            if dueDeckCounts != due { dueDeckCounts = due }
+            if cardCounts != counts { cardCounts = counts }
+            if reviewDecks != items { reviewDecks = items }
+        } catch {
+            if !Task.isCancelled, source === database, revision == reviewRevision {
+                databaseErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
     func startReview() {
         guard !dueFlashcards.isEmpty else { return }
         if let topicID = selectedTopicID {
             try? database.recordDeckReview(id: topicID, date: Date())
-            reloadLibrary()
         }
         activeReviewDeckID = nil
         activeReviewCards = dueFlashcards
@@ -3183,8 +3234,11 @@ final class AppModel: ObservableObject {
     }
 
     func startReviewForDeck(_ deck: ReviewDeckItem) {
-        do {
-            let queue = try database.transaction {
+        cancelOpening()
+        let token = openingID
+        let worker = Task.detached(priority: .userInitiated) { [database] in
+            try database.transaction(immediate: true) {
+                try Task.checkCancellation()
                 let now = Date()
                 if let id = deck.deckId {
                     return try deck.beginShelfReview(due: database.dueCardsForDeck(deckId: id, date: now),
@@ -3196,20 +3250,21 @@ final class AppModel: ObservableObject {
                                                  all: database.availableForEarlyReview(database.cardsForTopic(id: id), now: now),
                                                      database: database, now: now)
             }
-            reloadLibrary()
-            guard !queue.isEmpty else { return }
-            if let id = deck.topicId, let topic = topics.first(where: { $0.id == id }) {
-                selectTopic(topic)
-                activeReviewDocuments = studyDocuments
-            } else {
-                let md5s = Set(queue.compactMap { $0.bookMD5 })
-                activeReviewDocuments = documents.filter { md5s.contains($0.md5) }
+        }
+        reviewOpening = worker
+        Task {
+            defer { if token == openingID { reviewOpening = nil } }
+            do {
+                let queue = try await worker.value
+                guard token == openingID, !queue.isEmpty else { return }
+                let hashes = Set(queue.compactMap(\.bookMD5))
+                activeReviewDocuments = documents.filter { hashes.contains($0.md5) }
+                activeReviewDeckID = deck.deckId
+                activeReviewCards = queue
+                isReviewPresented = true
+            } catch {
+                if token == openingID { databaseErrorMessage = error.localizedDescription }
             }
-            activeReviewDeckID = deck.deckId
-            activeReviewCards = queue
-            isReviewPresented = true
-        } catch {
-            databaseErrorMessage = error.localizedDescription
         }
     }
 
@@ -4315,7 +4370,7 @@ struct MarginGraphApp: App {
                                 )
                                 .environment(\.reviewWorkspace, model.zettel)
                                 .environment(\.zettelNavigation, model.zettelNavigation)
-                                .onAppear { model.reloadLibrary() }
+                                .task(id: ObjectIdentifier(model.database)) { await model.refreshReviewShelf() }
                             case .reference:
                                 ReferencePage(workspace: model.referenceWorkspace, model: model, search: $model.shelfSearchQuery)
                                     .environment(\.zettelNavigation, model.zettelNavigation)
@@ -4457,8 +4512,8 @@ struct MarginGraphApp: App {
                     },
                     onDismiss: {
                         model.isReviewPresented = false
-                        model.reloadLibrary()
-                        model.reloadStudySet()
+                        if model.isInStudyWorkspace { model.reloadStudySet() }
+                        Task { await model.refreshReviewShelf() }
                     }
                 )
             }
