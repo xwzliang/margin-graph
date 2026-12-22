@@ -233,4 +233,70 @@ final class OrgRoamVaultImporterTests: XCTestCase {
         XCTAssertTrue(try db.zettelProjects().isEmpty)
         XCTAssertTrue(try db.allZettelNotes().isEmpty)
     }
+
+    func testDeduplicatesUneditedMergedFragmentAliasesWhilePreservingLinkedOrEditedOnes() throws {
+        let db = try Database(inMemory: true)
+        let topic = Topic(title: "Premise", bookMD5List: ["pdf-premise"])
+        try db.insertTopic(topic)
+        let owner = NoteCard(topicId: topic.id, bookMD5: "pdf-premise", title: "Owner card",
+                             highlightText: "Primary text", notesText: "Merged child passage.\r\nSecond sentence.")
+        try db.insertCard(owner)
+
+        let dupID = UUID(), legacyDupID = UUID(), referencedID = UUID(), editedID = UUID()
+        let outgoingID = UUID(), peerID = UUID(), bookRootID = UUID()
+        for id in [dupID, legacyDupID, referencedID, editedID, outgoingID] {
+            try db.recordImportedNoteAlias(fragment: id, owner: owner.id)
+        }
+
+        try write("ebib/refs.bib", "@book{PremiseKey, title={Premise}}")
+        try write("roam/peer.org", file(peerID) + "Links to [[id:\(referencedID)]]")
+        try write("roam/literature/premise.org", file(bookRootID, title: "Premise", key: "PremiseKey") + """
+            *** Merged child passage…
+            :PROPERTIES:
+            :ID: \(dupID)
+            :NOTER_PAGE: 101
+            :MARGINNOTE_LINK: marginnote3app://note/\(dupID)
+            :END:
+            Merged child passage.
+            Second sentence.
+            *** Legacy duplicate
+            :PROPERTIES:
+            :MARGINNOTE_LINK: marginnote3app://note/\(legacyDupID)
+            :END:
+            Merged child passage.
+            *** Referenced fragment
+            :PROPERTIES:
+            :ID: \(referencedID)
+            :NOTER_PAGE: 101
+            :END:
+            Merged child passage.
+            *** Edited fragment
+            :PROPERTIES:
+            :ID: \(editedID)
+            :NOTER_PAGE: 101
+            :END:
+            User added extra commentary not in owner card.
+            *** Fragment with outgoing link
+            :PROPERTIES:
+            :ID: \(outgoingID)
+            :NOTER_PAGE: 101
+            :END:
+            Merged child passage. [[id:\(peerID)]]
+            """)
+
+        let report = try OrgRoamVaultImporter(database: db, mediaStorage: media()).importVault(at: vault)
+        XCTAssertEqual(report.deduplicatedStudyCards, 1)
+        XCTAssertEqual(report.matchedByLegacyURL, 1)
+        XCTAssertEqual(report.matchedReferences, ["PremiseKey"])
+        XCTAssertEqual(try db.referenceStudyLink(bibliography: bib, key: "PremiseKey"),
+                       .init(topicID: topic.id, bookMD5: "pdf-premise"))
+        XCTAssertNil(try db.getZettelNote(id: dupID))
+        XCTAssertNil(try db.getZettelNote(id: legacyDupID))
+        XCTAssertNil(try db.getZettelNote(id: bookRootID))
+        XCTAssertNotNil(try db.getZettelNote(id: referencedID))
+        XCTAssertNotNil(try db.getZettelNote(id: editedID))
+        XCTAssertNotNil(try db.getZettelNote(id: outgoingID))
+        XCTAssertEqual(try db.forwardLinks(forZettelId: peerID).map(\.targetId), [referencedID])
+        XCTAssertEqual(try db.forwardLinks(forZettelId: outgoingID).map(\.targetId), [peerID])
+    }
 }

@@ -209,6 +209,7 @@ public struct OrgRoamVaultImporter {
             var projects = Dictionary(uniqueKeysWithValues: try database.zettelProjects().map { ($0.name, $0.id) })
             let candidates = files.flatMap { [$0.root] + $0.headings }.compactMap { $0.id ?? $0.legacyID }
             let cards = try studyMatches(Set(candidates).union(referenced))
+            let aliases = try database.mergedFragmentAliases(for: Array(Set(candidates)))
             var seen = Set<UUID>()
             for file in files {
                 try Task.checkCancellation()
@@ -227,7 +228,11 @@ public struct OrgRoamVaultImporter {
                     projects[name] = project.id
                 }
 
-                let matches = book ? file.headings.compactMap { ($0.id ?? $0.legacyID).flatMap { cards[$0] } } : []
+                let matches = book ? file.headings.compactMap { section -> ReferenceStudyLink? in
+                    guard let id = section.id ?? section.legacyID else { return nil }
+                    if let card = cards[id] { return card }
+                    return aliases[id].map { ReferenceStudyLink(topicID: $0.topicID, bookMD5: $0.bookMD5) }
+                } : []
                 let study = try matchReference(key: book ? root.citation : nil, bibliography: bib,
                                                entries: entries, matches: matches, report: &report)
 
@@ -238,6 +243,16 @@ public struct OrgRoamVaultImporter {
                             else { report.deduplicatedStudyCards += 1 }
                         }
                         return
+                    }
+                    if book, !isRoot, let alias = aliases[id], !referenced.contains(id), alias.contains(section.body) {
+                        let candidate = section.note(id: id, kind: kind, fileDate: file.date, inheritedTags: root.tags)
+                        if ZettelLinkSyntax.links(in: candidate).isEmpty {
+                            if seen.insert(id).inserted {
+                                if section.id == nil { report.matchedByLegacyURL += 1 }
+                                else { report.deduplicatedStudyCards += 1 }
+                            }
+                            return
+                        }
                     }
                     guard seen.insert(id).inserted else {
                         throw ZettelValidationError(message: "Duplicate Org ID \(id) in \(file.url.lastPathComponent)")

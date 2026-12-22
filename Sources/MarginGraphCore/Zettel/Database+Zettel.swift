@@ -1024,6 +1024,56 @@ struct ReferenceLiterature: Sendable {
 }
 
 extension Database {
+    struct MergedFragmentAlias: Sendable {
+        let ownerID: UUID
+        let topicID: UUID
+        let bookMD5: String?
+        let title: String
+        let highlightText: String
+        let notesText: String
+
+        func contains(_ fragmentText: String) -> Bool {
+            let needle = Self.normalized(fragmentText)
+            guard !needle.isEmpty else { return true }
+            let haystack = [title, highlightText, notesText]
+                .map(Self.normalized).filter { !$0.isEmpty }.joined(separator: " ")
+            return (" " + haystack + " ").contains(" " + needle + " ")
+        }
+
+        private static func normalized(_ text: String) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+    }
+
+    func mergedFragmentAliases(for ids: [UUID], activeOnly: Bool = true) throws -> [UUID: MergedFragmentAlias] {
+        guard !ids.isEmpty else { return [:] }
+        let topicClause = activeOnly ? " AND c.topic_id \(try activeTopicSQL)" : ""
+        var result = [UUID: MergedFragmentAlias]()
+        for start in stride(from: 0, to: ids.count, by: 500) {
+            try Task.checkCancellation()
+            let batch = ids[start...].prefix(500).map(\.uuidString)
+            let params = Array(repeating: "?", count: batch.count).joined(separator: ",")
+            let rows: [(UUID, MergedFragmentAlias)] = try zettelRows("""
+                SELECT a.fragment_id, a.owner_id, c.topic_id, c.book_md5, c.title, c.highlight_text, c.notes_text
+                FROM imported_note_aliases a
+                JOIN cards c ON c.id = a.owner_id AND c.topic_id = a.topic_id
+                WHERE a.fragment_id IN (\(params))\(topicClause)
+                """, batch) { row in
+                try Task.checkCancellation()
+                return try (zettelID(row, 0), MergedFragmentAlias(
+                    ownerID: zettelID(row, 1),
+                    topicID: zettelID(row, 2),
+                    bookMD5: text(row, 3),
+                    title: text(row, 4) ?? "",
+                    highlightText: text(row, 5) ?? "",
+                    notesText: text(row, 6) ?? ""
+                ))
+            }
+            for (fragmentID, alias) in rows { result[fragmentID] = alias }
+        }
+        return result
+    }
+
     func referenceLiterature(key: String, book: String?, epub: Bool) throws -> ReferenceLiterature {
         var result = ReferenceLiterature()
         result.notes = try zettelNotes(citationKey: key).filter { note in
@@ -1069,6 +1119,22 @@ extension Database {
         } else if epub {
             let hidden = try hiddenHeadingIDs(book: book)
             result.cards.removeAll { hidden.contains($0.id) }
+        }
+        if !result.cards.isEmpty, !result.notes.isEmpty {
+            let cardIDs = Set(result.cards.map(\.id))
+            let aliases = try mergedFragmentAliases(for: result.notes.map(\.id))
+            if !aliases.isEmpty {
+                // Suppress unedited, unlinked Org-imported MarginNote fragments whose
+                // content is already merged into a live Study card shown above.
+                result.notes = try result.notes.filter { note in
+                    guard let alias = aliases[note.id], cardIDs.contains(alias.ownerID),
+                          note.sourceCardId == nil,
+                          note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          alias.contains(note.excerpt)
+                    else { return true }
+                    return try !forwardLinks(forZettelId: note.id).isEmpty || !backlinks(forZettelId: note.id).isEmpty
+                }
+            }
         }
         return result
     }

@@ -49,6 +49,55 @@ final class ZettelWorkspaceTests: XCTestCase {
         XCTAssertNil(try db.getZettelNote(id: cards[42].id))
     }
 
+    func testReferenceSuppressesUneditedMergedFragmentDuplicatesOnly() throws {
+        let store = try workspace(), db = store.database
+        let topic = Topic(title: "Premise", bookMD5List: ["premise-book"])
+        let backupStamp = "BACKUP$\(topic.id.uuidString)$2026-11-23-14-05-00"
+        let backup = Topic(id: Document.stableUUID(backupStamp), title: "Premise", marginNoteBackupID: backupStamp)
+        try db.insertTopic(topic)
+        try db.insertTopic(backup)
+        let owner = NoteCard(topicId: topic.id, bookMD5: "premise-book", title: "Owner card title",
+                             highlightText: "Primary excerpt", notesText: "Merged passage one.\r\nMerged passage two.")
+        let backupOwner = NoteCard(topicId: backup.id, bookMD5: "premise-book", title: "Backup owner",
+                                   notesText: "Backup passage.")
+        try db.insertCard(owner)
+        try db.insertCard(backupOwner)
+
+        let duplicate = ZettelNote(kind: .literature, title: "Merged passage one…", citationKey: "Lyons",
+                                   pageOrLocation: "p. 101", excerpt: "Merged passage one.\nMerged passage two.",
+                                   sourceBookMD5: "premise-book")
+        let withBody = ZettelNote(kind: .literature, title: "Merged passage one…", body: "My own reflection",
+                                  citationKey: "Lyons", pageOrLocation: "p. 101", excerpt: "Merged passage one.",
+                                  sourceBookMD5: "premise-book")
+        let editedExcerpt = ZettelNote(kind: .literature, title: "Edited fragment", citationKey: "Lyons",
+                                       pageOrLocation: "p. 101", excerpt: "Expanded prose not in card",
+                                       sourceBookMD5: "premise-book")
+        let linked = ZettelNote(kind: .literature, title: "Linked fragment", citationKey: "Lyons",
+                                pageOrLocation: "p. 101", excerpt: "Merged passage one.",
+                                sourceBookMD5: "premise-book")
+        let backupFragment = ZettelNote(kind: .literature, title: "Backup fragment", citationKey: "Lyons",
+                                        pageOrLocation: "p. 10", excerpt: "Backup passage.",
+                                        sourceBookMD5: "premise-book")
+        let referrer = ZettelNote(kind: .permanent, title: "Permanent note referencing fragment",
+                                  body: "See [[id:\(linked.id)]]")
+        for note in [duplicate, withBody, editedExcerpt, linked, backupFragment, referrer] {
+            try db.saveZettelNote(note, validate: false)
+        }
+        for id in [duplicate.id, withBody.id, editedExcerpt.id, linked.id] {
+            try db.recordImportedNoteAlias(fragment: id, owner: owner.id)
+        }
+        try db.recordImportedNoteAlias(fragment: backupFragment.id, owner: backupOwner.id)
+
+        let rows = try db.referenceLiterature(key: "Lyons", book: "premise-book", epub: false)
+        XCTAssertEqual(rows.cards.map(\.id), [owner.id])
+        XCTAssertEqual(Set(rows.notes.map(\.id)), [withBody.id, editedExcerpt.id, linked.id, backupFragment.id])
+        XCTAssertFalse(rows.notes.contains { $0.id == duplicate.id })
+        // Never mutate or delete the stored vault note, and keep it visible if no book cards are shown.
+        XCTAssertNotNil(try db.getZettelNote(id: duplicate.id))
+        let unlinked = try db.referenceLiterature(key: "Lyons", book: nil, epub: false)
+        XCTAssertTrue(unlinked.notes.contains { $0.id == duplicate.id })
+    }
+
     func testSplitKeepsUnsavedDraftWhileSwitchingAndRefreshingReferences() async throws {
         let store = try workspace()
         let topic = Topic(title: "River surveys")
