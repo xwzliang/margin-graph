@@ -2086,10 +2086,16 @@ extension MobileTests {
     let open = app.buttons["Cloud options for Field notes"].firstMatch
     XCTAssertTrue(open.waitForExistence(timeout: 10))
     open.tap()
+    // Once default library `main` is bound, tapping the shelf sync button starts
+    // syncing in the background without popping up the modal; open OpenCloud
+    // from the toolbar (or a second tap) to inspect the bound library.
+    XCTAssertFalse(app.staticTexts["Cloud Library: main"].exists)
+    let cloudToolbar = app.buttons["OpenCloud"].firstMatch
+    XCTAssertTrue(cloudToolbar.waitForExistence(timeout: 5))
+    cloudToolbar.tap()
     let title = app.staticTexts["Cloud Library: main"].firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertTrue(app.frame.contains(title.frame))
-    XCTAssertTrue(app.buttons["Sync to Cloud"].isHittable)
     XCTAssertFalse(app.statusBars.firstMatch.exists)
     captureNotebookShelf("Default cloud library")
     app.buttons["Switch…"].tap()

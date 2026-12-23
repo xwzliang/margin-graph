@@ -37,9 +37,10 @@ struct CloudSnapshot: Equatable, Sendable {
     }
 
     mutating func attach(_ url: URL, name: String, suffix: String? = nil,
-                         cached: [String: CloudFileStamp] = [:]) throws {
+                         cached: [String: CloudFileStamp] = [:],
+                         precomputedStamp: CloudFileStamp? = nil) throws {
         let source = CloudAssetSource.file(url)
-        let stamp = try CloudFileStamp(url)
+        let stamp = try precomputedStamp ?? CloudFileStamp(url)
         let digest: String
         if let match = cached.first(where: { $0.value == stamp }) {
             digest = match.key
@@ -62,13 +63,99 @@ struct CloudLibrary: Sendable {
 
     // Snapshot indexes are used only during planning. Apply and eviction
     // always recapture from the live library inside the database transaction.
+    var indexedFolders: [UUID: DocumentFolder]?
     var indexedBooks: [CloudID: Document]?
+    var indexedBookmarks: [String: Set<Int>]?
+    var indexedTopics: [UUID: Topic]?
+    var indexedCardsByTopic: [UUID: [NoteCard]]?
+    var indexedLinksByTopic: [UUID: [CardLink]]?
+    var indexedReviewsByCard: [UUID: ReviewItem]?
+    var indexedNotebookCitations: [UUID: String]?
+    var indexedReviewSettings: [String: ReviewPreference]?
+    var indexedDecks: [UUID: CardDeck]?
+    var indexedDeckMembers: [UUID: Set<UUID>]?
+    var indexedDeckReviews: [UUID: Date]?
     var indexedCitations: [CloudID: BibTeXEntry]?
+    var indexedMediaFiles: [String: URL]?
+    #if os(macOS)
+    var indexedSourcePathSidecars: Set<String>?
+    #endif
+    var precomputedStamps: [String: CloudFileStamp]?
 
     func indexedForCapture() throws -> Self {
         var copy = self
+        let folders = try db.allFolders()
+        copy.indexedFolders = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let books = try db.allDocuments()
         copy.indexedBooks = Dictionary(books.map { (CloudID.book($0), $0) }, uniquingKeysWith: { first, _ in first })
+
+        var bookmarks: [String: Set<Int>] = [:]
+        try rows("SELECT document_md5, page_index FROM document_bookmarks") { row in
+            if let md5 = db.text(row, 0), let page = db.int(row, 1) {
+                bookmarks[md5, default: []].insert(page)
+            }
+        }
+        copy.indexedBookmarks = bookmarks
+
+        let topics = try db.allTopics()
+        copy.indexedTopics = Dictionary(topics.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        let allCards = try db.cards(sql: "SELECT * FROM cards ORDER BY created_at", values: [])
+        copy.indexedCardsByTopic = Dictionary(grouping: allCards, by: \.topicId)
+
+        var linksByTopic: [UUID: [CardLink]] = [:]
+        try rows("SELECT id,topic_id,source_card_id,target_card_id,label,is_bidirectional,stroke FROM card_links") { row in
+            if let linkId = db.text(row, 0).flatMap(UUID.init(uuidString:)),
+               let topic = db.text(row, 1).flatMap(UUID.init(uuidString:)),
+               let source = db.text(row, 2).flatMap(UUID.init(uuidString:)),
+               let target = db.text(row, 3).flatMap(UUID.init(uuidString:)) {
+                linksByTopic[topic, default: []].append(CardLink(
+                    id: linkId, topicId: topic, sourceCardId: source, targetCardId: target,
+                    label: db.text(row, 4), isBidirectional: (db.int(row, 5) ?? 0) != 0,
+                    stroke: db.text(row, 6).flatMap(CardLink.Stroke.init(rawValue:))
+                ))
+            }
+        }
+        copy.indexedLinksByTopic = linksByTopic
+
+        var reviewsByCard: [UUID: ReviewItem] = [:]
+        try rows("SELECT * FROM review_items") { row in
+            if let item = try db.decodeReviewItem(row) { reviewsByCard[item.cardId] = item }
+        }
+        copy.indexedReviewsByCard = reviewsByCard
+
+        var notebookCitations: [UUID: String] = [:]
+        try rows("SELECT topic_id, source FROM notebook_citations") { row in
+            if let topic = db.text(row, 0).flatMap(UUID.init(uuidString:)), let source = db.text(row, 1) {
+                notebookCitations[topic] = source
+            }
+        }
+        copy.indexedNotebookCitations = notebookCitations
+
+        var reviewSettings: [String: ReviewPreference] = [:]
+        if try db.hasReviewSettings() {
+            let values: [(String, ReviewPreference)] = try db.zettelRows("SELECT scope,preference FROM review_settings") { row in
+                guard let key = db.text(row, 0), let raw = db.text(row, 1) else { throw CloudError.changed }
+                return (key, try JSONDecoder().decode(ReviewPreference.self, from: Data(raw.utf8)))
+            }
+            reviewSettings = Dictionary(values, uniquingKeysWith: { _, latest in latest })
+        }
+        copy.indexedReviewSettings = reviewSettings
+
+        let decks = try db.allDecks()
+        copy.indexedDecks = Dictionary(decks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var deckMembers: [UUID: Set<UUID>] = [:]
+        if !decks.isEmpty {
+            try rows("SELECT deck_id, card_id FROM deck_cards") { row in
+                if let deck = db.text(row, 0).flatMap(UUID.init(uuidString:)),
+                   let card = db.text(row, 1).flatMap(UUID.init(uuidString:)) {
+                    deckMembers[deck, default: []].insert(card)
+                }
+            }
+        }
+        copy.indexedDeckMembers = deckMembers
+        copy.indexedDeckReviews = try db.allDeckReviews()
+
         var citations: [CloudID: BibTeXEntry] = [:]
         for file in Set(references.values).union([storage.appendingPathComponent("OpenCloud.bib")]) {
             for entry in (try? entries(at: file)) ?? [] {
@@ -77,6 +164,28 @@ struct CloudLibrary: Sendable {
             }
         }
         copy.indexedCitations = citations
+
+        var mediaFiles: [String: URL] = [:]
+        if let items = try? FileManager.default.contentsOfDirectory(at: media, includingPropertiesForKeys: nil) {
+            for item in items {
+                let name = item.lastPathComponent
+                mediaFiles[name] = media.appendingPathComponent(name)
+            }
+        }
+        copy.indexedMediaFiles = mediaFiles
+
+        #if os(macOS)
+        var sidecars = Set<String>()
+        let parentDirs = Set(books.map { URL(fileURLWithPath: $0.filePath).deletingLastPathComponent().standardizedFileURL })
+        for dir in parentDirs {
+            if let items = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                for item in items where item.pathExtension == "source_path" {
+                    sidecars.insert(item.standardizedFileURL.path)
+                }
+            }
+        }
+        copy.indexedSourcePathSidecars = sidecars
+        #endif
         return copy
     }
 
@@ -99,7 +208,12 @@ struct CloudLibrary: Sendable {
         if book.isSourceEPUB { return nil }
         return library.hasEBook(book) ? library.ebookSource(book) : nil
         #else
-        return MediaDocumentHelper.resolveSourceURL(for: source(book))
+        let file = source(book)
+        if let indexedSourcePathSidecars {
+            let sidecar = file.deletingPathExtension().appendingPathExtension("source_path").standardizedFileURL.path
+            guard indexedSourcePathSidecars.contains(sidecar) else { return nil }
+        }
+        return MediaDocumentHelper.resolveSourceURL(for: file)
         #endif
     }
 
@@ -240,14 +354,19 @@ struct CloudLibrary: Sendable {
         guard let entry = catalog[id] else { return nil }
         var snapshot = CloudSnapshot()
         if [.notebook, .deck, .zettel].contains(id.kind) {
-            let settings = try db.reviewPreferences(for: id)
+            let settings: (library: ReviewPreference?, group: ReviewPreference?)
+            if let indexedReviewSettings {
+                settings = (indexedReviewSettings["library"], indexedReviewSettings[id.id])
+            } else {
+                settings = try db.reviewPreferences(for: id)
+            }
             if let value = settings.library { try snapshot.record.set(value, "scheduler.library") }
             if let value = settings.group { try snapshot.record.set(value, "scheduler.group") }
         }
         for child in entry.includes { try snapshot.record.set(child, "include." + child.id) }
         switch id.kind {
         case .folder:
-            guard let folder = try db.allFolders().first(where: { $0.id == id.uuid }) else { throw CloudError.changed }
+            guard let folder = try indexedFolders?[id.uuid] ?? db.allFolders().first(where: { $0.id == id.uuid }) else { throw CloudError.changed }
             try snapshot.record.row(folder, "folder." + folder.id.uuidString)
         case .document:
             guard var book = try indexedBooks?[id] ?? db.allDocuments().first(where: { CloudID.book($0) == id }) else { throw CloudError.changed }
@@ -257,30 +376,38 @@ struct CloudLibrary: Sendable {
             // Preserve the wire format even before the first open repairs a legacy download.
             if Library.isDisguisedEPUB(book, at: file) { suffix = "epub" }
             #endif
-            try snapshot.attach(file, name: "book", suffix: suffix, cached: cached)
+            try snapshot.attach(file, name: "book", suffix: suffix, cached: cached, precomputedStamp: precomputedStamps?[file.path])
             if suffix == nil, let other = original(book), other != file {
-                try snapshot.attach(other, name: "original", cached: cached)
+                try snapshot.attach(other, name: "original", cached: cached, precomputedStamp: precomputedStamps?[other.path])
             }
             book.id = id.uuid
             book.filePath = ""
             try snapshot.record.row(book, "book." + id.uuid.uuidString)
-            for page in try db.getBookmarks(for: book.md5) { try snapshot.record.set(page, "page.\(page)") }
+            let pages = try indexedBookmarks?[book.md5] ?? (indexedBookmarks != nil ? [] : db.getBookmarks(for: book.md5))
+            for page in pages { try snapshot.record.set(page, "page.\(page)") }
         case .notebook:
-            guard var topic = try db.getTopic(id: id.uuid) else { throw CloudError.changed }
+            guard var topic = try indexedTopics?[id.uuid] ?? db.getTopic(id: id.uuid) else { throw CloudError.changed }
             for (i, hash) in topic.bookMD5List.enumerated() {
                 try snapshot.record.set(OrderedHash(order: i, hash: hash), "bookHash." + Data(hash.utf8).cloudDigest)
             }
             topic.bookMD5List = []
             try snapshot.record.row(topic, "topic." + id.uuid.uuidString)
-            let graph = (cards: try db.cardsForTopic(id: id.uuid), links: try db.linksForTopic(id: id.uuid))
-            var reviews = [UUID: ReviewItem]()
-            try rows("""
-                SELECT r.*
-                FROM cards c JOIN review_items r ON r.card_id=c.id WHERE c.topic_id=?
-                """, topic: id.uuid) { row in
-                if let item = try db.decodeReviewItem(row) { reviews[item.cardId] = item }
+            let topicCards = try indexedCardsByTopic != nil ? (indexedCardsByTopic?[id.uuid] ?? []) : db.cardsForTopic(id: id.uuid)
+            let topicLinks = try indexedLinksByTopic != nil ? (indexedLinksByTopic?[id.uuid] ?? []) : db.linksForTopic(id: id.uuid)
+            let reviews: [UUID: ReviewItem]
+            if let indexedReviewsByCard {
+                reviews = indexedReviewsByCard
+            } else {
+                var loaded = [UUID: ReviewItem]()
+                try rows("""
+                    SELECT r.*
+                    FROM cards c JOIN review_items r ON r.card_id=c.id WHERE c.topic_id=?
+                    """, topic: id.uuid) { row in
+                    if let item = try db.decodeReviewItem(row) { loaded[item.cardId] = item }
+                }
+                reviews = loaded
             }
-            for var card in graph.cards {
+            for var card in topicCards {
                 let key = card.id.uuidString
                 for tag in card.tags { try snapshot.record.set(tag, "tag-\(key)." + Data(tag.utf8).cloudDigest) }
                 for link in card.mindLinks { try snapshot.record.set(link, "edge-\(key)." + link.uuidString) }
@@ -289,28 +416,39 @@ struct CloudLibrary: Sendable {
                 try snapshot.record.row(card, "card." + key)
                 if let review = reviews[card.id] { try snapshot.record.set(review, "review." + key) }
             }
-            for link in graph.links { try snapshot.record.set(link, "link." + link.id.uuidString) }
-            for hash in Set(graph.cards.compactMap(\.highlightPicHash)) where !hash.isEmpty {
+            for link in topicLinks { try snapshot.record.set(link, "link." + link.id.uuidString) }
+            for hash in Set(topicCards.compactMap(\.highlightPicHash)) where !hash.isEmpty {
                 try Self.checkName(hash)
                 let possible = [hash] + ["png","jpg","jpeg","heic","gif","webp"].map { hash + "." + $0 }
-                let onDisk = possible.map { media.appendingPathComponent($0) }.first { FileManager.default.fileExists(atPath: $0.path) }
+                let onDisk: URL?
+                if let indexedMediaFiles {
+                    onDisk = possible.compactMap { indexedMediaFiles[$0] }.first
+                } else {
+                    onDisk = possible.map { media.appendingPathComponent($0) }.first { FileManager.default.fileExists(atPath: $0.path) }
+                }
                 if let onDisk {
-                    try snapshot.attach(onDisk, name: "image-" + hash, suffix: "", cached: cached)
+                    try snapshot.attach(onDisk, name: "image-" + hash, suffix: "", cached: cached, precomputedStamp: precomputedStamps?[onDisk.path])
                 } else if let data = readImage(hash) {
                     try snapshot.attach(data, suffix: "", name: "image-" + hash)
                 } else {
                     snapshot.missingNotebookImages.insert(hash)
                 }
             }
-            try db.withStatement("SELECT source FROM notebook_citations WHERE topic_id=?") { s in
-                db.bind(id.uuid.uuidString, to: 1, in: s)
-                if sqlite3_step(s) == SQLITE_ROW, let source = db.text(s, 0) { try snapshot.record.set(source, "citation") }
+            if let indexedNotebookCitations {
+                if let source = indexedNotebookCitations[id.uuid] { try snapshot.record.set(source, "citation") }
+            } else {
+                try db.withStatement("SELECT source FROM notebook_citations WHERE topic_id=?") { s in
+                    db.bind(id.uuid.uuidString, to: 1, in: s)
+                    if sqlite3_step(s) == SQLITE_ROW, let source = db.text(s, 0) { try snapshot.record.set(source, "citation") }
+                }
             }
         case .deck:
-            guard let deck = try db.getDeck(id: id.uuid) else { throw CloudError.changed }
+            guard let deck = try indexedDecks?[id.uuid] ?? db.getDeck(id: id.uuid) else { throw CloudError.changed }
             try snapshot.record.row(deck, "deck." + id.uuid.uuidString)
-            for card in try db.reviewDeckMembers(id.uuid) { try snapshot.record.set(card, "member." + card.uuidString) }
-            if let date = try db.allDeckReviews()[id.uuid] { try snapshot.record.set(date, "lastReview") }
+            let members = try indexedDeckMembers != nil ? (indexedDeckMembers?[id.uuid] ?? []) : db.reviewDeckMembers(id.uuid)
+            for card in members { try snapshot.record.set(card, "member." + card.uuidString) }
+            let deckReviews = try indexedDeckReviews ?? db.allDeckReviews()
+            if let date = deckReviews[id.uuid] { try snapshot.record.set(date, "lastReview") }
         case .zettel:
             guard id == .zettelVault else { throw CloudError.changed }
             func rows(_ reader: Database) throws -> ([ZettelProject], [ZettelNote], [ReviewItem]) {

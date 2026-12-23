@@ -1654,4 +1654,108 @@ extension CloudSyncTests {
         XCTAssertEqual(listsAfter, listsBefore)
         XCTAssertEqual(writesAfter, writesBefore)
     }
+
+    @MainActor
+    func testSelectNewBookSyncsOnlyRequestedItemWithoutRecheckingOthers() async throws {
+        let local = try fixture()
+        let space: CloudLibrarySpace = .named("main")
+        let mainServer = MemoryCloud()
+        let server: [CloudLibrarySpace: MemoryCloud] = [.legacyRoot: MemoryCloud(), space: mainServer]
+        let support = try fixture().storage
+
+        var existingIDs: [CloudID] = []
+        for i in 1...4 {
+            let book = try addBook("Existing \(i)", to: local)
+            existingIDs.append(.book(book))
+        }
+        let device = controller(local, name: "main", server: server, support: support)
+        await device.refreshSpaces()
+        await device.selectSpace(space)
+        for id in existingIDs {
+            await device.run(.select(id, nil))
+        }
+        for id in existingIDs {
+            XCTAssertTrue(device.overview.verified.contains(id))
+        }
+
+        // Import one brand-new book with a linked notebook and sync only that book.
+        let newBook = try addBook("Brand New Book", to: local)
+        let newTopic = Topic(title: "Brand New Notes", bookMD5List: [newBook.md5])
+        try local.db.insertTopic(newTopic)
+        let newBookID = CloudID.book(newBook)
+        let newTopicID = CloudID(.notebook, newTopic.id)
+
+        let engine = try CloudSync(
+            library: CloudLibrary(db: local.db, storage: CloudBinding(support: support, account: fixtureAccount, identifier: local.media.path).storage(for: space), media: local.media),
+            transport: mainServer
+        )
+        try await engine.select(newBookID)
+        let events = OSAllocatedUnfairLock(initialState: [CloudSyncProgress]())
+        let result = try await engine.sync(roots: [newBookID]) { value in
+            events.withLock { $0.append(value) }
+        }
+
+        let maxTotal = events.withLock { $0.map(\.total).max() ?? 0 }
+        XCTAssertEqual(maxTotal, 2)
+        XCTAssertTrue(result.verified.contains(newBookID))
+        XCTAssertTrue(result.verified.contains(newTopicID))
+        for id in existingIDs {
+            XCTAssertTrue(result.verified.contains(id))
+        }
+
+        // One-click quickSync on an unsynced item must start background sync without presenting the modal.
+        let quickBook = try addBook("Quick Sync Book", to: local)
+        let quickID = CloudID.book(quickBook)
+        device.quickSync(CloudEntry(id: quickID, title: quickBook.title))
+        XCTAssertFalse(device.presented)
+        XCTAssertTrue(device.syncingItems.contains(quickID))
+        for _ in 0..<50 where !device.overview.verified.contains(quickID) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(device.presented)
+        XCTAssertTrue(device.overview.verified.contains(quickID))
+        XCTAssertFalse(device.syncingItems.contains(quickID))
+
+        // Catalog rows sort most recently uploaded items first.
+        let rows = device.overview.catalogRows(filter: 0, search: "")
+        XCTAssertEqual(rows.first?.id, quickID)
+    }
+
+    func testIndexedForCaptureMatchesUnindexedCaptureAcrossAllItemKinds() throws {
+        let local = try fixture()
+        let folder = DocumentFolder(name: "Shelf")
+        try local.db.insertFolder(folder)
+        var book = try addBook("Indexed Book", to: local)
+        book.folderId = folder.id
+        try local.db.insertDocument(book)
+        try local.db.setBookmark(md5: book.md5, pageIndex: 3, isBookmarked: true)
+        let topic = Topic(title: "Indexed Notes", bookMD5List: [book.md5])
+        try local.db.insertTopic(topic)
+        let imageBytes = Data("fake-png-bytes".utf8)
+        let imageHash = "img123"
+        try FileManager.default.createDirectory(at: local.media, withIntermediateDirectories: true)
+        try imageBytes.write(to: local.media.appendingPathComponent(imageHash + ".png"))
+        let cardA = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "A", highlightPicHash: imageHash)
+        let cardB = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "B")
+        try local.db.insertCard(cardA)
+        try local.db.insertCard(cardB)
+        try local.db.insertLink(CardLink(topicId: topic.id, sourceCardId: cardA.id, targetCardId: cardB.id, label: "relates"))
+        try local.db.upsertReviewItem(ReviewItem(cardId: cardA.id))
+        let deck = try local.db.createDeck(title: "Deck")
+        try local.db.addCardsToDeck(cardIds: [cardA.id], deckId: deck.id)
+
+        let catalog = try local.catalog()
+        let indexed = try local.indexedForCapture()
+        let ids: [CloudID] = [
+            CloudID(.folder, folder.id),
+            .book(book),
+            CloudID(.notebook, topic.id),
+            CloudID(.deck, deck.id)
+        ]
+        for id in ids {
+            let plainSnap = try local.capture(id, catalog: catalog)
+            let indexedSnap = try indexed.capture(id, catalog: catalog)
+            XCTAssertEqual(indexedSnap, plainSnap, "Mismatch for \(id.id)")
+        }
+    }
 }

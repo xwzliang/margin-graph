@@ -45,15 +45,20 @@ struct CloudItemButton: View {
     @Environment(\.marginCloud) private var cloud
     var body: some View {
         if let cloud {
+            let syncing = cloud.syncingItems.contains(id)
             let active = cloud.overview.active.contains(id)
             let verified = active && cloud.overview.verified.contains(id)
-            let pending = active && (!verified || cloud.error != nil)
+            let pending = !syncing && active && (!verified || cloud.error != nil)
             Button {
-                cloud.show(CloudEntry(id: id, title: title), file: file)
+                if active || syncing {
+                    cloud.show(CloudEntry(id: id, title: title), file: file, isLocal: true)
+                } else {
+                    cloud.quickSync(CloudEntry(id: id, title: title), file: file)
+                }
             } label: {
-                Image(systemName: pending ? "exclamationmark.icloud" : verified ? "icloud.fill" : "arrow.up.circle")
+                Image(systemName: pending ? "exclamationmark.icloud" : (verified || syncing) ? "icloud.fill" : "arrow.up.circle")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(pending ? Color.orange : verified ? Color.accentColor : Color.secondary.opacity(0.65))
+                    .foregroundStyle(pending ? Color.orange : syncing ? Color.accentColor.opacity(0.65) : verified ? Color.accentColor : Color.secondary.opacity(0.65))
                     .frame(width: 30, height: 16)
                     #if os(iOS)
                     .padding(.top, 6).frame(width: 44, height: 44, alignment: .top)
@@ -62,8 +67,8 @@ struct CloudItemButton: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Cloud options for " + title)
-            .accessibilityValue(pending ? "Sync pending" : verified ? "Synced" : "Local only")
-            .hoverHint(active ? "Manage Sync" : "Sync to OpenCloud")
+            .accessibilityValue(syncing ? "Syncing" : pending ? "Sync pending" : verified ? "Synced" : "Local only")
+            .hoverHint(active || syncing ? "Manage Sync" : "Sync to OpenCloud")
         }
     }
 }
@@ -88,7 +93,7 @@ public struct CloudCitationButton: View {
         if let cloud {
             let id = CloudID.citation(entry.key)
             Button {
-                cloud.show(CloudEntry(id: id, title: entry.key + " · " + entry.title), file: url)
+                cloud.show(CloudEntry(id: id, title: entry.key + " · " + entry.title), file: url, isLocal: true)
             } label: {
                 Label("OpenCloud…", systemImage: cloud.overview.active.contains(id) &&
                     cloud.overview.verified.contains(id) ? "icloud.fill" : "icloud")
@@ -133,9 +138,20 @@ extension CloudOverview {
                 groups[book.id, default: []].append(notebook)
             }
         }
-        return visible.values.filter { !nested.contains($0.id) }.sorted {
-            let order = $0.displayTitle.localizedStandardCompare($1.displayTitle)
-            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        return visible.values.filter { !nested.contains($0.id) }.sorted { lhs, rhs in
+            let lt = lhs.uploadedAt ?? remote[lhs.id]?.uploadedAt
+            let rt = rhs.uploadedAt ?? remote[rhs.id]?.uploadedAt
+            switch (lt, rt) {
+            case let (l?, r?) where l != r:
+                return l > r
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            default:
+                let order = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
+                return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+            }
         }.map { CloudCatalogRow(entry: $0, notebooks: groups[$0.id] ?? []) }
     }
 }
@@ -481,7 +497,7 @@ struct CloudPanel: View {
                 .cloudTouchTarget("Choose another cloud library")
             Button("Sync Now") { Task { await controller.run() } }
                 .cloudTouchTarget("Check for changes in this cloud library")
-        }.disabled(controller.busy)
+        }.disabled(controller.userBusy)
     }
 
     private var libraryTitle: some View {
@@ -518,7 +534,7 @@ struct CloudPanel: View {
                         } else {
                             item(controller.overview.all[focus.id] ?? focus, file: controller.file)
                         }
-                        Button("Show All Items") { controller.focus = nil; controller.file = nil }
+                        Button("Show All Items") { controller.focus = nil; controller.focusIsLocal = false; controller.file = nil }
                             .cloudTouchTarget("Show the complete local and cloud catalog").padding()
                     }
                 }
@@ -568,7 +584,7 @@ struct CloudPanel: View {
         let id = entry.id
         let active = info.active.contains(id)
         let downloaded = info.downloaded.contains(id)
-        let local = info.local[id] != nil || file != nil
+        let local = info.local[id] != nil || file != nil || (controller.focus?.id == id && controller.focusIsLocal)
         let status = active ? (info.verified.contains(id) && controller.error == nil ? "Synced" : "Pending") :
             local ? "On device" : "Cloud only"
         return VStack(alignment: .leading, spacing: 6) {
@@ -603,7 +619,7 @@ struct CloudPanel: View {
             }
         }
         .buttonStyle(.bordered)
-        .disabled(controller.busy)
+        .disabled(controller.userBusy)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.vertical, 12)
     }

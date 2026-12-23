@@ -23,6 +23,7 @@ struct CloudEntry: Codable, Equatable, Identifiable, Sendable {
     var digest = ""
     var generation = 0
     var marginNoteBackupID: String?
+    var uploadedAt: TimeInterval?
 
     var verifiedBackupID: String? {
         guard id.kind == .notebook, Topic.backupStamp(marginNoteBackupID, for: id.uuid) != nil else { return nil }
@@ -35,6 +36,9 @@ struct CloudEntry: Codable, Equatable, Identifiable, Sendable {
         guard var result = entries.max(by: { $0.generation < $1.generation }) else { return nil }
         if result.id.kind == .notebook {
             result.marginNoteBackupID = entries.lazy.compactMap(\.verifiedBackupID).first
+        }
+        if result.uploadedAt == nil {
+            result.uploadedAt = entries.compactMap(\.uploadedAt).max()
         }
         return result
     }

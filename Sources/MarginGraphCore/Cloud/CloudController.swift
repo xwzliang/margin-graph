@@ -141,15 +141,22 @@ final class CloudController {
     var overview = CloudOverview()
     var presented = false
     var focus: CloudEntry?
+    var focusIsLocal = false
     var file: URL?
     var error: String?
     var busy = false
+    private(set) var automaticSyncRunning = false
+    private(set) var syncingItems = Set<CloudID>()
+    var userBusy: Bool { busy && !automaticSyncRunning }
     private(set) var progress: CloudSyncProgress?
     let automation = CloudAutomation()
     var lastSync: Date? { automation.lastSync }
     @ObservationIgnored private var verification: Task<Void, Never>?
     @ObservationIgnored private var monitors = Set<UUID>()
     @ObservationIgnored private var overviewTask: Task<Void, Never>?
+    @ObservationIgnored private var activeRunTask: Task<Void, Never>?
+    @ObservationIgnored private var quickSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var quickSyncQueue: [(CloudID, URL?)] = []
     private var engine: CloudSync?
     private var db: Database?
     private var media: URL?
@@ -221,10 +228,16 @@ final class CloudController {
         return try OpenCloud(account, space: space)
     }
 
-    deinit { overviewTask?.cancel(); verification?.cancel() }
+    deinit { overviewTask?.cancel(); verification?.cancel(); activeRunTask?.cancel(); quickSyncTask?.cancel() }
 
     private func reset() {
         overviewTask?.cancel()
+        activeRunTask?.cancel()
+        activeRunTask = nil
+        quickSyncTask?.cancel()
+        quickSyncTask = nil
+        quickSyncQueue.removeAll()
+        syncingItems.removeAll()
         session = UUID()
         engine = nil
         needsDefault = false
@@ -239,6 +252,7 @@ final class CloudController {
         automation.bind(database: nil, storage: nil) {}
         progress = nil
         busy = false
+        automaticSyncRunning = false
         error = nil
     }
 
@@ -256,6 +270,7 @@ final class CloudController {
         self.image = image
         presented = false
         focus = nil
+        focusIsLocal = false
         file = nil
         guard let database else { return }
         do {
@@ -335,6 +350,10 @@ final class CloudController {
 
     private func install(_ service: CloudSync?, space: CloudLibrarySpace?) {
         overviewTask?.cancel()
+        quickSyncTask?.cancel()
+        quickSyncTask = nil
+        quickSyncQueue.removeAll()
+        syncingItems.removeAll()
         engine = service
         needsDefault = false
         boundSpace = space
@@ -348,8 +367,40 @@ final class CloudController {
         error = nil
     }
 
-    func show(_ item: CloudEntry? = nil, file: URL? = nil) {
+    /// Starts syncing an unsynced shelf item immediately in the background
+    /// without opening the OpenCloud modal panel (falling back to the panel
+    /// only when no account or cloud library is bound yet).
+    func quickSync(_ item: CloudEntry, file: URL? = nil) {
+        guard account != nil, boundSpace != nil, !belongsToAnotherSpace(file) else {
+            show(item, file: file, isLocal: true)
+            return
+        }
+        guard !overview.active.contains(item.id), !syncingItems.contains(item.id) else {
+            show(item, file: file, isLocal: true)
+            return
+        }
+        syncingItems.insert(item.id)
+        quickSyncQueue.append((item.id, file))
+        guard quickSyncTask == nil else { return }
+        let current = session
+        quickSyncTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.session == current {
+                    self.quickSyncTask = nil
+                    self.syncingItems.removeAll()
+                }
+            }
+            while let self, self.session == current, !self.quickSyncQueue.isEmpty {
+                let (nextID, nextFile) = self.quickSyncQueue.removeFirst()
+                await self.run(.select(nextID, nextFile))
+                if self.session == current { self.syncingItems.remove(nextID) }
+            }
+        }
+    }
+
+    func show(_ item: CloudEntry? = nil, file: URL? = nil, isLocal: Bool = false) {
         focus = item
+        focusIsLocal = isLocal
         self.file = file
         choosingSpace = false
         presented = true
@@ -407,7 +458,10 @@ final class CloudController {
         db === database && boundSpace == space && engine != nil
     }
 
-    func changeSpace() { choosingSpace = true }
+    func changeSpace() {
+        if automaticSyncRunning { activeRunTask?.cancel() }
+        choosingSpace = true
+    }
 
     func refreshSpaces() async {
         guard let account, !busy else { return }
@@ -508,6 +562,13 @@ final class CloudController {
     }
 
     func run(_ action: Action = .sync, automatic: Bool = false) async {
+        // If an automatic background check is running and the user explicitly
+        // clicks an action (e.g. Sync to Cloud on a new book), preempt it
+        // immediately so the user's request never waits behind a full scan.
+        if !automatic, busy, automaticSyncRunning, let prior = activeRunTask {
+            prior.cancel()
+            await prior.value
+        }
         if needsDefault {
             let current = session
             await refreshSpaces()
@@ -516,54 +577,64 @@ final class CloudController {
         guard let engine, !busy, !Task.isCancelled, !(presented && choosingSpace) else { return }
         overviewTask?.cancel()
         busy = true
-        // Buffer only the newest item while the UI is waiting for its next frame.
-        let (events, sink) = AsyncStream<CloudSyncProgress>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let report: @Sendable (CloudSyncProgress) -> Void = { sink.yield($0) }
-        let display = Task {
-            for await value in events {
-                guard !Task.isCancelled, engine === self.engine else { return }
-                progress = value
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            }
-        }
-        defer {
-            sink.finish()
-            display.cancel()
-            if engine === self.engine { progress = nil; busy = false }
-        }
-        do {
-            let result = try await Database.$applyingCloudChanges.withValue(true) {
-                switch action {
-                case .select(let id, let file):
-                    guard !belongsToAnotherSpace(file) else {
-                        throw CloudError.invalid("This bibliography belongs to another cloud library.")
-                    }
-                    try await engine.select(id, file: file?.standardizedFileURL == bibliography?.standardizedFileURL ? nil : file)
-                    return try await engine.sync(progress: report)
-                case .sync: return try await engine.sync(progress: report)
-                case .stop(let id): return try await engine.stop(id)
-                case .remove(let id): return try await engine.removeDownload(id, progress: report)
+        automaticSyncRunning = automatic
+        let task = Task { @MainActor in
+            // Buffer only the newest item while the UI is waiting for its next frame.
+            let (events, sink) = AsyncStream<CloudSyncProgress>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let report: @Sendable (CloudSyncProgress) -> Void = { sink.yield($0) }
+            let display = Task {
+                for await value in events {
+                    guard !Task.isCancelled, engine === self.engine else { return }
+                    progress = value
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                 }
             }
-            guard engine === self.engine else { return }
-            overview = result
-            if case .stop = action { automation.record("Stopped syncing an item") }
-            else {
-                let count = result.verified.intersection(result.active).count
-                automation.record((automatic ? "Automatic sync" : "Sync") + " · \(count) verified", success: true)
+            defer {
+                sink.finish()
+                display.cancel()
+                if engine === self.engine {
+                    progress = nil
+                    busy = false
+                    automaticSyncRunning = false
+                }
             }
-            error = nil
-            if result.changed { reload() }
-        } catch {
-            guard engine === self.engine else { return }
-            let latest = try? await engine.overview()
-            guard engine === self.engine else { return }
-            if let latest { overview = latest }
-            if !Task.isCancelled, !(error is CancellationError) {
-                self.error = message(error)
-                automation.record("Sync interrupted · local changes kept")
+            do {
+                let result = try await Database.$applyingCloudChanges.withValue(true) {
+                    switch action {
+                    case .select(let id, let file):
+                        guard !belongsToAnotherSpace(file) else {
+                            throw CloudError.invalid("This bibliography belongs to another cloud library.")
+                        }
+                        try await engine.select(id, file: file?.standardizedFileURL == bibliography?.standardizedFileURL ? nil : file)
+                        return try await engine.sync(roots: [id], progress: report)
+                    case .sync: return try await engine.sync(progress: report)
+                    case .stop(let id): return try await engine.stop(id)
+                    case .remove(let id): return try await engine.removeDownload(id, progress: report)
+                    }
+                }
+                guard engine === self.engine else { return }
+                overview = result
+                if case .stop = action { automation.record("Stopped syncing an item") }
+                else {
+                    let count = result.verified.intersection(result.active).count
+                    automation.record((automatic ? "Automatic sync" : "Sync") + " · \(count) verified", success: true)
+                }
+                error = nil
+                if result.changed { reload() }
+            } catch {
+                guard engine === self.engine else { return }
+                if !Task.isCancelled, !(error is CancellationError) {
+                    let latest = try? await engine.overview()
+                    guard engine === self.engine else { return }
+                    if let latest { overview = latest }
+                    self.error = message(error)
+                    automation.record("Sync interrupted · local changes kept")
+                }
             }
         }
+        activeRunTask = task
+        await task.value
+        if activeRunTask == task { activeRunTask = nil }
     }
 }
 

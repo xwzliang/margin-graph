@@ -19,7 +19,13 @@ struct CloudOverview: Sendable {
     var refreshedZettel = false
     var refreshedNotebooks: Set<UUID> = []
 
-    var all: [CloudID: CloudEntry] { remote.merging(local) { _, here in here } }
+    var all: [CloudID: CloudEntry] {
+        remote.merging(local) { there, here in
+            var merged = here
+            merged.uploadedAt = there.uploadedAt ?? here.uploadedAt
+            return merged
+        }
+    }
 
     static func expand(_ roots: Set<CloudID>, in items: [CloudID: CloudEntry],
                        skipping excluded: Set<CloudID> = []) -> Set<CloudID> {
@@ -108,6 +114,7 @@ actor CloudSync {
     private var library: CloudLibrary
     private let transport: any CloudTransport
     private var state: Subscriptions
+    private var baseCache: [CloudID: MergeBase] = [:]
     private var running = false
     private let stateURL: URL
     nonisolated var storage: URL { stateURL.deletingLastPathComponent() }
@@ -214,13 +221,83 @@ actor CloudSync {
     private func baseURL(_ id: CloudID) -> URL { library.storage.appendingPathComponent(id.id + ".base") }
 
     private func base(_ id: CloudID) throws -> MergeBase? {
+        if let cached = baseCache[id] { return cached }
         let url = baseURL(id)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try JSONDecoder().decode(MergeBase.self, from: Data(contentsOf: url))
+        let decoded = try JSONDecoder().decode(MergeBase.self, from: Data(contentsOf: url))
+        baseCache[id] = decoded
+        return decoded
     }
 
     private func save(_ base: MergeBase, id: CloudID) throws {
         try CloudRecord.encode(base).write(to: baseURL(id), options: .atomic)
+        baseCache[id] = base
+    }
+
+    private func prewarmCheckCache(for ids: Set<CloudID>, source: inout CloudLibrary, verify: Bool) async {
+        // Preload missing .base files concurrently to avoid sequential disk/JSON decode stalls.
+        let uncachedBases = ids.filter { baseCache[$0] == nil }.map { ($0, baseURL($0)) }
+        if !uncachedBases.isEmpty {
+            let loaded: [(CloudID, MergeBase)] = await withTaskGroup(of: (CloudID, MergeBase)?.self) { group in
+                var iterator = uncachedBases.makeIterator()
+                for _ in 0..<min(8, uncachedBases.count) {
+                    if let (id, url) = iterator.next() {
+                        group.addTask {
+                            guard FileManager.default.fileExists(atPath: url.path),
+                                  let data = try? Data(contentsOf: url),
+                                  let decoded = try? JSONDecoder().decode(MergeBase.self, from: data) else { return nil }
+                            return (id, decoded)
+                        }
+                    }
+                }
+                var out: [(CloudID, MergeBase)] = []
+                while let result = await group.next() {
+                    if let pair = result { out.append(pair) }
+                    if let (id, url) = iterator.next() {
+                        group.addTask {
+                            guard FileManager.default.fileExists(atPath: url.path),
+                                  let data = try? Data(contentsOf: url),
+                                  let decoded = try? JSONDecoder().decode(MergeBase.self, from: data) else { return nil }
+                            return (id, decoded)
+                        }
+                    }
+                }
+                return out
+            }
+            for (id, value) in loaded { baseCache[id] = value }
+        }
+
+        guard !verify else { return }
+        // Pre-stat document files concurrently so SMB/NAS latency overlaps across workers.
+        var fileURLs: [URL] = []
+        var seenPaths = Set<String>()
+        for id in ids where id.kind == .document {
+            if let book = source.indexedBooks?[id] {
+                let mainURL = source.source(book)
+                if seenPaths.insert(mainURL.path).inserted { fileURLs.append(mainURL) }
+                if let origURL = source.original(book), origURL != mainURL, seenPaths.insert(origURL.path).inserted {
+                    fileURLs.append(origURL)
+                }
+            }
+        }
+        guard !fileURLs.isEmpty else { return }
+        let stamps: [String: CloudFileStamp] = await withTaskGroup(of: (String, CloudFileStamp)?.self) { group in
+            var iterator = fileURLs.makeIterator()
+            for _ in 0..<min(8, fileURLs.count) {
+                if let url = iterator.next() {
+                    group.addTask { (try? CloudFileStamp(url)).map { (url.path, $0) } }
+                }
+            }
+            var out: [String: CloudFileStamp] = [:]
+            while let result = await group.next() {
+                if let (path, stamp) = result { out[path] = stamp }
+                if let url = iterator.next() {
+                    group.addTask { (try? CloudFileStamp(url)).map { (url.path, $0) } }
+                }
+            }
+            return out
+        }
+        source.precomputedStamps = stamps
     }
 
     private func comparison(_ saved: SyncConflict) throws -> SyncConflict {
@@ -387,7 +464,10 @@ actor CloudSync {
 
     // Each installation writes its own catalog. Immutable content is published
     // first. Losing a connection mid-upload leaves the previous catalog usable.
-    func sync(verify: Bool = false, progress: (@Sendable (CloudSyncProgress) -> Void)? = nil) async throws -> CloudOverview {
+    // Pass `roots` to sync only a newly selected item and its direct subgraph
+    // immediately without re-checking every other verified item in the library.
+    func sync(verify: Bool = false, roots: Set<CloudID>? = nil,
+              progress: (@Sendable (CloudSyncProgress) -> Void)? = nil) async throws -> CloudOverview {
         guard !running else { throw CloudError.changed }
         running = true
         defer { running = false }
@@ -405,17 +485,28 @@ actor CloudSync {
         var own = previous
         var remote = peers.compactMapValues(CloudEntry.latest)
         let local = try localCatalog(remote: remote)
-        let source = try state.selected.isEmpty ? library : library.indexedForCapture()
         var graph = remote.merging(local) { there, here in
             var merged = here
             merged.includes = Array(Set(there.includes + here.includes)).sorted()
             merged.marginNoteBackupID = here.verifiedBackupID ?? there.verifiedBackupID
             return merged
         }
-        total = CloudOverview.expand(state.selected, in: graph, skipping: state.excluded).count
+        let targetRoots = roots ?? state.selected
+        let expanded = CloudOverview.expand(targetRoots, in: graph, skipping: state.excluded)
+        total = expanded.count
+        var source = expanded.count > 8 ? try library.indexedForCapture() : library
+        if expanded.count > 8 {
+            await prewarmCheckCache(for: expanded, source: &source, verify: verify)
+        }
         var plans: [Plan] = []
         var processed = Set<CloudID>()
-        var pending = Array(state.selected)
+        // Put unverified roots at the end so popLast() syncs newly added or dirty items first.
+        var pending = targetRoots.sorted { a, b in
+            let av = state.verified.contains(a)
+            let bv = state.verified.contains(b)
+            if av != bv { return av && !bv }
+            return a < b
+        }
         while let id = pending.popLast() {
             try Task.checkCancellation()
             guard !state.excluded.contains(id), processed.insert(id).inserted else { continue }
@@ -523,6 +614,7 @@ actor CloudSync {
             if needsWrite {
                 entry.digest = merged.bytes.cloudDigest
                 entry.generation = (remote[id]?.generation ?? 0) + 1
+                entry.uploadedAt = Date().timeIntervalSince1970
                 next.seen.insert(entry.digest)
                 // Keep the precise Automerge operations across a lost acknowledgement.
                 try Task.checkCancellation()
@@ -610,7 +702,11 @@ actor CloudSync {
             try save(next, id: plan.id)
         }
         state.remote = remote
-        state.verified = processed.intersection(final.keys)
+        if roots == nil {
+            state.verified = processed.intersection(final.keys)
+        } else {
+            state.verified = state.verified.subtracting(processed).union(processed.intersection(final.keys))
+        }
         try save()
         var result = try overview()
         result.changed = !updates.isEmpty
@@ -732,7 +828,10 @@ extension CloudSync {
         state.downloaded.subtract(remove)
         state.verified.subtract(remove)
         try save()
-        for key in remove { try FileManager.default.removeItem(at: baseURL(key)) }
+        for key in remove {
+            baseCache.removeValue(forKey: key)
+            try FileManager.default.removeItem(at: baseURL(key))
+        }
         for url in retired { try FileManager.default.removeItem(at: url) }
         var result = try overview()
         result.changed = true
@@ -855,6 +954,7 @@ extension CloudSync {
                     }
                     entry.digest = merged.bytes.cloudDigest
                     entry.generation = (remote[id]?.generation ?? 0) + 1
+                    entry.uploadedAt = Date().timeIntervalSince1970
                     let next = MergeBase(bytes: merged.bytes, baseline: snapshot.record,
                                          seen: versions.union([entry.digest]), pending: true,
                                          stamps: snapshot.stamps, uploadRevision: revision)
