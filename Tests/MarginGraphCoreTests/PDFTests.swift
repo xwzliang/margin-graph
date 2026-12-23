@@ -1349,9 +1349,16 @@ final class PDFTests: XCTestCase {
             XCTAssertEqual(view.pageBreakMargins.top, 0.25)
             XCTAssertEqual(view.pageBreakMargins.bottom, 0.25)
             XCTAssertEqual(view.backgroundColor, NSColor(white: 0.92, alpha: 1))
+            if let scroll = view.activeScrollView {
+                XCTAssertEqual(scroll.scrollerStyle, .overlay)
+                XCTAssertFalse(scroll.automaticallyAdjustsContentInsets)
+            }
         }
         // No SwiftUI update or delayed layout should be needed to hide shadows.
         checkAppearance()
+        view.activeScrollView?.scrollerStyle = .legacy
+        view.applyFloatingOverlayScroller()
+        XCTAssertEqual(view.activeScrollView?.scrollerStyle, .overlay)
         for _ in 0..<2 {
             let pdf = PDFDocument()
             for index in 0..<4 { pdf.insert(PDFPage(), at: index) }

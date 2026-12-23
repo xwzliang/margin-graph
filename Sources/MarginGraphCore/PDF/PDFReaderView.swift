@@ -650,6 +650,7 @@ public struct PDFReaderView: NSViewRepresentable {
         view.focusRingType = .none
         view.autoScales = true
         view.document = manager.document
+        view.applyFloatingOverlayScroller()
         view.onPositionChanged = onPositionChanged
         if currentPageIndex > 0 || initialPageOffsetY > 1 {
             view.restorePosition(pageIndex: currentPageIndex, pageOffsetY: initialPageOffsetY)
@@ -692,6 +693,7 @@ public struct PDFReaderView: NSViewRepresentable {
             view.selectedSegmentID = nil
             view.hideToolbar()
             view.document = manager.document
+            view.applyFloatingOverlayScroller()
             view.restorePosition(pageIndex: start, pageOffsetY: initialPageOffsetY)
             context.coordinator.setupObserver(for: view)
             context.coordinator.lastPageIndex = history == nil ? currentPageIndex : start
@@ -1120,6 +1122,7 @@ public final class InteractivePDFView: PDFView {
         }
         displayMode = next
         applySubtlePageSeparators()
+        applyFloatingOverlayScroller()
         autoScales = true
         layoutDocumentView()
         if let active { go(to: active) }
@@ -1411,16 +1414,50 @@ public final class InteractivePDFView: PDFView {
         }
     }
 
+    private var scrollerStyleObserver: NSObjectProtocol?
+
+    /// Keep the PDF scrollbar floating over the page on macOS, even when a
+    /// mouse is connected or System Settings prefers legacy scroll bars.
+    func applyFloatingOverlayScroller() {
+        guard let scroll = activeScrollView else { return }
+        let changed = scroll.scrollerStyle != .overlay
+        if changed { scroll.scrollerStyle = .overlay }
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsetsZero
+        scroll.scrollerInsets = NSEdgeInsetsZero
+        if changed && autoScales { layoutDocumentView() }
+    }
+
+    private func observeScrollerStyle() {
+        guard scrollerStyleObserver == nil else { return }
+        scrollerStyleObserver = NotificationCenter.default.addObserver(
+            forName: NSScroller.preferredScrollerStyleDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyFloatingOverlayScroller() }
+        }
+    }
+
+    private func removeScrollerStyleObserver() {
+        if let scrollerStyleObserver {
+            NotificationCenter.default.removeObserver(scrollerStyleObserver)
+            self.scrollerStyleObserver = nil
+        }
+    }
+
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         self.focusRingType = .none
         applySubtlePageSeparators()
+        applyFloatingOverlayScroller()
     }
 
     public required init?(coder: NSCoder) {
         super.init(coder: coder)
         self.focusRingType = .none
         applySubtlePageSeparators()
+        applyFloatingOverlayScroller()
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -1450,13 +1487,16 @@ public final class InteractivePDFView: PDFView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applyFloatingOverlayScroller()
         if window != nil {
+            observeScrollerStyle()
             setupScrollObserver()
             if let pending = pendingRestorePosition {
                 pendingRestorePosition = nil
                 restorePosition(pageIndex: pending.pageIndex, pageOffsetY: pending.pageOffsetY)
             }
         } else {
+            removeScrollerStyleObserver()
             removeScrollObserver()
             hideToolbar()
         }
@@ -1584,6 +1624,7 @@ public final class InteractivePDFView: PDFView {
 
     public override func layout() {
         super.layout()
+        applyFloatingOverlayScroller()
         if scrollObserver == nil && window != nil {
             setupScrollObserver()
         }

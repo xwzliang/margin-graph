@@ -445,7 +445,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         across: across, fraction: across ? widthRatio : heightRatio, reversed: reversed.wrappedValue,
         minimumDocumentWidth: sidebarWidth > 0 ? 360 : 320
       )
-      let showRestore = !both && across && hasSource && !drawing && !findingText.wrappedValue && !editingPage
+      let showRestore = !reading && !both && across && hasSource && !drawing && !findingText.wrappedValue && !editingPage
       let pdfGrip = split.pdfGrip(height: size.height, both: both, restore: showRestore)
       let clearance = (both || showRestore) && split.reversed
         ? NotebookDivider.scrollClearance(height: size.height, across: across) : MapScrollbars.Clearance()

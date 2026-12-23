@@ -476,16 +476,16 @@ offline math, exports and the local graph.
   If it has none, the document keeps its saved position. Close Find to
   clear the search. Returning to a tab restores the passage you left,
   even when the search moved within a single long page.
-- Scroll or tap blank paper to show the page number at the bottom of the
-  document. Tap the number, press **⌘G**, or choose **Document Options →
+- When the top toolbar is shown, scroll or tap blank paper to show the page
+  number at the bottom of the document (it stays hidden while the toolbar is
+  hidden). Tap the number, press **⌘G**, or choose **Document Options →
   More document actions → Go to Page…** to jump. The arrows beside the menu
-  entry move one page at a time. After a jump, the floating back and forward
-  buttons revisit passages in that document. Continuous Scroll remembers
+  entry move one page at a time. Press **⌘[** and **⌘]** on a hardware
+  keyboard to revisit passages in that document. Continuous Scroll remembers
   the top of the passage when you leave it, including any scrolling after
   the jump. Single Page returns to the page. Each tab has its own history
-  while the reader is open. The arrows use the Mac spacing and extend
-  their touch areas outwards to 44 points on iOS. VoiceOver also offers
-  **Go to Page…** on the active document tab.
+  while the reader is open. VoiceOver also offers **Go to Page…** on the
+  active document tab. Tap blank paper to deselect active text selections.
 - **Hand / Drag** lets you scroll with one finger or touch and hold a word
   to select it. Choose **Text Excerpt** to start a drag at an exact character.
   **Select Area** beside Text Box starts at the beginning of the touched
@@ -809,8 +809,9 @@ offline math, exports and the local graph.
   document tabs and moves up to clear the map controls when possible.
   If the keyboard leaves less than 44 points below the tabs, the grip
   hides until space returns. Stacked panes use up and down arrows.
-  In side-by-side layouts, tap the tab on the collapsed edge or drag it
-  inward to restore the previous split. The MindMap grid
+  In side-by-side layouts when collapsed to MindMap only, tap the tab on
+  the collapsed edge or drag it inward to restore the previous split. In
+  Document-only view, the edge restore pill stays hidden to avoid distraction. The MindMap grid
   follows the cards as you pan and zoom, using the same spacing as on Mac.
   Double-tap a card’s colored title strip to rename it in place. Tap **Done**
   to save or **Cancel** to discard the draft. The curved arrows undo and redo

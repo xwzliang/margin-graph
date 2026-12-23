@@ -10,6 +10,7 @@ struct PageNavigator: View {
   @ObservedObject var pages: Pages
   let count: Int
   let step: (Bool) -> Void
+  let showsControls: Bool
   let showingPassage: Bool
   @Binding var jumping: Bool
   @State private var banner = true
@@ -17,6 +18,10 @@ struct PageNavigator: View {
   @AccessibilityFocusState private var badgeFocused: Bool
 
   private func revealBadge() {
+    guard showsControls else {
+      banner = false
+      return
+    }
     banner = true
     activity += 1
   }
@@ -24,7 +29,7 @@ struct PageNavigator: View {
   var body: some View {
     GeometryReader { geometry in
       ZStack(alignment: .bottom) {
-        let visible = (banner || badgeFocused) && !showingPassage && !jumping
+        let visible = showsControls && (banner || badgeFocused) && !showingPassage && !jumping
         if visible {
           Button { jumping = true } label: {
             PDFPageBadge(page: pages.page, count: count)
@@ -36,12 +41,6 @@ struct PageNavigator: View {
           .accessibilityFocused($badgeFocused)
           .padding(.bottom, 15)
           .transition(.opacity)
-        }
-
-        if !jumping && !showingPassage && (pages.trail.canGoBack || pages.trail.canGoForward) {
-          PDFHistoryControls(trail: pages.trail, step: step)
-            .padding(.bottom, geometry.size.width < 285 && visible ? 61 : 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
 
         if jumping {
@@ -57,14 +56,31 @@ struct PageNavigator: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
     .background {
-      Button("Go to Page…") { jumping = true }
-        .keyboardShortcut("g", modifiers: .command)
-        .frame(width: 0, height: 0).clipped().opacity(0)
-        .allowsHitTesting(false).accessibilityHidden(true)
+      VStack {
+        Button("Go to Page…") { jumping = true }
+          .keyboardShortcut("g", modifiers: .command)
+          .accessibilityHidden(true)
+        if !jumping && !showingPassage {
+          Button("Back in page history") { step(false) }
+            .keyboardShortcut("[", modifiers: .command)
+            .disabled(!pages.trail.canGoBack)
+            .accessibilityHidden(true)
+          Button("Forward in page history") { step(true) }
+            .keyboardShortcut("]", modifiers: .command)
+            .disabled(!pages.trail.canGoForward)
+            .accessibilityHidden(true)
+        }
+      }
+      .frame(width: 0, height: 0).clipped().opacity(0)
+      .allowsHitTesting(false).accessibilityHidden(true)
     }
     .task(id: activity) {
+      guard showsControls else { banner = false; return }
       do { try await Task.sleep(for: .seconds(3)) } catch { return }
       withAnimation(.easeOut(duration: 0.3)) { banner = false }
+    }
+    .onChange(of: showsControls, initial: true) { _, shown in
+      if shown { revealBadge() } else { banner = false }
     }
     .onChange(of: pages.page) { revealBadge() }
     .onChange(of: jumping) { if !jumping { revealBadge() } }

@@ -3682,15 +3682,7 @@ struct StudyWorkspaceView: View {
                     .zIndex(300)
                 }
 
-                // 5. Left edge restore handle (MarginNote 3 signature half-pill)
-                if isReaderOnly {
-                    edgeRestoreHandle(side: .leading)
-                        .frame(width: 26, height: 28)
-                        .offset(x: 0, y: totalHeight * NotebookDivider.heightFraction - 14)
-                        .zIndex(300)
-                }
-
-                // 6. Right edge restore handle (MarginNote 3 signature half-pill)
+                // 5. Right edge restore handle (MindMap-only mode; hidden in Document-only mode)
                 if isMindMapOnly {
                     edgeRestoreHandle(side: .trailing)
                         .frame(width: 26, height: 28)

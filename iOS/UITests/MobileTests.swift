@@ -5163,8 +5163,22 @@ extension MobileTests {
     let excerpt = app.textFields.matching(NSPredicate(format: "value CONTAINS 'ield note'")).firstMatch
     XCTAssertTrue(excerpt.waitForExistence(timeout: 5), app.debugDescription)
     app.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    // Tap blank paper below the selected line to deselect the text, matching macOS.
+    let blank = app.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: heading.frame.minX + 16, dy: min(app.frame.maxY - 60, bar.frame.maxY + 60)))
+    blank.tap()
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(knob.exists)
+    XCTAssertTrue(text.isHittable)
     hand.tap()
     XCTAssertTrue(hand.isSelected && !text.isSelected)
+    // Also verify native long-press text selection deselects on a blank-area tap.
+    heading.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).press(forDuration: 1)
+    XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
+    blank.tap()
+    XCTAssertTrue(bar.waitForNonExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(hand.isHittable)
     let before = heading.frame
     let pan = heading.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
     pan.press(forDuration: 0.05, thenDragTo: pan.withOffset(CGVector(dx: 0, dy: -45)),
@@ -5920,12 +5934,13 @@ extension MobileTests {
     checkSplit(moved)
     let direction: CGFloat = study.frame.midX < moved ? -1 : 1
     center(grip).withOffset(CGVector(dx: 14 * direction, dy: 0)).tap()
-    XCTAssertTrue(restore.waitForExistence(timeout: 4))
-    XCTAssertFalse(tab.exists || canvas.exists)
-    checkTarget(restore)
-    XCTAssertEqual(restore.frame.midX < moved, direction < 0)
+    XCTAssertTrue(tab.waitForNonExistence(timeout: 4))
+    XCTAssertFalse(canvas.exists)
+    // Document-only view hides the edge restore pill to avoid distraction.
+    XCTAssertFalse(restore.exists)
     capture("Document edge restore")
-    restore.tap()
+    revealDocumentControlsIfNeeded(app)
+    chooseStudyMode("Map", in: app)
     checkSplit(moved)
     center(grip).withOffset(CGVector(dx: -14 * direction, dy: 0)).tap()
     XCTAssertTrue(restore.waitForExistence(timeout: 4))
@@ -12738,18 +12753,14 @@ extension MobileTests {
       XCTAssertTrue(card.waitForExistence(timeout: 6), app.debugDescription)
       card.tap()
       check("Tide survey", page: "2 / 2")
-      let back = app.buttons["Back in page history"]
-      XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable && app.frame.contains(back.frame))
+      let backHistory = app.buttons["Back in page history"].firstMatch
+      XCTAssertFalse(backHistory.exists && backHistory.isHittable)
+      XCTAssertTrue(!backHistory.exists || backHistory.frame.isEmpty)
       captureNotebookShelf("Reading history passage " + mode)
-      if mode == "light" { back.tap() }
-      else {
-        app.typeKey(.command, modifierFlags: [])
-        app.typeKey("[", modifierFlags: .command)
-      }
+      app.typeKey(.command, modifierFlags: [])
+      app.typeKey("[", modifierFlags: .command)
       check("Field notes", page: "1 / 2")
-      XCTAssertFalse(back.isEnabled)
-      if mode == "light" { app.buttons["Forward in page history"].tap() }
-      else { app.typeKey("]", modifierFlags: .command) }
+      app.typeKey("]", modifierFlags: .command)
       check("Tide survey", page: "2 / 2")
       app.buttons["Back"].firstMatch.tap()
       let survey = app.buttons["book-Tide survey"]
@@ -12770,10 +12781,16 @@ extension MobileTests {
     app.launchArguments = ["-isolatedStudyTest"]
     app.launch()
     app.buttons["book-Field notes"].tap()
+    let badge = app.buttons["pdf.pageBadge"].firstMatch
+    if app.descendants(matching: .any)["document.reading"].firstMatch.exists {
+      XCTAssertFalse(badge.exists)
+      app.swipeUp()
+      XCTAssertFalse(badge.exists)
+      app.swipeDown()
+    }
     revealDocumentControlsIfNeeded(app)
     let tab = app.buttons["Document tab Field notes"]
     XCTAssertTrue(tab.waitForExistence(timeout: 6))
-    let badge = app.buttons["pdf.pageBadge"].firstMatch
     XCTAssertTrue(badge.waitForExistence(timeout: 3))
     // Read this transient element before other AX queries and the screenshot.
     let badgeFrame = badge.frame
@@ -12820,13 +12837,16 @@ extension MobileTests {
     add(panel)
     go.tap()
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
-    let back = app.buttons["Back in page history"]
-    let forward = app.buttons["Forward in page history"]
-    XCTAssertTrue(back.isEnabled)
-    XCTAssertFalse(forward.isEnabled)
-    back.tap()
+    let backHistory = app.buttons["Back in page history"].firstMatch
+    let forwardHistory = app.buttons["Forward in page history"].firstMatch
+    XCTAssertFalse(backHistory.exists && backHistory.isHittable)
+    XCTAssertTrue(!backHistory.exists || backHistory.frame.isEmpty)
+    XCTAssertFalse(forwardHistory.exists && forwardHistory.isHittable)
+    XCTAssertTrue(!forwardHistory.exists || forwardHistory.frame.isEmpty)
+    app.typeKey(.command, modifierFlags: [])
+    app.typeKey("[", modifierFlags: .command)
     XCTAssertTrue(pdfTab(at: "1 / 2", in: app).waitForExistence(timeout: 5))
-    forward.tap()
+    app.typeKey("]", modifierFlags: .command)
     XCTAssertTrue(pdfTab(at: "2 / 2", in: app).waitForExistence(timeout: 5))
     XCTAssertTrue(badge.waitForExistence(timeout: 3))
     badge.tap()
@@ -13427,9 +13447,10 @@ extension MobileTests {
       XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
     }
     checkSection(last, name: "Contents Soundings")
-    app.buttons["Back in page history"].tap()
+    app.typeKey(.command, modifierFlags: [])
+    app.typeKey("[", modifierFlags: .command)
     checkSection(first, name: "Contents Back")
-    app.buttons["Forward in page history"].tap()
+    app.typeKey("]", modifierFlags: .command)
     checkSection(last, name: "Contents Forward")
   }
 }

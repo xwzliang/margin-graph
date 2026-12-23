@@ -1000,8 +1000,33 @@ final class StudyTests: XCTestCase {
     let both = PDFHighlightResolver.lineRects(from: multi, document: pdf)
     XCTAssertEqual(both.map(\.page), [0, 1])
     XCTAssertEqual(second.handles.target, .draft(both))
+    XCTAssertTrue(view.hasTextSelection)
     view.clearSelection()
+    XCTAssertFalse(view.hasTextSelection)
+    XCTAssertTrue(view.draggedLines.isEmpty)
     XCTAssertEqual(second.handles.target, .saved(saved))
+  }
+
+  @MainActor func testLiveScrollUpdatesPageImmediatelyAndKeepsScrollIndicatorFloating() async throws {
+    let db = try Database(inMemory: true)
+    let book = try await library.importSource(samplePDF(), db: db)
+    let pages = Pages()
+    let host = ReaderPDFHost(pages.view)
+    host.frame = CGRect(x: 0, y: 0, width: 390, height: 500)
+    host.layoutIfNeeded()
+    pages.show(book, library: library, cards: [])
+    pages.view.layoutDocumentView()
+    pages.view.layoutIfNeeded()
+    let scroll = try XCTUnwrap(pages.view.documentView?.enclosingScroll)
+    XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .never)
+    XCTAssertFalse(scroll.automaticallyAdjustsScrollIndicatorInsets)
+    XCTAssertEqual(pages.page, 0)
+    let maxOffset = scroll.contentSize.height - scroll.bounds.height
+    XCTAssertGreaterThan(maxOffset, 100)
+    scroll.contentOffset = CGPoint(x: 0, y: maxOffset)
+    XCTAssertEqual(pages.page, 1)
+    scroll.contentOffset = .zero
+    XCTAssertEqual(pages.page, 0)
   }
 
   @MainActor func testTextToolStartsOnlyOnVisiblePDFWords() throws {

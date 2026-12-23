@@ -577,7 +577,9 @@ private struct ReviewSource: View {
           VideoPlayer(player: player)
         } else if let pdf = pages.view.document {
           VStack {
-            PDFSurface(view: pages.view, tapped: { _ in })
+            PDFSurface(view: pages.view, tapped: { _, hadSelection in
+              if hadSelection || pages.view.hasTextSelection { pages.view.clearSelection() }
+            })
               .task {
                 await Task.yield()
                 pages.view.layoutIfNeeded()

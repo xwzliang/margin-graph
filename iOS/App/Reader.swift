@@ -131,6 +131,10 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     selectionBar = PDFSelectionBar(pdf: pdf, handles: handles)
     super.init(frame: .zero)
     clipsToBounds = true
+    insetsLayoutMarginsFromSafeArea = false
+    layoutMargins = .zero
+    pdf.insetsLayoutMarginsFromSafeArea = false
+    pdf.layoutMargins = .zero
     addSubview(pdf)
     addSubview(handles)
     handles.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -140,6 +144,21 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
       overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       overlay.frame = bounds
     }
+    NotificationCenter.default.addObserver(self, selector: #selector(documentChanged),
+                                           name: .PDFViewDocumentChanged, object: pdf)
+    attachScrollObserverIfNeeded()
+  }
+
+  @objc private func documentChanged() {
+    attachScrollObserverIfNeeded()
+  }
+
+  func attachScrollObserverIfNeeded() {
+    pdf.configureScrollView()
+    guard let scroll = pdf.documentView?.enclosingScroll, scroll !== observedScroll else { return }
+    observedScroll?.panGestureRecognizer.removeTarget(self, action: #selector(readerScrolled))
+    observedScroll = scroll
+    scroll.panGestureRecognizer.addTarget(self, action: #selector(readerScrolled))
   }
 
   @available(*, unavailable)
@@ -147,14 +166,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    if let scroll = pdf.documentView?.enclosingScroll, scroll !== observedScroll {
-      observedScroll?.panGestureRecognizer.removeTarget(self, action: #selector(readerScrolled))
-      observedScroll = scroll
-      // SwiftUI already sizes the pane around visible controls and cutouts.
-      // A second UIKit inset leaves a status-bar-sized gap above page one.
-      scroll.contentInsetAdjustmentBehavior = .never
-      scroll.panGestureRecognizer.addTarget(self, action: #selector(readerScrolled))
-    }
+    attachScrollObserverIfNeeded()
     guard pdf.superview === self, !bounds.isEmpty else { return }
     defer { pdf.restoreReadingOffsetIfReady() }
     guard pdf.frame != bounds else { return }
@@ -226,7 +238,7 @@ struct PDFSurface: UIViewRepresentable {
   var anticipate: ((CGPoint) -> Void)?
   var secondaryClick: ((CGPoint) -> Void)?
   var selectionAction: ((PDFSelectionCommand) -> Void)?
-  let tapped: (CGPoint) -> Void
+  let tapped: (CGPoint, Bool) -> Void
   func makeCoordinator() -> Coordinator { Coordinator(tapped) }
   func makeUIView(context: Context) -> ReaderPDFHost {
     let tap = context.coordinator.tap
@@ -248,6 +260,7 @@ struct PDFSurface: UIViewRepresentable {
     uiView.textTool = textTool
     uiView.captureOverlay.save = capture
     uiView.handles.save = save
+    uiView.attachScrollObserverIfNeeded()
     uiView.selectionBar.grip = grip
     uiView.selectionBar.noteMenu = noteMenu
     uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction,
@@ -265,14 +278,15 @@ struct PDFSurface: UIViewRepresentable {
     coordinator.hasNoteAt = nil
     coordinator.anticipate = nil
     coordinator.secondaryAction = nil
-    coordinator.action = { _ in }
+    coordinator.action = { _, _ in }
   }
   @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-    var action: (CGPoint) -> Void
+    var action: (CGPoint, Bool) -> Void
     var hasNoteAt: ((CGPoint) -> Bool)?
     var anticipate: ((CGPoint) -> Void)?
     var secondaryAction: ((CGPoint) -> Void)?
-    init(_ action: @escaping (CGPoint) -> Void) { self.action = action }
+    private var hadSelection = false
+    init(_ action: @escaping (CGPoint, Bool) -> Void) { self.action = action }
     lazy var tap: UITapGestureRecognizer = {
       let gesture = HighlightTap(target: self, action: #selector(openCard(_:)))
       gesture.cancelsTouchesInView = false
@@ -280,7 +294,9 @@ struct PDFSurface: UIViewRepresentable {
       return gesture
     }()
     @objc private func openCard(_ sender: UITapGestureRecognizer) {
-      action(sender.location(in: sender.view))
+      let wasSelecting = hadSelection
+      hadSelection = false
+      action(sender.location(in: sender.view), wasSelecting)
     }
     lazy var zoom: UITapGestureRecognizer = {
       let gesture = UITapGestureRecognizer(target: self, action: #selector(zoomPassage(_:)))
@@ -335,6 +351,7 @@ struct PDFSurface: UIViewRepresentable {
       if gesture === zoom { return hit }
       if hit, touch.tapCount == 1 { anticipate?(touch.location(in: gesture.view)) }
       tappingNote = hit
+      hadSelection = (gesture.view as? NotebookPDFView)?.hasTextSelection == true
       return !hit || touch.tapCount == 1
     }
     func gestureRecognizer(_ gesture: UIGestureRecognizer,
@@ -498,6 +515,9 @@ struct PDFNoteHit {
   var hidesPageNumbers = false
   var pendingReadingOffset: PDFDestination?
   fileprivate var didRestorePage: ((Int) -> Void)?
+  fileprivate var onScrollOffsetChange: (() -> Void)?
+  private weak var observedScroll: UIScrollView?
+  private var scrollOffsetObservation: NSKeyValueObservation?
 
   // A tall pane can fit the whole document. PDFKit then clamps the scroll
   // offset and may pick a different current page. Retain the requested
@@ -540,6 +560,18 @@ struct PDFNoteHit {
     return preservedAnchor?.page ?? currentPage
   }
 
+  /// Resolve the page at the viewport center directly from the current scroll
+  /// position so the page badge updates without lag while dragging or flinging.
+  var liveReadingPage: PDFPage? {
+    if isRestoringPosition { return nil }
+    if let anchored = preservedAnchor?.page { return anchored }
+    if displayMode == .singlePageContinuous, !bounds.isEmpty {
+      let center = CGPoint(x: bounds.midX, y: bounds.midY)
+      if let page = page(for: center, nearest: true) { return page }
+    }
+    return currentPage
+  }
+
   func restoreReadingOffsetIfReady() {
     guard let destination = pendingReadingOffset, let edge = destination.page,
           let document, edge.document === document,
@@ -579,6 +611,58 @@ struct PDFNoteHit {
   func visibleReadingPosition() -> (index: Int, offset: CGFloat)? {
     guard pendingReadingOffset == nil else { return nil }
     return readingPositionAtTop()
+  }
+
+  var hasTextSelection: Bool {
+    if !draggedLines.isEmpty { return true }
+    guard let selection = currentSelection, let document else { return false }
+    return selection.pages.contains { page in
+      guard page.document === document else { return false }
+      let rect = selection.bounds(for: page)
+      return !rect.isEmpty && !rect.isInfinite && !rect.isNull
+    }
+  }
+
+  override func clearSelection() {
+    let hadDragged = !draggedLines.isEmpty
+    draggedLines = []
+    super.clearSelection()
+    if hadDragged && currentSelection == nil {
+      NotificationCenter.default.post(name: .PDFViewSelectionChanged, object: self)
+    }
+  }
+
+  func configureScrollView() {
+    guard let scroll = documentView?.enclosingScroll else { return }
+    // SwiftUI already sizes the pane around visible controls and cutouts.
+    // Keep indicators floating with zero extra vertical/horizontal channel.
+    if scroll.contentInsetAdjustmentBehavior != .never {
+      scroll.contentInsetAdjustmentBehavior = .never
+    }
+    if scroll.automaticallyAdjustsScrollIndicatorInsets {
+      scroll.automaticallyAdjustsScrollIndicatorInsets = false
+    }
+    if scroll.verticalScrollIndicatorInsets != .zero {
+      scroll.verticalScrollIndicatorInsets = .zero
+    }
+    if scroll.horizontalScrollIndicatorInsets != .zero {
+      scroll.horizontalScrollIndicatorInsets = .zero
+    }
+    guard scroll !== observedScroll else { return }
+    observedScroll = scroll
+    scrollOffsetObservation = scroll.observe(\.contentOffset) { [weak self] _, _ in
+      MainActor.assumeIsolated { self?.onScrollOffsetChange?() }
+    }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    configureScrollView()
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    configureScrollView()
   }
 
   override func copy(_ sender: Any?) {
@@ -676,8 +760,15 @@ extension PDFView {
   }
 
   lazy var pageChanges = NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: view)
-    .throttle(for: .milliseconds(100), scheduler: RunLoop.main, latest: true)
     .eraseToAnyPublisher()
+
+  func syncVisiblePage() {
+    guard let pdf = view.document, let p = view.liveReadingPage,
+          p.document === pdf, book != nil else { return }
+    let index = pdf.index(for: p)
+    guard index != NSNotFound, index < pdf.pageCount, page != index else { return }
+    page = index
+  }
   private var positionSave: Task<Void, Never>?
 
   func schedulePositionSave(_ save: @escaping @MainActor (String, Int, Double) -> Void) {
@@ -752,6 +843,7 @@ extension PDFView {
     defer { view.isRestoringPosition = false }
     view.displayMode = mode == .continuous ? .singlePageContinuous : .singlePage
     view.applySubtlePageSeparators()
+    view.configureScrollView()
     view.autoScales = true
     view.layoutDocumentView()
     displayPage(target)
@@ -768,10 +860,12 @@ extension PDFView {
   init(notebookHistory: Bool = false) {
     self.notebookHistory = notebookHistory
     view.didRestorePage = { [weak self] index in self?.page = index }
+    view.onScrollOffsetChange = { [weak self] in self?.syncVisiblePage() }
     view.autoScales = true
     view.displayMode = .singlePageContinuous
     view.displayDirection = .vertical
     view.applySubtlePageSeparators()
+    view.configureScrollView()
   }
 
   func show(_ book: Document?, library: Library, cards: [NoteCard], page target: Int? = nil,
@@ -815,6 +909,7 @@ extension PDFView {
     view.document = book.flatMap { $0.isMedia ? nil : PDFDocument(url: library.source($0)) }
     observeFind()
     view.applySubtlePageSeparators()
+    view.configureScrollView()
     view.autoScales = true
     mark(cards)
     let count = view.document?.pageCount ?? 0
@@ -1809,7 +1904,7 @@ struct Reader: View {
       || search || voiceOverEnabled || options != nil || paneMenu != nil
   }
 
-  private var workspace: some View {
+  private func workspace(horizontalSafeArea: EdgeInsets) -> some View {
     @Bindable var filter = mapSearch
     let matches = filter.matches(in: displayed)
     return NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText, editingPage: jump,
@@ -1821,17 +1916,26 @@ struct Reader: View {
                       showNarrow: initialStudySplit ?? (initialViewMode == .split), menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       let documentOnly = layout.viewMode == .document
       let showControls = !documentOnly || needsDocumentControls
+      let barLeading = documentOnly ? horizontalSafeArea.leading : 0
+      let barTrailing = documentOnly ? horizontalSafeArea.trailing : 0
       VStack(spacing: 0) {
         if let ink, let book = pages.book {
           InkToolbar(session: ink, book: book, library: store.library, db: db, split: layout.both, finish: finishInk)
+            .padding(.leading, barLeading).padding(.trailing, barTrailing)
         } else if showControls {
           // Refresh the toolbar hit regions after a swap. Keep the live
           // PDF and map mounted while the menu releases its pane anchors.
           documentTools(layout).id(layout.swapRevision)
+            .padding(.leading, barLeading).padding(.trailing, barTrailing)
         }
-        if search && pages.view.document != nil { findBar }
-        if showControls && !books.isEmpty { documentTabs.disabled(ink != nil) }
-        reader(wide: wide, split: layout.both)
+        if search && pages.view.document != nil {
+          findBar.padding(.leading, barLeading).padding(.trailing, barTrailing)
+        }
+        if showControls && !books.isEmpty {
+          documentTabs.disabled(ink != nil)
+            .padding(.leading, barLeading).padding(.trailing, barTrailing)
+        }
+        reader(wide: wide, split: layout.both, showsControls: showControls)
           .background {
             if pages.view.document != nil, UIDevice.current.userInterfaceIdiom == .pad {
               PencilTools(pdf: pages.view) { preference in
@@ -2050,15 +2154,19 @@ struct Reader: View {
       // housing and respect horizontal cutouts and the software keyboard.
       let edgeToEdge = UIDevice.current.userInterfaceIdiom == .pad
         || (current == "Read" && !needsDocumentControls)
+      let fullBleedDocument = current == "Read"
+      let ignoredEdges: Edge.Set = fullBleedDocument
+        ? (edgeToEdge ? .all : [.bottom, .horizontal])
+        : (edgeToEdge ? .vertical : .bottom)
       Group {
         if loadedTopic == topic.id {
-          workspace
+          workspace(horizontalSafeArea: bounds.safeAreaInsets)
         } else {
           ProgressView("Opening notebook…")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
-        .ignoresSafeArea(.container, edges: edgeToEdge ? .vertical : .bottom)
+        .ignoresSafeArea(.container, edges: ignoredEdges)
         .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.headerBarBackground)
     }
     .disabled(fullScreenVideo)
@@ -2253,6 +2361,7 @@ struct Reader: View {
     .onReceive(pages.pageChanges) { _ in
       // Resolve the current page at delivery. A queued notification can
       // belong to a previous page, tab or an intermediate split layout.
+      pages.syncVisiblePage()
       guard let pdf = pages.view.document, let p = pages.view.readingPage,
             p.document === pdf, pages.book != nil else { return }
       let index = pdf.index(for: p)
@@ -3596,13 +3705,29 @@ struct Reader: View {
     }
   }
 
-  private func tapPDF(at point: CGPoint, secondary: Bool = false, documentOnly: Bool = false) {
+  private func tapPDF(at point: CGPoint, secondary: Bool = false, documentOnly: Bool = false,
+                      hadSelection: Bool = false) {
     guard ink == nil, let pdf = pages.view.document else { return }
     mapPosition.finishPresentation()
+    let hadTextSelection = hadSelection || pages.view.hasTextSelection
     if !secondary {
       let edits = pages.removalEdits(at: point, cards: cards, books: books)
-      if edits.count == 1, let edit = edits.first { showEmphasis(edit); return }
-      if !edits.isEmpty { emphasisChoices = EmphasisChoices(edits: edits, tappedUnderline: true); return }
+      if edits.count == 1, let edit = edits.first {
+        if hadTextSelection {
+          pages.view.clearSelection()
+          selectingPDFText = false
+        }
+        showEmphasis(edit)
+        return
+      }
+      if !edits.isEmpty {
+        if hadTextSelection {
+          pages.view.clearSelection()
+          selectingPDFText = false
+        }
+        emphasisChoices = EmphasisChoices(edits: edits, tappedUnderline: true)
+        return
+      }
     }
     let ids = pages.hits(at: point)
     guard !ids.isEmpty, let page = pages.view.page(for: point, nearest: false) else {
@@ -3612,11 +3737,15 @@ struct Reader: View {
         }
       } else {
         NotificationCenter.default.post(name: .readerPageActivity, object: pages.view)
+        if hadTextSelection {
+          pages.view.clearSelection()
+          selectingPDFText = false
+        }
         if pdfToolbarID != nil {
           pdfToolbarID = nil
           selected = nil
           passageID = nil
-        } else if documentOnly && !selectingPDFText && !capturingImage && !search {
+        } else if !hadTextSelection && documentOnly && !capturingImage && !search {
           readerControlsRevealed.toggle()
         }
       }
@@ -3630,6 +3759,10 @@ struct Reader: View {
     if secondary {
       openNoteMenu(hit.card, segment: hit.segment, anchor: point)
       return
+    }
+    if hadTextSelection {
+      pages.view.clearSelection()
+      selectingPDFText = false
     }
     if !documentOnly, !mapSearch.presented, !mapPosition.selecting, !mapPosition.arranging,
        mapPosition.titleCard == nil, !findingText, revealedParents.isEmpty, outlineFilter.expandedOnMap.isEmpty {
@@ -3787,7 +3920,7 @@ struct Reader: View {
     }
   }
 
-  @ViewBuilder private func reader(wide: Bool, split: Bool) -> some View {
+  @ViewBuilder private func reader(wide: Bool, split: Bool, showsControls: Bool) -> some View {
     if let player = pages.player, let book = pages.book {
       let sourceCards = displayed.filter { $0.videoStartTime != nil && $0.reviewSource(in: books)?.id == book.id }
       MediaReaderPlayback(player: player, book: book, url: store.library.source(book), storage: store.library.media,
@@ -3800,11 +3933,6 @@ struct Reader: View {
         reveal(card)
       }
       .id(ObjectIdentifier(player))
-      .overlay(alignment: .topLeading) {
-        if pages.trail.canGoBack || pages.trail.canGoForward {
-          PDFHistoryControls(trail: pages.trail, step: stepHistory)
-        }
-      }
     } else if let pdf = pages.view.document {
       VStack(spacing: 0) {
         PDFSurface(view: pages.view, passage: ink == nil ? activeHighlight : nil, save: saveBoundary,
@@ -3822,7 +3950,7 @@ struct Reader: View {
                    },
                    secondaryClick: { tapPDF(at: $0, secondary: true) },
                    selectionAction: findingText || ink != nil || pdfNoteMenu != nil ? nil : selectionAction) {
-          tapPDF(at: $0, documentOnly: !split)
+          tapPDF(at: $0, documentOnly: !split, hadSelection: $1)
         }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewSelectionChanged, object: pages.view)) { _ in
           selectingPDFText = pages.view.readableSelection(pages.view.currentSelection)?.string?.isEmpty == false
@@ -3856,6 +3984,7 @@ struct Reader: View {
             InkOverlay(session: ink, pages: pages)
           } else {
             PageNavigator(pages: pages, count: pdf.pageCount, step: stepHistory,
+                          showsControls: showsControls,
                           showingPassage: capturingImage || selectingPDFText || pdfToolbarID != nil, jumping: $jump)
               .id(ObjectIdentifier(pdf))
           }

@@ -538,8 +538,8 @@ public struct MarginNotePDFContainerView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 }
 
-                // Temporary Page Number Banner on Scroll (MarginNote 3 style)
-                if showPageBanner {
+                // Temporary Page Number Banner (shown only while the top toolbar is visible)
+                if showsReaderControls && showPageBanner {
                     let totalCount = max(manager.pageCount, totalPageCount)
                     Button {
                         goToPageText = "\(currentPageIndex + 1)"
@@ -850,10 +850,14 @@ public struct MarginNotePDFContainerView: View {
         }
         .onChange(of: showsReaderControls) {
             if !showsReaderControls {
+                hideBannerTask?.cancel()
+                showPageBanner = false
                 showMoreOptionsPopover = false
                 showBookmarksPopover = false
                 showTableOfContentsPopover = false
                 showTypographyPopover = false
+            } else {
+                triggerPageBanner()
             }
         }
         .onChange(of: bookmarks) { _, newBookmarks in
@@ -887,6 +891,11 @@ public struct MarginNotePDFContainerView: View {
     }
 
     private func triggerPageBanner() {
+        guard showsReaderControls else {
+            hideBannerTask?.cancel()
+            showPageBanner = false
+            return
+        }
         withAnimation(.easeIn(duration: 0.15)) {
             showPageBanner = true
         }
