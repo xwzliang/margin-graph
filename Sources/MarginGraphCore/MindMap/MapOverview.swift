@@ -181,24 +181,25 @@ private struct MapScrollbar: View {
         #if os(iOS)
         let hit: CGFloat = 44
         let color: Color = scheme == .dark ? .white : .black
+        let thickness: CGFloat = grabbed != nil ? 4.5 : 3.0
         #else
         let hit: CGFloat = 20
         let color = Color.primary
+        let thickness: CGFloat = (grabbed != nil || hovering) ? 5.0 : 3.5
         #endif
         let active = grabbed != nil
         let axis = grabbed ?? track
-        let inset: CGFloat = 10
+        let edgePadding: CGFloat = 3
         ZStack(alignment: .topLeading) {
-            Capsule()
-                .fill(color.opacity(hovering || active ? 0.08 : 0.03))
-                .frame(width: vertical ? 6 : axis.length, height: vertical ? axis.length : 6)
-            Capsule()
-                .fill(color.opacity(active ? 0.55 : (hovering ? 0.38 : 0.22)))
-                .frame(width: vertical ? 6 : track.thumb, height: vertical ? track.thumb : 6)
-                .offset(x: vertical ? 0 : track.offset, y: vertical ? track.offset : 0)
+            if active || track.travel > 0 {
+                Capsule()
+                    .fill(color.opacity(active ? 0.50 : (hovering ? 0.36 : 0.28)))
+                    .frame(width: vertical ? thickness : track.thumb, height: vertical ? track.thumb : thickness)
+                    .offset(x: vertical ? (hit - thickness - edgePadding) : track.offset,
+                            y: vertical ? track.offset : (hit - thickness - edgePadding))
+            }
         }
-        .offset(x: vertical ? hit / 2 - inset : 0, y: vertical ? 0 : hit / 2 - inset)
-        .frame(width: vertical ? hit : axis.length, height: vertical ? axis.length : hit)
+        .frame(width: vertical ? hit : axis.length, height: vertical ? axis.length : hit, alignment: .topLeading)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 1)
             .updating($grabbed) { _, start, _ in
