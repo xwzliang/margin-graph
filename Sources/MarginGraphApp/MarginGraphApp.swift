@@ -405,6 +405,7 @@ final class AppModel: ObservableObject {
     private var externalLibraryDirectory: URL?
     @Published var isExternalDatabase: Bool = false
     @Published var isOpeningDatabase: Bool = false
+    @Published var isShowingDatabaseOpeningModal: Bool = false
     @Published private(set) var isImportingMarginNote = false
     @Published var isExportingDocument: Bool = false
     @Published var databaseOpeningStatus: String = ""
@@ -440,26 +441,30 @@ final class AppModel: ObservableObject {
         mediaStorage = try! MediaStorage()
         orgMirror.connect(database)
         recentDatabasePaths = UserDefaults.standard.stringArray(forKey: "MarginGraph.RecentDatabases") ?? []
-        reloadLibrary()
         // Launch should load catalog metadata, not probe every stored file path.
         // Inaccessible files are not missing files; sync can also delete them.
 
         if let backupArgIndex = CommandLine.arguments.firstIndex(of: "--open-backup"),
            backupArgIndex + 1 < CommandLine.arguments.count {
             let backupPath = CommandLine.arguments[backupArgIndex + 1]
+            isOpeningDatabase = true
             Task { @MainActor in
-                await self.openMarginNoteBackup(at: URL(fileURLWithPath: backupPath))
+                await self.openMarginNoteBackup(at: URL(fileURLWithPath: backupPath), alreadyOpening: true)
             }
         } else if let importDocIndex = CommandLine.arguments.firstIndex(of: "--import-document"),
                   importDocIndex + 1 < CommandLine.arguments.count {
+            reloadLibrary()
             let docPath = CommandLine.arguments[importDocIndex + 1]
             Task { @MainActor in
                 await self.openOrImportFile(url: URL(fileURLWithPath: docPath), attachToTopic: false)
             }
         } else if let defaultLib = LibraryManager.shared.defaultLibrary, !defaultLib.isBuiltIn {
+            isOpeningDatabase = true
             Task { @MainActor in
-                await self.openMarginNoteBackup(at: URL(fileURLWithPath: defaultLib.path), startupLibrary: defaultLib)
+                await self.openMarginNoteBackup(at: URL(fileURLWithPath: defaultLib.path), startupLibrary: defaultLib, alreadyOpening: true)
             }
+        } else {
+            reloadLibrary()
         }
 
         let center = NotificationCenter.default
@@ -1249,54 +1254,36 @@ final class AppModel: ObservableObject {
         }.value
     }
 
-    func openMarginNoteBackup(at requestedURL: URL, startupLibrary: LibraryEntry? = nil) async {
-        guard !isImportingMarginNote, !isOpeningDatabase else { return }
-        isOpeningDatabase = true
-        databaseOpeningStatus = "Inspecting backup..."
-        defer {
-            isOpeningDatabase = false
-            if let link = pendingZettel {
-                pendingZettel = nil
-                handleDeepLink(link)
-            }
-        }
+    private enum BackupProbeResult: Sendable {
+        case notFound
+        case noSQLiteFound(String)
+        case plainMarginGraphSQLite(URL)
+        case backup(backupDir: URL, sqliteURL: URL, isRestoredLibrary: Bool, useURLAsSidecar: Bool, sourceURL: URL)
+    }
 
-        flushPendingPositions()
-
+    private nonisolated static func probeBackupLocation(requestedURL: URL, fallbackWorkingFolderPath: String?) -> BackupProbeResult {
         let fileManager = FileManager.default
-        let location = await Task.detached(priority: .userInitiated) { () -> (URL, Bool)? in
-            let fileManager = FileManager.default
-            var isDirectory: ObjCBool = false
-            if fileManager.fileExists(atPath: requestedURL.path, isDirectory: &isDirectory) {
-                return (requestedURL, isDirectory.boolValue)
-            }
-            if let fallback = startupLibrary?.workingFolderPath, !fallback.isEmpty,
-               fileManager.fileExists(atPath: fallback, isDirectory: &isDirectory) {
-                return (URL(fileURLWithPath: fallback), isDirectory.boolValue)
-            }
-            return nil
-        }.value
-        guard let (url, isDirectory) = location else {
-            if startupLibrary == nil { databaseErrorMessage = "File or folder not found at \(requestedURL.path)" }
-            return
+        var isDirectoryObjC: ObjCBool = false
+        let url: URL
+        if fileManager.fileExists(atPath: requestedURL.path, isDirectory: &isDirectoryObjC) {
+            url = requestedURL
+        } else if let fallback = fallbackWorkingFolderPath, !fallback.isEmpty,
+                  fileManager.fileExists(atPath: fallback, isDirectory: &isDirectoryObjC) {
+            url = URL(fileURLWithPath: fallback)
+        } else {
+            return .notFound
         }
+        let isDirectory = isDirectoryObjC.boolValue
 
-        let backupDir: URL
-        let sqliteURL: URL
-
-        let companionURL: URL?
-        var isRestoredLibrary = false
         if isDirectory {
-            // Check if this directory is actually a sidecar working folder with a companion .marginbackupall
             let companion1 = url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + ".marginbackupall")
             let companion2 = url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + ".marginpkg")
-            let comp = fileManager.fileExists(atPath: companion1.path) ? companion1 : (fileManager.fileExists(atPath: companion2.path) ? companion2 : nil)
-            companionURL = comp
+            let companion = fileManager.fileExists(atPath: companion1.path) ? companion1 : (fileManager.fileExists(atPath: companion2.path) ? companion2 : nil)
 
-            if let companion = comp {
-                backupDir = companion
+            if let companion {
                 let cand1 = companion.appendingPathComponent("MarginNotes.sqlite")
                 let cand2 = companion.appendingPathComponent("MarginNotes.marginnotes")
+                let sqliteURL: URL
                 if fileManager.fileExists(atPath: cand1.path) {
                     sqliteURL = cand1
                 } else if fileManager.fileExists(atPath: cand2.path) {
@@ -1310,86 +1297,79 @@ final class AppModel: ObservableObject {
                 } else {
                     sqliteURL = companion.appendingPathComponent("MarginNotes.sqlite")
                 }
-            } else {
-                backupDir = url
-                let cand1 = url.appendingPathComponent("MarginNotes.sqlite")
-                let cand2 = url.appendingPathComponent("MarginNotes.marginnotes")
-                if let catalog = LibraryManager.restoredCatalog(in: url) {
-                    isRestoredLibrary = true
-                    sqliteURL = catalog
-                } else if fileManager.fileExists(atPath: cand1.path) {
-                    sqliteURL = cand1
-                } else if fileManager.fileExists(atPath: cand2.path) {
-                    sqliteURL = cand2
-                } else if let items = try? fileManager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil),
-                          let found = items.first(where: {
-                              let name = $0.lastPathComponent
-                              return !name.hasPrefix(".") && ["sqlite", "marginnotes"].contains($0.pathExtension.lowercased())
-                          }) {
-                    sqliteURL = found
-                } else {
-                    databaseErrorMessage = "No SQLite database found inside \(url.lastPathComponent)"
-                    return
-                }
+                return .backup(backupDir: companion, sqliteURL: sqliteURL, isRestoredLibrary: false,
+                               useURLAsSidecar: url.pathExtension.isEmpty, sourceURL: url)
             }
-        } else {
-            companionURL = nil
-            if url.lastPathComponent.lowercased().contains("marginnotes") {
-                backupDir = url.deletingLastPathComponent()
-                sqliteURL = url
-            } else if url.pathExtension.lowercased() == "sqlite" {
-                let isMN = await Task.detached(priority: .userInitiated) {
-                    var handle: OpaquePointer?
-                    defer { sqlite3_close(handle) }
-                    let uri = url.absoluteString + "?immutable=1"
-                    guard sqlite3_open_v2(uri, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else {
-                        return false
-                    }
-                    var statement: OpaquePointer?
-                    defer { sqlite3_finalize(statement) }
-                    return sqlite3_prepare_v2(handle, "SELECT 1 FROM ZTOPIC LIMIT 1", -1, &statement, nil) == SQLITE_OK
-                }.value
-                if !isMN {
-                    do {
-                        let (newDb, catalog) = try await Self.openCatalog(at: url)
-                        self.database = newDb
-                        self.mediaStorage.configureFallbacks(workingDatabase: url, documents: catalog.documents)
-                        self.activeDatabaseName = url.lastPathComponent
-                        self.activeDatabaseURL = url
-                        self.externalLibraryDirectory = url.deletingLastPathComponent()
-                        self.isExternalDatabase = true
-                        saveRecentDatabase(path: url.path)
-                        resetWorkspaceForNewDatabase()
-                        updateLibrary(from: catalog)
-                        return
-                    } catch {
-                        databaseErrorMessage = "Failed to open SQLite database: \(error.localizedDescription)"
-                        return
-                    }
-                }
-                backupDir = url.deletingLastPathComponent()
-                sqliteURL = url
-            } else {
-                backupDir = url.deletingLastPathComponent()
-                sqliteURL = url
+
+            let cand1 = url.appendingPathComponent("MarginNotes.sqlite")
+            let cand2 = url.appendingPathComponent("MarginNotes.marginnotes")
+            if let catalog = LibraryManager.restoredCatalog(in: url) {
+                return .backup(backupDir: url, sqliteURL: catalog, isRestoredLibrary: true,
+                               useURLAsSidecar: true, sourceURL: url)
             }
+            let sqliteURL: URL
+            if fileManager.fileExists(atPath: cand1.path) {
+                sqliteURL = cand1
+            } else if fileManager.fileExists(atPath: cand2.path) {
+                sqliteURL = cand2
+            } else if let items = try? fileManager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil),
+                      let found = items.first(where: {
+                          let name = $0.lastPathComponent
+                          return !name.hasPrefix(".") && ["sqlite", "marginnotes"].contains($0.pathExtension.lowercased())
+                      }) {
+                sqliteURL = found
+            } else {
+                return .noSQLiteFound(url.lastPathComponent)
+            }
+            return .backup(backupDir: url, sqliteURL: sqliteURL, isRestoredLibrary: false,
+                           useURLAsSidecar: false, sourceURL: url)
         }
 
-        let libManager = LibraryManager.shared
-        let entry = libManager.addOrUpdateLibrary(path: backupDir.path)
-        let alias = entry.alias
+        if url.lastPathComponent.lowercased().contains("marginnotes") {
+            return .backup(backupDir: url.deletingLastPathComponent(), sqliteURL: url, isRestoredLibrary: false,
+                           useURLAsSidecar: false, sourceURL: url)
+        }
+        if url.pathExtension.lowercased() == "sqlite" {
+            var handle: OpaquePointer?
+            defer { sqlite3_close(handle) }
+            let uri = url.absoluteString + "?immutable=1"
+            let isMN: Bool
+            if sqlite3_open_v2(uri, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK {
+                var statement: OpaquePointer?
+                defer { sqlite3_finalize(statement) }
+                isMN = sqlite3_prepare_v2(handle, "SELECT 1 FROM ZTOPIC LIMIT 1", -1, &statement, nil) == SQLITE_OK
+            } else {
+                isMN = false
+            }
+            if !isMN { return .plainMarginGraphSQLite(url) }
+        }
+        return .backup(backupDir: url.deletingLastPathComponent(), sqliteURL: url, isRestoredLibrary: false,
+                       useURLAsSidecar: false, sourceURL: url)
+    }
 
-        // Resolve sidecar working folder next to backup file (named after alias or backup bundle)
+    private struct ResolvedStorageTarget: Sendable {
         let sidecarFolderURL: URL
-        if isRestoredLibrary || (isDirectory && url.pathExtension.isEmpty && companionURL != nil) {
-            sidecarFolderURL = url
-        } else {
-            sidecarFolderURL = LibraryManager.resolveSidecarFolderURL(for: backupDir, alias: alias)
-        }
+        let targetDbURL: URL
+        let legacyCacheDbURL: URL
+        let mediaDir: URL
+        let targetExists: Bool
+        let legacyExists: Bool
+        let mediaDirExists: Bool
+    }
+
+    private nonisolated static func prepareStorageTarget(
+        backupDir: URL,
+        sourceURL: URL,
+        alias: String?,
+        useURLAsSidecar: Bool
+    ) -> ResolvedStorageTarget {
+        let fileManager = FileManager.default
+        let sidecarFolderURL = useURLAsSidecar
+            ? sourceURL
+            : LibraryManager.resolveSidecarFolderURL(for: backupDir, alias: alias)
         try? fileManager.createDirectory(at: sidecarFolderURL, withIntermediateDirectories: true)
 
         let workingDbURL = sidecarFolderURL.appendingPathComponent("MarginGraph.sqlite")
-
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let extDatabasesDir = appSupport.appendingPathComponent("MarginGraph/ExternalDatabases", isDirectory: true)
         try? fileManager.createDirectory(at: extDatabasesDir, withIntermediateDirectories: true)
@@ -1404,7 +1384,6 @@ final class AppModel: ObservableObject {
         let targetDbURL: URL
         if fileManager.fileExists(atPath: workingDbURL.path) || fileManager.isWritableFile(atPath: sidecarFolderURL.path) {
             targetDbURL = workingDbURL
-            // If legacy cache exists but workingDbURL does not, migrate into sidecar folder
             if !fileManager.fileExists(atPath: workingDbURL.path) && fileManager.fileExists(atPath: legacyCacheDbURL.path) {
                 if Database.isNetworkVolume(url: sidecarFolderURL) {
                     if let localDb = try? Database(url: legacyCacheDbURL) {
@@ -1415,23 +1394,107 @@ final class AppModel: ObservableObject {
                 try? fileManager.copyItem(at: legacyCacheDbURL, to: workingDbURL)
             }
         } else {
-            // Fallback to Application Support cache if sidecar parent is not writable
             targetDbURL = legacyCacheDbURL
         }
 
         let mediaDir = backupDir.appendingPathComponent("MarginNotes.sqlite.files")
+        return ResolvedStorageTarget(
+            sidecarFolderURL: sidecarFolderURL,
+            targetDbURL: targetDbURL,
+            legacyCacheDbURL: legacyCacheDbURL,
+            mediaDir: mediaDir,
+            targetExists: fileManager.fileExists(atPath: targetDbURL.path),
+            legacyExists: fileManager.fileExists(atPath: legacyCacheDbURL.path),
+            mediaDirExists: fileManager.fileExists(atPath: mediaDir.path)
+        )
+    }
+
+    func openMarginNoteBackup(at requestedURL: URL, startupLibrary: LibraryEntry? = nil, alreadyOpening: Bool = false) async {
+        guard !isImportingMarginNote, alreadyOpening || !isOpeningDatabase else { return }
+        isOpeningDatabase = true
+        databaseOpeningStatus = ""
+        var openedExternal = false
+        defer {
+            isOpeningDatabase = false
+            isShowingDatabaseOpeningModal = false
+            databaseOpeningStatus = ""
+            if alreadyOpening && !openedExternal && !isExternalDatabase {
+                reloadLibrary()
+            }
+            if let link = pendingZettel {
+                pendingZettel = nil
+                handleDeepLink(link)
+            }
+        }
+
+        flushPendingPositions()
+
+        let fallbackWorkingFolderPath = startupLibrary?.workingFolderPath
+        let probe = await Task.detached(priority: .userInitiated) {
+            Self.probeBackupLocation(requestedURL: requestedURL, fallbackWorkingFolderPath: fallbackWorkingFolderPath)
+        }.value
+
+        let backupDir: URL
+        let sqliteURL: URL
+        let isRestoredLibrary: Bool
+        let useURLAsSidecar: Bool
+        let sourceURL: URL
+
+        switch probe {
+        case .notFound:
+            if startupLibrary == nil { databaseErrorMessage = "File or folder not found at \(requestedURL.path)" }
+            return
+        case .noSQLiteFound(let folderName):
+            databaseErrorMessage = "No SQLite database found inside \(folderName)"
+            return
+        case .plainMarginGraphSQLite(let url):
+            do {
+                let (newDb, catalog) = try await Self.openCatalog(at: url)
+                self.database = newDb
+                self.mediaStorage.configureFallbacks(workingDatabase: url, documents: catalog.documents)
+                self.activeDatabaseName = url.lastPathComponent
+                self.activeDatabaseURL = url
+                self.externalLibraryDirectory = url.deletingLastPathComponent()
+                self.isExternalDatabase = true
+                openedExternal = true
+                saveRecentDatabase(path: url.path)
+                resetWorkspaceForNewDatabase()
+                updateLibrary(from: catalog)
+            } catch {
+                databaseErrorMessage = "Failed to open SQLite database: \(error.localizedDescription)"
+            }
+            return
+        case .backup(let dir, let dbURL, let restored, let urlAsSidecar, let resolvedURL):
+            backupDir = dir
+            sqliteURL = dbURL
+            isRestoredLibrary = restored
+            useURLAsSidecar = urlAsSidecar
+            sourceURL = resolvedURL
+        }
+
+        let libManager = LibraryManager.shared
+        let entry = libManager.addOrUpdateLibrary(path: backupDir.path)
+        let alias = entry.alias
+
+        let storage = await Task.detached(priority: .userInitiated) {
+            Self.prepareStorageTarget(backupDir: backupDir, sourceURL: sourceURL, alias: alias, useURLAsSidecar: useURLAsSidecar)
+        }.value
+
+        let sidecarFolderURL = storage.sidecarFolderURL
+        let targetDbURL = storage.targetDbURL
+        let legacyCacheDbURL = storage.legacyCacheDbURL
+        let mediaDir = storage.mediaDir
 
         do {
             let newDb: Database
             var actualDbURL = targetDbURL
-            if fileManager.fileExists(atPath: targetDbURL.path) {
-                databaseOpeningStatus = "Opening cached database..."
+            if storage.targetExists {
                 let catalog: LibraryCatalog
                 do {
                     (newDb, catalog) = try await Self.openCatalog(at: targetDbURL)
                 } catch {
                     // Fallback to local cache if opening sidecar on external/network volume fails
-                    if !isRestoredLibrary && targetDbURL != legacyCacheDbURL && fileManager.fileExists(atPath: legacyCacheDbURL.path) {
+                    if !isRestoredLibrary && targetDbURL != legacyCacheDbURL && storage.legacyExists {
                         print("Warning: failed to open sidecar database at \(targetDbURL.path): \(error). Falling back to local cache.")
                         actualDbURL = legacyCacheDbURL
                         (newDb, catalog) = try await Self.openCatalog(at: legacyCacheDbURL)
@@ -1441,7 +1504,7 @@ final class AppModel: ObservableObject {
                 }
 
                 self.mediaStorage.configureFallbacks(workingDatabase: actualDbURL,
-                    backupDirectories: fileManager.fileExists(atPath: mediaDir.path) ? [mediaDir] : [],
+                    backupDirectories: storage.mediaDirExists ? [mediaDir] : [],
                     backupDatabase: sqliteURL)
 
                 self.database = newDb
@@ -1449,6 +1512,7 @@ final class AppModel: ObservableObject {
                 self.activeDatabaseURL = backupDir
                 self.externalLibraryDirectory = sidecarFolderURL
                 self.isExternalDatabase = true
+                openedExternal = true
                 libManager.updateWorkingFolderPath(id: entry.id, workingFolderPath: actualDbURL.deletingLastPathComponent().path)
                 libManager.touchLastOpened(path: backupDir.path)
                 saveRecentDatabase(path: backupDir.path)
@@ -1456,7 +1520,6 @@ final class AppModel: ObservableObject {
                 resetWorkspaceForNewDatabase()
                 updateLibrary(from: catalog)
 
-                // Dismiss opening modal immediately so the UI is active and responsive without delay
                 isOpeningDatabase = false
 
                 // Opening a restored folder must preserve the same catalog as
@@ -1473,6 +1536,7 @@ final class AppModel: ObservableObject {
                 }
                 return
             } else {
+                isShowingDatabaseOpeningModal = true
                 databaseOpeningStatus = "Reading MarginNote database..."
                 var createdDb: Database?
                 var initError: Error?
@@ -1482,7 +1546,7 @@ final class AppModel: ObservableObject {
                     }.value
                 } catch {
                     initError = error
-                    if targetDbURL != legacyCacheDbURL && fileManager.fileExists(atPath: legacyCacheDbURL.path) {
+                    if targetDbURL != legacyCacheDbURL && storage.legacyExists {
                         print("Warning: failed to create sidecar database at \(targetDbURL.path): \(error). Falling back to local cache.")
                         actualDbURL = legacyCacheDbURL
                         createdDb = try? await Task.detached(priority: .userInitiated) {
@@ -1511,7 +1575,7 @@ final class AppModel: ObservableObject {
             }
 
             self.mediaStorage.configureFallbacks(workingDatabase: actualDbURL,
-                backupDirectories: fileManager.fileExists(atPath: mediaDir.path) ? [mediaDir] : [],
+                backupDirectories: storage.mediaDirExists ? [mediaDir] : [],
                 backupDatabase: sqliteURL)
 
             self.database = newDb
@@ -1519,6 +1583,7 @@ final class AppModel: ObservableObject {
             self.activeDatabaseURL = backupDir
             self.externalLibraryDirectory = sidecarFolderURL
             self.isExternalDatabase = true
+            openedExternal = true
             libManager.updateWorkingFolderPath(id: entry.id, workingFolderPath: actualDbURL.deletingLastPathComponent().path)
             libManager.touchLastOpened(path: backupDir.path)
             saveRecentDatabase(path: backupDir.path)
@@ -4409,7 +4474,7 @@ struct MarginGraphApp: App {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                if model.isOpeningDatabase || model.isImportingMarginNote || model.isExportingDocument || model.isExportingOrg || model.pdfUpdateStatus != nil {
+                if model.isShowingDatabaseOpeningModal || model.isImportingMarginNote || model.isExportingDocument || model.isExportingOrg || model.pdfUpdateStatus != nil {
                     ZStack {
                         Color.black.opacity(0.35)
                             .ignoresSafeArea()
