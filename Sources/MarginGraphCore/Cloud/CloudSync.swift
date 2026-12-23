@@ -168,8 +168,9 @@ actor CloudSync {
         let localVault = state.selected.contains(.zettelVault) &&
             (remote[.zettelVault] == nil || FileManager.default.fileExists(atPath: baseURL(.zettelVault).path))
         var local = try library.catalog(includeEmptyVault: localVault)
-        // An intentionally skipped document has no version for other devices to download.
-        for id in local.keys where id.kind == .folder {
+        // Excluded children that have no cloud version (stopped or cloud-deleted)
+        // must not stay attached to parent folders, documents, or decks.
+        for id in local.keys where id.kind == .folder || id.kind == .document || id.kind == .deck {
             local[id]?.includes.removeAll { state.excluded.contains($0) && remote[$0] == nil }
         }
         return local
@@ -508,15 +509,27 @@ actor CloudSync {
                     }
                 }
             }
+            // Detach deleted entries from remaining remote parent include lists
+            // so parent documents/folders stop listing them immediately.
+            var affectedParents = Set<CloudID>()
+            for key in remote.keys where !removed.contains(key) {
+                if var entry = remote[key], entry.includes.contains(where: { removed.contains($0) }) {
+                    entry.includes.removeAll { removed.contains($0) }
+                    remote[key] = entry
+                    affectedParents.insert(key)
+                }
+            }
             for id in removed {
                 state.selected.remove(id)
                 state.excluded.insert(id)
                 state.downloaded.remove(id)
                 state.verified.remove(id)
+                state.pendingUploads?.remove(id)
                 state.remote.removeValue(forKey: id)
                 baseCache.removeValue(forKey: id)
                 try? FileManager.default.removeItem(at: baseURL(id))
             }
+            state.verified.subtract(affectedParents)
             state.remote = remote
             state.remoteRevs = revs
             try save()
@@ -686,18 +699,22 @@ actor CloudSync {
         var processed = Set<CloudID>()
         var tombstonedLocally = Set<CloudID>()
         // Respect remote cloud deletions unless the user explicitly chose to re-sync this root.
-        for id in expanded where tombstones[id] != nil && roots?.contains(id) != true {
+        let tracked = expanded.union(state.selected).union(state.verified).union(state.downloaded)
+        for id in tracked where tombstones[id] != nil && roots?.contains(id) != true {
             tombstonedLocally.insert(id)
         }
+        let deletedLocally: Set<CloudID>
         if !tombstonedLocally.isEmpty {
-            for id in tombstonedLocally {
-                state.selected.remove(id)
-                state.verified.remove(id)
-                state.downloaded.remove(id)
-                own.removeValue(forKey: id)
-                baseCache.removeValue(forKey: id)
-                try? FileManager.default.removeItem(at: baseURL(id))
+            deletedLocally = try applyRemoteTombstones(tombstonedLocally, local: local)
+            for id in tombstonedLocally { own.removeValue(forKey: id) }
+            for key in remote.keys {
+                remote[key]?.includes.removeAll { tombstonedLocally.contains($0) }
             }
+            for key in graph.keys {
+                graph[key]?.includes.removeAll { tombstonedLocally.contains($0) }
+            }
+        } else {
+            deletedLocally = []
         }
         var prechecked: [CloudID: PrecheckedItem] = [:]
         if expanded.count > 8 {
@@ -941,11 +958,11 @@ actor CloudSync {
         }
         try save()
         var result = try overview()
-        result.changed = !updates.isEmpty
+        result.changed = !updates.isEmpty || !deletedLocally.isEmpty
         result.refreshedZettel = updates.contains { $0.id == .zettelVault }
         result.refreshedNotebooks = Set(updates.compactMap {
             $0.id.kind == .notebook && !$0.topicOnly ? $0.id.uuid : nil
-        })
+        }).union(deletedLocally.compactMap { $0.kind == .notebook ? $0.uuid : nil })
         return result
     }
 
@@ -1080,7 +1097,7 @@ actor CloudSync {
             }
         }
 
-        let local = try localCatalog(remote: remote)
+        var local = try localCatalog(remote: remote)
         var graph = remote.merging(local) { there, here in
             var merged = here
             merged.includes = Array(Set(there.includes + here.includes)).sorted()
@@ -1096,17 +1113,28 @@ actor CloudSync {
         let expanded = CloudOverview.expand(targetRoots, in: graph, skipping: state.excluded)
 
         var tombstonedLocally = Set<CloudID>()
-        for id in expanded where tombstones[id] != nil && roots?.contains(id) != true {
+        let tracked = expanded.union(state.selected).union(state.verified).union(state.downloaded)
+        for id in tracked where tombstones[id] != nil && roots?.contains(id) != true {
             tombstonedLocally.insert(id)
         }
+        var deletedLocally = Set<CloudID>()
         if !tombstonedLocally.isEmpty {
-            for id in tombstonedLocally {
-                state.selected.remove(id)
-                state.verified.remove(id)
-                state.downloaded.remove(id)
-                state.pendingUploads?.remove(id)
-                baseCache.removeValue(forKey: id)
-                try? FileManager.default.removeItem(at: baseURL(id))
+            deletedLocally = try applyRemoteTombstones(tombstonedLocally, local: local)
+            for key in remote.keys {
+                remote[key]?.includes.removeAll { tombstonedLocally.contains($0) }
+            }
+            if !deletedLocally.isEmpty {
+                local = try localCatalog(remote: remote)
+            } else {
+                for key in local.keys where key.kind == .folder || key.kind == .document || key.kind == .deck {
+                    local[key]?.includes.removeAll { tombstonedLocally.contains($0) && remote[$0] == nil }
+                }
+            }
+            graph = remote.merging(local) { there, here in
+                var merged = here
+                merged.includes = Array(Set(there.includes + here.includes)).sorted()
+                merged.marginNoteBackupID = here.verifiedBackupID ?? there.verifiedBackupID
+                return merged
             }
         }
 
@@ -1139,7 +1167,10 @@ actor CloudSync {
                 try? library.db.pruneCloudDirty(through: dirty.latestSeq)
             }
             try save()
-            return try overview()
+            var result = try overview()
+            result.changed = !deletedLocally.isEmpty
+            result.refreshedNotebooks = Set(deletedLocally.compactMap { $0.kind == .notebook ? $0.uuid : nil })
+            return result
         }
 
         total = workSet.count
@@ -1223,6 +1254,15 @@ actor CloudSync {
                 }
             }
 
+            if remoteDoc?.entry.deleted == true && roots?.contains(id) != true {
+                tombstonedLocally.insert(id)
+                deletedLocally.formUnion(try applyRemoteTombstones([id], local: local))
+                for key in remote.keys { remote[key]?.includes.removeAll { $0 == id } }
+                for key in graph.keys { graph[key]?.includes.removeAll { $0 == id } }
+                completed += 1
+                continue
+            }
+
             var peerChanges: [Data] = []
             var seen = known
             if let doc = remoteDoc, doc.entry.deleted != true, let bytes = doc.automergeBytes {
@@ -1266,7 +1306,8 @@ actor CloudSync {
             }
 
             var entry = try updatedEntry(from: merged.record, base: item, id: id)
-            let needsWrite = merged.upload || base?.pending == true || !hasRemoteVersion || (remoteDoc?.entry.deleted == true)
+            let revivingTombstone = remoteDoc?.entry.deleted == true && roots?.contains(id) == true
+            let needsWrite = merged.upload || base?.pending == true || !hasRemoteVersion || revivingTombstone
             var next = MergeBase(
                 bytes: merged.bytes,
                 baseline: projection ?? merged.record,
@@ -1275,6 +1316,7 @@ actor CloudSync {
                 stamps: snapshot?.stamps
             )
 
+            var abortedByRemoteDelete = false
             if needsWrite {
                 var currentRev = revs[id] ?? remoteDoc?.rev
                 var attempt = 0
@@ -1317,6 +1359,15 @@ actor CloudSync {
                             remote[id] = latest.entry
                         } else {
                             tombstones[id] = latest.entry.generation
+                            remote.removeValue(forKey: id)
+                            if roots?.contains(id) != true {
+                                tombstonedLocally.insert(id)
+                                deletedLocally.formUnion(try applyRemoteTombstones([id], local: local))
+                                for key in remote.keys { remote[key]?.includes.removeAll { $0 == id } }
+                                for key in graph.keys { graph[key]?.includes.removeAll { $0 == id } }
+                                abortedByRemoteDelete = true
+                                break
+                            }
                         }
                         var latestItem = entry
                         latestItem.includes = Array(Set(latest.entry.includes + entry.includes)).sorted()
@@ -1340,6 +1391,10 @@ actor CloudSync {
                 }
             }
 
+            if abortedByRemoteDelete {
+                completed += 1
+                continue
+            }
             graph[id] = entry
             for child in entry.includes where !processed.contains(child) && !state.excluded.contains(child) && !tombstonedLocally.contains(child) {
                 if !state.verified.contains(child) || remoteChangedIDs.contains(child) || dirty.ids.contains(child) || roots != nil {
@@ -1461,12 +1516,123 @@ actor CloudSync {
         }
         try save()
         var result = try overview()
-        result.changed = !updates.isEmpty
+        result.changed = !updates.isEmpty || !deletedLocally.isEmpty
         result.refreshedZettel = updates.contains { $0.id == .zettelVault }
         result.refreshedNotebooks = Set(updates.compactMap {
             $0.id.kind == .notebook && !$0.topicOnly ? $0.id.uuid : nil
-        })
+        }).union(deletedLocally.compactMap { $0.kind == .notebook ? $0.uuid : nil })
         return result
+    }
+
+    /// Applies remote cloud deletions (`deleted: true` tombstones) safely:
+    /// 1. Unsubscribes and excludes every tombstoned item so it can never be
+    ///    re-expanded from a parent document or resurrected back to the cloud.
+    /// 2. Deletes the local copy cleanly only when it was previously synced with
+    ///    no unsynced local edits (`snapshot.record == base.baseline`), is not a
+    ///    Zettel vault or bibliography, is not referenced by local Zettel notes,
+    ///    and (for documents) has no surviving non-tombstoned local notebooks.
+    private func applyRemoteTombstones(
+        _ ids: Set<CloudID>,
+        local: [CloudID: CloudEntry]
+    ) throws -> Set<CloudID> {
+        guard !ids.isEmpty else { return [] }
+        let referencedNotebooks = ids.contains(where: { $0.kind == .notebook })
+            ? ((try? library.notebooksReferencedByNotes()) ?? [])
+            : []
+        var cleanBases: [CloudID: MergeBase] = [:]
+        var candidates = Set<CloudID>()
+        for id in ids {
+            guard id.kind != .zettel, id.kind != .bibliography else { continue }
+            if id.kind == .notebook && referencedNotebooks.contains(id) { continue }
+            guard local[id] != nil, let original = try? base(id) else { continue }
+            if id.kind == .document {
+                let survivingNotebooks = local[id]?.includes.filter {
+                    $0.kind == .notebook && !ids.contains($0)
+                } ?? []
+                if !survivingNotebooks.isEmpty { continue }
+            }
+            guard let snapshot = try? library.capture(id, catalog: local),
+                  snapshot.record == original.baseline else { continue }
+            cleanBases[id] = original
+            candidates.insert(id)
+        }
+
+        var deletedLocally = Set<CloudID>()
+        var retired: [URL] = []
+        if !candidates.isEmpty {
+            try library.db.transaction(immediate: true) {
+                let preSeq = try library.db.currentDirtySeq()
+                let now = try localCatalog(remote: state.remote)
+                let stillReferenced = candidates.contains(where: { $0.kind == .notebook })
+                    ? ((try? library.notebooksReferencedByNotes()) ?? [])
+                    : []
+                let order: [CloudKind] = [.notebook, .deck, .document, .folder]
+                for kind in order {
+                    for key in candidates.filter({ $0.kind == kind }).sorted() {
+                        if kind == .notebook && stillReferenced.contains(key) { continue }
+                        guard let original = cleanBases[key],
+                              let snapshot = try? library.capture(key, catalog: now, inTransaction: true),
+                              snapshot.record == original.baseline else { continue }
+                        switch kind {
+                        case .notebook:
+                            try library.db.deleteTopic(id: key.uuid)
+                            deletedLocally.insert(key)
+                        case .deck:
+                            try library.db.deleteDeck(id: key.uuid)
+                            deletedLocally.insert(key)
+                        case .document:
+                            guard let book = try library.db.allDocuments().first(where: { CloudID.book($0) == key }) else { continue }
+                            let surviving = now[key]?.includes.filter {
+                                $0.kind == .notebook && !deletedLocally.contains($0) && !candidates.contains($0)
+                            } ?? []
+                            guard surviving.isEmpty else { continue }
+                            for path in library.downloadPaths(book) {
+                                #if os(iOS)
+                                guard path.deletingLastPathComponent().standardizedFileURL == library.root.standardizedFileURL,
+                                      path.lastPathComponent.hasPrefix(book.id.uuidString) else { continue }
+                                #else
+                                let owned = library.storage.appendingPathComponent("Downloads").appendingPathComponent(book.id.uuidString)
+                                guard path.resolvingSymlinksInPath().path.hasPrefix(owned.resolvingSymlinksInPath().path + "/") else { continue }
+                                #endif
+                                retired.append(path)
+                            }
+                            try library.db.deleteAllBookmarks(for: book.md5)
+                            try library.db.withStatement("DELETE FROM documents WHERE id=?") { s in
+                                library.db.bind(book.id.uuidString, to: 1, in: s)
+                                try library.db.requireDone(s)
+                            }
+                            deletedLocally.insert(key)
+                        case .folder:
+                            try library.db.deleteFolder(id: key.uuid)
+                            deletedLocally.insert(key)
+                        case .zettel, .bibliography:
+                            break
+                        }
+                    }
+                }
+                if !retired.isEmpty {
+                    let retained = Set(try library.db.allDocuments().flatMap { book in
+                        library.downloadPaths(book).map(\.standardizedFileURL)
+                    })
+                    retired = Array(Set(retired)).filter { !retained.contains($0.standardizedFileURL) }
+                }
+                let postSeq = try library.db.currentDirtySeq()
+                try library.db.deleteCloudDirty(after: preSeq, through: postSeq)
+            }
+        }
+
+        for id in ids {
+            state.selected.remove(id)
+            state.excluded.insert(id)
+            state.verified.remove(id)
+            state.downloaded.remove(id)
+            state.pendingUploads?.remove(id)
+            state.remote.removeValue(forKey: id)
+            baseCache.removeValue(forKey: id)
+            try? FileManager.default.removeItem(at: baseURL(id))
+        }
+        for url in retired { try? FileManager.default.removeItem(at: url) }
+        return deletedLocally
     }
 }
 

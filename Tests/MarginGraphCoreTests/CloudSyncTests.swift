@@ -2336,4 +2336,118 @@ extension CloudSyncTests {
         let preferred = try ipad.db.preferredTopic(for: restoredBook, topics: restoredTopics)
         XCTAssertEqual(preferred?.id, topic.id)
     }
+
+    func testPeerCloudDeleteOfLinkedNotebookRemovesFromMacAndNeverResurrectsAcrossSyncs() async throws {
+        let mac = try fixture()
+        let ipad = try fixture()
+        let server = MemoryCouchS3()
+
+        let book = try addBook("Screenplay 2nd Edition", to: mac)
+        let keepTopic = Topic(title: "Screenplay, 2nd Edition", bookMD5List: [book.md5])
+        let dupTopic = Topic(title: "Screenplay 2nd Edition", bookMD5List: [book.md5])
+        try mac.db.insertTopic(keepTopic)
+        try mac.db.insertTopic(dupTopic)
+        try mac.db.insertCard(NoteCard(topicId: keepTopic.id, bookMD5: book.md5, title: "Original note", highlightText: "Keep"))
+        try mac.db.insertCard(NoteCard(topicId: dupTopic.id, bookMD5: book.md5, title: "Duplicate note", highlightText: "Drop"))
+
+        let bookID = CloudID.book(book)
+        let keepID = CloudID(.notebook, keepTopic.id)
+        let dupID = CloudID(.notebook, dupTopic.id)
+
+        let macSync = try CloudSync(library: mac, transport: server)
+        try await macSync.select(bookID)
+        _ = try await macSync.sync()
+
+        let ipadSync = try CloudSync(library: ipad, transport: server)
+        try await ipadSync.select(bookID)
+        let ipadInitial = try await ipadSync.sync()
+        XCTAssertTrue(ipadInitial.verified.contains(keepID))
+        XCTAssertTrue(ipadInitial.verified.contains(dupID))
+        XCTAssertEqual(try ipad.db.allTopics().count, 2)
+
+        // Delete the duplicate notebook locally and from cloud on iPad.
+        try ipad.db.deleteTopic(id: dupTopic.id)
+        let ipadAfterDelete = try await ipadSync.deleteFromCloud([dupID])
+        XCTAssertNil(ipadAfterDelete.remote[dupID])
+        XCTAssertEqual(ipadAfterDelete.remote[bookID]?.includes, [keepID])
+
+        // Sync iPad so the parent document's updated include list is also published.
+        _ = try await ipadSync.sync()
+
+        // Mac sync #1 observes the tombstone, removes the clean duplicate locally,
+        // excludes it from sync, and lists only one notebook under the document.
+        let mac1 = try await macSync.sync()
+        XCTAssertTrue(mac1.changed)
+        XCTAssertTrue(mac1.refreshedNotebooks.contains(dupTopic.id))
+        XCTAssertNil(mac1.remote[dupID])
+        XCTAssertFalse(mac1.active.contains(dupID))
+        XCTAssertEqual(try mac.db.allTopics().map(\.id), [keepTopic.id])
+        XCTAssertEqual(mac1.all[bookID]?.includes, [keepID])
+        let macRows = mac1.catalogRows(filter: 0, search: "")
+        let macBookRow = try XCTUnwrap(macRows.first { $0.id == bookID })
+        XCTAssertEqual(macBookRow.notebooks.map(\.id), [keepID])
+
+        // Mac sync #2 and #3 must NEVER resurrect the deleted duplicate notebook back to CouchDB.
+        let mac2 = try await macSync.sync()
+        let mac3 = try await macSync.sync()
+        XCTAssertNil(mac2.remote[dupID])
+        XCTAssertNil(mac3.remote[dupID])
+        XCTAssertFalse(mac3.active.contains(dupID))
+
+        // iPad syncs again and must NOT see a resurrected standalone Cloud-only duplicate notebook.
+        let ipadFinal = try await ipadSync.sync()
+        XCTAssertNil(ipadFinal.remote[dupID])
+        let ipadRows = ipadFinal.catalogRows(filter: 0, search: "")
+        XCTAssertFalse(ipadRows.contains { $0.id == dupID })
+        let ipadBookRow = try XCTUnwrap(ipadRows.first { $0.id == bookID })
+        XCTAssertEqual(ipadBookRow.notebooks.map(\.id), [keepID])
+    }
+
+    func testPeerCloudDeletePreservesUnsyncedLocalEditsWithoutResurrection() async throws {
+        let mac = try fixture()
+        let ipad = try fixture()
+        let server = MemoryCouchS3()
+
+        let book = try addBook("Screenplay 2nd Edition", to: mac)
+        let keepTopic = Topic(title: "Screenplay, 2nd Edition", bookMD5List: [book.md5])
+        let dupTopic = Topic(title: "Screenplay 2nd Edition", bookMD5List: [book.md5])
+        try mac.db.insertTopic(keepTopic)
+        try mac.db.insertTopic(dupTopic)
+        var dupCard = NoteCard(topicId: dupTopic.id, bookMD5: book.md5, title: "Draft note", highlightText: "Before")
+        try mac.db.insertCard(dupCard)
+
+        let bookID = CloudID.book(book)
+        let keepID = CloudID(.notebook, keepTopic.id)
+        let dupID = CloudID(.notebook, dupTopic.id)
+
+        let macSync = try CloudSync(library: mac, transport: server)
+        try await macSync.select(bookID)
+        _ = try await macSync.sync()
+
+        let ipadSync = try CloudSync(library: ipad, transport: server)
+        try await ipadSync.select(bookID)
+        _ = try await ipadSync.sync()
+
+        // Make an unsynced local edit on Mac before iPad deletes dupTopic from cloud.
+        dupCard.notesText = "Unsynced Mac thought"
+        try mac.db.updateCard(dupCard)
+
+        try ipad.db.deleteTopic(id: dupTopic.id)
+        _ = try await ipadSync.deleteFromCloud([dupID])
+        _ = try await ipadSync.sync()
+
+        // Mac preserves its unsynced local notebook, but excludes it from sync and
+        // never resurrects it back to CouchDB across repeated syncs.
+        let mac1 = try await macSync.sync()
+        let mac2 = try await macSync.sync()
+        XCTAssertEqual(try mac.db.getCard(id: dupCard.id)?.notesText, "Unsynced Mac thought")
+        XCTAssertFalse(mac1.active.contains(dupID))
+        XCTAssertFalse(mac2.active.contains(dupID))
+        XCTAssertNil(mac1.remote[dupID])
+        XCTAssertNil(mac2.remote[dupID])
+        XCTAssertEqual(mac2.local[bookID]?.includes, [keepID])
+
+        let ipadFinal = try await ipadSync.sync()
+        XCTAssertNil(ipadFinal.remote[dupID])
+    }
 }
