@@ -405,7 +405,6 @@ final class AppModel: ObservableObject {
     private var externalLibraryDirectory: URL?
     @Published var isExternalDatabase: Bool = false
     @Published var isOpeningDatabase: Bool = false
-    @Published var isShowingDatabaseOpeningModal: Bool = false
     @Published private(set) var isImportingMarginNote = false
     @Published var isExportingDocument: Bool = false
     @Published var databaseOpeningStatus: String = ""
@@ -448,6 +447,7 @@ final class AppModel: ObservableObject {
            backupArgIndex + 1 < CommandLine.arguments.count {
             let backupPath = CommandLine.arguments[backupArgIndex + 1]
             isOpeningDatabase = true
+            databaseOpeningStatus = "Loading library..."
             Task { @MainActor in
                 await self.openMarginNoteBackup(at: URL(fileURLWithPath: backupPath), alreadyOpening: true)
             }
@@ -460,6 +460,7 @@ final class AppModel: ObservableObject {
             }
         } else if let defaultLib = LibraryManager.shared.defaultLibrary, !defaultLib.isBuiltIn {
             isOpeningDatabase = true
+            databaseOpeningStatus = "Loading library..."
             Task { @MainActor in
                 await self.openMarginNoteBackup(at: URL(fileURLWithPath: defaultLib.path), startupLibrary: defaultLib, alreadyOpening: true)
             }
@@ -1412,11 +1413,10 @@ final class AppModel: ObservableObject {
     func openMarginNoteBackup(at requestedURL: URL, startupLibrary: LibraryEntry? = nil, alreadyOpening: Bool = false) async {
         guard !isImportingMarginNote, alreadyOpening || !isOpeningDatabase else { return }
         isOpeningDatabase = true
-        databaseOpeningStatus = ""
+        databaseOpeningStatus = "Loading library..."
         var openedExternal = false
         defer {
             isOpeningDatabase = false
-            isShowingDatabaseOpeningModal = false
             databaseOpeningStatus = ""
             if alreadyOpening && !openedExternal && !isExternalDatabase {
                 reloadLibrary()
@@ -1536,7 +1536,6 @@ final class AppModel: ObservableObject {
                 }
                 return
             } else {
-                isShowingDatabaseOpeningModal = true
                 databaseOpeningStatus = "Reading MarginNote database..."
                 var createdDb: Database?
                 var initError: Error?
@@ -4475,7 +4474,7 @@ struct MarginGraphApp: App {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                if model.isShowingDatabaseOpeningModal || model.isImportingMarginNote || model.isExportingDocument || model.isExportingOrg || model.pdfUpdateStatus != nil {
+                if model.isOpeningDatabase || model.isImportingMarginNote || model.isExportingDocument || model.isExportingOrg || model.pdfUpdateStatus != nil {
                     ZStack {
                         Color.black.opacity(0.35)
                             .ignoresSafeArea()
@@ -4485,7 +4484,7 @@ struct MarginGraphApp: App {
                             Text(model.pdfUpdateStatus ?? (model.isExportingOrg ? "Preparing literature note…" :
                                  model.isExportingDocument ? "Exporting PDF and notes…" :
                                  model.isImportingMarginNote ? "Importing MarginNote notes…" :
-                                 (model.databaseOpeningStatus.isEmpty ? "Opening library..." : model.databaseOpeningStatus)))
+                                 (model.databaseOpeningStatus.isEmpty ? "Loading library..." : model.databaseOpeningStatus)))
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundColor(.white)
                         }
