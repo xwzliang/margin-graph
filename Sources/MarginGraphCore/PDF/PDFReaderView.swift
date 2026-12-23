@@ -559,6 +559,7 @@ public struct PDFReaderView: NSViewRepresentable {
     public var onExcerpt: ((PDFExcerpt) -> Void)?
     public var onCreateCardWithColor: ((PDFExcerpt, Int) -> Void)?
     public var onEditCard: ((UUID) -> Void)?
+    public var onShowInSplitView: ((UUID) -> Void)?
     public var onChangeCardColor: ((UUID, Int) -> Void)?
     public var onDeleteCard: ((UUID) -> Void)?
     public var onSelectCard: ((UUID?) -> Void)?
@@ -595,6 +596,7 @@ public struct PDFReaderView: NSViewRepresentable {
         onExcerpt: ((PDFExcerpt) -> Void)? = nil,
         onCreateCardWithColor: ((PDFExcerpt, Int) -> Void)? = nil,
         onEditCard: ((UUID) -> Void)? = nil,
+        onShowInSplitView: ((UUID) -> Void)? = nil,
         onChangeCardColor: ((UUID, Int) -> Void)? = nil,
         onDeleteCard: ((UUID) -> Void)? = nil,
         onDeleteSegment: ((UUID, UUID) -> Void)? = nil,
@@ -627,6 +629,7 @@ public struct PDFReaderView: NSViewRepresentable {
         self.onExcerpt = onExcerpt
         self.onCreateCardWithColor = onCreateCardWithColor
         self.onEditCard = onEditCard
+        self.onShowInSplitView = onShowInSplitView
         self.onChangeCardColor = onChangeCardColor
         self.onDeleteCard = onDeleteCard
         self.onDeleteSegment = onDeleteSegment
@@ -825,6 +828,7 @@ public struct PDFReaderView: NSViewRepresentable {
         }
         view.createCardWithColorHandler = onCreateCardWithColor
         view.editCardHandler = onEditCard
+        view.showInSplitViewHandler = onShowInSplitView
         view.changeCardColorHandler = onChangeCardColor
         view.deleteCardHandler = onDeleteCard
         view.deleteSegmentHandler = onDeleteSegment
@@ -1164,6 +1168,7 @@ public final class InteractivePDFView: PDFView {
     var excerptFactory: ((Int, CGRect, String) -> PDFExcerpt)?
     var createCardWithColorHandler: ((PDFExcerpt, Int) -> Void)?
     var editCardHandler: ((UUID) -> Void)?
+    var showInSplitViewHandler: ((UUID) -> Void)?
     var changeCardColorHandler: ((UUID, Int) -> Void)?
     var deleteCardHandler: ((UUID) -> Void)?
     var deleteSegmentHandler: ((UUID, UUID) -> Void)?
@@ -1777,7 +1782,9 @@ public final class InteractivePDFView: PDFView {
             hasTargetCard: hasTargetCard,
             isWithinTargetHighlight: isWithinTargetHighlight
         )
-        let toolbarWidth = measuredSize.width
+        let maxAllowedWidth = max(180.0, bounds.width - 20.0)
+        let toolbarWidth = min(measuredSize.width, maxAllowedWidth)
+        let needsScroll = measuredSize.width > maxAllowedWidth
         let toolbarHeight = measuredSize.height
 
         let endDims = Self.handleDimensions(for: endLineHeight, scale: self.scaleFactor)
@@ -1791,7 +1798,7 @@ public final class InteractivePDFView: PDFView {
 
         var x = knobXView - toolbarWidth / 2.0
         let minX: CGFloat = 10.0
-        let maxX: CGFloat = max(minX, bounds.width - toolbarWidth - 18.0)
+        let maxX: CGFloat = max(minX, bounds.width - toolbarWidth - 10.0)
         x = max(minX, min(x, maxX))
 
         let arrowOffset = max(14, min(knobXView - x - 7, toolbarWidth - 28))
@@ -1848,6 +1855,9 @@ public final class InteractivePDFView: PDFView {
             onEdit: { [weak self] in
                 self?.handleToolbarEdit()
             },
+            onSplitView: { [weak self] in
+                self?.handleToolbarSplitView()
+            },
             onDelete: { [weak self] in
                 self?.handleToolbarDelete()
             },
@@ -1877,7 +1887,8 @@ public final class InteractivePDFView: PDFView {
                 }
             },
             hasTargetCard: hasTargetCard,
-            isWithinTargetHighlight: isWithinTargetHighlight
+            isWithinTargetHighlight: isWithinTargetHighlight,
+            maxWidth: needsScroll ? toolbarWidth : nil
         )
 
         let frame = CGRect(x: x, y: y, width: toolbarWidth, height: toolbarHeight)
@@ -2210,6 +2221,13 @@ public final class InteractivePDFView: PDFView {
     private func handleToolbarEdit() {
         if let cardID = selectedCardID {
             editCardHandler?(cardID)
+        }
+    }
+
+    private func handleToolbarSplitView() {
+        if let cardID = selectedCardID {
+            hideToolbar()
+            showInSplitViewHandler?(cardID)
         }
     }
 

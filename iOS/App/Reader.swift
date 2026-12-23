@@ -1501,6 +1501,7 @@ struct Reader: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
   @State private var revealSource = 0
+  @State private var revealSplit = 0
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.colorScheme) private var scheme
   @Environment(\.scenePhase) private var scenePhase
@@ -1979,6 +1980,7 @@ struct Reader: View {
                       allowViewShortcuts: mapPosition.titleCard == nil && !mapPosition.selecting
                         && !mapPosition.arranging && mapSearch.panel == nil && editing == nil,
                       revealSource: revealSource,
+                      revealSplit: revealSplit,
                       showWide: initialStudySplit ?? (initialViewMode != .map),
                       showNarrow: initialStudySplit ?? (initialViewMode == .split), menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       let documentOnly = layout.viewMode == .document
@@ -4037,6 +4039,11 @@ struct Reader: View {
       case .copy: UIPasteboard.general.string = card.clipboardContent
       case .highlight(let index): mapAction(card.id, .color(index))
       case .edit, .comment, .tag: editing = card
+      case .splitView:
+        pdfToolbarID = nil
+        selected = card.id
+        revealSplit += 1
+        locate(card.id)
       case .delete:
         if highlight.segment != nil { deletingPassage = highlight } else { deletingCard = card }
       case .research: research(highlight.text)
@@ -4143,7 +4150,7 @@ struct Reader: View {
       case .comment, .tag:
         editing = target ?? excerpt
       case .research: research(excerpt.highlightText)
-      case .edit, .delete: break // Only saved highlights expose these commands.
+      case .edit, .splitView, .delete: break // Only saved highlights expose these commands.
       }
     }
   }

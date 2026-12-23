@@ -14,6 +14,7 @@ public struct PDFPopoverToolbarView: View {
     public var onCopy: () -> Void
     public var onSelectColor: (Int) -> Void
     public var onEdit: () -> Void
+    public var onSplitView: () -> Void
     public var onDelete: () -> Void
     public var onEmphasize: () -> Void
     public var onAsTitle: () -> Void
@@ -25,6 +26,7 @@ public struct PDFPopoverToolbarView: View {
     public var onDeleteEmphasis: () -> Void
     public var hasTargetCard: Bool
     public var isWithinTargetHighlight: Bool
+    public var maxWidth: CGFloat?
 
     public init(
         mode: PDFPopoverMode,
@@ -33,6 +35,7 @@ public struct PDFPopoverToolbarView: View {
         onCopy: @escaping () -> Void = {},
         onSelectColor: @escaping (Int) -> Void = { _ in },
         onEdit: @escaping () -> Void = {},
+        onSplitView: @escaping () -> Void = {},
         onDelete: @escaping () -> Void = {},
         onEmphasize: @escaping () -> Void = {},
         onAsTitle: @escaping () -> Void = {},
@@ -43,7 +46,8 @@ public struct PDFPopoverToolbarView: View {
         onTag: @escaping () -> Void = {},
         onDeleteEmphasis: @escaping () -> Void = {},
         hasTargetCard: Bool = false,
-        isWithinTargetHighlight: Bool = false
+        isWithinTargetHighlight: Bool = false,
+        maxWidth: CGFloat? = nil
     ) {
         self.mode = mode
         self.arrowOffset = arrowOffset
@@ -51,6 +55,7 @@ public struct PDFPopoverToolbarView: View {
         self.onCopy = onCopy
         self.onSelectColor = onSelectColor
         self.onEdit = onEdit
+        self.onSplitView = onSplitView
         self.onDelete = onDelete
         self.onEmphasize = onEmphasize
         self.onAsTitle = onAsTitle
@@ -62,6 +67,7 @@ public struct PDFPopoverToolbarView: View {
         self.onDeleteEmphasis = onDeleteEmphasis
         self.hasTargetCard = hasTargetCard
         self.isWithinTargetHighlight = isWithinTargetHighlight
+        self.maxWidth = maxWidth
     }
 
     public var body: some View {
@@ -79,19 +85,20 @@ public struct PDFPopoverToolbarView: View {
             }
 
             // Main Toolbar Pill
-            HStack(spacing: 5) {
-                switch mode {
-                case .create:
-                    PDFSelectionCommands(hasTarget: hasTargetCard,
-                        canEmphasize: hasTargetCard && isWithinTargetHighlight, perform: perform)
-                case .edit(let color):
-                    PDFSelectionCommands(hasTarget: true, canEmphasize: true, selectedColor: color, perform: perform)
-                case .emphasisSelection(let phrase):
-                    PDFEmphasisCommands(phrase: phrase, research: onResearch, delete: onDeleteEmphasis)
+            Group {
+                if let maxWidth {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        pillRow
+                            .padding(.horizontal, PDFPassageStyle.horizontalPadding)
+                            .padding(.vertical, PDFPassageStyle.verticalPadding)
+                    }
+                    .frame(maxWidth: maxWidth)
+                } else {
+                    pillRow
+                        .padding(.horizontal, PDFPassageStyle.horizontalPadding)
+                        .padding(.vertical, PDFPassageStyle.verticalPadding)
                 }
             }
-            .padding(.horizontal, PDFPassageStyle.horizontalPadding)
-            .padding(.vertical, PDFPassageStyle.verticalPadding)
             .background(
                 RoundedRectangle(cornerRadius: PDFPassageStyle.radius)
                     .fill(PDFPassageStyle.background)
@@ -118,6 +125,20 @@ public struct PDFPopoverToolbarView: View {
         }
     }
 
+    private var pillRow: some View {
+        HStack(spacing: 5) {
+            switch mode {
+            case .create:
+                PDFSelectionCommands(hasTarget: hasTargetCard,
+                    canEmphasize: hasTargetCard && isWithinTargetHighlight, perform: perform)
+            case .edit(let color):
+                PDFSelectionCommands(hasTarget: true, canEmphasize: true, selectedColor: color, perform: perform)
+            case .emphasisSelection(let phrase):
+                PDFEmphasisCommands(phrase: phrase, research: onResearch, delete: onDeleteEmphasis)
+            }
+        }
+    }
+
     private func perform(_ command: PDFSelectionCommand) {
         switch command {
         case .copy: onCopy()
@@ -130,6 +151,7 @@ public struct PDFPopoverToolbarView: View {
         case .tag: onTag()
         case .research: onResearch()
         case .edit: onEdit()
+        case .splitView: onSplitView()
         case .delete: onDelete()
         }
     }

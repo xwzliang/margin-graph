@@ -142,7 +142,8 @@ public extension Database {
         var score = (0, 0, 0, 0)
         for topic in topics where !topic.isBackup && !excluded.contains(topic.id) {
             let attached = topic.bookMD5List.contains { Self.bookHashesMatch($0, document.md5) }
-            let dedicated = attached && topic.bookMD5List.count == 1
+                || topic.lastDocumentMD5.map { !$0.isEmpty && Self.bookHashesMatch($0, document.md5) } == true
+            let dedicated = attached && topic.bookMD5List.count <= 1
             let topicTitle = topic.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let named = !topicTitle.isEmpty && (topicTitle.localizedCaseInsensitiveCompare(title) == .orderedSame
                 || topicTitle.localizedCaseInsensitiveCompare(fileName) == .orderedSame)

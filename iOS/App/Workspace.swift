@@ -377,6 +377,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
   let closeTransientMenu: () -> Void
   var allowViewShortcuts = true
   let revealSource: Int
+  var revealSplit: Int = 0
   @State var showWide = true
   @State var showNarrow = false
   let menuAnchor: NotebookMenuAnchor?
@@ -565,6 +566,9 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         // card and viewport visible just as in the side-by-side layout.
         guard !both else { return }
         if canSplit && wide { visible.wrappedValue = true } else { mode = "Read" }
+      }
+      .onChange(of: revealSplit) { _, _ in
+        selectViewMode(.split)
       }
     }
     .preference(key: LibraryCommandsSuspended.self, value: !shortcutsEnabled)

@@ -87,7 +87,7 @@ public struct MarginNoteSidebar: View {
             Spacer()
 
             // Main navigation items
-            VStack(spacing: 6) {
+            VStack(spacing: 4) {
                 ForEach(MainNavigationTab.allCases) { tab in
                     tabButton(tab)
                 }

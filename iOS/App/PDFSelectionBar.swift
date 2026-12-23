@@ -103,6 +103,49 @@ struct PDFNoteMenu: View {
   }
 }
 
+/// Passive touch observer attached to `PDFView` to detect when a finger is
+/// actively down while native text selection handles are being dragged.
+private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
+  private(set) var activeTouchCount = 0
+  var onTouchesEnded: (() -> Void)?
+
+  override init(target: Any?, action: Selector?) {
+    super.init(target: target, action: action)
+    cancelsTouchesInView = false
+    delaysTouchesBegan = false
+    delaysTouchesEnded = false
+    delegate = self
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    activeTouchCount += touches.count
+    super.touchesBegan(touches, with: event)
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    activeTouchCount = max(0, activeTouchCount - touches.count)
+    super.touchesEnded(touches, with: event)
+    if activeTouchCount == 0 {
+      state = .failed
+      onTouchesEnded?()
+    }
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+    activeTouchCount = max(0, activeTouchCount - touches.count)
+    super.touchesCancelled(touches, with: event)
+    if activeTouchCount == 0 {
+      state = .failed
+      onTouchesEnded?()
+    }
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+    true
+  }
+}
+
 /// Owns only the action strip. The rest of the viewport passes hits to PDFKit.
 @MainActor final class PDFSelectionBar: UIView {
   private let pdf: PDFView
@@ -132,6 +175,10 @@ struct PDFNoteMenu: View {
   private let handles: HighlightHandles
   private var passage: HighlightPassage?
   private var draggedLines: [HighlightRect] { (pdf as? NotebookPDFView)?.draggedLines ?? [] }
+  private let touchObserver = SelectionTouchObserver()
+  private var isAdjustingSelection = false
+  private var handleAdjusting = false
+  private var settleTask: Task<Void, Never>?
 
   // Ask before PDFKit resizes. A selected card may be several pages away
   // after manual scrolling, so only preserve a passage actually in view.
@@ -196,6 +243,66 @@ struct PDFNoteMenu: View {
                                            name: .PDFViewSelectionChanged, object: pdf)
     NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged),
                                            name: .PDFViewDocumentChanged, object: pdf)
+    touchObserver.onTouchesEnded = { [weak self] in
+      self?.handleTouchesEnded()
+    }
+    pdf.addGestureRecognizer(touchObserver)
+  }
+
+  func setAdjustingSelection(_ adjusting: Bool) {
+    handleAdjusting = adjusting
+    if adjusting {
+      settleTask?.cancel()
+      settleTask = nil
+      isAdjustingSelection = true
+      strip.isHidden = true
+      pill.isHidden = true
+    } else {
+      isAdjustingSelection = false
+      setNeedsLayout()
+    }
+  }
+
+  private func hasActiveSelectionGesture(in view: UIView) -> Bool {
+    if let recognizers = view.gestureRecognizers {
+      for recognizer in recognizers where recognizer !== touchObserver {
+        guard recognizer.state == .began || recognizer.state == .changed else { continue }
+        if recognizer is UIPinchGestureRecognizer { continue }
+        if let scroll = view as? UIScrollView, recognizer === scroll.panGestureRecognizer { continue }
+        return true
+      }
+    }
+    for subview in view.subviews {
+      if hasActiveSelectionGesture(in: subview) { return true }
+    }
+    return false
+  }
+
+  private func handleTouchesEnded() {
+    guard isAdjustingSelection, !handleAdjusting else { return }
+    if !hasActiveSelectionGesture(in: pdf) {
+      settleTask?.cancel()
+      settleTask = nil
+      isAdjustingSelection = false
+      setNeedsLayout()
+    } else {
+      scheduleSelectionSettle()
+    }
+  }
+
+  private func scheduleSelectionSettle() {
+    settleTask?.cancel()
+    settleTask = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 140_000_000)
+        guard !Task.isCancelled, let self else { return }
+        if !self.handleAdjusting && self.touchObserver.activeTouchCount == 0 && !self.hasActiveSelectionGesture(in: self.pdf) {
+          self.isAdjustingSelection = false
+          self.setNeedsLayout()
+          return
+        }
+      }
+    }
   }
 
   @available(*, unavailable)
@@ -234,7 +341,26 @@ struct PDFNoteMenu: View {
     else { handles.update(nil) }
   }
 
-  @objc private func selectionChanged() { refreshSelection(force: false) }
+  @objc private func selectionChanged() {
+    let hadActiveTextSelection = !selectionLines.isEmpty
+    let previousLines = selectionLines
+    refreshSelection(force: false)
+    guard !showingSaved, !selectionLines.isEmpty else {
+      settleTask?.cancel()
+      settleTask = nil
+      isAdjustingSelection = false
+      return
+    }
+    let selectionChangedWhileDragging = (touchObserver.activeTouchCount > 0)
+      || hasActiveSelectionGesture(in: pdf)
+      || (hadActiveTextSelection && previousLines != selectionLines && !isFindMatch)
+    if selectionChangedWhileDragging {
+      isAdjustingSelection = true
+      strip.isHidden = true
+      pill.isHidden = true
+      scheduleSelectionSettle()
+    }
+  }
 
   private func refreshSelection(force: Bool, resetScroll: Bool = false) {
     let wasSaved = showingSaved
@@ -263,6 +389,9 @@ struct PDFNoteMenu: View {
       pageBounds = lines.compactMap { line in document.page(at: line.page).map { ($0, line.bounds) } }
     }
     guard perform != nil, !pageBounds.isEmpty else {
+      settleTask?.cancel()
+      settleTask = nil
+      isAdjustingSelection = false
       isHidden = true
       observations = []
       documentScroll = nil
@@ -334,6 +463,11 @@ struct PDFNoteMenu: View {
       }]
     }
     drawPassage(showingSaved ? saved?.emphasis : nil)
+    if isAdjustingSelection || handleAdjusting {
+      strip.isHidden = true
+      pill.isHidden = true
+      return
+    }
     let visible = pageBounds.compactMap { page, rect -> CGRect? in
       guard page.document === pdf.document else { return nil }
       let part = convert(pdf.convert(rect, from: page), from: pdf).intersection(bounds)

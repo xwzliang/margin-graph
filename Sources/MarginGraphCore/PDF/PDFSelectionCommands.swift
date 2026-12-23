@@ -62,7 +62,7 @@ enum PDFNoteAction: String, CaseIterable {
 
 enum PDFSelectionCommand: Equatable {
     case copy, emphasize, asTitle, addNote, merge, comment, tag, research
-    case highlight(Int), edit, delete
+    case highlight(Int), edit, splitView, delete
     #if os(iOS)
     case excerpt, reuse
     #endif
@@ -130,16 +130,17 @@ struct PDFSelectionCommands: View {
             inline
         case .paired:
             VStack(spacing: 0) {
-                HStack(spacing: 0) { copyActions; targetActions; separator; palette }
+                HStack(spacing: 0) { savedLeadActions; copyActions; targetActions; separator; palette }
                 HStack(spacing: 0) { annotations }
             }
         case .stacked:
             VStack(spacing: 0) {
                 if largeTargets && hasTarget {
+                    if selectedColor != nil { HStack(spacing: 0) { savedLeadActions } }
                     HStack(spacing: 0) { copyActions }
                     HStack(spacing: 0) { targetActions }
                 } else {
-                    HStack(spacing: 0) { copyActions; targetActions }
+                    HStack(spacing: 0) { savedLeadActions; copyActions; targetActions }
                 }
                 palette
                 HStack(spacing: 0) { annotations }
@@ -152,12 +153,21 @@ struct PDFSelectionCommands: View {
 
     private var inline: some View {
         HStack(spacing: spacing) {
+            savedLeadActions
             copyActions
             targetActions
             separator
             palette
             separator
             annotations
+        }
+    }
+
+    @ViewBuilder private var savedLeadActions: some View {
+        if selectedColor != nil {
+            textButton("Edit Note", .edit)
+            textButton("Split View", .splitView)
+            separator
         }
     }
 
@@ -202,7 +212,6 @@ struct PDFSelectionCommands: View {
         iconButton("Add Tag", "tag", .tag)
         iconButton("Research", "sparkles", .research).disabled(!hasText)
         if selectedColor != nil {
-            iconButton("Edit Card", "textformat", .edit)
             #if os(iOS)
             if let showNoteMenu {
                 Button(action: showNoteMenu) {

@@ -682,7 +682,8 @@ final class AppModel: ObservableObject {
                 guard let current = try database.getTopic(id: requested.id) else { throw ReferenceStudyError.cannotOpenNotebook }
                 topic = current
             } else if let book = requestedBook {
-                topic = try database.preferredTopic(for: book, topics: topics)
+                let liveTopics = (try? database.allTopics()) ?? topics
+                topic = try database.preferredTopic(for: book, topics: liveTopics)
                     ?? Topic(title: book.title, bookMD5List: [book.md5])
             } else { throw ReferenceStudyError.cannotOpenNotebook }
             var tabs = try database.documentsForTopic(topic, catalog: documents)
@@ -4231,6 +4232,11 @@ struct StudyWorkspaceView: View {
                         ?? (try? model.database.getCard(id: cardID)) {
                         model.editingCard = card
                     }
+                },
+                onShowInSplitView: { cardID in
+                    model.selectWorkspaceMode(.splitView)
+                    model.selectCardFromPDF(cardID: cardID)
+                    model.cardIDToCenter = cardID
                 },
                 onChangeCardColor: { cardID, colorIdx in
                     model.changeCardColor(cardID: cardID, colorIndex: colorIdx)

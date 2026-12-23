@@ -435,18 +435,20 @@ actor CloudSync {
             state.references[id] = file
         }
         state.selected.insert(id)
-        state.excluded.remove(id)
-        state.verified.remove(id)
+        let included = CloudOverview.expand([id], in: state.remote, skipping: [])
+        state.excluded.subtract(included)
+        state.verified.subtract(included)
         try save()
     }
 
     func select(_ ids: Set<CloudID>) throws {
         guard !running else { throw CloudError.changed }
+        let included = CloudOverview.expand(ids, in: state.remote, skipping: [])
         for id in ids {
             state.selected.insert(id)
-            state.excluded.remove(id)
-            state.verified.remove(id)
         }
+        state.excluded.subtract(included)
+        state.verified.subtract(included)
         try save()
     }
 
@@ -673,6 +675,10 @@ actor CloudSync {
             return merged
         }
         let targetRoots = roots ?? state.selected
+        if let explicit = roots {
+            let explicitTree = CloudOverview.expand(explicit, in: graph, skipping: [])
+            state.excluded.subtract(explicitTree)
+        }
         let expanded = CloudOverview.expand(targetRoots, in: graph, skipping: state.excluded)
         total = expanded.count
         let source = expanded.count > 8 ? try library.indexedForCapture() : library
@@ -1083,6 +1089,10 @@ actor CloudSync {
         }
 
         let targetRoots = roots ?? state.selected
+        if let explicit = roots {
+            let explicitTree = CloudOverview.expand(explicit, in: graph, skipping: [])
+            state.excluded.subtract(explicitTree)
+        }
         let expanded = CloudOverview.expand(targetRoots, in: graph, skipping: state.excluded)
 
         var tombstonedLocally = Set<CloudID>()

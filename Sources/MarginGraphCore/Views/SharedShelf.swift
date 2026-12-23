@@ -590,7 +590,7 @@ struct ShelfFolderCover: View {
 struct ShelfTabLabel: View {
     let tab: MainNavigationTab
     let isSelected: Bool
-    var verticalPadding: CGFloat = 10
+    var verticalPadding: CGFloat = 8
 
     static let captionSize: CGFloat = 10
     var bottomBarSize: CGFloat?
@@ -599,6 +599,7 @@ struct ShelfTabLabel: View {
         VStack(spacing: 4) {
             Image(systemName: tab.icon)
                 .font(.system(size: 19, weight: .medium))
+                .frame(height: 22)
             Text(tab.rawValue)
                 .font(.system(size: bottomBarSize ?? Self.captionSize, weight: isSelected ? .medium : .regular))
                 .lineLimit(1)
@@ -615,10 +616,10 @@ struct ShelfTabLabel: View {
                 label.frame(minHeight: 54)
                     .overlay(alignment: .top) { indicator.frame(height: 3) }
             } else {
-                HStack(spacing: 0) {
-                    indicator.frame(width: 3)
-                    label.padding(.vertical, verticalPadding)
-                }
+                label
+                    .padding(.vertical, verticalPadding)
+                    .frame(minHeight: 48)
+                    .overlay(alignment: .leading) { indicator.frame(width: 3) }
             }
         }
         .background(isSelected ? MarginNoteTheme.sidebarActiveBackground : Color.clear, ignoresSafeAreaEdges: [])

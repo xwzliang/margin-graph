@@ -1112,7 +1112,7 @@ final class MobileTests: XCTestCase {
     shot.name = "Review passage in notebook"
     shot.lifetime = .keepAlways
     add(shot)
-    tapSelectionAction("Edit Card", in: app, toolbar: "Saved PDF highlight actions")
+    tapSelectionAction("Edit Note", in: app, toolbar: "Saved PDF highlight actions")
     XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "Active recall")).firstMatch.exists, app.debugDescription)
     tap("Cancel")
@@ -1342,7 +1342,7 @@ final class MobileTests: XCTestCase {
     let line = app.otherElements["Active recall"].firstMatch
     XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
     line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    tapSelectionAction("Edit Card", in: app, toolbar: "Saved PDF highlight actions")
+    tapSelectionAction("Edit Note", in: app, toolbar: "Saved PDF highlight actions")
     XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
     tap("Cancel")
     // Holding a saved highlight must still allow a second, overlapping excerpt.
@@ -1373,7 +1373,7 @@ final class MobileTests: XCTestCase {
       word.tap()
       expectPassage("Two excerpts share this passage")
     }
-    tapSelectionAction("Edit Card", in: app, toolbar: "Saved PDF highlight actions")
+    tapSelectionAction("Edit Note", in: app, toolbar: "Saved PDF highlight actions")
     XCTAssertTrue(app.navigationBars["Edit Card"].waitForExistence(timeout: 5))
     XCTAssertEqual(app.textViews["Title"].value as? String, "Two excerpts share this passage")
     // On the Mini the first swipe can expand the sheet without scrolling
@@ -5260,7 +5260,8 @@ extension MobileTests {
     let bar = app.scrollViews["Saved PDF highlight actions"].firstMatch
     XCTAssertTrue(bar.waitForExistence(timeout: 5))
     let copy = bar.buttons["pdf-selection-Copy"].firstMatch
-    let edit = bar.buttons["pdf-selection-Edit Card"].firstMatch
+    let edit = bar.buttons["pdf-selection-Edit Note"].firstMatch
+    let splitView = bar.buttons["pdf-selection-Split View"].firstMatch
     let remove = bar.buttons["pdf-selection-Delete Note"].firstMatch
     func visible(_ button: XCUIElement) -> Bool {
       button.exists && button.isHittable && bar.frame.contains(button.frame)
@@ -5271,12 +5272,17 @@ extension MobileTests {
       shot.lifetime = .keepAlways
       add(shot)
     }
-    XCTAssertTrue(visible(copy))
+    XCTAssertTrue(visible(edit) && visible(splitView) && visible(copy))
+    XCTAssertLessThanOrEqual(edit.frame.maxX, splitView.frame.minX)
+    XCTAssertLessThan(edit.frame.midX, splitView.frame.midX)
+    XCTAssertLessThanOrEqual(splitView.frame.maxX, copy.frame.minX)
+    XCTAssertLessThan(splitView.frame.midX, copy.frame.midX)
+    capture("Saved highlight floating toolbar")
     for _ in 0..<4 {
       if visible(remove) { break }
       bar.swipeLeft()
     }
-    XCTAssertTrue(visible(remove) && visible(edit), app.debugDescription)
+    XCTAssertTrue(visible(remove), app.debugDescription)
     XCTAssertTrue(app.frame.contains(bar.frame))
     capture("Scrolled passage toolbar")
     if UIDevice.current.userInterfaceIdiom == .phone { device.orientation = .landscapeLeft }
@@ -5595,10 +5601,10 @@ extension MobileTests {
     center.tap()
     XCTAssertTrue(bar.waitForExistence(timeout: 6))
     if image {
-      let edit = bar.buttons["pdf-selection-Edit Card"]
+      let edit = bar.buttons["pdf-selection-Edit Note"]
       for _ in 0..<4 {
         if edit.exists && edit.isHittable && bar.frame.contains(edit.frame) { break }
-        bar.swipeLeft()
+        bar.swipeRight()
       }
       tapVisibleCenter(edit, in: app)
       let preview = app.collectionViews["cardEditor.form"].images["Image excerpt"].firstMatch
@@ -8035,9 +8041,11 @@ extension MobileTests {
       }
       XCTAssertEqual(document.frame.width, 72, accuracy: 1)
       if app.frame.height >= 600 {
-        // Like the Mac sidebar, the five destinations share the space between utilities.
+        // Keep each sidebar destination compact around its icon and label with breathing room in the rail.
+        XCTAssertGreaterThanOrEqual(document.frame.height, 44)
+        XCTAssertLessThanOrEqual(document.frame.height, 68)
         let tabs = app.buttons["library-Reference"].frame.maxY - document.frame.minY
-        XCTAssertGreaterThan(tabs, app.frame.height / 2)
+        XCTAssertLessThan(tabs, app.frame.height * 0.6)
       }
       XCTAssertLessThan(document.frame.maxX, book.frame.minX)
       XCTAssertGreaterThanOrEqual(actions.frame.minY, book.frame.maxY)

@@ -2293,4 +2293,47 @@ extension CloudSyncTests {
             XCTAssertTrue(device.overview.verified.contains(id))
         }
     }
+
+    func testRedownloadingLocallyDeletedBookUnexcludesLinkedNotebook() async throws {
+        let mac = try fixture()
+        let ipad = try fixture()
+        let server = MemoryCouchS3()
+
+        let book = try addBook("Screenplay 2nd Edition", to: mac)
+        let topic = Topic(title: "Screenplay, 2nd Edition", bookMD5List: [book.md5])
+        try mac.db.insertTopic(topic)
+        let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Existing note", highlightText: "Premise")
+        try mac.db.insertCard(card)
+
+        let bookID = CloudID.book(book)
+        let topicID = CloudID(.notebook, topic.id)
+
+        let macSync = try CloudSync(library: mac, transport: server)
+        try await macSync.select(bookID)
+        _ = try await macSync.sync(roots: [bookID])
+
+        // Download on iPad, then delete locally only (which excludes both book and linked notebook).
+        let ipadSync = try CloudSync(library: ipad, transport: server)
+        try await ipadSync.select(bookID)
+        let first = try await ipadSync.sync(roots: [bookID])
+        XCTAssertTrue(first.verified.contains(bookID))
+        XCTAssertTrue(first.verified.contains(topicID))
+        XCTAssertEqual(try ipad.db.allTopics().count, 1)
+
+        try ipad.db.deleteDocument(id: book.id)
+        try ipad.db.deleteTopic(id: topic.id)
+        _ = try await ipadSync.stopAfterLocalDelete([bookID])
+
+        // Re-downloading the document later must un-exclude AND restore its linked notebook
+        // so opening/highlighting the book reuses the existing notebook instead of creating a duplicate.
+        try await ipadSync.select(bookID)
+        let restored = try await ipadSync.sync(roots: [bookID])
+        XCTAssertTrue(restored.verified.contains(bookID))
+        XCTAssertTrue(restored.verified.contains(topicID))
+        let restoredTopics = try ipad.db.allTopics()
+        XCTAssertEqual(restoredTopics.map(\.id), [topic.id])
+        let restoredBook = try XCTUnwrap(ipad.db.allDocuments().first)
+        let preferred = try ipad.db.preferredTopic(for: restoredBook, topics: restoredTopics)
+        XCTAssertEqual(preferred?.id, topic.id)
+    }
 }

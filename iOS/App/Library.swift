@@ -1216,15 +1216,14 @@ struct Shelf: View {
       if wide { captureButton; Spacer(minLength: 0) }
       ForEach(MainNavigationTab.allCases) { item in
         Button { tab = item } label: {
-          ShelfTabLabel(tab: item, isSelected: tab == item, verticalPadding: short ? 3 : 10,
+          ShelfTabLabel(tab: item, isSelected: tab == item, verticalPadding: short ? 3 : 8,
                         bottomBarSize: caption)
             .frame(minHeight: 44)
-            .fixedSize(horizontal: false, vertical: short)
         }.frame(width: bottomBarWidth.map { Self.tabWidth(item, width: $0) })
           .keyboardShortcut(path.isEmpty && !showingShelfMenu ? item.shortcut : nil)
           .accessibilityLabel(item.rawValue).accessibilityIdentifier("library-" + item.rawValue)
           .accessibilityShowsLargeContentViewer { Label(item.rawValue, systemImage: item.icon) }
-          .accessibilityAddTraits(tab == item ? .isSelected : []).padding(.vertical, wide && !short ? 3 : 0)
+          .accessibilityAddTraits(tab == item ? .isSelected : []).padding(.vertical, wide && !short ? 2 : 0)
       }
       if !wide { captureButton }
       if wide {

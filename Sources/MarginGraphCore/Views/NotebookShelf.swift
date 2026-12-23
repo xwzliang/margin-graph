@@ -243,6 +243,7 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
     @State private var removal: NotebookRemoval?
     @State private var failure: String?
     @FocusState private var typing: Bool
+    @Environment(\.marginCloud) private var cloud
 
     private func finishSelection() {
         selecting = false
@@ -321,15 +322,49 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
         }
         .alert(removal?.title ?? "", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
                presenting: removal) { request in
-            Button("Delete", role: .destructive) {
-                attempt {
-                    try remove(request)
-                    finishSelection()
+            let syncedIDs = request.topics
+                .map { CloudID(.notebook, $0.id) }
+                .filter { cloud?.isSynced($0) == true }
+            if !syncedIDs.isEmpty {
+                Button("Delete Locally Only", role: .destructive) {
+                    attempt {
+                        try remove(request)
+                        finishSelection()
+                    }
+                    Task { await cloud?.finishLocalDelete(syncedIDs, alsoDeleteFromCloud: false) }
                 }
+                Button("Delete Locally and from Cloud", role: .destructive) {
+                    attempt {
+                        try remove(request)
+                        finishSelection()
+                    }
+                    Task { await cloud?.finishLocalDelete(syncedIDs, alsoDeleteFromCloud: true) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button("Delete", role: .destructive) {
+                    attempt {
+                        try remove(request)
+                        finishSelection()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
             }
-            Button("Cancel", role: .cancel) {}
         } message: { request in
-            Text(verbatim: request.message)
+            let syncedIDs = request.topics
+                .map { CloudID(.notebook, $0.id) }
+                .filter { cloud?.isSynced($0) == true }
+            if !syncedIDs.isEmpty {
+                let service = cloud?.serviceName ?? "the cloud"
+                #if os(macOS)
+                let device = "this Mac"
+                #else
+                let device = "this device"
+                #endif
+                Text(verbatim: request.message + "\n\nDelete Locally Only removes it from this library and stops syncing it on \(device). Delete Locally and from Cloud removes it from this library and \(service).")
+            } else {
+                Text(verbatim: request.message)
+            }
         }
         .alert("Notebook", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}

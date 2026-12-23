@@ -31,6 +31,7 @@ public struct MarginNotePDFContainerView: View {
     public var onCreateCardWithColor: ((PDFExcerpt, Int) -> Void)?
     public var onCleanPageNumbers: (() -> Void)?
     public var onEditCard: ((UUID) -> Void)?
+    public var onShowInSplitView: ((UUID) -> Void)?
     public var onChangeCardColor: ((UUID, Int) -> Void)?
     public var onDeleteCard: ((UUID) -> Void)?
     public var onDeleteSegment: ((UUID, UUID) -> Void)?
@@ -111,6 +112,7 @@ public struct MarginNotePDFContainerView: View {
         onExcerpt: @escaping (PDFExcerpt) -> Void,
         onCreateCardWithColor: ((PDFExcerpt, Int) -> Void)? = nil,
         onEditCard: ((UUID) -> Void)? = nil,
+        onShowInSplitView: ((UUID) -> Void)? = nil,
         onChangeCardColor: ((UUID, Int) -> Void)? = nil,
         onDeleteCard: ((UUID) -> Void)? = nil,
         onDeleteSegment: ((UUID, UUID) -> Void)? = nil,
@@ -158,6 +160,7 @@ public struct MarginNotePDFContainerView: View {
         self.onExcerpt = onExcerpt
         self.onCreateCardWithColor = onCreateCardWithColor
         self.onEditCard = onEditCard
+        self.onShowInSplitView = onShowInSplitView
         self.onChangeCardColor = onChangeCardColor
         self.onDeleteCard = onDeleteCard
         self.onDeleteSegment = onDeleteSegment
@@ -532,6 +535,7 @@ public struct MarginNotePDFContainerView: View {
                     },
                     onCreateCardWithColor: onCreateCardWithColor,
                     onEditCard: onEditCard,
+                    onShowInSplitView: onShowInSplitView,
                     onChangeCardColor: onChangeCardColor,
                     onDeleteCard: onDeleteCard,
                     onDeleteSegment: onDeleteSegment,

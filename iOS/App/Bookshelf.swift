@@ -5,8 +5,9 @@ import SwiftUI
 extension Store {
   func openBook(_ book: Document) throws -> UUID {
     guard let db else { throw DatabaseError.open("Open a library first.") }
+    let liveTopics = try db.allTopics()
     let topic: Topic
-    if let existing = try db.preferredTopic(for: book, topics: topics) {
+    if let existing = try db.preferredTopic(for: book, topics: liveTopics) {
       topic = existing
     } else {
       topic = Topic(title: book.title, bookMD5List: [book.md5])

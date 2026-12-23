@@ -301,7 +301,7 @@ struct HighlightResize {
       let travel = recognizer.translation(in: self)
       offset = CGPoint(x: finger.x - travel.x - base.x, y: finger.y - travel.y - base.y)
       moving = knob
-      if case .draft = target { selectionBar?.alpha = 0 }
+      selectionBar?.setAdjustingSelection(true)
       let link = CADisplayLink(target: self, selector: #selector(tick))
       link.preferredFramesPerSecond = 30
       link.add(to: .main, forMode: .common)
@@ -379,7 +379,7 @@ struct HighlightResize {
   private func finish() {
     displayLink?.invalidate()
     displayLink = nil
-    if moving != nil { selectionBar?.alpha = 1 }
+    if moving != nil { selectionBar?.setAdjustingSelection(false) }
     moving = nil
     lastPoint = nil
     preview.path = nil
