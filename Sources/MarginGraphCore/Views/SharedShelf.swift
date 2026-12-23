@@ -851,6 +851,217 @@ extension View {
     }
 }
 
+/// Unified toolbar pill used across all five main pages (`Document`, `Study`, `Notes`, `Review`, `Reference`)
+/// so primary actions (`Import`, `+ New`) and secondary actions share identical visual chrome and proportions.
+public struct ShelfToolbarPill: View {
+    public enum Kind {
+        case primary
+        case secondary
+        case active
+    }
+
+    public let title: String
+    public let icon: String?
+    public var trailingIcon: String?
+    public var kind: Kind
+    public var iconOnly: Bool
+    public var compact: Bool
+
+    public init(
+        title: String,
+        icon: String? = nil,
+        trailingIcon: String? = nil,
+        kind: Kind = .secondary,
+        iconOnly: Bool = false,
+        compact: Bool = false
+    ) {
+        self.title = title
+        self.icon = icon
+        self.trailingIcon = trailingIcon
+        self.kind = kind
+        self.iconOnly = iconOnly
+        self.compact = compact
+    }
+
+    private var fill: Color {
+        switch kind {
+        case .primary: return Color.accentColor.opacity(0.12)
+        case .secondary: return Color.secondary.opacity(0.10)
+        case .active: return Color.accentColor.opacity(0.16)
+        }
+    }
+
+    private var foreground: Color {
+        switch kind {
+        case .primary, .active: return Color.accentColor
+        case .secondary: return Color.primary
+        }
+    }
+
+    public var body: some View {
+        HStack(spacing: 5) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: compact ? 11.5 : 12.5, weight: kind == .primary ? .semibold : .medium))
+            }
+            if !iconOnly {
+                Text(title)
+                    .font(.system(size: compact ? 12 : 13, weight: kind == .active ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            if let trailingIcon, !iconOnly {
+                Image(systemName: trailingIcon)
+                    .font(.system(size: 8, weight: .semibold))
+            }
+        }
+        .fixedSize()
+        .padding(.horizontal, compact ? 8 : 10)
+        .padding(.vertical, compact ? 4 : 5)
+        .background(fill, in: RoundedRectangle(cornerRadius: 6))
+        .foregroundStyle(foreground)
+        .hoverHint(iconOnly ? title : "")
+    }
+}
+
+/// Unified inline search bar shared across all five main pages (`Document`, `Study`, `Notes`, `Review`, `Reference`)
+/// on macOS and iOS: neutral grey fill, subtle accent focus border, clear-text button, always-visible `×` close button,
+/// auto-focus on appear, and Escape dismissal.
+public struct ShelfSearchBar<Trailing: View>: View {
+    @Binding var text: String
+    let placeholder: String
+    let accessibilityLabel: String
+    let focus: FocusState<Bool>.Binding
+    let onSubmit: () -> Void
+    let onClose: () -> Void
+    @ViewBuilder let trailing: () -> Trailing
+
+    public init(
+        text: Binding<String>,
+        placeholder: String,
+        accessibilityLabel: String? = nil,
+        focus: FocusState<Bool>.Binding,
+        onSubmit: @escaping () -> Void = {},
+        onClose: @escaping () -> Void,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        _text = text
+        self.placeholder = placeholder
+        self.accessibilityLabel = accessibilityLabel ?? placeholder
+        self.focus = focus
+        self.onSubmit = onSubmit
+        self.onClose = onClose
+        self.trailing = trailing
+    }
+
+    private func close() {
+        text = ""
+        focus.wrappedValue = false
+        withAnimation(.easeInOut(duration: 0.15)) {
+            onClose()
+        }
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused(focus)
+                .accessibilityLabel(accessibilityLabel)
+                #if os(iOS)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                #endif
+                .onSubmit {
+                    focus.wrappedValue = false
+                    onSubmit()
+                }
+
+            trailing()
+
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    focus.wrappedValue = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        #if os(iOS)
+                        .frame(width: 36, height: 40)
+                        #else
+                        .frame(width: 22, height: 22)
+                        #endif
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear Search")
+                .appTooltip("Clear Search")
+            }
+
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    #if os(iOS)
+                    .frame(width: 36, height: 40)
+                    #else
+                    .frame(width: 24, height: 24)
+                    #endif
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Search")
+            .appTooltip("Close Search", shortcut: "Esc")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        #if os(iOS)
+        .frame(minHeight: 40)
+        #else
+        .padding(.vertical, 5)
+        #endif
+        .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(focus.wrappedValue ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1.5)
+                .allowsHitTesting(false)
+        }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                focus.wrappedValue = true
+            }
+        }
+        #if os(macOS)
+        .onExitCommand(perform: close)
+        #else
+        .onKeyPress(.escape) { close(); return .handled }
+        #endif
+    }
+}
+
+public extension ShelfSearchBar where Trailing == EmptyView {
+    init(
+        text: Binding<String>,
+        placeholder: String,
+        accessibilityLabel: String? = nil,
+        focus: FocusState<Bool>.Binding,
+        onSubmit: @escaping () -> Void = {},
+        onClose: @escaping () -> Void
+    ) {
+        self.init(text: text, placeholder: placeholder, accessibilityLabel: accessibilityLabel,
+                  focus: focus, onSubmit: onSubmit, onClose: onClose) {
+            EmptyView()
+        }
+    }
+}
+
 /// Shared shelf artwork. Mobile adds hit area outside the visible background.
 struct ShelfHeaderLabel: View {
     enum Action: Equatable {
@@ -882,38 +1093,30 @@ struct ShelfHeaderLabel: View {
     var iconOnly = false
 
     var body: some View {
-        let selected = action == .selection(active: true)
-        let accent = selected || action == .importDocument
-        let fill = accent ? Color.accentColor.opacity(selected ? 0.15 : 0.12) : Color.secondary.opacity(0.1)
-        let iconSize: CGFloat
+        let kind: ShelfToolbarPill.Kind
         switch action {
-        case .selection, .selectAll: iconSize = 12
-        default: iconSize = 13
+        case .importDocument: kind = .primary
+        case .selection(active: true): kind = .active
+        default: kind = .secondary
         }
-        return HStack(spacing: 5) {
-            Image(systemName: action.icon).font(.system(size: iconSize))
-            if !iconOnly {
-                Text(action.title).font(.system(size: 13, weight: selected ? .semibold : .medium))
-            }
-        }
-        .fixedSize()
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(fill, in: RoundedRectangle(cornerRadius: 6))
-        .foregroundStyle(accent ? Color.accentColor : Color.primary)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(action.title)
-        .hoverHint(iconOnly ? action.title : "")
+        return ShelfToolbarPill(title: action.title, icon: action.icon, kind: kind, iconOnly: iconOnly)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(action.title)
     }
 }
 
-enum ShelfLayout {
+public enum ShelfLayout {
     static let coverWidth: CGFloat = 148
     static let coverHeight: CGFloat = 180
     static let footerExtraHeight: CGFloat = 44 - (6 + 16)
     static let padding: CGFloat = 28
     static let rowSpacing: CGFloat = 28
     static let columns = [GridItem(.adaptive(minimum: coverWidth, maximum: 170), spacing: 24)]
+    #if os(iOS)
+    public static let toolbarHeight: CGFloat = 54
+    #else
+    public static let toolbarHeight: CGFloat = MarginNoteTheme.topToolbarHeight
+    #endif
 }
 
 extension View {
@@ -967,25 +1170,14 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
     @ViewBuilder let batch: () -> Batch
     @ViewBuilder let tools: () -> Tools
 
-    private func toggleSearch() {
-        if searching { query = "" }
-        searching.toggle()
-    }
-
     private func header(inlineSort: Bool) -> some View {
         HStack(spacing: 8) {
             Button(action: create) {
-                HStack(spacing: 5) {
-                    Image(systemName: "plus").font(.system(size: 12, weight: .semibold))
-                    Text("New").font(.system(size: 13, weight: .medium))
-                }
-                .fixedSize()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-                .foregroundStyle(Color.accentColor)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+                ShelfToolbarPill(title: "New", icon: "plus", kind: .primary)
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    #endif
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(newLabel)
             Spacer(minLength: 4)
@@ -994,19 +1186,15 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                 showFilter()
             } label: {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 5) {
-                        Text(filter).font(.system(size: 13, weight: .medium))
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-                    }
-                    .fixedSize()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-                    .foregroundStyle(.primary)
+                    ShelfToolbarPill(title: filter, trailingIcon: "chevron.down", kind: .secondary)
                     Image(systemName: "line.3.horizontal.decrease.circle")
                         .foregroundStyle(.primary)
                         .hoverHint(filterLabel)
-                }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                #endif
+                .contentShape(Rectangle())
             }
             .accessibilityLabel(filterLabel).accessibilityValue(filter)
             .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { filtering ? $0 : nil }
@@ -1017,62 +1205,50 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                         typing = false
                         reviewByTag()
                     } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "tag").font(.system(size: 12))
-                            Text("Review by Tag").font(.system(size: 13, weight: .medium))
-                        }
-                        .fixedSize()
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                        ShelfToolbarPill(title: "Review by Tag", icon: "tag", kind: .primary)
+                            #if os(iOS)
+                            .frame(minWidth: 44, minHeight: 44)
+                            #endif
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Review by Tag")
                 }
                 Picker(sortLabel, selection: $recent) {
                     Text("Recent").tag(true)
                     Text("Name").tag(false)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 136)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 130)
             }
             Button { if selecting { selecting = false; selected.removeAll() } else { selecting = true } } label: {
                 ShelfHeaderLabel(action: .selection(active: selecting))
-                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    #endif
+                    .contentShape(Rectangle())
             }
             Button { list.toggle() } label: {
                 Image(systemName: list ? "square.grid.2x2" : "list.bullet").font(.system(size: 14))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                    #if os(iOS)
+                    .frame(width: 44, height: 44)
+                    #else
+                    .frame(width: 28, height: 28)
+                    #endif
+                    .contentShape(Rectangle())
             }.appTooltip(list ? "Show \(kind) grid" : "Show \(kind) list")
             tools()
-        }.buttonStyle(.plain).font(.system(size: 13))
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 13))
+        .frame(minHeight: ShelfLayout.toolbarHeight)
     }
 
     private var search: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(searchPrompt, text: $query)
-                .textFieldStyle(.plain).focused($typing).accessibilityLabel(searchLabel)
-                #if os(iOS)
-                .autocorrectionDisabled().textInputAutocapitalization(.never)
-                #endif
-                .onSubmit { typing = false }
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle())
-                }.appTooltip("Clear search")
-            }
-            Button(action: toggleSearch) { Text("Cancel").frame(minHeight: 44).contentShape(Rectangle()) }
-        }
-        .font(.system(size: 13)).buttonStyle(.plain).padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .onAppear { typing = true }
-        #if os(macOS)
-        .onExitCommand(perform: toggleSearch)
-        #else
-        .onKeyPress(.escape) { toggleSearch(); return .handled }
-        #endif
+        ShelfSearchBar(
+            text: $query,
+            placeholder: searchPrompt,
+            accessibilityLabel: searchLabel,
+            focus: $typing,
+            onClose: { searching = false }
+        )
     }
 
     private func content(_ results: [Item], width: CGFloat) -> some View {
@@ -1110,11 +1286,12 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                     VStack(spacing: 0) {
                         header(inlineSort: inlineSort)
                             .padding(.horizontal, min(24, max(8, (proxy.size.width - 344) / 2)))
-                            #if os(iOS)
-                            // The iPad multitasking control can intercept the filter after rotation.
-                            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 20 : 0)
-                            #endif
-                        if searching { search.padding(.horizontal, 16).padding(.bottom, inlineSort ? 8 : 0) }
+                        if searching {
+                            search
+                                .padding(.horizontal, inlineSort ? 24 : 16)
+                                .padding(.bottom, inlineSort ? 8 : 0)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                         if !inlineSort {
                             ZStack {
                                 Picker(sortLabel, selection: $recent) {
@@ -1155,6 +1332,13 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                 }
                 content(results, width: proxy.size.width)
                 if selecting && !tight { batch() }
+            }
+            .animation(.easeInOut(duration: 0.15), value: searching)
+            .onChange(of: searching) { _, active in
+                if !active {
+                    query = ""
+                    typing = false
+                }
             }
             .background(MarginNoteTheme.shelfBackground)
         }

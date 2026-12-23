@@ -5,6 +5,7 @@ import SwiftUI
 struct ReferencePage: View {
     @ObservedObject var workspace: ReferenceWorkspace
     @ObservedObject var model: AppModel
+    @Binding var isSearchPresented: Bool
     @Binding var search: String
     @FocusState private var isSearchFocused: Bool
     @State private var studyMatch: StudyMatch?
@@ -61,7 +62,28 @@ struct ReferencePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
+            VStack(spacing: 0) {
+                header
+                if isSearchPresented && !workspace.files.isEmpty {
+                    ShelfSearchBar(
+                        text: $search,
+                        placeholder: ReferenceLayout.searchPrompt,
+                        focus: $isSearchFocused,
+                        onClose: { isSearchPresented = false }
+                    )
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 8)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+            .background(MarginNoteTheme.headerBarBackground)
+            .animation(.easeInOut(duration: 0.15), value: isSearchPresented)
+            .onChange(of: isSearchPresented) { _, presented in
+                if !presented {
+                    search = ""
+                    isSearchFocused = false
+                }
+            }
             Divider()
             if workspace.files.isEmpty {
                 ReferenceLayout.emptyWorkspace()
@@ -143,72 +165,92 @@ struct ReferencePage: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Reference").font(.title2.bold())
-                if workspace.busy { ProgressView().controlSize(.small).accessibilityLabel("Working") }
-                Spacer()
-                Button("Open Bibliography…") { workspace.execute { try await workspace.chooseBibliographies() } }
-                Button("New Bibliography…") { workspace.execute { try await workspace.createBibliography() } }
-            }.frame(minHeight: MarginNoteTheme.topToolbarHeight)
-            HStack {
-                Button("Literature Folder…") { workspace.execute { await workspace.chooseLiteratureDirectory() } }
-                Text(workspace.literatureDirectory?.path ?? "Choose the literature folder inside your Org-roam directory.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+        HStack(spacing: 12) {
+            Button { workspace.execute { try await workspace.createBibliography() } } label: {
+                ShelfToolbarPill(title: "New", icon: "plus", kind: .primary)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New Bibliography…")
+            .appTooltip("New Bibliography…")
+
+            Button { workspace.execute { try await workspace.chooseBibliographies() } } label: {
+                ShelfToolbarPill(title: "Open…", icon: "folder", kind: .secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Bibliography…")
+
+            Button { workspace.execute { await workspace.chooseLiteratureDirectory() } } label: {
+                ShelfToolbarPill(title: "Literature Folder…", icon: "folder.badge.gearshape", kind: .secondary)
+            }
+            .buttonStyle(.plain)
+            .hoverHint(workspace.literatureDirectory?.path ?? "Choose the literature folder inside your Org-roam directory.")
+
+            if workspace.busy { ProgressView().controlSize(.small).accessibilityLabel("Working") }
+
+            Spacer(minLength: 8)
+
             if !workspace.files.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: ReferenceLayout.tabSpacing) {
-                        ForEach(workspace.files, id: \.self) { file in
-                            let selected = workspace.selectedFile == file
-                            Button { workspace.select(file) } label: {
-                                ReferenceTabLabel(name: file.lastPathComponent, selected: selected)
-                            }
-                            .buttonStyle(.plain)
-                            .hoverHint(file.path)
-                            .accessibilityAddTraits(selected ? .isSelected : [])
+                let bibTabs = HStack(spacing: ReferenceLayout.tabSpacing) {
+                    ForEach(workspace.files, id: \.self) { file in
+                        let selected = workspace.selectedFile == file
+                        Button { workspace.select(file) } label: {
+                            ReferenceTabLabel(name: file.lastPathComponent, selected: selected)
                         }
-                        Button("Close") { workspace.closeSelectedBibliography() }
-                        Button("Reload") { workspace.execute { try await workspace.reload() } }
+                        .buttonStyle(.plain)
+                        .hoverHint(file.path)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                .scrollIndicators(.hidden)
+                ViewThatFits(in: .horizontal) {
+                    bibTabs.fixedSize()
+                    ScrollView(.horizontal) { bibTabs }
+                        .scrollIndicators(.hidden)
+                }
                 .frame(height: 28)
+
+                Spacer(minLength: 8)
+
+                Button { workspace.closeSelectedBibliography() } label: {
+                    ShelfToolbarPill(title: "Close", icon: "xmark", kind: .secondary)
+                }
+                .buttonStyle(.plain)
+
+                Button { workspace.execute { try await workspace.reload() } } label: {
+                    ShelfToolbarPill(title: "Reload", icon: "arrow.clockwise", kind: .secondary)
+                }
+                .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, ReferenceLayout.headerInset)
-        .padding(.bottom, 12)
-        .background(MarginNoteTheme.headerBarBackground)
+        .padding(.horizontal, 24)
+        .frame(height: MarginNoteTheme.topToolbarHeight)
         .disabled(workspace.busy)
     }
 
     private var entryList: some View {
         VStack(spacing: 0) {
-            VStack(spacing: ReferenceLayout.actionSpacing) {
-                ReferenceSearchBar(text: $search, focus: $isSearchFocused) {
-                    TextField(ReferenceLayout.searchPrompt, text: $search)
+            HStack(spacing: ReferenceLayout.actionSpacing) {
+                Button {
+                    guard let file = workspace.selectedFile else { return }
+                    editor = Editor(file: file, original: nil, draft: BibTeXEntryDraft())
+                } label: {
+                    ShelfToolbarPill(title: "Add Entry…", icon: "plus", kind: .secondary, compact: true)
                 }
-                HStack(spacing: ReferenceLayout.actionSpacing) {
-                    Button("Add Entry…") {
-                        guard let file = workspace.selectedFile else { return }
-                        editor = Editor(file: file, original: nil, draft: BibTeXEntryDraft())
-                    }
-                    Button("Lookup…") { lookupInput = ""; isLookupPresented = true }
-                    Button("From PDF…") {
-                        guard let file = workspace.selectedFile else { return }
-                        workspace.execute {
-                            guard let pdf = await workspace.choosePDF() else { return }
-                            try await show(workspace.proposePDF(pdf), in: file)
-                        }
-                    }
-                    Spacer(minLength: 0)
+                Button { lookupInput = ""; isLookupPresented = true } label: {
+                    ShelfToolbarPill(title: "Lookup…", icon: "magnifyingglass", kind: .secondary, compact: true)
                 }
-                .controlSize(.small)
-                .disabled(workspace.busy || workspace.selectedFile == nil)
+                Button {
+                    guard let file = workspace.selectedFile else { return }
+                    workspace.execute {
+                        guard let pdf = await workspace.choosePDF() else { return }
+                        try await show(workspace.proposePDF(pdf), in: file)
+                    }
+                } label: {
+                    ShelfToolbarPill(title: "From PDF…", icon: "doc", kind: .secondary, compact: true)
+                }
+                Spacer(minLength: 0)
             }
+            .buttonStyle(.plain)
+            .disabled(workspace.busy || workspace.selectedFile == nil)
             .padding(ReferenceLayout.searchInset)
 
             let rows = matchingEntries

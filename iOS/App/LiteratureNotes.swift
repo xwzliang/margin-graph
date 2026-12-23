@@ -88,17 +88,17 @@ struct LiteratureFolderButton: View {
   @EnvironmentObject private var folder: LiteratureFolder
   @State private var picking = false
   let compact: Bool
+  var iconOnly: Bool = false
 
   var body: some View {
     HStack {
       Button { picking = true } label: {
-        ViewThatFits(in: .horizontal) {
-          Text("Literature Folder…").fixedSize()
-          Image(systemName: "folder").frame(minWidth: 24, minHeight: 30)
-        }
+        ShelfToolbarPill(title: "Literature Folder…", icon: "folder.badge.gearshape", kind: .secondary, iconOnly: iconOnly)
+          .frame(minWidth: 44, minHeight: 44)
+          .contentShape(Rectangle())
       }
+      .buttonStyle(.plain)
       .accessibilityLabel("Literature Folder…")
-      .buttonStyle(ShelfButtonStyle())
       if !compact {
         Group {
           if let warning = folder.warning {

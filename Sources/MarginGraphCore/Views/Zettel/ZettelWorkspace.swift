@@ -5,7 +5,6 @@ public struct ZettelWorkspace: View {
     @Binding var isSearchPresented: Bool
     @Binding var searchQuery: String
     @FocusState private var searchFocused: Bool
-    @FocusState private var filterFocused: Bool
     @State private var menu: NotesMenu?
     @State private var browsing = false
     @State private var selection = NoteSelection()
@@ -82,15 +81,23 @@ public struct ZettelWorkspace: View {
             let compact = width < (pinned ? NoteSplitLayout.minimum + 301 : 640)
             let splitInspector = width >= (pinned ? NoteSplitLayout.minimum + 562 : 930)
             VStack(spacing: 0) {
-                if !compact || store.draft == nil || searchFocused || browsing {
-                    header(compact: compact, width: width)
+                if !compact || store.draft == nil || isSearchPresented || searchFocused || browsing {
+                    VStack(spacing: 0) {
+                        header(compact: compact, width: width)
+                        if isSearchPresented {
+                            searchBar(compact: compact)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                    }
+                    .background(MarginNoteTheme.headerBarBackground)
+                    .animation(.easeInOut(duration: 0.15), value: isSearchPresented)
                     rule
                 }
                 mirrorBanner?()
                 if compact {
                     // Keep compact editing in this tab. A pushed destination can outlive the
                     // shelf underneath it when a citation switches to Reference.
-                    if store.draft == nil || searchFocused || browsing { sidebar }
+                    if store.draft == nil || isSearchPresented || searchFocused || browsing { sidebar }
                     else { ZettelSplit(store: store) { editor(compact: true, splitInspector: false) } }
                 } else {
                     HStack(spacing: 0) {
@@ -305,46 +312,111 @@ public struct ZettelWorkspace: View {
 
     private var rule: some View { MarginNoteTheme.separatorColor.frame(height: 1) }
 
+    private var newActionLabel: String {
+        if store.mode == .projects {
+            return store.projectID == nil ? "New Project" : "New Project Note"
+        }
+        return store.mode == .all ? "New Note" : "New " + store.mode.rawValue
+    }
+
+    private func performNewAction() {
+        if store.mode == .projects && store.projectID == nil {
+            project = ZettelProject(name: "")
+        } else {
+            searchFocused = false
+            store.newNote()
+        }
+    }
+
+    private var headerNewButton: some View {
+        Button(action: performNewAction) {
+            ShelfToolbarPill(title: "New", icon: "plus", kind: .primary)
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                #endif
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(newActionLabel)
+    }
+
     private func header(compact: Bool, width: CGFloat) -> some View {
-        let stacked = width < 810
-        let condensed = width < 1040
-        let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        return layout {
-            HStack(spacing: 2) {
-                ForEach(ZettelMode.allCases, id: \.self) { mode in
-                    Button {
-                        if mode != store.mode || (isSearchPresented && searchAllNotes) {
-                            if searchAllNotes { isSearchPresented = false }
-                            store.choose(mode)
+        let stacked = width < 860
+        let condensed = width < 1120
+        let modePicker = HStack(spacing: 2) {
+            ForEach(ZettelMode.allCases, id: \.self) { mode in
+                Button {
+                    if mode != store.mode || (isSearchPresented && searchAllNotes) {
+                        if searchAllNotes { isSearchPresented = false }
+                        store.choose(mode)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if !condensed { Image(systemName: mode.icon) }
+                        Text(mode.rawValue).font(.system(size: 13, weight: .medium))
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .padding(.horizontal, condensed ? 6 : 10)
+                    .frame(maxWidth: stacked ? .infinity : nil, minHeight: 24)
+                    .foregroundStyle(store.mode == mode ? Color.primary : Color.secondary)
+                    .background {
+                        if store.mode == mode {
+                            RoundedRectangle(cornerRadius: 5.5)
+                                .fill(MarginNoteTheme.raised)
+                                .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            if !condensed { Image(systemName: mode.icon) }
-                            Text(mode.rawValue).font(.system(size: 13, weight: .medium))
-                                .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    #if os(iOS)
+                    .frame(height: 36)
+                    #else
+                    .frame(height: 28)
+                    #endif
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityAddTraits(mode == store.mode ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 2)
+        .background {
+            RoundedRectangle(cornerRadius: 7)
+                .fill(Color.secondary.opacity(0.10))
+                #if os(iOS)
+                .frame(height: 32)
+                #else
+                .frame(height: 28)
+                #endif
+        }
+        .animation(.easeOut(duration: 0.16), value: store.mode)
+
+        return Group {
+            if stacked {
+                VStack(spacing: 4) {
+                    HStack(spacing: 8) {
+                        headerNewButton
+                        Spacer(minLength: 4)
+                        if width < 420 {
+                            ScrollView(.horizontal, showsIndicators: false) { headerTools(compact: compact, condensed: true) }
+                        } else {
+                            headerTools(compact: compact, condensed: condensed)
                         }
-                        .padding(.horizontal, condensed ? 3 : 10)
-                        .frame(maxWidth: condensed ? .infinity : nil, minHeight: 30)
-                        .foregroundStyle(store.mode == mode ? MarginNoteTheme.Notes.ink : MarginNoteTheme.Notes.muted)
-                        .background {
-                            if store.mode == mode {
-                                Capsule().fill(MarginNoteTheme.raised).shadow(color: .brown.opacity(0.15), radius: 2, y: 1)
-                            }
-                        }
-                        .frame(height: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .accessibilityAddTraits(mode == store.mode ? .isSelected : [])
+                    }
+                    .frame(minHeight: ShelfLayout.toolbarHeight)
+                    modePicker
+                        .padding(.bottom, 6)
                 }
-            }.padding(.horizontal, 3)
-                .background { Capsule().fill(.brown.opacity(0.09)).frame(height: 36) }
-                .animation(.easeOut(duration: 0.16), value: store.mode)
-            if !stacked { Spacer(minLength: 4) }
-            if width < 420 {
-                ScrollView(.horizontal, showsIndicators: false) { headerTools(compact: compact, condensed: true) }
-            } else { headerTools(compact: compact, condensed: condensed) }
-        }.padding(.horizontal, compact ? 6 : 14)
-            .frame(minHeight: MarginNoteTheme.topToolbarHeight)
-            .background(MarginNoteTheme.headerBarBackground)
+                .padding(.horizontal, compact ? 10 : 24)
+            } else {
+                HStack(spacing: 12) {
+                    headerNewButton
+                    Spacer(minLength: 4)
+                    modePicker
+                    Spacer(minLength: 4)
+                    headerTools(compact: compact, condensed: condensed)
+                }
+                .padding(.horizontal, 24)
+                .frame(minHeight: ShelfLayout.toolbarHeight)
+            }
+        }
     }
 
     private func headerTools(compact: Bool, condensed: Bool) -> some View {
@@ -363,12 +435,10 @@ public struct ZettelWorkspace: View {
             #endif
             ZettelHistoryTools(store: store)
             ZettelTool("Vault Health & Inbox Triage", "checklist") {
-                filterFocused = false
                 searchFocused = false
                 health = true
             }
             ZettelTool("Export Notes…", "square.and.arrow.up") {
-                filterFocused = false
                 searchFocused = false
                 store.flushFleeting()
                 exporting = true
@@ -458,14 +528,14 @@ public struct ZettelWorkspace: View {
         return "Search \(store.mode.rawValue)"
     }
 
-    private var searchBar: some View {
-        HStack(spacing: 4) {
-            TextField(searchPromptTitle, text: $searchQuery)
-                .textFieldStyle(.roundedBorder).focused($searchFocused)
-                .accessibilityLabel(searchAccessibilityLabel)
-                #if os(iOS)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                #endif
+    private func searchBar(compact: Bool) -> some View {
+        ShelfSearchBar(
+            text: $searchQuery,
+            placeholder: searchPromptTitle,
+            accessibilityLabel: searchAccessibilityLabel,
+            focus: $searchFocused,
+            onClose: { isSearchPresented = false }
+        ) {
             if store.mode != .all {
                 Button {
                     searchAllNotes.toggle()
@@ -480,24 +550,21 @@ public struct ZettelWorkspace: View {
                             in: Capsule()
                         )
                         .foregroundStyle(searchAllNotes ? Color.accentColor : Color.primary)
+                        #if os(iOS)
                         .frame(minHeight: 36)
+                        #endif
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(searchAllNotes ? "Searching all notes. Tap to search \(store.mode.rawValue) only" : "Searching \(store.mode.rawValue). Tap to search all notes")
             }
-            if !searchQuery.isEmpty {
-                ZettelTool("Clear Search", "xmark.circle.fill") { searchQuery = ""; searchFocused = true }
-            }
-            ZettelTool("Close Search", "xmark", shortcut: "Esc") { isSearchPresented = false }
-                .keyboardShortcut(contextItem == nil && !store.showingActions && store.tag == nil && menu == nil ? .cancelAction : nil)
-        }.padding(.leading, 12).padding(.vertical, 4)
-            .onAppear { searchFocused = true }
+        }
+        .padding(.horizontal, compact ? 16 : 24)
+        .padding(.bottom, 8)
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if isSearchPresented { searchBar }
             if !store.searching {
                 if store.mode == .projects, store.projectID != nil {
                     HStack {
@@ -511,15 +578,6 @@ public struct ZettelWorkspace: View {
                         }
                     }.padding(.horizontal)
                 }
-                if !isSearchPresented && (store.mode == .permanent || store.projectID != nil) {
-                    TextField("Search notes · regex", text: Binding(get: { store.query }, set: { store.search($0) }))
-                        .textFieldStyle(.roundedBorder).padding(12).focused($filterFocused)
-                        #if os(macOS)
-                        .onExitCommand { store.search(""); filterFocused = false }
-                        #else
-                        .onKeyPress(.escape) { store.search(""); filterFocused = false; return .handled }
-                        #endif
-                }
             }
             let folders = !store.searching && store.mode == .projects && store.projectID == nil
             HStack(spacing: 0) {
@@ -529,13 +587,11 @@ public struct ZettelWorkspace: View {
                 } else if store.searching {
                     Text("All Notes").notesEyebrow().padding(.leading, 14)
                     Spacer()
-                } else if folders {
-                    newButton("New Project") { project = ZettelProject(name: "") }
                 } else {
-                    newButton(store.mode == .projects ? "New Project Note" : "New " + store.mode.rawValue) {
-                        searchFocused = false
-                        store.newNote()
-                    }
+                    Text(folders ? "Projects" : store.mode.rawValue)
+                        .notesEyebrow()
+                        .padding(.leading, 14)
+                    Spacer(minLength: 0)
                 }
                 if !folders && !selection.active {
                     ZettelTool("Select Notes", "checkmark.circle") { selection.active = true }
@@ -818,17 +874,6 @@ public struct ZettelWorkspace: View {
             }
         }
         #endif
-    }
-
-    private func newButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ViewThatFits(in: .horizontal) {
-                Label(title, systemImage: "plus").fixedSize()
-                Label("New", systemImage: "plus")
-            }.font(.headline).lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12)
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(MarginNoteTheme.Notes.teal).accessibilityLabel(title)
     }
 }
 

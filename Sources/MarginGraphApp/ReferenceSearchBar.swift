@@ -17,13 +17,13 @@ struct ReferenceSearchBar<Field: View>: View {
         return max(0, (clearSize - height) / 2)
     }
     private let clearSize: CGFloat = 44
-    private let background = Color(uiColor: .systemBackground)
-    private let border = Color(uiColor: .separator)
+    private let background = Color.secondary.opacity(0.10)
+    private let border = Color.clear
     #else
     private let borderInset: CGFloat = 0
     private let clearSize: CGFloat = 20
-    private let background = Color(nsColor: .textBackgroundColor)
-    private let border = Color(nsColor: .separatorColor)
+    private let background = Color.secondary.opacity(0.10)
+    private let border = Color.clear
     #endif
 
     var body: some View {

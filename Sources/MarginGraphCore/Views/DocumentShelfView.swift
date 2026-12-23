@@ -335,74 +335,35 @@ public struct DocumentShelfView: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-
-            TextField("Search documents…", text: $searchQuery)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused($isSearchFieldFocused)
-
-            if !searchQuery.isEmpty {
-                Button {
-                    searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain).appTooltip("Clear Search")
-            }
-
-            Button("Cancel") {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    searchQuery = ""
-                    isSearchPresented = false
-                    isSearchFieldFocused = false
-                }
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(Color.accentColor)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        ShelfSearchBar(
+            text: $searchQuery,
+            placeholder: "Search documents…",
+            focus: $isSearchFieldFocused,
+            onClose: { isSearchPresented = false }
+        )
         .padding(.horizontal, 24)
         .padding(.bottom, 8)
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                isSearchFieldFocused = true
-            }
-        }
-        .onChange(of: isSearchPresented) { _, presented in
-            if presented {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    isSearchFieldFocused = true
-                }
-            } else {
-                isSearchFieldFocused = false
-            }
-        }
-        .onExitCommand {
-            withAnimation(.easeInOut(duration: 0.15)) {
-                searchQuery = ""
-                isSearchPresented = false
-                isSearchFieldFocused = false
-            }
-        }
     }
 
     public var body: some View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                // Top Bar
-                headerBar
+                // Top Bar + Unified Search Bar
+                VStack(spacing: 0) {
+                    headerBar
 
-                if isSearchPresented {
-                    searchBar
+                    if isSearchPresented {
+                        searchBar
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .background(MarginNoteTheme.headerBarBackground)
+                .animation(.easeInOut(duration: 0.15), value: isSearchPresented)
+                .onChange(of: isSearchPresented) { _, presented in
+                    if !presented {
+                        searchQuery = ""
+                        isSearchFieldFocused = false
+                    }
                 }
 
                 Divider()

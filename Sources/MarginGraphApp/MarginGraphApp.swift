@@ -4433,6 +4433,7 @@ struct MarginGraphApp: App {
                             isShowingSidebarMenu = false
                             model.flushPendingPositions()
                             model.isInStudyWorkspace = false
+                            model.isShelfSearchPresented = false
                             model.shelfSearchQuery = ""
                         }
                         .transition(.move(edge: .leading))
@@ -4544,7 +4545,12 @@ struct MarginGraphApp: App {
                                 .environment(\.zettelNavigation, model.zettelNavigation)
                                 .task(id: ObjectIdentifier(model.database)) { await model.refreshReviewShelf() }
                             case .reference:
-                                ReferencePage(workspace: model.referenceWorkspace, model: model, search: $model.shelfSearchQuery)
+                                ReferencePage(
+                                    workspace: model.referenceWorkspace,
+                                    model: model,
+                                    isSearchPresented: $model.isShelfSearchPresented,
+                                    search: $model.shelfSearchQuery
+                                )
                                     .environment(\.zettelNavigation, model.zettelNavigation)
                             }
                         }

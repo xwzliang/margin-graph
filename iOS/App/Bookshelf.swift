@@ -695,40 +695,32 @@ struct Bookshelf: View {
       }
     }
     VStack(spacing: 0) {
-      if wide {
-        header(folder, tree: tree, allSelected: allSelected, canSelect: canSelect, toggleAll: toggleAll)
-        Divider()
-      }
-      if finding {
-        HStack(spacing: 8) {
-          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField("Search all folders and books", text: $query)
-            .textFieldStyle(.plain)
-            .focused($searchFocused)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .onSubmit { searchFocused = false }
-          if !query.isEmpty {
-            Button { query = "" } label: {
-              Image(systemName: "xmark.circle.fill")
-                .foregroundStyle(.secondary)
-                .frame(width: 44, height: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Clear search")
+      if wide || finding {
+        VStack(spacing: 0) {
+          if wide {
+            header(folder, tree: tree, allSelected: allSelected, canSelect: canSelect, toggleAll: toggleAll)
           }
-          Button("Cancel") { query = ""; finding = false }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.accentColor)
-            .frame(minHeight: 44).contentShape(Rectangle())
+          if finding {
+            ShelfSearchBar(
+              text: $query,
+              placeholder: "Search all folders and books",
+              focus: $searchFocused,
+              onClose: { finding = false }
+            )
+            .padding(.horizontal, wide ? 24 : 16)
+            .padding(.top, wide ? 0 : 8)
+            .padding(.bottom, 8)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+          }
         }
-        .font(.system(size: 13))
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
         .background(MarginNoteTheme.headerBarBackground)
-        .onAppear { searchFocused = true }
-        .onDisappear { query = ""; searchFocused = false }
+        .animation(.easeInOut(duration: 0.15), value: finding)
+        .onChange(of: finding) { _, active in
+          if !active {
+            query = ""
+            searchFocused = false
+          }
+        }
         Divider()
       }
       if let folder, !selecting && !wide {

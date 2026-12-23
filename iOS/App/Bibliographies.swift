@@ -378,22 +378,49 @@ struct ReferenceShelf: View {
 
   private var header: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 6) {
-        if wide { Text("Reference").font(.system(size: titleSize, weight: .bold)).lineLimit(1) }
-        if short { LiteratureFolderButton(compact: true) }
-        Spacer(minLength: 0)
+      HStack(spacing: 8) {
+        Button { creating = true } label: {
+          ShelfToolbarPill(title: "New", icon: "plus", kind: .primary)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("New Bibliography…")
+
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 8) {
-            Button("Open Bibliography…") { opening = true }
-            Button("New Bibliography…") { creating = true }
+            Button { opening = true } label: {
+              ShelfToolbarPill(title: "Open…", icon: "folder", kind: .secondary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Bibliography…")
+            LiteratureFolderButton(compact: true)
           }.fixedSize()
           HStack(spacing: 6) {
-            Button("Open Bibliography…", systemImage: "folder") { opening = true }
-            Button("New Bibliography…", systemImage: "doc.badge.plus") { creating = true }
-          }.labelStyle(.iconOnly)
-        }.buttonStyle(ShelfButtonStyle())
+            Button { opening = true } label: {
+              ShelfToolbarPill(title: "Open…", icon: "folder", kind: .secondary, iconOnly: true)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Bibliography…")
+            LiteratureFolderButton(compact: true, iconOnly: true)
+          }.fixedSize()
+        }
+
+        Spacer(minLength: 4)
+
+        if !files.tabs.isEmpty && wide {
+          HStack(spacing: ReferenceLayout.tabSpacing) {
+            scrollingTabs.frame(minWidth: 140, maxWidth: 320, maxHeight: 36)
+            tabActions.labelStyle(.titleOnly)
+            citationsTab()
+          }.font(.footnote)
+        }
       }
-      if !short { LiteratureFolderButton(compact: false) }
+      .frame(minHeight: ShelfLayout.toolbarHeight)
       #if DEBUG
       if files.tabs.isEmpty, CommandLine.arguments.contains("-sampleBibliography") {
         Button("Open sample bibliography") {
@@ -432,7 +459,7 @@ struct ReferenceShelf: View {
         }.buttonStyle(ShelfButtonStyle())
       }
       #endif
-      if !files.tabs.isEmpty {
+      if !files.tabs.isEmpty && !wide {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: ReferenceLayout.tabSpacing) {
             HStack(spacing: ReferenceLayout.tabSpacing) {
@@ -465,7 +492,7 @@ struct ReferenceShelf: View {
           }.frame(height: max(44, tabHeight))
         }.font(.footnote)
       }
-    }.padding(.horizontal, ReferenceLayout.headerInset)
+    }.padding(.horizontal, wide ? 24 : ReferenceLayout.headerInset)
   }
 
   private var scrollingTabs: some View {
@@ -499,41 +526,57 @@ struct ReferenceShelf: View {
   @ViewBuilder private var tabActions: some View {
     if files.active != nil {
       HStack(spacing: ReferenceLayout.tabSpacing) {
-        Button("Close", systemImage: "xmark") { files.run { try await files.close() } }
-        Button("Reload", systemImage: "arrow.clockwise") { files.run { try await files.select(files.active) } }
-      }.buttonStyle(ShelfButtonStyle())
+        Button { files.run { try await files.close() } } label: {
+          ShelfToolbarPill(title: "Close", icon: "xmark", kind: .secondary)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Close")
+        Button { files.run { try await files.select(files.active) } } label: {
+          ShelfToolbarPill(title: "Reload", icon: "arrow.clockwise", kind: .secondary)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Reload")
+      }.buttonStyle(.plain)
     }
   }
 
   var body: some View {
     VStack(spacing: 0) {
-      if !short || !searching {
-        header
-          .padding(.vertical, 6)
-          .background(MarginNoteTheme.headerBarBackground)
-        Divider()
+      VStack(spacing: 0) {
+        if !short || !searching {
+          header
+        }
+        if searchPresented && (!files.tabs.isEmpty || showingCitations) {
+          ShelfSearchBar(
+            text: $query,
+            placeholder: files.active == nil ? "Search Reference" : ReferenceLayout.searchPrompt,
+            accessibilityLabel: "Search Reference",
+            focus: $searching,
+            onClose: { searchPresented = false }
+          )
+          .padding(.horizontal, wide ? 24 : 16)
+          .padding(.top, short && searching ? 8 : 0)
+          .padding(.bottom, 8)
+          .transition(.opacity.combined(with: .move(edge: .top)))
+        }
       }
+      .background(MarginNoteTheme.headerBarBackground)
+      .animation(.easeInOut(duration: 0.15), value: searchPresented)
+      Divider()
       if files.tabs.isEmpty && !showingCitations {
         ReferenceLayout.emptyWorkspace { showingCitations = true }
       } else if files.active == nil {
-        HStack(spacing: 8) {
-          if files.tabs.isEmpty {
+        if files.tabs.isEmpty {
+          HStack(spacing: 8) {
             Button("Bibliographies", systemImage: "chevron.left") {
+              searchPresented = false
               searching = false
               query = ""
               showingCitations = false
-            }.labelStyle(.iconOnly).buttonStyle(ShelfButtonStyle(kind: .link))
-          }
-          ReferenceSearchBar(text: $query, focus: $searching) {
-            TextField("Search Reference", text: $query)
-              .font(.footnote).textInputAutocapitalization(.never).autocorrectionDisabled()
-              .submitLabel(.done).onSubmit { searching = false }
-          }
-          if searching {
-            Button("Done") { searching = false }.buttonStyle(ShelfButtonStyle())
-              .accessibilityIdentifier("finish-reference-search")
-          }
-        }.padding(.horizontal, ReferenceLayout.headerInset)
+            }.buttonStyle(ShelfButtonStyle(kind: .link))
+            Spacer(minLength: 0)
+          }.padding(.horizontal, wide ? 24 : ReferenceLayout.headerInset)
+        }
         NotebookCitations(query: $query)
       } else if let file = files.file {
         BibliographyBrowser(files: files, file: file, query: $query, destination: $destination,
@@ -559,9 +602,6 @@ struct ReferenceShelf: View {
         query = ""
         searching = false
       }
-    }
-    .onChange(of: searching) { _, active in
-      if !active && searchPresented && query.isEmpty { searchPresented = false }
     }
     .navigationDestination(item: $destination) { route in
       if route.library == store.library.id, let db = store.db,
@@ -709,26 +749,18 @@ private struct BibliographyBrowser: View {
 
   private func list(_ matches: [BibTeXEntry], short: Bool) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        ReferenceSearchBar(text: $query, focus: searching) {
-          TextField(ReferenceLayout.searchPrompt, text: $query)
-            .font(.footnote).textInputAutocapitalization(.never).autocorrectionDisabled()
-            .submitLabel(.done).onSubmit { searching.wrappedValue = false }
-        }
-        if searching.wrappedValue {
-          Button("Done") { searching.wrappedValue = false }.buttonStyle(ShelfButtonStyle())
-            .accessibilityIdentifier("finish-reference-search")
-        } else if short {
-          Menu { entryActions } label: {
-            Image(systemName: "plus.circle").frame(width: 44, height: 44)
-          }.accessibilityLabel("Add reference")
-        }
-      }.padding(.horizontal, ReferenceLayout.searchInset)
       if !short {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: ReferenceLayout.actionSpacing) { entryActions }.buttonStyle(ShelfButtonStyle(kind: .small)).fixedSize()
           Menu("Add reference") { entryActions }.buttonStyle(.bordered)
         }.frame(minHeight: 44).padding(.horizontal, ReferenceLayout.searchInset)
+      } else {
+        HStack {
+          Spacer(minLength: 0)
+          Menu { entryActions } label: {
+            Image(systemName: "plus.circle").frame(width: 44, height: 44)
+          }.accessibilityLabel("Add reference")
+        }.padding(.horizontal, ReferenceLayout.searchInset)
       }
       ScrollViewReader { proxy in
         let selectedRow = files.selectedKey.flatMap { key in matches.firstIndex { $0.key == key } }

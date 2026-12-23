@@ -91,19 +91,8 @@ public struct ReferenceTabLabel: View {
         self.selected = selected
     }
 
-    #if os(iOS)
-    private let accent = Color(uiColor: .systemBlue)
-    #else
-    private let accent = Color.accentColor
-    #endif
-
     public var body: some View {
-        Text(name)
-            .foregroundStyle(selected ? accent : Color.primary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(selected ? accent.opacity(0.13) : Color.secondary.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 5))
+        ShelfToolbarPill(title: name, kind: selected ? .active : .secondary)
     }
 }
 

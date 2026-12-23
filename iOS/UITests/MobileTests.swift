@@ -14979,23 +14979,33 @@ extension MobileTests {
       add(shot)
     }
 
-    // 1) Document empty state + Help consolidated into the ••• menu (no standalone ? rail button)
+    // 1) Document empty state + Help consolidated into ••• + unified search bar with × close button
     XCTAssertTrue(app.staticTexts["No Documents"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["Library help"].exists, "Standalone ? rail button should live inside ••• menu")
     capture("01_Document")
+    app.buttons["Search library"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search all folders and books"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["Close Search"].firstMatch.exists, "Document search bar must show × Close Search button")
+    XCTAssertFalse(app.buttons["Cancel"].exists, "Search bar must use × Close Search, not Cancel")
+    capture("01b_Document_Search")
+    app.buttons["Close Search"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search all folders and books"].firstMatch.waitForNonExistence(timeout: 5))
 
-    // 2) Study empty state + contextual sidebar search
+    // 2) Study empty state + contextual sidebar search with × close button
     app.buttons["library-Study"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["No Study Notebooks"].waitForExistence(timeout: 6))
     XCTAssertTrue(app.buttons["New Notebook"].exists)
     capture("02_Study")
     app.buttons["Search library"].firstMatch.tap()
     XCTAssertTrue(app.textFields["Search Study"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-    app.buttons["Search library"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Close Search"].firstMatch.exists, "Study search bar must show × Close Search button")
+    app.buttons["Close Search"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search Study"].firstMatch.waitForNonExistence(timeout: 5))
 
-    // 3) Notes empty state + contextual sidebar search across Fleeting and Literature
+    // 3) Notes empty state + top-left New pill + contextual sidebar search across Fleeting and Literature
     app.buttons["library-Notes"].firstMatch.tap()
     XCTAssertTrue(app.buttons["Fleeting"].firstMatch.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["New Fleeting"].firstMatch.exists, "Notes must show top-left primary New button")
     capture("03_Notes")
     app.buttons["Search library"].firstMatch.tap()
     XCTAssertTrue(app.textFields["Search Fleeting"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
@@ -15003,16 +15013,30 @@ extension MobileTests {
     XCTAssertTrue(app.textFields["Search Literature"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     capture("03b_Notes_Literature_Search")
     app.buttons["Close Search"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search Literature"].firstMatch.waitForNonExistence(timeout: 5))
 
-    // 4) Review empty state (defaults to Custom Decks filter)
+    // 4) Review empty state + contextual search with × close button
     app.buttons["library-Review"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["No custom decks"].waitForExistence(timeout: 6))
     XCTAssertTrue(app.buttons["New Deck"].exists)
     capture("04_Review")
+    app.buttons["Search library"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search card decks…"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["Close Search"].firstMatch.exists, "Review search bar must show × Close Search button")
+    app.buttons["Close Search"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search card decks…"].firstMatch.waitForNonExistence(timeout: 5))
 
-    // 5) Reference empty state
+    // 5) Reference empty state + top-left New pill + unified search bar with × close button
     app.buttons["library-Reference"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["No bibliography open"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["New Bibliography…"].firstMatch.exists)
+    XCTAssertFalse(app.textFields["Search Reference"].exists, "Reference search bar must be hidden until toggled")
     capture("05_Reference")
+    app.buttons["Search library"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search Reference"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["Close Search"].firstMatch.exists, "Reference search bar must show × Close Search button")
+    capture("05b_Reference_Search")
+    app.buttons["Close Search"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search Reference"].firstMatch.waitForNonExistence(timeout: 5))
   }
 }
