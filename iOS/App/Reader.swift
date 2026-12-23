@@ -2538,42 +2538,28 @@ struct Reader: View {
       }
     }
     .sheet(
-      item: $editing,
-      onDismiss: {
-        editingLinksFor = nil
-        // A pushed reader can present its editor before PDFKit has a viewport.
-        // Replay once after dismissal, unless the user chose another passage.
-        if let id = pendingInitialPassage {
-          pendingInitialPassage = nil
-          if followID == nil, let card = cards.first(where: { $0.id == id }),
-            card.videoStartTime == nil
-          {
-            pages.view.layoutIfNeeded()
-            reveal(card)
-          }
-        }
-        guard let id = followID else { return }
-        followID = nil
-        openLinkedCard(id, onMap: false)
-      }
+      item: Binding(
+        get: { UIDevice.current.userInterfaceIdiom == .pad ? nil : editing },
+        set: { editing = $0 }
+      ),
+      onDismiss: handleEditorDismiss
     ) { card in
-      Editor(
-        card: card, original: cards.first { $0.id == card.id }, cards: cards, db: db, layer: layer,
-        linksOnly: editingLinksFor == card.id,
-        wideComments: horizontalSizeClass == .regular, relations: LinkDraft(card: card, links: links),
-        follow: { followID = $0 },
-        changed: { change in
-          if let change { mapHistory.record(change) }
-          try refresh()
-          pages.view.clearSelection()
-          selected = cards.contains(where: { $0.id == card.id }) ? card.id : nil
-          locate(card.id)
-          if mapActions.toolbarID != nil { mapActions.toolbarID = selected }
-        }, read: { saved, line in
-          pendingInitialPassage = nil
-          reveal(saved, at: line)
-          revealSource += 1
-        })
+      editorView(for: card)
+    }
+    .overlay {
+      if UIDevice.current.userInterfaceIdiom == .pad, let card = editing {
+        DraggableCardEditorOverlay(
+          onDismiss: {
+            editing = nil
+            handleEditorDismiss()
+          }
+        ) {
+          editorView(for: card, onClose: {
+            editing = nil
+            handleEditorDismiss()
+          })
+        }
+      }
     }
     .environment(\.zettelSourceDocument, pages.book)
     .onDisappear {
@@ -3974,8 +3960,9 @@ struct Reader: View {
           pages.view.clearSelection()
           selectingPDFText = false
         }
-        if pdfToolbarID != nil {
+        if pdfToolbarID != nil || (!documentOnly && (selected != nil || mapActions.toolbarID != nil)) {
           pdfToolbarID = nil
+          mapActions.toolbarID = nil
           selected = nil
           passageID = nil
         } else if !hadTextSelection && documentOnly && !capturingImage && !search {
@@ -4020,6 +4007,44 @@ struct Reader: View {
       }
     }
     showSaved(hit.card, segment: hit.segment)
+  }
+
+  private func handleEditorDismiss() {
+    editingLinksFor = nil
+    // A pushed reader can present its editor before PDFKit has a viewport.
+    // Replay once after dismissal, unless the user chose another passage.
+    if let id = pendingInitialPassage {
+      pendingInitialPassage = nil
+      if followID == nil, let card = cards.first(where: { $0.id == id }),
+        card.videoStartTime == nil
+      {
+        pages.view.layoutIfNeeded()
+        reveal(card)
+      }
+    }
+    guard let id = followID else { return }
+    followID = nil
+    openLinkedCard(id, onMap: false)
+  }
+
+  private func editorView(for card: NoteCard, onClose: (() -> Void)? = nil) -> some View {
+    Editor(
+      card: card, original: cards.first { $0.id == card.id }, cards: cards, db: db, layer: layer,
+      linksOnly: editingLinksFor == card.id,
+      wideComments: horizontalSizeClass == .regular, relations: LinkDraft(card: card, links: links),
+      follow: { followID = $0 },
+      changed: { change in
+        if let change { mapHistory.record(change) }
+        try refresh()
+        pages.view.clearSelection()
+        selected = cards.contains(where: { $0.id == card.id }) ? card.id : nil
+        locate(card.id)
+        if mapActions.toolbarID != nil { mapActions.toolbarID = selected }
+      }, read: { saved, line in
+        pendingInitialPassage = nil
+        reveal(saved, at: line)
+        revealSource += 1
+      }, onClose: onClose)
   }
 
   private func savedAction(_ highlight: SavedPDFHighlight, _ command: PDFSelectionCommand) {
@@ -4616,6 +4641,73 @@ private struct MediaReaderPlayback: View {
     } else {
       if duration > 0 && time >= duration - 0.05 { seek(0) }
       player.play()
+    }
+  }
+}
+
+private struct DraggableCardEditorOverlay<Content: View>: View {
+  let onDismiss: () -> Void
+  @ViewBuilder let content: () -> Content
+  @State private var committedOffset: CGSize = .zero
+  @GestureState private var dragDelta: CGSize = .zero
+
+  var body: some View {
+    GeometryReader { proxy in
+      let available = proxy.size
+      let cardWidth = min(560, max(320, available.width - 40))
+      let cardHeight = min(640, max(360, available.height - 64))
+      let baseX = (available.width - cardWidth) / 2
+      let baseY = (available.height - cardHeight) / 2
+      let rawX = baseX + committedOffset.width + dragDelta.width
+      let rawY = baseY + committedOffset.height + dragDelta.height
+      // Keep the drag handle reachable inside the viewport while letting the
+      // user slide the card aside to read document text underneath.
+      let clampedX = min(max(-cardWidth + 120, rawX), available.width - 120)
+      let clampedY = min(max(8, rawY), available.height - 64)
+
+      ZStack(alignment: .topLeading) {
+        Color.black.opacity(0.14)
+          .ignoresSafeArea()
+          .allowsHitTesting(false)
+
+        VStack(spacing: 0) {
+          // Dedicated drag handle bar for moving the floating Edit Card window.
+          HStack {
+            Spacer()
+            Capsule()
+              .fill(Color.secondary.opacity(0.45))
+              .frame(width: 44, height: 5)
+            Spacer()
+          }
+          .frame(height: 24)
+          .background(MarginNoteTheme.control)
+          .contentShape(Rectangle())
+          .accessibilityLabel("Drag to move Edit Card")
+          .gesture(
+            DragGesture()
+              .updating($dragDelta) { value, state, _ in
+                state = value.translation
+              }
+              .onEnded { value in
+                committedOffset.width += value.translation.width
+                committedOffset.height += value.translation.height
+              }
+          )
+
+          content()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: cardWidth, height: cardHeight)
+        .background(Color(uiColor: .systemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.24), radius: 18, y: 8)
+        .offset(x: clampedX, y: clampedY)
+      }
+      .frame(width: available.width, height: available.height, alignment: .topLeading)
     }
   }
 }

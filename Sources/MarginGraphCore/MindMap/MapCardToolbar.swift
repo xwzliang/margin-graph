@@ -166,6 +166,7 @@ struct MapCardToolbar: View {
 
     private var actions: some View {
         HStack(spacing: spacing) {
+            icon("Edit selected card", "pencil", "Edit Note") { perform(.edit) }
             branch("Sibling", "rectangle.stack.badge.plus", "Add Sibling Note (Return)", 68, .sibling)
             branch("Child", "arrow.turn.down.right", "Add Child Note (Tab)", 58, .child)
             if compact {
@@ -182,7 +183,6 @@ struct MapCardToolbar: View {
                 palette
                 separator
             }
-            icon("Edit selected card", "pencil", "Edit Note") { perform(.edit) }
             icon("Add to Review Deck", "rectangle.stack.badge.play", "Add to Review Deck") { perform(.deck) }
             icon("Delete note", "trash", "Delete Note (Delete)", destructive: true) { perform(.delete) }
         }

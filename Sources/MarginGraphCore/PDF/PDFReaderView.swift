@@ -117,6 +117,8 @@ final class SelectionCursorOverlayView: NSView {
 
     private var startHandle: HandleState?
     private var endHandle: HandleState?
+    private var liveHighlightRects: [HighlightRect] = []
+    private var liveHighlightColor: NSColor?
 
     init(pdfView: InteractivePDFView) {
         self.pdfView = pdfView
@@ -152,6 +154,20 @@ final class SelectionCursorOverlayView: NSView {
         needsDisplay = true
     }
 
+    func setLiveHighlight(rects: [HighlightRect], color: NSColor) {
+        liveHighlightRects = rects
+        liveHighlightColor = color
+        needsDisplay = true
+    }
+
+    func clearLiveHighlight() {
+        if !liveHighlightRects.isEmpty || liveHighlightColor != nil {
+            liveHighlightRects = []
+            liveHighlightColor = nil
+            needsDisplay = true
+        }
+    }
+
     func clear() {
         if startHandle != nil || endHandle != nil {
             startHandle = nil
@@ -177,6 +193,19 @@ final class SelectionCursorOverlayView: NSView {
                 for footer in pdfView.pageNumberFilter.footers(on: page) {
                     let rect = pdfView.convert(footer.bounds.insetBy(dx: -1, dy: -1), from: page)
                     ctx.fill(rect.intersection(pageFrame).intersection(bounds))
+                }
+            }
+            ctx.restoreGState()
+        }
+
+        if !liveHighlightRects.isEmpty, let fillColor = liveHighlightColor, let doc = pdfView.document {
+            ctx.saveGState()
+            ctx.setFillColor(fillColor.cgColor)
+            for line in liveHighlightRects {
+                guard let page = doc.page(at: line.page), visiblePages.contains(page) else { continue }
+                let viewRect = pdfView.convert(CGRect(x: line.x, y: line.y, width: line.width, height: line.height), from: page)
+                if viewRect.intersects(bounds) {
+                    ctx.fill(viewRect)
                 }
             }
             ctx.restoreGState()
@@ -1327,6 +1356,7 @@ public final class InteractivePDFView: PDFView {
         var latestSelection: PDFSelection?
     }
     private var handleDrag: HandleDrag?
+    private var lastHandleDragUpdateTime: TimeInterval = 0
 
     private var pdfScrollView: NSScrollView? {
         subviews.first(where: { $0 is NSScrollView }) as? NSScrollView
@@ -2092,7 +2122,10 @@ public final class InteractivePDFView: PDFView {
                 pageIndex: startPageIdx,
                 bounds: bounds,
                 text: pending.text,
-                croppedImageData: nil
+                croppedImageData: nil,
+                highlightRects: pending.rects,
+                startPos: pending.startPoint,
+                endPos: pending.endPoint
             )
             clearPendingSelection()
             hideToolbar()
@@ -2651,42 +2684,66 @@ public final class InteractivePDFView: PDFView {
                 handleDrag.endPoint = currentPoint
             }
 
-            if let selection = makeMultiPageSelection(
-                from: handleDrag.startPage, at: handleDrag.startPoint,
-                to: handleDrag.endPage, at: handleDrag.endPoint
-            ), let doc = document {
-                let rects = PDFHighlightResolver.lineRects(from: selection, document: doc)
-                if let first = rects.first, let last = rects.last,
-                   let firstPage = doc.page(at: first.page),
-                   let lastPage = doc.page(at: last.page) {
-                    let startPt = endpoint(for: first, start: true)
-                    let endPt = endpoint(for: last, start: false)
-                    handleDrag.latestSelection = selection
-                    if let cardID = handleDrag.cardID {
-                        renderLiveHighlight(
-                            selection,
-                            cardID: cardID,
-                            startPoint: startPt,
-                            endPoint: endPt,
-                            startHeight: CGFloat(first.height),
-                            endHeight: CGFloat(last.height),
-                            startPage: firstPage,
-                            endPage: lastPage
-                        )
-                        hideToolbar()
-                    } else {
-                        // Pending selection drag
-                        let text = PDFHighlightResolver.normalizeExcerptParagraphs(selection)
-                        let pending = PendingSelection(
-                            selection: selection,
-                            text: text,
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastHandleDragUpdateTime < 0.030 {
+                self.handleDrag = handleDrag
+                return
+            }
+            lastHandleDragUpdateTime = now
+
+            if let doc = document {
+                // Fast raw PDFKit selection during drag (word snapping happens once on mouseUp)
+                // rendered purely in SelectionCursorOverlayView with zero PDFPage annotation churn.
+                let startIdx = doc.index(for: handleDrag.startPage)
+                let endIdx = doc.index(for: handleDrag.endPage)
+                let rawSel: PDFSelection?
+                if startIdx != NSNotFound && endIdx != NSNotFound {
+                    let swapped = startIdx > endIdx || (startIdx == endIdx && handleDrag.startPoint.y < handleDrag.endPoint.y - 6.0)
+                    let p1 = swapped ? handleDrag.endPage : handleDrag.startPage
+                    let pt1 = swapped ? handleDrag.endPoint : handleDrag.startPoint
+                    let p2 = swapped ? handleDrag.startPage : handleDrag.endPage
+                    let pt2 = swapped ? handleDrag.startPoint : handleDrag.endPoint
+                    rawSel = filteredSelection(doc.selection(from: p1, at: pt1, to: p2, at: pt2))
+                } else {
+                    rawSel = nil
+                }
+                if let selection = rawSel {
+                    let rects = PDFHighlightResolver.lineRects(from: selection, document: doc)
+                    if let first = rects.first, let last = rects.last,
+                       let firstPage = doc.page(at: first.page),
+                       let lastPage = doc.page(at: last.page) {
+                        let startPt = endpoint(for: first, start: true)
+                        let endPt = endpoint(for: last, start: false)
+                        handleDrag.latestSelection = selection
+                        if handleDrag.cardID == nil, pendingSelection != nil {
+                            clearPendingSelection()
+                        }
+                        ensureSelectionCursorOverlay()
+                        let color: NSColor
+                        if let cardID = handleDrag.cardID,
+                           let card = cards.first(where: { $0.id == cardID }) {
+                            color = NSColor(MarginNoteTheme.cardColors(for: card.colorIndex).accent)
+                        } else {
+                            color = MarginNoteTheme.nsCursorColor
+                        }
+                        selectionCursorOverlay?.setLiveHighlight(
                             rects: rects,
-                            startPage: firstPage,
-                            startPoint: startPt,
-                            endPage: lastPage,
-                            endPoint: endPt
+                            color: handleDrag.cardID != nil ? color.withAlphaComponent(0.35) : MarginNoteTheme.pdfDraftColor
                         )
-                        renderPendingHighlight(pending)
+                        selectionCursorOverlay?.setHandle(
+                            page: firstPage,
+                            point: startPt,
+                            lineHeight: CGFloat(first.height),
+                            color: color,
+                            isStart: true
+                        )
+                        selectionCursorOverlay?.setHandle(
+                            page: lastPage,
+                            point: endPt,
+                            lineHeight: CGFloat(last.height),
+                            color: color,
+                            isStart: false
+                        )
                         hideToolbar()
                     }
                 }
@@ -2713,7 +2770,9 @@ public final class InteractivePDFView: PDFView {
 
         if let handleDrag {
             defer {
+                selectionCursorOverlay?.clearLiveHighlight()
                 clearLiveHighlight()
+                lastHandleDragUpdateTime = 0
                 self.handleDrag = nil
             }
             let currentView = convert(event.locationInWindow, from: nil)

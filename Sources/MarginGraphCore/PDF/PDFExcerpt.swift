@@ -8,19 +8,28 @@ public struct PDFExcerpt: Sendable {
     public var text: String
     public var croppedImageData: Data?
     public var recognizeText = false
+    public var highlightRects: [HighlightRect] = []
+    public var startPos: CGPoint? = nil
+    public var endPos: CGPoint? = nil
 
     public init(
         bookMD5: String,
         pageIndex: Int,
         bounds: CGRect,
         text: String = "",
-        croppedImageData: Data? = nil
+        croppedImageData: Data? = nil,
+        highlightRects: [HighlightRect] = [],
+        startPos: CGPoint? = nil,
+        endPos: CGPoint? = nil
     ) {
         self.bookMD5 = bookMD5
         self.pageIndex = pageIndex
         self.bounds = bounds
         self.text = text
         self.croppedImageData = croppedImageData
+        self.highlightRects = highlightRects
+        self.startPos = startPos
+        self.endPos = endPos
     }
 }
 
@@ -85,18 +94,11 @@ public final class ExcerptCoordinator: @unchecked Sendable {
         let imageHash = try excerpt.croppedImageData.map {
             try mediaStorage.saveImage($0, format: excerpt.recognizeText ? "png" : "heic")
         }
-        let card = NoteCard(
-            topicId: topicId,
-            bookMD5: excerpt.bookMD5,
-            title: title ?? "",
-            highlightText: excerpt.text,
-            startPage: excerpt.pageIndex,
-            endPage: excerpt.pageIndex,
-            startPos: CGPoint(x: excerpt.bounds.minX, y: excerpt.bounds.minY),
-            endPos: CGPoint(x: excerpt.bounds.maxX, y: excerpt.bounds.maxY),
-            colorIndex: colorIndex,
-            highlightPicHash: imageHash,
-            highlightRects: [
+        let rects: [HighlightRect]
+        if !excerpt.highlightRects.isEmpty {
+            rects = excerpt.highlightRects
+        } else {
+            rects = [
                 HighlightRect(
                     page: excerpt.pageIndex,
                     x: excerpt.bounds.origin.x,
@@ -105,6 +107,27 @@ public final class ExcerptCoordinator: @unchecked Sendable {
                     height: excerpt.bounds.height
                 )
             ]
+        }
+        let startPage = rects.first?.page ?? excerpt.pageIndex
+        let endPage = rects.last?.page ?? excerpt.pageIndex
+        let startPos = excerpt.startPos
+            ?? (excerpt.highlightRects.isEmpty ? CGPoint(x: excerpt.bounds.minX, y: excerpt.bounds.minY) : rects.first?.handlePoint(start: true))
+            ?? CGPoint(x: excerpt.bounds.minX, y: excerpt.bounds.minY)
+        let endPos = excerpt.endPos
+            ?? (excerpt.highlightRects.isEmpty ? CGPoint(x: excerpt.bounds.maxX, y: excerpt.bounds.maxY) : rects.last?.handlePoint(start: false))
+            ?? CGPoint(x: excerpt.bounds.maxX, y: excerpt.bounds.maxY)
+        let card = NoteCard(
+            topicId: topicId,
+            bookMD5: excerpt.bookMD5,
+            title: title ?? "",
+            highlightText: excerpt.text,
+            startPage: startPage,
+            endPage: endPage,
+            startPos: startPos,
+            endPos: endPos,
+            colorIndex: colorIndex,
+            highlightPicHash: imageHash,
+            highlightRects: rects
         )
         try database.insertCard(card)
         return card

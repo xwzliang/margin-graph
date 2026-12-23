@@ -3847,7 +3847,7 @@ struct StudyWorkspaceView: View {
         .sheet(item: $model.linkedMindMapCard) { card in
             LinkedMindMapPreview(model: model, destination: card)
         }
-        .sheet(item: $model.editingCard) { card in
+        .floatingEditorPanel(item: $model.editingCard) { card, close in
             CardEditorSheet(
                 card: card, database: model.database, media: model.mediaStorage,
                 onSave: { updated in
@@ -3855,11 +3855,12 @@ struct StudyWorkspaceView: View {
                 },
                 onDelete: { id in
                     model.delete(cardID: id)
-                }
+                },
+                onClose: close
             )
         }
-        .sheet(item: $model.freeNoteDraft) { draft in
-            CardEditorSheet(card: draft, database: model.database, isNewNote: true, onSave: model.saveFreeNote)
+        .floatingEditorPanel(item: $model.freeNoteDraft) { draft, close in
+            CardEditorSheet(card: draft, database: model.database, isNewNote: true, onSave: model.saveFreeNote, onClose: close)
         }
         .sheet(item: $model.cardForAddToDeck) { card in
             AddToDeckSheet(
@@ -4911,6 +4912,128 @@ struct MarginGraphApp: App {
                 }
                 .keyboardShortcut("f", modifiers: .command)
             }
+        }
+    }
+}
+
+// MARK: - Movable Floating Card Editor Panel (macOS)
+
+private extension View {
+    func floatingEditorPanel<Item: Identifiable & Equatable, PanelContent: View>(
+        item: Binding<Item?>,
+        @ViewBuilder content: @escaping (Item, @escaping () -> Void) -> PanelContent
+    ) -> some View {
+        background(
+            FloatingEditorPanelAnchor(item: item, content: content)
+                .frame(width: 0, height: 0)
+        )
+    }
+}
+
+private struct FloatingEditorPanelAnchor<Item: Identifiable & Equatable, PanelContent: View>: NSViewRepresentable {
+    @Binding var item: Item?
+    let content: (Item, @escaping () -> Void) -> PanelContent
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.hostView = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.hostView = nsView
+        context.coordinator.sync(item: item, clear: { item = nil }, content: content)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.closePanel()
+    }
+
+    @MainActor final class Coordinator: NSObject, NSWindowDelegate {
+        weak var hostView: NSView?
+        private var panel: NSPanel?
+        private var currentID: Item.ID?
+        private var onClear: (() -> Void)?
+
+        func sync(
+            item: Item?,
+            clear: @escaping () -> Void,
+            content: @escaping (Item, @escaping () -> Void) -> PanelContent
+        ) {
+            onClear = clear
+            guard let item else {
+                closePanel()
+                return
+            }
+            let root = content(item) { [weak self] in
+                self?.closePanel()
+                self?.onClear?()
+            }
+            if let panel, currentID == item.id {
+                if let hosting = panel.contentViewController as? NSHostingController<PanelContent> {
+                    hosting.rootView = root
+                }
+                return
+            }
+            currentID = item.id
+            let hosting = NSHostingController(rootView: root)
+            let targetSize = hosting.sizeThatFits(in: CGSize(width: 720, height: 760))
+            let panelSize = CGSize(
+                width: max(460, targetSize.width),
+                height: max(500, targetSize.height)
+            )
+            if let existing = panel {
+                existing.contentViewController = hosting
+                existing.setContentSize(panelSize)
+                existing.makeKeyAndOrderFront(nil)
+                return
+            }
+            let newPanel = NSPanel(
+                contentRect: NSRect(origin: .zero, size: panelSize),
+                styleMask: [.titled, .fullSizeContentView, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            newPanel.titleVisibility = .hidden
+            newPanel.titlebarAppearsTransparent = true
+            newPanel.standardWindowButton(.closeButton)?.isHidden = true
+            newPanel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            newPanel.standardWindowButton(.zoomButton)?.isHidden = true
+            newPanel.isMovableByWindowBackground = true
+            newPanel.isReleasedWhenClosed = false
+            newPanel.hidesOnDeactivate = false
+            newPanel.level = .floating
+            newPanel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            newPanel.minSize = NSSize(width: 440, height: 420)
+            newPanel.delegate = self
+            newPanel.contentViewController = hosting
+            if let parent = hostView?.window ?? NSApp.mainWindow {
+                let origin = NSPoint(
+                    x: parent.frame.midX - panelSize.width / 2,
+                    y: parent.frame.midY - panelSize.height / 2
+                )
+                newPanel.setFrameOrigin(origin)
+            } else {
+                newPanel.center()
+            }
+            newPanel.makeKeyAndOrderFront(nil)
+            panel = newPanel
+        }
+
+        func closePanel() {
+            currentID = nil
+            panel?.delegate = nil
+            panel?.orderOut(nil)
+            panel?.close()
+            panel = nil
+        }
+
+        func windowWillClose(_ notification: Notification) {
+            currentID = nil
+            panel = nil
+            onClear?()
         }
     }
 }

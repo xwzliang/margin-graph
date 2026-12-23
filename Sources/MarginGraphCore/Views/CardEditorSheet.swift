@@ -51,6 +51,7 @@ public struct CardEditorSheet: View {
     public var isNewNote: Bool
     public var onSave: (NoteCard) throws -> Void
     public var onDelete: ((UUID) -> Void)?
+    public var onClose: (() -> Void)?
 
     public init(
         card: NoteCard,
@@ -58,7 +59,8 @@ public struct CardEditorSheet: View {
         media: MediaStorage? = nil,
         isNewNote: Bool = false,
         onSave: @escaping (NoteCard) throws -> Void,
-        onDelete: ((UUID) -> Void)? = nil
+        onDelete: ((UUID) -> Void)? = nil,
+        onClose: (() -> Void)? = nil
     ) {
         self.database = database
         self.media = media
@@ -67,6 +69,7 @@ public struct CardEditorSheet: View {
         self.isNewNote = isNewNote
         self.onSave = onSave
         self.onDelete = onDelete
+        self.onClose = onClose
         _title = State(initialValue: card.title)
         _notesText = State(initialValue: card.notesText)
         _richComments = State(initialValue: RichNoteComment.matching(card.richComments ?? [], in: card.notesText))
@@ -87,7 +90,7 @@ public struct CardEditorSheet: View {
             // Header
             HStack {
                 Button("Cancel") {
-                    dismiss()
+                    closeEditor()
                 }
                 .keyboardShortcut(.cancelAction)
 
@@ -183,7 +186,7 @@ public struct CardEditorSheet: View {
 
                         Button(role: .destructive) {
                             onDelete(card.id)
-                            dismiss()
+                            closeEditor()
                         } label: {
                             HStack {
                                 Image(systemName: "trash")
@@ -255,10 +258,14 @@ public struct CardEditorSheet: View {
             try formattedDraft?.apply(to: &updated)
             #endif
             try onSave(updated)
-            dismiss()
+            closeEditor()
         } catch {
             saveError = error.localizedDescription
         }
+    }
+
+    private func closeEditor() {
+        if let onClose { onClose() } else { dismiss() }
     }
 }
 

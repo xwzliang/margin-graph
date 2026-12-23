@@ -876,6 +876,7 @@ struct Editor: View {
   let follow: (UUID) -> Void
   let changed: (MapHistory.Change?) throws -> Void
   let read: (NoteCard, HighlightRect?) -> Void
+  var onClose: (() -> Void)? = nil
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
@@ -940,7 +941,7 @@ struct Editor: View {
       }
       try changed(change)
       if let opening { follow(opening) }
-      dismiss()
+      closeEditor()
       if let note { zettelNavigation?.open(.existing(note)) }
     } catch { self.error = error.localizedDescription }
   }
@@ -1226,7 +1227,11 @@ struct Editor: View {
   private func cancelEditor() {
     guard editorHandlesKeys else { return }
     if formatter != nil { formatter = nil }
-    else { dismiss() }
+    else { closeEditor() }
+  }
+
+  private func closeEditor() {
+    if let onClose { onClose() } else { dismiss() }
   }
 
   private func saveEditor() {
