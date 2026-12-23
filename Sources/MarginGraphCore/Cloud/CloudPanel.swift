@@ -209,7 +209,7 @@ struct CloudPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label("OpenCloud", systemImage: "icloud").font(.headline)
+                Label(controller.account?.effectiveBackend == .couchS3 ? "MarginGraph Sync" : "OpenCloud", systemImage: "icloud").font(.headline)
                 if controller.busy && (connecting || controller.choosingSpace || controller.boundSpace == nil) { ProgressView().controlSize(.small) }
                 Spacer()
                 if controller.account != nil && transfer == nil {
@@ -369,17 +369,63 @@ struct CloudPanel: View {
     }
 
     private var connection: some View {
-        ScrollView {
+        let isCouch = account.effectiveBackend == .couchS3
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Connect a WebDAV folder").font(.title3.bold())
-                Text("Use an OpenCloud app token. Only items you select and their related notebooks will sync.")
+                Text(isCouch ? "Connect CouchDB + Garage S3" : "Connect a WebDAV folder").font(.title3.bold())
+                Picker("Sync Backend", selection: Binding(
+                    get: { account.effectiveBackend },
+                    set: { next in
+                        account.backend = next
+                        if next == .couchS3 {
+                            if (account.s3Bucket ?? "").isEmpty { account.s3Bucket = "margingraph-blobs" }
+                            if (account.s3Region ?? "").isEmpty { account.s3Region = "garage" }
+                            if account.username.isEmpty { account.username = "admin" }
+                        }
+                    }
+                )) {
+                    Text("CouchDB + Garage S3").tag(CloudAccount.Backend.couchS3)
+                    Text("OpenCloud (WebDAV)").tag(CloudAccount.Backend.openCloud)
+                }
+                .pickerStyle(.segmented)
+                Text(isCouch
+                     ? "Fast delta sync via Apache CouchDB 3 with Garage S3 on-demand PDF/media storage."
+                     : "Use an OpenCloud app token. Only items you select and their related notebooks will sync.")
                     .font(.callout).foregroundStyle(.secondary)
-                Text("WebDAV folder").font(.caption.bold())
-                TextField("https://…/remote.php/dav/files/…/", text: $account.folder)
+                Text(isCouch ? "Sync server URL" : "WebDAV folder").font(.caption.bold())
+                TextField(isCouch ? "https://daily.local:9443" : "https://…/remote.php/dav/files/…/", text: $account.folder)
                 Text("Username").font(.caption.bold())
-                TextField("OpenCloud username", text: $account.username)
-                Text("App token").font(.caption.bold())
-                SecureField("App token", text: $account.token)
+                TextField(isCouch ? "CouchDB username" : "OpenCloud username", text: $account.username)
+                Text(isCouch ? "Password" : "App token").font(.caption.bold())
+                SecureField(isCouch ? "CouchDB password" : "App token", text: $account.token)
+                if isCouch {
+                    Text("Garage S3 Access Key").font(.caption.bold())
+                    TextField("GK…", text: Binding(
+                        get: { account.s3AccessKey ?? "" },
+                        set: { account.s3AccessKey = $0 }
+                    ))
+                    Text("Garage S3 Secret Key").font(.caption.bold())
+                    SecureField("Secret access key", text: Binding(
+                        get: { account.s3SecretKey ?? "" },
+                        set: { account.s3SecretKey = $0 }
+                    ))
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("S3 Bucket").font(.caption.bold())
+                            TextField("margingraph-blobs", text: Binding(
+                                get: { account.s3Bucket ?? "" },
+                                set: { account.s3Bucket = $0 }
+                            ))
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("S3 Region").font(.caption.bold())
+                            TextField("garage", text: Binding(
+                                get: { account.s3Region ?? "" },
+                                set: { account.s3Region = $0 }
+                            ))
+                        }
+                    }
+                }
                 Text("Certificate SHA-256 · optional for trusted HTTPS").font(.caption.bold())
                 TextField("Fingerprint from your administrator", text: $account.fingerprint)
                 ViewThatFits(in: .horizontal) {

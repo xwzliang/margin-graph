@@ -48,9 +48,16 @@ private struct Subscriptions: Codable {
     var verified: Set<CloudID> = []
     var references: [CloudID: URL] = [:]
     var remote: [CloudID: CloudEntry] = [:]
+    var lastSeq: String?
+    var dirtyCursor: Int64?
+    var remoteRevs: [CloudID: String]?
+    var pendingUploads: Set<CloudID>?
     var header: String { "mg1-" + writer.uuidString + ".json" }
 
-    enum CodingKeys: CodingKey { case writer, selected, excluded, downloaded, verified, references, remote, conflicts }
+    enum CodingKeys: CodingKey {
+        case writer, selected, excluded, downloaded, verified, references, remote, conflicts
+        case lastSeq, dirtyCursor, remoteRevs, pendingUploads
+    }
 }
 
 private struct MergeBase: Codable {
@@ -143,6 +150,16 @@ actor CloudSync {
         )
         library.references = saved.references
         self.library = library
+        try? library.db.ensureCloudDirtyTracking()
+    }
+
+    var supportsLiveChanges: Bool { transport is any DeltaCloudTransport }
+
+    func waitForRemoteChanges(timeoutSeconds: Int = 25) async throws -> Bool {
+        guard let delta = transport as? any DeltaCloudTransport, let seq = state.lastSeq else {
+            return false
+        }
+        return try await delta.waitForChanges(since: seq, timeoutSeconds: timeoutSeconds)
     }
 
     // An empty subscribed vault is a real snapshot (including deletion of
@@ -451,7 +468,7 @@ actor CloudSync {
         return try overview()
     }
 
-    /// Publishes deletion tombstones to OpenCloud for locally deleted items
+    /// Publishes deletion tombstones to OpenCloud / CouchDB for locally deleted items
     /// (and any exclusively linked notebooks that were deleted with them),
     /// then stops syncing them on this device.
     @discardableResult
@@ -460,6 +477,39 @@ actor CloudSync {
         running = true
         defer { running = false }
         try Task.checkCancellation()
+        if let delta = transport as? any DeltaCloudTransport {
+            var remote = state.remote
+            var revs = state.remoteRevs ?? [:]
+            let removed = try expandLocallyDeleted(ids, remote: remote)
+            for id in removed {
+                for _ in 0..<3 {
+                    let current = try await delta.getDoc(id)
+                    let maxGen = max(current?.entry.generation ?? 0, remote[id]?.generation ?? 0)
+                    let tombstone = CloudEntry(id: id, title: "", includes: [], digest: "", generation: maxGen + 1, deleted: true)
+                    do {
+                        let nextRev = try await delta.deleteDoc(id, entry: tombstone, rev: current?.rev ?? revs[id])
+                        revs[id] = nextRev
+                        remote.removeValue(forKey: id)
+                        break
+                    } catch DeltaTransportError.conflict {
+                        continue
+                    }
+                }
+            }
+            for id in removed {
+                state.selected.remove(id)
+                state.excluded.insert(id)
+                state.downloaded.remove(id)
+                state.verified.remove(id)
+                state.remote.removeValue(forKey: id)
+                baseCache.removeValue(forKey: id)
+                try? FileManager.default.removeItem(at: baseURL(id))
+            }
+            state.remote = remote
+            state.remoteRevs = revs
+            try save()
+            return try overview()
+        }
         let (_, peers, previous, tombstones) = try await catalogs()
         var own = previous
         var remote = peers.compactMapValues(CloudEntry.latest)
@@ -586,6 +636,9 @@ actor CloudSync {
     // immediately without re-checking every other verified item in the library.
     func sync(verify: Bool = false, roots: Set<CloudID>? = nil,
               progress: (@Sendable (CloudSyncProgress) -> Void)? = nil) async throws -> CloudOverview {
+        if let delta = transport as? any DeltaCloudTransport {
+            return try await syncDelta(delta, verify: verify, roots: roots, progress: progress)
+        }
         guard !running else { throw CloudError.changed }
         running = true
         defer { running = false }
@@ -891,6 +944,509 @@ actor CloudSync {
         var writer = own[id] ?? published
         writer.marginNoteBackupID = key
         own[id] = writer
+    }
+
+    // MARK: - Delta Sync (Apache CouchDB 3 + Garage S3 + Local cloud_dirty Outbox)
+
+    private func recordConflicts(from merged: CloudMerge, id: CloudID, title: String) throws {
+        for (key, alternatives) in merged.alternatives.sorted(by: { $0.key < $1.key }) {
+            let field = key.split(separator: ".").last.map(String.init) ?? "text"
+            let prefix = String(key.dropLast(field.count))
+            let name = (try? merged.record.read(prefix + "title", as: String.self)) ?? title
+            let label = ["notesText": "Comment", "highlightText": "Highlight"][field] ?? field.capitalized
+            let copy = SyncConflict(
+                source: .cloud(id, key),
+                title: (name.isEmpty ? title : name) + " · " + label,
+                mine: alternatives.mine,
+                other: alternatives.other,
+                expected: try merged.record.read(key)
+            )
+            if state.conflicts?.contains(where: { $0.id == copy.id }) != true {
+                state.conflicts = (state.conflicts ?? []) + [copy]
+                try save()
+            }
+        }
+    }
+
+    private func updatedEntry(from record: CloudRecord, base item: CloudEntry, id: CloudID) throws -> CloudEntry {
+        var entry = item
+        entry.includes = try record.values("include", as: CloudID.self).sorted()
+        if id.kind == .document {
+            entry.title = try record.value("book", as: Document.self).title
+        } else if id.kind == .notebook {
+            let topic = try record.value("topic", as: Topic.self)
+            guard topic.id == id.uuid else { throw CloudError.changed }
+            entry.title = topic.isBackup ? topic.displayTitle : topic.title
+            entry.marginNoteBackupID = topic.isBackup ? topic.marginNoteBackupID : nil
+        } else if id.kind == .deck {
+            entry.title = try record.value("deck", as: CardDeck.self).title
+        } else if id.kind == .folder {
+            entry.title = try record.value("folder", as: DocumentFolder.self).name
+        }
+        return entry
+    }
+
+    private func publishDeltaAsset(
+        _ source: CloudAssetSource,
+        digest: String,
+        deltaTransport: any DeltaCloudTransport,
+        uploadedAssets: inout Set<String>,
+        verifyExisting: Bool,
+        onUpload: () -> Void,
+        onVerify: () -> Void
+    ) async throws {
+        let key = "mg1-" + digest
+        if !uploadedAssets.contains(digest) {
+            let exists = try await deltaTransport.assetExists(digest)
+            if !exists {
+                onUpload()
+                try Task.checkCancellation()
+                switch source {
+                case .file(let url):
+                    try await deltaTransport.putFile(url, at: key)
+                case .data(let data):
+                    guard data.cloudDigest == digest else { throw CloudError.changed }
+                    try await deltaTransport.put(data, at: key)
+                }
+                if verifyExisting {
+                    guard try await deltaTransport.verifyDigest(digest, at: key) else {
+                        throw CloudError.invalid("Upload verification failed. Local files were kept.")
+                    }
+                }
+            } else if verifyExisting {
+                onVerify()
+                guard try await deltaTransport.verifyDigest(digest, at: key) else {
+                    throw CloudError.invalid("Upload verification failed. Local files were kept.")
+                }
+            }
+            uploadedAssets.insert(digest)
+        } else if verifyExisting {
+            onVerify()
+            guard try await deltaTransport.verifyDigest(digest, at: key) else {
+                throw CloudError.invalid("Upload verification failed. Local files were kept.")
+            }
+        }
+    }
+
+    private func syncDelta(
+        _ deltaTransport: any DeltaCloudTransport,
+        verify: Bool = false,
+        roots: Set<CloudID>? = nil,
+        progress: (@Sendable (CloudSyncProgress) -> Void)? = nil
+    ) async throws -> CloudOverview {
+        guard !running else { throw CloudError.changed }
+        running = true
+        defer { running = false }
+        let staging = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        var completed = 0
+        var total = 0
+        func report(_ phase: String, _ item: String = "") {
+            progress?(CloudSyncProgress(completed: completed, total: total, currentItem: item, phase: phase))
+        }
+        try Task.checkCancellation()
+        report("Checking changes…")
+        try save()
+
+        let delta = try await deltaTransport.fetchChanges(since: state.lastSeq)
+        var remote = delta.isFullSnapshot ? [:] : state.remote
+        var revs = delta.isFullSnapshot ? [:] : (state.remoteRevs ?? [:])
+        var tombstones: [CloudID: Int] = [:]
+        var remoteChangedIDs = Set<CloudID>()
+        for (id, doc) in delta.docs {
+            revs[id] = doc.rev
+            remoteChangedIDs.insert(id)
+            if doc.entry.deleted == true {
+                remote.removeValue(forKey: id)
+                tombstones[id] = doc.entry.generation
+            } else {
+                remote[id] = doc.entry
+            }
+        }
+
+        let local = try localCatalog(remote: remote)
+        var graph = remote.merging(local) { there, here in
+            var merged = here
+            merged.includes = Array(Set(there.includes + here.includes)).sorted()
+            merged.marginNoteBackupID = here.verifiedBackupID ?? there.verifiedBackupID
+            return merged
+        }
+
+        let targetRoots = roots ?? state.selected
+        let expanded = CloudOverview.expand(targetRoots, in: graph, skipping: state.excluded)
+
+        var tombstonedLocally = Set<CloudID>()
+        for id in expanded where tombstones[id] != nil && roots?.contains(id) != true {
+            tombstonedLocally.insert(id)
+        }
+        if !tombstonedLocally.isEmpty {
+            for id in tombstonedLocally {
+                state.selected.remove(id)
+                state.verified.remove(id)
+                state.downloaded.remove(id)
+                state.pendingUploads?.remove(id)
+                baseCache.removeValue(forKey: id)
+                try? FileManager.default.removeItem(at: baseURL(id))
+            }
+        }
+
+        let dirty = try library.db.dirtyCloudIDs(since: state.dirtyCursor)
+        let pendingUploadSet = state.pendingUploads ?? []
+        let workSet: Set<CloudID>
+        if roots != nil {
+            workSet = expanded.subtracting(tombstonedLocally)
+        } else if verify || state.dirtyCursor == nil || dirty.fullScan || delta.isFullSnapshot {
+            workSet = expanded.subtracting(tombstonedLocally)
+        } else {
+            workSet = expanded.filter { id in
+                guard !tombstonedLocally.contains(id) else { return false }
+                return dirty.ids.contains(id)
+                    || remoteChangedIDs.contains(id)
+                    || !state.verified.contains(id)
+                    || pendingUploadSet.contains(id)
+                    || id.kind == .bibliography
+            }
+        }
+
+        // Fast steady-state exit: zero local dirty rows and zero remote delta changes.
+        if workSet.isEmpty {
+            state.remote = remote
+            state.remoteRevs = revs
+            state.lastSeq = delta.lastSeq
+            if roots == nil {
+                state.dirtyCursor = dirty.latestSeq
+                state.verified = state.verified.intersection(expanded).intersection(local.keys)
+                try? library.db.pruneCloudDirty(through: dirty.latestSeq)
+            }
+            try save()
+            return try overview()
+        }
+
+        total = workSet.count
+        let source = workSet.count > 8 ? try library.indexedForCapture() : library
+        var plans: [Plan] = []
+        var processed = Set<CloudID>()
+        var uploadedAssets = Set<String>()
+        var writtenDigests: [CloudID: String] = [:]
+
+        var pending = workSet.sorted { a, b in
+            let av = state.verified.contains(a)
+            let bv = state.verified.contains(b)
+            if av != bv { return av && !bv }
+            return a < b
+        }
+
+        while let id = pending.popLast() {
+            try Task.checkCancellation()
+            guard !state.excluded.contains(id), !tombstonedLocally.contains(id), processed.insert(id).inserted else { continue }
+            total = max(total, processed.count)
+            let title = graph[id]?.title ?? ""
+            report("Checking…", title)
+
+            let base = try self.base(id)
+            let snapshot = try source.capture(id, catalog: local, cached: verify ? [:] : base?.stamps ?? [:])
+            var projection = snapshot?.record
+            if snapshot == nil, state.references[id] != nil {
+                throw CloudError.invalid("A selected bibliography entry is unavailable. Reopen its file or stop syncing the entry.")
+            }
+            let missing = snapshot?.missingNotebookImages ?? []
+            if let base {
+                try projection?.retainLinkedImages(from: base.baseline, id: id, missing: missing)
+            }
+            if let base, snapshot != nil {
+                for child in try base.baseline.values("include", as: CloudID.self)
+                    where local[child] == nil && remote[child] != nil {
+                    try projection?.set(child, "include." + child.id)
+                }
+            }
+            guard let item = graph[id] else {
+                throw CloudError.invalid("A selected item is missing. Stop syncing it or restore it first.")
+            }
+
+            let remoteEntry = remote[id]
+            let known = base?.seen ?? []
+            let remoteDigest = remoteEntry?.digest
+            let hasRemoteVersion = remoteDigest != nil && !(remoteDigest?.isEmpty ?? true)
+            guard snapshot != nil || hasRemoteVersion else {
+                throw CloudError.invalid("A shared item has no published version. Sync its source device first.")
+            }
+            let localDirty = projection != nil && projection != base?.baseline
+            let backupID = item.verifiedBackupID
+            let needsDesignation = backupID != nil && local[id]?.verifiedBackupID != backupID
+            let remoteAlreadySeen = hasRemoteVersion && remoteDigest.map { known.contains($0) } == true
+
+            if let base, !base.pending, !localDirty, let snapshot, !verify,
+               hasRemoteVersion, !needsDesignation, missing.isEmpty,
+               (id != .zettelVault || snapshot.record == projection),
+               remoteAlreadySeen {
+                if base.stamps != snapshot.stamps {
+                    var refreshed = base
+                    refreshed.stamps = snapshot.stamps
+                    try save(refreshed, id: id)
+                }
+                completed += 1
+                continue
+            }
+
+            var remoteDoc = delta.docs[id]
+            if remoteDoc == nil, hasRemoteVersion, verify || !remoteAlreadySeen || revs[id] == nil {
+                report("Downloading…", title)
+                remoteDoc = try await deltaTransport.getDoc(id)
+                if let doc = remoteDoc {
+                    revs[id] = doc.rev
+                    if doc.entry.deleted == true {
+                        remote.removeValue(forKey: id)
+                        tombstones[id] = doc.entry.generation
+                    } else {
+                        remote[id] = doc.entry
+                    }
+                }
+            }
+
+            var peerChanges: [Data] = []
+            var seen = known
+            if let doc = remoteDoc, doc.entry.deleted != true, let bytes = doc.automergeBytes {
+                if !seen.contains(doc.entry.digest) {
+                    peerChanges.append(bytes)
+                }
+                seen.insert(doc.entry.digest)
+            } else if let remoteDigest, !remoteDigest.isEmpty, !seen.contains(remoteDigest) {
+                throw CloudError.invalid("A shared item has no published version. Sync its source device first.")
+            }
+
+            var merged = try CloudMerge(
+                base: base?.bytes,
+                baseline: base?.baseline,
+                local: projection,
+                peers: peerChanges,
+                notebook: item
+            )
+            try merged.record.requireNotebookImages(missing, title: title)
+            try recordConflicts(from: merged, id: id, title: title)
+
+            let priorAssets = Set(try base?.baseline.values("asset", as: CloudAsset.self).map(\.digest) ?? [])
+            var assets: [String: CloudAssetSource] = [:]
+            for asset in try merged.record.values("asset", as: CloudAsset.self) {
+                if let data = snapshot?.files[asset.digest] {
+                    let verifyExisting = verify || !priorAssets.contains(asset.digest)
+                    try await publishDeltaAsset(
+                        data,
+                        digest: asset.digest,
+                        deltaTransport: deltaTransport,
+                        uploadedAssets: &uploadedAssets,
+                        verifyExisting: verifyExisting,
+                        onUpload: { report("Uploading…", title) },
+                        onVerify: { report("Verifying…", title) }
+                    )
+                    assets[asset.digest] = data
+                } else {
+                    report("Downloading…", title)
+                    assets[asset.digest] = try await download(asset.digest, to: staging)
+                }
+            }
+
+            var entry = try updatedEntry(from: merged.record, base: item, id: id)
+            let needsWrite = merged.upload || base?.pending == true || !hasRemoteVersion || (remoteDoc?.entry.deleted == true)
+            var next = MergeBase(
+                bytes: merged.bytes,
+                baseline: projection ?? merged.record,
+                seen: seen,
+                pending: needsWrite,
+                stamps: snapshot?.stamps
+            )
+
+            if needsWrite {
+                var currentRev = revs[id] ?? remoteDoc?.rev
+                var attempt = 0
+                while true {
+                    entry.digest = merged.bytes.cloudDigest
+                    entry.generation = max(remote[id]?.generation ?? 0, tombstones[id] ?? 0, entry.generation) + 1
+                    entry.uploadedAt = Date().timeIntervalSince1970
+                    entry.deleted = nil
+                    next.bytes = merged.bytes
+                    next.seen.insert(entry.digest)
+                    next.pending = true
+                    state.pendingUploads = (state.pendingUploads ?? []).union([id])
+                    try Task.checkCancellation()
+                    try save(next, id: id)
+                    try save()
+                    report("Uploading…", title)
+                    do {
+                        let newRev = try await deltaTransport.putDoc(
+                            id,
+                            entry: entry,
+                            automergeBytes: merged.bytes,
+                            rev: currentRev
+                        )
+                        revs[id] = newRev
+                        remote[id] = entry
+                        writtenDigests[id] = entry.digest
+                        break
+                    } catch DeltaTransportError.conflict {
+                        attempt += 1
+                        guard attempt < 4, let latest = try await deltaTransport.getDoc(id) else {
+                            throw CloudError.changed
+                        }
+                        currentRev = latest.rev
+                        revs[id] = latest.rev
+                        if latest.entry.deleted != true, let bytes = latest.automergeBytes {
+                            if !next.seen.contains(latest.entry.digest) {
+                                peerChanges.append(bytes)
+                                next.seen.insert(latest.entry.digest)
+                            }
+                            remote[id] = latest.entry
+                        } else {
+                            tombstones[id] = latest.entry.generation
+                        }
+                        var latestItem = entry
+                        latestItem.includes = Array(Set(latest.entry.includes + entry.includes)).sorted()
+                        latestItem.marginNoteBackupID = entry.verifiedBackupID ?? latest.entry.verifiedBackupID
+                        merged = try CloudMerge(
+                            base: base?.bytes,
+                            baseline: base?.baseline,
+                            local: projection,
+                            peers: peerChanges,
+                            notebook: latestItem
+                        )
+                        try merged.record.requireNotebookImages(missing, title: title)
+                        try recordConflicts(from: merged, id: id, title: title)
+                        for asset in try merged.record.values("asset", as: CloudAsset.self)
+                            where assets[asset.digest] == nil && snapshot?.files[asset.digest] == nil {
+                            report("Downloading…", title)
+                            assets[asset.digest] = try await download(asset.digest, to: staging)
+                        }
+                        entry = try updatedEntry(from: merged.record, base: latestItem, id: id)
+                    }
+                }
+            }
+
+            graph[id] = entry
+            for child in entry.includes where !processed.contains(child) && !state.excluded.contains(child) && !tombstonedLocally.contains(child) {
+                if !state.verified.contains(child) || remoteChangedIDs.contains(child) || dirty.ids.contains(child) || roots != nil {
+                    pending.append(child)
+                }
+            }
+            plans.append(Plan(
+                id: id,
+                local: snapshot?.record,
+                base: next,
+                merged: merged.record,
+                assets: snapshot?.record == merged.record ? [:] : assets
+            ))
+            completed += 1
+        }
+
+        total = completed
+        try Task.checkCancellation()
+        report("Applying changes…")
+        let updates = plans.filter { $0.local != $0.merged }
+        var observed: [CloudID: CloudRecord] = [:]
+        var installed: [CloudID: [String: CloudFileStamp]] = [:]
+        var nextDirtyCursor: Int64 = dirty.latestSeq
+
+        if !updates.isEmpty {
+            try library.db.transaction(immediate: true) {
+                try Task.checkCancellation()
+                let preApplySeq = try library.db.currentDirtySeq()
+                let now = try library.catalog(includeEmptyVault: local[.zettelVault] != nil)
+                for plan in updates {
+                    guard try library.capture(plan.id, catalog: now, inTransaction: true)?.record == plan.local else {
+                        throw CloudError.changed
+                    }
+                }
+                let folders = Set(now.keys.filter { $0.kind == .folder }.map(\.uuid))
+                    .union(updates.filter { $0.id.kind == .folder }.map(\.id.uuid))
+                for kind in CloudKind.allCases {
+                    for plan in updates where plan.id.kind == kind {
+                        try Task.checkCancellation()
+                        if plan.topicOnly {
+                            try library.applyTopic(plan.id, plan.merged)
+                        } else {
+                            try library.apply(plan.id, record: plan.merged, assets: plan.assets, folders: folders)
+                        }
+                    }
+                }
+                if updates.contains(where: { $0.id.kind == .notebook && !$0.topicOnly || $0.id == .zettelVault }) {
+                    try library.db.reconcileZettelLinkTargets()
+                }
+                let newFolders = updates.filter { $0.id.kind == .folder && $0.local == nil }
+                if !newFolders.isEmpty {
+                    var destinations = [CloudID: UUID]()
+                    for plan in newFolders {
+                        for child in try plan.merged.values("include", as: CloudID.self)
+                            where state.downloaded.contains(child) && destinations[child] == nil {
+                            destinations[child] = plan.id.uuid
+                        }
+                    }
+                    for book in try library.db.allDocuments() where book.folderId == nil {
+                        if let folder = destinations[.book(book)] {
+                            try library.db.updateDocumentFolder(documentID: book.id, folderID: folder)
+                        }
+                    }
+                }
+                let catalog = try library.catalog(includeEmptyVault: processed.contains(.zettelVault))
+                for plan in updates {
+                    guard let saved = try library.capture(plan.id, catalog: catalog, inTransaction: true) else {
+                        throw CloudError.changed
+                    }
+                    observed[plan.id] = saved.record
+                    installed[plan.id] = saved.stamps
+                }
+                let postApplySeq = try library.db.currentDirtySeq()
+                // Remove only the trigger rows emitted by our own apply writes so
+                // concurrent local user edits between dirty.latestSeq and preApplySeq survive.
+                try library.db.deleteCloudDirty(after: preApplySeq, through: postApplySeq)
+                if preApplySeq == dirty.latestSeq {
+                    nextDirtyCursor = postApplySeq
+                }
+            }
+        }
+
+        // Advance lastSeq cleanly past our own CouchDB writes unless a peer also wrote concurrently.
+        var nextSeq = delta.lastSeq
+        if !writtenDigests.isEmpty {
+            if let tail = try? await deltaTransport.fetchChanges(since: delta.lastSeq) {
+                for (id, doc) in tail.docs {
+                    if writtenDigests[id] == doc.entry.digest {
+                        revs[id] = doc.rev
+                    }
+                }
+                if tail.docs.allSatisfy({ id, doc in writtenDigests[id] == doc.entry.digest }) {
+                    nextSeq = tail.lastSeq
+                }
+            }
+        }
+
+        let final = try library.catalog(includeEmptyVault: processed.contains(.zettelVault))
+        for plan in plans {
+            var next = plan.base
+            if plan.local == nil { state.downloaded.insert(plan.id) }
+            next.baseline = observed[plan.id] ?? plan.merged
+            next.stamps = installed[plan.id] ?? next.stamps
+            next.pending = false
+            try save(next, id: plan.id)
+        }
+        state.pendingUploads?.subtract(processed)
+        if state.pendingUploads?.isEmpty == true { state.pendingUploads = nil }
+        state.remote = remote
+        state.remoteRevs = revs
+        state.lastSeq = nextSeq
+        if roots == nil {
+            let surviving = state.verified.subtracting(processed).union(processed.intersection(final.keys))
+            state.verified = surviving.intersection(expanded).intersection(final.keys)
+            state.dirtyCursor = nextDirtyCursor
+            try? library.db.pruneCloudDirty(through: nextDirtyCursor)
+        } else {
+            state.verified = state.verified.subtracting(processed).union(processed.intersection(final.keys))
+        }
+        try save()
+        var result = try overview()
+        result.changed = !updates.isEmpty
+        result.refreshedZettel = updates.contains { $0.id == .zettelVault }
+        result.refreshedNotebooks = Set(updates.compactMap {
+            $0.id.kind == .notebook && !$0.topicOnly ? $0.id.uuid : nil
+        })
+        return result
     }
 }
 

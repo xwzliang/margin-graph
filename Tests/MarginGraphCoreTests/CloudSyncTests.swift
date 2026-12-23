@@ -1832,3 +1832,423 @@ extension CloudSyncTests {
         XCTAssertFalse(second.changed)
     }
 }
+
+// MARK: - CouchDB 3 + Garage S3 + Local cloud_dirty Outbox Tests
+
+private actor MemoryCouchS3: DeltaCloudTransport {
+    private struct Stored {
+        var seq: Int64
+        var rev: String
+        var version: Int
+        var entry: CloudEntry
+        var bytes: Data?
+    }
+
+    private var seq: Int64 = 0
+    private var docs: [CloudID: Stored] = [:]
+    private var blobs: [String: Data] = [:]
+    private var spaces: Set<String> = ["testing"]
+    private(set) var changeFetches = 0
+    private(set) var docGets = 0
+    private(set) var docPuts = 0
+    private(set) var s3Heads = 0
+    private(set) var s3Puts = 0
+    private(set) var s3Gets = 0
+    private var injectConflictOnce = Set<CloudID>()
+
+    func injectConflictOnNextPut(_ id: CloudID) {
+        injectConflictOnce.insert(id)
+    }
+
+    func resetCounters() {
+        changeFetches = 0
+        docGets = 0
+        docPuts = 0
+        s3Heads = 0
+        s3Puts = 0
+        s3Gets = 0
+    }
+
+    func listSpaces() async throws -> CloudSpaceDirectory {
+        CloudSpaceDirectory(names: spaces.sorted(), hasLegacyObjects: false)
+    }
+
+    func createSpace(_ name: String) async throws {
+        spaces.insert(name)
+    }
+
+    func fetchChanges(since cursor: String?) async throws -> CloudDeltaBatch {
+        changeFetches += 1
+        let after = cursor.flatMap(Int64.init) ?? 0
+        var out: [CloudID: CloudRemoteDoc] = [:]
+        for (id, stored) in docs where cursor == nil || stored.seq > after {
+            out[id] = CloudRemoteDoc(id: id, rev: stored.rev, entry: stored.entry, automergeBytes: stored.bytes)
+        }
+        return CloudDeltaBatch(docs: out, lastSeq: String(seq), isFullSnapshot: cursor == nil)
+    }
+
+    func waitForChanges(since cursor: String, timeoutSeconds: Int) async throws -> Bool {
+        let after = Int64(cursor) ?? 0
+        return seq > after
+    }
+
+    func getDoc(_ id: CloudID) async throws -> CloudRemoteDoc? {
+        docGets += 1
+        guard let stored = docs[id] else { return nil }
+        return CloudRemoteDoc(id: id, rev: stored.rev, entry: stored.entry, automergeBytes: stored.bytes)
+    }
+
+    func putDoc(_ id: CloudID, entry: CloudEntry, automergeBytes: Data?, rev: String?) async throws -> String {
+        docPuts += 1
+        if injectConflictOnce.remove(id) != nil {
+            throw DeltaTransportError.conflict
+        }
+        if let existing = docs[id] {
+            guard rev == existing.rev else { throw DeltaTransportError.conflict }
+            let nextVersion = existing.version + 1
+            let nextRev = "\(nextVersion)-\(UUID().uuidString.prefix(8))"
+            seq += 1
+            docs[id] = Stored(seq: seq, rev: nextRev, version: nextVersion, entry: entry, bytes: automergeBytes)
+            return nextRev
+        } else {
+            guard rev == nil else { throw DeltaTransportError.conflict }
+            let nextRev = "1-\(UUID().uuidString.prefix(8))"
+            seq += 1
+            docs[id] = Stored(seq: seq, rev: nextRev, version: 1, entry: entry, bytes: automergeBytes)
+            return nextRev
+        }
+    }
+
+    func deleteDoc(_ id: CloudID, entry: CloudEntry, rev: String?) async throws -> String {
+        var tombstone = entry
+        tombstone.deleted = true
+        tombstone.includes = []
+        tombstone.digest = ""
+        return try await putDoc(id, entry: tombstone, automergeBytes: nil, rev: rev)
+    }
+
+    func assetExists(_ digest: String) async throws -> Bool {
+        s3Heads += 1
+        return blobs["mg1-" + digest] != nil
+    }
+
+    func list() async throws -> Set<String> { Set(blobs.keys) }
+
+    func get(_ key: String) async throws -> Data {
+        s3Gets += 1
+        guard let data = blobs[key] else { throw CloudError.http(404) }
+        return data
+    }
+
+    func put(_ data: Data, at key: String) async throws {
+        s3Puts += 1
+        blobs[key] = data
+    }
+}
+
+extension CloudSyncTests {
+    func testCouchS3DeltaSyncUsesDirtyOutboxAndSkipsUntouchedItems() async throws {
+        let server = MemoryCouchS3()
+        let a = try fixture(), b = try fixture()
+        var bookIDs: [CloudID] = []
+        var firstTopic: Topic!
+        var firstCard: NoteCard!
+
+        for i in 1...10 {
+            let book = try addBook("Delta Book \(i)", to: a)
+            let topic = Topic(title: "Delta Notes \(i)", bookMD5List: [book.md5])
+            try a.db.insertTopic(topic)
+            let card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Card \(i)", notesText: "Initial \(i)")
+            try a.db.insertCard(card)
+            bookIDs.append(.book(book))
+            if i == 1 {
+                firstTopic = topic
+                firstCard = card
+            }
+        }
+
+        let one = try CloudSync(library: a, transport: server)
+        for id in bookIDs { try await one.select(id) }
+        let initial = try await one.sync()
+        XCTAssertEqual(initial.verified.count, 20)
+
+        // Steady-state sync with zero local edits and zero remote changes checks 0 items.
+        await server.resetCounters()
+        let steadyEvents = OSAllocatedUnfairLock(initialState: [CloudSyncProgress]())
+        let steady = try await one.sync { value in steadyEvents.withLock { $0.append(value) } }
+        XCTAssertEqual(steady.verified.count, 20)
+        XCTAssertFalse(steady.changed)
+        XCTAssertEqual(steadyEvents.withLock { $0.map(\.total).max() ?? 0 }, 0)
+        let steadyFetches = await server.changeFetches
+        let steadyPuts = await server.docPuts
+        let steadyGets = await server.docGets
+        let steadyS3Puts = await server.s3Puts
+        XCTAssertEqual(steadyFetches, 1)
+        XCTAssertEqual(steadyPuts, 0)
+        XCTAssertEqual(steadyGets, 0)
+        XCTAssertEqual(steadyS3Puts, 0)
+
+        // Device B pulls all 10 books + notebooks.
+        let two = try CloudSync(library: b, transport: server)
+        for id in bookIDs { try await two.select(id) }
+        let bFirst = try await two.sync()
+        XCTAssertEqual(bFirst.verified.count, 20)
+        XCTAssertEqual(try b.db.allDocuments().count, 10)
+
+        // Device B's follow-up sync must NOT treat its own apply triggers as dirty.
+        await server.resetCounters()
+        let bSteadyEvents = OSAllocatedUnfairLock(initialState: [CloudSyncProgress]())
+        let bSteady = try await two.sync { value in bSteadyEvents.withLock { $0.append(value) } }
+        XCTAssertFalse(bSteady.changed)
+        XCTAssertEqual(bSteadyEvents.withLock { $0.map(\.total).max() ?? 0 }, 0)
+        let bSteadyPuts = await server.docPuts
+        XCTAssertEqual(bSteadyPuts, 0)
+
+        // Edit ONE card on Device A: dirty outbox must limit Device A's sync to 1 item,
+        // and CouchDB _changes must limit Device B's pull to that 1 item.
+        firstCard.notesText = "Updated via delta outbox"
+        try a.db.updateCard(firstCard)
+
+        await server.resetCounters()
+        let editEvents = OSAllocatedUnfairLock(initialState: [CloudSyncProgress]())
+        let afterEdit = try await one.sync { value in editEvents.withLock { $0.append(value) } }
+        XCTAssertEqual(afterEdit.verified.count, 20)
+        XCTAssertEqual(editEvents.withLock { $0.map(\.total).max() ?? 0 }, 1)
+        let editPuts = await server.docPuts
+        let editS3Puts = await server.s3Puts
+        XCTAssertEqual(editPuts, 1)
+        XCTAssertEqual(editS3Puts, 0)
+
+        // Live change probe reports pending remote change for Device B.
+        let hasRemote = try await two.waitForRemoteChanges(timeoutSeconds: 1)
+        XCTAssertTrue(hasRemote)
+
+        await server.resetCounters()
+        let pullEvents = OSAllocatedUnfairLock(initialState: [CloudSyncProgress]())
+        let bPulled = try await two.sync { value in pullEvents.withLock { $0.append(value) } }
+        XCTAssertTrue(bPulled.changed)
+        XCTAssertEqual(pullEvents.withLock { $0.map(\.total).max() ?? 0 }, 1)
+        XCTAssertEqual(try b.db.getCard(id: firstCard.id)?.notesText, "Updated via delta outbox")
+        XCTAssertEqual(bPulled.refreshedNotebooks, [firstTopic.id])
+        let pullPuts = await server.docPuts
+        XCTAssertEqual(pullPuts, 0)
+    }
+
+    func testCouchS3ConcurrentEditResolves409WithAutomergeCRDT() async throws {
+        let server = MemoryCouchS3()
+        let a = try fixture(), b = try fixture()
+        let topic = Topic(title: "CRDT Notebook")
+        let id = CloudID(.notebook, topic.id)
+        var card = NoteCard(topicId: topic.id, title: "Shared Card", notesText: "Start middle end")
+        try a.db.insertTopic(topic)
+        try a.db.insertCard(card)
+
+        let one = try CloudSync(library: a, transport: server)
+        let two = try CloudSync(library: b, transport: server)
+        try await one.select(id)
+        _ = try await one.sync()
+        try await two.select(id)
+        _ = try await two.sync()
+
+        // Non-overlapping offline edits + forced 409 Conflict on Device B's first PUT.
+        var cardB = try XCTUnwrap(b.db.getCard(id: card.id))
+        card.notesText = "BEGIN middle end"
+        cardB.notesText = "Start middle FINISH"
+        try a.db.updateCard(card)
+        try b.db.updateCard(cardB)
+
+        _ = try await one.sync()
+        await server.injectConflictOnNextPut(id)
+        let bMerged = try await two.sync()
+        XCTAssertTrue(bMerged.conflicts.isEmpty)
+        XCTAssertEqual(try b.db.getCard(id: card.id)?.notesText, "BEGIN middle FINISH")
+
+        let aMerged = try await one.sync()
+        XCTAssertTrue(aMerged.conflicts.isEmpty)
+        XCTAssertEqual(try a.db.getCard(id: card.id)?.notesText, "BEGIN middle FINISH")
+    }
+
+    func testCouchS3StopAfterLocalDeleteAndCloudTombstone() async throws {
+        let server = MemoryCouchS3()
+        let mac = try fixture(), ipad = try fixture()
+
+        let bookA = try addBook("Keep Cloud", to: mac)
+        let bookB = try addBook("Delete Cloud", to: mac)
+        let topicB = Topic(title: "Delete Notes", bookMD5List: [bookB.md5])
+        try mac.db.insertTopic(topicB)
+
+        let idA = CloudID.book(bookA)
+        let idB = CloudID.book(bookB)
+        let topicBID = CloudID(.notebook, topicB.id)
+
+        let macEngine = try CloudSync(library: mac, transport: server)
+        try await macEngine.select(idA)
+        try await macEngine.select(idB)
+        _ = try await macEngine.sync()
+
+        let ipadEngine = try CloudSync(library: ipad, transport: server)
+        try await ipadEngine.select(idA)
+        try await ipadEngine.select(idB)
+        _ = try await ipadEngine.sync()
+        XCTAssertEqual(try ipad.db.allDocuments().count, 2)
+
+        // Delete Locally Only on iPad: stops syncing, never re-downloads, keeps cloud copy.
+        let ipadBookA = try XCTUnwrap(try ipad.db.allDocuments().first { CloudID.book($0) == idA })
+        try ipad.db.deleteDocument(id: ipadBookA.id)
+        let afterLocal = try await ipadEngine.stopAfterLocalDelete([idA])
+        XCTAssertFalse(afterLocal.active.contains(idA))
+        XCTAssertNotNil(afterLocal.remote[idA])
+        _ = try await ipadEngine.sync()
+        XCTAssertNil(try ipad.db.allDocuments().first { CloudID.book($0) == idA })
+
+        // Delete Locally and from Cloud on iPad: tombstones bookB + linked notebook in CouchDB.
+        let ipadBookB = try XCTUnwrap(try ipad.db.allDocuments().first { CloudID.book($0) == idB })
+        try ipad.db.deleteDocument(id: ipadBookB.id)
+        let afterCloud = try await ipadEngine.deleteFromCloud([idB])
+        XCTAssertNil(afterCloud.remote[idB])
+        XCTAssertNil(afterCloud.remote[topicBID])
+
+        let macAfter = try await macEngine.sync()
+        XCTAssertNotNil(macAfter.remote[idA])
+        XCTAssertNil(macAfter.remote[idB])
+        XCTAssertNil(macAfter.remote[topicBID])
+    }
+
+    func testGarageS3SignerCouchSpaceNamingAndConnectionFile() async throws {
+        // 1) CouchSpaceNaming round-trip
+        XCTAssertEqual(try CouchSpaceNaming.databaseName(for: .named("testing")), "mg_testing")
+        XCTAssertEqual(try CouchSpaceNaming.databaseName(for: .named("main")), "mg_main")
+        XCTAssertEqual(CouchSpaceNaming.spaceName(from: "mg_testing"), "testing")
+        let complexDB = try CouchSpaceNaming.databaseName(for: .named("Research Notes 2026"))
+        XCTAssertTrue(complexDB.hasPrefix("mgx_"))
+        XCTAssertEqual(CouchSpaceNaming.spaceName(from: complexDB), "Research Notes 2026")
+        XCTAssertNil(CouchSpaceNaming.spaceName(from: "_users"))
+
+        // 2) GarageS3Signer deterministic AWS SigV4 output
+        let signer = GarageS3Signer(accessKey: "GKtestkey123", secretKey: "secret456", region: "garage")
+        var req = URLRequest(url: URL(string: "https://daily.local:9443/margingraph-blobs/mg1-abc")!)
+        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+        signer.sign(&req, method: "GET", canonicalURI: "/margingraph-blobs/mg1-abc",
+                    payloadHash: GarageS3Signer.emptyPayloadHash, now: fixedDate)
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Host"), "daily.local:9443")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "x-amz-date"), "20231114T221320Z")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "x-amz-content-sha256"), GarageS3Signer.emptyPayloadHash)
+        let auth = try XCTUnwrap(req.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertTrue(auth.hasPrefix("AWS4-HMAC-SHA256 Credential=GKtestkey123/20231114/garage/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature="))
+        let sig = try XCTUnwrap(auth.components(separatedBy: "Signature=").last)
+        XCTAssertEqual(sig.count, 64)
+        XCTAssertTrue(sig.allSatisfy(\.isHexDigit))
+
+        // 3) CloudAccount .couchS3 validation & CloudConnectionFile round-trip
+        let missingS3 = CloudAccount(folder: "https://daily.local:9443", username: "admin", token: "pw", backend: .couchS3)
+        XCTAssertThrowsError(try missingS3.validatedURL())
+
+        let valid = CloudAccount(
+            folder: "https://daily.local:9443",
+            username: "admin",
+            token: "couch-pass",
+            fingerprint: String(repeating: "a", count: 64),
+            backend: .couchS3,
+            s3AccessKey: "GKkey",
+            s3SecretKey: "s3secret",
+            s3Bucket: "margingraph-blobs",
+            s3Region: "garage"
+        )
+        XCTAssertEqual(try valid.validatedURL().absoluteString, "https://daily.local:9443")
+
+        // Plaintext import (matches daily's margingraph-connection.json)
+        let plainData = try JSONEncoder().encode(valid)
+        guard case .legacy(let imported) = try CloudConnectionFile.decode(plainData) else {
+            return XCTFail("Expected legacy plaintext CloudAccount")
+        }
+        XCTAssertEqual(imported, valid)
+
+        // Encrypted transfer export/unlock preserves S3 fields
+        let encrypted = try await CloudConnectionFile.export(valid, password: "correct-horse-battery")
+        guard case .encrypted(let envelope) = try CloudConnectionFile.decode(encrypted) else {
+            return XCTFail("Expected encrypted envelope")
+        }
+        let unlocked = try await envelope.unlock(password: "correct-horse-battery")
+        XCTAssertEqual(unlocked, valid)
+    }
+
+    func testLiveDailyCouchS3TestingSpaceRoundTrip() async throws {
+        guard let configPath = ProcessInfo.processInfo.environment["MARGINGRAPH_LIVE_COUCH_CONFIG"],
+              !configPath.isEmpty else {
+            throw XCTSkip("Set MARGINGRAPH_LIVE_COUCH_CONFIG to run live CouchDB + Garage S3 integration test against mg_testing")
+        }
+        let data = try Data(contentsOf: URL(fileURLWithPath: configPath))
+        let account = try JSONDecoder().decode(CloudAccount.self, from: data)
+        XCTAssertEqual(account.effectiveBackend, .couchS3)
+
+        let transportA = try CouchS3Transport(account, space: .named("testing"))
+        let transportB = try CouchS3Transport(account, space: .named("testing"))
+
+        // 1) Verify S3 bucket + CouchDB _all_dbs
+        let directory = try await transportA.listSpaces()
+        XCTAssertTrue(directory.names.contains("testing"), "Expected mg_testing in \(directory.names)")
+
+        // 2) Two isolated temp local libraries sync a PDF book + linked notebook + card through live daily
+        let a = try fixture(), b = try fixture()
+        let runTag = UUID().uuidString.prefix(8)
+        let book = try addBook("Live CouchS3 Smoke \(runTag)", to: a)
+        let topic = Topic(title: "Live Notes \(runTag)", bookMD5List: [book.md5])
+        try a.db.insertTopic(topic)
+        var card = NoteCard(topicId: topic.id, bookMD5: book.md5, title: "Live Card \(runTag)", notesText: "Alpha middle omega")
+        try a.db.insertCard(card)
+
+        let bookID = CloudID.book(book)
+        let topicID = CloudID(.notebook, topic.id)
+
+        let one = try CloudSync(library: a, transport: transportA)
+        let two = try CloudSync(library: b, transport: transportB)
+
+        do {
+            try await one.select(bookID)
+            let uploaded = try await one.sync()
+            XCTAssertTrue(uploaded.verified.contains(bookID))
+            XCTAssertTrue(uploaded.verified.contains(topicID))
+
+            // Steady-state delta sync on Device A should complete with 0 work in milliseconds.
+            let t0 = Date()
+            let steady = try await one.sync()
+            let steadyMs = Date().timeIntervalSince(t0) * 1000
+            XCTAssertFalse(steady.changed)
+            XCTAssertLessThan(steadyMs, 2000, "Steady-state delta sync took \(steadyMs)ms")
+
+            // Device B pulls book PDF from Garage S3 + notebook/card from CouchDB.
+            try await two.select(bookID)
+            let pulled = try await two.sync()
+            XCTAssertTrue(pulled.verified.contains(bookID))
+            XCTAssertTrue(pulled.verified.contains(topicID))
+            XCTAssertEqual(try b.db.getCard(id: card.id)?.notesText, "Alpha middle omega")
+
+            // Concurrent non-overlapping edits on A and B -> Automerge CRDT merge on live CouchDB 3.
+            var cardB = try XCTUnwrap(b.db.getCard(id: card.id))
+            card.notesText = "ALPHA middle omega"
+            cardB.notesText = "Alpha middle OMEGA"
+            try a.db.updateCard(card)
+            try b.db.updateCard(cardB)
+
+            _ = try await one.sync()
+            let bMerged = try await two.sync()
+            XCTAssertTrue(bMerged.conflicts.isEmpty)
+            XCTAssertEqual(try b.db.getCard(id: card.id)?.notesText, "ALPHA middle OMEGA")
+
+            let aMerged = try await one.sync()
+            XCTAssertTrue(aMerged.conflicts.isEmpty)
+            XCTAssertEqual(try a.db.getCard(id: card.id)?.notesText, "ALPHA middle OMEGA")
+        } catch {
+            // Best-effort cleanup in mg_testing on failure
+            _ = try? await one.deleteFromCloud([bookID, topicID])
+            throw error
+        }
+
+        // Clean up smoke-test docs from mg_testing via cloud tombstone.
+        try a.db.deleteDocument(id: book.id)
+        try a.db.deleteTopic(id: topic.id)
+        let cleaned = try await one.deleteFromCloud([bookID, topicID])
+        XCTAssertNil(cleaned.remote[bookID])
+        XCTAssertNil(cleaned.remote[topicID])
+    }
+}

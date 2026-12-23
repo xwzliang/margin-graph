@@ -43,18 +43,54 @@ enum CloudAssetSource: Equatable, Sendable {
 }
 
 public struct CloudAccount: Codable, Equatable, Sendable {
+    public enum Backend: String, Codable, Sendable {
+        case openCloud
+        case couchS3
+    }
+
+    public var backend: Backend?
     public var folder: String
     public var username: String
     public var token: String
     public var fingerprint: String
-    public init(folder: String, username: String, token: String, fingerprint: String = "") {
+    public var s3AccessKey: String?
+    public var s3SecretKey: String?
+    public var s3Bucket: String?
+    public var s3Region: String?
+
+    public init(
+        folder: String,
+        username: String,
+        token: String,
+        fingerprint: String = "",
+        backend: Backend? = nil,
+        s3AccessKey: String? = nil,
+        s3SecretKey: String? = nil,
+        s3Bucket: String? = nil,
+        s3Region: String? = nil
+    ) {
+        self.backend = backend
         self.folder = folder
         self.username = username
         self.token = token
         self.fingerprint = fingerprint
+        self.s3AccessKey = s3AccessKey
+        self.s3SecretKey = s3SecretKey
+        self.s3Bucket = s3Bucket
+        self.s3Region = s3Region
     }
 
-    var identity: String { Data((folder + "\n" + username).utf8).cloudDigest }
+    public var effectiveBackend: Backend { backend ?? .openCloud }
+
+    var identity: String {
+        switch effectiveBackend {
+        case .openCloud:
+            return Data((folder + "\n" + username).utf8).cloudDigest
+        case .couchS3:
+            let bucket = s3Bucket ?? ""
+            return Data(("couchS3\n" + folder + "\n" + username + "\n" + bucket).utf8).cloudDigest
+        }
+    }
     var pin: String { fingerprint.lowercased().filter { !$0.isWhitespace && $0 != ":" } }
 
     func validatedURL() throws -> URL {
@@ -62,7 +98,18 @@ public struct CloudAccount: Codable, Equatable, Sendable {
               url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
               !username.isEmpty, !username.contains(":"), !token.isEmpty,
               pin.isEmpty || (pin.count == 64 && pin.allSatisfy(\.isHexDigit)) else {
-            throw CloudError.invalid("Enter an HTTPS WebDAV folder, username and app token. A certificate fingerprint must be SHA-256.")
+            throw CloudError.invalid(
+                effectiveBackend == .couchS3
+                    ? "Enter an HTTPS sync server URL, username, password, and optional SHA-256 certificate fingerprint."
+                    : "Enter an HTTPS WebDAV folder, username and app token. A certificate fingerprint must be SHA-256."
+            )
+        }
+        if effectiveBackend == .couchS3 {
+            guard let key = s3AccessKey, !key.isEmpty,
+                  let secret = s3SecretKey, !secret.isEmpty,
+                  let bucket = s3Bucket, !bucket.isEmpty else {
+                throw CloudError.invalid("Enter Garage S3 access key, secret key, and bucket name.")
+            }
         }
         return url
     }
@@ -140,7 +187,7 @@ extension CloudTransport {
 
 // An optional, explicitly configured pin is scoped to this session and its exact host.
 // Never forward the app token through redirects, even to another HTTPS location.
-private final class CloudTLS: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class CloudTLS: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private final class DigestStream {
         var hasher = SHA256()
         var statusCode = 0

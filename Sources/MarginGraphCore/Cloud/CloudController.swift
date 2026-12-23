@@ -225,7 +225,12 @@ final class CloudController {
 
     private func transport(_ account: CloudAccount, space: CloudLibrarySpace = .legacyRoot) throws -> any CloudDAV {
         if let fixture { return fixture.transport(space) }
-        return try OpenCloud(account, space: space)
+        switch account.effectiveBackend {
+        case .openCloud:
+            return try OpenCloud(account, space: space)
+        case .couchS3:
+            return try CouchS3Transport(account, space: space)
+        }
     }
 
     deinit { overviewTask?.cancel(); verification?.cancel(); activeRunTask?.cancel(); quickSyncTask?.cancel() }
@@ -607,6 +612,34 @@ final class CloudController {
             if monitors.isEmpty { automation.watch(false) }
         }
         if needsDefault { await refreshSpaces() }
+        // For CouchDB 3 + Garage S3, hold a lightweight long-poll listener so
+        // remote edits on other devices trigger an immediate delta sync.
+        let listener = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, let engine = self.engine else {
+                    try? await Task.sleep(for: .seconds(5))
+                    continue
+                }
+                guard await engine.supportsLiveChanges else {
+                    try? await Task.sleep(for: .seconds(10))
+                    continue
+                }
+                do {
+                    let started = Date()
+                    let hasChanges = try await engine.waitForRemoteChanges(timeoutSeconds: 25)
+                    if hasChanges, !Task.isCancelled, self.engine === engine {
+                        await self.run(automatic: true)
+                    } else if Date().timeIntervalSince(started) < 2 {
+                        try? await Task.sleep(for: .seconds(3))
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    try? await Task.sleep(for: .seconds(5))
+                }
+            }
+        }
+        defer { listener.cancel() }
         while !Task.isCancelled {
             if fixture == nil { await automation.run() }
             do { try await Task.sleep(for: .seconds(30)) } catch { return }

@@ -830,7 +830,7 @@ public final class Database: @unchecked Sendable {
         return stream
     }
 
-    private func withDatabaseLock<T>(_ block: () throws -> T) rethrows -> T {
+    internal func withDatabaseLock<T>(_ block: () throws -> T) rethrows -> T {
         lock.lock()
         defer { lock.unlock() }
         // The outer transaction observes completed writes. Nested statements,

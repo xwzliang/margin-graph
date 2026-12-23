@@ -200,6 +200,8 @@
 		C10DD01100000000000000A3 /* Automerge in Frameworks */ = {isa = PBXBuildFile; productRef = C10DD01100000000000000A2; };
 		C10DD01100000000000000B3 /* SwiftMath in Frameworks */ = {isa = PBXBuildFile; productRef = C10DD01100000000000000B2; };
 		F4317141F47FF987769EE187 /* OpenCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EEE5A043C3FB6F91F8C078D /* OpenCloud.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* CloudDirtyTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B5C6D /* CloudDirtyTracker.swift */; };
+		C3D4E5F60718293A4B5C6D7E /* CouchS3Transport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E5F60718293A4B5C6D7E8F /* CouchS3Transport.swift */; };
 		CD33A4D7467BD4079D6127F1 /* CloudConnectionFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBE2420B2E94F5F9AE039E69 /* CloudConnectionFile.swift */; };
 		B0373055F47B6BF4F0E04A8C /* CloudImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61D646E021EEE0F557CCAD02 /* CloudImport.swift */; };
 		757939A21666B7A97A310846 /* CloudLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE6767B5A9EFBD95B3F3040B /* CloudLibrary.swift */; };
@@ -417,6 +419,8 @@
 		DAEEAAA111A6F2EA1849F17E /* MindMapLayers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MindMapLayers.swift; path = ../Sources/MarginGraphCore/MindMap/MindMapLayers.swift; sourceTree = "<group>"; };
 		FD8F3E23A4E943D7576AB02B /* NoteTextLinks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NoteTextLinks.swift; path = ../Sources/MarginGraphCore/DeepLink/NoteTextLinks.swift; sourceTree = "<group>"; };
 		2EEE5A043C3FB6F91F8C078D /* OpenCloud.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OpenCloud.swift; path = ../Sources/MarginGraphCore/Cloud/OpenCloud.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B5C6D /* CloudDirtyTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CloudDirtyTracker.swift; path = ../Sources/MarginGraphCore/Cloud/CloudDirtyTracker.swift; sourceTree = "<group>"; };
+		D4E5F60718293A4B5C6D7E8F /* CouchS3Transport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CouchS3Transport.swift; path = ../Sources/MarginGraphCore/Cloud/CouchS3Transport.swift; sourceTree = "<group>"; };
 		DBE2420B2E94F5F9AE039E69 /* CloudConnectionFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CloudConnectionFile.swift; path = ../Sources/MarginGraphCore/Cloud/CloudConnectionFile.swift; sourceTree = "<group>"; };
 		61D646E021EEE0F557CCAD02 /* CloudImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CloudImport.swift; path = ../Sources/MarginGraphCore/Cloud/CloudImport.swift; sourceTree = "<group>"; };
 		BE6767B5A9EFBD95B3F3040B /* CloudLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CloudLibrary.swift; path = ../Sources/MarginGraphCore/Cloud/CloudLibrary.swift; sourceTree = "<group>"; };
@@ -619,6 +623,8 @@
 				CBDC063F3A044D55A2BC41D6 /* InlineTitleEditorView.swift */,
 				F6077C61558242108D1FABEB /* CardEditorSheet.swift */,
 				2EEE5A043C3FB6F91F8C078D /* OpenCloud.swift */,
+				B2C3D4E5F60718293A4B5C6D /* CloudDirtyTracker.swift */,
+				D4E5F60718293A4B5C6D7E8F /* CouchS3Transport.swift */,
 				DBE2420B2E94F5F9AE039E69 /* CloudConnectionFile.swift */,
 				61D646E021EEE0F557CCAD02 /* CloudImport.swift */,
 				BE6767B5A9EFBD95B3F3040B /* CloudLibrary.swift */,
@@ -955,6 +961,8 @@
 				AC28577326A64342B6886EBA /* InlineTitleEditorView.swift in Sources */,
 				3F73C0C50DFC412F8BC6D1B5 /* CardEditorSheet.swift in Sources */,
 				F4317141F47FF987769EE187 /* OpenCloud.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* CloudDirtyTracker.swift in Sources */,
+				C3D4E5F60718293A4B5C6D7E /* CouchS3Transport.swift in Sources */,
 				CD33A4D7467BD4079D6127F1 /* CloudConnectionFile.swift in Sources */,
 				B0373055F47B6BF4F0E04A8C /* CloudImport.swift in Sources */,
 				757939A21666B7A97A310846 /* CloudLibrary.swift in Sources */,
