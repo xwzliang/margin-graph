@@ -4933,6 +4933,7 @@ private extension View {
 private struct FloatingEditorPanelAnchor<Item: Identifiable & Equatable, PanelContent: View>: NSViewRepresentable {
     @Binding var item: Item?
     let content: (Item, @escaping () -> Void) -> PanelContent
+    @Environment(\.colorScheme) private var colorScheme
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -4944,7 +4945,7 @@ private struct FloatingEditorPanelAnchor<Item: Identifiable & Equatable, PanelCo
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.hostView = nsView
-        context.coordinator.sync(item: item, clear: { item = nil }, content: content)
+        context.coordinator.sync(item: item, colorScheme: colorScheme, clear: { item = nil }, content: content)
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
@@ -4957,8 +4958,13 @@ private struct FloatingEditorPanelAnchor<Item: Identifiable & Equatable, PanelCo
         private var currentID: Item.ID?
         private var onClear: (() -> Void)?
 
+        private func resolvedAppearance(for colorScheme: ColorScheme) -> NSAppearance? {
+            NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        }
+
         func sync(
             item: Item?,
+            colorScheme: ColorScheme,
             clear: @escaping () -> Void,
             content: @escaping (Item, @escaping () -> Void) -> PanelContent
         ) {
@@ -4967,12 +4973,18 @@ private struct FloatingEditorPanelAnchor<Item: Identifiable & Equatable, PanelCo
                 closePanel()
                 return
             }
-            let root = content(item) { [weak self] in
-                self?.closePanel()
-                self?.onClear?()
-            }
+            let appearance = resolvedAppearance(for: colorScheme)
+            let root = AnyView(
+                content(item) { [weak self] in
+                    self?.closePanel()
+                    self?.onClear?()
+                }
+                .environment(\.colorScheme, colorScheme)
+                .preferredColorScheme(colorScheme)
+            )
             if let panel, currentID == item.id {
-                if let hosting = panel.contentViewController as? NSHostingController<PanelContent> {
+                panel.appearance = appearance
+                if let hosting = panel.contentViewController as? NSHostingController<AnyView> {
                     hosting.rootView = root
                 }
                 return
@@ -4985,6 +4997,7 @@ private struct FloatingEditorPanelAnchor<Item: Identifiable & Equatable, PanelCo
                 height: max(500, targetSize.height)
             )
             if let existing = panel {
+                existing.appearance = appearance
                 existing.contentViewController = hosting
                 existing.setContentSize(panelSize)
                 existing.makeKeyAndOrderFront(nil)
@@ -4996,6 +5009,7 @@ private struct FloatingEditorPanelAnchor<Item: Identifiable & Equatable, PanelCo
                 backing: .buffered,
                 defer: false
             )
+            newPanel.appearance = appearance
             newPanel.titleVisibility = .hidden
             newPanel.titlebarAppearsTransparent = true
             newPanel.standardWindowButton(.closeButton)?.isHidden = true

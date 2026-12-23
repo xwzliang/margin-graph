@@ -2546,20 +2546,17 @@ struct Reader: View {
     ) { card in
       editorView(for: card)
     }
-    .overlay {
-      if UIDevice.current.userInterfaceIdiom == .pad, let card = editing {
-        DraggableCardEditorOverlay(
-          onDismiss: {
-            editing = nil
-            handleEditorDismiss()
-          }
-        ) {
-          editorView(for: card, onClose: {
-            editing = nil
-            handleEditorDismiss()
-          })
-        }
+    .fullScreenCover(
+      item: Binding(
+        get: { UIDevice.current.userInterfaceIdiom == .pad ? editing : nil },
+        set: { editing = $0 }
+      ),
+      onDismiss: handleEditorDismiss
+    ) { card in
+      DraggableCardEditorOverlay(onDismiss: { editing = nil }) {
+        editorView(for: card, onClose: { editing = nil })
       }
+      .presentationBackground(.clear)
     }
     .environment(\.zettelSourceDocument, pages.book)
     .onDisappear {
