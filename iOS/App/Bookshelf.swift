@@ -252,6 +252,7 @@ struct ShelfGrid<Content: View>: View {
   @Environment(\.colorScheme) private var scheme
   var topPadding = ShelfLayout.padding
   var footerInset: CGFloat = 0
+  var list = false
   var emptyShelf: EmptyDocumentShelf?
   @ViewBuilder let content: () -> Content
   var body: some View {
@@ -261,6 +262,10 @@ struct ShelfGrid<Content: View>: View {
       ScrollView {
         if let emptyShelf {
           emptyShelf.padding(.horizontal, margin).padding(.vertical, 8)
+        } else if list {
+          LazyVStack(spacing: 0) {
+            content()
+          }.padding(.horizontal, 24)
         } else {
           LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing - footerInset) {
             content()
@@ -304,6 +309,7 @@ struct Bookshelf: View {
   @EnvironmentObject var store: Store
   @Environment(\.marginCloud) private var cloud
   @AppStorage("sortBooksByRecent") private var recent = true
+  @AppStorage("documentShelfListMode") private var list = false
   @Binding var current: UUID?
   @State private var share: SharedFile?
   @Binding var shelfMenu: ShelfMenuRequest?
@@ -642,15 +648,18 @@ struct Bookshelf: View {
         folderPath(folder, tree: tree, path: path)
           .fixedSize(horizontal: !icons, vertical: true)
         Spacer(minLength: 0)
-        Picker("Sort books", selection: $recent) {
-          Text("Recent").tag(true)
-          Text("Name").tag(false)
-        }.pickerStyle(.segmented).frame(width: 130)
-        headerButton(.selection(active: selecting), icons: icons, perform: toggleSelection)
-        if selecting {
-          headerButton(.selectAll(selected: allSelected), icons: icons, perform: toggleAll)
-            .disabled(!canSelect)
-        }
+        ShelfTrailingControls(
+          sortLabel: "Sort books",
+          kind: "document",
+          recent: $recent,
+          list: $list,
+          selecting: selecting,
+          iconOnly: icons,
+          onToggleSelecting: toggleSelection,
+          allSelected: allSelected,
+          canSelectAll: canSelect,
+          onToggleSelectAll: toggleAll
+        )
       }
     }
     return ViewThatFits(in: .horizontal) {
@@ -662,7 +671,7 @@ struct Bookshelf: View {
       row(path: .current, icons: true)
     }
     .font(.system(size: 13, weight: .medium)).buttonStyle(.plain)
-    .padding(.horizontal, 24).frame(minHeight: 54)
+    .padding(.horizontal, 24).frame(minHeight: ShelfLayout.toolbarHeight)
   }
 
   var body: some View {
@@ -728,6 +737,7 @@ struct Bookshelf: View {
           .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal)
       }
       ShelfGrid(topPadding: short && selecting ? 8 : ShelfLayout.padding, footerInset: ShelfLayout.footerExtraHeight,
+                list: list,
                 emptyShelf: canSelect ? nil : EmptyDocumentShelf(
                   folderName: folder?.name, hasParent: folder.flatMap { tree.parent($0.id) } != nil,
                   searching: searching, onImport: importBook, onCreate: createFolder,
@@ -735,54 +745,120 @@ struct Bookshelf: View {
                   onSample: current == nil && store.books.isEmpty ? { store.run { store.load(try samplePDF()) } } : nil
                 )) {
         ForEach(folders) { child in
-          VStack(spacing: 0) {
-            Button {
-              if selecting {
-                if !selectedFolders.insert(child.id).inserted { selectedFolders.remove(child.id) }
-              } else { navigate(child.id) }
-            } label: {
-              VStack(spacing: 6) {
-                ShelfFolderCover(itemCount: counts[child.id, default: 0])
-                  .shelfSelection(enabled: selecting, selected: selectedFolders.contains(child.id), cornerRadius: 6)
-                ShelfTitle(title: searching ? tree.title(child.id) : child.name, folder: true)
-              }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("folder-" + child.name)
-              .accessibilityAddTraits(selectedFolders.contains(child.id) ? .isSelected : [])
-            ShelfFooter(active: shelfMenu?.target == .folder(child.id), label: "Actions for folder " + child.name,
-                        action: { present(.folder(child.id)) }, selecting: selecting,
-                        cloudID: .init(.folder, child.id), cloudTitle: child.name) { Spacer() }
-          }.frame(width: ShelfLayout.coverWidth)
+          if list {
+            let count = counts[child.id, default: 0]
+            let detail = count == 1 ? "1 item" : "\(count) items"
+            HStack(spacing: 4) {
+              Button {
+                if selecting {
+                  if !selectedFolders.insert(child.id).inserted { selectedFolders.remove(child.id) }
+                } else { navigate(child.id) }
+              } label: {
+                HStack(spacing: 12) {
+                  if selecting {
+                    Image(systemName: selectedFolders.contains(child.id) ? "checkmark.circle.fill" : "circle")
+                      .foregroundStyle(selectedFolders.contains(child.id) ? Color.accentColor : Color.secondary)
+                  }
+                  Image(systemName: "folder.fill").foregroundStyle(Color.accentColor)
+                  Text(verbatim: searching ? tree.title(child.id) : child.name)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                  Spacer()
+                  Text(verbatim: detail).font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                }.frame(minHeight: 44).contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityIdentifier("folder-" + child.name)
+                .accessibilityAddTraits(selectedFolders.contains(child.id) ? .isSelected : [])
+              if !selecting {
+                CloudItemButton(id: .init(.folder, child.id), title: child.name)
+                Button { present(.folder(child.id)) } label: {
+                  Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Actions for folder " + child.name)
+                  .shelfAnchor(shelfMenu?.target == .folder(child.id))
+              }
+            }.font(.system(size: 13)).overlay(alignment: .bottom) { Divider() }
+          } else {
+            VStack(spacing: 0) {
+              Button {
+                if selecting {
+                  if !selectedFolders.insert(child.id).inserted { selectedFolders.remove(child.id) }
+                } else { navigate(child.id) }
+              } label: {
+                VStack(spacing: 6) {
+                  ShelfFolderCover(itemCount: counts[child.id, default: 0])
+                    .shelfSelection(enabled: selecting, selected: selectedFolders.contains(child.id), cornerRadius: 6)
+                  ShelfTitle(title: searching ? tree.title(child.id) : child.name, folder: true)
+                }.contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityIdentifier("folder-" + child.name)
+                .accessibilityAddTraits(selectedFolders.contains(child.id) ? .isSelected : [])
+              ShelfFooter(active: shelfMenu?.target == .folder(child.id), label: "Actions for folder " + child.name,
+                          action: { present(.folder(child.id)) }, selecting: selecting,
+                          cloudID: .init(.folder, child.id), cloudTitle: child.name) { Spacer() }
+            }.frame(width: ShelfLayout.coverWidth)
+          }
         }
         ForEach(books) { book in
-          VStack(spacing: 0) {
-            Button {
-              if selecting {
-                if !selected.insert(book.id).inserted { selected.remove(book.id) }
-              } else { open(book) }
-            } label: {
-              VStack(spacing: 6) {
-                ShelfCover(book: book)
-                  .shelfSelection(enabled: selecting, selected: selected.contains(book.id), cornerRadius: 4)
-                ShelfTitle(title: book.title)
-              }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("book-" + book.title)
-              .accessibilityValue(ReadingProgress(book)?.label ?? "")
-              .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
-              .contextMenu {
-                if !selecting { bookContext(book) }
+          if list {
+            let cards = store.documentCounts[book.md5, default: 0]
+            let progress = ReadingProgress(book)?.label
+            let detail = [book.documentType.uppercased(), progress, cards > 0 ? "\(cards) card\(cards == 1 ? "" : "s")" : nil].compactMap { $0 }.joined(separator: " · ")
+            HStack(spacing: 4) {
+              Button {
+                if selecting {
+                  if !selected.insert(book.id).inserted { selected.remove(book.id) }
+                } else { open(book) }
+              } label: {
+                HStack(spacing: 12) {
+                  if selecting {
+                    Image(systemName: selected.contains(book.id) ? "checkmark.circle.fill" : "circle")
+                      .foregroundStyle(selected.contains(book.id) ? Color.accentColor : Color.secondary)
+                  }
+                  Image(systemName: book.isMedia ? "play.rectangle" : "doc.text").foregroundStyle(.secondary)
+                  Text(verbatim: book.title).lineLimit(2).multilineTextAlignment(.leading)
+                  Spacer()
+                  Text(verbatim: detail).font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                }.frame(minHeight: 44).contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityIdentifier("book-" + book.title)
+                .accessibilityValue(progress ?? "")
+                .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
+                .contextMenu { if !selecting { bookContext(book) } }.menuOrder(.fixed)
+              if !selecting {
+                CloudItemButton(id: .book(book), title: book.title)
+                Button { present(.book(book.id)) } label: {
+                  Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Actions for " + book.title)
+                  .shelfAnchor(shelfMenu?.target == .book(book.id))
               }
-              .menuOrder(.fixed)
-            ShelfFooter(active: shelfMenu?.target == .book(book.id), label: "Actions for " + book.title,
-                        action: { present(.book(book.id)) }, selecting: selecting,
-                        cloudID: .book(book), cloudTitle: book.title) {
-              if book.isMedia || book.totalPages <= 0 {
-                Text(book.documentType.uppercased()).foregroundStyle(.secondary)
-                  .frame(width: 53, alignment: .leading)
-              } else {
-                Spacer()
+            }.font(.system(size: 13)).overlay(alignment: .bottom) { Divider() }
+          } else {
+            VStack(spacing: 0) {
+              Button {
+                if selecting {
+                  if !selected.insert(book.id).inserted { selected.remove(book.id) }
+                } else { open(book) }
+              } label: {
+                VStack(spacing: 6) {
+                  ShelfCover(book: book)
+                    .shelfSelection(enabled: selecting, selected: selected.contains(book.id), cornerRadius: 4)
+                  ShelfTitle(title: book.title)
+                }.contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityIdentifier("book-" + book.title)
+                .accessibilityValue(ReadingProgress(book)?.label ?? "")
+                .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
+                .contextMenu {
+                  if !selecting { bookContext(book) }
+                }
+                .menuOrder(.fixed)
+              ShelfFooter(active: shelfMenu?.target == .book(book.id), label: "Actions for " + book.title,
+                          action: { present(.book(book.id)) }, selecting: selecting,
+                          cloudID: .book(book), cloudTitle: book.title) {
+                if book.isMedia || book.totalPages <= 0 {
+                  Text(book.documentType.uppercased()).foregroundStyle(.secondary)
+                    .frame(width: 53, alignment: .leading)
+                } else {
+                  Spacer()
+                }
               }
-            }
-          }.frame(width: ShelfLayout.coverWidth)
+            }.frame(width: ShelfLayout.coverWidth)
+          }
         }
       }
     }

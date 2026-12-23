@@ -64,6 +64,7 @@ public struct DocumentShelfView: View {
     @State private var isDropTargeted: Bool = false
 
     // Selection Mode
+    @AppStorage("documentShelfListMode") private var isListMode: Bool = false
     @State private var isSelectionMode: Bool = false
     @State private var selectedDocumentIDs: Set<UUID> = []
     @State private var selectedFolderIDs: Set<UUID> = []
@@ -380,6 +381,17 @@ public struct DocumentShelfView: View {
                             onCreate: { naming = .create(parent: currentFolder, folderCount: folders.count) },
                             onBack: { currentFolderID = currentFolder?.parentId }
                         )
+                    } else if isListMode {
+                        LazyVStack(spacing: 0) {
+                            ForEach(visibleFolders) { folder in
+                                folderListRow(folder)
+                            }
+                            ForEach(visibleDocuments, id: \.id) { doc in
+                                documentListRow(doc)
+                            }
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, (isSelectionMode && totalSelectedCount > 0) ? 60 : 24)
                     } else {
                         LazyVGrid(columns: ShelfLayout.columns, spacing: ShelfLayout.rowSpacing) {
                             // Display folders in current scope (both at root and inside nested folders)
@@ -768,31 +780,24 @@ public struct DocumentShelfView: View {
 
             Spacer()
 
-            // Subheader with Recent / Name segmented control
-            Picker("", selection: $sortMode) {
-                Text("Recent").tag(0)
-                Text("Name").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 130)
-
-            // Select Mode Toggle Button
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    isSelectionMode.toggle()
-                    if !isSelectionMode {
-                        selectedDocumentIDs.removeAll()
-                        selectedFolderIDs.removeAll()
+            ShelfTrailingControls(
+                sortLabel: "Sort documents",
+                kind: "document",
+                recent: Binding(get: { sortMode == 0 }, set: { sortMode = $0 ? 0 : 1 }),
+                list: $isListMode,
+                selecting: isSelectionMode,
+                onToggleSelecting: {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        isSelectionMode.toggle()
+                        if !isSelectionMode {
+                            selectedDocumentIDs.removeAll()
+                            selectedFolderIDs.removeAll()
+                        }
                     }
-                }
-            } label: {
-                ShelfHeaderLabel(action: .selection(active: isSelectionMode))
-            }
-            .buttonStyle(.plain)
-
-            // Select All Button (in selection mode)
-            if isSelectionMode {
-                Button {
+                },
+                allSelected: isAllSelected,
+                canSelectAll: !sortedDocuments.isEmpty || !sortedFolders.isEmpty,
+                onToggleSelectAll: {
                     withAnimation(.easeInOut(duration: 0.12)) {
                         if isAllSelected {
                             selectedDocumentIDs.removeAll()
@@ -804,14 +809,112 @@ public struct DocumentShelfView: View {
                             }
                         }
                     }
-                } label: {
-                    ShelfHeaderLabel(action: .selectAll(selected: isAllSelected))
                 }
-                .buttonStyle(.plain)
-            }
+            )
         }
         .padding(.horizontal, 24)
-        .frame(height: MarginNoteTheme.topToolbarHeight)
+        .frame(height: ShelfLayout.toolbarHeight)
+    }
+
+    private func folderListRow(_ folder: DocumentFolder) -> some View {
+        let isSelected = selectedFolderIDs.contains(folder.id)
+        let count = itemCount(for: folder)
+        let detail = count == 1 ? "1 item" : "\(count) items"
+        return HStack(spacing: 4) {
+            Button {
+                if isSelectionMode {
+                    if isSelected { selectedFolderIDs.remove(folder.id) }
+                    else { selectedFolderIDs.insert(folder.id) }
+                } else {
+                    currentFolderID = folder.id
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    if isSelectionMode {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    }
+                    Image(systemName: "folder.fill")
+                        .foregroundStyle(Color.accentColor)
+                    Text(verbatim: folder.name)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer()
+                    Text(verbatim: detail)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if !isSelectionMode {
+                CloudItemButton(id: .init(.folder, folder.id), title: folder.name)
+                Button { shelfMenu = .folder(folder.id) } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .appTooltip("Actions for folder " + folder.name)
+                .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { shelfMenu == .folder(folder.id) ? $0 : nil }
+            }
+        }
+        .font(.system(size: 13))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func documentListRow(_ doc: Document) -> some View {
+        let isSelected = selectedDocumentIDs.contains(doc.id)
+        let cards = documentCardCounts[doc.id] ?? 0
+        let progress = ReadingProgress(doc)?.label
+        let parts = [doc.documentType.uppercased(), progress, cards > 0 ? "\(cards) card\(cards == 1 ? "" : "s")" : nil].compactMap { $0 }
+        let detail = parts.joined(separator: " · ")
+        return HStack(spacing: 4) {
+            Button {
+                if isSelectionMode {
+                    if isSelected { selectedDocumentIDs.remove(doc.id) }
+                    else { selectedDocumentIDs.insert(doc.id) }
+                } else {
+                    onOpenDocument(doc)
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    if isSelectionMode {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    }
+                    Image(systemName: doc.isMedia ? "play.rectangle" : "doc.text")
+                        .foregroundStyle(.secondary)
+                    Text(verbatim: doc.title)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer()
+                    Text(verbatim: detail)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if !isSelectionMode { documentActions(for: doc) }
+            }
+            if !isSelectionMode {
+                CloudItemButton(id: .book(doc), title: doc.title)
+                Button { shelfMenu = .document(doc.id) } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .appTooltip("Actions for " + doc.title)
+                .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { shelfMenu == .document(doc.id) ? $0 : nil }
+            }
+        }
+        .font(.system(size: 13))
+        .overlay(alignment: .bottom) { Divider() }
     }
 
     // MARK: - Floating Selection Toolbar

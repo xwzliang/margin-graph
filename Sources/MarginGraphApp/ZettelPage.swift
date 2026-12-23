@@ -40,7 +40,6 @@ struct ZettelPage: View {
                 OrgMirrorSettings(mirror: mirror) { showMirror = false }
             }
         }
-        .clipped()
         .id(ObjectIdentifier(model.database))
     }
 

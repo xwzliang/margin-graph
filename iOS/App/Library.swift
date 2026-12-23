@@ -1372,7 +1372,7 @@ struct Shelf: View {
     case .study:
       NotebookShelf(query: $filter, searching: $searchingShelf, menu: $notebookMenu, create: { creating = "notebook" },
                     open: { path.append($0.id) }) {
-        if wide { addMenu(wide: true) }
+        EmptyView()
       }.navigationTitle("Study")
     case .notes:
       if let notes {
@@ -1386,7 +1386,7 @@ struct Shelf: View {
     case .review:
       ReviewShelf(query: $filter, searching: $searchingShelf, menu: $reviewMenu, open: { path.append($0) },
                   create: { creating = "deck" }, openTopic: { path.append($0) }) {
-        if wide { addMenu(wide: true) }
+        EmptyView()
       }.environment(\.reviewWorkspace, notes).navigationTitle("Review")
     case .reference:
       ReferenceShelf(files: store.bibliographies, query: $filter, searchPresented: $searchingShelf, wide: wide, short: short)
@@ -1778,10 +1778,6 @@ private struct ReviewShelf<Tools: View>: View {
           try store.refresh()
           revision = UUID()
         }) {
-          headerButton("Search review decks", "magnifyingglass") {
-            if searching { query = "" }
-            searching.toggle()
-          }
           headerButton("Manage decks", "rectangle.stack") { open(.decks) }
           headerButton("Study schedule", "calendar.badge.clock") { open(.schedule) }
           tools()
@@ -1842,13 +1838,6 @@ private struct NotebookShelf<Tools: View>: View {
     }, remove: store.removeNotebooks) { book, count in
       ShelfCover(book: book, notebookCount: count)
     } tools: {
-      Button {
-        if searching { query = "" }
-        searching.toggle()
-      } label: {
-        Image(systemName: "magnifyingglass").font(.system(size: 14))
-          .frame(width: 44, height: 44).contentShape(Rectangle())
-      }.accessibilityLabel("Search notebooks")
       tools()
     }
   }

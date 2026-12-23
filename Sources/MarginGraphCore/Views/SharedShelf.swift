@@ -1145,6 +1145,104 @@ extension View {
     }
 }
 
+/// Shared right-side toolbar cluster used across `Document`, `Study`, and `Review`
+/// so sort picker, Select/Done, optional Select All, and Grid/List view toggle are
+/// pixel-identical across all three shelves on macOS and iOS.
+struct ShelfTrailingControls<Leading: View, Trailing: View>: View {
+    let sortLabel: String
+    let kind: String
+    @Binding var recent: Bool
+    @Binding var list: Bool
+    let selecting: Bool
+    var iconOnly: Bool = false
+    var inlineSort: Bool = true
+    let onToggleSelecting: () -> Void
+    var allSelected: Bool = false
+    var canSelectAll: Bool = true
+    var onToggleSelectAll: (() -> Void)? = nil
+    @ViewBuilder var leading: () -> Leading
+    @ViewBuilder var trailing: () -> Trailing
+
+    init(
+        sortLabel: String,
+        kind: String,
+        recent: Binding<Bool>,
+        list: Binding<Bool>,
+        selecting: Bool,
+        iconOnly: Bool = false,
+        inlineSort: Bool = true,
+        onToggleSelecting: @escaping () -> Void,
+        allSelected: Bool = false,
+        canSelectAll: Bool = true,
+        onToggleSelectAll: (() -> Void)? = nil,
+        @ViewBuilder leading: @escaping () -> Leading = { EmptyView() },
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
+    ) {
+        self.sortLabel = sortLabel
+        self.kind = kind
+        _recent = recent
+        _list = list
+        self.selecting = selecting
+        self.iconOnly = iconOnly
+        self.inlineSort = inlineSort
+        self.onToggleSelecting = onToggleSelecting
+        self.allSelected = allSelected
+        self.canSelectAll = canSelectAll
+        self.onToggleSelectAll = onToggleSelectAll
+        self.leading = leading
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if inlineSort {
+                leading()
+                Picker(sortLabel, selection: $recent) {
+                    Text("Recent").tag(true)
+                    Text("Name").tag(false)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 130)
+            }
+            Button(action: onToggleSelecting) {
+                ShelfHeaderLabel(action: .selection(active: selecting), iconOnly: iconOnly)
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    #endif
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(selecting ? "Done" : "Select")
+            if selecting, let onToggleSelectAll {
+                Button(action: onToggleSelectAll) {
+                    ShelfHeaderLabel(action: .selectAll(selected: allSelected), iconOnly: iconOnly)
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        #endif
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(allSelected ? "Deselect All" : "Select All")
+                .disabled(!canSelectAll)
+            }
+            Button { list.toggle() } label: {
+                Image(systemName: list ? "square.grid.2x2" : "list.bullet")
+                    .font(.system(size: 14))
+                    #if os(iOS)
+                    .frame(width: 44, height: 44)
+                    #else
+                    .frame(width: 28, height: 28)
+                    #endif
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .appTooltip(list ? "Show \(kind) grid" : "Show \(kind) list")
+            trailing()
+        }
+    }
+}
+
 struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, Tools: View>: View {
     let results: [Item]
     let kind: String
@@ -1169,6 +1267,7 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
     @ViewBuilder let empty: () -> Empty
     @ViewBuilder let batch: () -> Batch
     @ViewBuilder let tools: () -> Tools
+    @State private var availableWidth: CGFloat = 900
 
     private func header(inlineSort: Bool) -> some View {
         HStack(spacing: 8) {
@@ -1180,6 +1279,7 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(newLabel)
+            tools()
             Spacer(minLength: 4)
             Button {
                 typing = false
@@ -1199,42 +1299,32 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
             .accessibilityLabel(filterLabel).accessibilityValue(filter)
             .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { filtering ? $0 : nil }
             Spacer(minLength: 4)
-            if inlineSort {
-                if let reviewByTag {
-                    Button {
-                        typing = false
-                        reviewByTag()
-                    } label: {
-                        ShelfToolbarPill(title: "Review by Tag", icon: "tag", kind: .primary)
-                            #if os(iOS)
-                            .frame(minWidth: 44, minHeight: 44)
-                            #endif
-                            .contentShape(Rectangle())
+            ShelfTrailingControls(
+                sortLabel: sortLabel,
+                kind: kind,
+                recent: $recent,
+                list: $list,
+                selecting: selecting,
+                inlineSort: inlineSort,
+                onToggleSelecting: {
+                    if selecting { selecting = false; selected.removeAll() } else { selecting = true }
+                },
+                leading: {
+                    if let reviewByTag {
+                        Button {
+                            typing = false
+                            reviewByTag()
+                        } label: {
+                            ShelfToolbarPill(title: "Review by Tag", icon: "tag", kind: .primary)
+                                #if os(iOS)
+                                .frame(minWidth: 44, minHeight: 44)
+                                #endif
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Review by Tag")
                     }
-                    .accessibilityLabel("Review by Tag")
                 }
-                Picker(sortLabel, selection: $recent) {
-                    Text("Recent").tag(true)
-                    Text("Name").tag(false)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 130)
-            }
-            Button { if selecting { selecting = false; selected.removeAll() } else { selecting = true } } label: {
-                ShelfHeaderLabel(action: .selection(active: selecting))
-                    #if os(iOS)
-                    .frame(minWidth: 44, minHeight: 44)
-                    #endif
-                    .contentShape(Rectangle())
-            }
-            Button { list.toggle() } label: {
-                Image(systemName: list ? "square.grid.2x2" : "list.bullet").font(.system(size: 14))
-                    #if os(iOS)
-                    .frame(width: 44, height: 44)
-                    #else
-                    .frame(width: 28, height: 28)
-                    #endif
-                    .contentShape(Rectangle())
-            }.appTooltip(list ? "Show \(kind) grid" : "Show \(kind) list")
-            tools()
+            )
         }
         .buttonStyle(.plain)
         .font(.system(size: 13))
@@ -1278,70 +1368,63 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let tight = proxy.size.height < 320 && typing
-            let inlineSort = proxy.size.width >= (reviewByTag == nil ? 640 : 780)
+        let width = availableWidth
+        let inlineSort = width >= (reviewByTag == nil ? 640 : 780)
+        VStack(spacing: 0) {
             VStack(spacing: 0) {
-                if !tight {
-                    VStack(spacing: 0) {
-                        header(inlineSort: inlineSort)
-                            .padding(.horizontal, min(24, max(8, (proxy.size.width - 344) / 2)))
-                        if searching {
-                            search
-                                .padding(.horizontal, inlineSort ? 24 : 16)
-                                .padding(.bottom, inlineSort ? 8 : 0)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                        if !inlineSort {
-                            ZStack {
-                                Picker(sortLabel, selection: $recent) {
-                                    Text("Recent").tag(true)
-                                    Text("Name").tag(false)
-                                }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
-                                if let reviewByTag {
-                                    HStack {
-                                        Spacer()
-                                        Button {
-                                            typing = false
-                                            reviewByTag()
-                                        } label: {
-                                            ViewThatFits(in: .horizontal) {
-                                                Label("Review by Tag", systemImage: "tag").fixedSize()
-                                                Label("Tags", systemImage: "tag").fixedSize()
-                                                Image(systemName: "tag").hoverHint("Review by Tag")
-                                            }
-                                            .font(.system(size: 13, weight: .medium))
-                                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain).foregroundStyle(Color.accentColor)
-                                        .accessibilityLabel("Review by Tag")
-                                        .frame(maxWidth: max(44, (proxy.size.width - 190) / 2 - 16), alignment: .trailing)
-                                        .padding(.trailing, 8)
+                header(inlineSort: inlineSort)
+                    .padding(.horizontal, min(24, max(8, (width - 344) / 2)))
+                if searching {
+                    search
+                        .padding(.horizontal, inlineSort ? 24 : 16)
+                        .padding(.bottom, inlineSort ? 8 : 0)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                if !inlineSort {
+                    ZStack {
+                        Picker(sortLabel, selection: $recent) {
+                            Text("Recent").tag(true)
+                            Text("Name").tag(false)
+                        }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
+                        if let reviewByTag {
+                            HStack {
+                                Spacer()
+                                Button {
+                                    typing = false
+                                    reviewByTag()
+                                } label: {
+                                    ViewThatFits(in: .horizontal) {
+                                        Label("Review by Tag", systemImage: "tag").fixedSize()
+                                        Label("Tags", systemImage: "tag").fixedSize()
+                                        Image(systemName: "tag").hoverHint("Review by Tag")
                                     }
+                                    .font(.system(size: 13, weight: .medium))
+                                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                                .accessibilityLabel("Review by Tag")
+                                .frame(maxWidth: max(44, (width - 190) / 2 - 16), alignment: .trailing)
+                                .padding(.trailing, 8)
                             }
-                            .padding(.top, searching ? 8 : 0).padding(.bottom, reviewByTag == nil ? 10 : 6)
                         }
                     }
-                    .background(MarginNoteTheme.headerBarBackground)
-                    Divider()
-                } else if searching {
-                    search.padding(.horizontal, 16).padding(.vertical, 6)
-                        .background(MarginNoteTheme.headerBarBackground)
-                    Divider()
-                }
-                content(results, width: proxy.size.width)
-                if selecting && !tight { batch() }
-            }
-            .animation(.easeInOut(duration: 0.15), value: searching)
-            .onChange(of: searching) { _, active in
-                if !active {
-                    query = ""
-                    typing = false
+                    .padding(.top, searching ? 8 : 0).padding(.bottom, reviewByTag == nil ? 10 : 6)
                 }
             }
-            .background(MarginNoteTheme.shelfBackground)
+            .background(MarginNoteTheme.headerBarBackground)
+            Divider()
+            content(results, width: width)
+            if selecting { batch() }
         }
+        .animation(.easeInOut(duration: 0.15), value: searching)
+        .onChange(of: searching) { _, active in
+            if !active {
+                query = ""
+                typing = false
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
+        .background(MarginNoteTheme.shelfBackground)
     }
 }
 

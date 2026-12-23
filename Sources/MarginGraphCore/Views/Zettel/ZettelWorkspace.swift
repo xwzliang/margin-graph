@@ -89,7 +89,7 @@ public struct ZettelWorkspace: View {
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
-                    .background(MarginNoteTheme.headerBarBackground)
+                    .background(MarginNoteTheme.headerBarBackground.ignoresSafeArea(edges: .top))
                     .animation(.easeInOut(duration: 0.15), value: isSearchPresented)
                     rule
                 }
@@ -187,8 +187,8 @@ public struct ZettelWorkspace: View {
                 }
             }
             .onChange(of: store.mode) { showingGraph = false }
-            .clipped()
         }
+        .background(MarginNoteTheme.shelfBackground.ignoresSafeArea(edges: .top))
         .tooltipContainer()
         .tint(MarginNoteTheme.Toolbar.selection)
         .onChange(of: isSearchPresented, initial: true) { _, presented in

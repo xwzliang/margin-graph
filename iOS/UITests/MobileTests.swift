@@ -14979,9 +14979,10 @@ extension MobileTests {
       add(shot)
     }
 
-    // 1) Document empty state + Help consolidated into ••• + unified search bar with × close button
+    // 1) Document empty state + Help consolidated into ••• + shared trailing controls (List toggle) + unified search bar
     XCTAssertTrue(app.staticTexts["No Documents"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["Library help"].exists, "Standalone ? rail button should live inside ••• menu")
+    if pad { XCTAssertTrue(app.buttons["Show document list"].exists, "Document toolbar must share Grid/List toggle with Study/Review") }
     capture("01_Document")
     app.buttons["Search library"].firstMatch.tap()
     XCTAssertTrue(app.textFields["Search all folders and books"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
@@ -14991,16 +14992,21 @@ extension MobileTests {
     app.buttons["Close Search"].firstMatch.tap()
     XCTAssertTrue(app.textFields["Search all folders and books"].firstMatch.waitForNonExistence(timeout: 5))
 
-    // 2) Study empty state + contextual sidebar search with × close button
+    // 2) Study empty state + no redundant Search/Add buttons + stable search typing with × close button
     app.buttons["library-Study"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["No Study Notebooks"].waitForExistence(timeout: 6))
     XCTAssertTrue(app.buttons["New Notebook"].exists)
+    XCTAssertFalse(app.buttons["Search notebooks"].exists, "Study toolbar must not duplicate sidebar Search")
+    XCTAssertFalse(app.buttons["Add"].exists, "Study toolbar must not duplicate top-left + New")
     capture("02_Study")
     app.buttons["Search library"].firstMatch.tap()
-    XCTAssertTrue(app.textFields["Search Study"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    let studySearch = app.textFields["Search Study"].firstMatch
+    XCTAssertTrue(studySearch.waitForExistence(timeout: 5), app.debugDescription)
+    studySearch.typeText("test")
     XCTAssertTrue(app.buttons["Close Search"].firstMatch.exists, "Study search bar must show × Close Search button")
+    capture("02b_Study_Search")
     app.buttons["Close Search"].firstMatch.tap()
-    XCTAssertTrue(app.textFields["Search Study"].firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(studySearch.waitForNonExistence(timeout: 5))
 
     // 3) Notes empty state + top-left New pill + contextual sidebar search across Fleeting and Literature
     app.buttons["library-Notes"].firstMatch.tap()
@@ -15015,16 +15021,21 @@ extension MobileTests {
     app.buttons["Close Search"].firstMatch.tap()
     XCTAssertTrue(app.textFields["Search Literature"].firstMatch.waitForNonExistence(timeout: 5))
 
-    // 4) Review empty state + contextual search with × close button
+    // 4) Review empty state + no redundant Search/Add buttons + stable search typing with × close button
     app.buttons["library-Review"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["No custom decks"].waitForExistence(timeout: 6))
     XCTAssertTrue(app.buttons["New Deck"].exists)
+    XCTAssertFalse(app.buttons["Search review decks"].exists, "Review toolbar must not duplicate sidebar Search")
+    XCTAssertFalse(app.buttons["Add"].exists, "Review toolbar must not duplicate top-left + New")
     capture("04_Review")
     app.buttons["Search library"].firstMatch.tap()
-    XCTAssertTrue(app.textFields["Search card decks…"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    let reviewSearch = app.textFields["Search card decks…"].firstMatch
+    XCTAssertTrue(reviewSearch.waitForExistence(timeout: 5), app.debugDescription)
+    reviewSearch.typeText("test")
     XCTAssertTrue(app.buttons["Close Search"].firstMatch.exists, "Review search bar must show × Close Search button")
+    capture("04b_Review_Search")
     app.buttons["Close Search"].firstMatch.tap()
-    XCTAssertTrue(app.textFields["Search card decks…"].firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(reviewSearch.waitForNonExistence(timeout: 5))
 
     // 5) Reference empty state + top-left New pill + unified search bar with × close button
     app.buttons["library-Reference"].firstMatch.tap()

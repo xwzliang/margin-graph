@@ -77,8 +77,34 @@ struct CloudZettelButton: View {
     @Environment(\.marginCloud) private var cloud
 
     var body: some View {
-        if cloud?.account != nil {
-            CloudItemButton(id: .zettelVault, title: CloudEntry.zettelVault.title)
+        if let cloud, cloud.account != nil {
+            let id = CloudID.zettelVault
+            let title = CloudEntry.zettelVault.title
+            let syncing = cloud.syncingItems.contains(id)
+            let active = cloud.overview.active.contains(id)
+            let verified = active && cloud.overview.verified.contains(id)
+            let pending = !syncing && active && (!verified || cloud.error != nil)
+            Button {
+                if active || syncing {
+                    cloud.show(CloudEntry(id: id, title: title), isLocal: true)
+                } else {
+                    cloud.quickSync(CloudEntry(id: id, title: title))
+                }
+            } label: {
+                Image(systemName: pending ? "exclamationmark.icloud" : (verified || syncing) ? "icloud.fill" : "arrow.up.circle")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(pending ? Color.orange : syncing ? Color.accentColor.opacity(0.65) : verified ? Color.accentColor : Color.secondary)
+                    #if os(macOS)
+                    .frame(width: 30, height: 30)
+                    #else
+                    .frame(width: 44, height: 44)
+                    #endif
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cloud options for " + title)
+            .accessibilityValue(syncing ? "Syncing" : pending ? "Sync pending" : verified ? "Synced" : "Local only")
+            .appTooltip(active || syncing ? "Manage Sync" : "Sync to \(cloud.serviceName)")
         }
     }
 }
