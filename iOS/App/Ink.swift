@@ -578,13 +578,11 @@ struct InkToolbar: View {
     let pencil = UIDevice.current.userInterfaceIdiom == .pad
     NotebookToolbar(slots: MarginNotePDFTool.allCases.count + (pencil ? 5 : 4)) { compactWidth, available in
       let layout = PDFToolLayout(available: available, split: split, reflow: library.canReflow(book))
-      // Keep the same annotation positions when the whole strip fits.
-      // In a scrolled strip bring every tool into reach for the draft.
-      let width = layout.scrolls ? compactWidth : layout.width
+      let width = layout.foldsAny ? compactWidth : layout.width
       if !split {
         cancel(width: width)
         history(width: width)
-        if !layout.scrolls { Divider().frame(width: width, height: 16) }
+        if !layout.foldsAny { Divider().frame(width: width, height: 16) }
       }
       tool(.move, .hand, width: width).padding(.leading, layout.leading)
       PaneTool(title: MarginNotePDFTool.text.tooltipTitle, icon: MarginNotePDFTool.text.icon,

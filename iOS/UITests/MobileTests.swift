@@ -11905,14 +11905,14 @@ private func chooseStudyMode(_ mode: String, in app: XCUIApplication) {
   if mode == "Read" {
     notebookSetting("Document Only (1-View)", in: app)
     revealDocumentControlsIfNeeded(app)
-    XCTAssertTrue(app.buttons["Restore study pane"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["Switch to Split View"].waitForExistence(timeout: 5), app.debugDescription)
     return
   }
   let outline = app.buttons["Toggle Outline"].firstMatch
-  let restore = app.buttons["Restore study pane"].firstMatch
+  let restore = app.buttons["Switch to Split View"].firstMatch
   // The import sheet can still be dismissing when the merge finishes.
-  // Wait for the reader to choose its layout before looking for Restore.
-  let pane = app.buttons.matching(NSPredicate(format: "label IN %@", ["Toggle Outline", "Restore study pane"])).firstMatch
+  // Wait for the reader to choose its layout before looking for Split View toggle.
+  let pane = app.buttons.matching(NSPredicate(format: "label IN %@", ["Toggle Outline", "Switch to Split View"])).firstMatch
   XCTAssertTrue(pane.waitForExistence(timeout: 10), app.debugDescription)
   if restore.exists { tapVisibleCenter(restore, in: app) }
   XCTAssertTrue(outline.waitForExistence(timeout: 5), app.debugDescription)
@@ -14858,5 +14858,95 @@ extension MobileTests {
       app.terminate()
     }
     XCUIDevice.shared.orientation = .portrait
+  }
+
+  func testToolbarEnlargedGroupedMenusViewToggleAndCleanBackPop() {
+    continueAfterFailure = false
+    let device = XCUIDevice.shared
+    let prior = device.orientation
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    device.orientation = pad ? .landscapeLeft : .portrait
+    defer { device.orientation = prior.isValidInterfaceOrientation ? prior : .portrait }
+
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+
+    let book = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 8))
+    book.tap()
+    revealDocumentControlsIfNeeded(app)
+
+    let options = app.buttons["Document Options"].firstMatch
+    XCTAssertTrue(options.waitForExistence(timeout: 8), app.debugDescription)
+
+    // Verify large touch target sizes (>= 38pt wide, >= 44pt tall)
+    XCTAssertGreaterThanOrEqual(options.frame.width, 38)
+    XCTAssertGreaterThanOrEqual(options.frame.height, 44)
+
+    let toggleName = pad ? "Switch to Document Only" : "Switch to Split View"
+    let toggle = app.buttons[toggleName].firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertGreaterThanOrEqual(toggle.frame.width, 38)
+    // Placed immediately before the three-dot Document Options button
+    XCTAssertLessThanOrEqual(toggle.frame.maxX, options.frame.minX + 1.5)
+    XCTAssertGreaterThanOrEqual(toggle.frame.maxX, options.frame.minX - 6)
+    capture(pad ? "iPad Split Toolbar" : "iPhone Document Toolbar")
+
+    // Verify grouped menus stay strictly inside window bounds
+    let readingTools = app.buttons["Reading Tools"].firstMatch
+    if readingTools.exists {
+      tapVisibleCenter(readingTools, in: app)
+      let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+      XCTAssertTrue(panel.waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertTrue(app.frame.contains(panel.frame), "Reading Tools popover must stay inside window")
+      capture("Reading Tools Grouped Menu")
+      let toc = app.buttons["Table of contents"].firstMatch
+      XCTAssertTrue(toc.waitForExistence(timeout: 4))
+      tapVisibleCenter(toc, in: app)
+      let tocPanel = app.descendants(matching: .any)["pdf.contents"].firstMatch
+      XCTAssertTrue(tocPanel.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.frame.contains(tocPanel.frame), "TOC popover must stay inside window")
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+      XCTAssertTrue(tocPanel.waitForNonExistence(timeout: 4))
+    }
+
+    let markupTools = app.buttons["Markup Tools"].firstMatch
+    if markupTools.exists {
+      tapVisibleCenter(markupTools, in: app)
+      let panel = app.descendants(matching: .any)["notebook.actionPanel"].firstMatch
+      XCTAssertTrue(panel.waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertTrue(app.frame.contains(panel.frame), "Markup Tools popover must stay inside window")
+      capture("Markup Tools Grouped Menu")
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+      XCTAssertTrue(panel.waitForNonExistence(timeout: 4))
+    }
+
+    // Exercise View Mode toggle right before Document Options in both directions
+    tapVisibleCenter(toggle, in: app)
+    revealDocumentControlsIfNeeded(app)
+    let oppositeToggle = app.buttons[pad ? "Switch to Split View" : "Switch to Document Only"].firstMatch
+    XCTAssertTrue(oppositeToggle.waitForExistence(timeout: 5), app.debugDescription)
+    capture(pad ? "iPad Document Only Toolbar" : "iPhone Split Toolbar")
+    tapVisibleCenter(oppositeToggle, in: app)
+    revealDocumentControlsIfNeeded(app)
+    XCTAssertTrue(app.buttons[toggleName].waitForExistence(timeout: 5), app.debugDescription)
+
+    // Tap Back and verify clean single return to Bookshelf with no phantom nav bar
+    let back = app.buttons["Back"].firstMatch
+    XCTAssertTrue(back.waitForExistence(timeout: 5))
+    tapVisibleCenter(back, in: app)
+    XCTAssertTrue(book.waitForExistence(timeout: 6), app.debugDescription)
+    // Wait briefly to ensure no delayed phantom screen pops back in
+    Thread.sleep(forTimeInterval: 1.0)
+    XCTAssertTrue(book.exists && book.isHittable)
+    XCTAssertFalse(app.navigationBars.buttons["Bookshelf"].exists, "Phantom navigation bar must not flash on back")
   }
 }

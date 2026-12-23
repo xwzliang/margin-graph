@@ -26,6 +26,26 @@ final class CloudTitleTests: XCTestCase {
         XCTAssertEqual(info.remote[empty.id]?.title, " (NULL) ")
     }
 
+    func testCatalogRowsGroupsSingleBookNotebookWithPunctuationDifferenceAndKeepsSharedNotebookTopLevel() {
+        let book = CloudEntry(id: .init(.document, UUID()),
+                              title: "Screenplay_ Writing the Picture 2nd Edition")
+        let nb = CloudEntry(id: .init(.notebook, UUID()),
+                            title: "Screenplay_ Writing the Picture, 2nd Edition")
+        let shared = CloudEntry(id: .init(.notebook, UUID()), title: "Cross-Book Study")
+        let book2 = CloudEntry(id: .init(.document, UUID()),
+                               title: "Second Book", includes: [shared.id])
+        var linkedBook = book
+        linkedBook.includes = [nb.id, shared.id]
+        let entries = [linkedBook, book2, nb, shared]
+        let info = CloudOverview(remote: Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) }))
+        let rows = info.catalogRows(filter: 0, search: "")
+        // Single-book notebook nests under its document even with comma difference;
+        // multi-book notebook stays visible at top level.
+        XCTAssertEqual(Set(rows.map(\.id)), [linkedBook.id, book2.id, shared.id])
+        XCTAssertEqual(rows.first { $0.id == linkedBook.id }?.notebooks.map(\.id), [nb.id])
+        XCTAssertTrue(rows.first { $0.id == book2.id }?.notebooks.isEmpty == true)
+    }
+
     func testLegacyCardTitleReplacementsKeepOneWholeTitleAndBothRevisions() throws {
         let key = "card.\(UUID().uuidString).title"
         let original = "The questions must always be asked before reading"

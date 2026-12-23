@@ -432,8 +432,12 @@ extension HighlightRect {
 
 enum NotebookMenuAnchor: String {
   case settings, share, document, bookmarks, contents, appearance, documents, media, documentPane, studyPane, pdfNote
+  case excerptTools, markupTools, readingTools
   var isDocumentPanel: Bool {
     self == .bookmarks || self == .contents || self == .appearance || self == .documents || self == .media
+  }
+  var isDocumentMenu: Bool {
+    self == .document || self == .excerptTools || self == .markupTools || self == .readingTools
   }
 }
 
@@ -1338,9 +1342,15 @@ extension PDFView {
   }
 }
 
-// Only the annotation group scrolls on the Mac. Keep the document
-// utilities in place and fit a whole number of tools before scrolling.
+// Keep every document toolbar touch target large enough to tap comfortably.
+// When the pane is narrower than the full row, progressively fold related tools
+// into grouped menus instead of shrinking buttons down to tiny slivers.
 struct PDFToolLayout {
+  static let minimumButtonWidth: CGFloat = 38
+  static let tierButtonWidth: CGFloat = 40
+  static let idealButtonWidth: CGFloat = 44
+  static let compactDivider: CGFloat = 10
+
   let width: CGFloat
   let utility: CGFloat
   let pageNumber: CGFloat
@@ -1350,56 +1360,71 @@ struct PDFToolLayout {
   let trailing: CGFloat
   let beforeBookmark: CGFloat
   let afterDisclosure: CGFloat
-  let visible: Int
-  let showsPageNumbers: Bool
   let divider: CGFloat
-  let scrolls: Bool
-  var stripWidth: CGFloat { CGFloat(visible) * width + divider }
+
+  let foldUtilities: Bool
+  let foldMarkup: Bool
+  let foldExcerpt: Bool
+  let foldFind: Bool
+  let foldText: Bool
+
+  var foldsAny: Bool { foldUtilities || foldMarkup || foldExcerpt || foldFind || foldText }
+  var showsPageNumbers: Bool { !foldUtilities }
 
   init(available: CGFloat, split: Bool, reflow: Bool) {
-    let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0)
-    let capacity = Int(available / 22) - fixed
-    let tools = MarginNotePDFTool.allCases.count
-    showsPageNumbers = capacity >= 5
-    // Keep Crop Excerpt and the pen in reach without moving the utilities.
-    let minimum = min(6, max(4, Int(available / 20) - fixed - (showsPageNumbers ? 1 : 0)))
-    let allFit = available >= CGFloat(fixed + tools + 1) * 20
-    visible = allFit ? tools : min(tools, max(minimum, capacity - (showsPageNumbers ? 1 : 0)))
-    scrolls = visible < tools
-    let slots = CGFloat(fixed + visible + (showsPageNumbers ? 1 : 0))
-    // Include half the surrounding gaps in touch targets. At full width,
-    // the first annotation is 29 pt from the left and More is 30 pt
-    // from the right, with the bookmark and its disclosure 24 pt apart.
-    typealias Bar = MarginNoteTheme.Toolbar
-    let tool = Bar.toolWidth + MarginNoteTheme.topToolbarButtonSpacing
-    let action = Bar.utilityWidth + Bar.utilitySpacing
-    let edge = Bar.documentInset - NotebookToolbarLayout.compactInset
-    let group = 2 * Bar.groupSpacing + 0.5 - MarginNoteTheme.topToolbarButtonSpacing
-    let left = edge - MarginNoteTheme.topToolbarButtonSpacing / 2
-    let right = edge - Bar.utilitySpacing / 2
-    let count = CGFloat(tools + (split ? 0 : 4))
-    let actions = CGFloat(reflow ? 5 : 4) // Find, contents, bibliography, More, appearance
-    let number = Bar.pageNumberWidth + Bar.utilitySpacing
-    let pair = Bar.bookmarkWidth + Bar.bookmarkSpacing + Bar.disclosureWidth
-    let utilities = actions * action + number + pair + Bar.utilitySpacing
-    let space = Bar.groupSpacing - (MarginNoteTheme.topToolbarButtonSpacing + Bar.utilitySpacing) / 2
-    let ideal = left + count * tool + group + space + utilities + right
-    let minimumRow = 20 * slots
-    let scale = scrolls ? 0 : min(1, max(0, (available - minimumRow) / (ideal - minimumRow)))
-    let compact = scrolls ? max(0, available) / slots : 20
-    func fit(_ full: CGFloat) -> CGFloat { compact + scale * (full - compact) }
-    width = fit(tool)
-    utility = fit(action)
-    pageNumber = fit(number)
-    bookmark = fit(Bar.bookmarkWidth)
-    // Give the small chevron the inner gap and an equal amount from
-    // the outside gap, keeping the center of each symbol unchanged.
-    disclosure = fit(Bar.disclosureWidth + 2 * Bar.bookmarkSpacing)
-    leading = left * scale
-    trailing = right * scale
-    beforeBookmark = Bar.utilitySpacing / 2 * scale
-    afterDisclosure = (Bar.utilitySpacing / 2 - Bar.bookmarkSpacing) * scale
-    divider = group * scale
+    let navSlots = split ? 0 : 3 // Back, Undo, Redo
+    // Full right utilities: PageNum, Find, TOC, Bibliography, Bookmark (1) + Disclosure (0.7),
+    // [Reading Appearance], ViewToggle, Document Options.
+    let fullUtilitySlots: CGFloat = (reflow ? 8 : 7) + 0.7
+    let fullSlots = CGFloat(navSlots + 10) + fullUtilitySlots
+    let foldUtilitiesSlots = CGFloat(navSlots + 10 + 4) // + Find, ReadingTools, ViewToggle, Options
+    let foldMarkupSlots = CGFloat(navSlots + 7 + 4)     // 6 excerpt + MarkupTools + 4 right
+    let foldExcerptSlots = CGFloat(navSlots + 4 + 4)    // Hand, Text, ExcerptTools, MarkupTools + 4 right
+    let foldFindSlots = CGFloat(navSlots + 4 + 3)       // Hand, Text, ExcerptTools, MarkupTools + ReadingTools(w/Find), ViewToggle, Options
+    let compactSlots = CGFloat(navSlots + 3 + 3)        // Hand, ExcerptTools(w/Text), MarkupTools + ReadingTools(w/Find), ViewToggle, Options
+
+    let divW = Self.compactDivider
+    let tierW = Self.tierButtonWidth
+    let minW = Self.minimumButtonWidth
+
+    if available >= fullSlots * tierW + divW {
+      foldUtilities = false; foldMarkup = false; foldExcerpt = false; foldFind = false; foldText = false
+    } else if available >= foldUtilitiesSlots * tierW + divW {
+      foldUtilities = true; foldMarkup = false; foldExcerpt = false; foldFind = false; foldText = false
+    } else if available >= foldMarkupSlots * tierW {
+      foldUtilities = true; foldMarkup = true; foldExcerpt = false; foldFind = false; foldText = false
+    } else if available >= foldExcerptSlots * tierW {
+      foldUtilities = true; foldMarkup = true; foldExcerpt = true; foldFind = false; foldText = false
+    } else if available >= foldFindSlots * minW {
+      foldUtilities = true; foldMarkup = true; foldExcerpt = true; foldFind = true; foldText = false
+    } else {
+      foldUtilities = true; foldMarkup = true; foldExcerpt = true; foldFind = true; foldText = true
+    }
+
+    let hasDivider = !foldMarkup
+    let usedSlots: CGFloat =
+      if !foldUtilities { fullSlots }
+      else if !foldMarkup { foldUtilitiesSlots }
+      else if !foldExcerpt { foldMarkupSlots }
+      else if !foldFind { foldExcerptSlots }
+      else if !foldText { foldFindSlots }
+      else { compactSlots }
+
+    let reservedDivider: CGFloat = hasDivider ? divW : 0
+    let slotWidth = usedSlots > 0
+      ? min(Self.idealButtonWidth, max(0, available - reservedDivider) / usedSlots)
+      : 0
+
+    width = slotWidth
+    utility = slotWidth
+    pageNumber = slotWidth
+    bookmark = slotWidth
+    disclosure = slotWidth * 0.7
+    divider = hasDivider ? min(divW, max(0, available - usedSlots * slotWidth)) : 0
+    leading = 0
+    trailing = 0
+    beforeBookmark = 0
+    afterDisclosure = 0
   }
 }
 
@@ -1438,8 +1463,19 @@ struct Reader: View {
   @Environment(\.dismiss) private var leaveNotebook
   @Environment(\.showFleetingCapture) private var showFleetingCapture
   @Environment(\.showMarginNoteImport) private var showMarginNoteImport
-  private enum PaneMenu {
+  private enum PaneMenu: Hashable {
     case settings, notebookActions, share, exportOptions, documentActions, bookmarks, contents, appearance, documents, media
+    case excerptTools(includesText: Bool), markupTools, readingTools(includesFind: Bool)
+
+    var isExcerptTools: Bool {
+      if case .excerptTools = self { return true }
+      return false
+    }
+
+    var isReadingTools: Bool {
+      if case .readingTools = self { return true }
+      return false
+    }
   }
   @State private var paneMenu: PaneMenu?
   @State private var fromDocument = false
@@ -1923,6 +1959,9 @@ struct Reader: View {
     if paneMenu == .bookmarks { return .bookmarks }
     if paneMenu == .contents { return .contents }
     if paneMenu == .appearance { return .appearance }
+    if paneMenu?.isExcerptTools == true { return .excerptTools }
+    if paneMenu == .markupTools { return .markupTools }
+    if paneMenu?.isReadingTools == true { return .readingTools }
     if fromDocument { return .document }
     return paneMenu == .share || paneMenu == .exportOptions ? .share : .settings
   }
@@ -3006,6 +3045,52 @@ struct Reader: View {
     }.accessibilityLabel(title).help(title)
   }
 
+  private func viewModeButton(_ layout: NotebookLayoutActions, width: CGFloat) -> some View {
+    let toSplit = layout.viewMode == .document
+    return PaneTool(
+      title: toSplit ? "Switch to Split View" : "Switch to Document Only",
+      icon: toSplit ? "rectangle.split.2x1" : "arrow.up.left.and.arrow.down.right",
+      width: width,
+      style: .viewMode
+    ) {
+      closeMenu()
+      layout.selectViewMode(toSplit ? .split : .document)
+    }
+  }
+
+  private func toolMenuRow(
+    _ title: String,
+    systemImage: String,
+    selected: Bool = false,
+    closesMenu: Bool = true,
+    accessibilityLabel: String? = nil,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button {
+      if closesMenu { closeMenu() }
+      action()
+    } label: {
+      HStack(spacing: 10) {
+        Image(systemName: systemImage)
+          .font(.system(size: 15, weight: selected ? .semibold : .regular))
+          .frame(width: 22)
+        Text(title).multilineTextAlignment(.leading)
+        Spacer(minLength: 0)
+        if selected {
+          Image(systemName: "checkmark")
+            .font(.system(size: 13, weight: .semibold))
+        }
+      }
+      .foregroundStyle(selected ? MarginNoteTheme.Toolbar.selection : .primary)
+      .padding(.horizontal, 10)
+      .frame(minHeight: 44)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(accessibilityLabel ?? title)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
   private func optionsButton(_ width: CGFloat) -> some View {
     PaneTool(title: "Document Options", icon: "ellipsis", width: width, style: .options, selected: options != nil) {
       findingText = false
@@ -3023,7 +3108,64 @@ struct Reader: View {
   }
 
   @ViewBuilder private func toolbarMenuItems(_ layout: NotebookLayoutActions) -> some View {
-    if paneMenu == .documentActions {
+    if case .excerptTools(let includesText) = paneMenu {
+      VStack(alignment: .leading, spacing: 2) {
+        if includesText {
+          toolMenuRow(MarginNotePDFTool.text.tooltipTitle, systemImage: MarginNotePDFTool.text.icon,
+                      selected: pdfTool == .text) { pdfTool = .text }
+        }
+        toolMenuRow(captureOCR ? "Capture Image + OCR" : "Capture area",
+                    systemImage: captureOCR ? "text.viewfinder" : MarginNotePDFTool.marquee.icon,
+                    selected: pdfTool == .marquee) { toggleCapture(.marquee) }
+        toolMenuRow(MarginNotePDFTool.lasso.tooltipTitle, systemImage: MarginNotePDFTool.lasso.icon,
+                    selected: pdfTool == .lasso) { toggleCapture(.lasso) }
+        toolMenuRow(MarginNotePDFTool.crop.tooltipTitle, systemImage: MarginNotePDFTool.crop.icon,
+                    selected: crop != nil, action: openCrop)
+        toolMenuRow(MarginNotePDFTool.list.tooltipTitle, systemImage: MarginNotePDFTool.list.icon,
+                    selected: pdfTool == .list) { pdfTool = .list }
+      }.padding(6).font(.subheadline)
+    } else if paneMenu == .markupTools {
+      VStack(alignment: .leading, spacing: 2) {
+        toolMenuRow("Pen and marker", systemImage: MarginNotePDFTool.pen.icon) { openInk(.pen) }
+        toolMenuRow("Highlighter", systemImage: MarginNotePDFTool.highlighter.icon) { openInk(.marker) }
+        toolMenuRow("Eraser", systemImage: MarginNotePDFTool.eraser.icon) { openInk(.erase) }
+        toolMenuRow(MarginNotePDFTool.textbox.tooltipTitle, systemImage: MarginNotePDFTool.textbox.icon) {
+          openInk(.textBox)
+        }
+      }.padding(6).font(.subheadline)
+    } else if case .readingTools(let includesFind) = paneMenu {
+      let bookmarked = savedPages.contains(pages.page)
+      let reflow = pages.book.map(store.library.canReflow) == true
+      VStack(alignment: .leading, spacing: 2) {
+        if includesFind {
+          toolMenuRow("Find", systemImage: "magnifyingglass", selected: search) {
+            if search { closeFind() } else { search = true }
+          }
+          Divider()
+        }
+        toolMenuRow("Table of contents", systemImage: "list.bullet.rectangle",
+                    closesMenu: false, action: openContents)
+        toolMenuRow(bookmarked ? "Remove bookmark" : "Add bookmark",
+                    systemImage: bookmarked ? "bookmark.fill" : "bookmark",
+                    selected: bookmarked) {
+          setBookmark(pages.page, !bookmarked)
+        }
+        toolMenuRow(savedPages.isEmpty ? "Bookmarks" : "Bookmarks (\(savedPages.count))",
+                    systemImage: "book", closesMenu: false,
+                    accessibilityLabel: "Open bookmarks", action: openBookmarks)
+        toolMenuRow("Bibliography", systemImage: MarginNoteTheme.Toolbar.bibliographyIcon) {
+          bibliographyDocument = pages.book
+        }
+        if reflow {
+          toolMenuRow("Reading Appearance", systemImage: "textformat.size",
+                      closesMenu: false, action: openAppearance)
+        }
+        Divider()
+        toolMenuRow(pageNumberTitle,
+                    systemImage: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle",
+                    selected: pages.hidesPageNumbers, action: togglePageNumbers)
+      }.padding(6).font(.subheadline)
+    } else if paneMenu == .documentActions {
       VStack(alignment: .leading, spacing: 2) {
         if let menu = options {
           row("Document Options", systemImage: "chevron.left") { options = menu }
@@ -3095,12 +3237,16 @@ struct Reader: View {
   }
 
   private func toolbarPanel(_ layout: NotebookLayoutActions, button: CGRect, pane: CGRect) -> some View {
-    let width: CGFloat = paneMenu == .documentActions ? 234 : StudyToolbarMenu.width
+    let width: CGFloat = switch paneMenu {
+    case .documentActions, .readingTools: 234
+    case .excerptTools, .markupTools: 220
+    default: StudyToolbarMenu.width
+    }
     let anchor = button.offsetBy(dx: -pane.minX, dy: -pane.minY)
     let room = max(anchor.minY, pane.height - anchor.maxY)
     return ZStack(alignment: .topLeading) {
       Button(action: closeMenu) { Color.clear.contentShape(Rectangle()) }
-        .buttonStyle(.plain).accessibilityLabel(options != nil || paneMenu == .documentActions ? "Close document menu" : "Close notebook menu")
+        .buttonStyle(.plain).accessibilityLabel(options != nil || fromDocument ? "Close document menu" : "Close notebook menu")
         .keyboardShortcut(.cancelAction)
       InWindowPopoverContainer(anchorFrame: anchor, containerWidth: pane.width, containerHeight: pane.height,
                                popoverWidth: width, onDismiss: closeMenu) {
@@ -3371,47 +3517,73 @@ struct Reader: View {
     }
   }
 
-  private func annotationTools(_ tools: PDFToolLayout) -> some View {
-    ScrollViewReader { proxy in
-      annotationStrip(tools)
-        .onChange(of: pdfTool, initial: true) {
-          if tools.scrolls { proxy.scrollTo(pdfTool) }
-        }
-        .onChange(of: tools.visible) {
-          proxy.scrollTo(tools.scrolls ? pdfTool : .hand)
-        }
+  private func activeFoldedExcerptIcon(includesText: Bool) -> (icon: String, active: Bool) {
+    if crop != nil { return (MarginNotePDFTool.crop.icon, true) }
+    switch pdfTool {
+    case .text where includesText: return (MarginNotePDFTool.text.icon, true)
+    case .marquee: return (captureOCR ? "text.viewfinder" : MarginNotePDFTool.marquee.icon, true)
+    case .lasso: return (MarginNotePDFTool.lasso.icon, true)
+    case .list: return (MarginNotePDFTool.list.icon, true)
+    default: return (captureOCR ? "text.viewfinder" : MarginNotePDFTool.marquee.icon, false)
     }
   }
 
-  private func annotationStrip(_ tools: PDFToolLayout) -> some View {
+  private func annotationTools(_ tools: PDFToolLayout) -> some View {
     let width = tools.width
-    return ScrollView(.horizontal) {
-      HStack(spacing: 0) {
-        ForEach([MarginNotePDFTool.hand, .text]) { tool in
-          PaneTool(title: tool.tooltipTitle, icon: tool.icon, width: width,
-                   selected: pdfTool == tool) { pdfTool = tool }
-            .id(tool)
+    return HStack(spacing: 0) {
+      PaneTool(title: MarginNotePDFTool.hand.tooltipTitle, icon: MarginNotePDFTool.hand.icon,
+               width: width, selected: pdfTool == .hand) { pdfTool = .hand }
+      if !tools.foldText {
+        PaneTool(title: MarginNotePDFTool.text.tooltipTitle, icon: MarginNotePDFTool.text.icon,
+                 width: width, selected: pdfTool == .text) { pdfTool = .text }
+      }
+      if tools.foldExcerpt {
+        let excerptState = activeFoldedExcerptIcon(includesText: tools.foldText)
+        PaneTool(title: "Excerpt Tools", icon: excerptState.icon, width: width,
+                 selected: excerptState.active || paneMenu?.isExcerptTools == true, menuBadge: true) {
+          if paneMenu?.isExcerptTools == true { closeMenu(); return }
+          findingText = false
+          options = nil
+          fromDocument = true
+          paneMenu = .excerptTools(includesText: tools.foldText)
         }
+        .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.excerptTools: $0] }
+      } else {
         PaneTool(title: captureOCR ? "Capture Image + OCR" : "Capture area",
                  icon: captureOCR ? "text.viewfinder" : MarginNotePDFTool.marquee.icon, width: width,
                  selected: pdfTool == .marquee) { toggleCapture(.marquee) }
           .accessibilityHint(pdfTool == .marquee ? "Finish capture" : "Drag a rectangle to save an image card")
-          .id(MarginNotePDFTool.marquee)
         PaneTool(title: MarginNotePDFTool.lasso.tooltipTitle, icon: MarginNotePDFTool.lasso.icon,
                  width: width, selected: pdfTool == .lasso) { toggleCapture(.lasso) }
           .accessibilityHint("Trace an area, or tap corners and tap the first point to finish")
-          .id(MarginNotePDFTool.lasso)
         PaneTool(title: MarginNotePDFTool.crop.tooltipTitle, icon: MarginNotePDFTool.crop.icon,
                  width: width, selected: crop != nil, action: openCrop)
           .accessibilityHint("Adjust a page crop or recognize text before saving")
-        if tools.divider > 0 {
-          Divider().frame(width: tools.divider, height: 16)
+        if tools.foldMarkup {
+          PaneTool(title: MarginNotePDFTool.list.tooltipTitle, icon: MarginNotePDFTool.list.icon,
+                   width: width, selected: pdfTool == .list) { pdfTool = .list }
+            .accessibilityHint("Drag from a word to select a passage, then adjust its handles.")
         }
+      }
+      if tools.divider > 0 {
+        Divider().frame(width: tools.divider, height: 18)
+      }
+      if tools.foldMarkup {
+        PaneTool(title: "Markup Tools", icon: MarginNotePDFTool.pen.icon, width: width,
+                 selected: paneMenu == .markupTools, menuBadge: true) {
+          if paneMenu == .markupTools { closeMenu(); return }
+          findingText = false
+          options = nil
+          fromDocument = true
+          paneMenu = .markupTools
+        }
+        .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.markupTools: $0] }
+      } else {
         PaneTool(title: "Pen and marker", icon: MarginNotePDFTool.pen.icon, width: width) { openInk(.pen) }
         PaneTool(title: "Highlighter", icon: MarginNotePDFTool.highlighter.icon, width: width) { openInk(.marker) }
           .overlay {
             Circle().fill(Color(uiColor: InkColor.yellow.value)).frame(width: 4, height: 4)
-              .offset(y: 9).allowsHitTesting(false)
+              .offset(y: 11).allowsHitTesting(false)
           }
         PaneTool(title: "Eraser", icon: MarginNotePDFTool.eraser.icon, width: width) { openInk(.erase) }
         PaneTool(title: MarginNotePDFTool.textbox.tooltipTitle, icon: MarginNotePDFTool.textbox.icon,
@@ -3420,20 +3592,14 @@ struct Reader: View {
         PaneTool(title: MarginNotePDFTool.list.tooltipTitle, icon: MarginNotePDFTool.list.icon,
                  width: width, selected: pdfTool == .list) { pdfTool = .list }
           .accessibilityHint("Drag from a word to select a passage, then adjust its handles.")
-          .id(MarginNotePDFTool.list)
       }
-      .scrollTargetLayout()
     }
-    .scrollTargetBehavior(.viewAligned)
-    .scrollDisabled(!tools.scrolls)
-    .scrollIndicators(.hidden)
-    .frame(width: tools.stripWidth)
     .accessibilityIdentifier("PDF annotation tools")
   }
 
   private func documentTools(_ layout: NotebookLayoutActions) -> some View {
     let reflow = pages.book.map(store.library.canReflow) == true
-    let slots = (layout.both ? 0 : 4) + (pages.player == nil ? 11 : 6) + (reflow ? 1 : 0)
+    let slots = (layout.both ? 0 : 3) + (pages.player == nil ? 11 : 6) + (reflow ? 1 : 0)
     return NotebookToolbar(slots: slots) { baseWidth, available in
       let tools = PDFToolLayout(available: available, split: layout.both, reflow: reflow)
       let width = pages.view.document == nil ? baseWidth : tools.width
@@ -3441,42 +3607,60 @@ struct Reader: View {
         back(width)
         undoRedo(false, width: width)
         undoRedo(true, width: width)
-        PaneTool(title: "Restore study pane", icon: "rectangle.split.2x1", width: width, action: layout.restoreStudy)
       }
       if pages.view.document != nil {
         annotationTools(tools).padding(.leading, tools.leading)
         Spacer(minLength: 0)
-        if tools.showsPageNumbers {
+        if !tools.foldUtilities {
           PaneTool(title: pageNumberTitle, icon: pages.hidesPageNumbers ? "number.circle.fill" : "number.circle",
                    width: tools.pageNumber, style: .pageNumber, selected: pages.hidesPageNumbers, action: togglePageNumbers)
-        }
-        PaneTool(title: "Find", icon: "magnifyingglass", width: tools.utility, style: .search, selected: search) {
-          if search { closeFind() } else { search = true }
-        }
-        PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: tools.utility, style: .contents,
-                 selected: paneMenu == .contents, action: openContents)
-          .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.contents: $0] }
-        PaneTool(title: "Bibliography", icon: MarginNoteTheme.Toolbar.bibliographyIcon,
-                 width: tools.utility, style: .bibliography) { bibliographyDocument = pages.book }
-        let bookmarked = savedPages.contains(pages.page)
-        PaneTool(title: bookmarked ? "Remove bookmark" : "Add bookmark",
-                 icon: bookmarked ? "bookmark.fill" : "bookmark", width: tools.bookmark,
-                 style: .bookmark, selected: bookmarked) {
-          setBookmark(pages.page, !bookmarked)
-        }.padding(.leading, tools.beforeBookmark)
-        PaneTool(title: "Open bookmarks", icon: "chevron.down", width: tools.disclosure, style: .disclosure,
-                 selected: paneMenu == .bookmarks, action: openBookmarks)
-          .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.bookmarks: $0] }
-          .padding(.trailing, tools.afterDisclosure)
-        if reflow {
-          PaneTool(title: "Reading Appearance", icon: "textformat.size", width: tools.utility, style: .appearance,
-                   selected: paneMenu == .appearance, action: openAppearance)
-            .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.appearance: $0] }
+          PaneTool(title: "Find", icon: "magnifyingglass", width: tools.utility, style: .search, selected: search) {
+            if search { closeFind() } else { search = true }
+          }
+          PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: tools.utility, style: .contents,
+                   selected: paneMenu == .contents, action: openContents)
+            .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.contents: $0] }
+          PaneTool(title: "Bibliography", icon: MarginNoteTheme.Toolbar.bibliographyIcon,
+                   width: tools.utility, style: .bibliography) { bibliographyDocument = pages.book }
+          let bookmarked = savedPages.contains(pages.page)
+          PaneTool(title: bookmarked ? "Remove bookmark" : "Add bookmark",
+                   icon: bookmarked ? "bookmark.fill" : "bookmark", width: tools.bookmark,
+                   style: .bookmark, selected: bookmarked) {
+            setBookmark(pages.page, !bookmarked)
+          }.padding(.leading, tools.beforeBookmark)
+          PaneTool(title: "Open bookmarks", icon: "chevron.down", width: tools.disclosure, style: .disclosure,
+                   selected: paneMenu == .bookmarks, action: openBookmarks)
+            .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.bookmarks: $0] }
+            .padding(.trailing, tools.afterDisclosure)
+          if reflow {
+            PaneTool(title: "Reading Appearance", icon: "textformat.size", width: tools.utility, style: .appearance,
+                     selected: paneMenu == .appearance, action: openAppearance)
+              .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.appearance: $0] }
+          }
+        } else {
+          if !tools.foldFind {
+            PaneTool(title: "Find", icon: "magnifyingglass", width: tools.utility, style: .search, selected: search) {
+              if search { closeFind() } else { search = true }
+            }
+          }
+          let readingSelected = paneMenu?.isReadingTools == true
+            || paneMenu == .contents || paneMenu == .bookmarks || paneMenu == .appearance
+          PaneTool(title: "Reading Tools", icon: "list.bullet.rectangle", width: tools.utility,
+                   style: .contents, selected: readingSelected, menuBadge: true) {
+            if paneMenu?.isReadingTools == true { closeMenu(); return }
+            findingText = false
+            options = nil
+            fromDocument = true
+            paneMenu = .readingTools(includesFind: tools.foldFind)
+          }
+          .anchorPreference(key: OptionsAnchor.self, value: .bounds) {
+            [.readingTools: $0, .contents: $0, .bookmarks: $0, .appearance: $0]
+          }
         }
       } else if let book = pages.book, pages.player != nil {
-        // Share the space left by Bibliography, Options and the four
-        // navigation buttons shown when the document fills the window.
-        let labelSpace = available - width * (layout.both ? 2 : 6)
+        // Share the space left by Bibliography, View Toggle, Options and the
+        // three navigation buttons shown when the document fills the window.
+        let labelSpace = available - width * (layout.both ? 3 : 6)
         let titleMinimum = min(96, max(44, labelSpace - 56))
         Button {
           findingText = false
@@ -3501,6 +3685,7 @@ struct Reader: View {
         .accessibilityLabel("Excerpt 30s")
         .disabled(pages.mediaDuration <= 0 || savingMediaExcerpt)
       } else { Spacer(minLength: 0) }
+      viewModeButton(layout, width: pages.view.document == nil ? width : tools.utility)
       optionsButton(pages.view.document == nil ? width : tools.utility)
         .padding(.trailing, pages.view.document == nil ? 0 : tools.trailing)
     }.accessibilityElement(children: .contain)

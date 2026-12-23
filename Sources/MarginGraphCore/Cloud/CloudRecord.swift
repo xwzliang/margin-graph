@@ -24,6 +24,7 @@ struct CloudEntry: Codable, Equatable, Identifiable, Sendable {
     var generation = 0
     var marginNoteBackupID: String?
     var uploadedAt: TimeInterval?
+    var deleted: Bool?
 
     var verifiedBackupID: String? {
         guard id.kind == .notebook, Topic.backupStamp(marginNoteBackupID, for: id.uuid) != nil else { return nil }
@@ -33,7 +34,10 @@ struct CloudEntry: Codable, Equatable, Identifiable, Sendable {
     // The snapshot identity is immutable. A newer catalog from an older
     // client can change a notebook's title without knowing its provenance.
     static func latest(_ entries: [Self]) -> Self? {
-        guard var result = entries.max(by: { $0.generation < $1.generation }) else { return nil }
+        guard var result = entries.max(by: { lhs, rhs in
+            if lhs.generation != rhs.generation { return lhs.generation < rhs.generation }
+            return lhs.deleted != true && rhs.deleted == true
+        }) else { return nil }
         if result.id.kind == .notebook {
             result.marginNoteBackupID = entries.lazy.compactMap(\.verifiedBackupID).first
         }

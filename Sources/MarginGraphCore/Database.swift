@@ -133,6 +133,18 @@ public final class Database: @unchecked Sendable {
         sqlite3_exec(db, "PRAGMA trusted_schema=OFF", nil, nil, nil)
     }
 
+    /// Performs a fast read-only query without acquiring a write transaction or
+    /// opening a duplicate SMB connection on network libraries.
+    public func fastRead<T>(_ read: (Database) throws -> T) throws -> T {
+        if isInMemory || networkLibrary {
+            return try withDatabaseLock {
+                try Task.checkCancellation()
+                return try read(self)
+            }
+        }
+        return try privateSnapshot(cancellable: true, read)
+    }
+
     func withReadSnapshot<T>(cancellable: Bool = false, _ read: (Database) throws -> T) throws -> T {
         // A second :memory: connection would be empty. Hold the recursive lock
         // across all statements so a writer cannot commit between two reads.

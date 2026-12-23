@@ -77,6 +77,7 @@ public struct DocumentShelfView: View {
     @State private var naming: ShelfNameRequest?
     @State private var folderToDelete: DocumentFolder? = nil
     @State private var documentToDelete: Document? = nil
+    @Environment(\.marginCloud) private var cloud
     @FocusState private var isSearchFieldFocused: Bool
 
     public init(
@@ -567,14 +568,35 @@ public struct DocumentShelfView: View {
             get: { documentToDelete != nil },
             set: { if !$0 { documentToDelete = nil } }
         )) {
-            Button("Cancel", role: .cancel) { documentToDelete = nil }
-                .keyboardShortcut(.defaultAction)
-            Button("Delete", role: .destructive) {
-                if let document = documentToDelete { onDeleteDocument(document) }
-                documentToDelete = nil
+            if let document = documentToDelete, cloud?.isSynced(CloudID.book(document)) == true {
+                Button("Delete Locally Only", role: .destructive) {
+                    let id = CloudID.book(document)
+                    onDeleteDocument(document)
+                    documentToDelete = nil
+                    Task { await cloud?.finishLocalDelete([id], alsoDeleteFromCloud: false) }
+                }
+                Button("Delete Locally and from Cloud", role: .destructive) {
+                    let id = CloudID.book(document)
+                    onDeleteDocument(document)
+                    documentToDelete = nil
+                    Task { await cloud?.finishLocalDelete([id], alsoDeleteFromCloud: true) }
+                }
+                Button("Cancel", role: .cancel) { documentToDelete = nil }
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                Button("Cancel", role: .cancel) { documentToDelete = nil }
+                    .keyboardShortcut(.defaultAction)
+                Button("Delete", role: .destructive) {
+                    if let document = documentToDelete { onDeleteDocument(document) }
+                    documentToDelete = nil
+                }
             }
         } message: {
-            Text("Remove \"\(documentToDelete?.title ?? "")\" from this library? Its notebook notes will also be removed. This cannot be undone.")
+            if let document = documentToDelete, cloud?.isSynced(CloudID.book(document)) == true {
+                Text("\"\(document.title)\" is synced with OpenCloud.\n\nDelete Locally Only removes it from this library and stops syncing it on this Mac. Delete Locally and from Cloud removes it from this library and OpenCloud.")
+            } else {
+                Text("Remove \"\(documentToDelete?.title ?? "")\" from this library? Its notebook notes will also be removed. This cannot be undone.")
+            }
         }
         .confirmationDialog(
             "Delete folder \"\(folderToDelete?.name ?? "")\"? Items inside will be moved to \(folderToDelete?.parentId == nil ? "Root" : "parent folder").",
@@ -603,8 +625,18 @@ public struct DocumentShelfView: View {
             isPresented: $isShowingBatchDeleteAlert,
             titleVisibility: .visible
         ) {
-            Button("Delete \(totalSelectedCount) Item\(totalSelectedCount == 1 ? "" : "s")", role: .destructive) {
-                deleteSelectedItems()
+            let syncedIDs = selectedSyncedDocumentIDs
+            if !syncedIDs.isEmpty {
+                Button("Delete Locally Only", role: .destructive) {
+                    deleteSelectedItems(alsoDeleteFromCloud: false)
+                }
+                Button("Delete Locally and from Cloud", role: .destructive) {
+                    deleteSelectedItems(alsoDeleteFromCloud: true)
+                }
+            } else {
+                Button("Delete \(totalSelectedCount) Item\(totalSelectedCount == 1 ? "" : "s")", role: .destructive) {
+                    deleteSelectedItems(alsoDeleteFromCloud: false)
+                }
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -1138,8 +1170,17 @@ public struct DocumentShelfView: View {
         isSelectionMode = false
     }
 
-    private func deleteSelectedItems() {
+    private var selectedSyncedDocumentIDs: [CloudID] {
+        guard let cloud else { return [] }
+        return documents
+            .filter { selectedDocumentIDs.contains($0.id) }
+            .map(CloudID.book)
+            .filter { cloud.isSynced($0) }
+    }
+
+    private func deleteSelectedItems(alsoDeleteFromCloud: Bool = false) {
         let selectedDocs = documents.filter { selectedDocumentIDs.contains($0.id) }
+        let syncedIDs = selectedSyncedDocumentIDs
         for doc in selectedDocs {
             onDeleteDocument(doc)
         }
@@ -1153,6 +1194,9 @@ public struct DocumentShelfView: View {
         selectedDocumentIDs.removeAll()
         selectedFolderIDs.removeAll()
         isSelectionMode = false
+        if !syncedIDs.isEmpty {
+            Task { await cloud?.finishLocalDelete(syncedIDs, alsoDeleteFromCloud: alsoDeleteFromCloud) }
+        }
     }
 }
 

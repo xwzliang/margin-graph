@@ -1758,4 +1758,77 @@ extension CloudSyncTests {
             XCTAssertEqual(indexedSnap, plainSnap, "Mismatch for \(id.id)")
         }
     }
+
+    func testStopAfterLocalDeletePreventsResyncAndDeleteFromCloudTombstonesAcrossDevices() async throws {
+        let server = MemoryCloud()
+        let mac = try fixture()
+        let ipad = try fixture()
+
+        let bookA = try addBook("Keep In Cloud", to: mac)
+        let topicA = Topic(title: "Keep Notes", bookMD5List: [bookA.md5])
+        try mac.db.insertTopic(topicA)
+        let bookB = try addBook("Delete Everywhere", to: mac)
+        let topicB = Topic(title: "Delete Notes", bookMD5List: [bookB.md5])
+        try mac.db.insertTopic(topicB)
+
+        let idA = CloudID.book(bookA)
+        let idB = CloudID.book(bookB)
+        let topicBID = CloudID(.notebook, topicB.id)
+
+        let macEngine = try CloudSync(library: mac, transport: server)
+        try await macEngine.select(idA)
+        try await macEngine.select(idB)
+        _ = try await macEngine.sync()
+
+        let ipadEngine = try CloudSync(library: ipad, transport: server)
+        try await ipadEngine.select(idA)
+        try await ipadEngine.select(idB)
+        _ = try await ipadEngine.sync()
+        XCTAssertEqual(try ipad.db.allDocuments().count, 2)
+
+        // 1) Delete Locally Only on iPad: stops syncing on iPad, never re-downloads, cloud copy stays intact.
+        let ipadBookA = try XCTUnwrap(try ipad.db.allDocuments().first { CloudID.book($0) == idA })
+        try ipad.db.deleteDocument(id: ipadBookA.id)
+        let afterLocalOnly = try await ipadEngine.stopAfterLocalDelete([idA])
+        XCTAssertFalse(afterLocalOnly.active.contains(idA))
+        XCTAssertNotNil(afterLocalOnly.remote[idA])
+
+        _ = try await ipadEngine.sync()
+        XCTAssertNil(try ipad.db.allDocuments().first { CloudID.book($0) == idA })
+
+        // 2) Delete Locally and from Cloud on iPad: tombstones bookB + its deleted linked notebook across devices.
+        let ipadBookB = try XCTUnwrap(try ipad.db.allDocuments().first { CloudID.book($0) == idB })
+        try ipad.db.deleteDocument(id: ipadBookB.id)
+        let afterCloudDelete = try await ipadEngine.deleteFromCloud([idB])
+        XCTAssertNil(afterCloudDelete.remote[idB])
+        XCTAssertNil(afterCloudDelete.remote[topicBID])
+        XCTAssertFalse(afterCloudDelete.active.contains(idB))
+
+        // Mac sync observes the tombstone and drops bookB from remote catalog.
+        let macAfter = try await macEngine.sync()
+        XCTAssertNotNil(macAfter.remote[idA])
+        XCTAssertNil(macAfter.remote[idB])
+        XCTAssertNil(macAfter.remote[topicBID])
+    }
+
+    func testParallelPrecheckHandlesLargeLibraryCleanly() async throws {
+        let server = MemoryCloud()
+        let local = try fixture()
+        var ids: [CloudID] = []
+        for i in 1...12 {
+            let book = try addBook("Parallel Book \(i)", to: local)
+            let topic = Topic(title: "Parallel Notes \(i)", bookMD5List: [book.md5])
+            try local.db.insertTopic(topic)
+            ids.append(.book(book))
+        }
+        let engine = try CloudSync(library: local, transport: server)
+        for id in ids { try await engine.select(id) }
+        let first = try await engine.sync()
+        XCTAssertEqual(first.verified.count, 24)
+
+        // Second sync exercises the parallel precheckItems (> 8 items) fast path.
+        let second = try await engine.sync()
+        XCTAssertEqual(second.verified.count, 24)
+        XCTAssertFalse(second.changed)
+    }
 }

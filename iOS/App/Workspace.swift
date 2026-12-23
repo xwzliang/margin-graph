@@ -537,7 +537,7 @@ struct NotebookWorkspace<Source: View, Cards: View, Panel: View, Sidebar: View>:
         }
       }
       .disabled(menuAnchor == .pdfNote)
-      .accessibilityHidden(menuAnchor == .pdfNote || menuAnchor?.isDocumentPanel == true || (menuAnchor == .document ? (reading || both) : (menuAnchor != nil && !reading)))
+      .accessibilityHidden(menuAnchor == .pdfNote || menuAnchor?.isDocumentPanel == true || (menuAnchor?.isDocumentMenu == true ? (reading || both) : (menuAnchor != nil && !reading)))
       .overlayPreferenceValue(OptionsAnchor.self) { anchors in
         Group {
           if let menuAnchor, let anchor = anchors[menuAnchor] ?? (menuAnchor.isDocumentPanel ? anchors[.settings] : nil) {
@@ -667,21 +667,20 @@ struct DocumentTabPicker: View {
   }
 }
 
-// Split each gap between the adjacent buttons. This keeps Mac icon
-// centers while making the entire row tappable on a touch screen.
+// Split each gap between the adjacent buttons so the entire row is
+// comfortably tappable on touch screens.
 struct NotebookToolbarLayout {
   static let compactInset: CGFloat = 6
+  static let barHeight: CGFloat = 48
+  static let maxButtonWidth: CGFloat = 44
   let inset: CGFloat
   let available: CGFloat
   let width: CGFloat
 
   init(pane: CGFloat, slots: Int, study: Bool) {
-    let edge = MarginNoteTheme.Toolbar.studyInset
-    let gap = MarginNoteTheme.Toolbar.studySpacing(available: pane - 2 * edge)
-    inset = study ? edge - gap / 2 : Self.compactInset
+    inset = Self.compactInset
     available = max(0, pane - 2 * inset)
-    width = min(MarginNoteTheme.Toolbar.toolWidth + MarginNoteTheme.topToolbarButtonSpacing,
-                available / CGFloat(max(1, slots)))
+    width = min(Self.maxButtonWidth, available / CGFloat(max(1, slots)))
   }
 }
 
@@ -699,7 +698,7 @@ struct NotebookToolbar<Content: View>: View {
         .padding(.horizontal, row.inset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    .frame(height: MarginNoteTheme.topToolbarHeight)
+    .frame(height: NotebookToolbarLayout.barHeight)
     // The system multitasking control can intercept taps on the adjacent
     // Settings and Hand controls at the split, even with status bars hidden.
     .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 12 : 0)
@@ -713,23 +712,22 @@ struct NotebookToolbar<Content: View>: View {
 struct PaneTool: View {
   enum Style {
     case annotation, back, history, study, share, pageNumber, search, contents
-    case bibliography, bookmark, disclosure, appearance, options
+    case bibliography, bookmark, disclosure, appearance, viewMode, options
 
     var size: CGFloat {
       switch self {
-      case .share: 12
-      case .pageNumber: 15
-      case .bibliography: 14
-      case .disclosure: 8
-      default: MarginNoteTheme.Toolbar.iconSize
+      case .share: 16
+      case .pageNumber: 18
+      case .bibliography: 17
+      case .disclosure: 11
+      default: 17
       }
     }
 
     var box: CGFloat {
       switch self {
-      case .pageNumber: 28
-      case .search, .contents, .bibliography, .bookmark, .disclosure: 24
-      default: 26
+      case .disclosure: 24
+      default: 34
       }
     }
 
@@ -739,7 +737,7 @@ struct PaneTool: View {
       case .study, .share, .search: selected ? .bold : .regular
       case .annotation, .contents: selected ? .semibold : .regular
       case .disclosure: .bold
-      case .appearance: .medium
+      case .appearance, .viewMode: .medium
       default: .regular
       }
     }
@@ -750,6 +748,7 @@ struct PaneTool: View {
   let width: CGFloat
   var style: Style = .annotation
   var selected = false
+  var menuBadge = false
   let action: () -> Void
   @Environment(\.isEnabled) private var enabled
   @Environment(\.colorScheme) private var scheme
@@ -759,7 +758,7 @@ struct PaneTool: View {
     switch style {
     case .back, .history: return .primary
     case .study, .share: return .secondary
-    default: return scheme == .dark ? Color.primary.opacity(0.75) : Color(white: style == .disclosure ? 0.45 : 0.35)
+    default: return scheme == .dark ? Color.primary.opacity(0.82) : Color(white: style == .disclosure ? 0.42 : 0.30)
     }
   }
   private var highlight: Color {
@@ -768,14 +767,23 @@ struct PaneTool: View {
   }
   var body: some View {
     Button(action: action) {
-      Image(systemName: icon)
-        .font(.system(size: style.size, weight: style.weight(selected: selected)))
-        .foregroundStyle(tint)
-        .offset(y: style == .share ? -0.5 : 0)
-        .frame(width: min(width, style.box), height: style.box)
-        .background(highlight, in: RoundedRectangle(cornerRadius: 4))
-        .frame(width: width, height: MarginNoteTheme.topToolbarHeight)
-        .contentShape(Rectangle())
+      ZStack(alignment: .bottomTrailing) {
+        Image(systemName: icon)
+          .font(.system(size: style.size, weight: style.weight(selected: selected)))
+          .foregroundStyle(tint)
+          .offset(y: style == .share ? -0.5 : 0)
+          .frame(width: min(width, style.box), height: style.box)
+        if menuBadge {
+          Image(systemName: "chevron.down")
+            .font(.system(size: 7, weight: .bold))
+            .foregroundStyle(tint.opacity(0.85))
+            .padding(.trailing, 2)
+            .padding(.bottom, 2)
+        }
+      }
+      .background(highlight, in: RoundedRectangle(cornerRadius: 7))
+      .frame(width: width, height: NotebookToolbarLayout.barHeight)
+      .contentShape(Rectangle())
     }.hoverEffect(.highlight)
       .accessibilityLabel(title).accessibilityIdentifier(title)
       .accessibilityAddTraits(selected ? .isSelected : []).help(title)

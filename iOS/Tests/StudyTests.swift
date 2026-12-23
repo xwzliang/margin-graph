@@ -243,54 +243,71 @@ final class StudyTests: XCTestCase {
     }
   }
 
-  func testNotebookToolbarCentersMatchMac() {
+  func testNotebookToolbarUsesComfortableTouchTargets() {
+    XCTAssertEqual(NotebookToolbarLayout.barHeight, 48)
     for pane in stride(from: CGFloat(320), through: 900, by: 0.5) {
       let row = NotebookToolbarLayout(pane: pane, slots: 9, study: true)
-      XCTAssertEqual(row.inset + row.width / 2, 23, accuracy: 0.001)
-      XCTAssertEqual(row.width, min(36, (pane - 46) / 8), accuracy: 0.001)
+      XCTAssertEqual(row.inset, NotebookToolbarLayout.compactInset)
+      XCTAssertEqual(row.width, min(44, (pane - 12) / 9), accuracy: 0.001)
       XCTAssertLessThanOrEqual(row.width * 9, row.available + 0.001)
     }
-    let pdf = PDFToolLayout(available: 720 - 12, split: true, reflow: false)
-    XCTAssertEqual(6 + pdf.leading + pdf.width / 2, 29)
-    XCTAssertEqual(pdf.width + pdf.divider, 54.5)
-    XCTAssertEqual(6 + pdf.trailing + pdf.utility / 2, 30)
-    XCTAssertEqual((pdf.disclosure + pdf.bookmark) / 2, 24)
-    XCTAssertEqual((pdf.bookmark + pdf.utility) / 2 + pdf.beforeBookmark, 39)
-    XCTAssertEqual((pdf.disclosure + pdf.utility) / 2 + pdf.afterDisclosure, 35)
-    XCTAssertEqual((pdf.pageNumber + pdf.utility) / 2, 40)
+    // Wide iPad landscape document-only fits every tool un-folded at 44 pt.
+    let wideDoc = PDFToolLayout(available: 1121, split: false, reflow: true)
+    XCTAssertFalse(wideDoc.foldsAny)
+    XCTAssertEqual(wideDoc.width, 44)
+    XCTAssertEqual(wideDoc.utility, 44)
+
+    // iPad mini landscape split (554 pt) folds markup & reading utilities to keep 44 pt targets.
+    let miniLandscapeSplit = PDFToolLayout(available: 554, split: true, reflow: true)
+    XCTAssertTrue(miniLandscapeSplit.foldUtilities)
+    XCTAssertTrue(miniLandscapeSplit.foldMarkup)
+    XCTAssertFalse(miniLandscapeSplit.foldExcerpt)
+    XCTAssertEqual(miniLandscapeSplit.width, 44)
+
+    // iPad mini portrait split (360 pt) folds excerpt, markup & reading utilities to keep 44 pt targets.
+    let miniPortraitSplit = PDFToolLayout(available: 360, split: true, reflow: true)
+    XCTAssertTrue(miniPortraitSplit.foldExcerpt)
+    XCTAssertFalse(miniPortraitSplit.foldFind)
+    XCTAssertEqual(miniPortraitSplit.width, 44)
+
+    // iPhone 16 portrait document-only (381 pt) folds Find into Reading Tools and stays >= 38 pt.
+    let phonePortrait = PDFToolLayout(available: 381, split: false, reflow: true)
+    XCTAssertTrue(phonePortrait.foldFind)
+    XCTAssertFalse(phonePortrait.foldText)
+    XCTAssertGreaterThanOrEqual(phonePortrait.width, 38)
   }
 
-  func testAnnotationToolsKeepUtilitiesFixedAndFitTheReader() {
+  func testAnnotationToolsFoldIntoGroupsAndFitTheReader() {
     let collapsed = PDFToolLayout(available: 0, split: true, reflow: false)
-    XCTAssertEqual(collapsed.stripWidth, 0)
-    for available in stride(from: CGFloat(308), through: 1250, by: 1) {
+    XCTAssertEqual(collapsed.width, 0)
+    for available in stride(from: CGFloat(308), through: 1366, by: 1) {
       for split in [true, false] {
         for reflow in [true, false] {
           let row = PDFToolLayout(available: available, split: split, reflow: reflow)
-          let fixed = 6 + (split ? 0 : 4) + (reflow ? 1 : 0) + (row.showsPageNumbers ? 1 : 0)
-          let left = row.leading + row.stripWidth + (split ? 0 : 4 * row.width)
-          let pair = row.beforeBookmark + row.bookmark + row.disclosure + row.afterDisclosure
-          let right = (row.showsPageNumbers ? row.pageNumber : 0) + (reflow ? 5 : 4) * row.utility + pair + row.trailing
-          XCTAssertLessThanOrEqual(left + right, available + 0.001)
-          for width in [row.utility, row.bookmark, row.disclosure, row.pageNumber] {
-            XCTAssertGreaterThanOrEqual(width, 20)
+          let navSlots: CGFloat = split ? 0 : 3
+          let toolSlots: CGFloat =
+            if !row.foldMarkup { 10 }
+            else if !row.foldExcerpt { 7 }
+            else if !row.foldText { 4 }
+            else { 3 }
+          let rightSlots: CGFloat =
+            if !row.foldUtilities { (reflow ? 8 : 7) + 0.7 }
+            else if !row.foldFind { 4 }
+            else { 3 }
+          let used = (navSlots + toolSlots + rightSlots) * row.width + row.divider
+          XCTAssertLessThanOrEqual(used, available + 0.001)
+          XCTAssertLessThanOrEqual(row.width, PDFToolLayout.idealButtonWidth + 0.001)
+          if available >= 380 {
+            XCTAssertGreaterThanOrEqual(row.width, PDFToolLayout.minimumButtonWidth)
+          } else {
+            XCTAssertGreaterThanOrEqual(row.width, 34)
           }
-          XCTAssertGreaterThanOrEqual(row.visible, 4)
-          if available >= CGFloat(fixed + 5) * 20 { XCTAssertGreaterThanOrEqual(row.visible, 5) }
-          if available >= CGFloat(fixed + 6) * 20 { XCTAssertGreaterThanOrEqual(row.visible, 6) }
-          if available >= CGFloat((split ? 11 : 15) + (reflow ? 1 : 0)) * 25 {
-            XCTAssertTrue(row.showsPageNumbers)
-          }
-          XCTAssertGreaterThanOrEqual(row.width, 20)
-          XCTAssertEqual(row.scrolls, row.visible < MarginNotePDFTool.allCases.count)
-          let fullCount = (split ? 0 : 4) + (reflow ? 1 : 0) + 17
-          if available >= CGFloat(fullCount) * 20 { XCTAssertFalse(row.scrolls) }
-          if available >= 653 + (split ? 0 : 144) + (reflow ? 42 : 0) {
-            XCTAssertFalse(row.scrolls)
-            XCTAssertEqual(row.width, 36)
-            XCTAssertEqual(row.divider, 18.5)
-            XCTAssertEqual(row.utility, 42)
-          }
+          // Folding is strictly nested.
+          if row.foldText { XCTAssertTrue(row.foldFind) }
+          if row.foldFind { XCTAssertTrue(row.foldExcerpt) }
+          if row.foldExcerpt { XCTAssertTrue(row.foldMarkup) }
+          if row.foldMarkup { XCTAssertTrue(row.foldUtilities) }
+          XCTAssertEqual(row.showsPageNumbers, !row.foldUtilities)
         }
       }
     }

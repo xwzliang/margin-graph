@@ -401,6 +401,27 @@ public struct MarginNotePDFContainerView: View {
                         )
                     }
 
+                    // Toggle between Document Only (1-View) and Split View (2-View)
+                    if let onSelectViewMode {
+                        let toSplit = currentViewMode == .document
+                        Button {
+                            showBookmarksPopover = false
+                            showTableOfContentsPopover = false
+                            showTypographyPopover = false
+                            showMoreOptionsPopover = false
+                            onSelectViewMode(toSplit ? .split : .document)
+                        } label: {
+                            Image(systemName: toSplit ? "rectangle.split.2x1" : "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 13))
+                                .foregroundStyle(MarginNoteTheme.subtleInk)
+                                .frame(width: 26, height: 26)
+                                .enlargedHitTarget(width: MarginNoteTheme.Toolbar.utilityWidth, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(toSplit ? "Switch to Split View" : "Switch to Document Only")
+                        .marginNoteTooltip(toSplit ? "Switch to Split View (⌘2)" : "Switch to Document Only (⌘1)")
+                    }
+
                     // Document Options button (In-Window Popover strictly confined within window boundaries)
                     Button {
                         withAnimation(.easeInOut(duration: 0.15)) {

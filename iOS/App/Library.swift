@@ -1052,6 +1052,7 @@ struct Shelf: View {
   private struct ImportedStudy: Hashable { let topic: UUID }
   private struct OpenedBook: Hashable {
     let topic: UUID
+    var scopeToBook = false
     let delivery = UUID()
   }
   @State private var showingLibraryMenu = false
@@ -1354,7 +1355,14 @@ struct Shelf: View {
     switch tab {
     case .document:
       Bookshelf(current: $folder, shelfMenu: $shelfMenu, importBook: importDocument, importedBook: $importedBook, newPDFs: $newPDFs,
-                wide: wide, short: short, manageLibraries: { managingLibraries = true })
+                wide: wide, short: short, manageLibraries: { managingLibraries = true }) { id, study in
+        guard path.isEmpty else { return }
+        if study {
+          path.append(ImportedStudy(topic: id))
+        } else {
+          path.append(OpenedBook(topic: id, scopeToBook: true))
+        }
+      }
     case .study:
       NotebookShelf(query: $filter, menu: $notebookMenu, create: { creating = "notebook" },
                     open: { path.append($0.id) }) {
@@ -1450,7 +1458,8 @@ struct Shelf: View {
       }
       .navigationDestination(for: OpenedBook.self) { book in
         if let topic = store.topics.first(where: { $0.id == book.topic }), let db = store.db {
-          Reader.fromShelf(topic: topic, db: db).id(book.delivery)
+          Reader.fromShelf(topic: topic, db: db, bookOnly: book.scopeToBook && topic.bookMD5List.count > 1)
+            .id(book.delivery)
         }
       }
       .navigationDestination(for: ImportedStudy.self) { imported in

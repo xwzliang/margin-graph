@@ -367,6 +367,58 @@ final class CloudController {
         error = nil
     }
 
+    func isSynced(_ id: CloudID) -> Bool {
+        overview.active.contains(id) || syncingItems.contains(id)
+    }
+
+    /// Updates OpenCloud state after locally deleting one or more synced documents.
+    /// When `alsoDeleteFromCloud` is false, stops syncing them on this device so
+    /// they remain in OpenCloud without re-downloading here. When true, publishes
+    /// cloud deletion tombstones and unsubscribes them here.
+    func finishLocalDelete(_ ids: [CloudID], alsoDeleteFromCloud: Bool) async {
+        let targets = Set(ids)
+        guard !targets.isEmpty else { return }
+        quickSyncQueue.removeAll { targets.contains($0.0) }
+        syncingItems.subtract(targets)
+        if busy, automaticSyncRunning, let prior = activeRunTask {
+            prior.cancel()
+            await prior.value
+        }
+        guard let engine else { return }
+        if busy, let prior = activeRunTask {
+            await prior.value
+        }
+        guard self.engine === engine, !busy else { return }
+        overviewTask?.cancel()
+        busy = true
+        defer {
+            if self.engine === engine {
+                progress = nil
+                busy = false
+            }
+        }
+        do {
+            let result: CloudOverview
+            if alsoDeleteFromCloud {
+                progress = .init(completed: 0, total: targets.count, currentItem: "", phase: "Deleting from cloud…")
+                result = try await engine.deleteFromCloud(targets)
+                automation.record("Deleted \(targets.count == 1 ? "item" : "\(targets.count) items") from cloud", success: true)
+            } else {
+                result = try await engine.stopAfterLocalDelete(targets)
+                automation.record("Stopped syncing deleted \(targets.count == 1 ? "item" : "items")")
+            }
+            guard self.engine === engine else { return }
+            overview = result
+            error = nil
+        } catch {
+            guard self.engine === engine else { return }
+            if !Task.isCancelled, !(error is CancellationError) {
+                if let latest = try? await engine.overview(), self.engine === engine { overview = latest }
+                self.error = message(error)
+            }
+        }
+    }
+
     /// Starts syncing an unsynced shelf item immediately in the background
     /// without opening the OpenCloud modal panel (falling back to the panel
     /// only when no account or cloud library is bound yet).

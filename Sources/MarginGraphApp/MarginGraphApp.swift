@@ -665,6 +665,7 @@ final class AppModel: ObservableObject {
         var pdf: PDFDocumentManager?
         var needsEdition: Bool
         var bookmarks: Set<Int>
+        var deferredVisitWrite: Bool = false
     }
 
     // Do not visit every tab, reload the shelf, or open the saved tab first
@@ -686,25 +687,66 @@ final class AppModel: ObservableObject {
             } else { throw ReferenceStudyError.cannotOpenNotebook }
             var tabs = try database.documentsForTopic(topic, catalog: documents)
             var book = requestedBook ?? tabs.first { $0.md5 == topic.lastDocumentMD5 } ?? tabs.first
-            var pdf: PDFDocumentManager?
-            var needsEdition = false
-            if let source = book {
-                let url = URL(fileURLWithPath: source.filePath, isDirectory: false)
-                let type = source.documentType.isEmpty ? MediaDocumentHelper.documentType(for: url) : source.documentType
-                if type == "pdf" && !MediaDocumentHelper.isEBook(url: url) {
-                    pdf = Self.loadPDFManager(for: source)
-                    if pdf == nil && requirePDF { throw ReferenceStudyError.cannotOpenPDF }
-                } else {
-                    needsEdition = type != "video" && type != "audio"
-                }
-            }
-            try Task.checkCancellation()
             let now = Date()
             // Never fall back for a new notebook, attachment or explicit link.
             let existing = topics.contains { $0.id == topic.id }
             let attached = requestedBook.map { source in
-                !topic.bookMD5List.isEmpty && tabs.contains { $0.id == source.id }
+                !topic.bookMD5List.contains(source.md5) ? false : (!topic.bookMD5List.isEmpty && tabs.contains { $0.id == source.id })
             } ?? true
+            let canFastRead = existing && attached && reference == nil
+
+            // Load PDF (from local SSD cache when on NAS) concurrently with SQLite reads.
+            let sourceBook = book
+            async let pdfTask: (PDFDocumentManager?, Bool) = {
+                guard let source = sourceBook else { return (nil, false) }
+                let url = URL(fileURLWithPath: source.filePath, isDirectory: false)
+                let type = source.documentType.isEmpty ? MediaDocumentHelper.documentType(for: url) : source.documentType
+                if type == "pdf" && !MediaDocumentHelper.isEBook(url: url) {
+                    return (Self.loadPDFManager(for: source), false)
+                }
+                return (nil, type != "video" && type != "audio")
+            }()
+
+            if canFastRead {
+                // Fast read-only open path: zero BEGIN IMMEDIATE / SMB fsync before displaying the document.
+                let originalTabs = tabs
+                let readTopicID = topic.id
+                let readBookMD5 = book?.md5
+                let (savedTopic, cards, links, due, marks) = try database.fastRead { reader in
+                    guard let saved = try reader.getTopic(id: readTopicID) else {
+                        throw ReferenceStudyError.cannotOpenNotebook
+                    }
+                    let cards = try reader.cardsForTopic(id: saved.id)
+                    let links = try reader.linksForTopic(id: saved.id)
+                    let due = try reader.dueCardIDsForTopic(id: saved.id)
+                    let marks = try readBookMD5.map { try reader.getBookmarks(for: $0) } ?? []
+                    return (saved, cards, links, due, marks)
+                }
+                let (pdf, needsEdition) = await pdfTask
+                if pdf == nil && requirePDF && !needsEdition { throw ReferenceStudyError.cannotOpenPDF }
+                try Task.checkCancellation()
+                var updatedTopic = savedTopic
+                var updatedBook = book
+                var updatedTabs = originalTabs
+                if let source = updatedBook {
+                    if let count = pdf?.pageCount, count > 0, count != source.totalPages {
+                        updatedBook?.totalPages = count
+                    }
+                    updatedTopic.lastDocumentMD5 = source.md5
+                    updatedBook?.lastVisited = now
+                    if let i = updatedTabs.firstIndex(where: { $0.id == source.id }), let updatedBook {
+                        updatedTabs[i] = updatedBook
+                    }
+                }
+                updatedTopic.updatedAt = now
+                let data = StudySetData(documents: updatedTabs, cards: cards, links: links, dueCardIDs: due)
+                return PreparedReader(topic: updatedTopic, data: data, book: updatedBook, pdf: pdf,
+                                      needsEdition: needsEdition, bookmarks: marks, deferredVisitWrite: true)
+            }
+
+            let (pdf, needsEdition) = await pdfTask
+            if pdf == nil && requirePDF && !needsEdition { throw ReferenceStudyError.cannotOpenPDF }
+            try Task.checkCancellation()
             let canRead = existing && attached && !(pinned && reference != nil)
             let originalBook = book, originalTabs = tabs
             let result = try database.readerTransaction(allowSnapshot: canRead) {
@@ -785,6 +827,41 @@ final class AppModel: ObservableObject {
         updateStudySet(from: result.data)
         reloadDocumentCards()
         presentWorkspace()
+        if result.deferredVisitWrite {
+            let db = database
+            let visitedTopicID = result.topic.id
+            let visitedBook = book
+            let pageCount = result.pdf?.pageCount
+            let initialCards = result.data.cards
+            let initialLinks = result.data.links
+            let visitedAt = result.topic.updatedAt
+            Task.detached(priority: .utility) { [weak self] in
+                let repaired: (cards: [NoteCard], links: [CardLink])? = try? db.transaction(immediate: true) {
+                    if let source = visitedBook {
+                        if let count = pageCount, count > 0, count != source.totalPages {
+                            try db.updateDocumentPages(id: source.id, pages: count)
+                        }
+                        try Self.saveDocumentVisit(source, topicID: visitedTopicID, at: visitedAt, in: db)
+                    } else {
+                        try db.updateTopicUpdatedAt(id: visitedTopicID, date: visitedAt)
+                    }
+                    let graph = try db.restoreMarginNoteHierarchy(in: visitedTopicID)
+                    if graph.cards != initialCards || graph.links != initialLinks {
+                        return graph
+                    }
+                    return nil
+                }
+                if let repaired {
+                    await MainActor.run { [weak self] in
+                        guard let self, self.database === db, self.selectedTopicID == visitedTopicID else { return }
+                        let due = (try? db.dueCardIDsForTopic(id: visitedTopicID)) ?? []
+                        self.updateStudySet(from: StudySetData(documents: self.studyDocuments,
+                                                               cards: repaired.cards, links: repaired.links, dueCardIDs: due))
+                        self.reloadDocumentCards()
+                    }
+                }
+            }
+        }
         if let book, result.needsEdition {
             prepareEdition(book, url: URL(fileURLWithPath: book.filePath, isDirectory: false))
         }
@@ -2225,7 +2302,8 @@ final class AppModel: ObservableObject {
         let url = URL(fileURLWithPath: document.filePath, isDirectory: false)
         let type = document.documentType.isEmpty ? MediaDocumentHelper.documentType(for: url) : document.documentType
         guard type != "video", type != "audio" else { return nil }
-        return try? PDFDocumentManager(url: url, md5: document.md5)
+        let plainPDF = document.documentType == "pdf" && !MediaDocumentHelper.isEBook(url: url)
+        return try? PDFDocumentManager(url: url, md5: document.md5, knownPlainPDF: plainPDF)
     }
 
     private nonisolated static func saveDocumentVisit(_ document: Document, topicID: UUID?, at date: Date, in database: Database) throws {

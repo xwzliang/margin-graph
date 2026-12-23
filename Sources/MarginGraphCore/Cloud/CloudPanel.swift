@@ -120,20 +120,29 @@ struct CloudCatalogRow: Identifiable {
 }
 
 extension CloudOverview {
-    // Group only a document's own same-named notebooks. Filter first so a
-    // notebook stays reachable when the parent is absent from this tab.
+    // Group notebooks that belong to a single visible document under that document
+    // even when titles differ slightly (e.g. punctuation or custom study titles).
+    // Filter first so a notebook stays reachable when its parent is absent from this tab.
     func catalogRows(filter: Int, search: String) -> [CloudCatalogRow] {
         let visible = all.filter { id, entry in
             (filter == 0 || (filter == 1 ? active.contains(id) : local[id] == nil))
                 && (search.isEmpty || entry.displayTitle.localizedCaseInsensitiveContains(search))
         }
+        let books = visible.values.filter { $0.id.kind == .document }.sorted { $0.id < $1.id }
+        var ownerCount = [CloudID: Int]()
+        for book in books {
+            let ids = Set(book.includes + (remote[book.id]?.includes ?? []))
+            for id in ids where id.kind == .notebook && visible[id] != nil {
+                ownerCount[id, default: 0] += 1
+            }
+        }
         var nested = Set<CloudID>()
         var groups = [CloudID: [CloudEntry]]()
-        for book in visible.values.filter({ $0.id.kind == .document }).sorted(by: { $0.id < $1.id }) {
+        for book in books {
             let ids = Set(book.includes + (remote[book.id]?.includes ?? []))
             for id in ids.sorted() where id.kind == .notebook {
                 guard let notebook = visible[id],
-                      notebook.displayTitle.localizedCaseInsensitiveCompare(book.title) == .orderedSame,
+                      ownerCount[id] == 1,
                       nested.insert(id).inserted else { continue }
                 groups[book.id, default: []].append(notebook)
             }
@@ -566,8 +575,10 @@ struct CloudPanel: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 16).padding(.bottom, 8)
                                 if open {
+                                    let titleCounts = Dictionary(grouping: row.notebooks, by: \.displayTitle).mapValues(\.count)
                                     ForEach(row.notebooks) { notebook in
-                                        item(notebook, file: nil, nested: true).padding(.leading, 20)
+                                        let disambiguate = (titleCounts[notebook.displayTitle] ?? 0) > 1
+                                        item(notebook, file: nil, disambiguateTitle: disambiguate).padding(.leading, 20)
                                     }
                                 }
                             }
@@ -579,7 +590,7 @@ struct CloudPanel: View {
         }.padding(.top, 12)
     }
 
-    private func item(_ entry: CloudEntry, file: URL?, nested: Bool = false) -> some View {
+    private func item(_ entry: CloudEntry, file: URL?, disambiguateTitle: Bool = false) -> some View {
         let info = controller.overview
         let id = entry.id
         let active = info.active.contains(id)
@@ -587,12 +598,15 @@ struct CloudPanel: View {
         let local = info.local[id] != nil || file != nil || (controller.focus?.id == id && controller.focusIsLocal)
         let status = active ? (info.verified.contains(id) && controller.error == nil ? "Synced" : "Pending") :
             local ? "On device" : "Cloud only"
+        let heading = disambiguateTitle
+            ? "\(entry.displayTitle) · \(id.uuid.uuidString.prefix(6))"
+            : entry.displayTitle
         return VStack(alignment: .leading, spacing: 6) {
             if id == .zettelVault {
                 Label(CloudEntry.zettelVault.title, systemImage: "note.text").font(.body.weight(.medium))
                 Text("All notes, projects and images · " + status).font(.caption).foregroundStyle(.secondary)
             } else {
-                Text(nested ? "Notebook · " + id.uuid.uuidString.prefix(6) : entry.displayTitle).font(.body.weight(.medium)).lineLimit(3)
+                Text(heading).font(.body.weight(.medium)).lineLimit(3)
                 Text(id.kind.rawValue.capitalized + " · " + status).font(.caption).foregroundStyle(.secondary)
             }
             if !entry.includes.isEmpty {

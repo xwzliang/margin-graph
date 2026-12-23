@@ -302,9 +302,9 @@ struct ShelfCover: View {
 
 struct Bookshelf: View {
   @EnvironmentObject var store: Store
+  @Environment(\.marginCloud) private var cloud
   @AppStorage("sortBooksByRecent") private var recent = true
   @Binding var current: UUID?
-  @State private var opened: UUID?
   @State private var share: SharedFile?
   @Binding var shelfMenu: ShelfMenuRequest?
   @Environment(\.colorScheme) private var scheme
@@ -316,7 +316,6 @@ struct Bookshelf: View {
   @State private var studySelection: LibrarySelection?
   @State private var importingHighlights: Document?
   @State private var pendingStudy: UUID?
-  @State private var openingStudy = false
   @State private var selected = Set<UUID>()
   @State private var selectedFolders = Set<UUID>()
   @State private var selecting = false
@@ -329,6 +328,7 @@ struct Bookshelf: View {
   let wide: Bool
   let short: Bool
   let manageLibraries: () -> Void
+  let openTopic: (_ id: UUID, _ study: Bool) -> Void
   @State private var finding = false
   @State private var dropTargeted = false
   private func navigate(_ id: UUID?) {
@@ -357,9 +357,15 @@ struct Bookshelf: View {
     selectedFolders.removeAll()
   }
 
-  private func confirmRemoval(_ request: ShelfDeletion) {
+  private func syncedBookIDs(in request: ShelfDeletion) -> [CloudID] {
+    guard let cloud else { return [] }
+    return request.books.map(CloudID.book).filter { cloud.isSynced($0) }
+  }
+
+  private func confirmRemoval(_ request: ShelfDeletion, alsoDeleteFromCloud: Bool = false) {
     guard let db = store.db, !store.busy else { return }
     let folder = current
+    let syncedIDs = syncedBookIDs(in: request)
     store.busy = true
     store.deletingShelfItems = true
     Task {
@@ -372,6 +378,9 @@ struct Bookshelf: View {
           try request.apply(to: db, current: folder)
         }.value
         guard store.db === db else { return }
+        if !syncedIDs.isEmpty {
+          await cloud?.finishLocalDelete(syncedIDs, alsoDeleteFromCloud: alsoDeleteFromCloud)
+        }
         try store.refresh()
         if request.batch || destination != folder {
           navigate(destination)
@@ -384,8 +393,8 @@ struct Bookshelf: View {
 
   private func open(_ book: Document) {
     store.run {
-      openingStudy = false
-      opened = try store.openBook(book)
+      let id = try store.openBook(book)
+      openTopic(id, false)
     }
   }
 
@@ -454,8 +463,7 @@ struct Bookshelf: View {
     guard let pendingStudy else { return }
     self.pendingStudy = nil
     if selecting { toggleSelection() }
-    openingStudy = true
-    opened = pendingStudy
+    openTopic(pendingStudy, true)
   }
 
   private func selectionBar(_ items: FolderTree.Items, books: [Document], hidden: Int, allSelected: Bool,
@@ -732,7 +740,12 @@ struct Bookshelf: View {
       }
     }
     .onAppear {
-      store.run { if let db = store.db { store.books = try db.allDocuments() } }
+      store.run {
+        if let db = store.db {
+          let updated = try db.allDocuments()
+          if updated != store.books { store.books = updated }
+        }
+      }
     }
     .contentShape(Rectangle())
     .overlay(ShelfDropOutline(targeted: dropTargeted))
@@ -767,17 +780,6 @@ struct Bookshelf: View {
       }
     }
     .preference(key: LibraryCommandsSuspended.self, value: selecting)
-    .navigationDestination(
-      isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })
-    ) {
-      if let topic = store.topics.first(where: { $0.id == opened }), let db = store.db {
-        if openingStudy {
-          Reader(topic: topic, db: db, initialStudySplit: true)
-        } else {
-          Reader.fromShelf(topic: topic, db: db, bookOnly: topic.bookMD5List.count > 1)
-        }
-      }
-    }
     .sheet(item: $share) { ShareSheet(file: $0) }
     .sheet(item: $importingHighlights, onDismiss: finishStudySelection) { book in
       if let db = store.db {
@@ -824,10 +826,28 @@ struct Bookshelf: View {
       isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
       presenting: removing
     ) { request in
-      Button(request.action, role: .destructive) { confirmRemoval(request) }
-      Button("Cancel", role: .cancel) {}
+      if !syncedBookIDs(in: request).isEmpty {
+        Button("Delete Locally Only", role: .destructive) {
+          confirmRemoval(request, alsoDeleteFromCloud: false)
+        }
+        Button("Delete Locally and from Cloud", role: .destructive) {
+          confirmRemoval(request, alsoDeleteFromCloud: true)
+        }
+        Button("Cancel", role: .cancel) {}
+      } else {
+        Button(request.action, role: .destructive) { confirmRemoval(request) }
+        Button("Cancel", role: .cancel) {}
+      }
     } message: { request in
-      Text(request.message)
+      let syncedCount = syncedBookIDs(in: request).count
+      if syncedCount > 0 {
+        let subject = syncedCount == 1 && request.books.count == 1
+          ? "“\(request.books[0].title)” is synced with OpenCloud."
+          : "\(syncedCount == 1 ? "1 selected document is" : "\(syncedCount) selected documents are") synced with OpenCloud."
+        Text("\(subject)\n\nDelete Locally Only removes it from this device and stops syncing it here. Delete Locally and from Cloud removes it from this device and OpenCloud.")
+      } else {
+        Text(request.message)
+      }
     }
     .onChange(of: importedBook) { _, id in
       guard let id, let book = store.books.first(where: { $0.id == id }) else { return }
