@@ -593,7 +593,8 @@ public struct DocumentShelfView: View {
             }
         } message: {
             if let document = documentToDelete, cloud?.isSynced(CloudID.book(document)) == true {
-                Text("\"\(document.title)\" is synced with OpenCloud.\n\nDelete Locally Only removes it from this library and stops syncing it on this Mac. Delete Locally and from Cloud removes it from this library and OpenCloud.")
+                let service = cloud?.serviceName ?? "the cloud"
+                Text("\"\(document.title)\" is synced with \(service).\n\nDelete Locally Only removes it from this library and stops syncing it on this Mac. Delete Locally and from Cloud removes it from this library and \(service).")
             } else {
                 Text("Remove \"\(documentToDelete?.title ?? "")\" from this library? Its notebook notes will also be removed. This cannot be undone.")
             }
@@ -877,6 +878,37 @@ public struct DocumentShelfView: View {
             }
             .buttonStyle(.plain)
             .disabled(documentsForStudySelection.isEmpty)
+
+            if let cloud {
+                Divider()
+                    .frame(height: 18)
+
+                // 2. Sync Selected Documents & Folders to Cloud
+                Button {
+                    let docIDs = documents
+                        .filter { selectedDocumentIDs.contains($0.id) }
+                        .map(CloudID.book)
+                    let folderIDs = selectedFolderIDs.map { CloudID(.folder, $0) }
+                    let allIDs = docIDs + folderIDs
+                    cloud.quickSyncMany(allIDs)
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        shelfMenu = nil
+                        selectedDocumentIDs.removeAll()
+                        selectedFolderIDs.removeAll()
+                        isSelectionMode = false
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "icloud.and.arrow.up")
+                            .font(.system(size: 12))
+                        Text("Sync to Cloud")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .foregroundStyle(totalSelectedCount == 0 ? Color.secondary : Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .disabled(totalSelectedCount == 0)
+            }
 
             Divider()
                 .frame(height: 18)

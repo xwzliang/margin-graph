@@ -21,7 +21,7 @@ enum AccountStore {
         let status = SecItemCopyMatching(request as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let bytes = result as? Data else {
-            throw CloudError.invalid("Unlock the Keychain to use OpenCloud.")
+            throw CloudError.invalid("Unlock the Keychain to use cloud sync.")
         }
         return try JSONDecoder().decode(CloudAccount.self, from: bytes)
     }
@@ -33,7 +33,7 @@ enum AccountStore {
         guard let account else {
             let status = SecItemDelete(query as CFDictionary)
             guard [errSecSuccess, errSecItemNotFound].contains(status) else {
-                throw CloudError.invalid("Could not disconnect the OpenCloud account.")
+                throw CloudError.invalid("Could not disconnect the cloud sync account.")
             }
             return
         }
@@ -133,6 +133,9 @@ private struct PickerFixture: CloudDAV {
 @MainActor @Observable
 final class CloudController {
     private(set) var account: CloudAccount?
+    var serviceName: String {
+        account?.effectiveBackend == .couchS3 ? "MarginGraph Sync" : "OpenCloud"
+    }
     private(set) var availableSpaces: [String] = []
     private(set) var hasLegacyRoot = false
     private(set) var boundSpace: CloudLibrarySpace?
@@ -156,7 +159,7 @@ final class CloudController {
     @ObservationIgnored private var overviewTask: Task<Void, Never>?
     @ObservationIgnored private var activeRunTask: Task<Void, Never>?
     @ObservationIgnored private var quickSyncTask: Task<Void, Never>?
-    @ObservationIgnored private var quickSyncQueue: [(CloudID, URL?)] = []
+    @ObservationIgnored private var quickSyncQueue: [(Set<CloudID>, URL?)] = []
     private var engine: CloudSync?
     private var db: Database?
     private var media: URL?
@@ -383,7 +386,10 @@ final class CloudController {
     func finishLocalDelete(_ ids: [CloudID], alsoDeleteFromCloud: Bool) async {
         let targets = Set(ids)
         guard !targets.isEmpty else { return }
-        quickSyncQueue.removeAll { targets.contains($0.0) }
+        quickSyncQueue = quickSyncQueue.compactMap { batch, file in
+            let remaining = batch.subtracting(targets)
+            return remaining.isEmpty ? nil : (remaining, file)
+        }
         syncingItems.subtract(targets)
         if busy, automaticSyncRunning, let prior = activeRunTask {
             prior.cancel()
@@ -437,7 +443,28 @@ final class CloudController {
             return
         }
         syncingItems.insert(item.id)
-        quickSyncQueue.append((item.id, file))
+        quickSyncQueue.append(([item.id], file))
+        drainQuickSyncQueue()
+    }
+
+    /// Batch-syncs multiple selected shelf items in the background without
+    /// opening the Cloud panel (falling back to the panel only when no account
+    /// or cloud library is bound yet).
+    func quickSyncMany(_ ids: [CloudID]) {
+        let unique = Set(ids)
+        guard !unique.isEmpty else { return }
+        guard account != nil, boundSpace != nil else {
+            show()
+            return
+        }
+        let unsynced = unique.filter { !overview.active.contains($0) && !syncingItems.contains($0) }
+        let targets = unsynced.isEmpty ? unique : unsynced
+        syncingItems.formUnion(targets)
+        quickSyncQueue.append((targets, nil))
+        drainQuickSyncQueue()
+    }
+
+    private func drainQuickSyncQueue() {
         guard quickSyncTask == nil else { return }
         let current = session
         quickSyncTask = Task { @MainActor [weak self] in
@@ -448,9 +475,13 @@ final class CloudController {
                 }
             }
             while let self, self.session == current, !self.quickSyncQueue.isEmpty {
-                let (nextID, nextFile) = self.quickSyncQueue.removeFirst()
-                await self.run(.select(nextID, nextFile))
-                if self.session == current { self.syncingItems.remove(nextID) }
+                let (batch, nextFile) = self.quickSyncQueue.removeFirst()
+                if batch.count == 1, let single = batch.first {
+                    await self.run(.select(single, nextFile))
+                } else if !batch.isEmpty {
+                    await self.run(.selectMany(batch))
+                }
+                if self.session == current { self.syncingItems.subtract(batch) }
             }
         }
     }
@@ -568,7 +599,7 @@ final class CloudController {
         refresh?(url, overview.refreshedNotebooks)
     }
 
-    enum Action { case sync, select(CloudID, URL?), stop(CloudID), remove(CloudID) }
+    enum Action { case sync, select(CloudID, URL?), selectMany(Set<CloudID>), stop(CloudID), remove(CloudID) }
 
     func resolve(_ conflict: SyncConflict, text: String) async throws {
         guard let engine, !busy else { throw CloudError.changed }
@@ -692,6 +723,9 @@ final class CloudController {
                         }
                         try await engine.select(id, file: file?.standardizedFileURL == bibliography?.standardizedFileURL ? nil : file)
                         return try await engine.sync(roots: [id], progress: report)
+                    case .selectMany(let ids):
+                        try await engine.select(ids)
+                        return try await engine.sync(roots: ids, progress: report)
                     case .sync: return try await engine.sync(progress: report)
                     case .stop(let id): return try await engine.stop(id)
                     case .remove(let id): return try await engine.removeDownload(id, progress: report)

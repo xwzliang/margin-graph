@@ -2251,4 +2251,46 @@ extension CloudSyncTests {
         XCTAssertNil(cleaned.remote[bookID])
         XCTAssertNil(cleaned.remote[topicID])
     }
+
+    @MainActor
+    func testQuickSyncManyBatchSyncsSelectedDocumentsAndReflectsServiceName() async throws {
+        let local = try fixture()
+        let space: CloudLibrarySpace = .named("testing")
+        let server = MemoryCouchS3()
+        let support = try fixture().storage
+        let couchAccount = CloudAccount(
+            folder: "https://daily.local:9443",
+            username: "admin",
+            token: "pw",
+            backend: .couchS3,
+            s3AccessKey: "GKkey",
+            s3SecretKey: "s3secret",
+            s3Bucket: "margingraph-blobs",
+            s3Region: "garage"
+        )
+        let device = CloudController(fixture: .init(account: couchAccount, support: support, transport: { _ in server }))
+        device.attach(database: local.db, libraryName: "testing", media: local.media, image: { _ in nil }, refresh: { _, _ in })
+        XCTAssertEqual(device.serviceName, "MarginGraph Sync")
+
+        await device.refreshSpaces()
+        await device.selectSpace(space)
+
+        let b1 = try addBook("Batch Book 1", to: local)
+        let b2 = try addBook("Batch Book 2", to: local)
+        let b3 = try addBook("Batch Book 3", to: local)
+        let ids = [CloudID.book(b1), CloudID.book(b2), CloudID.book(b3)]
+
+        device.quickSyncMany(ids)
+        XCTAssertFalse(device.presented)
+        XCTAssertEqual(device.syncingItems, Set(ids))
+        for _ in 0..<80 where !Set(ids).isSubset(of: device.overview.verified) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(device.presented)
+        XCTAssertTrue(device.syncingItems.isEmpty)
+        for id in ids {
+            XCTAssertTrue(device.overview.active.contains(id))
+            XCTAssertTrue(device.overview.verified.contains(id))
+        }
+    }
 }

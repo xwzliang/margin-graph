@@ -32,7 +32,7 @@ struct CloudToolbarButton: View {
                     Circle().fill(.orange).frame(width: 7, height: 7).allowsHitTesting(false)
                 }
             }
-            .appTooltip("OpenCloud")
+            .appTooltip(cloud.serviceName)
             .buttonStyle(.plain)
         }
     }
@@ -68,7 +68,7 @@ struct CloudItemButton: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Cloud options for " + title)
             .accessibilityValue(syncing ? "Syncing" : pending ? "Sync pending" : verified ? "Synced" : "Local only")
-            .hoverHint(active || syncing ? "Manage Sync" : "Sync to OpenCloud")
+            .hoverHint(active || syncing ? "Manage Sync" : "Sync to \(cloud.serviceName)")
         }
     }
 }
@@ -95,10 +95,10 @@ public struct CloudCitationButton: View {
             Button {
                 cloud.show(CloudEntry(id: id, title: entry.key + " · " + entry.title), file: url, isLocal: true)
             } label: {
-                Label("OpenCloud…", systemImage: cloud.overview.active.contains(id) &&
+                Label("\(cloud.serviceName)…", systemImage: cloud.overview.active.contains(id) &&
                     cloud.overview.verified.contains(id) ? "icloud.fill" : "icloud")
             }
-            .cloudTouchTarget("Manage OpenCloud sync for this citation")
+            .cloudTouchTarget("Manage \(cloud.serviceName) sync for this citation")
         }
     }
 }
@@ -209,7 +209,7 @@ struct CloudPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(controller.account?.effectiveBackend == .couchS3 ? "MarginGraph Sync" : "OpenCloud", systemImage: "icloud").font(.headline)
+                Label(controller.serviceName, systemImage: "icloud").font(.headline)
                 if controller.busy && (connecting || controller.choosingSpace || controller.boundSpace == nil) { ProgressView().controlSize(.small) }
                 Spacer()
                 if controller.account != nil && transfer == nil {
@@ -219,10 +219,10 @@ struct CloudPanel: View {
                         notice = nil
                         transferError = nil
                     }.disabled(controller.busy || processing)
-                    .cloudTouchTarget(settings ? "Return to the library" : "Manage the OpenCloud account")
+                    .cloudTouchTarget(settings ? "Return to the library" : "Manage the \(controller.serviceName) account")
                 }
                 Button("Done") { controller.presented = false }.keyboardShortcut(.cancelAction)
-                    .cloudTouchTarget("Close OpenCloud")
+                    .cloudTouchTarget("Close \(controller.serviceName)")
             }
             .padding(.horizontal, 16).frame(minHeight: MarginNoteTheme.topToolbarHeight)
             Divider()
@@ -262,11 +262,11 @@ struct CloudPanel: View {
                     case .legacy(let value): review(value)
                     case .encrypted(let file): transfer = .unlock(file)
                     }
-                } catch { transferError = "Choose a valid OpenCloud connection file." }
+                } catch { transferError = "Choose a valid cloud sync connection file." }
             }
         }
         .fileExporter(isPresented: $exporting, document: document, contentType: .json,
-                      defaultFilename: "MarginGraph-OpenCloud") { result in
+                      defaultFilename: controller.account?.effectiveBackend == .couchS3 ? "MarginGraph-Sync" : "MarginGraph-OpenCloud") { result in
             document = nil
             switch result {
             case .success: notice = "Encrypted connection saved. Keep the password separate from the file."
@@ -285,7 +285,9 @@ struct CloudPanel: View {
     private func review(_ value: CloudAccount) {
         finishTransfer()
         account = value
-        notice = "Review the folder and username. Choose Connect to verify and save this account."
+        notice = value.effectiveBackend == .couchS3
+            ? "Review the server URL and credentials. Choose Connect to verify and save this account."
+            : "Review the folder and username. Choose Connect to verify and save this account."
     }
 
     private func transferForm(_ operation: Transfer) -> some View {
@@ -294,7 +296,9 @@ struct CloudPanel: View {
                 switch operation {
                 case .export(let saved):
                     Text("Export Connection").font(.title3.bold())
-                    Text("The encrypted file includes the saved app token for \(saved.username) at \(URL(string: saved.folder)?.host ?? saved.folder). Library selections stay on this device.")
+                    Text(saved.effectiveBackend == .couchS3
+                         ? "The encrypted file includes the saved sync credentials for \(saved.username) at \(URL(string: saved.folder)?.host ?? saved.folder). Library selections stay on this device."
+                         : "The encrypted file includes the saved app token for \(saved.username) at \(URL(string: saved.folder)?.host ?? saved.folder). Library selections stay on this device.")
                     Text("Choose a transfer password of at least 12 characters. You’ll need it on the other device.")
                         .foregroundStyle(.secondary)
                     SecureField("Transfer password", text: $password)
@@ -357,7 +361,7 @@ struct CloudPanel: View {
             transferError = nil
             importing = true
         }
-        .cloudTouchTarget("Choose an OpenCloud connection file")
+        .cloudTouchTarget("Choose a cloud sync connection file")
         if let saved = controller.account {
             Button("Export Connection…") {
                 notice = nil
@@ -449,7 +453,7 @@ struct CloudPanel: View {
                             if controller.error == nil { settings = false }
                         }
                     }.buttonStyle(.borderedProminent)
-                    .cloudTouchTarget("Verify the WebDAV folder and save this connection")
+                    .cloudTouchTarget(isCouch ? "Verify the sync server and save this connection" : "Verify the WebDAV folder and save this connection")
                 }
                 Text("The app saves credentials in this device’s Keychain. Disconnecting keeps your local and cloud copies.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -470,9 +474,13 @@ struct CloudPanel: View {
                     Text("Choose Cloud Library").font(.title3.bold())
                     Spacer(minLength: 4)
                     Button("Refresh") { Task { await controller.refreshSpaces() } }
-                        .cloudTouchTarget("Check OpenCloud for library folders")
+                        .cloudTouchTarget(controller.account?.effectiveBackend == .couchS3
+                                          ? "Check the sync server for cloud libraries"
+                                          : "Check OpenCloud for library folders")
                 }
-                Text("Choose which OpenCloud library folder “\(controller.localLibraryName)” syncs with. Each library stays isolated.")
+                Text(controller.account?.effectiveBackend == .couchS3
+                     ? "Choose which cloud library “\(controller.localLibraryName)” syncs with. Each library stays isolated."
+                     : "Choose which OpenCloud library folder “\(controller.localLibraryName)” syncs with. Each library stays isolated.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 VStack(spacing: 0) {
                     ForEach(controller.availableSpaces, id: \.self) { name in
@@ -543,7 +551,7 @@ struct CloudPanel: View {
         .buttonStyle(.plain)
         .accessibilityLabel(space.title)
         .accessibilityAddTraits(controller.boundSpace == space ? .isSelected : [])
-        .cloudTouchTarget(space == .legacyRoot ? "Use the original WebDAV folder" : "Use this OpenCloud library")
+        .cloudTouchTarget(space == .legacyRoot ? "Use the original WebDAV folder" : "Use this \(controller.serviceName) library")
     }
 
     private var syncControls: some View {

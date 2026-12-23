@@ -20,7 +20,7 @@ struct QuickMatch: Identifiable, Sendable {
 
     static let actions = [
         QuickMatch(.fleeting, "New Fleeting Note"), QuickMatch(.permanent, "New Permanent Note"),
-        QuickMatch(.graph, "Open Knowledge Graph"), QuickMatch(.sync, "Sync OpenCloud"),
+        QuickMatch(.graph, "Open Knowledge Graph"), QuickMatch(.sync, "Sync Cloud"),
         QuickMatch(.libraries, "Switch Library…")
     ]
 

@@ -9,8 +9,8 @@ enum CloudError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalid(let reason): reason
-        case .http(401), .http(403): "Check the OpenCloud username, app token and folder permissions."
-        case .http(let status): "OpenCloud returned HTTP \(status). The local copy has been kept."
+        case .http(401), .http(403): "Check the sync server username, credentials and permissions."
+        case .http(let status): "Sync server returned HTTP \(status). The local copy has been kept."
         case .changed: "The library changed during sync. Local edits are safe. Sync again to include them."
         }
     }

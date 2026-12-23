@@ -380,7 +380,7 @@ actor CloudSync {
         let db = library.db
         func check(_ current: String) throws {
             guard current == (conflict.newerDraft ?? conflict.expected) || current == text else {
-                throw CloudError.invalid("This field changed again. Reopen OpenCloud to compare your latest edits.")
+                throw CloudError.invalid("This field changed again. Reopen Cloud Sync to compare your latest edits.")
             }
         }
         try Task.checkCancellation()
@@ -437,6 +437,16 @@ actor CloudSync {
         state.selected.insert(id)
         state.excluded.remove(id)
         state.verified.remove(id)
+        try save()
+    }
+
+    func select(_ ids: Set<CloudID>) throws {
+        guard !running else { throw CloudError.changed }
+        for id in ids {
+            state.selected.insert(id)
+            state.excluded.remove(id)
+            state.verified.remove(id)
+        }
         try save()
     }
 

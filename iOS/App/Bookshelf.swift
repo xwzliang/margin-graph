@@ -490,6 +490,25 @@ struct Bookshelf: View {
       .accessibilityLabel("Add to Study…")
       .foregroundStyle(books.isEmpty ? Color.secondary : Color.accentColor)
       .disabled(books.isEmpty)
+      if let cloud {
+        Divider().frame(height: 18)
+        Button {
+          let docIDs = store.books
+            .filter { items.bookIDs.contains($0.id) }
+            .map(CloudID.book)
+          let folderIDs = items.folderIDs.map { CloudID(.folder, $0) }
+          cloud.quickSyncMany(docIDs + folderIDs)
+          toggleSelection()
+        } label: {
+          HStack(spacing: 5) {
+            Image(systemName: "icloud.and.arrow.up").font(.system(size: 12))
+            if !compact { Text("Sync to Cloud") }
+          }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Sync to Cloud")
+        .foregroundStyle(count == 0 ? Color.secondary : Color.accentColor)
+        .disabled(count == 0)
+      }
       Divider().frame(height: 18)
       Button { present(.selection) } label: {
         HStack(spacing: 5) {
@@ -841,10 +860,11 @@ struct Bookshelf: View {
     } message: { request in
       let syncedCount = syncedBookIDs(in: request).count
       if syncedCount > 0 {
+        let service = cloud.serviceName
         let subject = syncedCount == 1 && request.books.count == 1
-          ? "“\(request.books[0].title)” is synced with OpenCloud."
-          : "\(syncedCount == 1 ? "1 selected document is" : "\(syncedCount) selected documents are") synced with OpenCloud."
-        Text("\(subject)\n\nDelete Locally Only removes it from this device and stops syncing it here. Delete Locally and from Cloud removes it from this device and OpenCloud.")
+          ? "“\(request.books[0].title)” is synced with \(service)."
+          : "\(syncedCount == 1 ? "1 selected document is" : "\(syncedCount) selected documents are") synced with \(service)."
+        Text("\(subject)\n\nDelete Locally Only removes it from this device and stops syncing it here. Delete Locally and from Cloud removes it from this device and \(service).")
       } else {
         Text(request.message)
       }
