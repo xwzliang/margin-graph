@@ -527,7 +527,7 @@ public struct MarginNotePDFContainerView: View {
                     }
                 )
                 .trackingHistory(history)
-                .background(MarginNoteTheme.control)
+                .background(Color.white)
 
                 // Floating < > Navigation Pill (MarginNote 3 signature)
                 let trail = history.trail(for: manager)

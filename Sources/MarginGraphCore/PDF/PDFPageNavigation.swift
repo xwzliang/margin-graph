@@ -3,13 +3,55 @@ import SwiftUI
 
 extension PDFView {
     /// Configure PDFKit before it creates any page layers, including those
-    /// created later while scrolling. The gap stays light on white paper
-    /// even when the surrounding controls use dark mode.
+    /// created later while scrolling. Keep the paper backdrop pure white in
+    /// both light and dark modes so mixed-width PDFs never show gray vertical
+    /// bars along the left/right screen edges; subtle horizontal page dividers
+    /// are rendered separately across the full viewport width.
     public func applySubtlePageSeparators() {
         pageShadowsEnabled = false
         displaysPageBreaks = true
         pageBreakMargins = .init(top: 0.25, left: 0, bottom: 0.25, right: 0)
-        backgroundColor = .init(white: 0.92, alpha: 1)
+        backgroundColor = .init(white: 1, alpha: 1)
+    }
+
+    /// Computes full-width 0.5pt horizontal divider rects in view coordinates
+    /// at the midpoint of each visible inter-page seam in continuous mode.
+    public func horizontalPageDividerRects() -> [CGRect] {
+        guard displayMode == .singlePageContinuous,
+              let document, document.pageCount > 1, !bounds.isEmpty else { return [] }
+        let lastIndex = document.pageCount - 1
+        let lineThickness: CGFloat = 0.5
+        let halfBreak = pageBreakMargins.bottom * scaleFactor
+        let topHalfBreak = pageBreakMargins.top * scaleFactor
+        var seenSeams = Set<Int>()
+        var rects: [CGRect] = []
+        func appendIfVisible(seamAfter pageIndex: Int, y seamY: CGFloat) {
+            guard seenSeams.insert(pageIndex).inserted else { return }
+            guard seamY >= bounds.minY - 2 && seamY <= bounds.maxY + 2 else { return }
+            rects.append(CGRect(x: bounds.minX, y: seamY - lineThickness / 2, width: bounds.width, height: lineThickness))
+        }
+        for page in visiblePages where page.document === document {
+            let index = document.index(for: page)
+            guard index != NSNotFound else { continue }
+            let pageRect = convert(page.bounds(for: displayBox), from: page)
+            if index < lastIndex {
+                #if os(macOS)
+                let bottomSeamY = isFlipped ? (pageRect.maxY + halfBreak) : (pageRect.minY - halfBreak)
+                #else
+                let bottomSeamY = pageRect.maxY + halfBreak
+                #endif
+                appendIfVisible(seamAfter: index, y: bottomSeamY)
+            }
+            if index > 0 {
+                #if os(macOS)
+                let topSeamY = isFlipped ? (pageRect.minY - topHalfBreak) : (pageRect.maxY + topHalfBreak)
+                #else
+                let topSeamY = pageRect.minY - topHalfBreak
+                #endif
+                appendIfVisible(seamAfter: index - 1, y: topSeamY)
+            }
+        }
+        return rects
     }
 }
 

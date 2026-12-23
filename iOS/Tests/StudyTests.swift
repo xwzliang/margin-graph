@@ -946,13 +946,22 @@ final class StudyTests: XCTestCase {
       XCTAssertFalse(pages.view.pageShadowsEnabled)
       for style in [UIUserInterfaceStyle.light, .dark] {
         let traits = UITraitCollection(userInterfaceStyle: style)
-        XCTAssertEqual(pages.view.backgroundColor.resolvedColor(with: traits), UIColor(white: 0.92, alpha: 1))
+        XCTAssertEqual(pages.view.backgroundColor.resolvedColor(with: traits), UIColor(white: 1, alpha: 1))
       }
       if mode == .continuous {
         let first = try XCTUnwrap(pdf.page(at: 0))
         let bottom = pages.view.convert(first.bounds(for: .cropBox), from: first).maxY
         let top = pages.view.convert(second.bounds(for: .cropBox), from: second).minY
         XCTAssertEqual(top - bottom, 0.5 * pages.view.scaleFactor, accuracy: 1)
+        let dividers = pages.view.horizontalPageDividerRects()
+        XCTAssertFalse(dividers.isEmpty)
+        for divider in dividers {
+          XCTAssertEqual(divider.minX, pages.view.bounds.minX, accuracy: 0.1)
+          XCTAssertEqual(divider.width, pages.view.bounds.width, accuracy: 0.1)
+          XCTAssertEqual(divider.height, 0.5, accuracy: 0.01)
+        }
+      } else {
+        XCTAssertTrue(pages.view.horizontalPageDividerRects().isEmpty)
       }
       XCTAssertEqual(pages.displayMode, mode)
       XCTAssertEqual(pages.page, 1)

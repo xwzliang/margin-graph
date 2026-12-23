@@ -130,6 +130,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     handles = HighlightHandles(pdf: pdf)
     selectionBar = PDFSelectionBar(pdf: pdf, handles: handles)
     super.init(frame: .zero)
+    backgroundColor = .white
     clipsToBounds = true
     insetsLayoutMarginsFromSafeArea = false
     layoutMargins = .zero
@@ -518,6 +519,12 @@ struct PDFNoteHit {
   fileprivate var onScrollOffsetChange: (() -> Void)?
   private weak var observedScroll: UIScrollView?
   private var scrollOffsetObservation: NSKeyValueObservation?
+  private let pageSeparatorLayer: CAShapeLayer = {
+    let layer = CAShapeLayer()
+    layer.fillColor = CGColor(gray: 0.90, alpha: 1.0)
+    layer.zPosition = 5
+    return layer
+  }()
 
   // A tall pane can fit the whole document. PDFKit then clamps the scroll
   // offset and may pick a different current page. Retain the requested
@@ -632,6 +639,20 @@ struct PDFNoteHit {
     }
   }
 
+  func updatePageSeparators() {
+    if pageSeparatorLayer.superlayer !== layer {
+      layer.addSublayer(pageSeparatorLayer)
+    }
+    let rects = horizontalPageDividerRects()
+    let path = CGMutablePath()
+    for rect in rects { path.addRect(rect) }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    pageSeparatorLayer.frame = bounds
+    pageSeparatorLayer.path = rects.isEmpty ? nil : path
+    CATransaction.commit()
+  }
+
   func configureScrollView() {
     guard let scroll = documentView?.enclosingScroll else { return }
     // SwiftUI already sizes the pane around visible controls and cutouts.
@@ -651,18 +672,23 @@ struct PDFNoteHit {
     guard scroll !== observedScroll else { return }
     observedScroll = scroll
     scrollOffsetObservation = scroll.observe(\.contentOffset) { [weak self] _, _ in
-      MainActor.assumeIsolated { self?.onScrollOffsetChange?() }
+      MainActor.assumeIsolated {
+        self?.updatePageSeparators()
+        self?.onScrollOffsetChange?()
+      }
     }
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
     configureScrollView()
+    updatePageSeparators()
   }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
     configureScrollView()
+    updatePageSeparators()
   }
 
   override func copy(_ sender: Any?) {
@@ -847,6 +873,7 @@ extension PDFView {
     view.autoScales = true
     view.layoutDocumentView()
     displayPage(target)
+    view.updatePageSeparators()
     view.modeReturnPoint = saved
     if mode == .continuous, let destination {
       view.go(to: destination)
@@ -920,6 +947,7 @@ extension PDFView {
       trail = PDFPageTrail()
     }
     displayPage(target ?? book?.lastPageIndex ?? 0)
+    view.updatePageSeparators()
     // PDFKit can lose a pre-layout page jump even at the top of a later page.
     if target == nil, let book, book.lastPageOffsetY.isFinite,
        page > 0 || book.lastPageOffsetY > 1,

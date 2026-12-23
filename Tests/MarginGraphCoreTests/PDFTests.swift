@@ -1348,7 +1348,7 @@ final class PDFTests: XCTestCase {
             XCTAssertTrue(view.displaysPageBreaks)
             XCTAssertEqual(view.pageBreakMargins.top, 0.25)
             XCTAssertEqual(view.pageBreakMargins.bottom, 0.25)
-            XCTAssertEqual(view.backgroundColor, NSColor(white: 0.92, alpha: 1))
+            XCTAssertEqual(view.backgroundColor, NSColor(white: 1, alpha: 1))
             if let scroll = view.activeScrollView {
                 XCTAssertEqual(scroll.scrollerStyle, .overlay)
                 XCTAssertFalse(scroll.automaticallyAdjustsContentInsets)
@@ -1366,6 +1366,7 @@ final class PDFTests: XCTestCase {
             checkAppearance()
             view.setReaderDisplayMode(.singlePage)
             checkAppearance()
+            XCTAssertTrue(view.horizontalPageDividerRects().isEmpty)
             view.setReaderDisplayMode(.continuous)
             view.scaleFactor = 2
             let last = try XCTUnwrap(pdf.page(at: 3))
@@ -1377,6 +1378,15 @@ final class PDFTests: XCTestCase {
             let b = view.convert(last.bounds(for: .cropBox), from: last)
             let gap = abs(a.midY - b.midY) - (a.height + b.height) / 2
             XCTAssertEqual(gap, 0.5 * view.scaleFactor, accuracy: 0.1)
+            view.go(to: PDFDestination(page: previous, at: CGPoint(x: 0, y: 60)))
+            view.layoutSubtreeIfNeeded()
+            let dividers = view.horizontalPageDividerRects()
+            XCTAssertFalse(dividers.isEmpty)
+            for divider in dividers {
+                XCTAssertEqual(divider.minX, view.bounds.minX, accuracy: 0.1)
+                XCTAssertEqual(divider.width, view.bounds.width, accuracy: 0.1)
+                XCTAssertEqual(divider.height, 0.5, accuracy: 0.01)
+            }
         }
     }
 

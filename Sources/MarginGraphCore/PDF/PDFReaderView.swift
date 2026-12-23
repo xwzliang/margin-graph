@@ -651,6 +651,7 @@ public struct PDFReaderView: NSViewRepresentable {
         view.autoScales = true
         view.document = manager.document
         view.applyFloatingOverlayScroller()
+        view.updatePageSeparators()
         view.onPositionChanged = onPositionChanged
         if currentPageIndex > 0 || initialPageOffsetY > 1 {
             view.restorePosition(pageIndex: currentPageIndex, pageOffsetY: initialPageOffsetY)
@@ -1131,6 +1132,7 @@ public final class InteractivePDFView: PDFView {
             // Going directly to the edge page would also activate it.
             alignReadingEdge(destination.point, on: page, in: scroll)
         }
+        updatePageSeparators()
     }
 
     public var onPositionChanged: ((Int, CGFloat) -> Void)?
@@ -1289,12 +1291,18 @@ public final class InteractivePDFView: PDFView {
             let overlay = SelectionCursorOverlayView(pdfView: self)
             overlay.frame = bounds
             overlay.autoresizingMask = [.width, .height]
+            overlay.wantsLayer = true
+            overlay.layer?.zPosition = 20
             addSubview(overlay, positioned: .above, relativeTo: nil)
             selectionCursorOverlay = overlay
         } else if let overlay = selectionCursorOverlay, overlay.superview !== self {
+            overlay.wantsLayer = true
+            overlay.layer?.zPosition = 20
             addSubview(overlay, positioned: .above, relativeTo: nil)
         }
         if let toolbar = toolbarHostingView, toolbar.superview === self {
+            toolbar.wantsLayer = true
+            toolbar.layer?.zPosition = 30
             addSubview(toolbar, positioned: .above, relativeTo: nil)
         }
     }
@@ -1415,6 +1423,30 @@ public final class InteractivePDFView: PDFView {
     }
 
     private var scrollerStyleObserver: NSObjectProtocol?
+    private let pageSeparatorLayer: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.fillColor = CGColor(gray: 0.90, alpha: 1.0)
+        layer.zPosition = 5
+        return layer
+    }()
+
+    /// Draws subtle full-width horizontal hairlines at visible inter-page seams
+    /// while keeping the surrounding PDFView backdrop pure white (no gray edge bars).
+    func updatePageSeparators() {
+        wantsLayer = true
+        guard let rootLayer = layer else { return }
+        if pageSeparatorLayer.superlayer !== rootLayer {
+            rootLayer.addSublayer(pageSeparatorLayer)
+        }
+        let rects = horizontalPageDividerRects()
+        let path = CGMutablePath()
+        for rect in rects { path.addRect(rect) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pageSeparatorLayer.frame = bounds
+        pageSeparatorLayer.path = rects.isEmpty ? nil : path
+        CATransaction.commit()
+    }
 
     /// Keep the PDF scrollbar floating over the page on macOS, even when a
     /// mouse is connected or System Settings prefers legacy scroll bars.
@@ -1576,6 +1608,7 @@ public final class InteractivePDFView: PDFView {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.updatePageSeparators()
                 if self.toolbarHostingView?.isHidden == false {
                     self.updateToolbarPosition()
                 }
@@ -1625,6 +1658,7 @@ public final class InteractivePDFView: PDFView {
     public override func layout() {
         super.layout()
         applyFloatingOverlayScroller()
+        updatePageSeparators()
         if scrollObserver == nil && window != nil {
             setupScrollObserver()
         }
@@ -1633,6 +1667,11 @@ public final class InteractivePDFView: PDFView {
             overlay.needsDisplay = true
         }
         updateToolbarPosition()
+    }
+
+    public override func layoutDocumentView() {
+        super.layoutDocumentView()
+        updatePageSeparators()
     }
 
     func updateToolbarPosition() {
@@ -1851,6 +1890,8 @@ public final class InteractivePDFView: PDFView {
         } else {
             let hosting = ToolbarHostingView(rootView: AnyView(toolbarView))
             hosting.frame = frame
+            hosting.wantsLayer = true
+            hosting.layer?.zPosition = 30
             addSubview(hosting, positioned: .above, relativeTo: nil)
             toolbarHostingView = hosting
             window?.resetCursorRects()
@@ -1914,6 +1955,8 @@ public final class InteractivePDFView: PDFView {
         } else {
             let hosting = ToolbarHostingView(rootView: AnyView(toolbarView))
             hosting.frame = frame
+            hosting.wantsLayer = true
+            hosting.layer?.zPosition = 30
             addSubview(hosting, positioned: .above, relativeTo: nil)
             toolbarHostingView = hosting
             window?.resetCursorRects()
