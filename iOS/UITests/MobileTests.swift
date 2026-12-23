@@ -13575,7 +13575,7 @@ extension MobileTests {
     openStudy(app)
     let alpha = app.buttons["Alpha, 0 cards"]
     XCTAssertTrue(alpha.waitForExistence(timeout: 10))
-    app.segmentedControls.buttons["Name"].tap()
+    app.buttons["Name"].firstMatch.tap()
     XCTAssertTrue(alpha.isHittable)
     captureNotebookShelf("Study notebook grid")
     let actions = app.buttons["Actions for notebook Alpha"]
@@ -13716,7 +13716,7 @@ extension MobileTests {
     app.launchArguments = ["-isolatedStudyTest", "-sampleNotebookCovers"]
     app.launch()
     openStudy(app)
-    app.segmentedControls.buttons["Name"].tap()
+    app.buttons["Name"].firstMatch.tap()
 
     enum Badge { case teal, pink, detached }
     func badge(_ tile: XCUIElement) -> Badge? {
@@ -13786,7 +13786,7 @@ extension MobileTests {
     captureNotebookShelf("Review deck filters")
     panel.buttons["All"].tap()
     XCTAssertTrue(notebook.waitForExistence(timeout: 5))
-    app.segmentedControls.buttons["Name"].tap()
+    app.buttons["Name"].firstMatch.tap()
     for name in ["New deck", "Filter review decks", "Select", "Show review list", "Search review decks",
                  "Manage decks", "Study schedule", "Manage Practice", "Open notebook Field notes"] {
       let button = app.buttons[name]
@@ -14982,7 +14982,23 @@ extension MobileTests {
     // 1) Document empty state + Help consolidated into ••• + shared trailing controls (List toggle) + unified search bar
     XCTAssertTrue(app.staticTexts["No Documents"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["Library help"].exists, "Standalone ? rail button should live inside ••• menu")
-    if pad { XCTAssertTrue(app.buttons["Show document list"].exists, "Document toolbar must share Grid/List toggle with Study/Review") }
+    func checkTrailingControls(_ page: String, listLabel: String) -> (recent: CGRect, name: CGRect, select: CGRect, list: CGRect)? {
+      guard pad else { return nil }
+      let recent = app.buttons["Recent"].firstMatch
+      let name = app.buttons["Name"].firstMatch
+      let select = app.buttons["Select"].firstMatch
+      let list = app.buttons[listLabel].firstMatch
+      XCTAssertTrue(recent.waitForExistence(timeout: 5), "\(page) missing Recent")
+      XCTAssertTrue(name.exists, "\(page) missing Name")
+      XCTAssertTrue(select.exists, "\(page) missing Select")
+      XCTAssertTrue(list.exists, "\(page) missing \(listLabel)")
+      // Verify zero horizontal overlap between controls
+      XCTAssertLessThanOrEqual(recent.frame.maxX, name.frame.minX + 1, "\(page) Recent overlaps Name")
+      XCTAssertLessThanOrEqual(name.frame.maxX + 4, select.frame.minX, "\(page) Name (\(name.frame)) overlaps or crowds Select (\(select.frame))")
+      XCTAssertLessThanOrEqual(select.frame.maxX + 4, list.frame.minX, "\(page) Select (\(select.frame)) overlaps List (\(list.frame))")
+      return (recent.frame, name.frame, select.frame, list.frame)
+    }
+    let docTrailing = checkTrailingControls("Document", listLabel: "Show document list")
     capture("01_Document")
     app.buttons["Search library"].firstMatch.tap()
     XCTAssertTrue(app.textFields["Search all folders and books"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
@@ -14992,12 +15008,19 @@ extension MobileTests {
     app.buttons["Close Search"].firstMatch.tap()
     XCTAssertTrue(app.textFields["Search all folders and books"].firstMatch.waitForNonExistence(timeout: 5))
 
-    // 2) Study empty state + no redundant Search/Add buttons + stable search typing with × close button
+    // 2) Study empty state + no redundant Search/Add buttons + identical trailing alignment + stable search typing
     app.buttons["library-Study"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["No Study Notebooks"].waitForExistence(timeout: 6))
     XCTAssertTrue(app.buttons["New Notebook"].exists)
     XCTAssertFalse(app.buttons["Search notebooks"].exists, "Study toolbar must not duplicate sidebar Search")
     XCTAssertFalse(app.buttons["Add"].exists, "Study toolbar must not duplicate top-left + New")
+    if let doc = docTrailing, let study = checkTrailingControls("Study", listLabel: "Show notebook list") {
+      XCTAssertEqual(doc.recent.minX, study.recent.minX, accuracy: 2.0, "Document vs Study Recent X mismatch")
+      XCTAssertEqual(doc.name.minX, study.name.minX, accuracy: 2.0, "Document vs Study Name X mismatch")
+      XCTAssertEqual(doc.select.minX, study.select.minX, accuracy: 2.0, "Document vs Study Select X mismatch")
+      XCTAssertEqual(doc.select.minY, study.select.minY, accuracy: 2.0, "Document vs Study Select Y mismatch")
+      XCTAssertEqual(doc.list.minX, study.list.minX, accuracy: 2.0, "Document vs Study List X mismatch")
+    }
     capture("02_Study")
     app.buttons["Search library"].firstMatch.tap()
     let studySearch = app.textFields["Search Study"].firstMatch
@@ -15021,12 +15044,19 @@ extension MobileTests {
     app.buttons["Close Search"].firstMatch.tap()
     XCTAssertTrue(app.textFields["Search Literature"].firstMatch.waitForNonExistence(timeout: 5))
 
-    // 4) Review empty state + no redundant Search/Add buttons + stable search typing with × close button
+    // 4) Review empty state + no redundant Search/Add buttons + identical trailing alignment + stable search typing
     app.buttons["library-Review"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["No custom decks"].waitForExistence(timeout: 6))
     XCTAssertTrue(app.buttons["New Deck"].exists)
     XCTAssertFalse(app.buttons["Search review decks"].exists, "Review toolbar must not duplicate sidebar Search")
     XCTAssertFalse(app.buttons["Add"].exists, "Review toolbar must not duplicate top-left + New")
+    if let doc = docTrailing, let review = checkTrailingControls("Review", listLabel: "Show review list") {
+      XCTAssertEqual(doc.recent.minX, review.recent.minX, accuracy: 2.0, "Document vs Review Recent X mismatch")
+      XCTAssertEqual(doc.name.minX, review.name.minX, accuracy: 2.0, "Document vs Review Name X mismatch")
+      XCTAssertEqual(doc.select.minX, review.select.minX, accuracy: 2.0, "Document vs Review Select X mismatch")
+      XCTAssertEqual(doc.select.minY, review.select.minY, accuracy: 2.0, "Document vs Review Select Y mismatch")
+      XCTAssertEqual(doc.list.minX, review.list.minX, accuracy: 2.0, "Document vs Review List X mismatch")
+    }
     capture("04_Review")
     app.buttons["Search library"].firstMatch.tap()
     let reviewSearch = app.textFields["Search card decks…"].firstMatch

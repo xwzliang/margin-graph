@@ -1145,6 +1145,67 @@ extension View {
     }
 }
 
+/// Pure SwiftUI segmented sort picker (`Recent | Name`) with deterministic layout bounds
+/// matching the Notes mode picker chrome, avoiding UIKit `UISegmentedControl` overflow inside `ViewThatFits`.
+struct ShelfSortPicker: View {
+    let label: String
+    @Binding var recent: Bool
+    var width: CGFloat = 130
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segment("Recent", selected: recent) { recent = true }
+            segment("Name", selected: !recent) { recent = false }
+        }
+        .padding(.horizontal, 2)
+        .frame(width: width)
+        .background {
+            RoundedRectangle(cornerRadius: 7)
+                .fill(Color.secondary.opacity(0.10))
+                #if os(iOS)
+                .frame(height: 30)
+                #else
+                .frame(height: 28)
+                #endif
+        }
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+        .animation(.easeOut(duration: 0.14), value: recent)
+    }
+
+    private func segment(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                .lineLimit(1)
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                .frame(maxWidth: .infinity)
+                #if os(iOS)
+                .frame(height: 26)
+                #else
+                .frame(height: 24)
+                #endif
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 5.5)
+                            .fill(MarginNoteTheme.raised)
+                            .shadow(color: .black.opacity(0.08), radius: 1.5, y: 0.5)
+                    }
+                }
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #else
+                .frame(height: 28)
+                #endif
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 /// Shared right-side toolbar cluster used across `Document`, `Study`, and `Review`
 /// so sort picker, Select/Done, optional Select All, and Grid/List view toggle are
 /// pixel-identical across all three shelves on macOS and iOS.
@@ -1197,13 +1258,7 @@ struct ShelfTrailingControls<Leading: View, Trailing: View>: View {
         HStack(spacing: 8) {
             if inlineSort {
                 leading()
-                Picker(sortLabel, selection: $recent) {
-                    Text("Recent").tag(true)
-                    Text("Name").tag(false)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 130)
+                ShelfSortPicker(label: sortLabel, recent: $recent, width: 130)
             }
             Button(action: onToggleSelecting) {
                 ShelfHeaderLabel(action: .selection(active: selecting), iconOnly: iconOnly)
@@ -1230,7 +1285,7 @@ struct ShelfTrailingControls<Leading: View, Trailing: View>: View {
                 Image(systemName: list ? "square.grid.2x2" : "list.bullet")
                     .font(.system(size: 14))
                     #if os(iOS)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 36, height: 44)
                     #else
                     .frame(width: 28, height: 28)
                     #endif
@@ -1240,6 +1295,7 @@ struct ShelfTrailingControls<Leading: View, Trailing: View>: View {
             .appTooltip(list ? "Show \(kind) grid" : "Show \(kind) list")
             trailing()
         }
+        .fixedSize()
     }
 }
 
@@ -1382,10 +1438,7 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
                 }
                 if !inlineSort {
                     ZStack {
-                        Picker(sortLabel, selection: $recent) {
-                            Text("Recent").tag(true)
-                            Text("Name").tag(false)
-                        }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
+                        ShelfSortPicker(label: sortLabel, recent: $recent, width: 170)
                         if let reviewByTag {
                             HStack {
                                 Spacer()
