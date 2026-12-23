@@ -2729,12 +2729,13 @@ final class AppModel: ObservableObject {
 
     func setCardTitleFromSelection(cardID: UUID, text: String) {
         guard let oldCard = try? database.getCard(id: cardID) else { return }
-        if let message = NoteAbstractValidator.validateMindMapCardTitle(text, hasExcerpt: oldCard.isFleetingExcerpt).errorMessage {
+        let normalized = NoteAbstractValidator.normalizeCardTitle(text)
+        if let message = NoteAbstractValidator.validateMindMapCardTitle(normalized, hasExcerpt: oldCard.isFleetingExcerpt).errorMessage {
             NSAlert(error: ZettelValidationError(message: message)).runModal()
             return
         }
         var card = oldCard
-        card.title = text
+        card.title = normalized
         card.updatedAt = Date()
         registerCardUndo(oldCard: oldCard, newCard: card, actionName: "Set Card Title")
         try? database.updateCard(card)
@@ -2742,7 +2743,7 @@ final class AppModel: ObservableObject {
         selectedCardID = cardID
         activeToolbarOwner = .pdf
         objectWillChange.send()
-        Swift.print("[App] setCardTitleFromSelection cardID=\(cardID) newTitle='\(text)'")
+        Swift.print("[App] setCardTitleFromSelection cardID=\(cardID) newTitle='\(normalized)'")
     }
 
     func addCommentFromSelection(cardID: UUID, text: String) {
@@ -3210,8 +3211,9 @@ final class AppModel: ObservableObject {
     }
 
     func saveFreeNote(_ draft: NoteCard) {
-        guard NoteAbstractValidator.validateMindMapCardTitle(draft.title, hasExcerpt: draft.hasExcerptContent).isValid else { return }
         var newCard = draft
+        newCard.title = NoteAbstractValidator.normalizeCardTitle(draft.title)
+        guard NoteAbstractValidator.validateMindMapCardTitle(newCard.title, hasExcerpt: newCard.hasExcerptContent).isValid else { return }
         newCard.topicId = ensureTopic().id
         do {
             try database.insertCard(newCard)
@@ -3234,9 +3236,10 @@ final class AppModel: ObservableObject {
 
     func updateCardTitle(cardID: UUID, title: String) {
         guard var card = mindMapCards.first(where: { $0.id == cardID }) ?? (try? database.getCard(id: cardID)) else { return }
-        guard card.title != title,
-              NoteAbstractValidator.validateMindMapCardTitle(title, hasExcerpt: card.isFleetingExcerpt).isValid else { return }
-        card.title = title
+        let normalized = NoteAbstractValidator.normalizeCardTitle(title)
+        guard card.title != normalized,
+              NoteAbstractValidator.validateMindMapCardTitle(normalized, hasExcerpt: card.isFleetingExcerpt).isValid else { return }
+        card.title = normalized
         updateCard(card)
     }
 

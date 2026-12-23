@@ -10,9 +10,9 @@ final class ZettelCoreTests: XCTestCase {
         for count in [5, 6, 140, 141] {
             let result = NoteAbstractValidator.validateAbstract(" \n" + String(repeating: "日", count: count) + "\t")
             XCTAssertTrue(result.isCJK)
-            XCTAssertEqual(result.characterCount, count)
-            XCTAssertEqual(result.isValid, (6...140).contains(count))
-            XCTAssertEqual(result.counterText, "\(count) / 6–140 chars")
+            XCTAssertEqual(result.characterCount, min(count, 140))
+            XCTAssertEqual(result.isValid, count >= 6)
+            XCTAssertEqual(result.counterText, "\(min(count, 140)) / 6–140 chars")
             if !result.isValid { XCTAssertTrue(result.errorMessage?.contains(String(count)) == true) }
         }
         for character in ["あ", "ノ", "㐀", "豈", "ｦ"] {
@@ -27,20 +27,30 @@ final class ZettelCoreTests: XCTestCase {
         XCTAssertEqual(result.counterText, "5 words · 24 / 250 chars")
         let limit = "a b c d " + String(repeating: "e", count: 242)
         XCTAssertTrue(NoteAbstractValidator.validateAbstract(limit).isValid)
-        XCTAssertFalse(NoteAbstractValidator.validateAbstract(limit + "e").isValid)
+        XCTAssertTrue(NoteAbstractValidator.validateAbstract(limit + "e").isValid)
+        XCTAssertEqual(NoteAbstractValidator.normalizeCardTitle(limit + "extra").count, 250)
         XCTAssertFalse(NoteAbstractValidator.validateAbstract(" \n ").isValid)
     }
 
     func testSingleSentenceAcrossScriptsAndNamedExcerptEdits() throws {
+        // Multi-sentence titles are permitted; newlines collapse into one paragraph and
+        // over-limit titles truncate cleanly to fit <=250 (Latin) or <=140 (CJK) chars.
         for title in ["　中文只有一句话。　", "日本語の題名です！？", "We use e.g. v2.0 and 3.14.",
-                      "Dr. Smith found five new examples.", "Examples include i.e. three distinct versions"] {
+                      "Dr. Smith found five new examples.", "Examples include i.e. three distinct versions",
+                      "中文第一句。第二句", "One short sentence.\nAnother follows right here.",
+                      "Does this work? Yes it does right now."] {
             XCTAssertTrue(NoteAbstractValidator.validateAbstract(title).isValid, title)
         }
-        for title in ["中文第一句。第二句", "中文第一句！ 第二句", "一つ目です？「次です」",
-                      "One short sentence.\nAnother follows.", "Does this work? Yes it does."] {
-            XCTAssertEqual(NoteAbstractValidator.validateAbstract(title).errorMessage,
-                           "Use a single sentence for the title.", title)
-        }
+        XCTAssertEqual(
+            NoteAbstractValidator.normalizeCardTitle("Line one here.\n\nLine two here.\r\nLine three."),
+            "Line one here. Line two here. Line three."
+        )
+        let longPassage = String(repeating: "Suspense comes from withholding information from the protagonist. ", count: 6)
+        let fitted = NoteAbstractValidator.normalizeCardTitle(longPassage)
+        XCTAssertLessThanOrEqual(fitted.count, 250)
+        XCTAssertFalse(fitted.contains("\n"))
+        XCTAssertTrue(NoteAbstractValidator.validateAbstract(fitted).isValid)
+
         var card = NoteCard(topicId: UUID(), title: title, highlightText: "Excerpt")
         let named = card
         card.title = "\t　"

@@ -1322,9 +1322,12 @@ extension PDFView {
   }
 
   func excerpt(topic: UUID) throws -> NoteCard {
-    guard let pdf = view.document, let selection = view.readableSelection(view.currentSelection),
-      let text = selection.string, !text.isEmpty
+    guard let pdf = view.document, let selection = view.readableSelection(view.currentSelection)
     else {
+      throw DatabaseError.open("Touch and hold PDF text, adjust the selection, then tap Excerpt.")
+    }
+    let text = PDFHighlightResolver.normalizeExcerptParagraphs(selection)
+    guard !text.isEmpty else {
       throw DatabaseError.open("Touch and hold PDF text, adjust the selection, then tap Excerpt.")
     }
     let rects = selection.selectionsByLine().flatMap { line in

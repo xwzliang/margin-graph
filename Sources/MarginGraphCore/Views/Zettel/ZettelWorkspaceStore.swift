@@ -834,6 +834,7 @@ public final class ZettelWorkspaceStore {
         if draft.saved != nil && !draft.hasChanges && !(draft.canSyncTitle && draft.syncUntitledCardTitle) { return }
         var note = draft.note
         if let item = draft.study {
+            note.title = NoteAbstractValidator.normalizeCardTitle(note.title)
             let change = try record { try database.editStudyCard(item.card, draft: note) }
             if let card = change.after.card?.card {
                 draft.replaceStudy(item, card: card)

@@ -457,7 +457,11 @@ public enum PDFHighlightResolver {
 
         for i in 0..<lines.count {
             let line = lines[i]
-            let raw = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let raw = line.text
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
             if raw.isEmpty {
                 flush()
                 continue

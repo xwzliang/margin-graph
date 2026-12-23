@@ -17,19 +17,32 @@ public enum NoteAbstractValidator {
         pattern: #"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]"#
     )
 
-    // A title may omit its final stop. Ignore periods inside tokens and
-    // common abbreviations, but CJK sentences need no space between them.
-    private static let abbreviations = try! NSRegularExpression(
-        pattern: #"(?i)\b(?:e\.g|i\.e|mr|mrs|ms|dr|prof|vs|etc)\."#
-    )
-    private static let sentenceBreak = try! NSRegularExpression(
-        pattern: #"(?:[。！？!?]|\.(?=[\s"'”’」』】）)\]]))[。！？!?.\s"'”’」』】）)\]]*[^\s。！？!?."'”’」』】）)\]]"#
-    )
-
-    private static func hasMultipleSentences(_ title: String) -> Bool {
-        let text = abbreviations.stringByReplacingMatches(in: title, range: NSRange(title.startIndex..., in: title),
-                                                         withTemplate: "abbr")
-        return sentenceBreak.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    /// Collapses newline characters into a single paragraph and automatically
+    /// truncates titles exceeding the character limit (140 CJK / 250 Latin)
+    /// so card titles fit cleanly without showing a character-limit warning.
+    public static func normalizeCardTitle(_ title: String) -> String {
+        let isCJK = cjk.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)) != nil
+        let limit = isCJK ? 140 : 250
+        let lines = title
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let singleParagraph = lines.joined(separator: isCJK ? "" : " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard singleParagraph.count > limit else { return singleParagraph }
+        let prefix = String(singleParagraph.prefix(limit))
+        if isCJK {
+            return prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let nextIndex = singleParagraph.index(singleParagraph.startIndex, offsetBy: limit)
+        if nextIndex < singleParagraph.endIndex && !singleParagraph[nextIndex].isWhitespace,
+           let lastSpace = prefix.lastIndex(where: \.isWhitespace) {
+            let wholeWords = String(prefix[..<lastSpace]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if wholeWords.split(whereSeparator: \.isWhitespace).count >= 5 {
+                return wholeWords
+            }
+        }
+        return prefix.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public static func validateAbstract(_ title: String) -> ValidationResult {
@@ -38,23 +51,21 @@ public enum NoteAbstractValidator {
 
     public static func validateMindMapCardTitle(_ title: String, hasExcerpt: Bool,
                                                 original: NoteCard? = nil) -> ValidationResult {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isCJK = cjk.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) != nil
-        let count = trimmed.count
-        let words = trimmed.split(whereSeparator: \.isWhitespace).count
+        let normalized = normalizeCardTitle(title)
+        let isCJK = cjk.firstMatch(in: normalized, range: NSRange(normalized.startIndex..., in: normalized)) != nil
+        let count = normalized.count
+        let words = normalized.split(whereSeparator: \.isWhitespace).count
         let error: String?
         // Automatic image titles such as "Image · Page 1" predate the
-        // sentence rule. Correcting OCR should never require retitling them.
+        // length rule. Correcting OCR should never require retitling them.
         if let original, original.highlightPicHash?.isEmpty == false, original.title == title {
             error = nil
-        } else if count <= 250 && hasMultipleSentences(trimmed) {
-            error = "Use a single sentence for the title."
         } else if isCJK {
-            error = (6...140).contains(count) ? nil : "\(count) chars. Use 6–140."
+            error = count >= 6 ? nil : "\(count) chars. Use 6+ chars."
         } else if count == 0 && hasExcerpt {
             error = nil
-        } else if words < 5 || count > 250 {
-            error = "\(words) \(words == 1 ? "word" : "words"), \(count) chars. Use 5+ words and ≤250 chars."
+        } else if words < 5 {
+            error = "\(words) \(words == 1 ? "word" : "words"), \(count) chars. Use 5+ words."
         } else {
             error = nil
         }

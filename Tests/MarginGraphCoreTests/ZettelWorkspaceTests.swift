@@ -514,7 +514,7 @@ final class ZettelWorkspaceTests: XCTestCase {
             let item = try XCTUnwrap(store.excerpts.first { $0.id == card.id })
             store.editStudy(item)
             let draft = try XCTUnwrap(store.draft)
-            for invalid in ["太短", "only four short words", String(repeating: "漢", count: 141)] {
+            for invalid in ["太短", "only four short words"] {
                 draft.note.title = invalid
                 XCTAssertThrowsError(try store.save(draft))
                 XCTAssertFalse(store.canUndo)

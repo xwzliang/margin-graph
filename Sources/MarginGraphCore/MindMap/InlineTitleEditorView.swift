@@ -153,7 +153,8 @@ public struct InlineTitleEditorView: View {
 
     private func save(_ final: String) {
         guard !hasCommitted else { return }
-        guard !enforcesAbstractRule || validation(final).isValid else {
+        let normalized = enforcesAbstractRule ? NoteAbstractValidator.normalizeCardTitle(final) : final
+        guard !enforcesAbstractRule || validation(normalized).isValid else {
             draftText = final
             showError = true
             #if os(macOS)
@@ -162,7 +163,7 @@ public struct InlineTitleEditorView: View {
             return
         }
         hasCommitted = true
-        text = final
+        text = normalized
         onCommit(final)
     }
 

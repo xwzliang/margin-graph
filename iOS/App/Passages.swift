@@ -40,7 +40,7 @@ enum SelectionUse: String, CaseIterable {
     let text = ExcerptSegment.normalizedText(selection.highlightText)
     guard !text.isEmpty else { throw DatabaseError.open("Select some PDF text first.") }
     switch self {
-    case .title: result.title = text
+    case .title: result.title = NoteAbstractValidator.normalizeCardTitle(text)
     case .notes:
       result.notesText += (result.notesText.isEmpty ? "" : "\n\n") + text
     case .passage:

@@ -15088,4 +15088,30 @@ extension MobileTests {
     app.buttons["Close Search"].firstMatch.tap()
     XCTAssertTrue(app.textFields["Search Reference"].firstMatch.waitForNonExistence(timeout: 5))
   }
+
+  func testNativeSelectionHandleDragHidesAndRestoresToolbar() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest"]
+    app.launch()
+    let book = app.buttons["book-Field notes"].firstMatch
+    XCTAssertTrue(book.waitForExistence(timeout: 12), app.debugDescription)
+    book.tap()
+    let collapse = app.buttons["Collapse study pane"].firstMatch
+    if collapse.waitForExistence(timeout: 5) { tapVisibleCenter(collapse, in: app) }
+    let page = app.otherElements["document.reading"].firstMatch
+    XCTAssertTrue(page.waitForExistence(timeout: 8), app.debugDescription)
+
+    // Hold a word on page 1 ("Select a sentence, then tap Excerpt...") to select it.
+    let startWord = page.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.14))
+    startWord.press(forDuration: 0.9)
+    let bar = app.scrollViews["PDF selection actions"].firstMatch
+    XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
+
+    // Drag across the sentence to adjust selection and verify toolbar restores on release.
+    let dragStart = page.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.14))
+    let dragEnd = page.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.18))
+    dragStart.press(forDuration: 0.7, thenDragTo: dragEnd, withVelocity: .slow, thenHoldForDuration: 0.4)
+    XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
+  }
 }

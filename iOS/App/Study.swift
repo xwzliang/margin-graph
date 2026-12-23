@@ -916,7 +916,12 @@ struct Editor: View {
     }
     do {
       var saved = card
-      if !delete { try inlineDraft?.apply(to: &saved) }
+      if !delete {
+        if !(original != nil && original?.title == card.title && (linksOnly || original.map(MindMapLayers.isAnchor) == true)) {
+          saved.title = NoteAbstractValidator.normalizeCardTitle(saved.title)
+        }
+        try inlineDraft?.apply(to: &saved)
+      }
       let change = try db.transaction(immediate: true) { () -> MapHistory.Change? in
         if delete {
           guard let original else { throw DatabaseError.open("This card is no longer available.") }

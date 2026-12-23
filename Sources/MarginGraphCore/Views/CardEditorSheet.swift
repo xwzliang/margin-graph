@@ -243,7 +243,7 @@ public struct CardEditorSheet: View {
             return
         }
         var updated = card
-        updated.title = title
+        updated.title = NoteAbstractValidator.normalizeCardTitle(title)
         updated.highlightText = excerpt
         updated.notesText = notesText
         updated.richComments = richComments
