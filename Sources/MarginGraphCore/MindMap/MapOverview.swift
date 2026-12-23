@@ -151,7 +151,7 @@ struct MapScrollTrack: Equatable {
         range = max(0, end - minimum - span)
         progress = range > 0 ? min(1, max(0, (visible.lowerBound - minimum) / range)) : 0
         let ratio = span / max(1, end - minimum)
-        thumb = min(length, max(24, length * max(0.08, ratio)))
+        thumb = min(length, max(30, min(length * max(0.08, ratio), 72)))
     }
 
     func origin(at fraction: CGFloat) -> CGFloat {
@@ -173,9 +173,23 @@ private struct MapScrollbar: View {
     let hovering: Bool
     let move: (CGFloat) -> Void
     @GestureState private var grabbed: MapScrollTrack?
+    @State private var recentlyScrolled = false
+    @State private var fadeTask: Task<Void, Never>?
     @Environment(\.colorScheme) private var scheme
 
     private func coordinate(_ point: CGPoint) -> CGFloat { vertical ? point.y : point.x }
+
+    private func flashIndicator() {
+        fadeTask?.cancel()
+        if !recentlyScrolled {
+            withAnimation(.easeOut(duration: 0.12)) { recentlyScrolled = true }
+        }
+        fadeTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.35)) { recentlyScrolled = false }
+        }
+    }
 
     var body: some View {
         #if os(iOS)
@@ -188,18 +202,22 @@ private struct MapScrollbar: View {
         let thickness: CGFloat = (grabbed != nil || hovering) ? 5.0 : 3.5
         #endif
         let active = grabbed != nil
+        let shown = active || hovering || recentlyScrolled
         let axis = grabbed ?? track
         let edgePadding: CGFloat = 3
         ZStack(alignment: .topLeading) {
             if active || track.travel > 0 {
                 Capsule()
-                    .fill(color.opacity(active ? 0.50 : (hovering ? 0.36 : 0.28)))
+                    .fill(color.opacity(active ? 0.50 : (hovering ? 0.38 : 0.32)))
                     .frame(width: vertical ? thickness : track.thumb, height: vertical ? track.thumb : thickness)
                     .offset(x: vertical ? (hit - thickness - edgePadding) : track.offset,
                             y: vertical ? track.offset : (hit - thickness - edgePadding))
+                    .opacity(shown ? 1 : 0)
             }
         }
         .frame(width: vertical ? hit : axis.length, height: vertical ? axis.length : hit, alignment: .topLeading)
+        .onChange(of: track.progress) { _, _ in flashIndicator() }
+        .onDisappear { fadeTask?.cancel(); fadeTask = nil }
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 1)
             .updating($grabbed) { _, start, _ in
