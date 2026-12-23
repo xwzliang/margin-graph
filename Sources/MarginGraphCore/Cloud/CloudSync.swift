@@ -111,6 +111,10 @@ actor CloudSync {
     private var running = false
     private let stateURL: URL
     nonisolated var storage: URL { stateURL.deletingLastPathComponent() }
+    /// Snapshot of previously persisted subscriptions and verified items loaded
+    /// synchronously from disk so shelf sync icons stay accurate before the
+    /// first background sync finishes.
+    nonisolated let cachedOverview: CloudOverview
 
     init(library: CloudLibrary, transport: any CloudTransport) throws {
         var library = library
@@ -121,6 +125,15 @@ actor CloudSync {
         let saved = FileManager.default.fileExists(atPath: url.path)
             ? try JSONDecoder().decode(Subscriptions.self, from: Data(contentsOf: url)) : Subscriptions()
         state = saved
+        let cachedActive = CloudOverview.expand(saved.selected, in: saved.remote, skipping: saved.excluded)
+            .union(saved.verified.subtracting(saved.excluded))
+        cachedOverview = CloudOverview(
+            remote: saved.remote,
+            selected: saved.selected,
+            active: cachedActive,
+            verified: saved.verified,
+            downloaded: saved.downloaded
+        )
         library.references = saved.references
         self.library = library
     }

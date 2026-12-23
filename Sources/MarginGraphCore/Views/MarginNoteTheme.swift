@@ -619,3 +619,44 @@ public struct AppSettings: ViewModifier {
             .preferredColorScheme(MarginNoteTheme.testAppearance ?? theme.scheme)
     }
 }
+
+#if os(macOS)
+import ObjectiveC.runtime
+
+public extension NSScrollView {
+    @objc private func mg_setScrollerStyle(_ style: NSScroller.Style) {
+        mg_setScrollerStyle(.overlay)
+    }
+
+    @objc private func mg_tile() {
+        if scrollerStyle != .overlay {
+            mg_setScrollerStyle(.overlay)
+        }
+        mg_tile()
+    }
+
+    private static let installFloatingOverlayOnce: Void = {
+        UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
+        let cls: AnyClass = NSScrollView.self
+        for (orig, repl) in [
+            (#selector(setter: NSScrollView.scrollerStyle), #selector(NSScrollView.mg_setScrollerStyle(_:))),
+            (#selector(NSScrollView.tile), #selector(NSScrollView.mg_tile))
+        ] {
+            guard let m1 = class_getInstanceMethod(cls, orig),
+                  let m2 = class_getInstanceMethod(cls, repl) else { continue }
+            if class_addMethod(cls, orig, method_getImplementation(m2), method_getTypeEncoding(m2)) {
+                class_replaceMethod(cls, repl, method_getImplementation(m1), method_getTypeEncoding(m1))
+            } else {
+                method_exchangeImplementations(m1, m2)
+            }
+        }
+    }()
+
+    /// Forces every NSScrollView in the macOS app (SwiftUI ScrollView, List,
+    /// TextEditor, PDFView, sheets, and popovers) to use floating overlay
+    /// scrollers instead of reserving a permanent legacy scrollbar track.
+    static func installFloatingOverlayScrollers() {
+        _ = installFloatingOverlayOnce
+    }
+}
+#endif

@@ -338,7 +338,7 @@ final class CloudController {
         engine = service
         needsDefault = false
         boundSpace = space
-        overview = CloudOverview()
+        overview = service?.cachedOverview ?? CloudOverview()
         verification?.cancel()
         automation.bind(database: db, storage: service?.storage, persistent: fixture == nil) { [weak self] in
             await self?.run(automatic: true)
@@ -621,8 +621,12 @@ private struct CloudHost: ViewModifier {
     @State private var controller = CloudController()
 
     func body(content: Content) -> some View {
+        let key = "\(db.map { ObjectIdentifier($0) }.debugDescription)-\(paused)-\(libraryName)"
         content.modifier(CloudPresentation(controller: controller))
-            .task(id: "\(db.map { ObjectIdentifier($0) }.debugDescription)-\(paused)-\(libraryName)") {
+            .onChange(of: key, initial: true) { _, _ in
+                controller.attach(database: db, libraryName: libraryName, media: media, image: image, refresh: refresh)
+            }
+            .task(id: key) {
                 controller.attach(database: db, libraryName: libraryName, media: media, image: image, refresh: refresh)
                 guard !paused else { return }
                 await controller.monitor()

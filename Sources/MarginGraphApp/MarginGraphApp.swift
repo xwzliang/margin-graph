@@ -4299,6 +4299,7 @@ struct MarginGraphApp: App {
     }
 
     init() {
+        NSScrollView.installFloatingOverlayScrollers()
         NSApplication.shared.setActivationPolicy(.regular)
     }
 

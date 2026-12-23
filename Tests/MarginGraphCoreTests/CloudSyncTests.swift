@@ -1614,4 +1614,44 @@ extension CloudSyncTests {
         auto.configure(enabled: false, wifiOnly: false)
         auto.watch(false)
     }
+
+    @MainActor
+    func testReattachRestoresVerifiedIconsImmediatelyBeforeBackgroundSync() async throws {
+        let local = try fixture()
+        let space: CloudLibrarySpace = .named("main")
+        let mainServer = MemoryCloud()
+        let server: [CloudLibrarySpace: MemoryCloud] = [.legacyRoot: MemoryCloud(), space: mainServer]
+        let support = try fixture().storage
+
+        let first = controller(local, name: "main", server: server, support: support)
+        let folder = DocumentFolder(name: "Reading")
+        try local.db.insertFolder(folder)
+        var book = try addBook("Synced Book", to: local)
+        book.folderId = folder.id
+        try local.db.insertDocument(book)
+        await first.refreshSpaces()
+        await first.selectSpace(space)
+        let folderID = CloudID(.folder, folder.id)
+        let bookID = CloudID.book(book)
+        await first.run(.select(folderID, nil))
+        XCTAssertTrue(first.overview.active.contains(folderID))
+        XCTAssertTrue(first.overview.verified.contains(folderID))
+        XCTAssertTrue(first.overview.active.contains(bookID))
+        XCTAssertTrue(first.overview.verified.contains(bookID))
+
+        let listsBefore = await mainServer.lists
+        let writesBefore = await mainServer.writes
+
+        // Simulate relaunching the app with a fresh CloudController before any network sync runs.
+        let relaunched = controller(local, name: "main", server: server, support: support)
+        XCTAssertEqual(relaunched.boundSpace, space)
+        XCTAssertTrue(relaunched.overview.active.contains(folderID))
+        XCTAssertTrue(relaunched.overview.verified.contains(folderID))
+        XCTAssertTrue(relaunched.overview.active.contains(bookID))
+        XCTAssertTrue(relaunched.overview.verified.contains(bookID))
+        let listsAfter = await mainServer.lists
+        let writesAfter = await mainServer.writes
+        XCTAssertEqual(listsAfter, listsBefore)
+        XCTAssertEqual(writesAfter, writesBefore)
+    }
 }
