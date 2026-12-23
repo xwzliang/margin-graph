@@ -206,7 +206,9 @@ final class ZettelWorkspaceTests: XCTestCase {
         let last = try store.capture("Another thought")
         XCTAssertFalse(store.loaded)
         XCTAssertTrue(store.notes.isEmpty)
-        XCTAssertNil(store.search("thought"))
+        await store.search("fleeting")?.value
+        XCTAssertEqual(store.notes.map(\.id), [first.id])
+        await store.search("")?.value
         await store.refresh().value
         XCTAssertEqual(store.notes.map(\.id), [last.id, first.id])
         await store.open(first.id)?.value
@@ -737,9 +739,11 @@ final class ZettelWorkspaceTests: XCTestCase {
         let sidebar = try source("MarginGraphCore/Views/MarginNoteSidebar")
         let workspace = try source("MarginGraphCore/Views/Zettel/ZettelWorkspace")
         let editor = try source("MarginGraphCore/Views/Zettel/ZettelEditor")
-        for (name, shortcut) in [("Search", "⌘F"), ("Quick Fleeting Capture", "⇧⌘N"), ("Shortcuts & Workflows", "⌘?")] {
+        for (name, shortcut) in [("Search", "⌘F"), ("Quick Fleeting Capture", "⇧⌘N")] {
             XCTAssertTrue(sidebar.contains(".appTooltip(\"\(name)\", shortcut: \"\(shortcut)\")"))
         }
+        XCTAssertFalse(sidebar.contains("systemName: \"questionmark\""))
+        XCTAssertTrue(sidebar.contains("Help & Feedback"))
         XCTAssertTrue(sidebar.contains(".appTooltip(\"Libraries & Actions\")"))
         XCTAssertFalse(sidebar.contains("Tooltip(tab.rawValue)"))
         XCTAssertFalse(workspace.contains("Tooltip(mode.rawValue)"))
@@ -959,5 +963,42 @@ extension ZettelWorkspaceTests {
         let org = Manuscript(title: project.name, notes: [source, intro], format: .org).text
         XCTAssertTrue(org.hasPrefix("#+title: Fieldwork\n\n* \(source.title)\n\n[cite:@Lee2026, p. 2]"))
         XCTAssertTrue(org.contains("#+begin_quote\nNorth\nSouth\n#+end_quote\n\nA field journal.\n\n* Methods"))
+    }
+
+    func testScopedSubpageSearchAcrossFleetingLiteraturePermanentProjects() async throws {
+        let store = try workspace()
+        let db = store.database
+        let fleeting = ZettelNote(kind: .fleeting, title: "Shared keyword fleeting note example", body: "Alpha fleeting")
+        let lit = ZettelNote(kind: .literature, title: "Shared keyword literature note example", body: "Alpha literature")
+        let perm = ZettelNote(kind: .permanent, title: "Shared keyword permanent note example", body: "Alpha permanent")
+        let proj = ZettelProject(name: "Shared Project")
+        try db.saveZettelProject(proj)
+        let projNote = ZettelNote(kind: .project, title: "Shared keyword project note example", body: "Alpha project", projectId: proj.id)
+        try db.saveZettelNote(fleeting)
+        try db.saveZettelNote(lit)
+        try db.saveZettelNote(perm)
+        try db.saveZettelNote(projNote)
+
+        // Fleeting subpage search only returns fleeting note.
+        store.choose(.fleeting)
+        await store.search("Shared keyword")?.value
+        XCTAssertEqual(store.notes.map(\.id), [fleeting.id])
+
+        // Literature subpage search only returns literature note.
+        store.choose(.literature)
+        await store.search("Shared keyword")?.value
+        XCTAssertEqual(store.results.map(\.note.id), [lit.id])
+
+        // Permanent subpage search respects permanent mode.
+        store.choose(.permanent)
+        await store.search("Shared keyword permanent")?.value
+        XCTAssertEqual(store.notes.map(\.id), [perm.id])
+
+        // Projects list filters projects by name.
+        store.choose(.projects)
+        await store.search("Shared Project")?.value
+        XCTAssertEqual(store.projects.map(\.id), [proj.id])
+        await store.search("Nonexistent")?.value
+        XCTAssertTrue(store.projects.isEmpty)
     }
 }

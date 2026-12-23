@@ -55,6 +55,7 @@ public struct ZettelWorkspace: View {
         get { store.showingGraph }
         nonmutating set { store.showingGraph = newValue }
     }
+    @State private var searchAllNotes = false
     @State private var expanded = true
     @State private var project: ZettelProject?
     @State private var removing: ZettelProject?
@@ -187,15 +188,26 @@ public struct ZettelWorkspace: View {
             if presented {
                 showingGraph = false
                 searchFocused = true
-                if store.globalQuery != searchQuery { store.searchAll(searchQuery) }
+                applyActiveSearch(searchQuery)
             } else {
                 searchFocused = false
+                searchAllNotes = false
                 searchQuery = ""
                 if !store.globalQuery.isEmpty { store.searchAll("") }
+                if !store.query.isEmpty { store.search("") }
             }
         }
         .onChange(of: searchQuery) { _, value in
-            if isSearchPresented { store.searchAll(value) }
+            if isSearchPresented { applyActiveSearch(value) }
+        }
+        .onChange(of: searchAllNotes) { _, _ in
+            if isSearchPresented { applyActiveSearch(searchQuery) }
+        }
+        .onChange(of: store.mode) { _, _ in
+            if isSearchPresented && !searchAllNotes { applyActiveSearch(searchQuery) }
+        }
+        .onChange(of: store.projectID) { _, _ in
+            if isSearchPresented && !searchAllNotes { applyActiveSearch(searchQuery) }
         }
         .alert(deleting?.study == nil ? "Delete this note?" : "Delete this Study card and its links?",
                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -301,8 +313,8 @@ public struct ZettelWorkspace: View {
             HStack(spacing: 2) {
                 ForEach(ZettelMode.allCases, id: \.self) { mode in
                     Button {
-                        if mode != store.mode || isSearchPresented {
-                            isSearchPresented = false
+                        if mode != store.mode || (isSearchPresented && searchAllNotes) {
+                            if searchAllNotes { isSearchPresented = false }
                             store.choose(mode)
                         }
                     } label: {
@@ -337,8 +349,14 @@ public struct ZettelWorkspace: View {
 
     private func headerTools(compact: Bool, condensed: Bool) -> some View {
         HStack(spacing: 0) {
-            ZettelTool("Search All Notes", isSearchPresented ? "magnifyingglass.circle.fill" : "magnifyingglass", shortcut: "⌘F") {
-                isSearchPresented.toggle()
+            ZettelTool("Search All Notes", (isSearchPresented && (searchAllNotes || store.mode == .all)) ? "magnifyingglass.circle.fill" : "magnifyingglass", shortcut: "⌘F") {
+                if isSearchPresented && (searchAllNotes || store.mode == .all) {
+                    isSearchPresented = false
+                } else {
+                    searchAllNotes = true
+                    isSearchPresented = true
+                    searchFocused = true
+                }
             }
             #if os(iOS)
             .keyboardShortcut("f", modifiers: .command)
@@ -401,26 +419,79 @@ public struct ZettelWorkspace: View {
                 }
         } else {
             let folders = store.mode == .projects && store.projectID == nil && !store.searching
-            ContentUnavailableView(folders ? "Select a project" : "Select a note", systemImage: store.mode.icon,
-                                   description: Text(folders ? "Choose a project or start a new one." : "Choose a note or start a new one."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ShelfEmptyState(
+                icon: store.mode.icon,
+                title: folders ? "Select a Project" : "Select a Note",
+                detail: folders ? "Choose a project or start a new one." : "Choose a note or start a new one."
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
+    private func applyActiveSearch(_ value: String) {
+        if searchAllNotes || store.mode == .all {
+            if !store.query.isEmpty { store.search("") }
+            if store.globalQuery != value.trimmingCharacters(in: .whitespacesAndNewlines) {
+                store.searchAll(value)
+            }
+        } else {
+            if !store.globalQuery.isEmpty { store.searchAll("") }
+            if store.query != value {
+                store.search(value)
+            }
+        }
+    }
+
+    private var searchPromptTitle: String {
+        if searchAllNotes || store.mode == .all { return "Search all notes" }
+        if store.mode == .projects {
+            if let id = store.projectID, let name = store.projects.first(where: { $0.id == id })?.name {
+                return "Search \(name)"
+            }
+            return "Search Projects"
+        }
+        return "Search \(store.mode.rawValue)"
+    }
+
+    private var searchAccessibilityLabel: String {
+        if searchAllNotes || store.mode == .all { return "Search all notes" }
+        return "Search \(store.mode.rawValue)"
+    }
+
     private var searchBar: some View {
-        HStack(spacing: 0) {
-            TextField("Search all notes · regex", text: $searchQuery)
+        HStack(spacing: 4) {
+            TextField(searchPromptTitle, text: $searchQuery)
                 .textFieldStyle(.roundedBorder).focused($searchFocused)
-                .accessibilityLabel("Search all notes")
+                .accessibilityLabel(searchAccessibilityLabel)
                 #if os(iOS)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 #endif
+            if store.mode != .all {
+                Button {
+                    searchAllNotes.toggle()
+                    searchFocused = true
+                } label: {
+                    Text(searchAllNotes ? "All" : store.mode.rawValue)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            (searchAllNotes ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.12)),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(searchAllNotes ? Color.accentColor : Color.primary)
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(searchAllNotes ? "Searching all notes. Tap to search \(store.mode.rawValue) only" : "Searching \(store.mode.rawValue). Tap to search all notes")
+            }
             if !searchQuery.isEmpty {
                 ZettelTool("Clear Search", "xmark.circle.fill") { searchQuery = ""; searchFocused = true }
             }
             ZettelTool("Close Search", "xmark", shortcut: "Esc") { isSearchPresented = false }
                 .keyboardShortcut(contextItem == nil && !store.showingActions && store.tag == nil && menu == nil ? .cancelAction : nil)
-        }.padding(.leading, 12)
+        }.padding(.leading, 12).padding(.vertical, 4)
             .onAppear { searchFocused = true }
     }
 

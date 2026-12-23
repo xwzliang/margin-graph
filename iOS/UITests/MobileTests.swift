@@ -8021,7 +8021,7 @@ extension MobileTests {
       let controls = [app.buttons["Search library"].firstMatch, app.buttons["Quick Fleeting Capture"],
                       document, study, app.buttons["library-Notes"],
                       app.buttons["library-Review"], app.buttons["library-Reference"],
-                      app.buttons["Library help"], app.buttons["Library options"].firstMatch]
+                      app.buttons["Library options"].firstMatch]
       // SwiftUI menu wrappers can report no hit point on iPad. Exercise both
       // menus at their measured centers and check the resulting actions below.
       for control in controls.dropLast() + [book, app.buttons["Select"].firstMatch] {
@@ -14962,5 +14962,57 @@ extension MobileTests {
     Thread.sleep(forTimeInterval: 1.0)
     XCTAssertTrue(book.exists && book.isHittable)
     XCTAssertFalse(app.navigationBars.buttons["Bookshelf"].exists, "Phantom navigation bar must not flash on back")
+  }
+
+  func testUnifiedMainPagesAndContextualSidebarSearch() {
+    continueAfterFailure = false
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    XCUIDevice.shared.orientation = pad ? .landscapeLeft : .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-isolatedStudyTest", "-emptyShelf", "-TestAppearance", "light"]
+    app.launch()
+
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+
+    // 1) Document empty state + Help consolidated into the ••• menu (no standalone ? rail button)
+    XCTAssertTrue(app.staticTexts["No Documents"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["Library help"].exists, "Standalone ? rail button should live inside ••• menu")
+    capture("01_Document")
+
+    // 2) Study empty state + contextual sidebar search
+    app.buttons["library-Study"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["No Study Notebooks"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["New Notebook"].exists)
+    capture("02_Study")
+    app.buttons["Search library"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search Study"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    app.buttons["Search library"].firstMatch.tap()
+
+    // 3) Notes empty state + contextual sidebar search across Fleeting and Literature
+    app.buttons["library-Notes"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Fleeting"].firstMatch.waitForExistence(timeout: 6))
+    capture("03_Notes")
+    app.buttons["Search library"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search Fleeting"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    app.buttons["Literature"].firstMatch.tap()
+    XCTAssertTrue(app.textFields["Search Literature"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    capture("03b_Notes_Literature_Search")
+    app.buttons["Close Search"].firstMatch.tap()
+
+    // 4) Review empty state (defaults to Custom Decks filter)
+    app.buttons["library-Review"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["No custom decks"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["New Deck"].exists)
+    capture("04_Review")
+
+    // 5) Reference empty state
+    app.buttons["library-Reference"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["No bibliography open"].waitForExistence(timeout: 6))
+    capture("05_Reference")
   }
 }

@@ -329,7 +329,8 @@ struct Bookshelf: View {
   let short: Bool
   let manageLibraries: () -> Void
   let openTopic: (_ id: UUID, _ study: Bool) -> Void
-  @State private var finding = false
+  @Binding var finding: Bool
+  @FocusState private var searchFocused: Bool
   @State private var dropTargeted = false
   private func navigate(_ id: UUID?) {
     current = id
@@ -699,11 +700,36 @@ struct Bookshelf: View {
         Divider()
       }
       if finding {
-        HStack {
-          Image(systemName: "magnifyingglass")
+        HStack(spacing: 8) {
+          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
           TextField("Search all folders and books", text: $query)
+            .textFieldStyle(.plain)
+            .focused($searchFocused)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .onSubmit { searchFocused = false }
+          if !query.isEmpty {
+            Button { query = "" } label: {
+              Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Clear search")
+          }
           Button("Cancel") { query = ""; finding = false }
-        }.padding(.horizontal, 24).frame(minHeight: 44)
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(MarginNoteTheme.headerBarBackground)
+        .onAppear { searchFocused = true }
+        .onDisappear { query = ""; searchFocused = false }
+        Divider()
       }
       if let folder, !selecting && !wide {
         Button("Up one level", systemImage: "arrow.up") { navigate(tree.parent(folder.id)) }

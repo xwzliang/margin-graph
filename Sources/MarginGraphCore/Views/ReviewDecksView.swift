@@ -181,21 +181,20 @@ struct ReviewBrowser<Tools: View>: View {
                 filter = next
             }
         } tile: { tile($0) } empty: {
-            VStack(spacing: 12) {
-                Image(systemName: "rectangle.stack").font(.system(size: 44))
-                Text(emptyTitle).font(.headline).foregroundStyle(Color.primary)
-                Group {
-                    if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("Try another deck name or clear the search.")
-                    } else if filter == .due {
-                        Text("Choose All to review cards early.")
-                    } else if filter == .notebooks {
-                        Text("Add a card in Study to see its notebook here.")
-                    } else {
-                        Text("Choose New to build a deck from your Study cards.")
-                    }
-                }.font(.callout).multilineTextAlignment(.center)
-            }.foregroundStyle(.secondary).padding(.horizontal).frame(maxWidth: .infinity, minHeight: 220)
+            let detail: String = if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                "Try another deck name or clear the search."
+            } else if filter == .due {
+                "Choose All to review cards early."
+            } else if filter == .notebooks {
+                "Add a card in Study to see its notebook here."
+            } else {
+                "Choose New to build a deck from your Study cards."
+            }
+            ShelfEmptyState(icon: "rectangle.stack", title: emptyTitle, detail: detail) {
+                if items.isEmpty && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (filter == .all || filter == .custom) {
+                    ShelfEmptyButton(title: "New Deck", prominent: true, action: create)
+                }
+            }
         } batch: {
             ShelfSelectionBar(shown: shown, selected: $selected, label: "Delete selected decks") {
                 removal = Removal(decks: customDecks.filter { selected.contains($0.id) },

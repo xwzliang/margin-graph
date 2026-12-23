@@ -294,11 +294,14 @@ struct NotebookBrowser<Artwork: View, Tools: View>: View {
             }
         } tile: { tile($0) } empty: {
             let empty = topics.isEmpty
-            VStack(spacing: 16) {
-                Image(systemName: "square.grid.2x2").font(.system(size: 48))
-                Text(filter == .backups ? "No Backups Found" : (empty ? "No Study Notebooks" : "No Notebooks Found")).font(.headline)
-                if empty { Button("New Notebook", action: create).buttonStyle(.borderedProminent) }
-            }.foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 210)
+            ShelfEmptyState(
+                icon: "square.grid.2x2",
+                title: filter == .backups ? "No Backups Found" : (empty ? "No Study Notebooks" : "No Notebooks Found")
+            ) {
+                if empty {
+                    ShelfEmptyButton(title: "New Notebook", prominent: true, action: create)
+                }
+            }
         } batch: { batch(Set(results.map(\.id))) } tools: { tools() }
         .onChange(of: Catalog(documents: documents, database: database.map(ObjectIdentifier.init)), initial: true) { _, _ in
             lookup = NotebookCoverLookup(documents: documents, database: database)

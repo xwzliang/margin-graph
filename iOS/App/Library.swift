@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 // The schedule preview belongs to the same accessible button as its grade.
 struct ShelfButtonStyle: ButtonStyle {
   enum Kind { case standard, small, prominent, link }
-  static let blue = Color(red: 0.2, green: 0.39, blue: 1)
+  static let blue = MarginNoteTheme.Toolbar.selection
   var kind: Kind = .standard
   var interval: String?
   var compact = false
@@ -1200,10 +1200,19 @@ struct Shelf: View {
     let caption = bottomBarWidth.map { Self.bottomBarCaption(width: $0, preferred: preferredCaption) }
     let layout = wide ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
     return layout {
-      NavigationLink { LibrarySearch(switching: $switching) } label: {
+      Button {
+        withAnimation(.easeInOut(duration: 0.15)) {
+          searchingShelf.toggle()
+        }
+      } label: {
         Image(systemName: "magnifyingglass").font(.system(size: 17))
+          .foregroundStyle(searchingShelf ? MarginNoteTheme.sidebarActiveIndicator : MarginNoteTheme.sidebarTextInactive)
           .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-      }.frame(width: wide ? nil : 44).accessibilityLabel("Search library").padding(.top, wide && !short ? 28 : 0)
+      }
+      .buttonStyle(.plain)
+      .frame(width: wide ? nil : 44)
+      .accessibilityLabel("Search library")
+      .padding(.top, wide && !short ? 28 : 0)
       if wide { captureButton; Spacer(minLength: 0) }
       ForEach(MainNavigationTab.allCases) { item in
         Button { tab = item } label: {
@@ -1221,10 +1230,6 @@ struct Shelf: View {
       if wide {
         Spacer(minLength: 0)
         settingsButton
-        Button { showingHelp = true } label: {
-          Image(systemName: "questionmark").font(.system(size: 16, weight: .bold))
-            .frame(width: 44, height: 44)
-        }.accessibilityLabel("Library help")
         libraries(sidebar: true).accessibilityLabel(tab == .document ? "Library options" : "Libraries")
           .labelStyle(.iconOnly).frame(width: 44, height: 44).padding(.bottom, short ? 0 : 10)
       }
@@ -1351,38 +1356,40 @@ struct Shelf: View {
   }
 
   @State private var filter = ""
+  @State private var searchingShelf = false
   @ViewBuilder private func section(wide: Bool, short: Bool) -> some View {
     switch tab {
     case .document:
       Bookshelf(current: $folder, shelfMenu: $shelfMenu, importBook: importDocument, importedBook: $importedBook, newPDFs: $newPDFs,
-                wide: wide, short: short, manageLibraries: { managingLibraries = true }) { id, study in
+                wide: wide, short: short, manageLibraries: { managingLibraries = true }, openTopic: { id, study in
         guard path.isEmpty else { return }
         if study {
           path.append(ImportedStudy(topic: id))
         } else {
           path.append(OpenedBook(topic: id, scopeToBook: true))
         }
-      }
+      }, finding: $searchingShelf)
     case .study:
-      NotebookShelf(query: $filter, menu: $notebookMenu, create: { creating = "notebook" },
+      NotebookShelf(query: $filter, searching: $searchingShelf, menu: $notebookMenu, create: { creating = "notebook" },
                     open: { path.append($0.id) }) {
         if wide { addMenu(wide: true) }
       }.navigationTitle("Study")
     case .notes:
       if let notes {
-        ZettelNotes(workspace: notes, references: store.bibliographies.quickEntries) { link in
+        ZettelNotes(workspace: notes, searching: $searchingShelf, query: $filter,
+                    references: store.bibliographies.quickEntries) { link in
           guard notes.database === store.db else { return }
           tab = .study
           path = NavigationPath([link])
         }.id(ObjectIdentifier(notes.database))
       }
     case .review:
-      ReviewShelf(query: $filter, menu: $reviewMenu, open: { path.append($0) },
+      ReviewShelf(query: $filter, searching: $searchingShelf, menu: $reviewMenu, open: { path.append($0) },
                   create: { creating = "deck" }, openTopic: { path.append($0) }) {
         if wide { addMenu(wide: true) }
       }.environment(\.reviewWorkspace, notes).navigationTitle("Review")
     case .reference:
-      ReferenceShelf(files: store.bibliographies, query: $filter, wide: wide, short: short)
+      ReferenceShelf(files: store.bibliographies, query: $filter, searchPresented: $searchingShelf, wide: wide, short: short)
         .environmentObject(store.literatureFolder).navigationTitle("Reference")
     }
   }
@@ -1421,7 +1428,10 @@ struct Shelf: View {
               ToolbarItem(placement: .primaryAction) { addMenu(wide: false) }
             }
           }
-          .onChange(of: tab) { _, _ in filter = "" }
+          .onChange(of: tab) { _, _ in
+            searchingShelf = false
+            filter = ""
+          }
       }
       .id(store.library.id)
       .background(MarginNoteTheme.shelfBackground)
@@ -1736,6 +1746,7 @@ private struct ReviewShelf<Tools: View>: View {
   @EnvironmentObject private var store: Store
   @Environment(\.scenePhase) private var phase
   @Binding var query: String
+  @Binding var searching: Bool
   @Binding var menu: ReviewShelfMenu?
   let open: (ReviewShelfDestination) -> Void
   let create: () -> Void
@@ -1748,7 +1759,6 @@ private struct ReviewShelf<Tools: View>: View {
   }
   @State private var snapshot: Snapshot?
   @State private var reviewing: ReviewDeckItem?
-  @State private var searching = false
   @State private var revision = UUID()
 
   var body: some View {
@@ -1815,12 +1825,12 @@ private struct ReviewShelf<Tools: View>: View {
 private struct NotebookShelf<Tools: View>: View {
   @EnvironmentObject private var store: Store
   @Binding var query: String
+  @Binding var searching: Bool
   @Binding var menu: NotebookShelfMenu?
   let create: () -> Void
   let open: (Topic) -> Void
   @ViewBuilder let tools: () -> Tools
   @AppStorage("recentNotebooks") private var recent = true
-  @State private var searching = false
 
   var body: some View {
     NotebookBrowser(topics: store.topics, counts: store.counts, documents: store.books, database: store.db,

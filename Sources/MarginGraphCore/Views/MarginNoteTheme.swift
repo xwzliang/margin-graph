@@ -48,7 +48,7 @@ public struct MarginNoteTheme {
 
     // Navigation Sidebar
     public static let sidebarBackground = Color(red: 0.17, green: 0.18, blue: 0.20) // #2B2D32
-    public static let sidebarActiveIndicator = Color(red: 0.18, green: 0.65, blue: 0.65) // #2EA6A6
+    public static let sidebarActiveIndicator = Color(red: 0.23, green: 0.51, blue: 0.96) // #3B82F6
     public static let sidebarActiveBackground = Color(red: 0.22, green: 0.23, blue: 0.26)
     public static let sidebarTextInactive = Color(white: 0.65)
     public static let sidebarTextActive = Color.white
@@ -88,7 +88,7 @@ public struct MarginNoteTheme {
     enum Notes {
         static let ink = adaptive(0x1F1E1B, 0xF4EFE6)
         static let paper = adaptive(0xFCF9F2, 0x272624)
-        static let teal = adaptive(0x1A6663, 0x83D6CB)
+        static let teal = adaptive(0x1D63C6, 0x7AB8FF)
         static let muted = adaptive(0x655F54, 0xC2B9A9)
     }
 

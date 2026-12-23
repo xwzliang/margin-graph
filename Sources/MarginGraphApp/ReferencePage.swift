@@ -84,7 +84,7 @@ struct ReferencePage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(MarginNoteTheme.shelfBackground)
         .task { workspace.execute { try await workspace.reload() } }
         .onChange(of: workspace.entries) { _, entries in
             if !entries.contains(where: { $0.key == workspace.selectedEntryKey }) { workspace.selectedEntryKey = nil }
@@ -181,6 +181,7 @@ struct ReferencePage: View {
         }
         .padding(.horizontal, ReferenceLayout.headerInset)
         .padding(.bottom, 12)
+        .background(MarginNoteTheme.headerBarBackground)
         .disabled(workspace.busy)
     }
 

@@ -362,6 +362,7 @@ private struct EmptyBibliography: FileDocument {
 struct ReferenceShelf: View {
   @ObservedObject var files: Bibliographies
   @Binding var query: String
+  @Binding var searchPresented: Bool
   let wide: Bool
   let short: Bool
   @EnvironmentObject private var store: Store
@@ -508,6 +509,8 @@ struct ReferenceShelf: View {
     VStack(spacing: 0) {
       if !short || !searching {
         header
+          .padding(.vertical, 6)
+          .background(MarginNoteTheme.headerBarBackground)
         Divider()
       }
       if files.tabs.isEmpty && !showingCitations {
@@ -547,8 +550,19 @@ struct ReferenceShelf: View {
           .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
-    .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.92))
-    .tint(scheme == .dark ? Color(uiColor: .systemBlue) : ShelfButtonStyle.blue)
+    .background(MarginNoteTheme.shelfBackground)
+    .onChange(of: searchPresented) { _, presented in
+      if presented {
+        if files.tabs.isEmpty { showingCitations = true }
+        searching = true
+      } else {
+        query = ""
+        searching = false
+      }
+    }
+    .onChange(of: searching) { _, active in
+      if !active && searchPresented && query.isEmpty { searchPresented = false }
+    }
     .navigationDestination(item: $destination) { route in
       if route.library == store.library.id, let db = store.db,
          let topic = store.topics.first(where: { $0.id == route.topic }) {

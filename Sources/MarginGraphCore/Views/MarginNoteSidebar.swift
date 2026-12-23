@@ -22,7 +22,6 @@ public struct MarginNoteSidebar: View {
 
     @State private var isHoveringSettings = false
     @State private var isHoveringLibraries: Bool = false
-    @State private var isHoveringHelp: Bool = false
 
     public init(
         selectedTab: Binding<MainNavigationTab>,
@@ -109,18 +108,6 @@ public struct MarginNoteSidebar: View {
                 .buttonStyle(.plain)
                 .appTooltip("Settings", shortcut: "⌘,").accessibilityLabel("Settings")
                 .onHover { isHoveringSettings = $0 }
-
-                Button(action: onHelp) {
-                    Image(systemName: "questionmark")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(isHoveringHelp ? MarginNoteTheme.sidebarTextActive : MarginNoteTheme.sidebarTextInactive)
-                        .frame(width: 36, height: 32)
-                        .background(isHoveringHelp ? Color.white.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .appTooltip("Shortcuts & Workflows", shortcut: "⌘?").accessibilityLabel("Library help")
-                .onHover { isHoveringHelp = $0 }
 
                 Button {
                     withAnimation(.easeOut(duration: 0.12)) {

@@ -6417,7 +6417,8 @@ extension StudyTests {
       var body: some View {
         NavigationStack {
           GeometryReader { bounds in
-            ReferenceShelf(files: files, query: $query, wide: bounds.size.width >= 600,
+            ReferenceShelf(files: files, query: $query, searchPresented: .constant(false),
+                           wide: bounds.size.width >= 600,
                            short: bounds.size.height < 500)
           }
         }

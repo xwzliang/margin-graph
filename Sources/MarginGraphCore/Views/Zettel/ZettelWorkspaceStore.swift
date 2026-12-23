@@ -252,7 +252,14 @@ public final class ZettelWorkspaceStore {
                         if isStudy { list.study = try database.studyItems(ids: [savedID.uuidString]).first }
                         else { list.saved = try database.getZettelNote(id: savedID) }
                     }
-                    if scope == .all || scope == nil || projectScope { list.projects = try database.zettelProjects() }
+                    if scope == .all || scope == nil || projectScope {
+                        var projects = try database.zettelProjects()
+                        if scope == nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            let matcher = ZettelSearchMatcher(query: query)
+                            projects = projects.filter { matcher.matches($0.name) }
+                        }
+                        list.projects = projects
+                    }
                     if let scope {
                         let page = try database.notesPage(scope, offset: 0, limit: scope == .quick ? -1 : 64,
                                                           query: query, tag: tag, sort: sort)
@@ -368,7 +375,6 @@ public final class ZettelWorkspaceStore {
 
     @discardableResult
     func search(_ value: String) -> Task<Void, Never>? {
-        guard mode == .permanent || projectID != nil else { return nil }
         query = value
         return refresh(debounce: true)
     }

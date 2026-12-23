@@ -7,11 +7,11 @@ extension EnvironmentValues {
 
 struct ZettelNotes: View {
   let workspace: ZettelWorkspaceStore
+  @Binding var searching: Bool
+  @Binding var query: String
   let references: @MainActor () async -> [BibTeXEntry]
   let openCard: (NotebookLink) -> Void
   @State private var requestedCard: UUID?
-  @State private var searching = false
-  @State private var query = ""
   @State private var picking = false
   @State private var vault = false
 

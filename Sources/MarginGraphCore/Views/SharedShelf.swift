@@ -259,6 +259,73 @@ struct ShelfDropOutline: View {
     }
 }
 
+/// Shared empty-state layout used across Document, Study, Notes, Review, and Reference
+/// so every main tab shares the same icon weight, typography, spacing, and button styles.
+struct ShelfEmptyState<Actions: View>: View {
+    let icon: String
+    let title: String
+    var detail: String? = nil
+    var minHeight: CGFloat = 300
+    @ViewBuilder var actions: () -> Actions
+
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .body) private var detailSize: CGFloat = 13
+    #else
+    private let detailSize: CGFloat = 13
+    #endif
+
+    init(icon: String, title: String, detail: String? = nil, minHeight: CGFloat = 300,
+         @ViewBuilder actions: @escaping () -> Actions = { EmptyView() }) {
+        self.icon = icon
+        self.title = title
+        self.detail = detail
+        self.minHeight = minHeight
+        self.actions = actions
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: icon)
+                .font(.system(size: 48))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            if let detail, !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: detailSize))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 360)
+            }
+            actions()
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, minHeight: minHeight)
+    }
+}
+
+/// Shared prominent/standard action button matching Document shelf's empty-state controls.
+struct ShelfEmptyButton: View {
+    let title: String
+    var prominent: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        let button = Button(title, action: action)
+        #if os(iOS)
+        button.buttonStyle(ShelfButtonStyle(kind: prominent ? .prominent : .standard, compact: true))
+        #else
+        if prominent {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered)
+        }
+        #endif
+    }
+}
+
 struct EmptyDocumentShelf: View {
     let folderName: String?
     let hasParent: Bool
@@ -269,31 +336,18 @@ struct EmptyDocumentShelf: View {
     var onSample: (() -> Void)?
 
     #if os(iOS)
-    @ScaledMetric(relativeTo: .body) private var detailSize: CGFloat = 13
     private let instructions = "This folder is empty. Create a subfolder, use Move to… below a document to move it here, or import a new file."
     #else
-    private let detailSize: CGFloat = 13
     private let instructions = "This folder is empty. Create a subfolder, right-click any document to move it here, or import a new file."
     #endif
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: searching ? "magnifyingglass" : folderName == nil ? "doc.badge.plus" : "folder")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(searching ? "No Documents Found" : folderName ?? "No Documents")
-                .font(.headline).foregroundStyle(.primary)
-            if searching {
-                Text("Try a different title or clear the search.")
-                    .font(.system(size: detailSize)).foregroundStyle(.secondary)
-            } else {
-                if folderName != nil {
-                    Text(instructions)
-                        .font(.system(size: detailSize))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: 360)
-                }
+        ShelfEmptyState(
+            icon: searching ? "magnifyingglass" : folderName == nil ? "doc.badge.plus" : "folder",
+            title: searching ? "No Documents Found" : folderName ?? "No Documents",
+            detail: searching ? "Try a different title or clear the search." : (folderName != nil ? instructions : nil)
+        ) {
+            if !searching {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) { actions }.fixedSize(horizontal: true, vertical: false)
                     VStack(spacing: 4) { actions }
@@ -306,33 +360,18 @@ struct EmptyDocumentShelf: View {
                 #endif
             }
         }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity, minHeight: 300)
     }
 
     @ViewBuilder private var actions: some View {
         if folderName == nil {
-            action("Import Document / Media…", prominent: true, perform: onImport)
-            action("Create Folder", perform: onCreate)
+            ShelfEmptyButton(title: "Import Document / Media…", prominent: true, action: onImport)
+            ShelfEmptyButton(title: "Create Folder", action: onCreate)
         } else {
-            action("New Subfolder", prominent: true, perform: onCreate)
+            ShelfEmptyButton(title: "New Subfolder", prominent: true, action: onCreate)
                 .accessibilityIdentifier("shelf.empty.create")
-            action("Import to Folder…", perform: onImport)
-            action(hasParent ? "Back to Parent Folder" : "Back to All Documents", perform: onBack)
+            ShelfEmptyButton(title: "Import to Folder…", action: onImport)
+            ShelfEmptyButton(title: hasParent ? "Back to Parent Folder" : "Back to All Documents", action: onBack)
         }
-    }
-
-    @ViewBuilder private func action(_ title: String, prominent: Bool = false, perform: @escaping () -> Void) -> some View {
-        let button = Button(title, action: perform)
-        #if os(iOS)
-        button.buttonStyle(ShelfButtonStyle(kind: prominent ? .prominent : .standard, compact: true))
-        #else
-        if prominent {
-            button.buttonStyle(.borderedProminent)
-        } else {
-            button.buttonStyle(.bordered)
-        }
-        #endif
     }
 }
 
@@ -933,29 +972,73 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
         searching.toggle()
     }
 
-    private var header: some View {
-        HStack(spacing: 0) {
-            Button(action: create) { Text("New").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
-                .accessibilityLabel(newLabel)
-            Spacer(minLength: 0)
+    private func header(inlineSort: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button(action: create) {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .semibold))
+                    Text("New").font(.system(size: 13, weight: .medium))
+                }
+                .fixedSize()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                .foregroundStyle(Color.accentColor)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(newLabel)
+            Spacer(minLength: 4)
             Button {
                 typing = false
                 showFilter()
             } label: {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 4) {
-                        Text(filter)
-                        Image(systemName: "arrowtriangle.down.fill").font(.system(size: 8))
-                    }.fixedSize()
-                    Image(systemName: "line.3.horizontal.decrease.circle").hoverHint(filterLabel)
+                    HStack(spacing: 5) {
+                        Text(filter).font(.system(size: 13, weight: .medium))
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                    .foregroundStyle(.primary)
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .foregroundStyle(.primary)
+                        .hoverHint(filterLabel)
                 }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(filterLabel).accessibilityValue(filter)
             .anchorPreference(key: ShelfMenuAnchor.self, value: .bounds) { filtering ? $0 : nil }
-            .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            if inlineSort {
+                if let reviewByTag {
+                    Button {
+                        typing = false
+                        reviewByTag()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "tag").font(.system(size: 12))
+                            Text("Review by Tag").font(.system(size: 13, weight: .medium))
+                        }
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Review by Tag")
+                }
+                Picker(sortLabel, selection: $recent) {
+                    Text("Recent").tag(true)
+                    Text("Name").tag(false)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 136)
+            }
             Button { if selecting { selecting = false; selected.removeAll() } else { selecting = true } } label: {
-                Text(selecting ? "Done" : "Select").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                ShelfHeaderLabel(action: .selection(active: selecting))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             Button { list.toggle() } label: {
                 Image(systemName: list ? "square.grid.2x2" : "list.bullet").font(.system(size: 14))
@@ -1021,49 +1104,59 @@ struct ShelfBrowser<Item: Identifiable, Tile: View, Empty: View, Batch: View, To
     var body: some View {
         GeometryReader { proxy in
             let tight = proxy.size.height < 320 && typing
+            let inlineSort = proxy.size.width >= (reviewByTag == nil ? 640 : 780)
             VStack(spacing: 0) {
                 if !tight {
-                    header.padding(.horizontal, min(24, max(4, (proxy.size.width - 344) / 2)))
-                        #if os(iOS)
-                        // The iPad multitasking control can intercept the filter after rotation.
-                        .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 24 : 0)
-                        #endif
-                }
-                if searching { search.padding(.horizontal, 16) }
-                if !tight {
-                    ZStack {
-                        Picker(sortLabel, selection: $recent) {
-                            Text("Recent").tag(true)
-                            Text("Name").tag(false)
-                        }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
-                        if let reviewByTag {
-                            HStack {
-                                Spacer()
-                                Button {
-                                    typing = false
-                                    reviewByTag()
-                                } label: {
-                                    ViewThatFits(in: .horizontal) {
-                                        Label("Review by Tag", systemImage: "tag").fixedSize()
-                                        Label("Tags", systemImage: "tag").fixedSize()
-                                        Image(systemName: "tag").hoverHint("Review by Tag")
+                    VStack(spacing: 0) {
+                        header(inlineSort: inlineSort)
+                            .padding(.horizontal, min(24, max(8, (proxy.size.width - 344) / 2)))
+                            #if os(iOS)
+                            // The iPad multitasking control can intercept the filter after rotation.
+                            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 20 : 0)
+                            #endif
+                        if searching { search.padding(.horizontal, 16).padding(.bottom, inlineSort ? 8 : 0) }
+                        if !inlineSort {
+                            ZStack {
+                                Picker(sortLabel, selection: $recent) {
+                                    Text("Recent").tag(true)
+                                    Text("Name").tag(false)
+                                }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
+                                if let reviewByTag {
+                                    HStack {
+                                        Spacer()
+                                        Button {
+                                            typing = false
+                                            reviewByTag()
+                                        } label: {
+                                            ViewThatFits(in: .horizontal) {
+                                                Label("Review by Tag", systemImage: "tag").fixedSize()
+                                                Label("Tags", systemImage: "tag").fixedSize()
+                                                Image(systemName: "tag").hoverHint("Review by Tag")
+                                            }
+                                            .font(.system(size: 13, weight: .medium))
+                                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                                        .accessibilityLabel("Review by Tag")
+                                        .frame(maxWidth: max(44, (proxy.size.width - 190) / 2 - 16), alignment: .trailing)
+                                        .padding(.trailing, 8)
                                     }
-                                    .font(.system(size: 13, weight: .medium))
-                                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
-                                .accessibilityLabel("Review by Tag")
-                                .frame(maxWidth: max(44, (proxy.size.width - 190) / 2 - 16), alignment: .trailing)
-                                .padding(.trailing, 8)
                             }
+                            .padding(.top, searching ? 8 : 0).padding(.bottom, reviewByTag == nil ? 10 : 6)
                         }
                     }
-                    .padding(.top, searching ? 8 : 0).padding(.bottom, reviewByTag == nil ? 18 : 6)
+                    .background(MarginNoteTheme.headerBarBackground)
+                    Divider()
+                } else if searching {
+                    search.padding(.horizontal, 16).padding(.vertical, 6)
+                        .background(MarginNoteTheme.headerBarBackground)
                     Divider()
                 }
                 content(results, width: proxy.size.width)
                 if selecting && !tight { batch() }
             }
+            .background(MarginNoteTheme.shelfBackground)
         }
     }
 }

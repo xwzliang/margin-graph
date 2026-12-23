@@ -60,45 +60,17 @@ private struct ReferencePrompt: View {
     let icon: String
     let detail: String
     var showCitations: (() -> Void)?
-    #if os(iOS)
-    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 26
-    @ScaledMetric(relativeTo: .body) private var detailSize: CGFloat = 13
-    #endif
 
     var body: some View {
-        #if os(iOS)
-        // UIKit centers ContentUnavailableView across the whole window. Match
-        // the Mac prompt's top-leading column, including in split windows.
         ScrollView {
-            VStack(spacing: 0) {
-                Image(systemName: icon)
-                    .font(.system(size: 36))
-                    .foregroundStyle(.tertiary)
-                    .frame(height: 44)
-                    .padding(.bottom, 22)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.system(size: titleSize, weight: .bold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(detail)
-                    .font(.system(size: detailSize))
-                    .padding(.top, 10)
+            ShelfEmptyState(icon: icon, title: title, detail: detail) {
                 if let showCitations {
-                    Button("Notebook citations", action: showCitations)
-                        .buttonStyle(ShelfButtonStyle())
-                        .padding(.top, 8)
+                    ShelfEmptyButton(title: "Notebook citations", action: showCitations)
                 }
             }
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(20)
-            .frame(maxWidth: 400)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize)
-        #else
-        ContentUnavailableView(title, systemImage: icon, description: Text(detail))
-        #endif
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
