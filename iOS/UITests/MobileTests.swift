@@ -12124,11 +12124,25 @@ extension MobileTests {
     }
     reading.swipeUp()
     XCTAssertTrue(reading.exists)
+    func pdfScrollFrame() -> CGRect {
+      app.scrollViews.allElementsBoundByIndex
+        .map(\.frame)
+        .max(by: { $0.height < $1.height }) ?? .zero
+    }
+    let hiddenScrollFrame = pdfScrollFrame()
     tapPage()
     XCTAssertTrue(options.waitForExistence(timeout: 5))
     XCTAssertTrue(tab.exists)
     XCTAssertEqual(tab.frame.height, 32, accuracy: 0.5)
-    if tablet { XCTAssertEqual(options.frame.minY, app.frame.minY, accuracy: 1) }
+    if tablet { XCTAssertEqual(options.frame.minY, app.frame.minY + 12, accuracy: 1) }
+    // Overlaid controls in Document Only must not push down or resize the PDF scroll surface.
+    let revealedPane = app.otherElements["document.pane"].firstMatch
+    XCTAssertEqual(revealedPane.frame.minY, app.frame.minY, accuracy: 1)
+    XCTAssertEqual(revealedPane.frame.maxY, app.frame.maxY, accuracy: 1)
+    let revealedScrollFrame = pdfScrollFrame()
+    XCTAssertEqual(revealedScrollFrame.minY, hiddenScrollFrame.minY, accuracy: 1)
+    XCTAssertEqual(revealedScrollFrame.height, hiddenScrollFrame.height, accuracy: 1)
+    capture("Document Only Controls Overlay")
     let page = tab.value as? String
     tapPage()
     XCTAssertTrue(reading.waitForExistence(timeout: 5))

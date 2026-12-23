@@ -722,7 +722,7 @@ private struct CloudSyncStatus: View {
                 let item = progress.currentItem.isEmpty ? "" : " · " + progress.currentItem
                 Text(phase + count + item).monospacedDigit().lineLimit(1).truncationMode(.tail)
                 ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total)))
-                    .progressViewStyle(.linear).tint(MarginNoteTheme.Notes.teal)
+                    .progressViewStyle(.linear).tint(Color.accentColor)
                     .controlSize(.small).accessibilityLabel("Sync progress")
             } else if let last = controller.lastSync {
                 Label("Last sync \(last.formatted(date: .abbreviated, time: .shortened))", systemImage: "clock").lineLimit(1)

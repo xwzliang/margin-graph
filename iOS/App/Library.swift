@@ -70,7 +70,7 @@ struct MobileApp: App {
   }
 
   private func root(_ window: NotebookWindow?) -> some View {
-    Shelf(window: window).environmentObject(store).tint(MarginNoteTheme.Notes.teal)
+    Shelf(window: window).environmentObject(store)
       .persistentSystemOverlays(.hidden)
       .task {
         if store.db == nil { store.start() }

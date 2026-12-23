@@ -1971,7 +1971,7 @@ struct Reader: View {
       || search || voiceOverEnabled || options != nil || paneMenu != nil
   }
 
-  private func workspace(horizontalSafeArea: EdgeInsets) -> some View {
+  private func workspace(safeArea: EdgeInsets) -> some View {
     @Bindable var filter = mapSearch
     let matches = filter.matches(in: displayed)
     return NotebookWorkspace(mode: $mode, hasSource: pages.book != nil, findingText: $findingText, editingPage: jump,
@@ -1983,9 +1983,11 @@ struct Reader: View {
                       showNarrow: initialStudySplit ?? (initialViewMode == .split), menuAnchor: menuAnchor, panel: workspacePanel) { wide, layout in
       let documentOnly = layout.viewMode == .document
       let showControls = !documentOnly || needsDocumentControls
-      let barLeading = documentOnly ? horizontalSafeArea.leading : 0
-      let barTrailing = documentOnly ? horizontalSafeArea.trailing : 0
-      VStack(spacing: 0) {
+      let barLeading = documentOnly ? safeArea.leading : 0
+      let barTrailing = documentOnly ? safeArea.trailing : 0
+      let barTop = (documentOnly && UIDevice.current.userInterfaceIdiom != .pad) ? safeArea.top : 0
+      let hasOverlayChrome = documentOnly && (showControls || ink != nil || (search && pages.view.document != nil))
+      let topBars = VStack(spacing: 0) {
         if let ink, let book = pages.book {
           InkToolbar(session: ink, book: book, library: store.library, db: db, split: layout.both, finish: finishInk)
             .padding(.leading, barLeading).padding(.trailing, barTrailing)
@@ -2002,6 +2004,11 @@ struct Reader: View {
           documentTabs.disabled(ink != nil)
             .padding(.leading, barLeading).padding(.trailing, barTrailing)
         }
+      }
+      VStack(spacing: 0) {
+        if !documentOnly {
+          topBars
+        }
         reader(wide: wide, split: layout.both, showsControls: showControls)
           .background {
             if pages.view.document != nil, UIDevice.current.userInterfaceIdiom == .pad {
@@ -2017,6 +2024,14 @@ struct Reader: View {
             if paneMenu == .appearance, let appearancePreview {
               BookLayoutPreview(edition: appearancePreview, original: pages.view, position: appearancePosition)
                 .allowsHitTesting(false)
+            }
+          }
+          .overlay(alignment: .top) {
+            if hasOverlayChrome {
+              topBars
+                .padding(.top, barTop)
+                .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : MarginNoteTheme.headerBarBackground)
+                .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
             }
           }
       }
@@ -2217,17 +2232,17 @@ struct Reader: View {
     GeometryReader { bounds in
       let current = mode == "Automatic"
         ? PaneSplit.initialMode(size: bounds.size, hasSource: pages.book != nil) : mode
-      // Let paper reach the edges. Keep visible phone tools below the sensor
-      // housing and respect horizontal cutouts and the software keyboard.
-      let edgeToEdge = UIDevice.current.userInterfaceIdiom == .pad
-        || (current == "Read" && !needsDocumentControls)
+      // Let paper reach the edges. In Document Only mode keep the full-screen
+      // container invariant and overlay top controls so revealing/hiding the
+      // toolbar never pushes or shifts the document.
       let fullBleedDocument = current == "Read"
+      let edgeToEdge = UIDevice.current.userInterfaceIdiom == .pad || fullBleedDocument
       let ignoredEdges: Edge.Set = fullBleedDocument
-        ? (edgeToEdge ? .all : [.bottom, .horizontal])
+        ? .all
         : (edgeToEdge ? .vertical : .bottom)
       Group {
         if loadedTopic == topic.id {
-          workspace(horizontalSafeArea: bounds.safeAreaInsets)
+          workspace(safeArea: bounds.safeAreaInsets)
         } else {
           ProgressView("Opening notebook…")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
