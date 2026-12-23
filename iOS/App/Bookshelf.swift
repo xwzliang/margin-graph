@@ -362,6 +362,16 @@ struct Bookshelf: View {
     return request.books.map(CloudID.book).filter { cloud.isSynced($0) }
   }
 
+  private func deleteMessage(for request: ShelfDeletion) -> String {
+    let syncedCount = syncedBookIDs(in: request).count
+    guard syncedCount > 0 else { return request.message }
+    let service = cloud?.serviceName ?? "the cloud"
+    let subject = syncedCount == 1 && request.books.count == 1
+      ? "“\(request.books[0].title)” is synced with \(service)."
+      : "\(syncedCount == 1 ? "1 selected document is" : "\(syncedCount) selected documents are") synced with \(service)."
+    return "\(subject)\n\nDelete Locally Only removes it from this device and stops syncing it here. Delete Locally and from Cloud removes it from this device and \(service)."
+  }
+
   private func confirmRemoval(_ request: ShelfDeletion, alsoDeleteFromCloud: Bool = false) {
     guard let db = store.db, !store.busy else { return }
     let folder = current
@@ -858,16 +868,7 @@ struct Bookshelf: View {
         Button("Cancel", role: .cancel) {}
       }
     } message: { request in
-      let syncedCount = syncedBookIDs(in: request).count
-      if syncedCount > 0 {
-        let service = cloud.serviceName
-        let subject = syncedCount == 1 && request.books.count == 1
-          ? "“\(request.books[0].title)” is synced with \(service)."
-          : "\(syncedCount == 1 ? "1 selected document is" : "\(syncedCount) selected documents are") synced with \(service)."
-        Text("\(subject)\n\nDelete Locally Only removes it from this device and stops syncing it here. Delete Locally and from Cloud removes it from this device and \(service).")
-      } else {
-        Text(request.message)
-      }
+      Text(deleteMessage(for: request))
     }
     .onChange(of: importedBook) { _, id in
       guard let id, let book = store.books.first(where: { $0.id == id }) else { return }
