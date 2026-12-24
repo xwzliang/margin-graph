@@ -207,6 +207,18 @@ final class DictionaryTests: XCTestCase {
         reloaded.togglePack(id: ecdictID)
         XCTAssertTrue(reloaded.lookup("test").entries.isEmpty)
 
+        // Custom/downloaded offline packs must appear BEFORE Apple built-in dictionary when both are enabled
+        #if os(macOS)
+        reloaded.useAppleDictionary = true
+        reloaded.togglePack(id: ecdictID)
+        let combined = reloaded.lookup("test")
+        XCTAssertEqual(combined.entries.first?.sourceKind, .ecdict)
+        if combined.hasAppleDefinition {
+            XCTAssertEqual(combined.entries.last?.sourceKind, .appleSystem)
+        }
+        reloaded.togglePack(id: ecdictID)
+        #endif
+
         // Remove deletes file and manifest entry
         reloaded.removePack(id: ecdictID)
         XCTAssertEqual(reloaded.installedPacks.count, 1)

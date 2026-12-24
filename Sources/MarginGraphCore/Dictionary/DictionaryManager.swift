@@ -94,18 +94,6 @@ public final class DictionaryManager: ObservableObject {
         var entries: [DictionaryEntry] = []
         var hasApple = false
 
-        if useAppleDictionary {
-            #if os(macOS)
-            let appleEntries = systemProvider.lookup(term)
-            if !appleEntries.isEmpty {
-                hasApple = true
-                entries.append(contentsOf: appleEntries)
-            }
-            #else
-            hasApple = SystemDictionaryProvider.hasDefinition(for: term)
-            #endif
-        }
-
         let isChinese = DictionaryTextNormalizer.containsChinese(term)
         let orderedPacks = installedPacks
             .filter(\.isEnabled)
@@ -117,6 +105,18 @@ public final class DictionaryManager: ObservableObject {
             if let store = store(for: pack) {
                 entries.append(contentsOf: store.lookup(term))
             }
+        }
+
+        if useAppleDictionary {
+            #if os(macOS)
+            let appleEntries = systemProvider.lookup(term)
+            if !appleEntries.isEmpty {
+                hasApple = true
+                entries.append(contentsOf: appleEntries)
+            }
+            #else
+            hasApple = SystemDictionaryProvider.hasDefinition(for: term)
+            #endif
         }
 
         return (entries, hasApple)

@@ -95,16 +95,21 @@ struct PDFSelectionCommands: View {
     enum Arrangement: CaseIterable { case inline, compact, paired, stacked }
     var arrangement: Arrangement = .inline
     var largeTargets = false
+    var documentOnly = false
     var showNoteMenu: (() -> Void)? = nil
     // Include the space between symbols in the touchable button labels.
     private var minimum: CGFloat { largeTargets ? 44 : PDFPassageStyle.buttonHeight }
-    private let height: CGFloat = 44
+    private var height: CGFloat { documentOnly ? 48 : 44 }
     private let spacing: CGFloat = 0
     private let paletteSpacing: CGFloat = 0
-    private var gap: CGFloat { arrangement == .compact ? 0 : PDFPassageStyle.itemSpacing }
-    private var iconWidth: CGFloat { PDFPassageStyle.iconWidth + gap }
-    private var textPadding: CGFloat { PDFPassageStyle.labelPadding + gap / 2 }
-    private var labelSize: CGFloat { largeTargets ? 15 : PDFPassageStyle.fontSize }
+    private var gap: CGFloat { arrangement == .compact ? 0 : (documentOnly ? PDFPassageStyle.itemSpacing + 2 : PDFPassageStyle.itemSpacing) }
+    private var iconWidth: CGFloat { PDFPassageStyle.iconWidth + gap + (documentOnly ? 3 : 0) }
+    private var textPadding: CGFloat { PDFPassageStyle.labelPadding + gap / 2 + (documentOnly ? 1.5 : 0) }
+    private var labelSize: CGFloat { largeTargets ? 15 : (documentOnly ? 13.5 : PDFPassageStyle.fontSize) }
+    private var iconSize: CGFloat { documentOnly ? 14.5 : 12 }
+    private var paletteDotSize: CGFloat { documentOnly ? 15.5 : 13 }
+    private var paletteSlotWidth: CGFloat { documentOnly ? 26 : 20 }
+    private var separatorHeight: CGFloat { documentOnly ? 17 : 14 }
     #else
     private let minimum: CGFloat = 0
     private let height = PDFPassageStyle.buttonHeight
@@ -113,6 +118,10 @@ struct PDFSelectionCommands: View {
     private let iconWidth = PDFPassageStyle.iconWidth
     private let textPadding = PDFPassageStyle.labelPadding
     private let labelSize = PDFPassageStyle.fontSize
+    private let iconSize: CGFloat = 12
+    private let paletteDotSize: CGFloat = 13
+    private let paletteSlotWidth: CGFloat = 20
+    private let separatorHeight: CGFloat = 14
     #endif
     let perform: (PDFSelectionCommand) -> Void
 
@@ -193,9 +202,9 @@ struct PDFSelectionCommands: View {
                     perform(.highlight(index))
                 } label: {
                     Circle().fill(MarginNoteTheme.cardColors(for: index).accent)
-                        .frame(width: 13, height: 13)
+                        .frame(width: paletteDotSize, height: paletteDotSize)
                         .overlay { if selectedColor == index { Circle().stroke(.white, lineWidth: 2) } }
-                        .frame(width: max(20, minimum), height: height)
+                        .frame(width: max(paletteSlotWidth, minimum), height: height)
                         .contentShape(Rectangle())
                 }
                 #if os(macOS)
@@ -209,9 +218,9 @@ struct PDFSelectionCommands: View {
     }
 
     @ViewBuilder private var annotations: some View {
+        iconButton("Look Up", "book", .lookUp).disabled(!hasText)
         iconButton("Add Comment", "text.bubble", .comment)
         iconButton("Add Tag", "tag", .tag)
-        iconButton("Look Up", "book", .lookUp).disabled(!hasText)
         iconButton("Research", "sparkles", .research).disabled(!hasText)
         if selectedColor != nil {
             #if os(iOS)
@@ -237,7 +246,7 @@ struct PDFSelectionCommands: View {
     }
 
     private var separator: some View {
-        Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 14)
+        Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: separatorHeight)
     }
 
     private func textButton(_ name: String, _ action: PDFSelectionCommand) -> some View {
@@ -254,7 +263,7 @@ struct PDFSelectionCommands: View {
 
     private func iconButton(_ name: String, _ icon: String, _ action: PDFSelectionCommand) -> some View {
         Button { perform(action) } label: {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(action == .delete ? Color(red: 0.95, green: 0.40, blue: 0.40) : .white.opacity(0.9))
+            Image(systemName: icon).font(.system(size: iconSize)).foregroundStyle(action == .delete ? Color(red: 0.95, green: 0.40, blue: 0.40) : .white.opacity(0.9))
                 .frame(width: max(iconWidth, minimum), height: height).contentShape(Rectangle())
         }
         .accessibilityLabel(name).hoverHint(name)
@@ -270,36 +279,46 @@ struct PDFEmphasisCommands: View {
     var lookUp: (() -> Void)? = nil
     let research: () -> Void
     let delete: () -> Void
+    #if os(iOS)
+    var documentOnly = false
+    private var fontSize: CGFloat { documentOnly ? 13.5 : PDFPassageStyle.fontSize }
+    private var separatorHeight: CGFloat { documentOnly ? 17 : 14 }
+    private var targetHeight: CGFloat { documentOnly ? 48 : 44 }
+    #else
+    private let fontSize: CGFloat = PDFPassageStyle.fontSize
+    private let separatorHeight: CGFloat = 14
+    private let targetHeight: CGFloat = 44
+    #endif
 
     var body: some View {
         HStack(spacing: 5) {
             if let lookUp {
-                Button(action: lookUp) { Text("Look Up").padding(.horizontal, 4).emphasisButtonTarget() }
+                Button(action: lookUp) { Text("Look Up").padding(.horizontal, 4).emphasisButtonTarget(height: targetHeight) }
                     .disabled(phrase.isEmpty)
                     .accessibilityValue(phrase)
-                Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 14)
+                Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: separatorHeight)
             }
-            Button(action: research) { Text("Research").padding(.horizontal, 4).emphasisButtonTarget() }
+            Button(action: research) { Text("Research").padding(.horizontal, 4).emphasisButtonTarget(height: targetHeight) }
                 .disabled(phrase.isEmpty)
                 .accessibilityValue(phrase)
-            Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 14)
+            Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: separatorHeight)
             Button(action: delete) {
-                Image(systemName: "trash").padding(.horizontal, 4).emphasisButtonTarget(minWidth: 26)
+                Image(systemName: "trash").padding(.horizontal, 4).emphasisButtonTarget(minWidth: 26, height: targetHeight)
             }
             .accessibilityLabel("Delete Emphasis")
             .hoverHint("Delete Emphasis")
         }
-        .font(.system(size: PDFPassageStyle.fontSize, weight: .medium)).foregroundStyle(.white)
+        .font(.system(size: fontSize, weight: .medium)).foregroundStyle(.white)
         .buttonStyle(.plain).fixedSize()
     }
 }
 
 private extension View {
-    @ViewBuilder func emphasisButtonTarget(minWidth: CGFloat? = nil) -> some View {
+    @ViewBuilder func emphasisButtonTarget(minWidth: CGFloat? = nil, height: CGFloat = 44) -> some View {
         #if os(macOS)
         toolbarHitTarget(minWidth: minWidth)
         #else
-        frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        frame(minWidth: 44, minHeight: height).contentShape(Rectangle())
         #endif
     }
 }

@@ -75,6 +75,7 @@ public struct MarginNotePDFContainerView: View {
     @State private var exportPDF = false
     @State private var showMoreOptionsPopover: Bool = false
     @State private var lookupRequest: DictionaryLookupRequest? = nil
+    @State private var dismissToolbarToken: Int = 0
     @State private var showDictionarySettings: Bool = false
     @State private var pdfCanvasOrigin: CGPoint = .zero
     @State private var pdfReplacementHistory: (current: URL, history: PDFDocumentReplacement.History)?
@@ -602,6 +603,7 @@ public struct MarginNotePDFContainerView: View {
                             lookupRequest = DictionaryLookupRequest(term: term, anchorFrame: shifted)
                         }
                     },
+                    dismissToolbarToken: dismissToolbarToken,
                     onPageClick: onPageClick,
                     onScroll: {
                         triggerPageBanner()
@@ -803,11 +805,7 @@ public struct MarginNotePDFContainerView: View {
                         containerWidth: containerGeometry.size.width,
                         containerHeight: containerGeometry.size.height,
                         popoverWidth: 340,
-                        onDismiss: {
-                            withAnimation(.easeInOut(duration: 0.12)) {
-                                lookupRequest = nil
-                            }
-                        }
+                        onDismiss: dismissLookupAndToolbar
                     ) {
                         DictionaryLookupPopoverView(
                             term: lookup.term,
@@ -816,11 +814,7 @@ public struct MarginNotePDFContainerView: View {
                                 lookupRequest = nil
                                 showDictionarySettings = true
                             },
-                            onClose: {
-                                withAnimation(.easeInOut(duration: 0.12)) {
-                                    lookupRequest = nil
-                                }
-                            },
+                            onClose: dismissLookupAndToolbar,
                             onSearchWeb: { query in
                                 lookupRequest = nil
                                 if let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
@@ -1000,6 +994,14 @@ public struct MarginNotePDFContainerView: View {
             }
             DispatchQueue.main.async { perform(destination) }
         }
+    }
+
+    private func dismissLookupAndToolbar() {
+        withAnimation(.easeInOut(duration: 0.12)) {
+            lookupRequest = nil
+        }
+        dismissToolbarToken += 1
+        onSelectCard?(nil)
     }
 
     private func triggerPageBanner() {

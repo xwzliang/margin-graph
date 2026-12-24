@@ -186,6 +186,14 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   private var showingSaved = false
   private var savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)?
   var noteMenu: ((SavedPDFHighlight, CGPoint) -> Void)?
+  var documentOnly = false {
+    didSet {
+      guard oldValue != documentOnly else { return }
+      strip.layer.cornerRadius = documentOnly ? 9 : PDFPassageStyle.radius
+      rows.removeAll()
+      setNeedsLayout()
+    }
+  }
   private var pageBounds: [(PDFPage, CGRect)] = []
   private var isFindMatch = false
   private var perform: ((PDFSelectionCommand) -> Void)?
@@ -556,11 +564,13 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
         PDFEmphasisCommands(phrase: mark.phrase,
                             lookUp: { [weak self] in self?.savedAction?(saved, .lookUp) },
                             research: { [weak self] in self?.savedAction?(saved, .research) },
-                            delete: { [weak self] in self?.savedAction?(saved, .delete) })
+                            delete: { [weak self] in self?.savedAction?(saved, .delete) },
+                            documentOnly: documentOnly)
       } else {
         PDFSelectionCommands(hasTarget: hasSelectedCard || emphasis, canEmphasize: emphasis,
           selectedColor: showingSaved ? saved?.card.colorIndex : nil, hasText: !showingSaved || saved?.text.isEmpty == false,
           deleteLabel: saved?.deleteLabel ?? "Delete Note", arrangement: arrangement, largeTargets: largeTargets,
+          documentOnly: documentOnly,
           showNoteMenu: showingSaved ? { [weak self] in
             guard let self, showingSaved, let saved else { return }
             noteMenu?(saved, CGPoint(x: strip.frame.maxX, y: strip.frame.midY))
@@ -651,8 +661,11 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     if !strip.isDragging && !strip.isDecelerating && strip.contentOffset.x > maxOffset {
       strip.contentOffset.x = maxOffset
     }
-    let body = strip.frame.insetBy(dx: 0, dy: (44 - PDFPassageStyle.pillHeight) / 2)
-    let path = UIBezierPath(roundedRect: body, cornerRadius: PDFPassageStyle.radius)
+    let rowHeight: CGFloat = documentOnly ? 48 : 44
+    let visualPillHeight: CGFloat = documentOnly ? 46 : PDFPassageStyle.pillHeight
+    let cornerRadius: CGFloat = documentOnly ? 9 : PDFPassageStyle.radius
+    let body = strip.frame.insetBy(dx: 0, dy: max(0, (rowHeight - visualPillHeight) / 2))
+    let path = UIBezierPath(roundedRect: body, cornerRadius: cornerRadius)
     if let edge = placement.edge {
       let below = edge == placement.frame.minY
       let y = below ? body.minY : body.maxY

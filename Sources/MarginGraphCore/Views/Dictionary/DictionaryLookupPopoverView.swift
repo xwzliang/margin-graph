@@ -14,6 +14,7 @@ public struct DictionaryLookupPopoverView: View {
     @FocusState private var isSearchFocused: Bool
 
     public let maxBodyHeight: CGFloat
+    public let expanded: Bool
     public let onOpenSettings: () -> Void
     public let onClose: () -> Void
     public var onOpenAppleDictionary: ((String) -> Void)?
@@ -23,6 +24,7 @@ public struct DictionaryLookupPopoverView: View {
         term: String,
         manager: DictionaryManager = .shared,
         maxBodyHeight: CGFloat = 320,
+        expanded: Bool = false,
         onOpenSettings: @escaping () -> Void,
         onClose: @escaping () -> Void,
         onOpenAppleDictionary: ((String) -> Void)? = nil,
@@ -31,6 +33,7 @@ public struct DictionaryLookupPopoverView: View {
         self._manager = ObservedObject(wrappedValue: manager)
         self._queryText = State(initialValue: DictionaryTextNormalizer.normalize(term))
         self.maxBodyHeight = max(120, maxBodyHeight)
+        self.expanded = expanded
         self.onOpenSettings = onOpenSettings
         self.onClose = onClose
         self.onOpenAppleDictionary = onOpenAppleDictionary
@@ -57,14 +60,16 @@ public struct DictionaryLookupPopoverView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
+        let iconSize: CGFloat = expanded ? 14 : 12
+        let buttonSize: CGFloat = expanded ? 28 : 24
+        return HStack(spacing: expanded ? 8 : 6) {
             Image(systemName: "book.closed")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             TextField("Look up word…", text: $queryText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: expanded ? 15 : 13, weight: .medium))
                 .focused($isSearchFocused)
                 .onSubmit {
                     runLookup(queryText)
@@ -76,7 +81,7 @@ public struct DictionaryLookupPopoverView: View {
                     isSearchFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.system(size: expanded ? 14 : 12))
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
@@ -85,9 +90,9 @@ public struct DictionaryLookupPopoverView: View {
 
             Button(action: onOpenSettings) {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 12))
+                    .font(.system(size: iconSize))
                     .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: buttonSize, height: buttonSize)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -96,17 +101,17 @@ public struct DictionaryLookupPopoverView: View {
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: expanded ? 13 : 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: buttonSize, height: buttonSize)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Close")
             .accessibilityLabel("Close lookup popover")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, expanded ? 12 : 10)
+        .padding(.vertical, expanded ? 10 : 8)
     }
 
     @ViewBuilder
@@ -118,15 +123,19 @@ public struct DictionaryLookupPopoverView: View {
                 noResultsView(for: result.normalizedQuery)
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: expanded ? 12 : 10) {
                         if result.usedLemmaFallback, let matched = result.matchedQuery {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.turn.down.right")
-                                    .font(.system(size: 10))
+                                    .font(.system(size: expanded ? 11.5 : 10))
                                 Text("Showing base form “\(matched)”")
-                                    .font(.system(size: 11))
+                                    .font(.system(size: expanded ? 12.5 : 11))
                             }
                             .foregroundStyle(.secondary)
+                        }
+
+                        ForEach(result.entries) { entry in
+                            entryCard(entry)
                         }
 
                         #if os(iOS)
@@ -136,36 +145,32 @@ public struct DictionaryLookupPopoverView: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "character.book.closed.fill")
-                                        .font(.system(size: 14))
+                                        .font(.system(size: expanded ? 16 : 14))
                                         .foregroundStyle(Color.accentColor)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text("Apple Dictionary")
-                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .font(.system(size: expanded ? 14 : 12.5, weight: .semibold))
                                             .foregroundStyle(.primary)
                                         Text("Tap to view definition for “\(result.matchedQuery ?? result.normalizedQuery)”")
-                                            .font(.system(size: 11))
+                                            .font(.system(size: expanded ? 12.5 : 11))
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
                                     Spacer()
                                     Image(systemName: "chevron.right")
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.system(size: expanded ? 12.5 : 11, weight: .semibold))
                                         .foregroundStyle(.tertiary)
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
+                                .padding(.horizontal, expanded ? 12 : 10)
+                                .padding(.vertical, expanded ? 10 : 8)
                                 .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
                         #endif
-
-                        ForEach(result.entries) { entry in
-                            entryCard(entry)
-                        }
                     }
-                    .padding(10)
+                    .padding(expanded ? 12 : 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: maxBodyHeight)
@@ -178,16 +183,24 @@ public struct DictionaryLookupPopoverView: View {
     }
 
     private func entryCard(_ entry: DictionaryEntry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let headwordSize: CGFloat = expanded ? 17.5 : 15
+        let traditionalSize: CGFloat = expanded ? 15 : 13
+        let badgeSize: CGFloat = expanded ? 11 : 10
+        let phoneticSize: CGFloat = expanded ? 14 : 12
+        let tagSize: CGFloat = expanded ? 10.5 : 9.5
+        let defSize: CGFloat = expanded ? 14.5 : 12.5
+        let englishDefSize: CGFloat = expanded ? 12.5 : 11
+
+        return VStack(alignment: .leading, spacing: expanded ? 7 : 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(entry.headword)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: headwordSize, weight: .bold))
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
 
                 if let traditional = entry.traditional, !traditional.isEmpty, traditional != entry.headword {
                     Text("(\(traditional))")
-                        .font(.system(size: 13))
+                        .font(.system(size: traditionalSize))
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
@@ -195,10 +208,10 @@ public struct DictionaryLookupPopoverView: View {
                 Spacer(minLength: 4)
 
                 Text(entry.sourceName)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: badgeSize, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, expanded ? 7 : 6)
+                    .padding(.vertical, expanded ? 2.5 : 2)
                     .background(Color.secondary.opacity(0.12), in: Capsule())
                     .fixedSize(horizontal: true, vertical: false)
 
@@ -211,9 +224,9 @@ public struct DictionaryLookupPopoverView: View {
                     }
                 } label: {
                     Image(systemName: copiedEntryID == entry.id ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: expanded ? 12 : 10.5))
                         .foregroundStyle(copiedEntryID == entry.id ? Color.accentColor : Color.secondary)
-                        .frame(width: 20, height: 20)
+                        .frame(width: expanded ? 24 : 20, height: expanded ? 24 : 20)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -223,7 +236,7 @@ public struct DictionaryLookupPopoverView: View {
 
             if let phonetic = entry.phonetic, !phonetic.isEmpty {
                 Text(entry.sourceKind == .cedict ? phonetic : "/\(phonetic)/")
-                    .font(.system(size: 12))
+                    .font(.system(size: phoneticSize))
                     .foregroundStyle(Color.accentColor)
                     .textSelection(.enabled)
             }
@@ -232,33 +245,33 @@ public struct DictionaryLookupPopoverView: View {
                 HStack(spacing: 4) {
                     ForEach(entry.tags.prefix(5), id: \.self) { tag in
                         Text(tag)
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: tagSize, weight: .semibold))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
+                            .padding(.horizontal, expanded ? 6 : 5)
+                            .padding(.vertical, expanded ? 2 : 1.5)
                             .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: expanded ? 4 : 3) {
                 ForEach(Array(entry.definitions.enumerated()), id: \.offset) { idx, line in
                     if entry.definitions.count > 1 && entry.sourceKind == .cedict {
                         HStack(alignment: .top, spacing: 5) {
                             Text("\(idx + 1).")
-                                .font(.system(size: 11.5))
+                                .font(.system(size: expanded ? 13 : 11.5))
                                 .foregroundStyle(.tertiary)
-                                .frame(minWidth: 14, alignment: .trailing)
+                                .frame(minWidth: expanded ? 16 : 14, alignment: .trailing)
                             Text(line)
-                                .font(.system(size: 12.5))
+                                .font(.system(size: defSize))
                                 .foregroundStyle(.primary)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     } else {
                         Text(line)
-                            .font(.system(size: 12.5))
+                            .font(.system(size: defSize))
                             .foregroundStyle(.primary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -267,10 +280,10 @@ public struct DictionaryLookupPopoverView: View {
             }
 
             if !entry.englishDefinitions.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: expanded ? 3 : 2) {
                     ForEach(Array(entry.englishDefinitions.prefix(3).enumerated()), id: \.offset) { _, line in
                         Text(line)
-                            .font(.system(size: 11))
+                            .font(.system(size: englishDefSize))
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -279,7 +292,7 @@ public struct DictionaryLookupPopoverView: View {
                 .padding(.top, 2)
             }
         }
-        .padding(9)
+        .padding(expanded ? 12 : 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
     }
@@ -327,7 +340,7 @@ public struct DictionaryLookupPopoverView: View {
                     openInMacDictionaryApp(queryText)
                 } label: {
                     Label("Open in Dictionary", systemImage: "arrow.up.right.square")
-                        .font(.system(size: 11))
+                        .font(.system(size: expanded ? 12.5 : 11))
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .buttonStyle(.plain)
@@ -338,7 +351,7 @@ public struct DictionaryLookupPopoverView: View {
                         onOpenAppleDictionary(DictionaryTextNormalizer.normalize(queryText))
                     } label: {
                         Label("Apple Dictionary", systemImage: "character.book.closed")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: expanded ? 13 : 11.5))
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     .buttonStyle(.plain)
@@ -352,18 +365,18 @@ public struct DictionaryLookupPopoverView: View {
             let enabledCount = manager.installedPacks.filter(\.isEnabled).count
             if enabledCount > 0 {
                 Text("\(enabledCount) offline pack\(enabledCount == 1 ? "" : "s")")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: expanded ? 11.5 : 10.5))
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: true, vertical: false)
             } else if let onSearchWeb, !queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button("Search Web") { onSearchWeb(DictionaryTextNormalizer.normalize(queryText)) }
-                    .font(.system(size: 11))
+                    .font(.system(size: expanded ? 12.5 : 11))
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, expanded ? 12 : 10)
+        .padding(.vertical, expanded ? 8 : 6)
     }
 
     private func runLookup(_ raw: String) {

@@ -261,6 +261,7 @@ struct PDFSurface: View {
   var hasNoteAt: ((CGPoint) -> Bool)?
   var anticipate: ((CGPoint) -> Void)?
   var secondaryClick: ((CGPoint) -> Void)?
+  var documentOnly = false
   var selectionAction: ((PDFSelectionCommand) -> Void)?
   let tapped: (CGPoint, Bool) -> Void
   @StateObject private var overlayBox = ReaderPDFOverlayBox()
@@ -272,6 +273,7 @@ struct PDFSurface: View {
         capture: capture, hasSelectedCard: hasSelectedCard, covers: covers,
         savedHighlight: savedHighlight, savedAction: savedAction, noteMenu: noteMenu,
         hasNoteAt: hasNoteAt, anticipate: anticipate, secondaryClick: secondaryClick,
+        documentOnly: documentOnly,
         selectionAction: selectionAction, overlayHost: overlayBox.view, tapped: tapped
       )
       .overlay {
@@ -306,6 +308,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
   var hasNoteAt: ((CGPoint) -> Bool)?
   var anticipate: ((CGPoint) -> Void)?
   var secondaryClick: ((CGPoint) -> Void)?
+  var documentOnly = false
   var selectionAction: ((PDFSelectionCommand) -> Void)?
   let overlayHost: ReaderPDFOverlayHost
   let tapped: (CGPoint, Bool) -> Void
@@ -333,6 +336,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     uiView.attachScrollObserverIfNeeded()
     uiView.selectionBar.grip = grip
     uiView.selectionBar.noteMenu = noteMenu
+    uiView.selectionBar.documentOnly = documentOnly
     uiView.selectionBar.configure(hasSelectedCard: hasSelectedCard, covers: covers, perform: selectionAction,
                                  passage: passage, saved: savedHighlight, savedAction: savedAction)
   }
@@ -4303,6 +4307,19 @@ struct Reader: View {
     }
   }
 
+  private func dismissLookupAndToolbar() {
+    let activeSavedID = pdfToolbarID
+    withAnimation(.easeInOut(duration: 0.12)) {
+      lookupRequest = nil
+    }
+    tappedEmphasis = nil
+    pdfToolbarID = nil
+    pages.view.clearSelection()
+    if let activeSavedID, selected == activeSavedID {
+      selected = nil
+    }
+  }
+
   private func lookupAnchor(for rects: [HighlightRect]) -> CGRect {
     if let pdf = pages.view.document, let last = rects.last, let page = pdf.page(at: last.page) {
       let pageRect = CGRect(x: last.x, y: last.y, width: max(1, last.width), height: max(1, last.height))
@@ -4395,6 +4412,7 @@ struct Reader: View {
                      if hits.count == 1, let id = hits.first { mapPosition.anticipatePassage(id, in: pages.view) }
                    },
                    secondaryClick: { tapPDF(at: $0, secondary: true) },
+                   documentOnly: !split,
                    selectionAction: findingText || ink != nil || pdfNoteMenu != nil ? nil : selectionAction) {
           tapPDF(at: $0, documentOnly: !split, hadSelection: $1)
         }
@@ -4438,29 +4456,27 @@ struct Reader: View {
         .overlay {
           if let lookup = lookupRequest {
             GeometryReader { geo in
+              let isDocumentOnly = !split
               InWindowPopoverContainer(
                 anchorFrame: lookup.anchorFrame,
                 containerWidth: geo.size.width,
                 containerHeight: geo.size.height,
-                popoverWidth: min(340, max(240, geo.size.width - 24)),
-                onDismiss: {
-                  withAnimation(.easeInOut(duration: 0.12)) {
-                    lookupRequest = nil
-                  }
-                }
+                popoverWidth: isDocumentOnly
+                  ? min(440, max(280, geo.size.width - 24))
+                  : min(340, max(240, geo.size.width - 24)),
+                onDismiss: dismissLookupAndToolbar
               ) {
                 DictionaryLookupPopoverView(
                   term: lookup.term,
-                  maxBodyHeight: max(120, min(320, geo.size.height - 180)),
+                  maxBodyHeight: isDocumentOnly
+                    ? max(160, min(460, geo.size.height - 170))
+                    : max(120, min(320, geo.size.height - 180)),
+                  expanded: isDocumentOnly,
                   onOpenSettings: {
                     lookupRequest = nil
                     showDictionarySettings = true
                   },
-                  onClose: {
-                    withAnimation(.easeInOut(duration: 0.12)) {
-                      lookupRequest = nil
-                    }
-                  },
+                  onClose: dismissLookupAndToolbar,
                   onOpenAppleDictionary: { term in
                     appleDictionaryTerm = AppleDictionaryTerm(term: term)
                   },

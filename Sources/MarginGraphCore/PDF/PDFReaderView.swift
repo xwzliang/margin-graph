@@ -618,6 +618,7 @@ public struct PDFReaderView: NSViewRepresentable {
     public var onEmphasize: ((UUID, String, [HighlightRect]) -> Void)?
     public var onDeleteEmphasis: ((UUID, String, [HighlightRect]) -> Void)?
     public var onLookUp: ((String, CGRect) -> Void)?
+    public var dismissToolbarToken: Int = 0
     public var onPageClick: (() -> Void)?
     public var onScroll: (() -> Void)?
     public var searchQuery: String = ""
@@ -656,6 +657,7 @@ public struct PDFReaderView: NSViewRepresentable {
         onEmphasize: ((UUID, String, [HighlightRect]) -> Void)? = nil,
         onDeleteEmphasis: ((UUID, String, [HighlightRect]) -> Void)? = nil,
         onLookUp: ((String, CGRect) -> Void)? = nil,
+        dismissToolbarToken: Int = 0,
         onPageClick: (() -> Void)? = nil,
         onScroll: (() -> Void)? = nil
     ) {
@@ -690,6 +692,7 @@ public struct PDFReaderView: NSViewRepresentable {
         self.onEmphasize = onEmphasize
         self.onDeleteEmphasis = onDeleteEmphasis
         self.onLookUp = onLookUp
+        self.dismissToolbarToken = dismissToolbarToken
         self.onPageClick = onPageClick
         self.onScroll = onScroll
     }
@@ -770,6 +773,12 @@ public struct PDFReaderView: NSViewRepresentable {
                            context.coordinator.lastDocument !== view.document
         let selectionChanged = context.coordinator.lastSelectedCardID != selectedCardID
         let toolbarOwnerChanged = context.coordinator.lastToolbarOwner != activeToolbarOwner
+        let didDismissToolbar = context.coordinator.lastDismissToolbarToken != dismissToolbarToken
+
+        if didDismissToolbar {
+            context.coordinator.lastDismissToolbarToken = dismissToolbarToken
+            view.dismissSelectionAndToolbar()
+        }
 
         if cardsChanged {
             context.coordinator.lastCards = cards
@@ -777,11 +786,15 @@ public struct PDFReaderView: NSViewRepresentable {
             context.coordinator.lastSelectedCardID = selectedCardID
             context.coordinator.lastToolbarOwner = activeToolbarOwner
             applyBaseHighlights(to: view, coordinator: context.coordinator)
-            applyActiveSelection(to: view)
+            if !didDismissToolbar {
+                applyActiveSelection(to: view)
+            }
         } else if selectionChanged || toolbarOwnerChanged {
             context.coordinator.lastSelectedCardID = selectedCardID
             context.coordinator.lastToolbarOwner = activeToolbarOwner
-            applyActiveSelection(to: view)
+            if !didDismissToolbar {
+                applyActiveSelection(to: view)
+            }
         }
 
         let isNewJump = (context.coordinator.lastJump != jumpTarget && jumpTarget != nil)
@@ -1064,6 +1077,7 @@ public struct PDFReaderView: NSViewRepresentable {
         var lastCards: [NoteCard] = []
         var lastSelectedCardID: UUID?
         var lastToolbarOwner: ToolbarOwner = .none
+        var lastDismissToolbarToken: Int = 0
         weak var lastDocument: PDFDocument?
         var observer: NSObjectProtocol?
         weak var searchDocument: PDFDocument?
@@ -2447,6 +2461,20 @@ public final class InteractivePDFView: PDFView {
         guard let document else { pendingSelection = nil; return }
         ReaderAnnotations.clear(.pending, .pendingHandle, in: document)
         pendingSelection = nil
+        setNeedsDisplay(bounds)
+    }
+
+    func dismissSelectionAndToolbar() {
+        clearPendingSelection()
+        clearBrackets()
+        clearEmphasisSelectionHighlight()
+        clearHandles()
+        clearSelection()
+        selectedEmphasisPhrase = nil
+        selectedSegmentID = nil
+        selectedCardID = nil
+        targetCardID = nil
+        hideToolbar()
         setNeedsDisplay(bounds)
     }
 
