@@ -233,20 +233,93 @@ struct PDFHistoryControls: View {
     }
 }
 
-/// The reader’s temporary page indicator on Mac, iPhone and iPad.
+/// The reader’s unified translucent page indicator and page-history pill on Mac, iPhone and iPad.
 struct PDFPageBadge: View {
     let page: Int
     let count: Int
+    var trail: PDFPageTrail = PDFPageTrail()
+    var step: ((Bool) -> Void)? = nil
+    var onTapPage: (() -> Void)? = nil
+
+    private var hasHistory: Bool {
+        step != nil && (trail.canGoBack || trail.canGoForward)
+    }
 
     var body: some View {
+        #if os(iOS)
+        let visualHeight: CGFloat = 34
+        let iconWidth: CGFloat = 34
+        #else
+        let visualHeight: CGFloat = 30
+        let iconWidth: CGFloat = 30
+        #endif
+        HStack(spacing: 0) {
+            if hasHistory, let step {
+                historyButton(forward: false, enabled: trail.canGoBack, width: iconWidth, height: visualHeight, step: step)
+                Rectangle()
+                    .fill(Color.white.opacity(0.22))
+                    .frame(width: 0.75, height: 14)
+            }
+
+            if let onTapPage {
+                Button(action: onTapPage) {
+                    pageLabel(height: visualHeight)
+                }
+                .buttonStyle(.plain)
+                .appTooltip("Go to Page", shortcut: "⌘G")
+                .accessibilityIdentifier("pdf.pageBadge")
+                .accessibilityHint("Go to Page")
+            } else {
+                pageLabel(height: visualHeight)
+            }
+
+            if hasHistory, let step {
+                Rectangle()
+                    .fill(Color.white.opacity(0.22))
+                    .frame(width: 0.75, height: 14)
+                historyButton(forward: true, enabled: trail.canGoForward, width: iconWidth, height: visualHeight, step: step)
+            }
+        }
+        .background {
+            Capsule()
+                .fill(MarginNoteTheme.tooltip.opacity(0.82))
+                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
+                .frame(height: visualHeight)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func pageLabel(height: CGFloat) -> some View {
         Text("\(page + 1) / \(count)")
-            .font(.system(size: 13)).monospacedDigit()
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 4.5)
-                .fill(MarginNoteTheme.tooltip.opacity(0.95))
-                .shadow(color: .black.opacity(0.08), radius: 2, y: 1))
+            .font(.system(size: 12.5, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(.white.opacity(0.95))
+            .padding(.horizontal, hasHistory ? 13 : 16)
+            .frame(height: height)
+            #if os(iOS)
+            .frame(minWidth: 44, minHeight: 44)
+            #endif
+            .contentShape(Rectangle())
+    }
+
+    private func historyButton(forward: Bool, enabled: Bool, width: CGFloat, height: CGFloat,
+                               step: @escaping (Bool) -> Void) -> some View {
+        Button { step(forward) } label: {
+            Image(systemName: forward ? "chevron.right" : "chevron.left")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(enabled ? Color.white.opacity(0.95) : Color.white.opacity(0.32))
+                .frame(width: width, height: height)
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                #endif
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(forward ? "Forward in page history" : "Back in page history")
+        .appTooltip(forward ? "Forward in page history" : "Back in page history",
+                    shortcut: forward ? "⌘]" : "⌘[")
     }
 
     static func destination(_ input: String, count: Int) -> Int? {

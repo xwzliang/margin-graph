@@ -160,7 +160,7 @@ public struct TableOfContentsPopoverView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(MarginNoteTheme.Toolbar.selection)
 
-                Text("Table of Contents")
+                Text("Contents")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.primary)
 
@@ -208,12 +208,18 @@ public struct TableOfContentsPopoverView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(colorScheme == .dark ? Color.white.opacity(0.08) : Color(white: 0.95), in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.35), lineWidth: 0.7))
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .background(
+                colorScheme == .dark ? Color.white.opacity(0.08) : MarginNoteTheme.canvasBackground.opacity(0.6),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(MarginNoteTheme.separatorColor, lineWidth: 0.75))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
 
-            Divider()
+            Rectangle()
+                .fill(MarginNoteTheme.separatorColor)
+                .frame(height: 0.5)
+                .padding(.horizontal, 14)
 
             // Content Rows
             if rows.isEmpty {
@@ -230,13 +236,14 @@ public struct TableOfContentsPopoverView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 1) {
-                            ForEach(rows) { row in
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                                 sectionRow(row, current: row.id == current, range: ranges[row.id],
-                                           count: counts[row.id] ?? 0, expanded: expanded)
+                                           count: counts[row.id] ?? 0, expanded: expanded,
+                                           showSeparator: index < rows.count - 1)
                             }
                         }
-                        .padding(6)
+                        .padding(.vertical, 2)
                     }
                     .task(id: trimmed.isEmpty ? current : nil) {
                         // Wait for the unfiltered lazy stack to install its row IDs.
@@ -250,65 +257,100 @@ public struct TableOfContentsPopoverView: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .background(MarginNoteTheme.documentPaper)
     }
 
     private func sectionRow(_ row: FlattenedOutlineRow, current: Bool, range: Range<Int>?,
-                            count: Int, expanded: Set<UUID>) -> some View {
+                            count: Int, expanded: Set<UUID>, showSeparator: Bool) -> some View {
         let blue = MarginNoteTheme.Toolbar.selection
         #if os(iOS)
-        let disclosureWidth: CGFloat = 44
+        let disclosureWidth: CGFloat = 34
         let height: CGFloat = 44
+        let titleSize: CGFloat = 13
+        let badgeSize: CGFloat = 26
         #else
-        let disclosureWidth: CGFloat = 14
-        let height: CGFloat = 18
+        let disclosureWidth: CGFloat = 18
+        let height: CGFloat = 36
+        let titleSize: CGFloat = 12.5
+        let badgeSize: CGFloat = 24
         #endif
 
-        return HStack(spacing: 6) {
-            if row.hasChildren {
-                Button {
-                    manualExpansion = expanded.symmetricDifference([row.id])
-                } label: {
-                    Image(systemName: row.isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
-                        .frame(width: disclosureWidth, height: height).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if row.hasChildren {
+                    Button {
+                        manualExpansion = expanded.symmetricDifference([row.id])
+                    } label: {
+                        Image(systemName: row.isExpanded ? "minus" : "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(current ? blue : Color.primary.opacity(0.85))
+                            .frame(width: disclosureWidth, height: height)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     .appTooltip((row.isExpanded ? "Collapse " : "Expand ") + row.item.title)
                     .disabled(!query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } else {
-                Color.clear.frame(width: disclosureWidth, height: 1).accessibilityHidden(true)
-            }
-            Button { onSelect(row.item) } label: {
-                HStack(alignment: .top, spacing: 6) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.item.title)
-                            .font(.system(size: 12, weight: current ? .bold : .regular))
-                            .foregroundStyle(current ? blue : .primary).lineLimit(1)
-                        if count > 0 {
-                            Text(count == 1 ? "1 note" : "\(count) notes")
-                                .font(.system(size: 10.5)).foregroundStyle(blue)
+                } else {
+                    Circle()
+                        .fill(current ? blue : Color.primary.opacity(0.75))
+                        .frame(width: 3.5, height: 3.5)
+                        .frame(width: disclosureWidth, height: height)
+                        .accessibilityHidden(true)
+                }
+
+                Button { onSelect(row.item) } label: {
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.item.title)
+                                .font(.system(size: titleSize, weight: current ? .semibold : .regular))
+                                .foregroundStyle(current ? blue : Color.primary.opacity(0.88))
+                                .lineLimit(1)
+                            if count > 0 {
+                                Text(count == 1 ? "1 note" : "\(count) notes")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(blue)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        if let page = row.item.pageIndex {
+                            Text("\(page + 1)")
+                                .font(.system(size: 11, weight: current ? .semibold : .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(current ? blue : Color.primary.opacity(0.68))
+                                .padding(.horizontal, 6)
+                                .frame(minWidth: badgeSize, minHeight: badgeSize)
+                                .overlay(
+                                    Capsule()
+                                        .stroke(current ? blue : Color.secondary.opacity(0.5), lineWidth: current ? 1.1 : 0.8)
+                                )
                         }
                     }
-                    Spacer(minLength: 0)
-                    if let page = row.item.pageIndex {
-                        Text("\(page + 1)").font(.system(size: 10.5, weight: current ? .bold : .regular))
-                            .foregroundStyle(current ? blue : .secondary)
-                    }
+                    .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, minHeight: height, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(row.item.pageIndex == nil)
+                .buttonStyle(.plain)
+                .disabled(row.item.pageIndex == nil)
                 .accessibilityLabel(row.item.title)
                 .accessibilityValue(sectionDescription(range: range, count: count))
                 .accessibilityAddTraits(current ? .isSelected : [])
-        }
-        .padding(.leading, CGFloat(min(row.depth, 6)) * 14)
-        .padding(.horizontal, 10)
-        #if os(macOS)
-        .padding(.vertical, 5)
-        #endif
-        .background(current ? blue.opacity(0.10) : (hoveredItemID == row.id ? Color.primary.opacity(0.04) : .clear),
-                    in: RoundedRectangle(cornerRadius: 5))
-        .onHover { hovering in
-            if hovering { hoveredItemID = row.id } else if hoveredItemID == row.id { hoveredItemID = nil }
+            }
+            .padding(.leading, 10 + CGFloat(min(row.depth, 6)) * 18)
+            .padding(.trailing, 14)
+            .background(
+                current
+                    ? blue.opacity(0.08)
+                    : (hoveredItemID == row.id ? Color.primary.opacity(0.035) : Color.clear)
+            )
+            .onHover { hovering in
+                if hovering { hoveredItemID = row.id } else if hoveredItemID == row.id { hoveredItemID = nil }
+            }
+
+            if showSeparator {
+                Rectangle()
+                    .fill(MarginNoteTheme.separatorColor)
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 14)
+            }
         }
     }
 

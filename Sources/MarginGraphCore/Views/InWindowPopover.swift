@@ -113,6 +113,7 @@ public struct InWindowPopoverContainer<Content: View>: View {
     public var popoverWidth: CGFloat
     public var onDismiss: () -> Void
     private var shelfStyle: Bool
+    private var backgroundColor: Color?
     public var content: () -> Content
 
     #if os(macOS)
@@ -126,6 +127,7 @@ public struct InWindowPopoverContainer<Content: View>: View {
         containerHeight: CGFloat? = nil,
         popoverWidth: CGFloat = 310,
         shelfStyle: Bool = false,
+        backgroundColor: Color? = nil,
         onDismiss: @escaping () -> Void,
         @ViewBuilder content: @escaping () -> Content
     ) {
@@ -135,17 +137,18 @@ public struct InWindowPopoverContainer<Content: View>: View {
         self.popoverWidth = popoverWidth
         self.onDismiss = onDismiss
         self.shelfStyle = shelfStyle
+        self.backgroundColor = backgroundColor
         self.content = content
     }
 
     public var body: some View {
         #if os(macOS)
-        let background = Color(NSColor.windowBackgroundColor)
+        let background = backgroundColor ?? Color(NSColor.windowBackgroundColor)
         let border = Color(NSColor.separatorColor)
         #else
-        let background = shelfStyle ? Color(uiColor: UIColor { traits in
+        let background = backgroundColor ?? (shelfStyle ? Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark ? .secondarySystemBackground : UIColor(white: 0.92, alpha: 1)
-        }) : Color(uiColor: .secondarySystemBackground)
+        }) : Color(uiColor: .secondarySystemBackground))
         let border = Color(uiColor: .separator)
         #endif
         let margin: CGFloat = 12

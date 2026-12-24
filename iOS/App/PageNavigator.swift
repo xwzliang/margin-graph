@@ -29,18 +29,14 @@ struct PageNavigator: View {
   var body: some View {
     GeometryReader { geometry in
       ZStack(alignment: .bottom) {
-        let visible = showsControls && (banner || badgeFocused) && !showingPassage && !jumping
+        let hasHistory = pages.trail.canGoBack || pages.trail.canGoForward
+        let visible = showsControls && (banner || badgeFocused || hasHistory) && !showingPassage && !jumping
         if visible {
-          Button { jumping = true } label: {
-            PDFPageBadge(page: pages.page, count: count)
-              .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("pdf.pageBadge")
-          .accessibilityHint("Go to Page")
-          .accessibilityFocused($badgeFocused)
-          .padding(.bottom, 15)
-          .transition(.opacity)
+          PDFPageBadge(page: pages.page, count: count, trail: pages.trail, step: step,
+                       onTapPage: { jumping = true })
+            .accessibilityFocused($badgeFocused)
+            .padding(.bottom, 15)
+            .transition(.opacity)
         }
 
         if jumping {

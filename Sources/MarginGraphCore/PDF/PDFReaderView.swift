@@ -1364,6 +1364,32 @@ public final class InteractivePDFView: PDFView {
     }
 
     private var toolbarHostingView: ToolbarHostingView<AnyView>?
+    private var lastReportedToolbarFrame: CGRect = .null
+
+    private func reportToolbarFrame(_ frameInSelf: CGRect?, isArrowFlipped: Bool) {
+        let globalRect: CGRect
+        if let frameInSelf, let window, let content = window.contentView {
+            let arrow = PDFPassageStyle.arrowHeight
+            let pillInSelf = CGRect(
+                x: frameInSelf.minX,
+                y: frameInSelf.minY + (isArrowFlipped ? arrow : 0),
+                width: frameInSelf.width,
+                height: max(0, frameInSelf.height - arrow)
+            )
+            let inContent = convert(pillInSelf, to: content)
+            let topY = content.isFlipped ? inContent.minY : (content.bounds.height - inContent.maxY)
+            globalRect = CGRect(x: inContent.minX, y: topY, width: inContent.width, height: inContent.height)
+        } else {
+            globalRect = .null
+        }
+        guard globalRect != lastReportedToolbarFrame else { return }
+        lastReportedToolbarFrame = globalRect
+        NotebookDivider.FloatingToolbarOverlay.post(
+            source: "pdf",
+            frame: globalRect,
+            cornerRadius: PDFPassageStyle.radius
+        )
+    }
     private var selectionCursorOverlay: SelectionCursorOverlayView?
     private var paperTintView: PaperTintView?
 
@@ -2002,9 +2028,11 @@ public final class InteractivePDFView: PDFView {
             toolbarHostingView = hosting
             scheduleCursorRectReset()
         }
+        reportToolbarFrame(frame, isArrowFlipped: isArrowFlipped)
     }
 
     func hideToolbar() {
+        reportToolbarFrame(nil, isArrowFlipped: false)
         guard let toolbar = toolbarHostingView, !toolbar.isHidden else { return }
         toolbar.isHidden = true
         scheduleCursorRectReset()
@@ -2068,6 +2096,7 @@ public final class InteractivePDFView: PDFView {
             toolbarHostingView = hosting
             scheduleCursorRectReset()
         }
+        reportToolbarFrame(frame, isArrowFlipped: isArrowFlipped)
     }
 
     func renderEmphasisSelectionHighlight(_ emp: EmphasisHitInfo) {

@@ -262,6 +262,43 @@ public enum NotebookDivider {
             .overlay(shape.stroke(Color.gray.opacity(0.22), lineWidth: 0.75))
     }
 
+    public struct FloatingToolbarCutout: Equatable, Sendable {
+        public let rect: CGRect
+        public let cornerRadius: CGFloat
+        public init(rect: CGRect, cornerRadius: CGFloat) {
+            self.rect = rect
+            self.cornerRadius = cornerRadius
+        }
+    }
+
+    public struct FloatingToolbarCutoutShape: Shape {
+        public let cutouts: [FloatingToolbarCutout]
+        public init(cutouts: [FloatingToolbarCutout]) {
+            self.cutouts = cutouts
+        }
+        public func path(in rect: CGRect) -> Path {
+            var path = Path(rect.insetBy(dx: -16, dy: -16))
+            for cutout in cutouts where !cutout.rect.isNull && !cutout.rect.isEmpty {
+                path.addRoundedRect(
+                    in: cutout.rect,
+                    cornerSize: CGSize(width: cutout.cornerRadius, height: cutout.cornerRadius)
+                )
+            }
+            return path
+        }
+    }
+
+    public enum FloatingToolbarOverlay {
+        public static let frameDidChange = Notification.Name("MarginGraph.floatingToolbarFrameDidChange")
+        public static func post(source: String, frame: CGRect, cornerRadius: CGFloat = 10) {
+            NotificationCenter.default.post(
+                name: frameDidChange,
+                object: nil,
+                userInfo: ["source": source, "frame": frame, "radius": cornerRadius]
+            )
+        }
+    }
+
     @MainActor public static func pill<Leading: View, Trailing: View>(
         @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing
     ) -> some View {

@@ -117,6 +117,7 @@ private struct PaneHandle: View {
   let tabs: Anchor<CGPoint>?
   @Binding var gripFrame: CGRect
   @Binding var fraction: Double
+  @State private var toolbarCutouts: [String: NotebookDivider.FloatingToolbarCutout] = [:]
   let hideDocument: () -> Void
   let hideCards: () -> Void
   @GestureState private var translation: CGFloat?
@@ -204,13 +205,32 @@ private struct PaneHandle: View {
         if let y {
           // Measure the settled hit area. Only the inner preview moves
           // while dragging, so neither pane observes the live translation.
+          let localCutouts: [NotebookDivider.FloatingToolbarCutout] = gripFrame.isNull ? [] : toolbarCutouts.values.map {
+            NotebookDivider.FloatingToolbarCutout(
+              rect: $0.rect.offsetBy(dx: -gripFrame.minX, dy: -gripFrame.minY),
+              cornerRadius: $0.cornerRadius
+            )
+          }
+          let gripMask = NotebookDivider.FloatingToolbarCutoutShape(cutouts: localCutouts)
           grip.offset(x: across ? preview : 0, y: across ? 0 : preview)
             .frame(width: 2 * NotebookDivider.reach, height: NotebookDivider.touchSize)
+            .mask { gripMask.fill(style: FillStyle(eoFill: true)) }
+            .contentShape(gripMask, eoFill: true)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gripFrame = $0 }
             .offset(x: x - NotebookDivider.reach, y: y - NotebookDivider.touchSize / 2)
         } else {
           Color.clear.allowsHitTesting(false).onAppear { gripFrame = .null }
         }
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NotebookDivider.FloatingToolbarOverlay.frameDidChange)) { note in
+      guard let source = note.userInfo?["source"] as? String,
+            let frame = note.userInfo?["frame"] as? CGRect else { return }
+      let radius = (note.userInfo?["radius"] as? CGFloat) ?? 10
+      if frame.isNull || frame.isEmpty {
+        toolbarCutouts.removeValue(forKey: source)
+      } else {
+        toolbarCutouts[source] = .init(rect: frame, cornerRadius: radius)
       }
     }
   }

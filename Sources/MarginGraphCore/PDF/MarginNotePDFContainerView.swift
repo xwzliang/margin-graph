@@ -502,6 +502,43 @@ public struct MarginNotePDFContainerView: View {
             }
     }
 
+    @ViewBuilder
+    private var pageIndicatorOverlay: some View {
+        let trail = history.trail(for: manager)
+        if showsReaderControls && (showPageBanner || trail.canGoBack || trail.canGoForward) {
+            let totalCount = max(manager.pageCount, totalPageCount)
+            PDFPageBadge(
+                page: currentPageIndex,
+                count: totalCount,
+                trail: trail,
+                step: history.step,
+                onTapPage: {
+                    goToPageText = "\(currentPageIndex + 1)"
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        showGoToPageDialog = true
+                    }
+                }
+            )
+            .padding(.bottom, 24)
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var pageHistoryShortcuts: some View {
+        let shortcutTrail = history.trail(for: manager)
+        HStack {
+            Button("Back in page history") { history.step(forward: false) }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!shortcutTrail.canGoBack)
+            Button("Forward in page history") { history.step(forward: true) }
+                .keyboardShortcut("]", modifiers: .command)
+                .disabled(!shortcutTrail.canGoForward)
+        }
+        .frame(width: 0, height: 0).clipped().opacity(0)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
     public var body: some View {
         GeometryReader { containerGeometry in
             ZStack(alignment: .topLeading) {
@@ -560,32 +597,9 @@ public struct MarginNotePDFContainerView: View {
                 .trackingHistory(history)
                 .background(Color.white)
 
-                // Floating < > Navigation Pill (MarginNote 3 signature)
-                let trail = history.trail(for: manager)
-                if trail.canGoBack || trail.canGoForward {
-                    PDFHistoryControls(trail: trail, step: history.step)
-                        .padding(.leading, 18)
-                        .padding(.bottom, 24)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                pageIndicatorOverlay
                 }
-
-                // Temporary Page Number Banner (shown only while the top toolbar is visible)
-                if showsReaderControls && showPageBanner {
-                    let totalCount = max(manager.pageCount, totalPageCount)
-                    Button {
-                        goToPageText = "\(currentPageIndex + 1)"
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            showGoToPageDialog = true
-                        }
-                    } label: {
-                        PDFPageBadge(page: currentPageIndex, count: totalCount)
-                    }
-                    .buttonStyle(.plain)
-                    .marginNoteTooltip("Go to Page (⌘G)")
-                    .padding(.bottom, 24)
-                    .transition(.opacity)
-                }
-                }
+                .background { pageHistoryShortcuts }
             }
             .frame(width: containerGeometry.size.width, height: containerGeometry.size.height)
             .documentChooser()
@@ -597,6 +611,7 @@ public struct MarginNotePDFContainerView: View {
                         containerWidth: containerGeometry.size.width,
                         containerHeight: containerGeometry.size.height,
                         popoverWidth: 320,
+                        backgroundColor: MarginNoteTheme.documentPaper,
                         onDismiss: {
                             withAnimation(.easeInOut(duration: 0.15)) {
                                 showTableOfContentsPopover = false

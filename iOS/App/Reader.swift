@@ -3451,7 +3451,9 @@ struct Reader: View {
           .buttonStyle(.plain).accessibilityLabel("Close " + panelName)
           .keyboardShortcut(.cancelAction)
         InWindowPopoverContainer(anchorFrame: anchor, containerWidth: document.width,
-                                 containerHeight: document.height, popoverWidth: panelWidth, onDismiss: closeMenu) {
+                                 containerHeight: document.height, popoverWidth: panelWidth,
+                                 backgroundColor: menuAnchor == .contents ? MarginNoteTheme.documentPaper : nil,
+                                 onDismiss: closeMenu) {
           Group {
             if menuAnchor == .documents || menuAnchor == .media {
               DocumentTabPicker(books: books, selected: book.id, availableHeight: min(420, max(0, space - 24)),

@@ -3685,6 +3685,8 @@ struct StudyWorkspaceView: View {
     @State private var bibliographyDocument: Document?
     @State private var mapSearchPanel: MindMapSearchPanel?
     @State private var readerControlsRevealed = false
+    @State private var pillGlobalFrame: CGRect = .null
+    @State private var toolbarCutouts: [String: NotebookDivider.FloatingToolbarCutout] = [:]
     @AppStorage("MarginGraph.showsSplitDocumentTabs") private var showsSplitDocumentTabs = true
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
@@ -3825,6 +3827,13 @@ struct StudyWorkspaceView: View {
                         .offset(x: activeDividerX - 4.5, y: 0)
                         .zIndex(150)
 
+                    let localCutouts: [NotebookDivider.FloatingToolbarCutout] = pillGlobalFrame.isNull ? [] : toolbarCutouts.values.map {
+                        NotebookDivider.FloatingToolbarCutout(
+                            rect: $0.rect.offsetBy(dx: -pillGlobalFrame.minX, dy: -pillGlobalFrame.minY),
+                            cornerRadius: $0.cornerRadius
+                        )
+                    }
+                    let pillMask = NotebookDivider.FloatingToolbarCutoutShape(cutouts: localCutouts)
                     splitDividerPill(
                         totalWidth: totalWidth,
                         currentPDFWidth: currentPDFWidth,
@@ -3832,6 +3841,9 @@ struct StudyWorkspaceView: View {
                         maxPDF: maxPDF
                     )
                     .frame(width: 52, height: 28)
+                    .mask { pillMask.fill(style: FillStyle(eoFill: true)) }
+                    .contentShape(pillMask, eoFill: true)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pillGlobalFrame = $0 }
                     .offset(x: activeDividerX - 26, y: totalHeight * NotebookDivider.heightFraction - 14)
                     .zIndex(300)
                 }
@@ -3852,6 +3864,16 @@ struct StudyWorkspaceView: View {
             readerControlsRevealed = false
         }
         .onChange(of: model.selectedTopicID) { outlineFilter = OutlineFilter() }
+        .onReceive(NotificationCenter.default.publisher(for: NotebookDivider.FloatingToolbarOverlay.frameDidChange)) { note in
+            guard let source = note.userInfo?["source"] as? String,
+                  let frame = note.userInfo?["frame"] as? CGRect else { return }
+            let radius = (note.userInfo?["radius"] as? CGFloat) ?? 10
+            if frame.isNull || frame.isEmpty {
+                toolbarCutouts.removeValue(forKey: source)
+            } else {
+                toolbarCutouts[source] = .init(rect: frame, cornerRadius: radius)
+            }
+        }
         .sheet(item: $model.linkedMindMapCard) { card in
             LinkedMindMapPreview(model: model, destination: card)
         }
@@ -4401,6 +4423,16 @@ struct MarginGraphApp: App {
     init() {
         NSScrollView.installFloatingOverlayScrollers()
         NSApplication.shared.setActivationPolicy(.regular)
+        MainActor.assumeIsolated {
+            BeachballWatchdog.shared.start()
+        }
+    }
+
+    private func updateWatchdogContext() {
+        let doc = model.activeDocument?.title ?? "-"
+        let topic = model.selectedTopic?.title ?? "-"
+        let summary = "tab=\(model.selectedMainTab.rawValue) study=\(model.isInStudyWorkspace) mode=\(model.workspaceMode.rawValue) topic=\(topic) doc=\(doc) db=\(model.activeDatabaseName) loading=\(model.isOpeningDatabase)"
+        BeachballWatchdog.shared.setContext(summary)
     }
 
     var body: some Scene {
@@ -4725,7 +4757,13 @@ struct MarginGraphApp: App {
                     model.handleDeepLink(url)
                 }
             }
+            .onChange(of: model.selectedMainTab) { updateWatchdogContext() }
+            .onChange(of: model.isInStudyWorkspace) { updateWatchdogContext() }
+            .onChange(of: model.workspaceMode) { updateWatchdogContext() }
+            .onChange(of: model.activeDocument?.id) { updateWatchdogContext() }
+            .onChange(of: model.selectedTopic?.id) { updateWatchdogContext() }
             .onAppear {
+                updateWatchdogContext()
                 DispatchQueue.main.async {
                     NSApp.setActivationPolicy(.regular)
                     // The Dock can retain the previous tile after an in-place app update.

@@ -277,6 +277,24 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     }
   }
 
+  private var lastReportedToolbarFrame: CGRect = .null
+
+  private func reportToolbarFrame(_ body: CGRect?) {
+    let globalRect: CGRect
+    if let body, let window, !body.isEmpty, !body.isNull {
+      globalRect = convert(body, to: window)
+    } else {
+      globalRect = .null
+    }
+    guard globalRect != lastReportedToolbarFrame else { return }
+    lastReportedToolbarFrame = globalRect
+    NotebookDivider.FloatingToolbarOverlay.post(
+      source: "pdf",
+      frame: globalRect,
+      cornerRadius: PDFPassageStyle.radius
+    )
+  }
+
   override func didMoveToWindow() {
     super.didMoveToWindow()
     if observedWindow !== window {
@@ -288,6 +306,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       settleTask?.cancel()
       settleTask = nil
       isAdjustingSelection = false
+      reportToolbarFrame(nil)
     }
   }
 
@@ -299,6 +318,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       isAdjustingSelection = true
       strip.isHidden = true
       pill.isHidden = true
+      reportToolbarFrame(nil)
     } else {
       isAdjustingSelection = false
       setNeedsLayout()
@@ -335,6 +355,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       isAdjustingSelection = true
       strip.isHidden = true
       pill.isHidden = true
+      reportToolbarFrame(nil)
       scheduleSelectionSettle()
     }
   }
@@ -431,6 +452,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       isAdjustingSelection = true
       strip.isHidden = true
       pill.isHidden = true
+      reportToolbarFrame(nil)
     }
     refreshSelection(force: false)
     guard !showingSaved, !selectionLines.isEmpty else {
@@ -448,6 +470,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       isAdjustingSelection = true
       strip.isHidden = true
       pill.isHidden = true
+      reportToolbarFrame(nil)
       scheduleSelectionSettle()
     }
   }
@@ -483,6 +506,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       settleTask = nil
       isAdjustingSelection = false
       isHidden = true
+      reportToolbarFrame(nil)
       observations = []
       documentScroll = nil
       return
@@ -556,6 +580,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     if isAdjustingSelection || handleAdjusting {
       strip.isHidden = true
       pill.isHidden = true
+      reportToolbarFrame(nil)
       return
     }
     let visible = pageBounds.compactMap { page, rect -> CGRect? in
@@ -583,6 +608,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     guard var placement = place(size(view)) else {
       strip.isHidden = true
       pill.isHidden = true
+      reportToolbarFrame(nil)
       return
     }
     // Keep the Mac row whenever possible. Multirow actions must fit beside
@@ -628,6 +654,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     pill.path = path.cgPath
     pill.shadowPath = path.cgPath
     pill.isHidden = false
+    reportToolbarFrame(body)
   }
 
   private func drawPassage(_ edit: PassageEmphasisEdit?) {

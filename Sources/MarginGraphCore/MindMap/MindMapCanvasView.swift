@@ -497,6 +497,12 @@ public struct MindMapCanvasView: View {
                 }
                     .id(card.id)
                     .offset(x: origin.x, y: origin.y)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                        NotebookDivider.FloatingToolbarOverlay.post(source: "mindMap", frame: frame, cornerRadius: 8)
+                    }
+                    .onDisappear {
+                        NotebookDivider.FloatingToolbarOverlay.post(source: "mindMap", frame: .null, cornerRadius: 8)
+                    }
                     .zIndex(180)
             }
 
