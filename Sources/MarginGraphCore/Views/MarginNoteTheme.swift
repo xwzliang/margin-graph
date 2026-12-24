@@ -257,7 +257,7 @@ public enum NotebookDivider {
     }
 
     @MainActor public static func surface<S: Shape>(_ shape: S) -> some View {
-        shape.fill(MarginNoteTheme.control.opacity(0.58))
+        shape.fill(MarginNoteTheme.documentPaper.opacity(0.82))
             .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
             .overlay(shape.stroke(Color.gray.opacity(0.22), lineWidth: 0.75))
     }
