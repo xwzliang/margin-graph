@@ -156,6 +156,8 @@ final class CloudController {
     var lastSync: Date? { automation.lastSync }
     @ObservationIgnored private var verification: Task<Void, Never>?
     @ObservationIgnored private var inFlightCovers: [String: Task<Data?, Never>] = [:]
+    @ObservationIgnored private var coverBackfillTask: Task<Void, Never>?
+    @ObservationIgnored var onOpen: ((CloudID) -> Void)?
     @ObservationIgnored private var monitors = Set<UUID>()
     @ObservationIgnored private var overviewTask: Task<Void, Never>?
     @ObservationIgnored private var activeRunTask: Task<Void, Never>?
@@ -378,6 +380,22 @@ final class CloudController {
 
     func isSynced(_ id: CloudID) -> Bool {
         overview.active.contains(id) || syncingItems.contains(id)
+    }
+
+    func openLocal(_ id: CloudID) {
+        guard let onOpen else { return }
+        presented = false
+        onOpen(id)
+    }
+
+    func scheduleCoverBackfill() {
+        guard fixture == nil, coverBackfillTask == nil, let engine = self.engine else { return }
+        coverBackfillTask = Task { [weak self] in
+            defer { self?.coverBackfillTask = nil }
+            let updated = await engine.backfillMissingCovers()
+            guard let self, self.engine === engine, let updated, !Task.isCancelled else { return }
+            self.overview = updated
+        }
     }
 
     func cachedCover(for entry: CloudEntry) -> Data? {
@@ -799,6 +817,7 @@ final class CloudController {
                 }
                 error = nil
                 if result.changed { reload() }
+                scheduleCoverBackfill()
             } catch {
                 guard engine === self.engine else { return }
                 if !Task.isCancelled, !(error is CancellationError) {
@@ -866,6 +885,7 @@ private struct CloudHost: ViewModifier {
     let media: URL?
     let paused: Bool
     let image: @Sendable (String) -> Data?
+    let onOpen: ((CloudID) -> Void)?
     let refresh: (URL?, Set<UUID>) -> Void
     @State private var controller = CloudController()
 
@@ -873,9 +893,11 @@ private struct CloudHost: ViewModifier {
         let key = "\(db.map { ObjectIdentifier($0) }.debugDescription)-\(paused)-\(libraryName)"
         content.modifier(CloudPresentation(controller: controller))
             .onChange(of: key, initial: true) { _, _ in
+                controller.onOpen = onOpen
                 controller.attach(database: db, libraryName: libraryName, media: media, image: image, refresh: refresh)
             }
             .task(id: key) {
+                controller.onOpen = onOpen
                 controller.attach(database: db, libraryName: libraryName, media: media, image: image, refresh: refresh)
                 guard !paused else { return }
                 await controller.monitor()
@@ -886,8 +908,9 @@ private struct CloudHost: ViewModifier {
 public extension View {
     func cloudLibrary(_ database: Database?, libraryName: String, media: URL?, paused: Bool,
                       image: @escaping @Sendable (String) -> Data? = { _ in nil },
+                      onOpen: ((CloudID) -> Void)? = nil,
                       refresh: @escaping (URL?, Set<UUID>) -> Void) -> some View {
-        modifier(CloudHost(db: database, libraryName: libraryName, media: media, paused: paused, image: image, refresh: refresh))
+        modifier(CloudHost(db: database, libraryName: libraryName, media: media, paused: paused, image: image, onOpen: onOpen, refresh: refresh))
     }
 }
 #endif

@@ -1581,6 +1581,23 @@ struct Shelf: View {
         .disabled(store.busy || store.db == nil)
     }
     .quickSwitcher($switching, database: store.db, references: store.bibliographies.quickEntries, perform: quickOpen)
+    .onAppear {
+      store.cloud.onOpen = { id in
+        guard let db = store.db else { return }
+        switch id.kind {
+        case .document:
+          if let book = try? db.allDocuments().first(where: { CloudID.book($0) == id }) {
+            quickOpen(.document(book))
+          }
+        case .notebook:
+          if let topic = try? db.allTopics().first(where: { $0.id == id.uuid }) {
+            quickOpen(.notebook(topic))
+          }
+        default:
+          break
+        }
+      }
+    }
     .environment(\.zettelNavigation, notes.map { workspace in
       ZettelNavigation(database: workspace.database) { destination in
         guard store.db === workspace.database else { return }

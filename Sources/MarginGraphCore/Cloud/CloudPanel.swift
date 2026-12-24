@@ -267,6 +267,9 @@ struct CloudPanel: View {
             }
         }
         .tooltipContainer()
+        .task(id: controller.boundSpace) {
+            controller.scheduleCoverBackfill()
+        }
         .onChange(of: controller.boundSpace) { _, _ in
             confirming = nil
             search = ""
@@ -724,6 +727,12 @@ struct CloudPanel: View {
     }
 
     @ViewBuilder private func actions(_ id: CloudID, active: Bool, local: Bool, downloaded: Bool, file: URL?) -> some View {
+        if local && (id.kind == .document || id.kind == .notebook) && controller.onOpen != nil {
+            Button("Open") { controller.openLocal(id) }
+                .buttonStyle(.borderedProminent)
+                .hoverHint("Open this \(id.kind == .document ? "document" : "notebook")")
+                .cloudTouchTarget("Open this \(id.kind == .document ? "document" : "notebook")")
+        }
         if active {
             Button("Stop Syncing") { Task { await controller.run(.stop(id)) } }
                 .hoverHint("Stop syncing this item and keep both copies")

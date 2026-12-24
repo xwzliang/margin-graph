@@ -4730,7 +4730,22 @@ struct MarginGraphApp: App {
                 return $0.path == path || $0.workingFolderPath == path
             }?.displayName ?? model.activeDatabaseName, media: model.mediaStorage.directoryURL,
                           paused: model.isOpeningDatabase || model.isImportingMarginNote,
-                          image: { [media = model.mediaStorage] in media.loadImage(hash: $0) }) { url, notebooks in
+                          image: { [media = model.mediaStorage] in media.loadImage(hash: $0) },
+                          onOpen: { id in
+                let db = model.database
+                switch id.kind {
+                case .document:
+                    if let book = try? db.allDocuments().first(where: { CloudID.book($0) == id }) {
+                        quickOpen(.document(book))
+                    }
+                case .notebook:
+                    if let topic = try? db.allTopics().first(where: { $0.id == id.uuid }) {
+                        quickOpen(.notebook(topic))
+                    }
+                default:
+                    break
+                }
+            }) { url, notebooks in
                 model.reloadLibraryInBackground()
                 if model.isInStudyWorkspace, let id = model.selectedTopicID, notebooks.contains(id) {
                     model.reloadStudySet()
