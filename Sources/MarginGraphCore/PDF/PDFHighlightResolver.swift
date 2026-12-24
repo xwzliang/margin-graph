@@ -241,7 +241,8 @@ public enum PDFHighlightResolver {
         }
         if let bestLine {
             let b = bestLine.bounds(for: page)
-            let clampedX = min(max(point.x, b.minX + 2), b.maxX - 2)
+            let inset = min(0.5, b.width * 0.25)
+            let clampedX = min(max(point.x, b.minX + inset), b.maxX - inset)
             return CGPoint(x: clampedX, y: b.midY)
         }
         return point
@@ -527,5 +528,51 @@ public enum PDFHighlightResolver {
 
     public static func normalizeExcerptParagraphs(_ rawText: String) -> String {
         ExcerptSegment.normalizedText(rawText)
+    }
+
+    /// Extends a multi-word PDF selection to include an immediately following
+    /// sentence-ending punctuation mark (and optional closing quote) on the
+    /// same physical line when the user's handle drag stops just short of the
+    /// narrow terminal glyph (e.g. a period at the end of a paragraph).
+    public static func includingTrailingSentencePunctuation(_ selection: PDFSelection) -> PDFSelection? {
+        guard let raw = selection.string else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Leave single-word lookups untouched; only snap multi-word passages.
+        guard trimmed.count >= 8, trimmed.contains(where: { $0.isWhitespace }) || trimmed.count >= 16 else {
+            return nil
+        }
+        let terminals: Set<Character> = [".", "!", "?", "。", "！", "？"]
+        let closers: Set<Character> = ["”", "\"", "’", "'", ")", "）", "」", "』", "》"]
+        if let last = trimmed.last, terminals.contains(last) || closers.contains(last) {
+            return nil
+        }
+        let origLines = selection.selectionsByLine()
+        guard !origLines.isEmpty, let probe = selection.copy() as? PDFSelection else { return nil }
+        probe.extend(atEnd: 1)
+        guard let afterOne = probe.string,
+              afterOne.count == raw.count + 1,
+              afterOne.hasPrefix(raw),
+              let punct = afterOne.last,
+              terminals.contains(punct),
+              probe.selectionsByLine().count == origLines.count else {
+            return nil
+        }
+        // Check if a closing quote immediately follows the terminal punctuation on the same line.
+        var extended = probe
+        if let quoteProbe = probe.copy() as? PDFSelection {
+            quoteProbe.extend(atEnd: 1)
+            if let afterTwo = quoteProbe.string,
+               afterTwo.count == afterOne.count + 1,
+               afterTwo.hasPrefix(afterOne),
+               let nextChar = afterTwo.last {
+                if closers.contains(nextChar), quoteProbe.selectionsByLine().count == origLines.count {
+                    extended = quoteProbe
+                } else if !nextChar.isWhitespace && !nextChar.isNewline {
+                    // Mid-token period (e.g. "P.O.V." or "example.com") — do not snap.
+                    return nil
+                }
+            }
+        }
+        return extended
     }
 }

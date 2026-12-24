@@ -37,14 +37,15 @@ public struct TooltipContainerModifier: ViewModifier {
             .overlayPreferenceValue(HoveredTooltip.self) { item in
                 if let item {
                     GeometryReader { geometry in
-                        let button = geometry[item.bounds]
+                        let containerGlobal = geometry.frame(in: .global)
+                        let button = item.globalFrame.offsetBy(dx: -containerGlobal.minX, dy: -containerGlobal.minY)
                         // Reader toolbars host this overlay on the top strip alone.
                         // Paint over the next row, still clamped to the window.
                         let strip = geometry.size.height <= 60
-                        let origin = strip ? geometry.frame(in: .global).minY : 0
+                        let origin = strip ? containerGlobal.minY : 0
                         // An offscreen hosting view has no window. Allow one adjacent row
                         // there, as in a two-row reader toolbar.
-                        let window = NSApp.keyWindow ?? NSApp.mainWindow
+                        let window = NSApp.mainWindow ?? NSApp.keyWindow
                         let height = strip ? (window?.contentView?.bounds.height ?? origin + 2 * geometry.size.height)
                             : geometry.size.height
                         let frame = Self.labelFrame(for: item.text, button: button.offsetBy(dx: 0, dy: origin),
@@ -67,9 +68,9 @@ public extension View {
 }
 
 private struct HoveredTooltip: PreferenceKey {
-    struct Item {
+    struct Item: Equatable {
         let text: String
-        let bounds: Anchor<CGRect>
+        let globalFrame: CGRect
     }
 
     static var defaultValue: Item? { nil }
@@ -80,8 +81,15 @@ private struct HoveredTooltip: PreferenceKey {
 
 extension View {
     func toolbarTooltipAnchor(_ text: String?) -> some View {
-        anchorPreference(key: HoveredTooltip.self, value: .bounds) { bounds in
-            text.map { HoveredTooltip.Item(text: $0, bounds: bounds) }
+        background {
+            if let text {
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: HoveredTooltip.self,
+                        value: HoveredTooltip.Item(text: text, globalFrame: proxy.frame(in: .global))
+                    )
+                }
+            }
         }
     }
 }
@@ -122,7 +130,7 @@ public struct MarginNoteTooltipModifier: ViewModifier {
     }
 
     private var windowBounds: CGRect {
-        if let win = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && !$0.isMiniaturized }) {
+        if let win = NSApp.mainWindow ?? NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && !$0.isMiniaturized }) {
             return CGRect(origin: .zero, size: win.contentView?.bounds.size ?? win.frame.size)
         }
         return .zero
@@ -176,11 +184,16 @@ public struct MarginNoteTooltipModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         let visible = isHovered && !text.isEmpty
-        let button = content.onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.12)) {
-                isHovered = hovering
+        let button = content
+            .onHover { hovering in
+                withAnimation(.easeInOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
             }
-        }
+            .onDisappear { isHovered = false }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+                if isHovered { isHovered = false }
+            }
         if containerWidth != nil {
             button.toolbarTooltipAnchor(visible ? text : nil)
         } else {

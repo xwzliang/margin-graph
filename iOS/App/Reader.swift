@@ -695,6 +695,36 @@ struct PDFNoteHit {
     updatePageSeparators()
   }
 
+  override func buildMenu(with builder: UIMenuBuilder) {
+    super.buildMenu(with: builder)
+    // Suppress the native white iOS edit callout menu (Copy / Select All /
+    // Translate / Share...) because PDFSelectionBar provides our own floating
+    // toolbar; keep `.main` menu bar commands intact for hardware keyboards.
+    guard builder.system == .context else { return }
+    builder.remove(menu: .standardEdit)
+    builder.remove(menu: .lookup)
+    builder.remove(menu: .share)
+    builder.remove(menu: .replace)
+    builder.remove(menu: .speech)
+    builder.remove(menu: .format)
+    builder.remove(menu: .textStyle)
+    builder.remove(menu: .spelling)
+    builder.remove(menu: .edit)
+    builder.remove(menu: .autoFill)
+  }
+
+  func dismissSystemEditMenu() {
+    func dismiss(in view: UIView) {
+      for interaction in view.interactions {
+        if let editMenu = interaction as? UIEditMenuInteraction {
+          editMenu.dismissMenu()
+        }
+      }
+      for child in view.subviews { dismiss(in: child) }
+    }
+    dismiss(in: self)
+  }
+
   override func copy(_ sender: Any?) {
     if let selection = readableSelection(currentSelection) {
       let text = PDFHighlightResolver.normalizeExcerptParagraphs(selection)

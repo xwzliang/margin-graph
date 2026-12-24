@@ -198,6 +198,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   private weak var observedWindow: UIWindow?
   private var isAdjustingSelection = false
   private var handleAdjusting = false
+  private var isSnappingTrailingPunctuation = false
   private var lastSelectionChangeTime: TimeInterval = 0
   private var settleTask: Task<Void, Never>?
 
@@ -344,10 +345,25 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       settleTask?.cancel()
       settleTask = nil
       isAdjustingSelection = false
+      snapTrailingPunctuationIfNeeded()
+      (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
       setNeedsLayout()
     } else {
       scheduleSelectionSettle()
     }
+  }
+
+  private func snapTrailingPunctuationIfNeeded() {
+    guard !showingSaved, draggedLines.isEmpty, !isFindMatch,
+          let reader = pdf as? NotebookPDFView,
+          let current = reader.readableSelection(reader.currentSelection),
+          let extended = PDFHighlightResolver.includingTrailingSentencePunctuation(current) else {
+      return
+    }
+    isSnappingTrailingPunctuation = true
+    reader.setCurrentSelection(extended, animate: false)
+    isSnappingTrailingPunctuation = false
+    refreshSelection(force: false)
   }
 
   private func scheduleSelectionSettle() {
@@ -360,6 +376,8 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
         let quiet = ProcessInfo.processInfo.systemUptime - self.lastSelectionChangeTime >= 0.25
         if !busy && quiet {
           self.isAdjustingSelection = false
+          self.snapTrailingPunctuationIfNeeded()
+          (self.pdf as? NotebookPDFView)?.dismissSystemEditMenu()
           self.setNeedsLayout()
           return
         }
@@ -404,6 +422,8 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   @objc private func selectionChanged() {
+    if isSnappingTrailingPunctuation { return }
+    (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
     let hadActiveTextSelection = !selectionLines.isEmpty
     let previousLines = selectionLines
     let activeGesture = touchObserver.hasActiveTouches || hasActiveSelectionGesture()
