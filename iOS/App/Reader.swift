@@ -1680,6 +1680,9 @@ struct Reader: View {
   @State private var pdfToolbarID: UUID?
   @State private var pdfNoteMenu: PDFNoteMenu.Target?
   @State private var deletingPassage: SavedPDFHighlight?
+  @State private var lookupRequest: DictionaryLookupRequest?
+  @State private var showDictionarySettings = false
+  @State private var appleDictionaryTerm: AppleDictionaryTerm?
   // PDF selections and new media excerpts show the card row without
   // a second floating toolbar. Tapping a map card opens both.
   private struct MapActions {
@@ -2798,6 +2801,12 @@ struct Reader: View {
       }
     }
     .sheet(item: $share) { ShareSheet(file: $0) }
+    .sheet(isPresented: $showDictionarySettings) {
+      DictionarySettingsView(onDismiss: { showDictionarySettings = false })
+    }
+    .sheet(item: $appleDictionaryTerm) { item in
+      AppleDictionarySheet(term: item.term)
+    }
     .sheet(item: $versions) { request in
       PDFVersions(book: request.book, library: store.library, db: db, initialPage: pages.page,
                   initialAction: request.action) { updated in
@@ -4198,6 +4207,7 @@ struct Reader: View {
     guard highlight == savedHighlight, let pdf = pages.view.document else { return }
     if let edit = highlight.emphasis {
       switch command {
+      case .lookUp: if !edit.phrase.isEmpty { openLookUp(edit.phrase, rects: highlight.lines) }
       case .research: if !edit.phrase.isEmpty { research(edit.phrase) }
       case .delete:
         saveEmphasis(edit)
@@ -4223,6 +4233,7 @@ struct Reader: View {
         locate(card.id)
       case .delete:
         if highlight.segment != nil { deletingPassage = highlight } else { deletingCard = card }
+      case .lookUp: openLookUp(highlight.text, rects: highlight.lines)
       case .research: research(highlight.text)
       case .emphasize:
         let lines = PDFHighlightResolver.expandBlockRectsIfNeeded(highlight.lines, in: pdf)
@@ -4282,6 +4293,28 @@ struct Reader: View {
     if let address = url?.url { openURL(address) }
   }
 
+  private func openLookUp(_ text: String, rects: [HighlightRect]) {
+    let normalized = DictionaryTextNormalizer.normalize(text)
+    guard !normalized.isEmpty else { return }
+    let anchor = lookupAnchor(for: rects)
+    withAnimation(.easeInOut(duration: 0.14)) {
+      pdfNoteMenu = nil
+      lookupRequest = DictionaryLookupRequest(term: normalized, anchorFrame: anchor)
+    }
+  }
+
+  private func lookupAnchor(for rects: [HighlightRect]) -> CGRect {
+    if let pdf = pages.view.document, let last = rects.last, let page = pdf.page(at: last.page) {
+      let pageRect = CGRect(x: last.x, y: last.y, width: max(1, last.width), height: max(1, last.height))
+      let converted = pages.view.convert(pageRect, from: page)
+      if converted.width > 0, converted.height > 0 {
+        return converted
+      }
+    }
+    let bounds = pages.view.bounds
+    return CGRect(x: bounds.midX - 10, y: bounds.midY - 10, width: 20, height: 20)
+  }
+
   private func selectionAction(_ action: PDFSelectionCommand) {
     store.run {
       var excerpt = try pages.excerpt(topic: topic.id)
@@ -4326,6 +4359,7 @@ struct Reader: View {
         showSaved(creation.card)
       case .comment, .tag:
         editing = target ?? excerpt
+      case .lookUp: openLookUp(excerpt.highlightText, rects: excerpt.highlightRects)
       case .research: research(excerpt.highlightText)
       case .edit, .splitView, .delete: break // Only saved highlights expose these commands.
       }
@@ -4399,6 +4433,44 @@ struct Reader: View {
                           showsControls: showsControls,
                           showingPassage: capturingImage || selectingPDFText || pdfToolbarID != nil, jumping: $jump)
               .id(ObjectIdentifier(pdf))
+          }
+        }
+        .overlay {
+          if let lookup = lookupRequest {
+            GeometryReader { geo in
+              InWindowPopoverContainer(
+                anchorFrame: lookup.anchorFrame,
+                containerWidth: geo.size.width,
+                containerHeight: geo.size.height,
+                popoverWidth: min(340, max(240, geo.size.width - 24)),
+                onDismiss: {
+                  withAnimation(.easeInOut(duration: 0.12)) {
+                    lookupRequest = nil
+                  }
+                }
+              ) {
+                DictionaryLookupPopoverView(
+                  term: lookup.term,
+                  maxBodyHeight: max(120, min(320, geo.size.height - 180)),
+                  onOpenSettings: {
+                    lookupRequest = nil
+                    showDictionarySettings = true
+                  },
+                  onClose: {
+                    withAnimation(.easeInOut(duration: 0.12)) {
+                      lookupRequest = nil
+                    }
+                  },
+                  onOpenAppleDictionary: { term in
+                    appleDictionaryTerm = AppleDictionaryTerm(term: term)
+                  },
+                  onSearchWeb: { query in
+                    lookupRequest = nil
+                    research(query)
+                  }
+                )
+              }
+            }
           }
         }
         .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.pdfNote: $0] }
@@ -4882,4 +4954,19 @@ private struct DraggableCardEditorOverlay<Content: View>: View {
       .frame(width: available.width, height: available.height, alignment: .topLeading)
     }
   }
+}
+
+private struct AppleDictionaryTerm: Identifiable {
+  let id = UUID()
+  let term: String
+}
+
+private struct AppleDictionarySheet: UIViewControllerRepresentable {
+  let term: String
+
+  func makeUIViewController(context: Context) -> UIReferenceLibraryViewController {
+    UIReferenceLibraryViewController(term: term)
+  }
+
+  func updateUIViewController(_ uiViewController: UIReferenceLibraryViewController, context: Context) {}
 }

@@ -602,6 +602,8 @@ private enum InterfaceTheme: String, CaseIterable {
 public struct AppSettings: ViewModifier {
     @Binding private var presented: Bool
     @AppStorage("MarginGraph.InterfaceTheme") private var theme = InterfaceTheme.system
+    @ObservedObject private var dictionaryManager = DictionaryManager.shared
+    @State private var showDictionaries = false
 
     public init(presented: Binding<Bool>) {
         self._presented = presented
@@ -648,8 +650,28 @@ public struct AppSettings: ViewModifier {
                                         .accessibilityLabel(choice.rawValue.capitalized)
                                         .accessibilityAddTraits(theme == choice ? .isSelected : [])
                                     }
+                                    Divider().padding(.vertical, 8)
+                                    Text("Dictionaries").font(.headline).padding(.vertical, 6)
+                                    Toggle("Apple Built-in Dictionary", isOn: $dictionaryManager.useAppleDictionary)
+                                        .padding(.horizontal, 12).frame(minHeight: 40)
+                                    Button { showDictionaries = true } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "book.closed").frame(width: 20)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text("Manage Offline Dictionaries…")
+                                                let count = dictionaryManager.installedPacks.count
+                                                Text(count == 0 ? "Download ECDICT / CC-CEDICT or import files" : "\(count) offline pack\(count == 1 ? "" : "s") installed")
+                                                    .font(.caption).foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                        }
+                                        .padding(.horizontal, 12).frame(minHeight: 44)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
                                 }.padding(.top, 8)
-                            }.frame(maxHeight: 190)
+                            }.frame(maxHeight: 330)
                         }
                         .padding(.horizontal, 18).padding(.vertical, 12)
                         .frame(maxWidth: 380)
@@ -660,6 +682,9 @@ public struct AppSettings: ViewModifier {
                         .accessibilityAddTraits(.isModal)
                     }
                 }
+            }
+            .sheet(isPresented: $showDictionaries) {
+                DictionarySettingsView(manager: dictionaryManager, onDismiss: { showDictionaries = false })
             }
             .preferredColorScheme(MarginNoteTheme.testAppearance ?? theme.scheme)
     }

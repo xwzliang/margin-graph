@@ -74,6 +74,9 @@ public struct MarginNotePDFContainerView: View {
     @State private var showTypographyPopover: Bool = false
     @State private var exportPDF = false
     @State private var showMoreOptionsPopover: Bool = false
+    @State private var lookupRequest: DictionaryLookupRequest? = nil
+    @State private var showDictionarySettings: Bool = false
+    @State private var pdfCanvasOrigin: CGPoint = .zero
     @State private var pdfReplacementHistory: (current: URL, history: PDFDocumentReplacement.History)?
     @State private var tocButtonFrame: CGRect? = nil
     @State private var bookmarksButtonFrame: CGRect? = nil
@@ -589,6 +592,16 @@ public struct MarginNotePDFContainerView: View {
                     onMerge: onMerge,
                     onEmphasize: onEmphasize,
                     onDeleteEmphasis: onDeleteEmphasis,
+                    onLookUp: { term, localRect in
+                        let shifted = localRect.offsetBy(dx: pdfCanvasOrigin.x, dy: pdfCanvasOrigin.y)
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            showTableOfContentsPopover = false
+                            showBookmarksPopover = false
+                            showTypographyPopover = false
+                            showMoreOptionsPopover = false
+                            lookupRequest = DictionaryLookupRequest(term: term, anchorFrame: shifted)
+                        }
+                    },
                     onPageClick: onPageClick,
                     onScroll: {
                         triggerPageBanner()
@@ -598,6 +611,9 @@ public struct MarginNotePDFContainerView: View {
                 .background(Color.white)
 
                 pageIndicatorOverlay
+                }
+                .onGeometryChange(for: CGPoint.self, of: { $0.frame(in: .named("MarginNotePDFContainer")).origin }) { origin in
+                    pdfCanvasOrigin = origin
                 }
                 .background { pageHistoryShortcuts }
             }
@@ -781,6 +797,43 @@ public struct MarginNotePDFContainerView: View {
                     .zIndex(200)
                 }
 
+                if let lookup = lookupRequest {
+                    InWindowPopoverContainer(
+                        anchorFrame: lookup.anchorFrame,
+                        containerWidth: containerGeometry.size.width,
+                        containerHeight: containerGeometry.size.height,
+                        popoverWidth: 340,
+                        onDismiss: {
+                            withAnimation(.easeInOut(duration: 0.12)) {
+                                lookupRequest = nil
+                            }
+                        }
+                    ) {
+                        DictionaryLookupPopoverView(
+                            term: lookup.term,
+                            maxBodyHeight: max(120, min(340, containerGeometry.size.height - 180)),
+                            onOpenSettings: {
+                                lookupRequest = nil
+                                showDictionarySettings = true
+                            },
+                            onClose: {
+                                withAnimation(.easeInOut(duration: 0.12)) {
+                                    lookupRequest = nil
+                                }
+                            },
+                            onSearchWeb: { query in
+                                lookupRequest = nil
+                                if let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                                   let url = URL(string: "https://www.google.com/search?q=\(encoded)") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                        )
+                    }
+                    .transition(.opacity)
+                    .zIndex(210)
+                }
+
                 if showGoToPageDialog {
                     let totalCount = max(manager.pageCount, totalPageCount)
                     Color.black.opacity(0.12)
@@ -929,6 +982,10 @@ public struct MarginNotePDFContainerView: View {
             withAnimation(.easeInOut(duration: 0.15)) {
                 showGoToPageDialog = true
             }
+        }
+        .coordinateSpace(name: "MarginNotePDFContainer")
+        .sheet(isPresented: $showDictionarySettings) {
+            DictionarySettingsView(onDismiss: { showDictionarySettings = false })
         }
     }
 

@@ -617,6 +617,7 @@ public struct PDFReaderView: NSViewRepresentable {
     public var onMerge: ((UUID, String, [HighlightRect]) -> Void)?
     public var onEmphasize: ((UUID, String, [HighlightRect]) -> Void)?
     public var onDeleteEmphasis: ((UUID, String, [HighlightRect]) -> Void)?
+    public var onLookUp: ((String, CGRect) -> Void)?
     public var onPageClick: (() -> Void)?
     public var onScroll: (() -> Void)?
     public var searchQuery: String = ""
@@ -654,6 +655,7 @@ public struct PDFReaderView: NSViewRepresentable {
         onMerge: ((UUID, String, [HighlightRect]) -> Void)? = nil,
         onEmphasize: ((UUID, String, [HighlightRect]) -> Void)? = nil,
         onDeleteEmphasis: ((UUID, String, [HighlightRect]) -> Void)? = nil,
+        onLookUp: ((String, CGRect) -> Void)? = nil,
         onPageClick: (() -> Void)? = nil,
         onScroll: (() -> Void)? = nil
     ) {
@@ -687,6 +689,7 @@ public struct PDFReaderView: NSViewRepresentable {
         self.onMerge = onMerge
         self.onEmphasize = onEmphasize
         self.onDeleteEmphasis = onDeleteEmphasis
+        self.onLookUp = onLookUp
         self.onPageClick = onPageClick
         self.onScroll = onScroll
     }
@@ -886,6 +889,7 @@ public struct PDFReaderView: NSViewRepresentable {
         view.mergeHandler = onMerge
         view.emphasizeHandler = onEmphasize
         view.deleteEmphasisHandler = onDeleteEmphasis
+        view.lookUpHandler = onLookUp
         view.onPageClick = onPageClick
         view.onScroll = onScroll
         view.excerptFactory = { pageIndex, bounds, text in
@@ -1230,6 +1234,7 @@ public final class InteractivePDFView: PDFView {
     var mergeHandler: ((UUID, String, [HighlightRect]) -> Void)?
     var emphasizeHandler: ((UUID, String, [HighlightRect]) -> Void)?
     var deleteEmphasisHandler: ((UUID, String, [HighlightRect]) -> Void)?
+    var lookUpHandler: ((String, CGRect) -> Void)?
 
     struct EmphasisHitInfo: Equatable {
         let cardID: UUID
@@ -2004,6 +2009,9 @@ public final class InteractivePDFView: PDFView {
             onMerge: { [weak self] in
                 self?.handleToolbarMerge()
             },
+            onLookUp: { [weak self] in
+                self?.handleToolbarLookUp()
+            },
             onResearch: { [weak self] in
                 self?.handleToolbarResearch()
             },
@@ -2070,8 +2078,14 @@ public final class InteractivePDFView: PDFView {
 
     func showEmphasisToolbar(phrase: String, page: PDFPage, lineRect: HighlightRect) {
         setupScrollObserver()
-        let toolbarWidth: CGFloat = 120.0
-        let toolbarHeight: CGFloat = 36.0
+        let measureView = PDFPopoverToolbarView(
+            mode: .emphasisSelection(phrase: phrase),
+            arrowOffset: 20,
+            isArrowFlipped: false
+        )
+        let measured = NSHostingView(rootView: measureView).fittingSize
+        let toolbarWidth = max(measured.width, 160.0)
+        let toolbarHeight = max(measured.height, 36.0)
 
         let topCenterPage = CGPoint(x: lineRect.x + lineRect.width / 2.0, y: lineRect.y + lineRect.height)
         let topCenterView = convert(topCenterPage, from: page)
@@ -2102,6 +2116,9 @@ public final class InteractivePDFView: PDFView {
             mode: .emphasisSelection(phrase: phrase),
             arrowOffset: arrowOffset,
             isArrowFlipped: isArrowFlipped,
+            onLookUp: { [weak self] in
+                self?.handleToolbarLookUp()
+            },
             onResearch: { [weak self] in
                 self?.handleToolbarResearch()
             },
@@ -2200,7 +2217,7 @@ public final class InteractivePDFView: PDFView {
         setNeedsDisplay(bounds)
     }
 
-    private func handleToolbarResearch() {
+    private func selectedTextForLookup() -> String? {
         let textToSearch: String
         if let emp = selectedEmphasisPhrase {
             textToSearch = emp.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2209,9 +2226,25 @@ public final class InteractivePDFView: PDFView {
         } else if let cardID = selectedCardID, let card = cards.first(where: { $0.id == cardID }) {
             textToSearch = (!card.highlightText.isEmpty ? card.highlightText : card.title).trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
-            return
+            return nil
         }
-        guard !textToSearch.isEmpty else { return }
+        return textToSearch.isEmpty ? nil : textToSearch
+    }
+
+    private func handleToolbarLookUp() {
+        guard let text = selectedTextForLookup() else { return }
+        let anchorRect: CGRect
+        if let toolbar = toolbarHostingView, !toolbar.isHidden {
+            let f = toolbar.frame
+            anchorRect = CGRect(x: f.minX, y: bounds.height - f.maxY, width: f.width, height: f.height)
+        } else {
+            anchorRect = CGRect(x: bounds.midX - 10, y: bounds.midY - 10, width: 20, height: 20)
+        }
+        lookUpHandler?(text, anchorRect)
+    }
+
+    private func handleToolbarResearch() {
+        guard let textToSearch = selectedTextForLookup() else { return }
         if let encoded = textToSearch.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
            let url = URL(string: "https://www.google.com/search?q=\(encoded)") {
             NSWorkspace.shared.open(url)

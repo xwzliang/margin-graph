@@ -553,7 +553,9 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning || UIAccessibility.isAssistiveTouchRunning
     let view = UIHostingConfiguration {
       if showingSaved, let saved, let mark = saved.emphasis {
-        PDFEmphasisCommands(phrase: mark.phrase, research: { [weak self] in self?.savedAction?(saved, .research) },
+        PDFEmphasisCommands(phrase: mark.phrase,
+                            lookUp: { [weak self] in self?.savedAction?(saved, .lookUp) },
+                            research: { [weak self] in self?.savedAction?(saved, .research) },
                             delete: { [weak self] in self?.savedAction?(saved, .delete) })
       } else {
         PDFSelectionCommands(hasTarget: hasSelectedCard || emphasis, canEmphasize: emphasis,

@@ -61,7 +61,7 @@ enum PDFNoteAction: String, CaseIterable {
 }
 
 enum PDFSelectionCommand: Equatable {
-    case copy, emphasize, asTitle, addNote, merge, comment, tag, research
+    case copy, emphasize, asTitle, addNote, merge, comment, tag, lookUp, research
     case highlight(Int), edit, splitView, delete
     #if os(iOS)
     case excerpt, reuse
@@ -211,6 +211,7 @@ struct PDFSelectionCommands: View {
     @ViewBuilder private var annotations: some View {
         iconButton("Add Comment", "text.bubble", .comment)
         iconButton("Add Tag", "tag", .tag)
+        iconButton("Look Up", "book", .lookUp).disabled(!hasText)
         iconButton("Research", "sparkles", .research).disabled(!hasText)
         if selectedColor != nil {
             #if os(iOS)
@@ -266,11 +267,18 @@ struct PDFSelectionCommands: View {
 
 struct PDFEmphasisCommands: View {
     let phrase: String
+    var lookUp: (() -> Void)? = nil
     let research: () -> Void
     let delete: () -> Void
 
     var body: some View {
         HStack(spacing: 5) {
+            if let lookUp {
+                Button(action: lookUp) { Text("Look Up").padding(.horizontal, 4).emphasisButtonTarget() }
+                    .disabled(phrase.isEmpty)
+                    .accessibilityValue(phrase)
+                Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 14)
+            }
             Button(action: research) { Text("Research").padding(.horizontal, 4).emphasisButtonTarget() }
                 .disabled(phrase.isEmpty)
                 .accessibilityValue(phrase)
