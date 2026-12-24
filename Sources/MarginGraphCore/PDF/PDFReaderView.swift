@@ -119,18 +119,33 @@ final class SelectionCursorOverlayView: NSView {
     private var endHandle: HandleState?
     private var liveHighlightRects: [HighlightRect] = []
     private var liveHighlightColor: NSColor?
+    private let liveHighlightLayer: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.compositingFilter = "multiplyBlendMode"
+        layer.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        return layer
+    }()
+    private let handlesLayer: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        return layer
+    }()
 
     init(pdfView: InteractivePDFView) {
         self.pdfView = pdfView
         super.init(frame: pdfView.bounds)
         self.wantsLayer = true
         self.layer?.masksToBounds = false
+        self.layer?.addSublayer(liveHighlightLayer)
+        self.layer?.addSublayer(handlesLayer)
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         self.wantsLayer = true
         self.layer?.masksToBounds = false
+        self.layer?.addSublayer(liveHighlightLayer)
+        self.layer?.addSublayer(handlesLayer)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -164,6 +179,7 @@ final class SelectionCursorOverlayView: NSView {
         if !liveHighlightRects.isEmpty || liveHighlightColor != nil {
             liveHighlightRects = []
             liveHighlightColor = nil
+            liveHighlightLayer.path = nil
             needsDisplay = true
         }
     }
@@ -172,6 +188,7 @@ final class SelectionCursorOverlayView: NSView {
         if startHandle != nil || endHandle != nil {
             startHandle = nil
             endHandle = nil
+            handlesLayer.path = nil
             needsDisplay = true
         }
     }
@@ -198,19 +215,25 @@ final class SelectionCursorOverlayView: NSView {
             ctx.restoreGState()
         }
 
+        liveHighlightLayer.frame = bounds
+        handlesLayer.frame = bounds
         if !liveHighlightRects.isEmpty, let fillColor = liveHighlightColor, let doc = pdfView.document {
-            ctx.saveGState()
-            ctx.setFillColor(fillColor.cgColor)
+            let path = CGMutablePath()
             for line in liveHighlightRects {
                 guard let page = doc.page(at: line.page), visiblePages.contains(page) else { continue }
                 let viewRect = pdfView.convert(CGRect(x: line.x, y: line.y, width: line.width, height: line.height), from: page)
                 if viewRect.intersects(bounds) {
-                    ctx.fill(viewRect)
+                    path.addRect(viewRect)
                 }
             }
-            ctx.restoreGState()
+            liveHighlightLayer.fillColor = fillColor.cgColor
+            liveHighlightLayer.path = path
+        } else {
+            liveHighlightLayer.path = nil
         }
 
+        let handlesPath = CGMutablePath()
+        var handleFillColor: CGColor?
         for handle in [startHandle, endHandle].compactMap({ $0 }) {
             guard visiblePages.contains(handle.page) else { continue }
 
@@ -236,17 +259,14 @@ final class SelectionCursorOverlayView: NSView {
                                              : (topView.y >= bottomView.y ? stemMinY : stemMaxY)
             let knobCenter = CGPoint(x: stemCenterX, y: knobCenterY)
 
-            ctx.saveGState()
-            ctx.setFillColor(handle.color.cgColor)
-
-            let path = CGMutablePath()
+            handleFillColor = handle.color.cgColor
             let stemRect = CGRect(
                 x: stemCenterX - stemWidth / 2,
                 y: stemMinY,
                 width: stemWidth,
                 height: max(1.0, stemMaxY - stemMinY)
             )
-            path.addRect(stemRect)
+            handlesPath.addRect(stemRect)
 
             let knobRect = CGRect(
                 x: knobCenter.x - knobRadius,
@@ -254,12 +274,10 @@ final class SelectionCursorOverlayView: NSView {
                 width: knobRadius * 2,
                 height: knobRadius * 2
             )
-            path.addEllipse(in: knobRect)
-
-            ctx.addPath(path)
-            ctx.fillPath()
-            ctx.restoreGState()
+            handlesPath.addEllipse(in: knobRect)
         }
+        handlesLayer.fillColor = handleFillColor
+        handlesLayer.path = handlesPath.isEmpty ? nil : handlesPath
     }
 }
 
@@ -2728,7 +2746,7 @@ public final class InteractivePDFView: PDFView {
                         }
                         selectionCursorOverlay?.setLiveHighlight(
                             rects: rects,
-                            color: handleDrag.cardID != nil ? color.withAlphaComponent(0.35) : MarginNoteTheme.pdfDraftColor
+                            color: handleDrag.cardID != nil ? color.withAlphaComponent(0.65) : MarginNoteTheme.pdfDraftColor
                         )
                         selectionCursorOverlay?.setHandle(
                             page: firstPage,
