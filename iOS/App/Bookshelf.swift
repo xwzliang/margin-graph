@@ -365,25 +365,41 @@ struct Bookshelf: View {
     selectedFolders.removeAll()
   }
 
-  private func syncedBookIDs(in request: ShelfDeletion) -> [CloudID] {
+  private func syncedItemIDs(in request: ShelfDeletion) -> [CloudID] {
     guard let cloud else { return [] }
-    return request.books.map(CloudID.book).filter { cloud.isSynced($0) }
+    let syncedBooks = request.books.map(CloudID.book).filter { cloud.isSynced($0) }
+    let syncedFolders = request.folders.map { CloudID(.folder, $0.id) }.filter { cloud.isSynced($0) }
+    return syncedBooks + syncedFolders
   }
 
   private func deleteMessage(for request: ShelfDeletion) -> String {
-    let syncedCount = syncedBookIDs(in: request).count
+    let syncedCount = syncedItemIDs(in: request).count
     guard syncedCount > 0 else { return request.message }
     let service = cloud?.serviceName ?? "the cloud"
-    let subject = syncedCount == 1 && request.books.count == 1
-      ? "“\(request.books[0].title)” is synced with \(service)."
-      : "\(syncedCount == 1 ? "1 selected document is" : "\(syncedCount) selected documents are") synced with \(service)."
+    let totalCount = request.books.count + request.folders.count
+    let subject: String
+    if syncedCount == 1 && totalCount == 1 {
+      if let book = request.books.first {
+        subject = "“\(book.title)” is synced with \(service)."
+      } else if let folder = request.folders.first {
+        subject = "“\(folder.name)” is synced with \(service). Remaining items inside will move to the nearest surviving parent."
+      } else {
+        subject = "This item is synced with \(service)."
+      }
+    } else if request.folders.isEmpty {
+      subject = "\(syncedCount == 1 ? "1 selected document is" : "\(syncedCount) selected documents are") synced with \(service)."
+    } else if request.books.isEmpty {
+      subject = "\(syncedCount == 1 ? "1 selected folder is" : "\(syncedCount) selected folders are") synced with \(service)."
+    } else {
+      subject = "\(syncedCount == 1 ? "1 selected item is" : "\(syncedCount) selected items are") synced with \(service)."
+    }
     return "\(subject)\n\nDelete Locally Only removes it from this device and stops syncing it here. Delete Locally and from Cloud removes it from this device and \(service)."
   }
 
   private func confirmRemoval(_ request: ShelfDeletion, alsoDeleteFromCloud: Bool = false) {
     guard let db = store.db, !store.busy else { return }
     let folder = current
-    let syncedIDs = syncedBookIDs(in: request)
+    let syncedIDs = syncedItemIDs(in: request)
     store.busy = true
     store.deletingShelfItems = true
     Task {
@@ -950,7 +966,7 @@ struct Bookshelf: View {
       isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
       presenting: removing
     ) { request in
-      if !syncedBookIDs(in: request).isEmpty {
+      if !syncedItemIDs(in: request).isEmpty {
         Button("Delete Locally Only", role: .destructive) {
           confirmRemoval(request, alsoDeleteFromCloud: false)
         }

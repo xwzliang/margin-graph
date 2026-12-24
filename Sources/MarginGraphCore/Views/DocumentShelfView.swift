@@ -572,26 +572,49 @@ public struct DocumentShelfView: View {
                 Text("Remove \"\(documentToDelete?.title ?? "")\" from this library? Its notebook notes will also be removed. This cannot be undone.")
             }
         }
-        .confirmationDialog(
-            "Delete folder \"\(folderToDelete?.name ?? "")\"? Items inside will be moved to \(folderToDelete?.parentId == nil ? "Root" : "parent folder").",
-            isPresented: Binding(
-                get: { folderToDelete != nil },
-                set: { if !$0 { folderToDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Delete Folder", role: .destructive) {
-                if let id = folderToDelete?.id {
-                    let parentID = folderToDelete?.parentId
-                    onDeleteFolder?(id)
-                    if currentFolderID == id {
-                        currentFolderID = parentID
-                    }
+        .alert("Delete Folder?", isPresented: Binding(
+            get: { folderToDelete != nil },
+            set: { if !$0 { folderToDelete = nil } }
+        )) {
+            if let folder = folderToDelete, cloud?.isSynced(CloudID(.folder, folder.id)) == true {
+                Button("Delete Locally Only", role: .destructive) {
+                    let id = CloudID(.folder, folder.id)
+                    let parentID = folder.parentId
+                    onDeleteFolder?(folder.id)
+                    if currentFolderID == folder.id { currentFolderID = parentID }
+                    folderToDelete = nil
+                    Task { await cloud?.finishLocalDelete([id], alsoDeleteFromCloud: false) }
                 }
-                folderToDelete = nil
+                Button("Delete Locally and from Cloud", role: .destructive) {
+                    let id = CloudID(.folder, folder.id)
+                    let parentID = folder.parentId
+                    onDeleteFolder?(folder.id)
+                    if currentFolderID == folder.id { currentFolderID = parentID }
+                    folderToDelete = nil
+                    Task { await cloud?.finishLocalDelete([id], alsoDeleteFromCloud: true) }
+                }
+                Button("Cancel", role: .cancel) { folderToDelete = nil }
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                Button("Cancel", role: .cancel) { folderToDelete = nil }
+                    .keyboardShortcut(.defaultAction)
+                Button("Delete Folder", role: .destructive) {
+                    if let id = folderToDelete?.id {
+                        let parentID = folderToDelete?.parentId
+                        onDeleteFolder?(id)
+                        if currentFolderID == id {
+                            currentFolderID = parentID
+                        }
+                    }
+                    folderToDelete = nil
+                }
             }
-            Button("Cancel", role: .cancel) {
-                folderToDelete = nil
+        } message: {
+            if let folder = folderToDelete, cloud?.isSynced(CloudID(.folder, folder.id)) == true {
+                let service = cloud?.serviceName ?? "the cloud"
+                Text("\"\(folder.name)\" is synced with \(service). Items inside will be moved to \(folder.parentId == nil ? "Root" : "parent folder").\n\nDelete Locally Only removes this folder from this library and stops syncing it on this Mac. Delete Locally and from Cloud removes this folder from this library and \(service).")
+            } else {
+                Text("Delete folder \"\(folderToDelete?.name ?? "")\"? Items inside will be moved to \(folderToDelete?.parentId == nil ? "Root" : "parent folder").")
             }
         }
         .confirmationDialog(
@@ -599,7 +622,7 @@ public struct DocumentShelfView: View {
             isPresented: $isShowingBatchDeleteAlert,
             titleVisibility: .visible
         ) {
-            let syncedIDs = selectedSyncedDocumentIDs
+            let syncedIDs = selectedSyncedItemIDs
             if !syncedIDs.isEmpty {
                 Button("Delete Locally Only", role: .destructive) {
                     deleteSelectedItems(alsoDeleteFromCloud: false)
@@ -1266,17 +1289,21 @@ public struct DocumentShelfView: View {
         isSelectionMode = false
     }
 
-    private var selectedSyncedDocumentIDs: [CloudID] {
+    private var selectedSyncedItemIDs: [CloudID] {
         guard let cloud else { return [] }
-        return documents
+        let syncedDocs = documents
             .filter { selectedDocumentIDs.contains($0.id) }
             .map(CloudID.book)
             .filter { cloud.isSynced($0) }
+        let syncedFolders = selectedFolderIDs
+            .map { CloudID(.folder, $0) }
+            .filter { cloud.isSynced($0) }
+        return syncedDocs + syncedFolders
     }
 
     private func deleteSelectedItems(alsoDeleteFromCloud: Bool = false) {
         let selectedDocs = documents.filter { selectedDocumentIDs.contains($0.id) }
-        let syncedIDs = selectedSyncedDocumentIDs
+        let syncedIDs = selectedSyncedItemIDs
         for doc in selectedDocs {
             onDeleteDocument(doc)
         }

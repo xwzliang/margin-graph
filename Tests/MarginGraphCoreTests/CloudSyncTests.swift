@@ -1811,6 +1811,60 @@ extension CloudSyncTests {
         XCTAssertNil(macAfter.remote[topicBID])
     }
 
+    func testFolderLocalOnlyDeleteAndCloudDeleteKeepContainedDocuments() async throws {
+        let server = MemoryCloud()
+        let mac = try fixture()
+        let ipad = try fixture()
+
+        let keepFolder = DocumentFolder(name: "Keep Folder")
+        let dropFolder = DocumentFolder(name: "Drop Folder")
+        try mac.db.insertFolder(keepFolder)
+        try mac.db.insertFolder(dropFolder)
+        var bookA = try addBook("Book Inside Keep", to: mac)
+        bookA.folderId = keepFolder.id
+        try mac.db.insertDocument(bookA)
+        var bookB = try addBook("Book Inside Drop", to: mac)
+        bookB.folderId = dropFolder.id
+        try mac.db.insertDocument(bookB)
+
+        let keepID = CloudID(.folder, keepFolder.id)
+        let dropID = CloudID(.folder, dropFolder.id)
+        let bookAID = CloudID.book(bookA)
+        let bookBID = CloudID.book(bookB)
+
+        let macEngine = try CloudSync(library: mac, transport: server)
+        try await macEngine.select([keepID, dropID])
+        _ = try await macEngine.sync()
+
+        let ipadEngine = try CloudSync(library: ipad, transport: server)
+        try await ipadEngine.select([keepID, dropID])
+        _ = try await ipadEngine.sync()
+        XCTAssertEqual(Set(try ipad.db.allFolders().map(\.id)), [keepFolder.id, dropFolder.id])
+
+        // 1) Delete Locally Only on iPad: stops syncing folder locally, keeps cloud folder & documents intact.
+        try ipad.db.deleteFolder(id: keepFolder.id)
+        let afterLocalOnly = try await ipadEngine.stopAfterLocalDelete([keepID])
+        XCTAssertFalse(afterLocalOnly.active.contains(keepID))
+        XCTAssertNotNil(afterLocalOnly.remote[keepID])
+        XCTAssertNotNil(afterLocalOnly.remote[bookAID])
+        _ = try await ipadEngine.sync()
+        XCTAssertNil(try ipad.db.allFolders().first { $0.id == keepFolder.id })
+        XCTAssertNotNil(try ipad.db.allDocuments().first { CloudID.book($0) == bookAID })
+
+        // 2) Delete Locally and from Cloud on iPad: tombstones folder while keeping contained document intact.
+        try ipad.db.deleteFolder(id: dropFolder.id)
+        let afterCloudDelete = try await ipadEngine.deleteFromCloud([dropID])
+        XCTAssertNil(afterCloudDelete.remote[dropID])
+        XCTAssertNotNil(afterCloudDelete.remote[bookBID])
+        XCTAssertFalse(afterCloudDelete.active.contains(dropID))
+
+        let macAfter = try await macEngine.sync()
+        XCTAssertNotNil(macAfter.remote[keepID])
+        XCTAssertNil(macAfter.remote[dropID])
+        XCTAssertNotNil(macAfter.remote[bookBID])
+        XCTAssertNotNil(try mac.db.allDocuments().first { CloudID.book($0) == bookBID })
+    }
+
     func testParallelPrecheckHandlesLargeLibraryCleanly() async throws {
         let server = MemoryCloud()
         let local = try fixture()
