@@ -971,4 +971,31 @@ final class EBookConverterTests: XCTestCase {
         let manager = try PDFDocumentManager(url: djvuURL)
         XCTAssertEqual(manager.pageCount, result.pageCount)
     }
+
+    func testEmptyEPUBFailsFastWithClearMessage() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("EMPTY_EPUB_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let emptyEPUB = tempDir.appendingPathComponent("empty.epub")
+        FileManager.default.createFile(atPath: emptyEPUB.path, contents: Data())
+        let targetPDF = tempDir.appendingPathComponent("out.pdf")
+
+        XCTAssertTrue(EBookConverter.isEmptyRegularFile(at: emptyEPUB))
+        XCTAssertNil(EBookConverter.existingConvertedPDFURL(for: emptyEPUB))
+
+        XCTAssertThrowsError(try EBookConverter.ensureConvertedPDF(for: emptyEPUB)) { error in
+            guard case EBookConverterError.emptyFile = error else {
+                return XCTFail("Expected emptyFile error, got \(error)")
+            }
+            XCTAssertTrue(error.localizedDescription.contains("0 bytes"))
+            XCTAssertTrue(error.localizedDescription.contains("empty.epub"))
+        }
+
+        XCTAssertThrowsError(try EBookConverter.convertEPUB(epubURL: emptyEPUB, targetPDF: targetPDF)) { error in
+            guard case EBookConverterError.emptyFile = error else {
+                return XCTFail("Expected emptyFile error, got \(error)")
+            }
+        }
+    }
 }

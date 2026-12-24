@@ -37,6 +37,7 @@ public typealias ConvertedEPUBResult = ConvertedEBookResult
 
 public enum EBookConverterError: LocalizedError {
     case fileNotFound(String)
+    case emptyFile(String)
     case unsupportedFormat(String)
     case conversionFailed(String)
     case noConverterAvailable
@@ -45,6 +46,9 @@ public enum EBookConverterError: LocalizedError {
         switch self {
         case .fileNotFound(let path):
             return "EBook file not found at: \(path)"
+        case .emptyFile(let path):
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            return "“\(name)” is empty (0 bytes) and cannot be opened. Replace it with a valid copy."
         case .unsupportedFormat(let ext):
             return "Unsupported ebook format: .\(ext)"
         case .conversionFailed(let message):
@@ -124,8 +128,17 @@ public final class EBookConverter: Sendable {
         return docs
     }
 
+    public static func isEmptyRegularFile(at url: URL) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              (attrs[.type] as? FileAttributeType) == .typeRegular,
+              let size = attrs[.size] as? NSNumber else {
+            return false
+        }
+        return size.int64Value == 0
+    }
+
     public static func existingConvertedPDFURL(for ebookURL: URL) -> URL? {
-        guard isSupported(url: ebookURL) else { return nil }
+        guard isSupported(url: ebookURL), !isEmptyRegularFile(at: ebookURL) else { return nil }
 
         let docsDir = documentsDirectory()
         let sidecar1 = ebookURL.appendingPathExtension("md5")
@@ -189,6 +202,10 @@ public final class EBookConverter: Sendable {
         let ext = FictionBookPublication.sourceExtension(ebookURL)
         guard isSupported(url: ebookURL) else {
             throw EBookConverterError.unsupportedFormat(ext)
+        }
+
+        guard !isEmptyRegularFile(at: ebookURL) else {
+            throw EBookConverterError.emptyFile(ebookURL.path)
         }
 
         let md5 = MediaDocumentHelper.computeFileMD5(url: ebookURL)
@@ -348,6 +365,9 @@ public final class EBookConverter: Sendable {
     // MARK: - 1. EPUB Converter
 
     public static func convertEPUB(epubURL: URL, targetPDF: URL, options: TypographyOptions = .default) throws {
+        guard !isEmptyRegularFile(at: epubURL) else {
+            throw EBookConverterError.emptyFile(epubURL.path)
+        }
         var conversionError: String? = nil
 
         // Method 1: PyMuPDF (fast, if user has Python+PyMuPDF)
