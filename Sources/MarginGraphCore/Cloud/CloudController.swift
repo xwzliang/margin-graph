@@ -891,8 +891,8 @@ struct CloudPresentation: ViewModifier {
                             Color.black.opacity(0.25).ignoresSafeArea()
                                 .onTapGesture { controller.presented = false }
                             CloudPanel(controller: controller)
-                                .frame(width: min(560, max(1, geometry.size.width - 24)),
-                                       height: min(620, max(1, geometry.size.height - 24)))
+                                .frame(width: min(680, max(1, geometry.size.width - 24)),
+                                       height: min(680, max(1, geometry.size.height - 24)))
                                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                                 .clipShape(RoundedRectangle(cornerRadius: 14))
                                 .shadow(radius: 12)

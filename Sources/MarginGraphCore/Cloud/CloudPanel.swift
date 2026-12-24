@@ -226,9 +226,19 @@ struct CloudPanel: View {
     @State private var confirming: CloudID?
     @State private var settings = false
     @State private var importing = false
+    private enum ViewMode: String {
+        case grid
+        case list
+    }
+
     @State private var filter = 0
+    @AppStorage("MarginGraph.CloudPanel.ViewMode") private var viewModeRaw = ViewMode.grid.rawValue
     @State private var expanded = Set<CloudID>()
     @State private var diagnostics = false
+
+    private var viewMode: ViewMode {
+        get { ViewMode(rawValue: viewModeRaw) ?? .grid }
+    }
 
     private var connecting: Bool { settings || controller.account == nil }
 
@@ -636,41 +646,245 @@ struct CloudPanel: View {
                     Text("Syncing").tag(1)
                     Text("Cloud Only").tag(2)
                 }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 16)
-                TextField("Search titles", text: $search).textFieldStyle(.roundedBorder).padding(.horizontal, 16)
+                HStack(spacing: 8) {
+                    TextField("Search titles", text: $search)
+                        .textFieldStyle(.roundedBorder)
+                    viewModeToggle
+                }
+                .padding(.horizontal, 16)
                 ScrollView {
-                    LazyVStack(spacing: 0) {
-                        let results = controller.overview.catalogRows(filter: filter, search: search)
-                        if results.isEmpty { Text("No matching items").foregroundStyle(.secondary).padding() }
-                        ForEach(results) { row in
-                            item(row.entry, file: nil)
-                            if !row.notebooks.isEmpty {
-                                let open = expanded.contains(row.id)
-                                Button {
-                                    if open { expanded.remove(row.id) } else { expanded.insert(row.id) }
-                                    confirming = nil
-                                } label: {
-                                    Label(open ? "Hide notebooks" : "Show notebooks (\(row.notebooks.count))",
-                                          systemImage: open ? "chevron.down" : "chevron.right")
-                                        .font(.callout)
-                                        .cloudTouchTarget("Manage linked notebooks individually")
-                                }
-                                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 16).padding(.bottom, 8)
-                                if open {
-                                    let titleCounts = Dictionary(grouping: row.notebooks, by: \.displayTitle).mapValues(\.count)
-                                    ForEach(row.notebooks) { notebook in
-                                        let disambiguate = (titleCounts[notebook.displayTitle] ?? 0) > 1
-                                        item(notebook, file: nil, disambiguateTitle: disambiguate).padding(.leading, 20)
+                    let results = controller.overview.catalogRows(filter: filter, search: search)
+                    if results.isEmpty {
+                        Text("No matching items").foregroundStyle(.secondary).padding()
+                    } else if viewMode == .grid {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 132, maximum: 176), spacing: 14, alignment: .top)],
+                            alignment: .leading,
+                            spacing: 16
+                        ) {
+                            ForEach(results) { row in
+                                gridItem(row)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    } else {
+                        LazyVStack(spacing: 0) {
+                            ForEach(results) { row in
+                                item(row.entry, file: nil)
+                                if !row.notebooks.isEmpty {
+                                    let open = expanded.contains(row.id)
+                                    Button {
+                                        if open { expanded.remove(row.id) } else { expanded.insert(row.id) }
+                                        confirming = nil
+                                    } label: {
+                                        Label(open ? "Hide notebooks" : "Show notebooks (\(row.notebooks.count))",
+                                              systemImage: open ? "chevron.down" : "chevron.right")
+                                            .font(.callout)
+                                            .cloudTouchTarget("Manage linked notebooks individually")
+                                    }
+                                    .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 16).padding(.bottom, 8)
+                                    if open {
+                                        let titleCounts = Dictionary(grouping: row.notebooks, by: \.displayTitle).mapValues(\.count)
+                                        ForEach(row.notebooks) { notebook in
+                                            let disambiguate = (titleCounts[notebook.displayTitle] ?? 0) > 1
+                                            item(notebook, file: nil, disambiguateTitle: disambiguate).padding(.leading, 20)
+                                        }
                                     }
                                 }
+                                Divider()
                             }
-                            Divider()
                         }
                     }
                 }
             }
         }.padding(.top, 12)
+    }
+
+    private var viewModeToggle: some View {
+        HStack(spacing: 2) {
+            modeButton(.grid, icon: "square.grid.2x2", label: "Grid View")
+            modeButton(.list, icon: "list.bullet", label: "List View")
+        }
+        .padding(2)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    private func modeButton(_ mode: ViewMode, icon: String, label: String) -> some View {
+        let selected = viewMode == mode
+        return Button {
+            viewModeRaw = mode.rawValue
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                #if os(iOS)
+                .frame(width: 34, height: 30)
+                #else
+                .frame(width: 28, height: 22)
+                #endif
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(selected ? MarginNoteTheme.control : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .hoverHint(label)
+    }
+
+    private func gridItem(_ row: CloudCatalogRow) -> some View {
+        let entry = row.entry
+        let info = controller.overview
+        let id = entry.id
+        let active = info.active.contains(id)
+        let downloaded = info.downloaded.contains(id)
+        let local = info.local[id] != nil || (controller.focus?.id == id && controller.focusIsLocal)
+        let synced = active && info.verified.contains(id) && controller.error == nil
+        let status = active ? (synced ? "Synced" : "Pending") : local ? "On device" : "Cloud only"
+        let canOpen = local && (id.kind == .document || id.kind == .notebook) && controller.onOpen != nil
+
+        return VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                Group {
+                    if id.kind == .document {
+                        CloudDocumentThumbnail(entry: entry, controller: controller, fillContainer: true)
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.secondary.opacity(0.10))
+                            Image(systemName: iconName(for: id))
+                                .font(.system(size: 28, weight: .regular))
+                                .foregroundStyle(.secondary)
+                        }
+                        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Color.primary.opacity(0.10), lineWidth: 0.75)
+                        )
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if canOpen && !controller.userBusy {
+                        controller.openLocal(id)
+                    }
+                }
+
+                // Compact sync status badge
+                Group {
+                    if active {
+                        Image(systemName: synced ? "icloud.fill" : "exclamationmark.icloud.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(synced ? Color.accentColor : Color.orange)
+                            .padding(5)
+                            .background(.regularMaterial, in: Circle())
+                    } else if !local {
+                        Image(systemName: "icloud.and.arrow.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(5)
+                            .background(.regularMaterial, in: Circle())
+                    }
+                }
+                .padding(5)
+                .allowsHitTesting(false)
+            }
+
+            Text(id == .zettelVault ? CloudEntry.zettelVault.title : entry.displayTitle)
+                .font(.caption.weight(.medium))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 4) {
+                Text(id == .zettelVault ? status : "\(id.kind.rawValue.capitalized) · \(status)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if !row.notebooks.isEmpty {
+                    Spacer(minLength: 2)
+                    Text("\(row.notebooks.count) nb")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+
+            if confirming == id {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Remove local copy?")
+                        .font(.caption2.weight(.medium))
+                    HStack(spacing: 6) {
+                        Button("Cancel") { confirming = nil }
+                            .controlSize(.mini)
+                        Button("Remove", role: .destructive) {
+                            confirming = nil
+                            Task { await controller.run(.remove(id)) }
+                        }
+                        .controlSize(.mini)
+                    }
+                }
+            } else {
+                HStack(spacing: 6) {
+                    if canOpen {
+                        Button("Open") { controller.openLocal(id) }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    if active {
+                        Button(canOpen ? "Stop" : "Stop Syncing") {
+                            Task { await controller.run(.stop(id)) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .hoverHint("Stop syncing this item and keep both copies")
+                    } else {
+                        Button(local ? "Sync" : "Download") {
+                            Task { await controller.run(.select(id, nil)) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .hoverHint(local ? "Sync to Cloud" : "Download & Sync")
+                    }
+                    if downloaded && local {
+                        Button(role: .destructive) {
+                            confirming = id
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .accessibilityLabel("Remove Download")
+                        .hoverHint("Remove Download…")
+                    }
+                }
+                .disabled(controller.userBusy)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func iconName(for id: CloudID) -> String {
+        switch id.kind {
+        case .document: return "doc.text"
+        case .notebook: return "point.3.connected.trianglepath.dotted"
+        case .folder: return "folder"
+        case .deck: return "rectangle.stack"
+        case .bibliography: return "books.vertical"
+        case .zettel: return "note.text"
+        }
     }
 
     private func item(_ entry: CloudEntry, file: URL?, disambiguateTitle: Bool = false) -> some View {
@@ -752,30 +966,41 @@ struct CloudPanel: View {
 private struct CloudDocumentThumbnail: View {
     let entry: CloudEntry
     let controller: CloudController
+    var fillContainer: Bool = false
     @State private var imageData: Data?
 
     var body: some View {
         let rendered = (imageData ?? controller.cachedCover(for: entry)).flatMap(CloudCoverStore.image(from:))
-        Group {
+        let content = Group {
             if let rendered {
                 rendered
                     .resizable()
                     .scaledToFill()
             } else {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    RoundedRectangle(cornerRadius: fillContainer ? 6 : 4, style: .continuous)
                         .fill(Color.secondary.opacity(0.10))
                     Image(systemName: "doc.text")
-                        .font(.system(size: 16, weight: .regular))
+                        .font(.system(size: fillContainer ? 26 : 16, weight: .regular))
                         .foregroundStyle(.secondary.opacity(0.75))
                 }
             }
         }
-        .frame(width: 40, height: 54)
+
+        Group {
+            if fillContainer {
+                content
+                    .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+            } else {
+                content
+                    .frame(width: 40, height: 54)
+            }
+        }
         .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: fillContainer ? 6 : 4, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
+            RoundedRectangle(cornerRadius: fillContainer ? 6 : 4, style: .continuous)
                 .stroke(Color.primary.opacity(0.12), lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
