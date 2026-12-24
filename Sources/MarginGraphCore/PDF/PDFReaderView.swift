@@ -1331,7 +1331,21 @@ public final class InteractivePDFView: PDFView {
 
         override func mouseExited(with event: NSEvent) {
             super.mouseExited(with: event)
-            window?.resetCursorRects()
+            DispatchQueue.main.async { [weak self] in
+                self?.window?.resetCursorRects()
+            }
+        }
+    }
+
+    private var cursorResetScheduled = false
+
+    private func scheduleCursorRectReset() {
+        guard !cursorResetScheduled else { return }
+        cursorResetScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.cursorResetScheduled = false
+            self.window?.resetCursorRects()
         }
     }
 
@@ -1945,7 +1959,7 @@ public final class InteractivePDFView: PDFView {
             existing.frame = frame
             existing.isHidden = false
             addSubview(existing, positioned: .above, relativeTo: nil)
-            window?.resetCursorRects()
+            scheduleCursorRectReset()
         } else {
             let hosting = ToolbarHostingView(rootView: AnyView(toolbarView))
             hosting.frame = frame
@@ -1953,13 +1967,14 @@ public final class InteractivePDFView: PDFView {
             hosting.layer?.zPosition = 30
             addSubview(hosting, positioned: .above, relativeTo: nil)
             toolbarHostingView = hosting
-            window?.resetCursorRects()
+            scheduleCursorRectReset()
         }
     }
 
     func hideToolbar() {
-        toolbarHostingView?.isHidden = true
-        window?.resetCursorRects()
+        guard let toolbar = toolbarHostingView, !toolbar.isHidden else { return }
+        toolbar.isHidden = true
+        scheduleCursorRectReset()
     }
 
     func showEmphasisToolbar(phrase: String, page: PDFPage, lineRect: HighlightRect) {
@@ -2010,7 +2025,7 @@ public final class InteractivePDFView: PDFView {
             existing.frame = frame
             existing.isHidden = false
             addSubview(existing, positioned: .above, relativeTo: nil)
-            window?.resetCursorRects()
+            scheduleCursorRectReset()
         } else {
             let hosting = ToolbarHostingView(rootView: AnyView(toolbarView))
             hosting.frame = frame
@@ -2018,7 +2033,7 @@ public final class InteractivePDFView: PDFView {
             hosting.layer?.zPosition = 30
             addSubview(hosting, positioned: .above, relativeTo: nil)
             toolbarHostingView = hosting
-            window?.resetCursorRects()
+            scheduleCursorRectReset()
         }
     }
 
