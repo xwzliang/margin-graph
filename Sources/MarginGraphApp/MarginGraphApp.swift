@@ -2481,9 +2481,10 @@ final class AppModel: ObservableObject {
             recognizeCapture(saved, data: data)
         }
         selectedCardID = card.id
+        selectedPDFCard = card
         activeToolbarOwner = .pdf
+        jumpTarget = nil
         reloadStudySet()
-        navigateToCard(card)
     }
 
     // A capture is an app-owned image card. Undo must never remove a native
