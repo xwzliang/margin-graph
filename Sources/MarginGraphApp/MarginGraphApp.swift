@@ -4980,6 +4980,7 @@ private struct FloatingEditorPanelAnchor<Item: Identifiable & Equatable, PanelCo
                     self?.closePanel()
                     self?.onClear?()
                 }
+                .tooltipContainer()
                 .environment(\.colorScheme, colorScheme)
                 .preferredColorScheme(colorScheme)
             )
