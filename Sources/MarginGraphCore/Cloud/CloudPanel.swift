@@ -806,6 +806,11 @@ private struct CloudSyncStatus: View {
                 ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total)))
                     .progressViewStyle(.linear).tint(Color.accentColor)
                     .controlSize(.small).accessibilityLabel("Sync progress")
+            } else if let cover = controller.coverBackfillProgress {
+                Text("\(cover.phase) \(cover.completed) / \(cover.total)").monospacedDigit().lineLimit(1)
+                ProgressView(value: Double(cover.completed), total: Double(max(1, cover.total)))
+                    .progressViewStyle(.linear).tint(Color.accentColor)
+                    .controlSize(.small).accessibilityLabel("Thumbnail sync progress")
             } else if let last = controller.lastSync {
                 Label("Last sync \(last.formatted(date: .abbreviated, time: .shortened))", systemImage: "clock").lineLimit(1)
             } else {

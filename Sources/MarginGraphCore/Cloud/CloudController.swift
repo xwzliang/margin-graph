@@ -152,6 +152,7 @@ final class CloudController {
     private(set) var syncingItems = Set<CloudID>()
     var userBusy: Bool { busy && !automaticSyncRunning }
     private(set) var progress: CloudSyncProgress?
+    private(set) var coverBackfillProgress: CloudSyncProgress?
     let automation = CloudAutomation()
     var lastSync: Date? { automation.lastSync }
     @ObservationIgnored private var verification: Task<Void, Never>?
@@ -389,10 +390,25 @@ final class CloudController {
     }
 
     func scheduleCoverBackfill() {
-        guard fixture == nil, coverBackfillTask == nil, let engine = self.engine else { return }
+        guard fixture == nil, coverBackfillTask == nil, !busy, let engine = self.engine else { return }
         coverBackfillTask = Task { [weak self] in
-            defer { self?.coverBackfillTask = nil }
-            let updated = await engine.backfillMissingCovers()
+            defer {
+                Task { @MainActor [weak self] in
+                    self?.coverBackfillTask = nil
+                    self?.coverBackfillProgress = nil
+                }
+            }
+            let report: @Sendable (Int, Int) -> Void = { [weak self] done, total in
+                Task { @MainActor [weak self] in
+                    self?.coverBackfillProgress = .init(
+                        completed: done,
+                        total: total,
+                        currentItem: "",
+                        phase: "Syncing thumbnails"
+                    )
+                }
+            }
+            let updated = await engine.backfillMissingCovers(onProgress: report)
             guard let self, self.engine === engine, let updated, !Task.isCancelled else { return }
             self.overview = updated
         }

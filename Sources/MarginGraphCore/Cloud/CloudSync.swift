@@ -638,35 +638,169 @@ actor CloudSync {
     /// Backfills compact JPEG cover thumbnails onto already-synced remote documents
     /// that exist locally on this device so other devices (e.g. iPad/iPhone) show covers
     /// for cloud-only items without waiting for a note or PDF edit.
-    func backfillMissingCovers() async -> CloudOverview? {
+    func backfillMissingCovers(
+        onProgress: (@Sendable (Int, Int) -> Void)? = nil
+    ) async -> CloudOverview? {
         guard !running else { return nil }
         let pendingUploads = state.pendingUploads ?? []
+        let booksByID = ((try? library.db.allDocuments()) ?? [])
+            .reduce(into: [CloudID: Document]()) { $0[CloudID.book($1)] = $1 }
+
         let candidates: [(id: CloudID, url: URL, documentType: String)] = state.remote.compactMap { id, entry in
             guard id.kind == .document,
                   entry.deleted != true,
                   entry.coverDigest == nil,
                   !pendingUploads.contains(id),
                   !attemptedCoverBackfills.contains(id),
-                  let source = localDocumentSource(for: id) else {
+                  let book = booksByID[id] else {
                 return nil
             }
-            return (id, source.url, source.documentType)
+            return (id, library.source(book), book.documentType)
         }.sorted { $0.id < $1.id }
         guard !candidates.isEmpty else { return nil }
 
-        // Mark attempted upfront so un-thumbnailable files aren't retried in a loop.
-        for candidate in candidates {
-            attemptedCoverBackfills.insert(candidate.id)
+        let total = candidates.count
+        var completed = 0
+        var changedCount = 0
+        let batchSize = 15
+
+        if let deltaTransport = transport as? any DeltaCloudTransport {
+            var revs = state.remoteRevs ?? [:]
+            var batchStart = 0
+            while batchStart < candidates.count {
+                if Task.isCancelled || running { break }
+                let batchEnd = min(batchStart + batchSize, candidates.count)
+                let batch = Array(candidates[batchStart..<batchEnd])
+                batchStart = batchEnd
+
+                let generated = await generateCovers(for: batch)
+                var batchChanged = 0
+                for item in batch {
+                    if Task.isCancelled || running { break }
+                    completed += 1
+                    onProgress?(completed, total)
+                    guard let entryData = generated[item.id] else {
+                        // Only permanently skip files whose cover cannot be generated.
+                        attemptedCoverBackfills.insert(item.id)
+                        continue
+                    }
+                    let (jpeg, digest) = entryData
+                    let key = "mg1-" + digest
+                    CloudCoverStore.save(jpeg, key: digest)
+                    do {
+                        let exists = (try? await deltaTransport.assetExists(digest)) ?? false
+                        if !exists {
+                            try await deltaTransport.put(jpeg, at: key)
+                        }
+                        guard let latest = try await deltaTransport.getDoc(item.id),
+                              latest.entry.deleted != true else {
+                            attemptedCoverBackfills.insert(item.id)
+                            continue
+                        }
+                        if latest.entry.coverDigest != nil {
+                            state.remote[item.id] = latest.entry
+                            revs[item.id] = latest.rev
+                            attemptedCoverBackfills.insert(item.id)
+                            batchChanged += 1
+                            continue
+                        }
+                        var updated = latest.entry
+                        updated.coverDigest = digest
+                        updated.generation = max(latest.entry.generation, state.remote[item.id]?.generation ?? 0) + 1
+                        let newRev = try await deltaTransport.putDoc(
+                            item.id,
+                            entry: updated,
+                            automergeBytes: latest.automergeBytes,
+                            rev: latest.rev
+                        )
+                        state.remote[item.id] = updated
+                        revs[item.id] = newRev
+                        attemptedCoverBackfills.insert(item.id)
+                        batchChanged += 1
+                    } catch {
+                        // Do NOT poison attemptedCoverBackfills on transient errors or conflicts.
+                        Swift.print("[CloudCover] Backfill skipped \(item.id.id): \(error.localizedDescription)")
+                        continue
+                    }
+                }
+                if batchChanged > 0 {
+                    changedCount += batchChanged
+                    state.remoteRevs = revs
+                    try? save()
+                }
+            }
+        } else {
+            let names = (try? await transport.list()) ?? []
+            var own = ((try? await transport.get(state.header))
+                .flatMap { try? JSONDecoder().decode([CloudEntry].self, from: $0) } ?? [])
+                .reduce(into: [CloudID: CloudEntry]()) { $0[$1.id] = $1 }
+            var catalogDirty = false
+            var batchStart = 0
+            while batchStart < candidates.count {
+                if Task.isCancelled || running { break }
+                let batchEnd = min(batchStart + batchSize, candidates.count)
+                let batch = Array(candidates[batchStart..<batchEnd])
+                batchStart = batchEnd
+
+                let generated = await generateCovers(for: batch)
+                for item in batch {
+                    if Task.isCancelled || running { break }
+                    completed += 1
+                    onProgress?(completed, total)
+                    guard let entryData = generated[item.id] else {
+                        attemptedCoverBackfills.insert(item.id)
+                        continue
+                    }
+                    let (jpeg, digest) = entryData
+                    let key = "mg1-" + digest
+                    CloudCoverStore.save(jpeg, key: digest)
+                    do {
+                        if !names.contains(key) {
+                            try await transport.put(jpeg, at: key)
+                        }
+                        if var existing = own[item.id], existing.deleted != true, existing.coverDigest == nil {
+                            existing.coverDigest = digest
+                            existing.generation = max(existing.generation, state.remote[item.id]?.generation ?? 0) + 1
+                            own[item.id] = existing
+                            state.remote[item.id] = existing
+                            attemptedCoverBackfills.insert(item.id)
+                            catalogDirty = true
+                            changedCount += 1
+                        }
+                    } catch {
+                        Swift.print("[CloudCover] WebDAV backfill skipped \(item.id.id): \(error.localizedDescription)")
+                        continue
+                    }
+                }
+                if catalogDirty {
+                    if let data = try? CloudRecord.encode(own.values.sorted { $0.id < $1.id }) {
+                        try? await verifiedPut(data, key: state.header)
+                    }
+                    try? save()
+                    catalogDirty = false
+                }
+            }
         }
 
-        // Generate & encode compact JPEGs off-actor with bounded concurrency.
-        var generated: [(id: CloudID, data: Data, digest: String)] = []
+        if changedCount > 0 {
+            Swift.print("[CloudCover] Backfilled \(changedCount) / \(total) cover thumbnails.")
+        }
+        guard changedCount > 0 else { return nil }
+        let refreshed = try? overview()
+        if let refreshed { latestOverview = refreshed }
+        return refreshed
+    }
+
+    private func generateCovers(
+        for batch: [(id: CloudID, url: URL, documentType: String)]
+    ) async -> [CloudID: (Data, String)] {
+        var generated: [CloudID: (Data, String)] = [:]
         await withTaskGroup(of: (CloudID, Data, String)?.self) { group in
             let maxWorkers = 4
             var nextIndex = 0
             func submitNext() {
-                guard nextIndex < candidates.count else { return }
-                let item = candidates[nextIndex]
+                guard nextIndex < batch.count else { return }
+                let item = batch[nextIndex]
                 nextIndex += 1
                 group.addTask(priority: .utility) {
                     let cacheKey = "local:\(item.id.id):\(item.url.path)"
@@ -680,87 +814,13 @@ actor CloudSync {
                     return (item.id, jpeg, jpeg.cloudDigest)
                 }
             }
-            for _ in 0..<min(maxWorkers, candidates.count) { submitNext() }
+            for _ in 0..<min(maxWorkers, batch.count) { submitNext() }
             for await result in group {
-                if let result { generated.append(result) }
+                if let result { generated[result.0] = (result.1, result.2) }
                 submitNext()
             }
         }
-        guard !generated.isEmpty, !Task.isCancelled else { return nil }
-
-        var changedCount = 0
-        if let deltaTransport = transport as? any DeltaCloudTransport {
-            var revs = state.remoteRevs ?? [:]
-            for (id, jpeg, digest) in generated {
-                if Task.isCancelled || running { break }
-                let key = "mg1-" + digest
-                CloudCoverStore.save(jpeg, key: digest)
-                do {
-                    try await transport.put(jpeg, at: key)
-                    guard let latest = try await deltaTransport.getDoc(id),
-                          latest.entry.deleted != true,
-                          latest.entry.coverDigest == nil else {
-                        continue
-                    }
-                    var updated = latest.entry
-                    updated.coverDigest = digest
-                    updated.generation = max(latest.entry.generation, state.remote[id]?.generation ?? 0) + 1
-                    let newRev = try await deltaTransport.putDoc(
-                        id,
-                        entry: updated,
-                        automergeBytes: latest.automergeBytes,
-                        rev: latest.rev
-                    )
-                    state.remote[id] = updated
-                    revs[id] = newRev
-                    changedCount += 1
-                } catch {
-                    // Best-effort backfill; skip conflicts or transient errors cleanly.
-                    continue
-                }
-            }
-            if changedCount > 0 {
-                state.remoteRevs = revs
-                try? save()
-            }
-        } else {
-            let names = (try? await transport.list()) ?? []
-            var own = ((try? await transport.get(state.header))
-                .flatMap { try? JSONDecoder().decode([CloudEntry].self, from: $0) } ?? [])
-                .reduce(into: [CloudID: CloudEntry]()) { $0[$1.id] = $1 }
-            var catalogDirty = false
-            for (id, jpeg, digest) in generated {
-                if Task.isCancelled || running { break }
-                let key = "mg1-" + digest
-                CloudCoverStore.save(jpeg, key: digest)
-                do {
-                    if !names.contains(key) {
-                        try await transport.put(jpeg, at: key)
-                    }
-                    if var existing = own[id], existing.deleted != true, existing.coverDigest == nil {
-                        existing.coverDigest = digest
-                        existing.generation = max(existing.generation, state.remote[id]?.generation ?? 0) + 1
-                        own[id] = existing
-                        state.remote[id] = existing
-                        catalogDirty = true
-                        changedCount += 1
-                    }
-                } catch {
-                    continue
-                }
-            }
-            if catalogDirty {
-                if let data = try? CloudRecord.encode(own.values.sorted { $0.id < $1.id }) {
-                    try? await verifiedPut(data, key: state.header)
-                }
-                try? save()
-            }
-        }
-
-        guard changedCount > 0 else { return nil }
-        let refreshed = try? overview()
-        if let refreshed { latestOverview = refreshed }
-        return refreshed
+        return generated
     }
 
     func fetchCover(digest: String) async throws -> Data {
@@ -1375,6 +1435,7 @@ actor CloudSync {
                 var merged = here
                 merged.includes = Array(Set(there.includes + here.includes)).sorted()
                 merged.marginNoteBackupID = here.verifiedBackupID ?? there.verifiedBackupID
+                merged.coverDigest = here.coverDigest ?? there.coverDigest
                 return merged
             }
         }
