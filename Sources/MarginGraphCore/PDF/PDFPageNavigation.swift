@@ -242,7 +242,7 @@ struct PDFPageBadge: View {
     var onTapPage: (() -> Void)? = nil
 
     private var hasHistory: Bool {
-        step != nil && (trail.canGoBack || trail.canGoForward)
+        step != nil
     }
 
     var body: some View {
@@ -257,7 +257,7 @@ struct PDFPageBadge: View {
             if hasHistory, let step {
                 historyButton(forward: false, enabled: trail.canGoBack, width: iconWidth, height: visualHeight, step: step)
                 Rectangle()
-                    .fill(Color.white.opacity(0.22))
+                    .fill(Color.white.opacity(0.28))
                     .frame(width: 0.75, height: 14)
             }
 
@@ -275,16 +275,16 @@ struct PDFPageBadge: View {
 
             if hasHistory, let step {
                 Rectangle()
-                    .fill(Color.white.opacity(0.22))
+                    .fill(Color.white.opacity(0.28))
                     .frame(width: 0.75, height: 14)
                 historyButton(forward: true, enabled: trail.canGoForward, width: iconWidth, height: visualHeight, step: step)
             }
         }
         .background {
             Capsule()
-                .fill(MarginNoteTheme.tooltip.opacity(0.82))
-                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
+                .fill(Color(white: 0.42).opacity(0.62))
+                .overlay(Capsule().stroke(Color.white.opacity(0.28), lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.10), radius: 5, y: 1.5)
                 .frame(height: visualHeight)
                 .allowsHitTesting(false)
         }
@@ -294,7 +294,7 @@ struct PDFPageBadge: View {
         Text("\(page + 1) / \(count)")
             .font(.system(size: 12.5, weight: .medium))
             .monospacedDigit()
-            .foregroundStyle(.white.opacity(0.95))
+            .foregroundStyle(.white.opacity(0.96))
             .padding(.horizontal, hasHistory ? 13 : 16)
             .frame(height: height)
             #if os(iOS)
@@ -308,7 +308,7 @@ struct PDFPageBadge: View {
         Button { step(forward) } label: {
             Image(systemName: forward ? "chevron.right" : "chevron.left")
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(enabled ? Color.white.opacity(0.95) : Color.white.opacity(0.32))
+                .foregroundStyle(enabled ? Color.white.opacity(0.96) : Color.white.opacity(0.45))
                 .frame(width: width, height: height)
                 #if os(iOS)
                 .frame(minWidth: 44, minHeight: 44)

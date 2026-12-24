@@ -1851,19 +1851,10 @@ public struct DocumentCardView: View {
     @State private var loadedThumbnail: NSImage? = nil
 
     private var docType: String {
-        if !document.documentType.isEmpty && document.documentType != "pdf" {
+        if !document.documentType.isEmpty {
             return document.documentType
         }
-        let url = URL(fileURLWithPath: document.filePath)
-        if DocumentFileAccess.requiresExplicitOpen(document.filePath) {
-            return MediaDocumentHelper.documentType(for: url)
-        }
-        let sidecarFormat = url.deletingPathExtension().appendingPathExtension("format")
-        if FileManager.default.fileExists(atPath: sidecarFormat.path),
-           let fmt = try? String(contentsOf: sidecarFormat, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !fmt.isEmpty {
-            return MediaDocumentHelper.documentType(for: URL(fileURLWithPath: "doc." + fmt))
-        }
-        return MediaDocumentHelper.documentType(for: url)
+        return MediaDocumentHelper.documentType(for: URL(fileURLWithPath: document.filePath))
     }
 
     public var body: some View {
