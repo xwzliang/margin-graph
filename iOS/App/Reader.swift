@@ -696,8 +696,14 @@ struct PDFNoteHit {
   }
 
   override func copy(_ sender: Any?) {
-    guard hidesPageNumbers else { super.copy(sender); return }
-    if let text = readableSelection(currentSelection)?.string { UIPasteboard.general.string = text }
+    if let selection = readableSelection(currentSelection) {
+      let text = PDFHighlightResolver.normalizeExcerptParagraphs(selection)
+      if !text.isEmpty {
+        UIPasteboard.general.string = text
+        return
+      }
+    }
+    super.copy(sender)
   }
 }
 
