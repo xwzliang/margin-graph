@@ -18,6 +18,8 @@ public struct MarginNotePDFContainerView: View {
     public var studyDocuments: [Document]
     public var activeDocument: Document?
     public var showsDocumentTabBar: Bool
+    public var isDocumentTabBarVisible: Bool
+    public var onToggleDocumentTabBar: (() -> Void)?
     public var showsReaderControls: Bool
     private let navigation: ReaderNavigation?
     public var onPageClick: (() -> Void)?
@@ -94,6 +96,8 @@ public struct MarginNotePDFContainerView: View {
         studyDocuments: [Document] = [],
         activeDocument: Document? = nil,
         showsDocumentTabBar: Bool = false,
+        isDocumentTabBarVisible: Bool = true,
+        onToggleDocumentTabBar: (() -> Void)? = nil,
         showsReaderControls: Bool = true,
         navigation: ReaderNavigation? = nil,
         onPageClick: (() -> Void)? = nil,
@@ -142,6 +146,8 @@ public struct MarginNotePDFContainerView: View {
         self.studyDocuments = studyDocuments
         self.activeDocument = activeDocument
         self.showsDocumentTabBar = showsDocumentTabBar
+        self.isDocumentTabBarVisible = isDocumentTabBarVisible
+        self.onToggleDocumentTabBar = onToggleDocumentTabBar
         self.showsReaderControls = showsReaderControls
         self.navigation = navigation
         self.onPageClick = onPageClick
@@ -736,6 +742,15 @@ public struct MarginNotePDFContainerView: View {
                                 { mode in
                                     showMoreOptionsPopover = false
                                     select(mode)
+                                }
+                            },
+                            showsDocumentTabs: isDocumentTabBarVisible,
+                            onToggleDocumentTabs: onToggleDocumentTabBar.map { toggle in
+                                {
+                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                        showMoreOptionsPopover = false
+                                    }
+                                    toggle()
                                 }
                             }
                         )

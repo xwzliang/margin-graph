@@ -204,7 +204,7 @@ final class SelectionCursorOverlayView: NSView {
 
         if pdfView.hidesPageNumbers {
             ctx.saveGState()
-            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.setFillColor(MarginNoteTheme.documentPaperNSColor.cgColor)
             for page in visiblePages {
                 let pageFrame = pdfView.convert(page.bounds(for: .cropBox), from: page)
                 for footer in pdfView.pageNumberFilter.footers(on: page) {
@@ -1349,10 +1349,40 @@ public final class InteractivePDFView: PDFView {
         }
     }
 
+    private final class PaperTintView: NSView {
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            layer?.backgroundColor = MarginNoteTheme.documentPaperNSColor.cgColor
+            layer?.compositingFilter = "multiplyBlendMode"
+            layer?.masksToBounds = true
+            layer?.zPosition = 6
+        }
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
     private var toolbarHostingView: ToolbarHostingView<AnyView>?
     private var selectionCursorOverlay: SelectionCursorOverlayView?
+    private var paperTintView: PaperTintView?
+
+    private func ensurePaperTintView() {
+        wantsLayer = true
+        if paperTintView == nil {
+            let tint = PaperTintView(frame: bounds)
+            tint.autoresizingMask = [.width, .height]
+            addSubview(tint, positioned: .above, relativeTo: nil)
+            paperTintView = tint
+        } else if let tint = paperTintView, tint.superview !== self {
+            addSubview(tint, positioned: .above, relativeTo: nil)
+        }
+        paperTintView?.frame = bounds
+        paperTintView?.layer?.zPosition = 6
+    }
 
     private func ensureSelectionCursorOverlay() {
+        ensurePaperTintView()
         if selectionCursorOverlay == nil {
             let overlay = SelectionCursorOverlayView(pdfView: self)
             overlay.frame = bounds
@@ -1550,6 +1580,7 @@ public final class InteractivePDFView: PDFView {
         self.focusRingType = .none
         applySubtlePageSeparators()
         applyFloatingOverlayScroller()
+        ensurePaperTintView()
     }
 
     public required init?(coder: NSCoder) {
@@ -1557,6 +1588,7 @@ public final class InteractivePDFView: PDFView {
         self.focusRingType = .none
         applySubtlePageSeparators()
         applyFloatingOverlayScroller()
+        ensurePaperTintView()
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -1726,6 +1758,7 @@ public final class InteractivePDFView: PDFView {
         super.layout()
         applyFloatingOverlayScroller()
         updatePageSeparators()
+        ensurePaperTintView()
         if scrollObserver == nil && window != nil {
             setupScrollObserver()
         }
@@ -2286,6 +2319,7 @@ public final class InteractivePDFView: PDFView {
 
     private func handleToolbarEdit() {
         if let cardID = selectedCardID {
+            hideToolbar()
             editCardHandler?(cardID)
         }
     }
@@ -3122,6 +3156,7 @@ public final class InteractivePDFView: PDFView {
 
     @objc private func editNoteAction(_ sender: NSMenuItem) {
         guard let card = sender.representedObject as? NoteCard else { return }
+        hideToolbar()
         editCardHandler?(card.id)
     }
 

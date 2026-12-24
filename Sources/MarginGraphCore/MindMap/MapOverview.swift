@@ -37,7 +37,7 @@ struct MapLayerLabel: View {
         .foregroundStyle(MarginNoteTheme.Toolbar.selection)
         .padding(.horizontal, 11)
         .padding(.vertical, 6)
-        .background(MarginNoteTheme.raised, in: RoundedRectangle(cornerRadius: 6))
+        .background(MarginNoteTheme.documentPaper, in: RoundedRectangle(cornerRadius: 6))
     }
 }
 

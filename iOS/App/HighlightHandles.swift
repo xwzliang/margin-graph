@@ -185,7 +185,7 @@ struct HighlightResize {
     super.init(frame: .zero)
     clipsToBounds = true
     footerMasks.actions = ["path": NSNull()]
-    footerMasks.fillColor = UIColor.white.cgColor
+    footerMasks.fillColor = MarginNoteTheme.documentPaperUIColor.cgColor
     layer.addSublayer(footerMasks)
     preview.fillColor = UIColor(MarginNoteTheme.pdfDraftColor).cgColor
     layer.addSublayer(preview)

@@ -33,6 +33,8 @@ public struct DocumentOptionsMenuView: View {
     private let onNotebookSettings: (() -> Void)?
     private let currentViewMode: NotebookViewMode
     private let onSelectViewMode: ((NotebookViewMode) -> Void)?
+    private let showsDocumentTabs: Bool
+    private let onToggleDocumentTabs: (() -> Void)?
 
     private var hoverColor: Color {
         #if os(macOS)
@@ -59,7 +61,9 @@ public struct DocumentOptionsMenuView: View {
         onMoreActions: (() -> Void)? = nil,
         onNotebookSettings: (() -> Void)? = nil,
         currentViewMode: NotebookViewMode = .document,
-        onSelectViewMode: ((NotebookViewMode) -> Void)? = nil
+        onSelectViewMode: ((NotebookViewMode) -> Void)? = nil,
+        showsDocumentTabs: Bool = true,
+        onToggleDocumentTabs: (() -> Void)? = nil
     ) {
         self.isReflowable = isReflowable
         self.displayMode = displayMode
@@ -76,6 +80,8 @@ public struct DocumentOptionsMenuView: View {
         self.onNotebookSettings = onNotebookSettings
         self.currentViewMode = currentViewMode
         self.onSelectViewMode = onSelectViewMode
+        self.showsDocumentTabs = showsDocumentTabs
+        self.onToggleDocumentTabs = onToggleDocumentTabs
     }
 
     public var body: some View {
@@ -115,6 +121,16 @@ public struct DocumentOptionsMenuView: View {
                 isSelected: displayMode == .singlePage
             ) {
                 onSelectDisplayMode(.singlePage)
+            }
+
+            if let onToggleDocumentTabs {
+                menuRow(
+                    id: "document_tabs",
+                    title: showsDocumentTabs ? "Hide Document Tabs" : "Show Document Tabs",
+                    icon: showsDocumentTabs ? "eye.slash" : "rectangle.topthird.inset.filled",
+                    isSelected: false,
+                    action: onToggleDocumentTabs
+                )
             }
 
             if onImportHighlights != nil || onReplacePDF != nil || onRestorePreviousPDF != nil || onRedoPDFReplacement != nil {

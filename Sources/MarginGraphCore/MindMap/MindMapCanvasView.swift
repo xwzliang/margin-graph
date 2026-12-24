@@ -890,7 +890,7 @@ public struct MindMapCanvasView: View {
                 .buttonStyle(.plain)
                 .padding(10)
                 .frame(width: MapLayerLabel.menuWidth, alignment: .leading)
-                .background(MarginNoteTheme.raised, in: RoundedRectangle(cornerRadius: 8))
+                .background(MarginNoteTheme.documentPaper, in: RoundedRectangle(cornerRadius: 8))
                 .shadow(radius: 3)
             }
         }

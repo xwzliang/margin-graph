@@ -215,7 +215,13 @@ final class AppModel: ObservableObject {
     @Published var activeReviewDocuments: [Document] = []
     @Published var isReviewPresented = false
     @Published var linkedMindMapCard: NoteCard? = nil
-    @Published var editingCard: NoteCard? = nil
+    @Published var editingCard: NoteCard? = nil {
+        didSet {
+            if editingCard != nil {
+                activeToolbarOwner = .none
+            }
+        }
+    }
     @Published var freeNoteDraft: NoteCard? = nil
     @Published var editingCardTitleID: UUID? = nil
     @Published var documentBookmarks: Set<Int> = []
@@ -3679,6 +3685,7 @@ struct StudyWorkspaceView: View {
     @State private var bibliographyDocument: Document?
     @State private var mapSearchPanel: MindMapSearchPanel?
     @State private var readerControlsRevealed = false
+    @AppStorage("MarginGraph.showsSplitDocumentTabs") private var showsSplitDocumentTabs = true
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     private var showsReaderControls: Bool {
@@ -4184,6 +4191,7 @@ struct StudyWorkspaceView: View {
             let onReplacePDF: (() -> Void)? = model.activeDocument?.supportsPDFReplacement == true
                 ? { model.chooseReplacementPDF() }
                 : nil
+            let isSplit = model.workspaceMode == .splitView || model.workspaceMode == .threeView
             MarginNotePDFContainerView(
                 manager: manager,
                 history: model.readingHistory,
@@ -4193,7 +4201,11 @@ struct StudyWorkspaceView: View {
                 jumpTarget: model.jumpTarget,
                 studyDocuments: model.studyDocuments,
                 activeDocument: model.activeDocument,
-                showsDocumentTabBar: !model.studyDocuments.isEmpty,
+                showsDocumentTabBar: !model.studyDocuments.isEmpty && (!isSplit || showsSplitDocumentTabs),
+                isDocumentTabBarVisible: showsSplitDocumentTabs,
+                onToggleDocumentTabBar: isSplit && !model.studyDocuments.isEmpty ? {
+                    showsSplitDocumentTabs.toggle()
+                } : nil,
                 showsReaderControls: showsReaderControls,
                 navigation: readerNavigation,
                 onPageClick: model.workspaceMode == .readerOnly ? { readerControlsRevealed.toggle() } : nil,

@@ -59,6 +59,14 @@ public struct MarginNoteTheme {
     public static let canvasBackground = adaptive(0xEDE8DC, 0x1F1F1D)
     public static let headerBarBackground = adaptive(0xFAF6EE, 0x282725)
     public static let separatorColor = adaptive(0xE0D9C9, 0x504C45)
+    public static let documentPaperHex: UInt32 = 0xF8F2E2
+    public static let documentPaper = adaptive(0xF8F2E2, 0x2E2C29)
+    public static let documentPaperSurface = Color(.sRGB, red: 248/255, green: 242/255, blue: 226/255, opacity: 1)
+    #if os(macOS)
+    public static let documentPaperNSColor = NSColor(srgbRed: 248/255, green: 242/255, blue: 226/255, alpha: 1)
+    #else
+    public static let documentPaperUIColor = UIColor(red: 248/255, green: 242/255, blue: 226/255, alpha: 1)
+    #endif
     public static let topToolbarHeight: CGFloat = 44.0
     public static let documentTabHeight: CGFloat = 32
     public static let topToolbarButtonSpacing: CGFloat = 6

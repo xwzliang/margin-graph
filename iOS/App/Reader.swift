@@ -20,6 +20,26 @@ private final class HighlightTap: UITapGestureRecognizer {
   }
 }
 
+final class ReaderPDFOverlayHost: UIView {
+  weak var host: ReaderPDFHost?
+
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard let hit = super.hitTest(point, with: event), hit !== self else { return nil }
+    return hit
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    for subview in subviews where subview.frame != bounds {
+      subview.frame = bounds
+    }
+  }
+}
+
+private final class ReaderPDFOverlayBox: ObservableObject {
+  let view = ReaderPDFOverlayHost()
+}
+
 // SwiftUI can resize both axes at once when rotating a split notebook. Capture
 // the reading position before PDFKit sees the new bounds and repaginates.
 final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
@@ -27,6 +47,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   let handles: HighlightHandles
   let selectionBar: PDFSelectionBar
   let captureOverlay: PDFCaptureOverlay
+  weak var externalOverlays: ReaderPDFOverlayHost?
   private weak var observedScroll: UIScrollView?
   private var lastScrollSignal: TimeInterval = 0
 
@@ -124,8 +145,9 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     NotificationCenter.default.post(name: .readerPageActivity, object: pdf)
   }
 
-  init(_ pdf: NotebookPDFView) {
+  init(_ pdf: NotebookPDFView, externalOverlays: ReaderPDFOverlayHost? = nil) {
     self.pdf = pdf
+    self.externalOverlays = externalOverlays
     captureOverlay = PDFCaptureOverlay(pdf: pdf)
     handles = HighlightHandles(pdf: pdf)
     selectionBar = PDFSelectionBar(pdf: pdf, handles: handles)
@@ -137,13 +159,15 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     pdf.insetsLayoutMarginsFromSafeArea = false
     pdf.layoutMargins = .zero
     addSubview(pdf)
-    addSubview(handles)
+    let overlayParent: UIView = externalOverlays ?? self
+    externalOverlays?.host = self
+    overlayParent.addSubview(handles)
     handles.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    handles.frame = bounds
+    handles.frame = overlayParent.bounds
     for overlay in [captureOverlay as UIView, selectionBar] {
-      addSubview(overlay)
+      overlayParent.addSubview(overlay)
       overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      overlay.frame = bounds
+      overlay.frame = overlayParent.bounds
     }
     NotificationCenter.default.addObserver(self, selector: #selector(documentChanged),
                                            name: .PDFViewDocumentChanged, object: pdf)
@@ -222,8 +246,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
   }
 }
 
-struct PDFSurface: UIViewRepresentable {
-  @Environment(\.pdfGrip) private var grip
+struct PDFSurface: View {
   let view: NotebookPDFView
   var passage: HighlightPassage? = nil
   var save: ((HighlightResize) -> Void)? = nil
@@ -240,13 +263,59 @@ struct PDFSurface: UIViewRepresentable {
   var secondaryClick: ((CGPoint) -> Void)?
   var selectionAction: ((PDFSelectionCommand) -> Void)?
   let tapped: (CGPoint, Bool) -> Void
+  @StateObject private var overlayBox = ReaderPDFOverlayBox()
+
+  var body: some View {
+    ZStack {
+      ReaderPDFPaperSurface(
+        view: view, passage: passage, save: save, textTool: textTool, isLasso: isLasso,
+        capture: capture, hasSelectedCard: hasSelectedCard, covers: covers,
+        savedHighlight: savedHighlight, savedAction: savedAction, noteMenu: noteMenu,
+        hasNoteAt: hasNoteAt, anticipate: anticipate, secondaryClick: secondaryClick,
+        selectionAction: selectionAction, overlayHost: overlayBox.view, tapped: tapped
+      )
+      .overlay {
+        MarginNoteTheme.documentPaperSurface
+          .blendMode(.multiply)
+          .allowsHitTesting(false)
+      }
+      ReaderPDFOverlaySurface(overlayHost: overlayBox.view)
+    }
+  }
+}
+
+private struct ReaderPDFOverlaySurface: UIViewRepresentable {
+  let overlayHost: ReaderPDFOverlayHost
+  func makeUIView(context: Context) -> ReaderPDFOverlayHost { overlayHost }
+  func updateUIView(_ uiView: ReaderPDFOverlayHost, context: Context) {}
+}
+
+private struct ReaderPDFPaperSurface: UIViewRepresentable {
+  @Environment(\.pdfGrip) private var grip
+  let view: NotebookPDFView
+  var passage: HighlightPassage? = nil
+  var save: ((HighlightResize) -> Void)? = nil
+  var textTool: MarginNotePDFTool?
+  var isLasso = false
+  var capture: ((PDFCaptureRegion) -> Void)?
+  var hasSelectedCard = false
+  var covers: (([HighlightRect]) -> Bool)?
+  var savedHighlight: SavedPDFHighlight?
+  var savedAction: ((SavedPDFHighlight, PDFSelectionCommand) -> Void)?
+  var noteMenu: ((SavedPDFHighlight, CGPoint) -> Void)?
+  var hasNoteAt: ((CGPoint) -> Bool)?
+  var anticipate: ((CGPoint) -> Void)?
+  var secondaryClick: ((CGPoint) -> Void)?
+  var selectionAction: ((PDFSelectionCommand) -> Void)?
+  let overlayHost: ReaderPDFOverlayHost
+  let tapped: (CGPoint, Bool) -> Void
   func makeCoordinator() -> Coordinator { Coordinator(tapped) }
   func makeUIView(context: Context) -> ReaderPDFHost {
     let tap = context.coordinator.tap
     view.addGestureRecognizer(tap)
     view.addGestureRecognizer(context.coordinator.zoom)
     if secondaryClick != nil { view.addGestureRecognizer(context.coordinator.secondary) }
-    return ReaderPDFHost(view)
+    return ReaderPDFHost(view, externalOverlays: overlayHost)
   }
   func updateUIView(_ uiView: ReaderPDFHost, context: Context) {
     uiView.captureOverlay.isLasso = isLasso
@@ -272,6 +341,12 @@ struct PDFSurface: UIViewRepresentable {
     host.handles.save = nil
     host.textTool = nil
     host.captureOverlay.save = nil
+    if let external = host.externalOverlays {
+      for overlay in [host.handles as UIView, host.captureOverlay, host.selectionBar] where overlay.superview === external {
+        overlay.removeFromSuperview()
+      }
+      if external.host === host { external.host = nil }
+    }
     host.pdf.removeGestureRecognizer(coordinator.tap)
     host.pdf.removeGestureRecognizer(coordinator.zoom)
     host.pdf.removeGestureRecognizer(coordinator.secondary)
@@ -1940,7 +2015,10 @@ struct Reader: View {
     case .sibling: createMapBranch(from: id, child: false)
     case .child: createMapBranch(from: id, child: true)
     case .link: editingLinksFor = id; editing = card
-    case .edit: editing = card
+    case .edit:
+      pdfToolbarID = nil
+      mapActions.toolbarID = nil
+      editing = card
     case .delete: deletingCard = card
     case .color(let index):
       guard index != card.colorIndex else { return }
@@ -2041,7 +2119,7 @@ struct Reader: View {
         if search && pages.view.document != nil {
           findBar.padding(.leading, barLeading).padding(.trailing, barTrailing)
         }
-        if showControls && !books.isEmpty {
+        if showControls && !books.isEmpty && (!layout.both || showsSplitDocumentTabs) {
           documentTabs.disabled(ink != nil)
             .padding(.leading, barLeading).padding(.trailing, barTrailing)
         }
@@ -2064,6 +2142,11 @@ struct Reader: View {
           .overlay {
             if paneMenu == .appearance, let appearancePreview {
               BookLayoutPreview(edition: appearancePreview, original: pages.view, position: appearancePosition)
+                .overlay {
+                  MarginNoteTheme.documentPaperSurface
+                    .blendMode(.multiply)
+                    .allowsHitTesting(false)
+                }
                 .allowsHitTesting(false)
             }
           }
@@ -2239,6 +2322,7 @@ struct Reader: View {
   }
 
   @AppStorage("freeformMap") private var freeformMapEnabled = false
+  @AppStorage("MarginGraph.showsSplitDocumentTabs") private var showsSplitDocumentTabs = true
 
   // Moving a pin should leave the open passage and the map viewport alone.
   private func refreshPosition(_ id: UUID) throws {
@@ -2336,6 +2420,12 @@ struct Reader: View {
     }
     .onChange(of: pdfToolbarID) { if pdfToolbarID == nil { tappedEmphasis = nil } }
     .onChange(of: mapActions.toolbarID) { if mapActions.toolbarID != nil { pdfToolbarID = nil } }
+    .onChange(of: editing?.id) { _, id in
+      if id != nil {
+        mapActions.toolbarID = nil
+        pdfToolbarID = nil
+      }
+    }
     .onChange(of: selected) { _, id in
       if let row = mapActions.rowID, row != id { mapActions.toolbarID = nil }
       if id != pdfToolbarID { pdfToolbarID = nil }
@@ -3237,7 +3327,12 @@ struct Reader: View {
         onMoreActions: { paneMenu = .documentActions },
         onNotebookSettings: layout.both ? nil : { options = nil; paneMenu = .settings },
         currentViewMode: layout.viewMode,
-        onSelectViewMode: { performStudyAction(.mode($0), layout: layout) })
+        onSelectViewMode: { performStudyAction(.mode($0), layout: layout) },
+        showsDocumentTabs: showsSplitDocumentTabs,
+        onToggleDocumentTabs: layout.both && !books.isEmpty ? {
+          options = nil
+          showsSplitDocumentTabs.toggle()
+        } : nil)
     } else if fromDocument, paneMenu == .settings, pages.player != nil,
               pages.book?.documentType != "audio" {
       VStack(spacing: 0) {
@@ -3835,7 +3930,7 @@ struct Reader: View {
               .background {
                 if active {
                   let shape = UnevenRoundedRectangle(topLeadingRadius: 5, topTrailingRadius: 5)
-                  shape.fill(Color(uiColor: .systemBackground))
+                  shape.fill(MarginNoteTheme.documentPaper)
                     .overlay(alignment: .top) { Color.accentColor.frame(height: 2) }
                     .clipShape(shape)
                     .overlay(shape.strokeBorder(Color.secondary.opacity(0.35), lineWidth: 0.5))
@@ -3920,7 +4015,7 @@ struct Reader: View {
   }
 
   private var savedHighlight: SavedPDFHighlight? {
-    guard let id = pdfToolbarID, id == selected, mapActions.toolbarID == nil,
+    guard editing == nil, let id = pdfToolbarID, id == selected, mapActions.toolbarID == nil,
           let card = cards.first(where: { $0.id == id }), let book = pages.book,
           highlightSource(card)?.id == book.id, let pdf = pages.view.document else { return nil }
     if let edit = tappedEmphasis, edit.card.id == id {
@@ -3951,7 +4046,10 @@ struct Reader: View {
     switch action {
     case .copyContent: UIPasteboard.general.string = card.clipboardContent
     case .copyTitle: UIPasteboard.general.string = card.title
-    case .edit: editing = card
+    case .edit:
+      pdfToolbarID = nil
+      mapActions.toolbarID = nil
+      editing = card
     case .deleteSegment: deletingPassage = note
     case .deleteNote: deletingCard = card
     }
@@ -4099,7 +4197,10 @@ struct Reader: View {
       switch command {
       case .copy: UIPasteboard.general.string = card.clipboardContent
       case .highlight(let index): mapAction(card.id, .color(index))
-      case .edit, .comment, .tag: editing = card
+      case .edit, .comment, .tag:
+        pdfToolbarID = nil
+        mapActions.toolbarID = nil
+        editing = card
       case .splitView:
         pdfToolbarID = nil
         selected = card.id

@@ -167,7 +167,7 @@ struct MapLayerMenu: View {
               ScrollView { rows }
             }
             .frame(width: MapLayerLabel.menuWidth)
-            .background(.background, in: RoundedRectangle(cornerRadius: 8))
+            .background(MarginNoteTheme.documentPaper, in: RoundedRectangle(cornerRadius: 8))
             .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("Map layer choices")
