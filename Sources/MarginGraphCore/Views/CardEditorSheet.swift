@@ -59,6 +59,10 @@ public struct CardEditorSheet: View {
     @State private var tags: [String]
     @State private var saveError: String?
     @State private var newTagText: String = ""
+    @FocusState private var isTitleFocused: Bool
+    #if os(macOS)
+    @State private var titleReturnMonitor: Any?
+    #endif
 
     public var card: NoteCard
     public var isNewNote: Bool
@@ -141,6 +145,29 @@ public struct CardEditorSheet: View {
                             .frame(minHeight: 64, maxHeight: 130)
                             .background(Color.white)
                             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.82), lineWidth: 1))
+                            .focused($isTitleFocused)
+                            #if os(macOS)
+                            .onAppear {
+                                guard titleReturnMonitor == nil else { return }
+                                titleReturnMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                                    guard isTitleFocused,
+                                          event.keyCode == 36 || event.keyCode == 76,
+                                          event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty,
+                                          let editor = event.window?.firstResponder as? NSTextView,
+                                          editor.window?.isKeyWindow == true,
+                                          !editor.hasMarkedText() else { return event }
+                                    title = editor.string
+                                    if titleValidation.isValid {
+                                        saveAndDismiss()
+                                    }
+                                    return nil
+                                }
+                            }
+                            .onDisappear {
+                                if let titleReturnMonitor { NSEvent.removeMonitor(titleReturnMonitor) }
+                                titleReturnMonitor = nil
+                            }
+                            #endif
                         TitleValidationHint(result: titleValidation)
                     }
 
