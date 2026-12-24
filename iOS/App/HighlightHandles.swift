@@ -172,6 +172,8 @@ struct HighlightResize {
   private let end = Knob()
   private let footerMasks = CAShapeLayer()
   private let preview = CAShapeLayer()
+  private let targetBrackets = CAShapeLayer()
+  private var targetBracketLines: [HighlightRect] = []
   private weak var scroll: UIScrollView?
   private var observations: [NSKeyValueObservation] = []
   private var moving: UIView?
@@ -189,6 +191,9 @@ struct HighlightResize {
     layer.addSublayer(footerMasks)
     preview.fillColor = UIColor(MarginNoteTheme.pdfDraftColor).cgColor
     layer.addSublayer(preview)
+    targetBrackets.actions = ["path": NSNull()]
+    targetBrackets.fillColor = UIColor(MarginNoteTheme.cursorBlue).cgColor
+    layer.addSublayer(targetBrackets)
     for knob in [start, end] {
       knob.isExclusiveTouch = true
       knob.bounds.size = CGSize(width: 44, height: 44)
@@ -217,7 +222,7 @@ struct HighlightResize {
         end.accessibilityLabel = "End of highlight"
       }
     }
-    let tracking = next != nil || (pdf as? NotebookPDFView)?.hidesPageNumbers == true
+    let tracking = next != nil || !targetBracketLines.isEmpty || (pdf as? NotebookPDFView)?.hidesPageNumbers == true
     if tracking, let inner = pdf.documentView?.enclosingScroll, scroll !== inner {
       scroll = inner
       observations = [inner.observe(\.contentOffset) { [weak self] _, _ in
@@ -262,8 +267,42 @@ struct HighlightResize {
     return (point, height, dimensions.stemWidth, dimensions.knobRadius)
   }
 
+  func setTargetBrackets(_ lines: [HighlightRect]?) {
+    let next = lines ?? []
+    guard next != targetBracketLines else { return }
+    targetBracketLines = next
+    if !next.isEmpty, let inner = pdf.documentView?.enclosingScroll, scroll !== inner {
+      scroll = inner
+      observations = [inner.observe(\.contentOffset) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.setNeedsLayout() }
+                       },
+                      inner.observe(\.zoomScale) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.setNeedsLayout() }
+                       }]
+    }
+    setNeedsLayout()
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
+    if !targetBracketLines.isEmpty, let doc = pdf.document,
+       let first = targetBracketLines.first, let last = targetBracketLines.last,
+       let firstPage = doc.page(at: first.page), let lastPage = doc.page(at: last.page) {
+      let fRect = convert(pdf.convert(first.bounds, from: firstPage), from: pdf)
+      let lRect = convert(pdf.convert(last.bounds, from: lastPage), from: pdf)
+      let t: CGFloat = 2.0
+      let arm: CGFloat = 8.0
+      let path = CGMutablePath()
+      // Opening bracket (top-left of first line)
+      path.addRect(CGRect(x: fRect.minX - t, y: fRect.minY - t, width: arm, height: t))
+      path.addRect(CGRect(x: fRect.minX - t, y: fRect.minY - t, width: t, height: arm))
+      // Closing bracket (bottom-right of last line)
+      path.addRect(CGRect(x: lRect.maxX - arm + t, y: lRect.maxY, width: arm, height: t))
+      path.addRect(CGRect(x: lRect.maxX, y: lRect.maxY - arm + t, width: t, height: arm))
+      targetBrackets.path = path
+    } else {
+      targetBrackets.path = nil
+    }
     if let reader = pdf as? NotebookPDFView, reader.hidesPageNumbers {
       let path = CGMutablePath()
       for page in reader.visiblePages {

@@ -165,19 +165,9 @@ struct PDFSelectionCommands: View {
 
     @ViewBuilder private var savedLeadActions: some View {
         if selectedColor != nil {
-            Button { perform(.edit) } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "pencil").font(.system(size: 11.5))
-                    Text("Edit Note").font(.system(size: labelSize, weight: .medium))
-                }
-                .padding(.horizontal, textPadding)
-                .frame(minWidth: minimum, minHeight: height).contentShape(Rectangle())
-            }
-            #if os(macOS)
-            .toolbarHitTarget()
-            #endif
-            .accessibilityIdentifier("pdf-selection-Edit Note")
+            iconButton("Edit Note", "pencil", .edit)
             textButton("Split View", .splitView)
+            iconButton(deleteLabel, "trash", .delete)
             separator
         }
     }
@@ -234,8 +224,6 @@ struct PDFSelectionCommands: View {
                 .accessibilityIdentifier("pdf-selection-More Note Actions")
             }
             #endif
-            separator
-            iconButton(deleteLabel, "trash", .delete)
         } else {
             #if os(iOS)
             separator

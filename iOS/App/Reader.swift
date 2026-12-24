@@ -4092,6 +4092,9 @@ struct Reader: View {
         if hadTextSelection {
           pages.view.clearSelection()
           selectingPDFText = false
+          // Keep the previously selected card active when dismissing a
+          // secondary text selection (matching macOS).
+          if selected != nil { return }
         }
         if pdfToolbarID != nil || (!documentOnly && (selected != nil || mapActions.toolbarID != nil)) {
           pdfToolbarID = nil

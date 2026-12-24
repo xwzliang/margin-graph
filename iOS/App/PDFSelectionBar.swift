@@ -434,12 +434,22 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   private func updateHandles() {
-    // A native long press owns its own handles. Neither it nor a Find
-    // result should leave a saved card's endpoints active underneath.
-    if perform == nil { handles.update(nil) }
-    else if selectionLines.isEmpty { handles.update(passage.map(HighlightHandles.Target.saved)) }
-    else if selectionLines == draggedLines { handles.update(.draft(selectionLines)) }
-    else { handles.update(nil) }
+    // Keep crisp target brackets around the previously selected card while
+    // selecting new text (matching macOS), so "As title" / "Add note" /
+    // "Merge" clearly target that card.
+    if perform == nil {
+      handles.setTargetBrackets(nil)
+      handles.update(nil)
+    } else if selectionLines.isEmpty {
+      handles.setTargetBrackets(nil)
+      handles.update(passage.map(HighlightHandles.Target.saved))
+    } else if selectionLines == draggedLines {
+      handles.setTargetBrackets(hasSelectedCard ? passage?.lines : nil)
+      handles.update(.draft(selectionLines))
+    } else {
+      handles.setTargetBrackets(hasSelectedCard ? passage?.lines : nil)
+      handles.update(nil)
+    }
   }
 
   @objc private func selectionChanged() {
