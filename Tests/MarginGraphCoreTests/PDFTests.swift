@@ -2770,5 +2770,38 @@ final class PDFTests: XCTestCase {
         }
         XCTAssertEqual(reloadedPage.annotations.filter { $0.type == "Highlight" }.count, 0)
     }
+
+    @MainActor
+    func testAreaOfInterestIncludesTextEdgeMargin() throws {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 400, height: 200)
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
+        let ctx = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont(name: "Times-Roman", size: 14) ?? NSFont.systemFont(ofSize: 14)]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "The key to making this work is timing.", attributes: attrs))
+        ctx.textPosition = CGPoint(x: 50, y: 100)
+        CTLineDraw(line, ctx)
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let doc = try XCTUnwrap(PDFDocument(data: data as Data))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let view = InteractivePDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        view.document = doc
+        view.autoScales = false
+        view.scaleFactor = 1.0
+        view.selectionTool = .textSelection
+        view.layoutSubtreeIfNeeded()
+
+        let lineBounds = try XCTUnwrap(page.selection(for: page.bounds(for: .cropBox))).bounds(for: page)
+        let nearStart = view.convert(CGPoint(x: lineBounds.minX - 4, y: lineBounds.midY), from: page)
+        let nearEnd = view.convert(CGPoint(x: lineBounds.maxX + 4, y: lineBounds.midY), from: page)
+        let farMargin = view.convert(CGPoint(x: lineBounds.minX - 30, y: lineBounds.midY), from: page)
+
+        XCTAssertTrue(view.areaOfInterest(for: nearStart).contains(.textArea), "Leading edge margin should activate text selection cursor")
+        XCTAssertTrue(view.areaOfInterest(for: nearEnd).contains(.textArea), "Trailing edge margin near period should activate text selection cursor")
+        XCTAssertFalse(view.areaOfInterest(for: farMargin).contains(.textArea), "Far blank margin should remain non-text")
+    }
 }
 

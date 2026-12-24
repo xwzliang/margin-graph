@@ -2432,6 +2432,61 @@ public final class InteractivePDFView: PDFView {
         setNeedsDisplay(bounds)
     }
 
+    /// Returns a text selection within a small screen-space margin around `pagePoint`
+    /// so hovering or starting a drag right next to the start/end glyph (e.g. a narrow
+    /// period or the leading edge of a capital letter) still registers as selectable text.
+    func nearbyTextSelection(
+        on page: PDFPage,
+        near pagePoint: CGPoint,
+        viewPaddingX: CGFloat = 12.0,
+        viewPaddingY: CGFloat = 5.0
+    ) -> PDFSelection? {
+        let scale = max(0.25, scaleFactor)
+        let padX = min(16.0, viewPaddingX / scale)
+        let padY = min(7.0, viewPaddingY / scale)
+        let hitRect = CGRect(
+            x: pagePoint.x - padX,
+            y: pagePoint.y - padY,
+            width: padX * 2,
+            height: padY * 2
+        )
+        guard let nearby = filteredSelection(page.selection(for: hitRect)),
+              let raw = nearby.string,
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return nearby
+    }
+
+    private func selectionForDragStart(on page: PDFPage, at pagePoint: CGPoint) -> PDFSelection? {
+        let direct: PDFSelection? = page.selectionForWord(at: pagePoint) ?? {
+            let idx = page.characterIndex(at: pagePoint)
+            return idx != NSNotFound ? page.selection(for: NSRange(location: idx, length: 1)) : nil
+        }()
+        if let filtered = filteredSelection(direct),
+           let str = filtered.string, !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return filtered
+        }
+        guard let nearby = nearbyTextSelection(on: page, near: pagePoint) else { return nil }
+        let lines = nearby.selectionsByLine()
+        guard let closestLine = lines.min(by: { a, b in
+            let ab = a.bounds(for: page), bb = b.bounds(for: page)
+            let ad = hypot(max(ab.minX - pagePoint.x, 0, pagePoint.x - ab.maxX),
+                           max(ab.minY - pagePoint.y, 0, pagePoint.y - ab.maxY))
+            let bd = hypot(max(bb.minX - pagePoint.x, 0, pagePoint.x - bb.maxX),
+                           max(bb.minY - pagePoint.y, 0, pagePoint.y - bb.maxY))
+            return ad < bd
+        }) else { return nil }
+        let b = closestLine.bounds(for: page)
+        let inset = min(0.5, b.width * 0.25)
+        let clamped = CGPoint(x: min(max(pagePoint.x, b.minX + inset), b.maxX - inset), y: b.midY)
+        if let word = filteredSelection(page.selectionForWord(at: clamped)),
+           let str = word.string, !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return word
+        }
+        return closestLine
+    }
+
     private func triggerHoldSelection() {
         guard var tracker = holdTracker, !tracker.didTrigger else { return }
         tracker.didTrigger = true
@@ -2441,8 +2496,7 @@ public final class InteractivePDFView: PDFView {
         let page = tracker.page
         let pagePoint = tracker.pagePoint
 
-        guard let wordSel = filteredSelection(page.selectionForWord(at: pagePoint) ?? page.selection(for: NSRange(location: max(0, page.characterIndex(at: pagePoint)), length: 1))),
-              let str = wordSel.string, !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let wordSel = selectionForDragStart(on: page, at: pagePoint) else {
             return
         }
 
@@ -2951,6 +3005,27 @@ public final class InteractivePDFView: PDFView {
             hasTargetCard: targetCardID != nil,
             isWithinTargetHighlight: isWithin
         )
+    }
+
+    public override func areaOfInterest(for cursorLocation: CGPoint) -> PDFAreaOfInterest {
+        if let toolbar = toolbarHostingView, !toolbar.isHidden, toolbar.frame.contains(cursorLocation) {
+            return []
+        }
+        var area = super.areaOfInterest(for: cursorLocation)
+        guard selectionTool == .textSelection,
+              area.contains(.pageArea),
+              !area.contains(.textArea),
+              !area.contains(.linkArea),
+              !area.contains(.controlArea),
+              !area.contains(.textFieldArea),
+              let page = page(for: cursorLocation, nearest: false) else {
+            return area
+        }
+        let pagePoint = convert(cursorLocation, to: page)
+        if nearbyTextSelection(on: page, near: pagePoint) != nil {
+            area.insert(.textArea)
+        }
+        return area
     }
 
     public override func mouseMoved(with event: NSEvent) {
