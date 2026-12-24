@@ -930,11 +930,103 @@ final class AppModel: ObservableObject {
         reloadLibrary()
     }
 
+    private var pendingShelfDelete: Task<Void, Never>?
+
     func deleteDocument(_ document: Document) {
-        handledHighlightImportMD5s.remove(document.md5)
-        try? database.deleteDocument(id: document.id)
-        reloadLibrary()
-        reloadStudySet()
+        deleteShelfItemsInBackground(documents: [document], folders: [], afterLocalDelete: {})
+    }
+
+    func deleteShelfItemsInBackground(
+        documents docsToDelete: [Document],
+        folders folderIDsToDelete: [UUID],
+        afterLocalDelete: @escaping @MainActor () async -> Void
+    ) {
+        let docIDs = Set(docsToDelete.map(\.id))
+        let docMD5s = Set(docsToDelete.map(\.md5))
+        let folderIDs = Set(folderIDsToDelete)
+
+        // Apply optimistic in-memory removal immediately so the alert dismisses
+        // and the UI stays responsive without blocking the main thread on SQLite/SMB.
+        handledHighlightImportMD5s.subtract(docMD5s)
+        if !docIDs.isEmpty {
+            documents.removeAll { docIDs.contains($0.id) }
+            for id in docIDs { documentCardCounts.removeValue(forKey: id) }
+            studyDocuments.removeAll { docIDs.contains($0.id) }
+            if let active = activeDocument, docIDs.contains(active.id) {
+                activeDocument = nil
+                manager = nil
+                documentCards = []
+            }
+        }
+        if !folderIDs.isEmpty {
+            let parentMap = Dictionary(uniqueKeysWithValues: documentFolders.map { ($0.id, $0.parentId) })
+            func survivingParent(_ start: UUID?) -> UUID? {
+                var cursor = start
+                var visited = Set<UUID>()
+                while let id = cursor, folderIDs.contains(id), visited.insert(id).inserted {
+                    cursor = parentMap[id] ?? nil
+                }
+                return cursor
+            }
+            documentFolders.removeAll { folderIDs.contains($0.id) }
+            for i in documentFolders.indices {
+                if let pid = documentFolders[i].parentId, folderIDs.contains(pid) {
+                    documentFolders[i].parentId = survivingParent(pid)
+                }
+            }
+            for i in documents.indices {
+                if let fid = documents[i].folderId, folderIDs.contains(fid) {
+                    documents[i].folderId = survivingParent(fid)
+                }
+            }
+        }
+
+        let db = self.database
+        let topicID = self.selectedTopicID
+        let prior = pendingShelfDelete
+
+        pendingShelfDelete = Task { [weak self] in
+            // Serialize rapid back-to-back deletes so SQLite never hits lock contention.
+            await prior?.value
+
+            let worker = Task.detached(priority: .userInitiated) { () -> (LibraryCatalog, StudySetData?) in
+                try? db.transaction(immediate: true) {
+                    for docID in docIDs {
+                        try db.deleteDocument(id: docID)
+                    }
+                    for folderID in folderIDs {
+                        try db.deleteFolder(id: folderID)
+                    }
+                }
+                let catalog = LibraryCatalog(database: db)
+                let studyData: StudySetData? = topicID.map { id in
+                    let graph = try? db.notebookGraph(id: id)
+                    return StudySetData(database: db, topicID: id, graph: graph)
+                }
+                return (catalog, studyData)
+            }
+            let (catalog, studyData) = await worker.value
+
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db else { return }
+                self.updateLibrary(from: catalog)
+                if let studyData, self.selectedTopicID == topicID {
+                    self.updateStudySet(from: studyData)
+                    if let active = self.activeDocument,
+                       !self.studyDocuments.contains(where: { $0.md5 == active.md5 }) {
+                        if let first = self.studyDocuments.first {
+                            self.switchToDocument(first)
+                        } else {
+                            self.activeDocument = nil
+                            self.manager = nil
+                            self.documentCards = []
+                        }
+                    }
+                }
+            }
+
+            await afterLocalDelete()
+        }
     }
 
     func createFolder(name: String, parentId: UUID? = nil) {
@@ -953,8 +1045,7 @@ final class AppModel: ObservableObject {
     }
 
     func deleteFolder(id: UUID) {
-        try? database.deleteFolder(id: id)
-        reloadLibrary()
+        deleteShelfItemsInBackground(documents: [], folders: [id], afterLocalDelete: {})
     }
 
     func moveFolder(_ folder: DocumentFolder, to parentID: UUID?) {
@@ -4551,6 +4642,13 @@ struct MarginGraphApp: App {
                                     },
                                     onDeleteFolder: { id in
                                         model.deleteFolder(id: id)
+                                    },
+                                    onDeleteItems: { docs, folderIDs, afterLocalDelete in
+                                        model.deleteShelfItemsInBackground(
+                                            documents: docs,
+                                            folders: folderIDs,
+                                            afterLocalDelete: afterLocalDelete
+                                        )
                                     },
                                     onMoveDocument: { doc, folderID in
                                         model.moveDocument(doc, to: folderID)

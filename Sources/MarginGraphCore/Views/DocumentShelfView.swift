@@ -47,6 +47,7 @@ public struct DocumentShelfView: View {
     public var onCreateFolder: ((String, UUID?) -> Void)?
     public var onRenameFolder: ((UUID, String) -> Void)?
     public var onDeleteFolder: ((UUID) -> Void)?
+    public var onDeleteItems: (([Document], [UUID], @escaping @MainActor () async -> Void) -> Void)?
     public var onMoveDocument: ((Document, UUID?) -> Void)?
     public var moveLibraries: [LibraryEntry]
     public var onMoveToLibrary: ((Set<UUID>, LibraryEntry) async throws -> [DocumentLibraryMove.RetainedPDF])?
@@ -96,6 +97,7 @@ public struct DocumentShelfView: View {
         onCreateFolder: ((String, UUID?) -> Void)? = nil,
         onRenameFolder: ((UUID, String) -> Void)? = nil,
         onDeleteFolder: ((UUID) -> Void)? = nil,
+        onDeleteItems: (([Document], [UUID], @escaping @MainActor () async -> Void) -> Void)? = nil,
         onMoveDocument: ((Document, UUID?) -> Void)? = nil,
         moveLibraries: [LibraryEntry] = [],
         onMoveToLibrary: ((Set<UUID>, LibraryEntry) async throws -> [DocumentLibraryMove.RetainedPDF])? = nil,
@@ -120,6 +122,7 @@ public struct DocumentShelfView: View {
         self.onCreateFolder = onCreateFolder
         self.onRenameFolder = onRenameFolder
         self.onDeleteFolder = onDeleteFolder
+        self.onDeleteItems = onDeleteItems
         self.onMoveDocument = onMoveDocument
         self.moveLibraries = moveLibraries
         self.onMoveToLibrary = onMoveToLibrary
@@ -146,6 +149,7 @@ public struct DocumentShelfView: View {
         onCreateFolder: ((String) -> Void)?,
         onRenameFolder: ((UUID, String) -> Void)? = nil,
         onDeleteFolder: ((UUID) -> Void)? = nil,
+        onDeleteItems: (([Document], [UUID], @escaping @MainActor () async -> Void) -> Void)? = nil,
         onMoveDocument: ((Document, UUID?) -> Void)? = nil,
         onMoveFolder: ((DocumentFolder, UUID?) -> Void)? = nil,
         onAddToStudy: (([Document], UUID?, String?) -> Void)? = nil,
@@ -544,15 +548,25 @@ public struct DocumentShelfView: View {
             if let document = documentToDelete, cloud?.isSynced(CloudID.book(document)) == true {
                 Button("Delete Locally Only", role: .destructive) {
                     let id = CloudID.book(document)
-                    onDeleteDocument(document)
+                    let cloudController = cloud
                     documentToDelete = nil
-                    Task { await cloud?.finishLocalDelete([id], alsoDeleteFromCloud: false) }
+                    if let onDeleteItems {
+                        onDeleteItems([document], []) { await cloudController?.finishLocalDelete([id], alsoDeleteFromCloud: false) }
+                    } else {
+                        onDeleteDocument(document)
+                        Task { await cloudController?.finishLocalDelete([id], alsoDeleteFromCloud: false) }
+                    }
                 }
                 Button("Delete Locally and from Cloud", role: .destructive) {
                     let id = CloudID.book(document)
-                    onDeleteDocument(document)
+                    let cloudController = cloud
                     documentToDelete = nil
-                    Task { await cloud?.finishLocalDelete([id], alsoDeleteFromCloud: true) }
+                    if let onDeleteItems {
+                        onDeleteItems([document], []) { await cloudController?.finishLocalDelete([id], alsoDeleteFromCloud: true) }
+                    } else {
+                        onDeleteDocument(document)
+                        Task { await cloudController?.finishLocalDelete([id], alsoDeleteFromCloud: true) }
+                    }
                 }
                 Button("Cancel", role: .cancel) { documentToDelete = nil }
                     .keyboardShortcut(.defaultAction)
@@ -560,7 +574,13 @@ public struct DocumentShelfView: View {
                 Button("Cancel", role: .cancel) { documentToDelete = nil }
                     .keyboardShortcut(.defaultAction)
                 Button("Delete", role: .destructive) {
-                    if let document = documentToDelete { onDeleteDocument(document) }
+                    if let document = documentToDelete {
+                        if let onDeleteItems {
+                            onDeleteItems([document], []) {}
+                        } else {
+                            onDeleteDocument(document)
+                        }
+                    }
                     documentToDelete = nil
                 }
             }
@@ -580,18 +600,28 @@ public struct DocumentShelfView: View {
                 Button("Delete Locally Only", role: .destructive) {
                     let id = CloudID(.folder, folder.id)
                     let parentID = folder.parentId
-                    onDeleteFolder?(folder.id)
+                    let cloudController = cloud
                     if currentFolderID == folder.id { currentFolderID = parentID }
                     folderToDelete = nil
-                    Task { await cloud?.finishLocalDelete([id], alsoDeleteFromCloud: false) }
+                    if let onDeleteItems {
+                        onDeleteItems([], [folder.id]) { await cloudController?.finishLocalDelete([id], alsoDeleteFromCloud: false) }
+                    } else {
+                        onDeleteFolder?(folder.id)
+                        Task { await cloudController?.finishLocalDelete([id], alsoDeleteFromCloud: false) }
+                    }
                 }
                 Button("Delete Locally and from Cloud", role: .destructive) {
                     let id = CloudID(.folder, folder.id)
                     let parentID = folder.parentId
-                    onDeleteFolder?(folder.id)
+                    let cloudController = cloud
                     if currentFolderID == folder.id { currentFolderID = parentID }
                     folderToDelete = nil
-                    Task { await cloud?.finishLocalDelete([id], alsoDeleteFromCloud: true) }
+                    if let onDeleteItems {
+                        onDeleteItems([], [folder.id]) { await cloudController?.finishLocalDelete([id], alsoDeleteFromCloud: true) }
+                    } else {
+                        onDeleteFolder?(folder.id)
+                        Task { await cloudController?.finishLocalDelete([id], alsoDeleteFromCloud: true) }
+                    }
                 }
                 Button("Cancel", role: .cancel) { folderToDelete = nil }
                     .keyboardShortcut(.defaultAction)
@@ -601,9 +631,13 @@ public struct DocumentShelfView: View {
                 Button("Delete Folder", role: .destructive) {
                     if let id = folderToDelete?.id {
                         let parentID = folderToDelete?.parentId
-                        onDeleteFolder?(id)
                         if currentFolderID == id {
                             currentFolderID = parentID
+                        }
+                        if let onDeleteItems {
+                            onDeleteItems([], [id]) {}
+                        } else {
+                            onDeleteFolder?(id)
                         }
                     }
                     folderToDelete = nil
@@ -1303,22 +1337,32 @@ public struct DocumentShelfView: View {
 
     private func deleteSelectedItems(alsoDeleteFromCloud: Bool = false) {
         let selectedDocs = documents.filter { selectedDocumentIDs.contains($0.id) }
+        let folderIDs = Array(selectedFolderIDs)
         let syncedIDs = selectedSyncedItemIDs
-        for doc in selectedDocs {
-            onDeleteDocument(doc)
-        }
-        for folderID in selectedFolderIDs {
-            let parentID = folders.first(where: { $0.id == folderID })?.parentId
-            onDeleteFolder?(folderID)
+        for folderID in folderIDs {
             if currentFolderID == folderID {
-                currentFolderID = parentID
+                currentFolderID = folders.first(where: { $0.id == folderID })?.parentId
             }
         }
         selectedDocumentIDs.removeAll()
         selectedFolderIDs.removeAll()
         isSelectionMode = false
-        if !syncedIDs.isEmpty {
-            Task { await cloud?.finishLocalDelete(syncedIDs, alsoDeleteFromCloud: alsoDeleteFromCloud) }
+        if let onDeleteItems {
+            let cloudController = cloud
+            onDeleteItems(selectedDocs, folderIDs) {
+                guard !syncedIDs.isEmpty else { return }
+                await cloudController?.finishLocalDelete(syncedIDs, alsoDeleteFromCloud: alsoDeleteFromCloud)
+            }
+        } else {
+            for doc in selectedDocs {
+                onDeleteDocument(doc)
+            }
+            for folderID in folderIDs {
+                onDeleteFolder?(folderID)
+            }
+            if !syncedIDs.isEmpty {
+                Task { await cloud?.finishLocalDelete(syncedIDs, alsoDeleteFromCloud: alsoDeleteFromCloud) }
+            }
         }
     }
 }
