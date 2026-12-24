@@ -799,7 +799,7 @@ struct CloudPanel: View {
                 .font(.caption.weight(.medium))
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: .topLeading)
 
             HStack(spacing: 4) {
                 Text(id == .zettelVault ? status : "\(id.kind.rawValue.capitalized) · \(status)")
@@ -971,38 +971,30 @@ private struct CloudDocumentThumbnail: View {
 
     var body: some View {
         let rendered = (imageData ?? controller.cachedCover(for: entry)).flatMap(CloudCoverStore.image(from:))
-        let content = Group {
-            if let rendered {
-                rendered
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: fillContainer ? 6 : 4, style: .continuous)
-                        .fill(Color.secondary.opacity(0.10))
-                    Image(systemName: "doc.text")
-                        .font(.system(size: fillContainer ? 26 : 16, weight: .regular))
-                        .foregroundStyle(.secondary.opacity(0.75))
-                }
-            }
-        }
+        let radius: CGFloat = fillContainer ? 6 : 4
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         Group {
             if fillContainer {
-                content
+                // Anchor layout strictly to a 3:4 box so wide video frames or tall covers
+                // can never expand the grid cell or collide with neighboring cards.
+                Color.clear
                     .aspectRatio(3.0 / 4.0, contentMode: .fit)
                     .frame(maxWidth: .infinity)
+                    .overlay {
+                        thumbnailContent(rendered, radius: radius)
+                    }
             } else {
-                content
+                Color.clear
                     .frame(width: 40, height: 54)
+                    .overlay {
+                        thumbnailContent(rendered, radius: radius)
+                    }
             }
         }
         .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: fillContainer ? 6 : 4, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: fillContainer ? 6 : 4, style: .continuous)
-                .stroke(Color.primary.opacity(0.12), lineWidth: 0.75)
-        )
+        .clipShape(shape)
+        .overlay(shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
         .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
         .accessibilityHidden(true)
         .task(id: "\(entry.id.id):\(entry.coverDigest ?? "")") {
@@ -1011,6 +1003,23 @@ private struct CloudDocumentThumbnail: View {
             }
             if imageData == nil {
                 imageData = await controller.loadCover(for: entry)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func thumbnailContent(_ rendered: Image?, radius: CGFloat) -> some View {
+        if let rendered {
+            rendered
+                .resizable()
+                .scaledToFill()
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color.secondary.opacity(0.10))
+                Image(systemName: "doc.text")
+                    .font(.system(size: fillContainer ? 26 : 16, weight: .regular))
+                    .foregroundStyle(.secondary.opacity(0.75))
             }
         }
     }
