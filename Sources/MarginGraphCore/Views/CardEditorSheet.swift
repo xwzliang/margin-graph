@@ -12,10 +12,23 @@ struct TitleValidationHint: View {
     var compact = false
     var showError = true
 
+    private var counterLabel: Text {
+        if result.exceedsLimit {
+            let count = Text("\(result.characterCount)").foregroundColor(.red)
+            if result.isCJK {
+                return count + Text(" / 6–140 chars").foregroundColor(.secondary)
+            }
+            let wordLabel = result.wordCount == 1 ? "word" : "words"
+            return Text("\(result.wordCount) \(wordLabel) · ").foregroundColor(.secondary)
+                + count + Text(" / 250 chars").foregroundColor(.secondary)
+        }
+        return Text(result.counterText).foregroundColor(.secondary)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if !compact || !showError || result.isValid {
-                Text(result.counterText).foregroundStyle(.secondary)
+                counterLabel
             }
             if showError, let message = result.errorMessage {
                 Text(message).foregroundStyle(.red)

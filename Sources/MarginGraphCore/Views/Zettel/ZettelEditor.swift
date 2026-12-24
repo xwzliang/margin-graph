@@ -294,8 +294,14 @@ struct ZettelEditor: View {
                     Text(project ? "Title" : "Abstract").notesEyebrow()
                     Spacer(minLength: 4)
                     if !project && result.isValid && result.characterCount > 0 {
-                        Text(result.counterText).font(.system(size: 11)).monospacedDigit()
-                            .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                        (result.exceedsLimit
+                            ? (result.isCJK
+                                ? Text("\(result.characterCount)").foregroundColor(.red) + Text(" / 6–140 chars").foregroundColor(.secondary)
+                                : Text("\(result.wordCount) \(result.wordCount == 1 ? "word" : "words") · ").foregroundColor(.secondary)
+                                    + Text("\(result.characterCount)").foregroundColor(.red) + Text(" / 250 chars").foregroundColor(.secondary))
+                            : Text(result.counterText).foregroundColor(.secondary))
+                            .font(.system(size: 11)).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.8)
                     }
                 }
                 TextField(project ? "Optional title" : "One idea in your own words", text: $draft.note.title, axis: .vertical)

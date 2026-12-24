@@ -1001,4 +1001,23 @@ extension ZettelWorkspaceTests {
         await store.search("Nonexistent")?.value
         XCTAssertTrue(store.projects.isEmpty)
     }
+
+    func testTitleValidationCountsContinuePastLimit() {
+        let longLatin = Array(repeating: "Suspense", count: 35).joined(separator: " ") // 35 words, 314 chars
+        let latinResult = NoteAbstractValidator.validateMindMapCardTitle(longLatin, hasExcerpt: true)
+        XCTAssertTrue(latinResult.isValid)
+        XCTAssertTrue(latinResult.exceedsLimit)
+        XCTAssertEqual(latinResult.wordCount, 35)
+        XCTAssertEqual(latinResult.characterCount, longLatin.count)
+        XCTAssertEqual(latinResult.counterText, "35 words · \(longLatin.count) / 250 chars")
+        XCTAssertLessThanOrEqual(NoteAbstractValidator.normalizeCardTitle(longLatin).count, 250)
+
+        let longCJK = String(repeating: "漢", count: 160)
+        let cjkResult = NoteAbstractValidator.validateMindMapCardTitle(longCJK, hasExcerpt: false)
+        XCTAssertTrue(cjkResult.isValid)
+        XCTAssertTrue(cjkResult.exceedsLimit)
+        XCTAssertEqual(cjkResult.characterCount, 160)
+        XCTAssertEqual(cjkResult.counterText, "160 / 6–140 chars")
+        XCTAssertLessThanOrEqual(NoteAbstractValidator.normalizeCardTitle(longCJK).count, 140)
+    }
 }

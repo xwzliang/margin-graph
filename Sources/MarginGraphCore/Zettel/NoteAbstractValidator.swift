@@ -7,6 +7,8 @@ public enum NoteAbstractValidator {
         public let wordCount: Int
         public let errorMessage: String?
         public var isValid: Bool { errorMessage == nil }
+        public var limit: Int { isCJK ? 140 : 250 }
+        public var exceedsLimit: Bool { characterCount > limit }
         public var counterText: String {
             isCJK ? "\(characterCount) / 6–140 chars"
                 : "\(wordCount) \(wordCount == 1 ? "word" : "words") · \(characterCount) / 250 chars"
@@ -17,10 +19,7 @@ public enum NoteAbstractValidator {
         pattern: #"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]"#
     )
 
-    /// Collapses newline characters into a single paragraph and automatically
-    /// truncates titles exceeding the character limit (140 CJK / 250 Latin)
-    /// so card titles fit cleanly without showing a character-limit warning.
-    public static func normalizeCardTitle(_ title: String) -> String {
+    private static func singleParagraphTitle(_ title: String) -> (text: String, isCJK: Bool, limit: Int) {
         let isCJK = cjk.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)) != nil
         let limit = isCJK ? 140 : 250
         let lines = title
@@ -29,6 +28,14 @@ public enum NoteAbstractValidator {
             .filter { !$0.isEmpty }
         let singleParagraph = lines.joined(separator: isCJK ? "" : " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (singleParagraph, isCJK, limit)
+    }
+
+    /// Collapses newline characters into a single paragraph and automatically
+    /// truncates titles exceeding the character limit (140 CJK / 250 Latin)
+    /// so card titles fit cleanly without showing a character-limit warning.
+    public static func normalizeCardTitle(_ title: String) -> String {
+        let (singleParagraph, isCJK, limit) = singleParagraphTitle(title)
         guard singleParagraph.count > limit else { return singleParagraph }
         let prefix = String(singleParagraph.prefix(limit))
         if isCJK {
@@ -51,10 +58,9 @@ public enum NoteAbstractValidator {
 
     public static func validateMindMapCardTitle(_ title: String, hasExcerpt: Bool,
                                                 original: NoteCard? = nil) -> ValidationResult {
-        let normalized = normalizeCardTitle(title)
-        let isCJK = cjk.firstMatch(in: normalized, range: NSRange(normalized.startIndex..., in: normalized)) != nil
-        let count = normalized.count
-        let words = normalized.split(whereSeparator: \.isWhitespace).count
+        let (singleParagraph, isCJK, _) = singleParagraphTitle(title)
+        let count = singleParagraph.count
+        let words = singleParagraph.split(whereSeparator: \.isWhitespace).count
         let error: String?
         // Automatic image titles such as "Image · Page 1" predate the
         // length rule. Correcting OCR should never require retitling them.
