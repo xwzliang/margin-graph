@@ -4667,6 +4667,16 @@ private struct DraggableCardEditorOverlay<Content: View>: View {
       let clampedX = min(max(minX, baseX + committedOffset.width + dragDelta.width), maxX)
       let clampedY = min(max(minY, baseY + committedOffset.height + dragDelta.height), maxY)
 
+      let moveGesture = DragGesture(minimumDistance: 0, coordinateSpace: .global)
+        .updating($dragDelta) { value, state, _ in
+          state = value.translation
+        }
+        .onEnded { value in
+          let finalX = min(max(minX, baseX + committedOffset.width + value.translation.width), maxX)
+          let finalY = min(max(minY, baseY + committedOffset.height + value.translation.height), maxY)
+          committedOffset = CGSize(width: finalX - baseX, height: finalY - baseY)
+        }
+
       ZStack(alignment: .topLeading) {
         Color.black.opacity(0.14)
           .ignoresSafeArea()
@@ -4680,27 +4690,31 @@ private struct DraggableCardEditorOverlay<Content: View>: View {
             Spacer()
             Capsule()
               .fill(Color.secondary.opacity(0.45))
-              .frame(width: 48, height: 5)
+              .frame(width: 52, height: 5)
             Spacer()
           }
-          .frame(height: 30)
+          .frame(height: 32)
           .background(MarginNoteTheme.control)
           .contentShape(Rectangle())
           .accessibilityLabel("Drag to move Edit Card")
-          .highPriorityGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
-              .updating($dragDelta) { value, state, _ in
-                state = value.translation
-              }
-              .onEnded { value in
-                let finalX = min(max(minX, baseX + committedOffset.width + value.translation.width), maxX)
-                let finalY = min(max(minY, baseY + committedOffset.height + value.translation.height), maxY)
-                committedOffset = CGSize(width: finalX - baseX, height: finalY - baseY)
-              }
-          )
+          .highPriorityGesture(moveGesture)
 
           content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) {
+              // Extend the draggable region across the navigation bar's center
+              // ("Edit Card" title area) while keeping Cancel/Back and Save clear.
+              HStack(spacing: 0) {
+                Color.clear.frame(width: 112).allowsHitTesting(false)
+                Color.clear
+                  .frame(maxWidth: .infinity, maxHeight: .infinity)
+                  .contentShape(Rectangle())
+                  .highPriorityGesture(moveGesture)
+                Color.clear.frame(width: 96).allowsHitTesting(false)
+              }
+              .frame(height: 54)
+              .accessibilityHidden(true)
+            }
         }
         .frame(width: cardWidth, height: cardHeight)
         .background(Color(uiColor: .systemBackground))
