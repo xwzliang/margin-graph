@@ -46,6 +46,74 @@ final class CloudTitleTests: XCTestCase {
         XCTAssertTrue(rows.first { $0.id == book2.id }?.notebooks.isEmpty == true)
     }
 
+    func testCatalogRowsDisplaysFoldersRecursivelyAndSupportsFiltersSearchAndPartialLocalState() {
+        let nbInFolder = CloudEntry(id: .init(.notebook, UUID()), title: "Lecture 1 Notes")
+        let sharedNB = CloudEntry(id: .init(.notebook, UUID()), title: "Shared Cross-Folder Notes")
+        let doc1 = CloudEntry(id: .init(.document, UUID()), title: "Lecture 1", includes: [nbInFolder.id, sharedNB.id])
+        let doc2 = CloudEntry(id: .init(.document, UUID()), title: "Lecture 2")
+        let nestedDoc = CloudEntry(id: .init(.document, UUID()), title: "Deep Dive")
+        let rootDoc = CloudEntry(id: .init(.document, UUID()), title: "Standalone Book", includes: [sharedNB.id], uploadedAt: 100)
+        let subFolder = CloudEntry(id: .init(.folder, UUID()), title: "Week 1", includes: [nestedDoc.id])
+        let betaFolder = CloudEntry(id: .init(.folder, UUID()), title: "Beta Course", includes: [subFolder.id, doc1.id, doc2.id])
+        let alphaFolder = CloudEntry(id: .init(.folder, UUID()), title: "Alpha Empty")
+
+        let remoteEntries = [alphaFolder, betaFolder, subFolder, doc1, doc2, nestedDoc, rootDoc, nbInFolder, sharedNB]
+        var info = CloudOverview(remote: Dictionary(uniqueKeysWithValues: remoteEntries.map { ($0.id, $0) }))
+        // Simulate partial local download: Beta Course exists locally with only doc1 inside it,
+        // and nbInFolder is cloud-only while doc1 is local and syncing.
+        info.local[betaFolder.id] = CloudEntry(id: betaFolder.id, title: betaFolder.title, includes: [doc1.id])
+        info.local[doc1.id] = CloudEntry(id: doc1.id, title: doc1.title, includes: [])
+        info.active = [doc1.id]
+        info.verified = [doc1.id]
+
+        // Root lists folders first (alphabetically), then standalone docs and cross-folder shared notebooks.
+        let rootRows = info.catalogRows(filter: 0, search: "")
+        XCTAssertEqual(rootRows.map(\.id), [alphaFolder.id, betaFolder.id, rootDoc.id, sharedNB.id])
+
+        // Folder summary merges remote + local includes and counts recursive leaf items.
+        let betaSummary = info.folderSummary(for: betaFolder.id)
+        XCTAssertEqual(betaSummary, CloudFolderSummary(directCount: 3, totalItems: 3, activeItems: 1, localItems: 1, verifiedItems: 1))
+
+        // Drilling into Beta Course shows subfolder first, then direct documents with single-owner
+        // notebooks grouped under their document; cross-folder shared notebooks stay un-nested.
+        let betaRows = info.catalogRows(filter: 0, search: "", folder: betaFolder.id)
+        XCTAssertEqual(betaRows.map(\.id), [subFolder.id, doc1.id, doc2.id, sharedNB.id])
+        XCTAssertEqual(betaRows.first { $0.id == doc1.id }?.notebooks.map(\.id), [nbInFolder.id])
+
+        // Breadcrumbs traverse nested folders from root to current folder.
+        XCTAssertEqual(info.folderBreadcrumbs(for: subFolder.id).map(\.id), [betaFolder.id, subFolder.id])
+
+        // Syncing tab surfaces Beta Course because doc1 inside it is active.
+        XCTAssertEqual(info.catalogRows(filter: 1, search: "").map(\.id), [betaFolder.id])
+        XCTAssertEqual(info.catalogRows(filter: 1, search: "", folder: betaFolder.id).map(\.id), [doc1.id])
+
+        // Cloud Only tab surfaces Beta Course even though Beta Course row exists locally,
+        // and drilling into Beta Course keeps nbInFolder (and sharedNB) reachable even though doc1 is local.
+        XCTAssertEqual(Set(info.catalogRows(filter: 2, search: "").map(\.id)),
+                       [alphaFolder.id, betaFolder.id, rootDoc.id, sharedNB.id])
+        let cloudOnlyInsideBeta = info.catalogRows(filter: 2, search: "", folder: betaFolder.id)
+        XCTAssertEqual(Set(cloudOnlyInsideBeta.map(\.id)), [subFolder.id, doc2.id, nbInFolder.id, sharedNB.id])
+
+        // Root search finds nested items inside folders; folder search scopes to that folder.
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "Deep Dive").map(\.id), [nestedDoc.id])
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "Standalone", folder: betaFolder.id).map(\.id), [])
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "Deep Dive", folder: betaFolder.id).map(\.id), [nestedDoc.id])
+    }
+
+    func testCatalogRowsHandlesFolderCyclesSafely() {
+        let aID = CloudID(.folder, UUID())
+        let bID = CloudID(.folder, UUID())
+        let doc = CloudEntry(id: .init(.document, UUID()), title: "Doc")
+        let a = CloudEntry(id: aID, title: "A", includes: [bID, doc.id])
+        let b = CloudEntry(id: bID, title: "B", includes: [aID])
+        let info = CloudOverview(remote: [aID: a, bID: b, doc.id: doc])
+
+        let rootRows = info.catalogRows(filter: 0, search: "")
+        XCTAssertEqual(Set(rootRows.map(\.id)), [aID, bID])
+        XCTAssertEqual(info.folderSummary(for: aID).totalItems, 1)
+        XCTAssertEqual(info.folderBreadcrumbs(for: aID).count, 2)
+    }
+
     func testLegacyCardTitleReplacementsKeepOneWholeTitleAndBothRevisions() throws {
         let key = "card.\(UUID().uuidString).title"
         let original = "The questions must always be asked before reading"

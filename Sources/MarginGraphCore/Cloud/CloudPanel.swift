@@ -142,38 +142,220 @@ extension CloudEntry {
 struct CloudCatalogRow: Identifiable {
     let entry: CloudEntry
     var notebooks: [CloudEntry] = []
+    var folderSummary: CloudFolderSummary? = nil
     var id: CloudID { entry.id }
 }
 
+struct CloudFolderSummary: Equatable {
+    let directCount: Int
+    let totalItems: Int
+    let activeItems: Int
+    let localItems: Int
+    let verifiedItems: Int
+}
+
 extension CloudOverview {
+    func mergedIncludes(of id: CloudID) -> [CloudID] {
+        let localIDs = local[id]?.includes ?? []
+        let remoteIDs = remote[id]?.includes ?? []
+        if localIDs.isEmpty && remoteIDs.isEmpty { return [] }
+        return Array(Set(localIDs + remoteIDs)).sorted()
+    }
+
+    func folderBreadcrumbs(for folderID: CloudID?) -> [CloudEntry] {
+        guard let folderID else { return [] }
+        let items = all
+        var parentOf = [CloudID: CloudID]()
+        for entry in items.values where entry.id.kind == .folder {
+            for child in mergedIncludes(of: entry.id) where child.kind == .folder && child != entry.id && parentOf[child] == nil {
+                parentOf[child] = entry.id
+            }
+        }
+        var chain = [CloudEntry]()
+        var cursor: CloudID? = folderID
+        var visited = Set<CloudID>()
+        while let current = cursor, visited.insert(current).inserted, let entry = items[current] {
+            chain.append(entry)
+            cursor = parentOf[current]
+        }
+        return chain.reversed()
+    }
+
+    func folderSummary(for folderID: CloudID) -> CloudFolderSummary {
+        let items = all
+        let direct = Set(mergedIncludes(of: folderID)).filter { items[$0] != nil && $0 != folderID }
+        var visited = Set<CloudID>([folderID])
+        var stack = Array(direct)
+        var total = 0
+        var activeCount = 0
+        var localCount = 0
+        var verifiedCount = 0
+        while let current = stack.popLast() {
+            guard visited.insert(current).inserted, items[current] != nil else { continue }
+            if current.kind == .folder {
+                stack.append(contentsOf: mergedIncludes(of: current))
+            } else if current.kind != .notebook {
+                total += 1
+                if active.contains(current) {
+                    activeCount += 1
+                    if verified.contains(current) { verifiedCount += 1 }
+                }
+                if local[current] != nil { localCount += 1 }
+            }
+        }
+        return CloudFolderSummary(
+            directCount: direct.count,
+            totalItems: total,
+            activeItems: activeCount,
+            localItems: localCount,
+            verifiedItems: verifiedCount
+        )
+    }
+
+    private func folderMatchesFilter(_ folderID: CloudID, filter: Int, items: [CloudID: CloudEntry]) -> Bool {
+        if filter == 0 { return true }
+        var visited = Set<CloudID>()
+        var stack = [folderID]
+        while let current = stack.popLast() {
+            guard visited.insert(current).inserted, items[current] != nil else { continue }
+            let matches = filter == 1 ? active.contains(current) : local[current] == nil
+            if matches { return true }
+            stack.append(contentsOf: mergedIncludes(of: current))
+        }
+        return false
+    }
+
+    private func recursiveDescendants(of folderID: CloudID, items: [CloudID: CloudEntry]) -> Set<CloudID> {
+        var result = Set<CloudID>()
+        var stack = mergedIncludes(of: folderID)
+        while let current = stack.popLast() {
+            guard current != folderID, items[current] != nil, result.insert(current).inserted else { continue }
+            stack.append(contentsOf: mergedIncludes(of: current))
+        }
+        return result
+    }
+
     // Group notebooks that belong to a single visible document under that document
     // even when titles differ slightly (e.g. punctuation or custom study titles).
     // Filter first so a notebook stays reachable when its parent is absent from this tab.
-    func catalogRows(filter: Int, search: String) -> [CloudCatalogRow] {
-        let visible = all.filter { id, entry in
-            (filter == 0 || (filter == 1 ? active.contains(id) : local[id] == nil))
-                && (search.isEmpty || entry.displayTitle.localizedCaseInsensitiveContains(search))
+    // When `search` is empty, keep folders collapsed at their level so users can
+    // download an entire folder in one click or drill in to sync individual items.
+    func catalogRows(filter: Int, search: String, folder: CloudID? = nil) -> [CloudCatalogRow] {
+        let items = all
+        let matchingFilter: (CloudID) -> Bool = { id in
+            filter == 0 || (filter == 1 ? active.contains(id) : local[id] == nil)
         }
-        let books = visible.values.filter { $0.id.kind == .document }.sorted { $0.id < $1.id }
-        var ownerCount = [CloudID: Int]()
-        for book in books {
-            let ids = Set(book.includes + (remote[book.id]?.includes ?? []))
-            for id in ids where id.kind == .notebook && visible[id] != nil {
-                ownerCount[id, default: 0] += 1
+        let matchingSearch: (CloudEntry) -> Bool = { entry in
+            search.isEmpty || entry.displayTitle.localizedCaseInsensitiveContains(search)
+        }
+
+        let visible: [CloudID: CloudEntry]
+        if !search.isEmpty {
+            let pool: Set<CloudID>
+            if let folder {
+                pool = recursiveDescendants(of: folder, items: items)
+            } else {
+                pool = Set(items.keys)
+            }
+            visible = items.filter { id, entry in
+                pool.contains(id) && matchingFilter(id) && matchingSearch(entry)
+            }
+        } else if let folder {
+            let direct = Set(mergedIncludes(of: folder)).filter { items[$0] != nil && $0 != folder }
+            var scoped = [CloudID: CloudEntry]()
+            var directBooks = [CloudID]()
+            for id in direct {
+                guard let entry = items[id] else { continue }
+                if id.kind == .folder {
+                    if folderMatchesFilter(id, filter: filter, items: items) { scoped[id] = entry }
+                } else {
+                    if id.kind == .document { directBooks.append(id) }
+                    if matchingFilter(id) { scoped[id] = entry }
+                }
+            }
+            // Keep notebooks of direct books reachable inside this folder even when their
+            // parent book is hidden by the active filter (e.g. local book, cloud-only notebook).
+            for bookID in directBooks {
+                for nbID in mergedIncludes(of: bookID) where nbID.kind == .notebook {
+                    guard let nb = items[nbID], matchingFilter(nbID) else { continue }
+                    scoped[nbID] = nb
+                }
+            }
+            visible = scoped
+        } else {
+            // Track every item owned by a visible folder so root shows folders rather than
+            // flattened contents. Guard against parent cycles by only marking a folder nested
+            // when its parent is distinct from itself.
+            var contained = Set<CloudID>()
+            for entry in items.values where entry.id.kind == .folder {
+                for child in mergedIncludes(of: entry.id) where child != entry.id && items[child] != nil {
+                    contained.insert(child)
+                }
+            }
+            // Keep cycle-only folders reachable at root so nothing can vanish.
+            var parentOf = [CloudID: CloudID]()
+            for entry in items.values where entry.id.kind == .folder {
+                for child in mergedIncludes(of: entry.id) where child.kind == .folder && child != entry.id && items[child] != nil && parentOf[child] == nil {
+                    parentOf[child] = entry.id
+                }
+            }
+            for entry in items.values where entry.id.kind == .folder && contained.contains(entry.id) {
+                var cursor: CloudID? = parentOf[entry.id]
+                var visited: Set<CloudID> = [entry.id]
+                while let next = cursor {
+                    if !visited.insert(next).inserted {
+                        contained.remove(entry.id)
+                        break
+                    }
+                    cursor = parentOf[next]
+                }
+            }
+            // Notebooks exclusively owned by a document inside a folder stay inside that folder.
+            var notebookOwners = [CloudID: Set<CloudID>]()
+            for entry in items.values where entry.id.kind == .document {
+                for nbID in mergedIncludes(of: entry.id) where nbID.kind == .notebook && items[nbID] != nil {
+                    notebookOwners[nbID, default: []].insert(entry.id)
+                }
+            }
+            for (nbID, owners) in notebookOwners where owners.allSatisfy({ contained.contains($0) }) {
+                contained.insert(nbID)
+            }
+            var scoped = [CloudID: CloudEntry]()
+            for (id, entry) in items where !contained.contains(id) {
+                if id.kind == .folder {
+                    if folderMatchesFilter(id, filter: filter, items: items) { scoped[id] = entry }
+                } else if matchingFilter(id) {
+                    scoped[id] = entry
+                }
+            }
+            visible = scoped
+        }
+
+        var globalOwnerCount = [CloudID: Int]()
+        for book in items.values where book.id.kind == .document {
+            for id in mergedIncludes(of: book.id) where id.kind == .notebook && items[id] != nil {
+                globalOwnerCount[id, default: 0] += 1
             }
         }
+        let books = visible.values.filter { $0.id.kind == .document }.sorted { $0.id < $1.id }
         var nested = Set<CloudID>()
         var groups = [CloudID: [CloudEntry]]()
         for book in books {
-            let ids = Set(book.includes + (remote[book.id]?.includes ?? []))
-            for id in ids.sorted() where id.kind == .notebook {
+            for id in mergedIncludes(of: book.id) where id.kind == .notebook {
                 guard let notebook = visible[id],
-                      ownerCount[id] == 1,
+                      globalOwnerCount[id] == 1,
                       nested.insert(id).inserted else { continue }
                 groups[book.id, default: []].append(notebook)
             }
         }
         return visible.values.filter { !nested.contains($0.id) }.sorted { lhs, rhs in
+            if (lhs.id.kind == .folder) != (rhs.id.kind == .folder) {
+                return lhs.id.kind == .folder
+            }
+            if lhs.id.kind == .folder {
+                let order = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
+                return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+            }
             let lt = lhs.uploadedAt ?? remote[lhs.id]?.uploadedAt
             let rt = rhs.uploadedAt ?? remote[rhs.id]?.uploadedAt
             switch (lt, rt) {
@@ -187,7 +369,13 @@ extension CloudOverview {
                 let order = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
                 return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
             }
-        }.map { CloudCatalogRow(entry: $0, notebooks: groups[$0.id] ?? []) }
+        }.map { entry in
+            CloudCatalogRow(
+                entry: entry,
+                notebooks: groups[entry.id] ?? [],
+                folderSummary: entry.id.kind == .folder ? folderSummary(for: entry.id) : nil
+            )
+        }
     }
 }
 
@@ -235,6 +423,9 @@ struct CloudPanel: View {
     @AppStorage("MarginGraph.CloudPanel.ViewMode") private var viewModeRaw = ViewMode.grid.rawValue
     @State private var expanded = Set<CloudID>()
     @State private var diagnostics = false
+    @State private var currentFolder: CloudID?
+    @State private var isSelecting = false
+    @State private var selectedItems = Set<CloudID>()
 
     private var viewMode: ViewMode {
         get { ViewMode(rawValue: viewModeRaw) ?? .grid }
@@ -287,6 +478,14 @@ struct CloudPanel: View {
             expanded.removeAll()
             diagnostics = false
             newName = ""
+            currentFolder = nil
+            isSelecting = false
+            selectedItems.removeAll()
+        }
+        .onChange(of: currentFolder) { _, _ in
+            confirming = nil
+            isSelecting = false
+            selectedItems.removeAll()
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             guard case .success(let url) = result else {
@@ -636,24 +835,41 @@ struct CloudPanel: View {
                         } else {
                             item(controller.overview.all[focus.id] ?? focus, file: controller.file)
                         }
-                        Button("Show All Items") { controller.focus = nil; controller.focusIsLocal = false; controller.file = nil }
-                            .cloudTouchTarget("Show the complete local and cloud catalog").padding()
+                        Button("Show All Items") {
+                            controller.focus = nil
+                            controller.focusIsLocal = false
+                            controller.file = nil
+                            currentFolder = nil
+                            isSelecting = false
+                            selectedItems.removeAll()
+                        }
+                        .cloudTouchTarget("Show the complete local and cloud catalog").padding()
                     }
                 }
             } else {
+                let activeFolder = currentFolder.flatMap { controller.overview.all[$0] != nil ? $0 : nil }
+                let results = controller.overview.catalogRows(filter: filter, search: search, folder: activeFolder)
                 Picker("Show", selection: $filter) {
                     Text("All").tag(0)
                     Text("Syncing").tag(1)
                     Text("Cloud Only").tag(2)
                 }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 16)
                 HStack(spacing: 8) {
-                    TextField("Search titles", text: $search)
+                    TextField(activeFolder.flatMap { controller.overview.all[$0]?.displayTitle }.map { "Search in \($0)" } ?? "Search titles",
+                              text: $search)
                         .textFieldStyle(.roundedBorder)
                     viewModeToggle
                 }
                 .padding(.horizontal, 16)
+                if let activeFolder {
+                    folderNavigationBar(activeFolder, results: results)
+                        .padding(.horizontal, 16)
+                }
+                if isSelecting {
+                    selectionActionBar(results: results)
+                        .padding(.horizontal, 16)
+                }
                 ScrollView {
-                    let results = controller.overview.catalogRows(filter: filter, search: search)
                     if results.isEmpty {
                         Text("No matching items").foregroundStyle(.secondary).padding()
                     } else if viewMode == .grid {
@@ -671,7 +887,7 @@ struct CloudPanel: View {
                     } else {
                         LazyVStack(spacing: 0) {
                             ForEach(results) { row in
-                                item(row.entry, file: nil)
+                                item(row.entry, file: nil, folderSummary: row.folderSummary)
                                 if !row.notebooks.isEmpty {
                                     let open = expanded.contains(row.id)
                                     Button {
@@ -701,6 +917,177 @@ struct CloudPanel: View {
                 }
             }
         }.padding(.top, 12)
+    }
+
+    private func folderNavigationBar(_ folderID: CloudID, results: [CloudCatalogRow]) -> some View {
+        let info = controller.overview
+        let crumbs = info.folderBreadcrumbs(for: folderID)
+        let active = info.active.contains(folderID)
+        let local = info.local[folderID] != nil
+        let summary = info.folderSummary(for: folderID)
+        let allChildrenActive = summary.totalItems > 0 && summary.activeItems == summary.totalItems
+        let allChildrenLocal = summary.totalItems > 0 && summary.localItems == summary.totalItems
+        let isFolderSynced = active || allChildrenActive
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                breadcrumbTrail(crumbs)
+                Spacer(minLength: 4)
+                folderBarActions(folderID, results: results, isFolderSynced: isFolderSynced,
+                                 allLocal: local && allChildrenLocal)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                breadcrumbTrail(crumbs)
+                folderBarActions(folderID, results: results, isFolderSynced: isFolderSynced,
+                                 allLocal: local && allChildrenLocal)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func breadcrumbTrail(_ crumbs: [CloudEntry]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                Button {
+                    currentFolder = nil
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left")
+                            .font(.caption.weight(.semibold))
+                        Text("All Items")
+                            .font(.callout.weight(.medium))
+                    }
+                    .foregroundStyle(Color.accentColor)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .cloudTouchTarget("Return to the top-level sync list")
+
+                ForEach(Array(crumbs.enumerated()), id: \.element.id) { index, crumb in
+                    let isLast = index == crumbs.count - 1
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                    if isLast {
+                        Label(crumb.displayTitle, systemImage: "folder.fill")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    } else {
+                        Button(crumb.displayTitle) {
+                            currentFolder = crumb.id
+                        }
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .buttonStyle(.plain)
+                        .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func folderBarActions(_ folderID: CloudID, results: [CloudCatalogRow],
+                                  isFolderSynced: Bool, allLocal: Bool) -> some View {
+        HStack(spacing: 6) {
+            if !results.isEmpty && !isSelecting {
+                Button("Select") {
+                    isSelecting = true
+                    selectedItems.removeAll()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .cloudTouchTarget("Select one or more items in this folder to sync")
+            }
+            if !isSelecting {
+                if isFolderSynced {
+                    Button("Stop Syncing") {
+                        Task { await controller.run(.stop(folderID)) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(controller.userBusy)
+                } else {
+                    Button(allLocal ? "Sync Folder" : "Download Folder") {
+                        Task { await controller.run(.select(folderID, nil)) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(controller.userBusy)
+                }
+            }
+        }
+    }
+
+    private func selectionActionBar(results: [CloudCatalogRow]) -> some View {
+        let resultIDs = Set(results.map(\.id))
+        let allSelected = !resultIDs.isEmpty && resultIDs.isSubset(of: selectedItems)
+        let hasCloudOnly = selectedItems.contains { controller.overview.local[$0] == nil }
+        let actionTitle = selectedItems.isEmpty
+            ? "Sync Selected"
+            : "\(hasCloudOnly ? "Download" : "Sync") (\(selectedItems.count))"
+
+        return HStack(spacing: 8) {
+            Button(allSelected ? "Deselect All" : "Select All") {
+                if allSelected {
+                    selectedItems.subtract(resultIDs)
+                } else {
+                    selectedItems.formUnion(resultIDs)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Spacer(minLength: 4)
+
+            Button("Cancel") {
+                isSelecting = false
+                selectedItems.removeAll()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button(actionTitle) {
+                let ids = selectedItems
+                isSelecting = false
+                selectedItems.removeAll()
+                Task { await controller.run(.selectMany(ids)) }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(selectedItems.isEmpty || controller.userBusy)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func folderStatusText(active: Bool, synced: Bool, local: Bool, summary: CloudFolderSummary) -> String {
+        if active {
+            if synced { return "Synced" }
+            if summary.totalItems > 0 && summary.verifiedItems > 0 {
+                return "\(summary.verifiedItems)/\(summary.totalItems) synced"
+            }
+            return "Pending"
+        }
+        if summary.totalItems > 0 && summary.verifiedItems == summary.totalItems && summary.activeItems == summary.totalItems {
+            return "Synced"
+        }
+        if summary.totalItems > 0 && summary.activeItems > 0 {
+            return "\(summary.activeItems)/\(summary.totalItems) syncing"
+        }
+        if summary.totalItems > 0 && summary.localItems > 0 && summary.localItems < summary.totalItems {
+            return "\(summary.localItems)/\(summary.totalItems) on device"
+        }
+        return local ? "On device" : "Cloud only"
+    }
+
+    private func toggleSelection(_ id: CloudID) {
+        if selectedItems.contains(id) {
+            selectedItems.remove(id)
+        } else {
+            selectedItems.insert(id)
+        }
     }
 
     private var viewModeToggle: some View {
@@ -741,17 +1128,27 @@ struct CloudPanel: View {
         let entry = row.entry
         let info = controller.overview
         let id = entry.id
+        let isFolder = id.kind == .folder
+        let summary = row.folderSummary ?? (isFolder ? info.folderSummary(for: id) : nil)
         let active = info.active.contains(id)
         let downloaded = info.downloaded.contains(id)
         let local = info.local[id] != nil || (controller.focus?.id == id && controller.focusIsLocal)
         let synced = active && info.verified.contains(id) && controller.error == nil
-        let status = active ? (synced ? "Synced" : "Pending") : local ? "On device" : "Cloud only"
+        let status: String = {
+            if let summary {
+                return folderStatusText(active: active, synced: synced, local: local, summary: summary)
+            }
+            return active ? (synced ? "Synced" : "Pending") : local ? "On device" : "Cloud only"
+        }()
         let canOpen = local && (id.kind == .document || id.kind == .notebook) && controller.onOpen != nil
+        let isSelected = selectedItems.contains(id)
 
         return VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
                 Group {
-                    if id.kind == .document {
+                    if isFolder {
+                        CloudFolderThumbnail(itemCount: summary?.directCount ?? 0, fillContainer: true)
+                    } else if id.kind == .document {
                         CloudDocumentThumbnail(entry: entry, controller: controller, fillContainer: true)
                     } else {
                         ZStack {
@@ -768,16 +1165,30 @@ struct CloudPanel: View {
                         )
                     }
                 }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(isSelecting && isSelected ? Color.accentColor : Color.clear, lineWidth: 2.5)
+                )
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    if canOpen && !controller.userBusy {
+                    if isSelecting {
+                        toggleSelection(id)
+                    } else if isFolder {
+                        currentFolder = id
+                    } else if canOpen && !controller.userBusy {
                         controller.openLocal(id)
                     }
                 }
 
-                // Compact sync status badge
+                // Compact selection or sync status badge
                 Group {
-                    if active {
+                    if isSelecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.white)
+                            .shadow(color: .black.opacity(0.35), radius: 2)
+                            .padding(2)
+                    } else if active {
                         Image(systemName: synced ? "icloud.fill" : "exclamationmark.icloud.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(synced ? Color.accentColor : Color.orange)
@@ -800,6 +1211,14 @@ struct CloudPanel: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, minHeight: 30, alignment: .topLeading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if isSelecting {
+                        toggleSelection(id)
+                    } else if isFolder {
+                        currentFolder = id
+                    }
+                }
 
             HStack(spacing: 4) {
                 Text(id == .zettelVault ? status : "\(id.kind.rawValue.capitalized) · \(status)")
@@ -815,62 +1234,65 @@ struct CloudPanel: View {
                 }
             }
 
-            if confirming == id {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Remove local copy?")
-                        .font(.caption2.weight(.medium))
-                    HStack(spacing: 6) {
-                        Button("Cancel") { confirming = nil }
+            if !isSelecting {
+                if confirming == id {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Remove local copy?")
+                            .font(.caption2.weight(.medium))
+                        HStack(spacing: 6) {
+                            Button("Cancel") { confirming = nil }
+                                .controlSize(.mini)
+                            Button("Remove", role: .destructive) {
+                                confirming = nil
+                                Task { await controller.run(.remove(id)) }
+                            }
                             .controlSize(.mini)
-                        Button("Remove", role: .destructive) {
-                            confirming = nil
-                            Task { await controller.run(.remove(id)) }
                         }
-                        .controlSize(.mini)
                     }
-                }
-            } else {
-                HStack(spacing: 6) {
-                    if canOpen {
-                        Button("Open") { controller.openLocal(id) }
-                            .buttonStyle(.borderedProminent)
+                } else {
+                    HStack(spacing: 6) {
+                        if canOpen {
+                            Button("Open") { controller.openLocal(id) }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        if active {
+                            Button((canOpen || (isFolder && downloaded && local)) ? "Stop" : "Stop Syncing") {
+                                Task { await controller.run(.stop(id)) }
+                            }
+                            .buttonStyle(.bordered)
                             .controlSize(.small)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
-                    }
-                    if active {
-                        Button(canOpen ? "Stop" : "Stop Syncing") {
-                            Task { await controller.run(.stop(id)) }
+                            .hoverHint("Stop syncing this item and keep both copies")
+                        } else {
+                            let allFolderLocal = isFolder && local && ((summary?.totalItems ?? 0) == 0 || summary?.localItems == summary?.totalItems)
+                            Button((isFolder ? allFolderLocal : local) ? "Sync" : "Download") {
+                                Task { await controller.run(.select(id, nil)) }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .hoverHint(isFolder ? "Download and sync this folder and everything in it" : (local ? "Sync to Cloud" : "Download & Sync"))
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .hoverHint("Stop syncing this item and keep both copies")
-                    } else {
-                        Button(local ? "Sync" : "Download") {
-                            Task { await controller.run(.select(id, nil)) }
+                        if downloaded && local {
+                            Button(role: .destructive) {
+                                confirming = id
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .accessibilityLabel("Remove Download")
+                            .hoverHint("Remove Download…")
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .hoverHint(local ? "Sync to Cloud" : "Download & Sync")
                     }
-                    if downloaded && local {
-                        Button(role: .destructive) {
-                            confirming = id
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .accessibilityLabel("Remove Download")
-                        .hoverHint("Remove Download…")
-                    }
+                    .disabled(controller.userBusy)
                 }
-                .disabled(controller.userBusy)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -887,19 +1309,40 @@ struct CloudPanel: View {
         }
     }
 
-    private func item(_ entry: CloudEntry, file: URL?, disambiguateTitle: Bool = false) -> some View {
+    private func item(_ entry: CloudEntry, file: URL?, disambiguateTitle: Bool = false,
+                      folderSummary: CloudFolderSummary? = nil) -> some View {
         let info = controller.overview
         let id = entry.id
+        let isFolder = id.kind == .folder
+        let summary = folderSummary ?? (isFolder ? info.folderSummary(for: id) : nil)
         let active = info.active.contains(id)
         let downloaded = info.downloaded.contains(id)
         let local = info.local[id] != nil || file != nil || (controller.focus?.id == id && controller.focusIsLocal)
-        let status = active ? (info.verified.contains(id) && controller.error == nil ? "Synced" : "Pending") :
-            local ? "On device" : "Cloud only"
+        let synced = active && info.verified.contains(id) && controller.error == nil
+        let status: String = {
+            if let summary {
+                return folderStatusText(active: active, synced: synced, local: local, summary: summary)
+            }
+            return active ? (synced ? "Synced" : "Pending") : local ? "On device" : "Cloud only"
+        }()
         let heading = disambiguateTitle
             ? "\(entry.displayTitle) · \(id.uuid.uuidString.prefix(6))"
             : entry.displayTitle
+        let isSelected = selectedItems.contains(id)
         return HStack(alignment: .top, spacing: 12) {
-            if id.kind == .document {
+            if isSelecting {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 20))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .padding(.top, 14)
+            }
+            if isFolder {
+                CloudFolderThumbnail(itemCount: summary?.directCount ?? 0, fillContainer: false)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if isSelecting { toggleSelection(id) } else { currentFolder = id }
+                    }
+            } else if id.kind == .document {
                 CloudDocumentThumbnail(entry: entry, controller: controller)
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -908,28 +1351,37 @@ struct CloudPanel: View {
                     Text("All notes, projects and images · " + status).font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text(heading).font(.body.weight(.medium)).lineLimit(3)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if isSelecting { toggleSelection(id) } else if isFolder { currentFolder = id }
+                        }
                     Text(id.kind.rawValue.capitalized + " · " + status).font(.caption).foregroundStyle(.secondary)
                 }
-                if !entry.includes.isEmpty {
-                    Text(id.kind == .folder ? "Includes nested folders, books and related notebooks." :
-                         entry.includes.count == 1 ? "Includes one related notebook and all its cards." :
+                if let summary {
+                    let countText = "\(summary.directCount) \(summary.directCount == 1 ? "item" : "items")"
+                    Text("\(countText) · Includes nested folders, books and related notebooks.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if !entry.includes.isEmpty {
+                    Text(entry.includes.count == 1 ? "Includes one related notebook and all its cards." :
                          "Includes \(entry.includes.count) related notebooks and all their cards.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if confirming == id {
-                    Text("Remove this download and its unshared downloads here? The cloud copy will stay available.")
-                        .font(.callout)
-                    HStack {
-                        Button("Cancel") { confirming = nil }.cloudTouchTarget("Keep this download")
-                        Button("Remove Download", role: .destructive) {
-                            confirming = nil
-                            Task { await controller.run(.remove(id)) }
-                        }.cloudTouchTarget("Verify changes and remove the local download")
-                    }
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack { actions(id, active: active, local: local, downloaded: downloaded, file: file) }.fixedSize()
-                        VStack(alignment: .leading) { actions(id, active: active, local: local, downloaded: downloaded, file: file) }
+                if !isSelecting {
+                    if confirming == id {
+                        Text("Remove this download and its unshared downloads here? The cloud copy will stay available.")
+                            .font(.callout)
+                        HStack {
+                            Button("Cancel") { confirming = nil }.cloudTouchTarget("Keep this download")
+                            Button("Remove Download", role: .destructive) {
+                                confirming = nil
+                                Task { await controller.run(.remove(id)) }
+                            }.cloudTouchTarget("Verify changes and remove the local download")
+                        }
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack { actions(id, active: active, local: local, downloaded: downloaded, file: file, folderSummary: summary) }.fixedSize()
+                            VStack(alignment: .leading) { actions(id, active: active, local: local, downloaded: downloaded, file: file, folderSummary: summary) }
+                        }
                     }
                 }
             }
@@ -938,10 +1390,20 @@ struct CloudPanel: View {
         .disabled(controller.userBusy)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isSelecting { toggleSelection(id) }
+        }
     }
 
-    @ViewBuilder private func actions(_ id: CloudID, active: Bool, local: Bool, downloaded: Bool, file: URL?) -> some View {
-        if local && (id.kind == .document || id.kind == .notebook) && controller.onOpen != nil {
+    @ViewBuilder private func actions(_ id: CloudID, active: Bool, local: Bool, downloaded: Bool, file: URL?,
+                                      folderSummary: CloudFolderSummary? = nil) -> some View {
+        if id.kind == .folder {
+            Button("Open") { currentFolder = id }
+                .buttonStyle(.borderedProminent)
+                .hoverHint("Open this folder to view or sync individual items")
+                .cloudTouchTarget("Open this folder")
+        } else if local && (id.kind == .document || id.kind == .notebook) && controller.onOpen != nil {
             Button("Open") { controller.openLocal(id) }
                 .buttonStyle(.borderedProminent)
                 .hoverHint("Open this \(id.kind == .document ? "document" : "notebook")")
@@ -952,12 +1414,85 @@ struct CloudPanel: View {
                 .hoverHint("Stop syncing this item and keep both copies")
                 .cloudTouchTarget("Stop syncing this item and keep both copies")
         } else {
-            Button(local ? "Sync to Cloud" : "Download & Sync") { Task { await controller.run(.select(id, file)) } }
-                .cloudTouchTarget(local ? "Sync this item to the selected cloud library" : "Download this item and keep it in sync")
+            let allFolderLocal = id.kind == .folder && local && ((folderSummary?.totalItems ?? 0) == 0 || folderSummary?.localItems == folderSummary?.totalItems)
+            let label = id.kind == .folder
+                ? (allFolderLocal ? "Sync Folder" : "Download All")
+                : (local ? "Sync to Cloud" : "Download & Sync")
+            Button(label) { Task { await controller.run(.select(id, file)) } }
+                .cloudTouchTarget(id.kind == .folder ? "Download and sync this folder and everything in it" : (local ? "Sync this item to the selected cloud library" : "Download this item and keep it in sync"))
         }
         if downloaded && local {
             Button("Remove Download…") { confirming = id }
                 .cloudTouchTarget("Review removal of this local download")
+        }
+    }
+}
+
+private struct CloudFolderThumbnail: View {
+    let itemCount: Int
+    var fillContainer: Bool = false
+
+    var body: some View {
+        let radius: CGFloat = fillContainer ? 6 : 4
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+        Group {
+            if fillContainer {
+                Color.clear
+                    .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .overlay { content }
+            } else {
+                Color.clear
+                    .frame(width: 40, height: 54)
+                    .overlay { content }
+            }
+        }
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.94, green: 0.94, blue: 0.96),
+                    Color(red: 0.88, green: 0.89, blue: 0.92)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .clipShape(shape)
+        .overlay(shape.stroke(Color.primary.opacity(0.10), lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+        .accessibilityHidden(true)
+    }
+
+    private var content: some View {
+        VStack(spacing: fillContainer ? 10 : 3) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: fillContainer ? 48 : 20))
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.28, green: 0.58, blue: 0.96),
+                            Color(red: 0.16, green: 0.44, blue: 0.86)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .shadow(color: Color.blue.opacity(0.2), radius: fillContainer ? 3 : 1, x: 0, y: fillContainer ? 2 : 1)
+
+            if fillContainer {
+                Text("\(itemCount) \(itemCount == 1 ? "item" : "items")")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(MarginNoteTheme.raised.opacity(0.85), in: Capsule())
+            } else {
+                Text("\(itemCount)")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
         }
     }
 }
