@@ -126,7 +126,10 @@ actor CloudSync {
     private var latestOverview: CloudOverview?
     private var referenceStamps: [CloudID: (size: Int64, modified: Date?)] = [:]
     private var attemptedCoverBackfills = Set<CloudID>()
+    private var backfillingCovers = false
     private var running = false
+
+    func isBackfillingCovers() -> Bool { backfillingCovers }
     private let stateURL: URL
     nonisolated var storage: URL { stateURL.deletingLastPathComponent() }
     /// Snapshot of previously persisted subscriptions and verified items loaded
@@ -641,7 +644,10 @@ actor CloudSync {
     func backfillMissingCovers(
         onProgress: (@Sendable (Int, Int) -> Void)? = nil
     ) async -> CloudOverview? {
-        guard !running else { return nil }
+        guard !running, !backfillingCovers else { return nil }
+        backfillingCovers = true
+        defer { backfillingCovers = false }
+
         let pendingUploads = state.pendingUploads ?? []
         let booksByID = ((try? library.db.allDocuments()) ?? [])
             .reduce(into: [CloudID: Document]()) { $0[CloudID.book($1)] = $1 }
@@ -662,7 +668,7 @@ actor CloudSync {
         let total = candidates.count
         var completed = 0
         var changedCount = 0
-        let batchSize = 15
+        let batchSize = 25
 
         if let deltaTransport = transport as? any DeltaCloudTransport {
             var revs = state.remoteRevs ?? [:]
@@ -674,53 +680,78 @@ actor CloudSync {
                 batchStart = batchEnd
 
                 let generated = await generateCovers(for: batch)
+                let currentRemote = state.remote
                 var batchChanged = 0
-                for item in batch {
-                    if Task.isCancelled || running { break }
-                    completed += 1
-                    onProgress?(completed, total)
-                    guard let entryData = generated[item.id] else {
-                        // Only permanently skip files whose cover cannot be generated.
-                        attemptedCoverBackfills.insert(item.id)
-                        continue
+
+                enum UploadOutcome: Sendable {
+                    case skippedMissingCover(CloudID)
+                    case updated(CloudID, CloudEntry, String)
+                    case alreadyCovered(CloudID, CloudEntry, String)
+                    case deleted(CloudID)
+                    case failed(CloudID)
+                }
+
+                await withTaskGroup(of: UploadOutcome.self) { group in
+                    let maxWorkers = 6
+                    var nextIndex = 0
+                    func submitNext() {
+                        guard nextIndex < batch.count, !Task.isCancelled else { return }
+                        let item = batch[nextIndex]
+                        nextIndex += 1
+                        let knownGen = currentRemote[item.id]?.generation ?? 0
+                        let cover = generated[item.id]
+                        group.addTask(priority: .utility) {
+                            guard let (jpeg, digest) = cover else {
+                                return .skippedMissingCover(item.id)
+                            }
+                            let key = "mg1-" + digest
+                            CloudCoverStore.save(jpeg, key: digest)
+                            do {
+                                let exists = (try? await deltaTransport.assetExists(digest)) ?? false
+                                if !exists {
+                                    try await deltaTransport.put(jpeg, at: key)
+                                }
+                                guard let latest = try await deltaTransport.getDoc(item.id),
+                                      latest.entry.deleted != true else {
+                                    return .deleted(item.id)
+                                }
+                                if latest.entry.coverDigest != nil {
+                                    return .alreadyCovered(item.id, latest.entry, latest.rev)
+                                }
+                                var updated = latest.entry
+                                updated.coverDigest = digest
+                                updated.generation = max(latest.entry.generation, knownGen) + 1
+                                let newRev = try await deltaTransport.putDoc(
+                                    item.id,
+                                    entry: updated,
+                                    automergeBytes: latest.automergeBytes,
+                                    rev: latest.rev
+                                )
+                                return .updated(item.id, updated, newRev)
+                            } catch {
+                                Swift.print("[CloudCover] Backfill skipped \(item.id.id): \(error.localizedDescription)")
+                                return .failed(item.id)
+                            }
+                        }
                     }
-                    let (jpeg, digest) = entryData
-                    let key = "mg1-" + digest
-                    CloudCoverStore.save(jpeg, key: digest)
-                    do {
-                        let exists = (try? await deltaTransport.assetExists(digest)) ?? false
-                        if !exists {
-                            try await deltaTransport.put(jpeg, at: key)
-                        }
-                        guard let latest = try await deltaTransport.getDoc(item.id),
-                              latest.entry.deleted != true else {
-                            attemptedCoverBackfills.insert(item.id)
-                            continue
-                        }
-                        if latest.entry.coverDigest != nil {
-                            state.remote[item.id] = latest.entry
-                            revs[item.id] = latest.rev
-                            attemptedCoverBackfills.insert(item.id)
+
+                    for _ in 0..<min(maxWorkers, batch.count) { submitNext() }
+                    for await outcome in group {
+                        completed += 1
+                        onProgress?(completed, total)
+                        switch outcome {
+                        case .skippedMissingCover(let id), .deleted(let id):
+                            attemptedCoverBackfills.insert(id)
+                        case .updated(let id, let entry, let rev), .alreadyCovered(let id, let entry, let rev):
+                            state.remote[id] = entry
+                            revs[id] = rev
+                            attemptedCoverBackfills.insert(id)
                             batchChanged += 1
-                            continue
+                        case .failed:
+                            // Do NOT poison attemptedCoverBackfills on transient errors or conflicts.
+                            break
                         }
-                        var updated = latest.entry
-                        updated.coverDigest = digest
-                        updated.generation = max(latest.entry.generation, state.remote[item.id]?.generation ?? 0) + 1
-                        let newRev = try await deltaTransport.putDoc(
-                            item.id,
-                            entry: updated,
-                            automergeBytes: latest.automergeBytes,
-                            rev: latest.rev
-                        )
-                        state.remote[item.id] = updated
-                        revs[item.id] = newRev
-                        attemptedCoverBackfills.insert(item.id)
-                        batchChanged += 1
-                    } catch {
-                        // Do NOT poison attemptedCoverBackfills on transient errors or conflicts.
-                        Swift.print("[CloudCover] Backfill skipped \(item.id.id): \(error.localizedDescription)")
-                        continue
+                        submitNext()
                     }
                 }
                 if batchChanged > 0 {

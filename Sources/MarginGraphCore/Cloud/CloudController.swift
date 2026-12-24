@@ -738,8 +738,15 @@ final class CloudController {
                     continue
                 }
                 do {
+                    if await engine.isBackfillingCovers() {
+                        try? await Task.sleep(for: .seconds(2))
+                        continue
+                    }
                     let started = Date()
                     let hasChanges = try await engine.waitForRemoteChanges(timeoutSeconds: 25)
+                    if await engine.isBackfillingCovers() {
+                        continue
+                    }
                     if hasChanges, !Task.isCancelled, self.engine === engine {
                         await self.run(automatic: true)
                     } else if Date().timeIntervalSince(started) < 2 {
@@ -773,6 +780,7 @@ final class CloudController {
             guard current == session, !Task.isCancelled else { return }
         }
         guard let engine, !busy, !Task.isCancelled, !(presented && choosingSpace) else { return }
+        if automatic, await engine.isBackfillingCovers() { return }
         overviewTask?.cancel()
         busy = true
         automaticSyncRunning = automatic
@@ -823,6 +831,7 @@ final class CloudController {
                     || overview.downloaded != result.downloaded
                     || overview.selected != result.selected
                     || overview.conflicts != result.conflicts
+                    || overview.remote != result.remote
                 if overviewChanged {
                     overview = result
                 }
