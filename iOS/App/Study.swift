@@ -1048,13 +1048,22 @@ struct Editor: View {
                 Label(card.title, systemImage: "square.3.layers.3d")
                 Text("Use Mind maps to rename this map or change its starting cards.").font(.caption)
               } else {
-                TextEditor(text: $card.title)
-                  .focused($writing, equals: .title)
-                  .scrollContentBackground(.hidden)
-                  .accessibilityLabel("Title").accessibilityIdentifier("Title")
-                  .font(.system(size: 13)).lineSpacing(2)
-                  .frame(minHeight: 52, maxHeight: 118)
-                  .modifier(CardWritingBox(minHeight: 64))
+                ZStack(alignment: .topLeading) {
+                  Text(card.title.isEmpty ? " " : card.title + " ")
+                    .font(.system(size: 13)).lineSpacing(2)
+                    .padding(.horizontal, 5).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .hidden()
+                    .accessibilityHidden(true)
+                  TextEditor(text: $card.title)
+                    .focused($writing, equals: .title)
+                    .scrollContentBackground(.hidden)
+                    .accessibilityLabel("Title").accessibilityIdentifier("Title")
+                    .font(.system(size: 13)).lineSpacing(2)
+                }
+                .frame(minHeight: 84, maxHeight: 190, alignment: .topLeading)
+                .modifier(CardWritingBox(minHeight: 84))
                 TitleValidationHint(result: titleValidation)
               }
             }

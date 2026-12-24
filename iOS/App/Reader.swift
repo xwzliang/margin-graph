@@ -4644,23 +4644,28 @@ private struct MediaReaderPlayback: View {
 
 private struct DraggableCardEditorOverlay<Content: View>: View {
   let onDismiss: () -> Void
-  @ViewBuilder let content: () -> Content
+  let content: Content
   @State private var committedOffset: CGSize = .zero
   @GestureState private var dragDelta: CGSize = .zero
+
+  init(onDismiss: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+    self.onDismiss = onDismiss
+    self.content = content()
+  }
 
   var body: some View {
     GeometryReader { proxy in
       let available = proxy.size
       let cardWidth = min(560, max(320, available.width - 40))
-      let cardHeight = min(640, max(360, available.height - 64))
+      let cardHeight = min(680, max(360, available.height - 56))
       let baseX = (available.width - cardWidth) / 2
       let baseY = (available.height - cardHeight) / 2
-      let rawX = baseX + committedOffset.width + dragDelta.width
-      let rawY = baseY + committedOffset.height + dragDelta.height
-      // Keep the drag handle reachable inside the viewport while letting the
-      // user slide the card aside to read document text underneath.
-      let clampedX = min(max(-cardWidth + 120, rawX), available.width - 120)
-      let clampedY = min(max(8, rawY), available.height - 64)
+      let minX = -cardWidth + 120
+      let maxX = available.width - 120
+      let minY: CGFloat = 8
+      let maxY = available.height - 64
+      let clampedX = min(max(minX, baseX + committedOffset.width + dragDelta.width), maxX)
+      let clampedY = min(max(minY, baseY + committedOffset.height + dragDelta.height), maxY)
 
       ZStack(alignment: .topLeading) {
         Color.black.opacity(0.14)
@@ -4669,29 +4674,32 @@ private struct DraggableCardEditorOverlay<Content: View>: View {
 
         VStack(spacing: 0) {
           // Dedicated drag handle bar for moving the floating Edit Card window.
+          // Uses `.global` coordinate space so offsetting this container never
+          // feeds back into `DragGesture.translation` (which caused flickering).
           HStack {
             Spacer()
             Capsule()
               .fill(Color.secondary.opacity(0.45))
-              .frame(width: 44, height: 5)
+              .frame(width: 48, height: 5)
             Spacer()
           }
-          .frame(height: 24)
+          .frame(height: 30)
           .background(MarginNoteTheme.control)
           .contentShape(Rectangle())
           .accessibilityLabel("Drag to move Edit Card")
-          .gesture(
-            DragGesture()
+          .highPriorityGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
               .updating($dragDelta) { value, state, _ in
                 state = value.translation
               }
               .onEnded { value in
-                committedOffset.width += value.translation.width
-                committedOffset.height += value.translation.height
+                let finalX = min(max(minX, baseX + committedOffset.width + value.translation.width), maxX)
+                let finalY = min(max(minY, baseY + committedOffset.height + value.translation.height), maxY)
+                committedOffset = CGSize(width: finalX - baseX, height: finalY - baseY)
               }
           )
 
-          content()
+          content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: cardWidth, height: cardHeight)
@@ -4703,6 +4711,7 @@ private struct DraggableCardEditorOverlay<Content: View>: View {
         )
         .shadow(color: .black.opacity(0.24), radius: 18, y: 8)
         .offset(x: clampedX, y: clampedY)
+        .transaction { $0.animation = nil }
       }
       .frame(width: available.width, height: available.height, alignment: .topLeading)
     }
