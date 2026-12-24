@@ -395,7 +395,9 @@ public struct ZettelWorkspace: View {
                         headerNewButton
                         Spacer(minLength: 4)
                         if width < 420 {
-                            ScrollView(.horizontal, showsIndicators: false) { headerTools(compact: compact, condensed: true) }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                headerTools(compact: compact, condensed: true, reservePermanentSpace: false)
+                            }
                         } else {
                             headerTools(compact: compact, condensed: condensed)
                         }
@@ -419,8 +421,28 @@ public struct ZettelWorkspace: View {
         }
     }
 
-    private func headerTools(compact: Bool, condensed: Bool) -> some View {
-        HStack(spacing: 0) {
+    private func headerTools(compact: Bool, condensed: Bool, reservePermanentSpace: Bool = true) -> some View {
+        let showPermanent = store.mode == .permanent
+        return HStack(spacing: 0) {
+            if showPermanent || reservePermanentSpace {
+                // Keep Permanent-only controls to the left of the shared tools and
+                // reserve their exact width on other tabs so neither the centered
+                // mode picker nor the shared buttons shift when switching tabs.
+                HStack(spacing: 0) {
+                    ZettelTool("Graph", "point.3.connected.trianglepath.dotted", hint: "2D/3D Knowledge Graph") { showingGraph = true }
+                    ZettelTool(store.showLiteratureInPermanent ? "Hide Literature Notes" : "Show Literature Notes",
+                               store.showLiteratureInPermanent ? "eye" : "eye.slash", action: store.toggleLiterature)
+                    if store.importing {
+                        ProgressView().controlSize(.small).frame(width: 44).accessibilityLabel("Importing vault")
+                    } else {
+                        ZettelTool("Import Vault…", "square.and.arrow.down") { pick(true) }
+                    }
+                }
+                .opacity(showPermanent ? 1 : 0)
+                .allowsHitTesting(showPermanent)
+                .disabled(!showPermanent)
+                .accessibilityHidden(!showPermanent)
+            }
             ZettelTool("Search All Notes", (isSearchPresented && (searchAllNotes || store.mode == .all)) ? "magnifyingglass.circle.fill" : "magnifyingglass", shortcut: "⌘F") {
                 if isSearchPresented && (searchAllNotes || store.mode == .all) {
                     isSearchPresented = false
@@ -445,16 +467,6 @@ public struct ZettelWorkspace: View {
             }
             mirrorButton?(condensed)
             CloudZettelButton()
-            if store.mode == .permanent {
-                ZettelTool("Graph", "point.3.connected.trianglepath.dotted", hint: "2D/3D Knowledge Graph") { showingGraph = true }
-                ZettelTool(store.showLiteratureInPermanent ? "Hide Literature Notes" : "Show Literature Notes",
-                           store.showLiteratureInPermanent ? "eye" : "eye.slash", action: store.toggleLiterature)
-                if store.importing {
-                    ProgressView().controlSize(.small).frame(width: 44).accessibilityLabel("Importing vault")
-                } else {
-                    ZettelTool("Import Vault…", "square.and.arrow.down") { pick(true) }
-                }
-            }
         }
     }
 
