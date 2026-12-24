@@ -27,18 +27,41 @@ public final class EPUBPassages {
         !card.highlightText.isEmpty && unpositioned(card)
     }
 
-    private static func chapter(_ card: NoteCard, in pdf: PDFDocument) -> PDFOutline? {
-        guard let number = card.startPage, number > 0, card.endPage == number,
-              !card.title.isEmpty, card.highlightText.isEmpty, unpositioned(card),
-              let root = pdf.outlineRoot, number <= root.numberOfChildren,
-              let entry = root.child(at: number - 1), let label = entry.label,
-              label.filter({ !$0.isWhitespace }) == card.title.filter({ !$0.isWhitespace })
-        else { return nil }
-        return entry
+    private static func flattenedOutline(in pdf: PDFDocument) -> [PDFOutline] {
+        guard let root = pdf.outlineRoot else { return [] }
+        var result: [PDFOutline] = []
+        var visited = Set<ObjectIdentifier>()
+        func visit(_ node: PDFOutline) {
+            for idx in 0..<node.numberOfChildren {
+                guard let child = node.child(at: idx),
+                      visited.insert(ObjectIdentifier(child)).inserted else { continue }
+                result.append(child)
+                visit(child)
+            }
+        }
+        visit(root)
+        return result
+    }
+
+    private static func chapter(_ card: NoteCard, in pdf: PDFDocument, outline: [PDFOutline]? = nil) -> (index: Int, entry: PDFOutline)? {
+        guard let number = card.startPage, number >= 0, card.endPage == number,
+              !card.title.isEmpty, card.highlightText.isEmpty, unpositioned(card) else { return nil }
+        let flat = outline ?? flattenedOutline(in: pdf)
+        let targetTitle = card.title.filter { !$0.isWhitespace }
+        // MarginNote exports flattened DFS outline indexes that may be 0-based (e.g. Cover = 0)
+        // or 1-based depending on the source book and exporter version.
+        let candidates = number > 0 ? [number, number - 1] : [number]
+        for index in candidates where index < flat.count {
+            let entry = flat[index]
+            if let label = entry.label, label.filter({ !$0.isWhitespace }) == targetTitle {
+                return (index, entry)
+            }
+        }
+        return nil
     }
 
     public static func chapterPage(_ card: NoteCard, in pdf: PDFDocument) -> Int? {
-        chapter(card, in: pdf)?.destination?.page.map { pdf.index(for: $0) }
+        chapter(card, in: pdf)?.entry.destination?.page.map { pdf.index(for: $0) }
     }
 
     /// Only hide untouched, isolated copies of actual outline entries. An
@@ -46,10 +69,11 @@ public final class EPUBPassages {
     public static func visibleCards(_ cards: [NoteCard], links: [CardLink], book: Document,
                                     pdf: PDFDocument) -> [NoteCard] {
         guard book.documentType == "epub", pdf.outlineRoot != nil else { return cards }
+        let outline = Self.flattenedOutline(in: pdf)
         let candidates = isolatedHeadings(cards, links: links)
         return cards.filter { card in
             !candidates.contains(card.id) || !Database.bookHashesMatch(card.bookMD5 ?? "", book.md5)
-                || chapter(card, in: pdf) == nil
+                || chapter(card, in: pdf, outline: outline) == nil
         }
     }
 
@@ -71,14 +95,21 @@ public final class EPUBPassages {
 
     // A phrase may occur in more than one chapter. Trust an index only
     // when its parent heading matches the rendered table of contents.
-    private static func scope(_ card: NoteCard, parents: [UUID: NoteCard], in pdf: PDFDocument) -> Range<Int>? {
+    private static func scope(_ card: NoteCard, parents: [UUID: NoteCard], in pdf: PDFDocument, outline: [PDFOutline]? = nil) -> Range<Int>? {
+        let flat = outline ?? flattenedOutline(in: pdf)
         guard let id = card.groupNoteId, let parent = parents[id], parent.bookMD5 == card.bookMD5,
-              let number = card.startPage, number == parent.startPage, let root = pdf.outlineRoot,
-              let start = chapterPage(parent, in: pdf), start < pdf.pageCount else { return nil }
-        if number == root.numberOfChildren { return start..<pdf.pageCount }
-        guard let next = root.child(at: number)?.destination?.page else { return nil }
-        let end = pdf.index(for: next)
-        return end > start && end <= pdf.pageCount ? start..<end : nil
+              let number = card.startPage, number == parent.startPage,
+              let match = chapter(parent, in: pdf, outline: flat),
+              let startPage = match.entry.destination?.page else { return nil }
+        let start = pdf.index(for: startPage)
+        guard start < pdf.pageCount else { return nil }
+        for next in flat[(match.index + 1)...] {
+            if let page = next.destination?.page {
+                let end = pdf.index(for: page)
+                if end > start && end <= pdf.pageCount { return start..<end }
+            }
+        }
+        return start..<pdf.pageCount
     }
 
     /// Use an independent PDFKit document off the main actor. A second view
@@ -104,9 +135,10 @@ public final class EPUBPassages {
 
     public func prepare(_ cards: [NoteCard], in pdf: PDFDocument, ready: @escaping @MainActor () -> Void) {
         let parents = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let outline = Self.flattenedOutline(in: pdf)
         var requested: [UUID: Quote] = [:]
         for card in cards where Self.needsSearch(card) {
-            requested[card.id] = Quote(text: card.highlightText, pages: Self.scope(card, parents: parents, in: pdf))
+            requested[card.id] = Quote(text: card.highlightText, pages: Self.scope(card, parents: parents, in: pdf, outline: outline))
         }
         guard document !== pdf || quotes != requested else { return }
         task?.cancel()

@@ -109,11 +109,27 @@ public enum PDFHighlightResolver {
         var text = ""
         var offsets: [Int] = []
 
-        // PDFKit inserts line breaks even between adjacent Chinese characters.
+        // PDFKit inserts line breaks even between adjacent Chinese characters
+        // and right before/after wrapped em/en-dashes.
         static func needsSpace(_ left: Character?, _ right: Character?) -> Bool {
             guard let left, let right else { return false }
+            if left == "\u{2014}" || right == "\u{2014}" || left == "\u{2013}" || right == "\u{2013}" {
+                return false
+            }
             return !(left.isIdeograph && (right.isIdeograph || right.isPunctuation)
                      || left.isPunctuation && right.isIdeograph)
+        }
+
+        private static func fold(_ character: Character) -> String {
+            switch character {
+            case "\u{FB00}": return "ff"
+            case "\u{FB01}": return "fi"
+            case "\u{FB02}": return "fl"
+            case "\u{FB03}": return "ffi"
+            case "\u{FB04}": return "ffl"
+            case "\u{FB05}", "\u{FB06}": return "st"
+            default: return character.lowercased()
+            }
         }
 
         static func splitsWord(at index: String.Index, in string: String) -> Bool {
@@ -134,7 +150,7 @@ public enum PDFHighlightResolver {
                     if mapOffsets { offsets.append(space) }
                 }
                 space = nil
-                let folded = character.lowercased()
+                let folded = Self.fold(character)
                 text.append(folded)
                 if mapOffsets { offsets.append(contentsOf: repeatElement(offset, count: folded.utf16.count)) }
             }

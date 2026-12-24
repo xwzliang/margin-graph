@@ -488,6 +488,66 @@ final class PDFTests: XCTestCase {
         XCTAssertEqual(scoped, matches)
     }
 
+    func testUniquePassagesMatchLigaturesAndWrappedDashes() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeMultiLineSyntheticPDF(at: url, lines: [
+            "Assign a di\u{FB00}erent weight in the \u{FB01}eld of \u{FB02}owers.",
+            "This theory",
+            "—known as Hebb’s Law—helped inspire networks."
+        ])
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        let quote1 = "Assign a different weight in the field of flowers."
+        let quote2 = "This theory—known as Hebb’s Law—helped inspire networks."
+        let matches = try PDFHighlightResolver.uniquePassages([quote1, quote2], in: pdf)
+        XCTAssertEqual(Set(matches.keys), [quote1, quote2])
+        XCTAssertEqual(matches[quote1]?.first?.page, 0)
+        XCTAssertEqual(matches[quote2]?.first?.page, 0)
+    }
+
+    func testEPUBPassagesMatchZeroBasedAndNestedOutlineEntries() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makeMultiPageSyntheticPDF(at: url)
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        let page0 = try XCTUnwrap(pdf.page(at: 0))
+        let page1 = try XCTUnwrap(pdf.page(at: 1))
+
+        let root = PDFOutline()
+        let cover = PDFOutline()
+        cover.label = "Cover"
+        cover.destination = PDFDestination(page: page0, at: .zero)
+        let partOne = PDFOutline()
+        partOne.label = "Part One"
+        partOne.destination = PDFDestination(page: page0, at: .zero)
+        let ch1 = PDFOutline()
+        ch1.label = "Chapter 1"
+        ch1.destination = PDFDestination(page: page0, at: .zero)
+        let ch2 = PDFOutline()
+        ch2.label = "Chapter 2"
+        ch2.destination = PDFDestination(page: page1, at: .zero)
+        partOne.insertChild(ch1, at: 0)
+        partOne.insertChild(ch2, at: 1)
+        root.insertChild(cover, at: 0)
+        root.insertChild(partOne, at: 1)
+        pdf.outlineRoot = root
+
+        let topic = UUID()
+        let coverCard = NoteCard(topicId: topic, bookMD5: "abc", title: "Cover", startPage: 0, endPage: 0)
+        let ch2Card = NoteCard(topicId: topic, bookMD5: "abc", title: "Chapter 2", startPage: 3, endPage: 3)
+        var scoped = NoteCard(topicId: topic, bookMD5: "abc", highlightText: "text here", startPage: 3)
+        scoped.groupNoteId = ch2Card.id
+
+        XCTAssertEqual(EPUBPassages.chapterPage(coverCard, in: pdf), 0)
+        XCTAssertEqual(EPUBPassages.chapterPage(ch2Card, in: pdf), 1)
+
+        let locator = EPUBPassages()
+        let ready = expectation(description: "Resolved nested chapter excerpt")
+        locator.prepare([coverCard, ch2Card, scoped], in: pdf) { ready.fulfill() }
+        await fulfillment(of: [ready], timeout: 5)
+        XCTAssertEqual(locator.located(scoped, in: pdf)?.highlightRects.first?.page, 1)
+    }
+
     func testMultiPageSelectionAcrossPages() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("MarginGraph-multipage-\(UUID().uuidString).pdf")
