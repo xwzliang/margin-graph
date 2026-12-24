@@ -234,13 +234,104 @@ extension CloudOverview {
         }
         return result
     }
+}
+
+enum CloudCatalogSort: String, CaseIterable, Identifiable {
+    case date
+    case name
+    case kind
+    case status
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .date: return "Date"
+        case .name: return "Name"
+        case .kind: return "Kind"
+        case .status: return "Status"
+        }
+    }
+
+    var defaultAscending: Bool {
+        switch self {
+        case .date: return false
+        case .name, .kind, .status: return true
+        }
+    }
+
+    func directionLabel(ascending: Bool) -> String {
+        switch self {
+        case .date: return ascending ? "Oldest First" : "Newest First"
+        case .name: return ascending ? "A to Z" : "Z to A"
+        case .kind: return ascending ? "Kind Ascending" : "Kind Descending"
+        case .status: return ascending ? "Synced First" : "Cloud Only First"
+        }
+    }
+}
+
+extension CloudOverview {
+    private func effectiveDate(for id: CloudID, items: [CloudID: CloudEntry],
+                               memo: inout [CloudID: TimeInterval?]) -> TimeInterval? {
+        if let cached = memo[id] { return cached }
+        guard let entry = items[id] else {
+            memo[id] = nil
+            return nil
+        }
+        var best = entry.uploadedAt ?? remote[id]?.uploadedAt
+        if id.kind == .folder {
+            var visited = Set<CloudID>([id])
+            var stack = mergedIncludes(of: id)
+            while let current = stack.popLast() {
+                guard visited.insert(current).inserted, let child = items[current] else { continue }
+                let candidate = child.uploadedAt ?? remote[current]?.uploadedAt
+                if let candidate, best.map({ candidate > $0 }) ?? true {
+                    best = candidate
+                }
+                if current.kind == .folder {
+                    stack.append(contentsOf: mergedIncludes(of: current))
+                }
+            }
+        }
+        memo[id] = best
+        return best
+    }
+
+    private func kindRank(_ kind: CloudKind) -> Int {
+        switch kind {
+        case .folder: return 0
+        case .document: return 1
+        case .notebook: return 2
+        case .deck: return 3
+        case .bibliography: return 4
+        case .zettel: return 5
+        }
+    }
+
+    private func statusRank(for id: CloudID, folderSummary: CloudFolderSummary?) -> Int {
+        if let summary = folderSummary {
+            if (active.contains(id) && verified.contains(id))
+                || (summary.totalItems > 0 && summary.verifiedItems == summary.totalItems) {
+                return 0
+            }
+            if active.contains(id) || summary.activeItems > 0 { return 1 }
+            if local[id] != nil || summary.localItems > 0 { return 2 }
+            return 3
+        }
+        if active.contains(id) {
+            return verified.contains(id) ? 0 : 1
+        }
+        return local[id] != nil ? 2 : 3
+    }
 
     // Group notebooks that belong to a single visible document under that document
     // even when titles differ slightly (e.g. punctuation or custom study titles).
     // Filter first so a notebook stays reachable when its parent is absent from this tab.
     // When `search` is empty, keep folders collapsed at their level so users can
     // download an entire folder in one click or drill in to sync individual items.
-    func catalogRows(filter: Int, search: String, folder: CloudID? = nil) -> [CloudCatalogRow] {
+    func catalogRows(filter: Int, search: String, folder: CloudID? = nil,
+                     sort: CloudCatalogSort = .date, ascending: Bool? = nil) -> [CloudCatalogRow] {
+        let isAscending = ascending ?? sort.defaultAscending
         let items = all
         let matchingFilter: (CloudID) -> Bool = { id in
             filter == 0 || (filter == 1 ? active.contains(id) : local[id] == nil)
@@ -348,33 +439,48 @@ extension CloudOverview {
                 groups[book.id, default: []].append(notebook)
             }
         }
-        return visible.values.filter { !nested.contains($0.id) }.sorted { lhs, rhs in
-            if (lhs.id.kind == .folder) != (rhs.id.kind == .folder) {
-                return lhs.id.kind == .folder
-            }
-            if lhs.id.kind == .folder {
-                let order = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
-                return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
-            }
-            let lt = lhs.uploadedAt ?? remote[lhs.id]?.uploadedAt
-            let rt = rhs.uploadedAt ?? remote[rhs.id]?.uploadedAt
-            switch (lt, rt) {
-            case let (l?, r?) where l != r:
-                return l > r
-            case (_?, nil):
-                return true
-            case (nil, _?):
-                return false
-            default:
-                let order = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
-                return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
-            }
-        }.map { entry in
+        var dateMemo = [CloudID: TimeInterval?]()
+        let rows = visible.values.filter { !nested.contains($0.id) }.map { entry in
             CloudCatalogRow(
                 entry: entry,
                 notebooks: groups[entry.id] ?? [],
                 folderSummary: entry.id.kind == .folder ? folderSummary(for: entry.id) : nil
             )
+        }
+        func compareTitle(_ lhs: CloudCatalogRow, _ rhs: CloudCatalogRow) -> Bool {
+            let order = lhs.entry.displayTitle.localizedStandardCompare(rhs.entry.displayTitle)
+            return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+        }
+        return rows.sorted { lhs, rhs in
+            switch sort {
+            case .name:
+                let order = lhs.entry.displayTitle.localizedStandardCompare(rhs.entry.displayTitle)
+                if order == .orderedSame { return lhs.id < rhs.id }
+                return isAscending ? order == .orderedAscending : order == .orderedDescending
+            case .date:
+                let lt = effectiveDate(for: lhs.id, items: items, memo: &dateMemo)
+                let rt = effectiveDate(for: rhs.id, items: items, memo: &dateMemo)
+                switch (lt, rt) {
+                case let (l?, r?) where l != r:
+                    return isAscending ? l < r : l > r
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                default:
+                    return compareTitle(lhs, rhs)
+                }
+            case .kind:
+                let lk = kindRank(lhs.id.kind)
+                let rk = kindRank(rhs.id.kind)
+                if lk != rk { return isAscending ? lk < rk : lk > rk }
+                return compareTitle(lhs, rhs)
+            case .status:
+                let ls = statusRank(for: lhs.id, folderSummary: lhs.folderSummary)
+                let rs = statusRank(for: rhs.id, folderSummary: rhs.folderSummary)
+                if ls != rs { return isAscending ? ls < rs : ls > rs }
+                return compareTitle(lhs, rhs)
+            }
         }
     }
 }
@@ -421,6 +527,8 @@ struct CloudPanel: View {
 
     @State private var filter = 0
     @AppStorage("MarginGraph.CloudPanel.ViewMode") private var viewModeRaw = ViewMode.grid.rawValue
+    @AppStorage("MarginGraph.CloudPanel.SortField") private var sortFieldRaw = CloudCatalogSort.date.rawValue
+    @AppStorage("MarginGraph.CloudPanel.SortAscending") private var sortAscending = false
     @State private var expanded = Set<CloudID>()
     @State private var diagnostics = false
     @State private var currentFolder: CloudID?
@@ -429,6 +537,10 @@ struct CloudPanel: View {
 
     private var viewMode: ViewMode {
         get { ViewMode(rawValue: viewModeRaw) ?? .grid }
+    }
+
+    private var sortField: CloudCatalogSort {
+        CloudCatalogSort(rawValue: sortFieldRaw) ?? .date
     }
 
     private var connecting: Bool { settings || controller.account == nil }
@@ -848,7 +960,13 @@ struct CloudPanel: View {
                 }
             } else {
                 let activeFolder = currentFolder.flatMap { controller.overview.all[$0] != nil ? $0 : nil }
-                let results = controller.overview.catalogRows(filter: filter, search: search, folder: activeFolder)
+                let results = controller.overview.catalogRows(
+                    filter: filter,
+                    search: search,
+                    folder: activeFolder,
+                    sort: sortField,
+                    ascending: sortAscending
+                )
                 Picker("Show", selection: $filter) {
                     Text("All").tag(0)
                     Text("Syncing").tag(1)
@@ -861,6 +979,8 @@ struct CloudPanel: View {
                     viewModeToggle
                 }
                 .padding(.horizontal, 16)
+                sortBar
+                    .padding(.horizontal, 16)
                 if let activeFolder {
                     folderNavigationBar(activeFolder, results: results)
                         .padding(.horizontal, 16)
@@ -1080,6 +1200,48 @@ struct CloudPanel: View {
             return "\(summary.localItems)/\(summary.totalItems) on device"
         }
         return local ? "On device" : "Cloud only"
+    }
+
+    private var sortBar: some View {
+        let directionLabel = sortField.directionLabel(ascending: sortAscending)
+        return HStack(spacing: 8) {
+            Text("Sort")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            Picker("Sort by", selection: Binding(
+                get: { sortField },
+                set: { next in
+                    sortFieldRaw = next.rawValue
+                    sortAscending = next.defaultAscending
+                }
+            )) {
+                ForEach(CloudCatalogSort.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            Button {
+                sortAscending.toggle()
+            } label: {
+                Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.primary)
+                    #if os(iOS)
+                    .frame(width: 34, height: 30)
+                    #else
+                    .frame(width: 28, height: 22)
+                    #endif
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.secondary.opacity(0.12))
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(directionLabel)
+            .hoverHint(directionLabel)
+        }
     }
 
     private func toggleSelection(_ id: CloudID) {

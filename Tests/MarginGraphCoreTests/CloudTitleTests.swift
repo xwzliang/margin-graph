@@ -66,19 +66,32 @@ final class CloudTitleTests: XCTestCase {
         info.active = [doc1.id]
         info.verified = [doc1.id]
 
-        // Root lists folders first (alphabetically), then standalone docs and cross-folder shared notebooks.
+        // Default sort is Date (newest first); folders participate in sorting via their
+        // newest descendant's date, so rootDoc (100) precedes undated folders.
         let rootRows = info.catalogRows(filter: 0, search: "")
-        XCTAssertEqual(rootRows.map(\.id), [alphaFolder.id, betaFolder.id, rootDoc.id, sharedNB.id])
+        XCTAssertEqual(rootRows.map(\.id), [rootDoc.id, alphaFolder.id, betaFolder.id, sharedNB.id])
+
+        // Name sort mixes folders and items alphabetically (A→Z / Z→A).
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "", sort: .name, ascending: true).map(\.id),
+                       [alphaFolder.id, betaFolder.id, sharedNB.id, rootDoc.id])
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "", sort: .name, ascending: false).map(\.id),
+                       [rootDoc.id, sharedNB.id, betaFolder.id, alphaFolder.id])
+
+        // Kind sort groups folders first, then documents, then notebooks.
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "", sort: .kind, ascending: true).map(\.id),
+                       [alphaFolder.id, betaFolder.id, rootDoc.id, sharedNB.id])
 
         // Folder summary merges remote + local includes and counts recursive leaf items.
         let betaSummary = info.folderSummary(for: betaFolder.id)
         XCTAssertEqual(betaSummary, CloudFolderSummary(directCount: 3, totalItems: 3, activeItems: 1, localItems: 1, verifiedItems: 1))
 
-        // Drilling into Beta Course shows subfolder first, then direct documents with single-owner
-        // notebooks grouped under their document; cross-folder shared notebooks stay un-nested.
-        let betaRows = info.catalogRows(filter: 0, search: "", folder: betaFolder.id)
-        XCTAssertEqual(betaRows.map(\.id), [subFolder.id, doc1.id, doc2.id, sharedNB.id])
-        XCTAssertEqual(betaRows.first { $0.id == doc1.id }?.notebooks.map(\.id), [nbInFolder.id])
+        // Drilling into Beta Course shows direct items sorted by Name (subfolder mixed in),
+        // with single-owner notebooks grouped under their document; sharedNB stays un-nested.
+        let betaByName = info.catalogRows(filter: 0, search: "", folder: betaFolder.id, sort: .name, ascending: true)
+        XCTAssertEqual(betaByName.map(\.id), [doc1.id, doc2.id, sharedNB.id, subFolder.id])
+        XCTAssertEqual(betaByName.first { $0.id == doc1.id }?.notebooks.map(\.id), [nbInFolder.id])
+        let betaByKind = info.catalogRows(filter: 0, search: "", folder: betaFolder.id, sort: .kind, ascending: true)
+        XCTAssertEqual(betaByKind.map(\.id), [subFolder.id, doc1.id, doc2.id, sharedNB.id])
 
         // Breadcrumbs traverse nested folders from root to current folder.
         XCTAssertEqual(info.folderBreadcrumbs(for: subFolder.id).map(\.id), [betaFolder.id, subFolder.id])
@@ -112,6 +125,39 @@ final class CloudTitleTests: XCTestCase {
         XCTAssertEqual(Set(rootRows.map(\.id)), [aID, bID])
         XCTAssertEqual(info.folderSummary(for: aID).totalItems, 1)
         XCTAssertEqual(info.folderBreadcrumbs(for: aID).count, 2)
+    }
+
+    func testCatalogRowsSortsFoldersByEffectiveDateKindAndStatus() {
+        let newestChild = CloudEntry(id: .init(.document, UUID()), title: "Newest Child", uploadedAt: 500)
+        let subFolder = CloudEntry(id: .init(.folder, UUID()), title: "Nested", includes: [newestChild.id])
+        let activeFolder = CloudEntry(id: .init(.folder, UUID()), title: "Zebra Active Folder", includes: [subFolder.id])
+        let oldDoc = CloudEntry(id: .init(.document, UUID()), title: "Alpha Old Doc", uploadedAt: 100)
+        let localDoc = CloudEntry(id: .init(.document, UUID()), title: "Beta Local Doc")
+        let cloudDoc = CloudEntry(id: .init(.document, UUID()), title: "Gamma Cloud Doc")
+
+        var info = CloudOverview(remote: Dictionary(uniqueKeysWithValues: [
+            newestChild, subFolder, activeFolder, oldDoc, localDoc, cloudDoc
+        ].map { ($0.id, $0) }))
+        info.local[localDoc.id] = localDoc
+        info.active = [activeFolder.id, newestChild.id]
+        info.verified = [activeFolder.id, newestChild.id]
+
+        // Date (newest first): folder inherits 500 from nested grandchild, beating oldDoc (100); undated items stay last.
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "", sort: .date, ascending: false).map(\.id),
+                       [activeFolder.id, oldDoc.id, localDoc.id, cloudDoc.id])
+        // Date (oldest first): oldDoc (100) beats folder (500); undated items still stay last.
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "", sort: .date, ascending: true).map(\.id),
+                       [oldDoc.id, activeFolder.id, localDoc.id, cloudDoc.id])
+
+        // Status (Synced → On device → Cloud only): folder participates via its verified state.
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "", sort: .status, ascending: true).map(\.id),
+                       [activeFolder.id, localDoc.id, oldDoc.id, cloudDoc.id])
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "", sort: .status, ascending: false).map(\.id),
+                       [oldDoc.id, cloudDoc.id, localDoc.id, activeFolder.id])
+
+        // Kind descending puts documents before folders.
+        XCTAssertEqual(info.catalogRows(filter: 0, search: "", sort: .kind, ascending: false).map(\.id),
+                       [oldDoc.id, localDoc.id, cloudDoc.id, activeFolder.id])
     }
 
     func testLegacyCardTitleReplacementsKeepOneWholeTitleAndBothRevisions() throws {
