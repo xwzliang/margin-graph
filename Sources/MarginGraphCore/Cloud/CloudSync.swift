@@ -122,6 +122,8 @@ actor CloudSync {
     private let transport: any CloudTransport
     private var state: Subscriptions
     private var baseCache: [CloudID: MergeBase] = [:]
+    private var latestOverview: CloudOverview?
+    private var referenceStamps: [CloudID: (size: Int64, modified: Date?)] = [:]
     private var running = false
     private let stateURL: URL
     nonisolated var storage: URL { stateURL.deletingLastPathComponent() }
@@ -182,7 +184,35 @@ actor CloudSync {
                                    verified: state.verified, downloaded: state.downloaded)
         result.conflicts = try (state.conflicts ?? []).map(comparison)
         result.active = CloudOverview.expand(state.selected, in: result.all, skipping: state.excluded)
+        latestOverview = result
         return result
+    }
+
+    private func bibliographyChangedOnDisk() -> Bool {
+        guard !state.references.isEmpty else { return false }
+        let fm = FileManager.default
+        for (id, url) in state.references {
+            guard !state.excluded.contains(id) else { continue }
+            guard let attrs = try? fm.attributesOfItem(atPath: url.path) else { return true }
+            let size = (attrs[.size] as? NSNumber)?.int64Value ?? -1
+            let modified = attrs[.modificationDate] as? Date
+            guard let cached = referenceStamps[id], cached.size == size, cached.modified == modified else {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func recordReferenceStamps() {
+        let fm = FileManager.default
+        var stamps: [CloudID: (size: Int64, modified: Date?)] = [:]
+        for (id, url) in state.references where !state.excluded.contains(id) {
+            if let attrs = try? fm.attributesOfItem(atPath: url.path) {
+                let size = (attrs[.size] as? NSNumber)?.int64Value ?? -1
+                stamps[id] = (size, attrs[.modificationDate] as? Date)
+            }
+        }
+        referenceStamps = stamps
     }
 
     // Local verification must not publish a header, mutate a base or trust
@@ -1079,9 +1109,38 @@ actor CloudSync {
         }
         try Task.checkCancellation()
         report("Checking changes…")
-        try save()
 
         let delta = try await deltaTransport.fetchChanges(since: state.lastSeq)
+        let dirty = try library.db.dirtyCloudIDs(since: state.dirtyCursor)
+        let pendingUploadSet = state.pendingUploads ?? []
+        let hasUnverifiedSelected = state.selected.contains { !state.excluded.contains($0) && !state.verified.contains($0) }
+
+        // Zero-scan steady-state exit: when no remote deltas, local dirty rows,
+        // pending uploads, or bibliography file changes occurred, skip save(),
+        // localCatalog(), and full overview reconstruction so periodic background
+        // checks never contend for the SQLite lock (especially on SMB/NAS libraries).
+        if !verify, roots == nil, !delta.isFullSnapshot, delta.docs.isEmpty,
+           !dirty.fullScan, dirty.ids.isEmpty, pendingUploadSet.isEmpty,
+           state.dirtyCursor != nil, !hasUnverifiedSelected,
+           !bibliographyChangedOnDisk(),
+           var cached = latestOverview {
+            let seqChanged = state.lastSeq != delta.lastSeq
+            let cursorChanged = state.dirtyCursor != dirty.latestSeq
+            if seqChanged || cursorChanged {
+                state.lastSeq = delta.lastSeq
+                state.dirtyCursor = dirty.latestSeq
+                if dirty.latestSeq > 0 {
+                    try? library.db.pruneCloudDirty(through: dirty.latestSeq)
+                }
+                try save()
+            }
+            cached.changed = false
+            cached.refreshedZettel = false
+            cached.refreshedNotebooks = []
+            return cached
+        }
+
+        try save()
         var remote = delta.isFullSnapshot ? [:] : state.remote
         var revs = delta.isFullSnapshot ? [:] : (state.remoteRevs ?? [:])
         var tombstones: [CloudID: Int] = [:]
@@ -1138,8 +1197,7 @@ actor CloudSync {
             }
         }
 
-        let dirty = try library.db.dirtyCloudIDs(since: state.dirtyCursor)
-        let pendingUploadSet = state.pendingUploads ?? []
+        let bibDirty = bibliographyChangedOnDisk()
         let workSet: Set<CloudID>
         if roots != nil {
             workSet = expanded.subtracting(tombstonedLocally)
@@ -1152,12 +1210,16 @@ actor CloudSync {
                     || remoteChangedIDs.contains(id)
                     || !state.verified.contains(id)
                     || pendingUploadSet.contains(id)
-                    || id.kind == .bibliography
+                    || (bibDirty && id.kind == .bibliography)
             }
         }
 
         // Fast steady-state exit: zero local dirty rows and zero remote delta changes.
         if workSet.isEmpty {
+            let stateChanged = state.remote != remote
+                || state.remoteRevs != revs
+                || state.lastSeq != delta.lastSeq
+                || (roots == nil && state.dirtyCursor != dirty.latestSeq)
             state.remote = remote
             state.remoteRevs = revs
             state.lastSeq = delta.lastSeq
@@ -1166,10 +1228,15 @@ actor CloudSync {
                 state.verified = state.verified.intersection(expanded).intersection(local.keys)
                 try? library.db.pruneCloudDirty(through: dirty.latestSeq)
             }
-            try save()
-            var result = try overview()
+            if stateChanged { try save() }
+            recordReferenceStamps()
+            var result = CloudOverview(local: local, remote: state.remote, selected: state.selected,
+                                       verified: state.verified, downloaded: state.downloaded)
+            result.conflicts = try (state.conflicts ?? []).map(comparison)
+            result.active = CloudOverview.expand(state.selected, in: result.all, skipping: state.excluded)
             result.changed = !deletedLocally.isEmpty
             result.refreshedNotebooks = Set(deletedLocally.compactMap { $0.kind == .notebook ? $0.uuid : nil })
+            latestOverview = result
             return result
         }
 

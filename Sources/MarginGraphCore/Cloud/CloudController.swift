@@ -701,7 +701,9 @@ final class CloudController {
             let display = Task {
                 for await value in events {
                     guard !Task.isCancelled, engine === self.engine else { return }
-                    progress = value
+                    if !automatic || value.total > 0 {
+                        progress = value
+                    }
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                 }
             }
@@ -732,9 +734,18 @@ final class CloudController {
                     }
                 }
                 guard engine === self.engine else { return }
-                overview = result
+                let overviewChanged = result.changed
+                    || !automatic
+                    || overview.active != result.active
+                    || overview.verified != result.verified
+                    || overview.downloaded != result.downloaded
+                    || overview.selected != result.selected
+                    || overview.conflicts != result.conflicts
+                if overviewChanged {
+                    overview = result
+                }
                 if case .stop = action { automation.record("Stopped syncing an item") }
-                else {
+                else if !automatic || result.changed {
                     let count = result.verified.intersection(result.active).count
                     automation.record((automatic ? "Automatic sync" : "Sync") + " · \(count) verified", success: true)
                 }
