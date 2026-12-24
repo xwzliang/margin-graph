@@ -61,6 +61,10 @@ public struct TooltipContainerModifier: ViewModifier {
     }
 }
 
+public extension Notification.Name {
+    static let marginGraphClearTooltips = Notification.Name("MarginGraph.clearTooltips")
+}
+
 public extension View {
     func tooltipContainer() -> some View {
         modifier(TooltipContainerModifier())
@@ -191,6 +195,9 @@ public struct MarginNoteTooltipModifier: ViewModifier {
                 }
             }
             .onDisappear { isHovered = false }
+            .onReceive(NotificationCenter.default.publisher(for: .marginGraphClearTooltips)) { _ in
+                if isHovered { isHovered = false }
+            }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
                 if isHovered { isHovered = false }
             }

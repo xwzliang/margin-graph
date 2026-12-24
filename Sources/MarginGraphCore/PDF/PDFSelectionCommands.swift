@@ -212,7 +212,7 @@ struct PDFSelectionCommands: View {
                 .toolbarHitTarget()
                 #endif
                 .accessibilityAddTraits(selectedColor == index ? .isSelected : [])
-                .appTooltip(names[index] + " highlight")
+                .accessibilityLabel(names[index] + " highlight")
                 .accessibilityIdentifier("pdf-selection-color-\(index)")
             }
         }

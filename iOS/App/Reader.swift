@@ -4154,10 +4154,20 @@ struct Reader: View {
         pages.view.layoutIfNeeded()
         reveal(card)
       }
+      return
     }
-    guard let id = followID else { return }
-    followID = nil
-    openLinkedCard(id, onMap: false)
+    if let id = followID {
+      followID = nil
+      openLinkedCard(id, onMap: false)
+      return
+    }
+    // Always deselect the edited note when returning from Edit Card
+    // (whether saved or canceled) so blue selection handles don't linger.
+    selected = nil
+    passageID = nil
+    pdfToolbarID = nil
+    mapActions.toolbarID = nil
+    tappedEmphasis = nil
   }
 
   private func editorView(for card: NoteCard, onClose: (() -> Void)? = nil) -> some View {

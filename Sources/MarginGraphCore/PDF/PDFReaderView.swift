@@ -1365,6 +1365,16 @@ public final class InteractivePDFView: PDFView {
 
     private var toolbarHostingView: ToolbarHostingView<AnyView>?
     private var lastReportedToolbarFrame: CGRect = .null
+    private var lastToolbarSignature: ToolbarSignature? = nil
+
+    private struct ToolbarSignature: Equatable {
+        let mode: PDFPopoverMode
+        let arrowOffset: CGFloat
+        let isArrowFlipped: Bool
+        let hasTargetCard: Bool
+        let isWithinTargetHighlight: Bool
+        let maxWidth: CGFloat?
+    }
 
     private func reportToolbarFrame(_ frameInSelf: CGRect?, isArrowFlipped: Bool) {
         let globalRect: CGRect
@@ -1801,7 +1811,7 @@ public final class InteractivePDFView: PDFView {
     }
 
     func updateToolbarPosition() {
-        guard activeToolbarOwner == .pdf else {
+        guard activeToolbarOwner == .pdf || pendingSelection != nil else {
             hideToolbar()
             return
         }
@@ -2013,12 +2023,28 @@ public final class InteractivePDFView: PDFView {
         )
 
         let frame = CGRect(x: x, y: y, width: toolbarWidth, height: toolbarHeight)
+        let signature = ToolbarSignature(
+            mode: mode,
+            arrowOffset: arrowOffset,
+            isArrowFlipped: isArrowFlipped,
+            hasTargetCard: hasTargetCard,
+            isWithinTargetHighlight: isWithinTargetHighlight,
+            maxWidth: needsScroll ? toolbarWidth : nil
+        )
         if let existing = toolbarHostingView {
-            existing.rootView = AnyView(toolbarView)
-            existing.frame = frame
+            if existing.isHidden || lastToolbarSignature != signature {
+                existing.rootView = AnyView(toolbarView)
+                lastToolbarSignature = signature
+            }
+            if existing.frame != frame {
+                existing.frame = frame
+            }
+            let wasHidden = existing.isHidden
             existing.isHidden = false
-            addSubview(existing, positioned: .above, relativeTo: nil)
-            scheduleCursorRectReset()
+            if wasHidden {
+                addSubview(existing, positioned: .above, relativeTo: nil)
+                scheduleCursorRectReset()
+            }
         } else {
             let hosting = ToolbarHostingView(rootView: AnyView(toolbarView))
             hosting.frame = frame
@@ -2026,6 +2052,7 @@ public final class InteractivePDFView: PDFView {
             hosting.layer?.zPosition = 30
             addSubview(hosting, positioned: .above, relativeTo: nil)
             toolbarHostingView = hosting
+            lastToolbarSignature = signature
             scheduleCursorRectReset()
         }
         reportToolbarFrame(frame, isArrowFlipped: isArrowFlipped)
@@ -2035,6 +2062,9 @@ public final class InteractivePDFView: PDFView {
         reportToolbarFrame(nil, isArrowFlipped: false)
         guard let toolbar = toolbarHostingView, !toolbar.isHidden else { return }
         toolbar.isHidden = true
+        toolbar.rootView = AnyView(EmptyView())
+        lastToolbarSignature = nil
+        NotificationCenter.default.post(name: .marginGraphClearTooltips, object: nil)
         scheduleCursorRectReset()
     }
 
@@ -2096,6 +2126,7 @@ public final class InteractivePDFView: PDFView {
             toolbarHostingView = hosting
             scheduleCursorRectReset()
         }
+        lastToolbarSignature = nil
         reportToolbarFrame(frame, isArrowFlipped: isArrowFlipped)
     }
 
@@ -2602,19 +2633,25 @@ public final class InteractivePDFView: PDFView {
             endPage: page,
             endPoint: canonicalEnd
         )
-        renderPendingHighlight(pending)
-        let isWithin = checkIfPendingWithinTarget(pending, targetCardID: targetCardID)
-        showToolbar(
-            mode: .create,
-            targetPage: page,
-            endPoint: canonicalEnd,
-            endLineHeight: CGFloat(rects.last?.height ?? 16),
-            startPage: page,
-            startPoint: canonicalStart,
-            startLineHeight: CGFloat(rects.first?.height ?? 16),
-            hasTargetCard: targetCardID != nil,
-            isWithinTargetHighlight: isWithin
+        // Show live highlight & handles while dragging; defer the floating
+        // toolbar until mouseUp so it never flickers on and off mid-drag.
+        ensureSelectionCursorOverlay()
+        selectionCursorOverlay?.setLiveHighlight(rects: rects, color: MarginNoteTheme.pdfDraftColor)
+        selectionCursorOverlay?.setHandle(
+            page: page,
+            point: canonicalStart,
+            lineHeight: CGFloat(first.height),
+            color: MarginNoteTheme.nsCursorColor,
+            isStart: true
         )
+        selectionCursorOverlay?.setHandle(
+            page: page,
+            point: canonicalEnd,
+            lineHeight: CGFloat(last.height),
+            color: MarginNoteTheme.nsCursorColor,
+            isStart: false
+        )
+        self.pendingSelection = pending
 
         handleDrag = HandleDrag(
             cardID: nil,

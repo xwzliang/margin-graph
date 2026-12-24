@@ -219,6 +219,10 @@ final class AppModel: ObservableObject {
         didSet {
             if editingCard != nil {
                 activeToolbarOwner = .none
+            } else if oldValue != nil {
+                // Deselect after closing Edit Card (saved or canceled) to
+                // match iOS and avoid lingering highlight handles.
+                deselect()
             }
         }
     }
@@ -574,6 +578,17 @@ final class AppModel: ObservableObject {
 
     func reloadLibrary() {
         updateLibrary(from: LibraryCatalog(database: database))
+    }
+
+    func reloadLibraryInBackground() {
+        let db = self.database
+        Task.detached(priority: .utility) { [weak self] in
+            let catalog = LibraryCatalog(database: db)
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db else { return }
+                self.updateLibrary(from: catalog)
+            }
+        }
     }
 
     private func updateLibrary(from catalog: LibraryCatalog) {
@@ -3868,10 +3883,15 @@ struct StudyWorkspaceView: View {
             guard let source = note.userInfo?["source"] as? String,
                   let frame = note.userInfo?["frame"] as? CGRect else { return }
             let radius = (note.userInfo?["radius"] as? CGFloat) ?? 10
-            if frame.isNull || frame.isEmpty {
+            let overlaps = !pillGlobalFrame.isNull && !frame.isNull && !frame.isEmpty
+                && pillGlobalFrame.insetBy(dx: -8, dy: -8).intersects(frame)
+            if overlaps {
+                let next = NotebookDivider.FloatingToolbarCutout(rect: frame, cornerRadius: radius)
+                if toolbarCutouts[source] != next {
+                    toolbarCutouts[source] = next
+                }
+            } else if toolbarCutouts[source] != nil {
                 toolbarCutouts.removeValue(forKey: source)
-            } else {
-                toolbarCutouts[source] = .init(rect: frame, cornerRadius: radius)
             }
         }
         .sheet(item: $model.linkedMindMapCard) { card in
@@ -4711,7 +4731,7 @@ struct MarginGraphApp: App {
             }?.displayName ?? model.activeDatabaseName, media: model.mediaStorage.directoryURL,
                           paused: model.isOpeningDatabase || model.isImportingMarginNote,
                           image: { [media = model.mediaStorage] in media.loadImage(hash: $0) }) { url, notebooks in
-                model.reloadLibrary()
+                model.reloadLibraryInBackground()
                 if model.isInStudyWorkspace, let id = model.selectedTopicID, notebooks.contains(id) {
                     model.reloadStudySet()
                 }

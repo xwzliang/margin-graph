@@ -227,10 +227,15 @@ private struct PaneHandle: View {
       guard let source = note.userInfo?["source"] as? String,
             let frame = note.userInfo?["frame"] as? CGRect else { return }
       let radius = (note.userInfo?["radius"] as? CGFloat) ?? 10
-      if frame.isNull || frame.isEmpty {
+      let overlaps = !gripFrame.isNull && !frame.isNull && !frame.isEmpty
+        && gripFrame.insetBy(dx: -8, dy: -8).intersects(frame)
+      if overlaps {
+        let next = NotebookDivider.FloatingToolbarCutout(rect: frame, cornerRadius: radius)
+        if toolbarCutouts[source] != next {
+          toolbarCutouts[source] = next
+        }
+      } else if toolbarCutouts[source] != nil {
         toolbarCutouts.removeValue(forKey: source)
-      } else {
-        toolbarCutouts[source] = .init(rect: frame, cornerRadius: radius)
       }
     }
   }
