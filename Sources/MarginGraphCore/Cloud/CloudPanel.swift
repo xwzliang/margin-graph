@@ -681,34 +681,39 @@ struct CloudPanel: View {
         let heading = disambiguateTitle
             ? "\(entry.displayTitle) · \(id.uuid.uuidString.prefix(6))"
             : entry.displayTitle
-        return VStack(alignment: .leading, spacing: 6) {
-            if id == .zettelVault {
-                Label(CloudEntry.zettelVault.title, systemImage: "note.text").font(.body.weight(.medium))
-                Text("All notes, projects and images · " + status).font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text(heading).font(.body.weight(.medium)).lineLimit(3)
-                Text(id.kind.rawValue.capitalized + " · " + status).font(.caption).foregroundStyle(.secondary)
+        return HStack(alignment: .top, spacing: 12) {
+            if id.kind == .document {
+                CloudDocumentThumbnail(entry: entry, controller: controller)
             }
-            if !entry.includes.isEmpty {
-                Text(id.kind == .folder ? "Includes nested folders, books and related notebooks." :
-                     entry.includes.count == 1 ? "Includes one related notebook and all its cards." :
-                     "Includes \(entry.includes.count) related notebooks and all their cards.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if confirming == id {
-                Text("Remove this download and its unshared downloads here? The cloud copy will stay available.")
-                    .font(.callout)
-                HStack {
-                    Button("Cancel") { confirming = nil }.cloudTouchTarget("Keep this download")
-                    Button("Remove Download", role: .destructive) {
-                        confirming = nil
-                        Task { await controller.run(.remove(id)) }
-                    }.cloudTouchTarget("Verify changes and remove the local download")
+            VStack(alignment: .leading, spacing: 6) {
+                if id == .zettelVault {
+                    Label(CloudEntry.zettelVault.title, systemImage: "note.text").font(.body.weight(.medium))
+                    Text("All notes, projects and images · " + status).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(heading).font(.body.weight(.medium)).lineLimit(3)
+                    Text(id.kind.rawValue.capitalized + " · " + status).font(.caption).foregroundStyle(.secondary)
                 }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack { actions(id, active: active, local: local, downloaded: downloaded, file: file) }.fixedSize()
-                    VStack(alignment: .leading) { actions(id, active: active, local: local, downloaded: downloaded, file: file) }
+                if !entry.includes.isEmpty {
+                    Text(id.kind == .folder ? "Includes nested folders, books and related notebooks." :
+                         entry.includes.count == 1 ? "Includes one related notebook and all its cards." :
+                         "Includes \(entry.includes.count) related notebooks and all their cards.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if confirming == id {
+                    Text("Remove this download and its unshared downloads here? The cloud copy will stay available.")
+                        .font(.callout)
+                    HStack {
+                        Button("Cancel") { confirming = nil }.cloudTouchTarget("Keep this download")
+                        Button("Remove Download", role: .destructive) {
+                            confirming = nil
+                            Task { await controller.run(.remove(id)) }
+                        }.cloudTouchTarget("Verify changes and remove the local download")
+                    }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack { actions(id, active: active, local: local, downloaded: downloaded, file: file) }.fixedSize()
+                        VStack(alignment: .leading) { actions(id, active: active, local: local, downloaded: downloaded, file: file) }
+                    }
                 }
             }
         }
@@ -734,6 +739,48 @@ struct CloudPanel: View {
     }
 }
 
+
+private struct CloudDocumentThumbnail: View {
+    let entry: CloudEntry
+    let controller: CloudController
+    @State private var imageData: Data?
+
+    var body: some View {
+        let rendered = (imageData ?? controller.cachedCover(for: entry)).flatMap(CloudCoverStore.image(from:))
+        Group {
+            if let rendered {
+                rendered
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.secondary.opacity(0.10))
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(.secondary.opacity(0.75))
+                }
+            }
+        }
+        .frame(width: 40, height: 54)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .stroke(Color.primary.opacity(0.12), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+        .accessibilityHidden(true)
+        .task(id: "\(entry.id.id):\(entry.coverDigest ?? "")") {
+            if imageData == nil {
+                imageData = controller.cachedCover(for: entry)
+            }
+            if imageData == nil {
+                imageData = await controller.loadCover(for: entry)
+            }
+        }
+    }
+}
 
 // Keep the status slot stable as items change and isolate frequent updates
 // from the sorted catalog and its rows.

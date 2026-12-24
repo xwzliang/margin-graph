@@ -23,6 +23,7 @@ struct CloudOverview: Sendable {
         remote.merging(local) { there, here in
             var merged = here
             merged.uploadedAt = there.uploadedAt ?? here.uploadedAt
+            merged.coverDigest = here.coverDigest ?? there.coverDigest
             return merged
         }
     }
@@ -624,6 +625,54 @@ actor CloudSync {
         guard try await transport.get(key) == data else { throw CloudError.invalid("Upload verification failed. Local files were kept.") }
     }
 
+    func localDocumentSource(for id: CloudID) -> (url: URL, documentType: String)? {
+        guard id.kind == .document,
+              let books = try? library.db.allDocuments(),
+              let book = books.first(where: { CloudID.book($0) == id }) else {
+            return nil
+        }
+        return (library.source(book), book.documentType)
+    }
+
+    func fetchCover(digest: String) async throws -> Data {
+        guard digest.count == 64, digest.allSatisfy(\.isHexDigit) else {
+            throw CloudError.invalid("Invalid cloud cover checksum.")
+        }
+        if let cached = CloudCoverStore.load(key: digest) {
+            return cached
+        }
+        let bytes = try await transport.get("mg1-" + digest)
+        guard bytes.cloudDigest == digest else {
+            throw CloudError.invalid("Cloud cover checksum mismatch.")
+        }
+        CloudCoverStore.save(bytes, key: digest)
+        return bytes
+    }
+
+    private func publishCoverIfNeeded(for id: CloudID, existingDigest: String?, known: Set<String>?) async -> String? {
+        if let existingDigest, !existingDigest.isEmpty { return existingDigest }
+        guard id.kind == .document, let source = localDocumentSource(for: id) else { return nil }
+        let cacheKey = "local:\(id.id):\(source.url.path)"
+        guard let jpeg = CloudCoverStore.localCoverData(
+            for: source.url,
+            documentType: source.documentType,
+            cacheKey: cacheKey
+        ) else { return nil }
+        let digest = jpeg.cloudDigest
+        let key = "mg1-" + digest
+        CloudCoverStore.save(jpeg, key: digest)
+        if let known, known.contains(key) {
+            return digest
+        }
+        do {
+            try await transport.put(jpeg, at: key)
+            return digest
+        } catch {
+            // Never let an optional cover upload failure abort document sync.
+            return nil
+        }
+    }
+
     private func fetch(_ digest: String) async throws -> Data {
         guard digest.count == 64, digest.allSatisfy(\.isHexDigit) else { throw CloudError.invalid("Invalid cloud checksum.") }
         let bytes = try await transport.get("mg1-" + digest)
@@ -890,6 +939,10 @@ actor CloudSync {
             var next = MergeBase(bytes: merged.bytes, baseline: projection ?? merged.record,
                                  seen: versions, pending: needsWrite, stamps: snapshot?.stamps)
             if needsWrite {
+                if id.kind == .document {
+                    let existingCover = entry.coverDigest ?? remote[id]?.coverDigest
+                    entry.coverDigest = await publishCoverIfNeeded(for: id, existingDigest: existingCover, known: names)
+                }
                 entry.digest = merged.bytes.cloudDigest
                 entry.generation = max(remote[id]?.generation ?? 0, tombstones[id] ?? 0) + 1
                 entry.uploadedAt = Date().timeIntervalSince1970
@@ -1385,6 +1438,10 @@ actor CloudSync {
 
             var abortedByRemoteDelete = false
             if needsWrite {
+                if id.kind == .document {
+                    let existingCover = entry.coverDigest ?? remote[id]?.coverDigest
+                    entry.coverDigest = await publishCoverIfNeeded(for: id, existingDigest: existingCover, known: nil)
+                }
                 var currentRev = revs[id] ?? remoteDoc?.rev
                 var attempt = 0
                 while true {

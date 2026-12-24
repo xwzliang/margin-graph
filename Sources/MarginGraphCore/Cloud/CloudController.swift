@@ -155,6 +155,7 @@ final class CloudController {
     let automation = CloudAutomation()
     var lastSync: Date? { automation.lastSync }
     @ObservationIgnored private var verification: Task<Void, Never>?
+    @ObservationIgnored private var inFlightCovers: [String: Task<Data?, Never>] = [:]
     @ObservationIgnored private var monitors = Set<UUID>()
     @ObservationIgnored private var overviewTask: Task<Void, Never>?
     @ObservationIgnored private var activeRunTask: Task<Void, Never>?
@@ -377,6 +378,53 @@ final class CloudController {
 
     func isSynced(_ id: CloudID) -> Bool {
         overview.active.contains(id) || syncingItems.contains(id)
+    }
+
+    func cachedCover(for entry: CloudEntry) -> Data? {
+        guard entry.id.kind == .document else { return nil }
+        if let digest = entry.coverDigest, let data = CloudCoverStore.load(key: digest) {
+            return data
+        }
+        return nil
+    }
+
+    func loadCover(for entry: CloudEntry) async -> Data? {
+        guard entry.id.kind == .document else { return nil }
+        if let digest = entry.coverDigest, let cached = CloudCoverStore.load(key: digest) {
+            return cached
+        }
+        let key = entry.coverDigest ?? entry.id.id
+        if let existing = inFlightCovers[key] {
+            return await existing.value
+        }
+        let engine = self.engine
+        let task = Task<Data?, Never> {
+            guard let engine else { return nil }
+            if let source = await engine.localDocumentSource(for: entry.id) {
+                let localKey = "local:\(entry.id.id):\(source.url.path)"
+                let data = await Task.detached(priority: .utility) {
+                    CloudCoverStore.localCoverData(
+                        for: source.url,
+                        documentType: source.documentType,
+                        cacheKey: localKey
+                    )
+                }.value
+                if let data {
+                    if let digest = entry.coverDigest {
+                        CloudCoverStore.save(data, key: digest)
+                    }
+                    return data
+                }
+            }
+            if let digest = entry.coverDigest {
+                return try? await engine.fetchCover(digest: digest)
+            }
+            return nil
+        }
+        inFlightCovers[key] = task
+        let result = await task.value
+        inFlightCovers.removeValue(forKey: key)
+        return result
     }
 
     /// Updates OpenCloud state after locally deleting one or more synced documents.

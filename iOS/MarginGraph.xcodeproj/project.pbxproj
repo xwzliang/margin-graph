@@ -212,6 +212,7 @@
 		B0373055F47B6BF4F0E04A8C /* CloudImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61D646E021EEE0F557CCAD02 /* CloudImport.swift */; };
 		757939A21666B7A97A310846 /* CloudLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE6767B5A9EFBD95B3F3040B /* CloudLibrary.swift */; };
 		0749CD2098D96202B53F38AA /* CloudRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CD0ABF734E1FB802288EA1A /* CloudRecord.swift */; };
+		C10D00010000400080000001 /* CloudCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10D00010000400080000002 /* CloudCover.swift */; };
 		E2A599D498FBC36C3D7CF9CC /* CloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19206BD48A43ADB5E90FA356 /* CloudSync.swift */; };
 		D883C6A5087C455DAF285066 /* CloudBatchUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AEBF623419644F381ED74D4 /* CloudBatchUploader.swift */; };
 		C8D8B5C26BE3EC7DD35990FC /* CloudController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C8D8420C3ED3E65F01B841 /* CloudController.swift */; };
@@ -437,6 +438,7 @@
 		61D646E021EEE0F557CCAD02 /* CloudImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CloudImport.swift; path = ../Sources/MarginGraphCore/Cloud/CloudImport.swift; sourceTree = "<group>"; };
 		BE6767B5A9EFBD95B3F3040B /* CloudLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CloudLibrary.swift; path = ../Sources/MarginGraphCore/Cloud/CloudLibrary.swift; sourceTree = "<group>"; };
 		0CD0ABF734E1FB802288EA1A /* CloudRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CloudRecord.swift; path = ../Sources/MarginGraphCore/Cloud/CloudRecord.swift; sourceTree = "<group>"; };
+		C10D00010000400080000002 /* CloudCover.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CloudCover.swift; path = ../Sources/MarginGraphCore/Cloud/CloudCover.swift; sourceTree = "<group>"; };
 		19206BD48A43ADB5E90FA356 /* CloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CloudSync.swift; path = ../Sources/MarginGraphCore/Cloud/CloudSync.swift; sourceTree = "<group>"; };
 		7AEBF623419644F381ED74D4 /* CloudBatchUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CloudBatchUploader.swift; path = ../Sources/MarginGraphCore/Cloud/CloudBatchUploader.swift; sourceTree = "<group>"; };
 		C0C8D8420C3ED3E65F01B841 /* CloudController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CloudController.swift; path = ../Sources/MarginGraphCore/Cloud/CloudController.swift; sourceTree = "<group>"; };
@@ -641,6 +643,7 @@
 				61D646E021EEE0F557CCAD02 /* CloudImport.swift */,
 				BE6767B5A9EFBD95B3F3040B /* CloudLibrary.swift */,
 				0CD0ABF734E1FB802288EA1A /* CloudRecord.swift */,
+				C10D00010000400080000002 /* CloudCover.swift */,
 				19206BD48A43ADB5E90FA356 /* CloudSync.swift */,
 				7AEBF623419644F381ED74D4 /* CloudBatchUploader.swift */,
 				C0C8D8420C3ED3E65F01B841 /* CloudController.swift */,
@@ -985,6 +988,7 @@
 				B0373055F47B6BF4F0E04A8C /* CloudImport.swift in Sources */,
 				757939A21666B7A97A310846 /* CloudLibrary.swift in Sources */,
 				0749CD2098D96202B53F38AA /* CloudRecord.swift in Sources */,
+				C10D00010000400080000001 /* CloudCover.swift in Sources */,
 				E2A599D498FBC36C3D7CF9CC /* CloudSync.swift in Sources */,
 				D883C6A5087C455DAF285066 /* CloudBatchUploader.swift in Sources */,
 				C8D8B5C26BE3EC7DD35990FC /* CloudController.swift in Sources */,

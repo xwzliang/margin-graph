@@ -24,6 +24,7 @@ struct CloudEntry: Codable, Equatable, Identifiable, Sendable {
     var generation = 0
     var marginNoteBackupID: String?
     var uploadedAt: TimeInterval?
+    var coverDigest: String?
     var deleted: Bool?
 
     var verifiedBackupID: String? {
@@ -43,6 +44,9 @@ struct CloudEntry: Codable, Equatable, Identifiable, Sendable {
         }
         if result.uploadedAt == nil {
             result.uploadedAt = entries.compactMap(\.uploadedAt).max()
+        }
+        if result.coverDigest == nil {
+            result.coverDigest = entries.lazy.compactMap(\.coverDigest).first
         }
         return result
     }
