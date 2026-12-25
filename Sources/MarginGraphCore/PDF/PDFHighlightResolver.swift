@@ -352,69 +352,83 @@ public enum PDFHighlightResolver {
     }
 
     /// Resolves the initial word selection for a drag starting at `pagePoint`.
-    /// When the pointer lands in whitespace, past a glyph's right edge, or on
-    /// the right half of trailing punctuation (such as `. ` before `The`), this
-    /// advances to the next non-whitespace character on the same line instead
+    /// Uses `selectionForWord(at:)` and `range(at: 0, on:)` exclusively — never
+    /// `characterIndex(at:)` or `characterBounds(at:)`, which Apple PDFKit can
+    /// misalign by line-break counts on wrapped paragraphs.
+    /// When the pointer lands in whitespace, past a single glyph's right edge,
+    /// or on the right half of trailing punctuation (such as `. ` before `The`),
+    /// this advances to the next non-whitespace word on the same line instead
     /// of pulling in the preceding character or falling back to the whole line.
     public static func wordSelectionForDragStart(
         on page: PDFPage,
         at pagePoint: CGPoint,
         filter: (PDFSelection?) -> PDFSelection? = { $0 }
     ) -> PDFSelection? {
-        let pageString = (page.string ?? "") as NSString
-        let idx = page.characterIndex(at: pagePoint)
-        if idx != NSNotFound, idx < pageString.length {
-            let baseRange = pageString.rangeOfComposedCharacterSequence(at: idx)
-            let baseStr = pageString.substring(with: baseRange)
-            let baseBounds = page.selection(for: baseRange)?.bounds(for: page) ?? page.characterBounds(at: idx)
-            let isWhitespace = baseStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            let isPastGlyph = !baseBounds.isNull && !baseBounds.isEmpty
-                && abs(baseBounds.midY - pagePoint.y) <= max(6.0, baseBounds.height * 0.75)
-                && baseBounds.maxX <= pagePoint.x + 0.1
-            let isPastTrailingPunct = !baseBounds.isNull && !baseBounds.isEmpty
-                && baseStr.count == 1
-                && baseStr.first.map { trailingBoundaryPunctuation.contains($0) } == true
-                && baseBounds.midX <= pagePoint.x
+        guard let direct = page.selectionForWord(at: pagePoint),
+              let filteredDirect = filter(direct) else {
+            return nil
+        }
 
-            if isWhitespace || isPastGlyph || isPastTrailingPunct {
-                var nextLoc = NSMaxRange(baseRange)
-                while nextLoc < pageString.length {
-                    let r = pageString.rangeOfComposedCharacterSequence(at: nextLoc)
-                    let s = pageString.substring(with: r)
-                    let b = page.selection(for: r)?.bounds(for: page) ?? page.characterBounds(at: nextLoc)
-                    guard !b.isNull, !b.isEmpty,
-                          abs(b.midY - baseBounds.midY) <= max(6.0, baseBounds.height * 0.65),
-                          b.minX >= baseBounds.minX - 1.0 else {
+        let directStr = filteredDirect.string ?? ""
+        let trimmed = directStr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseBounds = filteredDirect.bounds(for: page)
+        let isWhitespace = trimmed.isEmpty
+        let isSingleChar = trimmed.count == 1
+        let isTrailingPunct = isSingleChar
+            && trimmed.first.map { trailingBoundaryPunctuation.contains($0) } == true
+        let isPastSingleGlyph = !baseBounds.isNull && !baseBounds.isEmpty
+            && !isWhitespace && isSingleChar
+            && abs(baseBounds.midY - pagePoint.y) <= max(6.0, baseBounds.height * 0.75)
+            && baseBounds.maxX <= pagePoint.x + 0.1
+        let isPastTrailingPunct = !baseBounds.isNull && !baseBounds.isEmpty
+            && isTrailingPunct
+            && abs(baseBounds.midY - pagePoint.y) <= max(6.0, baseBounds.height * 0.75)
+            && baseBounds.midX <= pagePoint.x
+
+        if isWhitespace || isPastSingleGlyph || isPastTrailingPunct {
+            let pageString = (page.string ?? "") as NSString
+            if filteredDirect.numberOfTextRanges(on: page) > 0 {
+                let wordRange = filteredDirect.range(at: 0, on: page)
+                if wordRange.location != NSNotFound,
+                   wordRange.length > 0,
+                   NSMaxRange(wordRange) <= pageString.length {
+                    var nextLoc = NSMaxRange(wordRange)
+                    while nextLoc < pageString.length {
+                        let r = pageString.rangeOfComposedCharacterSequence(at: nextLoc)
+                        let s = pageString.substring(with: r)
+                        guard let charSel = page.selection(for: r) else { break }
+                        let b = charSel.bounds(for: page)
+                        guard !b.isNull, !b.isEmpty,
+                              abs(b.midY - baseBounds.midY) <= max(6.0, baseBounds.height * 0.65),
+                              b.minX >= baseBounds.minX - 1.0 else {
+                            break
+                        }
+                        if s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            nextLoc = NSMaxRange(r)
+                            continue
+                        }
+                        let anchor = CGPoint(x: b.midX, y: b.midY)
+                        if let word = filter(page.selectionForWord(at: anchor)),
+                           let ws = word.string,
+                           !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            return trimmingLeadingBoundary(word, startPoint: pagePoint)
+                        }
+                        if let filteredChar = filter(charSel),
+                           let cs = filteredChar.string,
+                           !cs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            return filteredChar
+                        }
                         break
                     }
-                    if s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        nextLoc = NSMaxRange(r)
-                        continue
-                    }
-                    let anchor = CGPoint(x: b.midX, y: b.midY)
-                    if let word = filter(page.selectionForWord(at: anchor)),
-                       let ws = word.string,
-                       !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        return trimmingLeadingBoundary(word, startPoint: pagePoint)
-                    }
-                    if let charSel = filter(page.selection(for: r)),
-                       let cs = charSel.string,
-                       !cs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        return charSel
-                    }
-                    break
                 }
+            }
+            if isWhitespace {
+                return nil
             }
         }
 
-        let direct: PDFSelection? = page.selectionForWord(at: pagePoint) ?? {
-            return idx != NSNotFound ? page.selection(for: NSRange(location: idx, length: 1)) : nil
-        }()
-        if let filtered = filter(direct),
-           let str = filtered.string, !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return trimmingLeadingBoundary(filtered, startPoint: pagePoint)
-        }
-        return nil
+        guard !trimmed.isEmpty else { return nil }
+        return trimmingLeadingBoundary(filteredDirect, startPoint: pagePoint)
     }
 
     public static func selection(

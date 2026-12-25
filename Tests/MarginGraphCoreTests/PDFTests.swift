@@ -2956,5 +2956,77 @@ final class PDFTests: XCTestCase {
         XCTAssertTrue((multiline.string ?? "").hasPrefix("The longing"), "multiline selection got '\(multiline.string ?? "")'")
         XCTAssertEqual(multiline.selectionsByLine().count, 2, "multiline trimming must keep both lines")
     }
+
+    func testSelectionStartOnWrappedJustifiedParagraphNeverJumpsBackward() throws {
+        // Soft line wraps introduce newline characters into page.string, which
+        // shifts PDFPage.characterIndex(at:) / characterBounds(at:) backward by
+        // the wrap count. Verify drag-start and range resolution stay aligned on
+        // line 3+ after multiple wraps.
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
+        let ctx = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        let nsGC = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsGC
+        let para = NSMutableParagraphStyle()
+        para.alignment = .justified
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont(name: "Georgia", size: 14) ?? NSFont.systemFont(ofSize: 14),
+            .paragraphStyle: para
+        ]
+        NSAttributedString(
+            string: "Love is the most profound connection people can have with one another; in love, we lose our loneliness and sense of isolation in an impersonal or threatening world. The longing to experience love—to know that there can be one perfect union with another in which we can both lose ourselves and acquire the certainty that the world has meaning.",
+            attributes: attrs
+        ).draw(in: CGRect(x: 50, y: 500, width: 390, height: 250))
+        NSGraphicsContext.restoreGraphicsState()
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let doc = try XCTUnwrap(PDFDocument(data: data as Data))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let text = try XCTUnwrap(page.string) as NSString
+        let dotRange = text.range(of: ".")
+        let theRange = text.range(of: "The")
+        let loveRange = text.range(of: "love—to")
+        XCTAssertNotEqual(dotRange.location, NSNotFound)
+        XCTAssertNotEqual(theRange.location, NSNotFound)
+
+        let dotBounds = try XCTUnwrap(page.selection(for: dotRange)).bounds(for: page)
+        let theBounds = try XCTUnwrap(page.selection(for: theRange)).bounds(for: page)
+        let loveBounds = try XCTUnwrap(page.selection(for: loveRange)).bounds(for: page)
+        let y = theBounds.midY
+
+        for (label, pt) in [
+            ("rightHalfOfDot", CGPoint(x: dotBounds.midX + 0.5, y: y)),
+            ("rightEdgeOfDot", CGPoint(x: dotBounds.maxX, y: y)),
+            ("insideSpace", CGPoint(x: (dotBounds.maxX + theBounds.minX) * 0.5, y: y)),
+            ("leftEdgeOfThe", CGPoint(x: theBounds.minX, y: y)),
+            ("insideThe", CGPoint(x: theBounds.minX + 2.0, y: y))
+        ] {
+            let startWord = PDFHighlightResolver.wordSelectionForDragStart(on: page, at: pt)
+            XCTAssertEqual(startWord?.string, "The", "wrapped line drag start at \(label) jumped to '\(startWord?.string ?? "nil")'")
+
+            let sel = try XCTUnwrap(PDFHighlightResolver.selection(
+                in: doc, startPage: 0, startPoint: pt, endPage: 0, endPoint: CGPoint(x: loveBounds.maxX, y: loveBounds.midY)
+            ))
+            XCTAssertTrue((sel.string ?? "").hasPrefix("The longing"), "wrapped line selection at \(label) got '\(sel.string ?? "")'")
+        }
+
+        // Also test starting at right edge of "." and ending on the next line ("union").
+        let unionRange = text.range(of: "union")
+        XCTAssertNotEqual(unionRange.location, NSNotFound)
+        let unionBounds = try XCTUnwrap(page.selection(for: unionRange)).bounds(for: page)
+        let crossLine = try XCTUnwrap(PDFHighlightResolver.selection(
+            in: doc,
+            startPage: 0,
+            startPoint: CGPoint(x: dotBounds.midX + 0.5, y: y),
+            endPage: 0,
+            endPoint: CGPoint(x: unionBounds.minX + 4, y: unionBounds.midY)
+        ))
+        XCTAssertTrue((crossLine.string ?? "").hasPrefix("The longing"), "cross-line wrapped selection got '\(crossLine.string ?? "")'")
+        XCTAssertEqual(crossLine.selectionsByLine().count, 2, "cross-line wrapped selection must preserve both lines")
+    }
 }
 
