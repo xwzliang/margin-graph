@@ -83,17 +83,13 @@ public final class ExcerptCoordinator: @unchecked Sendable {
     }
 
     @discardableResult
-    public func createCard(
+    public static func makeCard(
         from excerpt: PDFExcerpt,
         topicId: UUID,
         title: String? = nil,
-        colorIndex: Int = 0
-    ) throws -> NoteCard {
-        // The rectangle renderer already supplies PNG bytes. Keep those
-        // pixels for OCR instead of doing a second, lossy encode on capture.
-        let imageHash = try excerpt.croppedImageData.map {
-            try mediaStorage.saveImage($0, format: excerpt.recognizeText ? "png" : "heic")
-        }
+        colorIndex: Int = 0,
+        imageHash: String? = nil
+    ) -> NoteCard {
         let rects: [HighlightRect]
         if !excerpt.highlightRects.isEmpty {
             rects = excerpt.highlightRects
@@ -116,7 +112,7 @@ public final class ExcerptCoordinator: @unchecked Sendable {
         let endPos = excerpt.endPos
             ?? (excerpt.highlightRects.isEmpty ? CGPoint(x: excerpt.bounds.maxX, y: excerpt.bounds.maxY) : rects.last?.handlePoint(start: false))
             ?? CGPoint(x: excerpt.bounds.maxX, y: excerpt.bounds.maxY)
-        let card = NoteCard(
+        return NoteCard(
             topicId: topicId,
             bookMD5: excerpt.bookMD5,
             title: title ?? "",
@@ -128,6 +124,26 @@ public final class ExcerptCoordinator: @unchecked Sendable {
             colorIndex: colorIndex,
             highlightPicHash: imageHash,
             highlightRects: rects
+        )
+    }
+
+    public func createCard(
+        from excerpt: PDFExcerpt,
+        topicId: UUID,
+        title: String? = nil,
+        colorIndex: Int = 0
+    ) throws -> NoteCard {
+        // The rectangle renderer already supplies PNG bytes. Keep those
+        // pixels for OCR instead of doing a second, lossy encode on capture.
+        let imageHash = try excerpt.croppedImageData.map {
+            try mediaStorage.saveImage($0, format: excerpt.recognizeText ? "png" : "heic")
+        }
+        let card = Self.makeCard(
+            from: excerpt,
+            topicId: topicId,
+            title: title,
+            colorIndex: colorIndex,
+            imageHash: imageHash
         )
         try database.insertCard(card)
         return card

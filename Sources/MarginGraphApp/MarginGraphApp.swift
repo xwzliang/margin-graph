@@ -2575,29 +2575,90 @@ final class AppModel: ObservableObject {
     }
 
     func createExcerpt(_ excerpt: PDFExcerpt, colorIndex: Int = 0) {
-        let topic = ensureTopic()
-        let coordinator = ExcerptCoordinator(database: database, mediaStorage: mediaStorage)
+        let topicID = selectedTopicID ?? ensureTopic().id
         guard !excerpt.recognizeText || excerpt.croppedImageData != nil else {
             databaseErrorMessage = "Could not render this selection. Select a smaller area."
             return
         }
-        let card: NoteCard
-        do {
-            card = try coordinator.createCard(from: excerpt, topicId: topic.id, colorIndex: colorIndex)
-        } catch {
-            databaseErrorMessage = error.localizedDescription
+
+        let db = self.database
+        let media = self.mediaStorage
+        let prior = pendingCardWrite
+
+        if excerpt.croppedImageData == nil {
+            // Fast path for text highlights: display the highlight immediately on @MainActor
+            // and persist to SQLite on the serialized background write queue.
+            let card = ExcerptCoordinator.makeCard(from: excerpt, topicId: topicID, colorIndex: colorIndex)
+            mindMapCards.append(card)
+            if let active = activeDocument, Database.bookHashesMatch(active.md5, excerpt.bookMD5) {
+                documentCards.append(card)
+            }
+            selectedCardID = card.id
+            selectedPDFCard = card
+            activeToolbarOwner = .pdf
+            jumpTarget = nil
+
+            pendingCardWrite = Task { [weak self] in
+                await prior?.value
+                let error: Error? = await Task.detached(priority: .userInitiated) {
+                    do {
+                        try db.insertCard(card)
+                        return nil
+                    } catch {
+                        return error
+                    }
+                }.value
+                await MainActor.run { [weak self] in
+                    guard let self, self.database === db else { return }
+                    if let error {
+                        self.mindMapCards.removeAll { $0.id == card.id }
+                        self.documentCards.removeAll { $0.id == card.id }
+                        self.dueFlashcards.removeAll { $0.id == card.id }
+                        if self.selectedCardID == card.id {
+                            self.selectedCardID = nil
+                            self.selectedPDFCard = nil
+                        }
+                        self.databaseErrorMessage = error.localizedDescription
+                    }
+                }
+            }
             return
         }
-        if excerpt.recognizeText, let data = excerpt.croppedImageData,
-           let saved = try? database.getCard(id: card.id) {
-            registerCaptureUndo(saved, removing: true)
-            recognizeCapture(saved, data: data)
+
+        // Image / OCR capture path: save image bytes and insert card off the main thread.
+        pendingCardWrite = Task { [weak self] in
+            await prior?.value
+            let outcome: Result<NoteCard, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    let coordinator = ExcerptCoordinator(database: db, mediaStorage: media)
+                    return .success(try coordinator.createCard(from: excerpt, topicId: topicID, colorIndex: colorIndex))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db else { return }
+                switch outcome {
+                case .success(let card):
+                    if self.selectedTopicID == topicID {
+                        self.mindMapCards.append(card)
+                        if let active = self.activeDocument, Database.bookHashesMatch(active.md5, excerpt.bookMD5) {
+                            self.documentCards.append(card)
+                        }
+                    }
+                    self.selectedCardID = card.id
+                    self.selectedPDFCard = card
+                    self.activeToolbarOwner = .pdf
+                    self.jumpTarget = nil
+                    if excerpt.recognizeText, let data = excerpt.croppedImageData {
+                        self.registerCaptureUndo(card, removing: true)
+                        self.recognizeCapture(card, data: data)
+                    }
+                case .failure(let error):
+                    self.databaseErrorMessage = error.localizedDescription
+                }
+            }
         }
-        selectedCardID = card.id
-        selectedPDFCard = card
-        activeToolbarOwner = .pdf
-        jumpTarget = nil
-        reloadStudySet()
     }
 
     // A capture is an app-owned image card. Undo must never remove a native
@@ -2764,12 +2825,39 @@ final class AppModel: ObservableObject {
             }
         }
         undoManager.setActionName("Delete Note")
-        try? database.insertCard(card)
-        reloadStudySet()
+        if selectedTopicID == card.topicId, !mindMapCards.contains(where: { $0.id == card.id }) {
+            mindMapCards.append(card)
+            if let active = activeDocument,
+               let md5 = card.bookMD5,
+               Database.bookHashesMatch(active.md5, md5),
+               !documentCards.contains(where: { $0.id == card.id }) {
+                documentCards.append(card)
+            }
+        }
         selectedCardID = card.id
         activeToolbarOwner = .mindMap
         navigateToCard(card)
-        objectWillChange.send()
+
+        let db = self.database
+        let prior = pendingCardWrite
+        pendingCardWrite = Task { [weak self] in
+            await prior?.value
+            let error: Error? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try db.insertCard(card)
+                    return nil
+                } catch {
+                    return error
+                }
+            }.value
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db, let error else { return }
+                self.mindMapCards.removeAll { $0.id == card.id }
+                self.documentCards.removeAll { $0.id == card.id }
+                self.dueFlashcards.removeAll { $0.id == card.id }
+                self.databaseErrorMessage = error.localizedDescription
+            }
+        }
     }
 
     func registerBatchUndo(_ change: MapBatchChange, forward: Bool = false) {
@@ -2908,7 +2996,9 @@ final class AppModel: ObservableObject {
     }
 
     func deleteSegment(cardID: UUID, segmentID: UUID) {
-        guard let oldCard = try? database.getCard(id: cardID) else { return }
+        let cachedOld = mindMapCards.first(where: { $0.id == cardID })
+            ?? documentCards.first(where: { $0.id == cardID })
+        guard let oldCard = cachedOld ?? (try? database.getCard(id: cardID)) else { return }
         var card = oldCard
         var segments = card.effectiveSegments
         let removedSegment = segments.first(where: { $0.id == segmentID })
@@ -2941,12 +3031,37 @@ final class AppModel: ObservableObject {
         }
         card.updatedAt = Date()
         registerCardUndo(oldCard: oldCard, newCard: card, actionName: "Delete Excerpt Segment")
-        try? database.updateCard(card)
-        reloadStudySet()
+
+        // Apply immediately in memory so the highlight segment disappears right away.
+        if let i = mindMapCards.firstIndex(where: { $0.id == cardID }) { mindMapCards[i] = card }
+        if let i = dueFlashcards.firstIndex(where: { $0.id == cardID }) { dueFlashcards[i] = card }
+        if let i = documentCards.firstIndex(where: { $0.id == cardID }) { documentCards[i] = card }
+        if selectedPDFCard?.id == cardID { selectedPDFCard = card }
         selectedCardID = cardID
         activeToolbarOwner = .pdf
-        objectWillChange.send()
-        Swift.print("[App] deleteSegment cardID=\(cardID) segmentID=\(segmentID) remainingSegments=\(card.excerptSegments.count)")
+
+        let db = self.database
+        let updated = card
+        let prior = pendingCardWrite
+        pendingCardWrite = Task { [weak self] in
+            await prior?.value
+            let error: Error? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try db.updateCard(updated)
+                    return nil
+                } catch {
+                    return error
+                }
+            }.value
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db, let error else { return }
+                if let i = self.mindMapCards.firstIndex(where: { $0.id == cardID }) { self.mindMapCards[i] = oldCard }
+                if let i = self.dueFlashcards.firstIndex(where: { $0.id == cardID }) { self.dueFlashcards[i] = oldCard }
+                if let i = self.documentCards.firstIndex(where: { $0.id == cardID }) { self.documentCards[i] = oldCard }
+                if self.selectedPDFCard?.id == cardID { self.selectedPDFCard = oldCard }
+                self.databaseErrorMessage = error.localizedDescription
+            }
+        }
     }
 
     func emphasizeTextInCard(cardID: UUID, text: String, rects: [HighlightRect] = []) {
@@ -3177,7 +3292,10 @@ final class AppModel: ObservableObject {
     }
 
     func delete(cardID: UUID) {
-        if let oldCard = try? database.getCard(id: cardID) {
+        let cachedOld = mindMapCards.first(where: { $0.id == cardID })
+            ?? documentCards.first(where: { $0.id == cardID })
+        let removedLinks = links.filter { $0.sourceCardId == cardID || $0.targetCardId == cardID }
+        if let oldCard = cachedOld {
             undoManager.registerUndo(withTarget: self) { target in
                 MainActor.assumeIsolated {
                     target.restoreDeletedCard(oldCard)
@@ -3190,13 +3308,60 @@ final class AppModel: ObservableObject {
                 removeOriginalAnnotations(for: oldCard, in: mgr.document, fileURL: mgr.url, bookMD5: mgr.md5)
             }
         }
-        try? database.deleteCard(id: cardID)
+
+        // Remove immediately in memory so deleting a highlight feels instant.
+        let removedDue = dueFlashcards.filter { $0.id == cardID }
+        mindMapCards.removeAll { $0.id == cardID }
+        documentCards.removeAll { $0.id == cardID }
+        dueFlashcards.removeAll { $0.id == cardID }
+        links.removeAll { $0.sourceCardId == cardID || $0.targetCardId == cardID }
         if selectedCardID == cardID {
             selectedCardID = nil
             activeToolbarOwner = .none
         }
-        reloadStudySet()
-        objectWillChange.send()
+        if selectedPDFCard?.id == cardID {
+            selectedPDFCard = nil
+        }
+
+        let db = self.database
+        let prior = pendingCardWrite
+        pendingCardWrite = Task { [weak self] in
+            await prior?.value
+            let outcome: (fetchedOld: NoteCard?, error: Error?) = await Task.detached(priority: .userInitiated) {
+                let fetched = cachedOld == nil ? (try? db.getCard(id: cardID)) : nil
+                do {
+                    try db.deleteCard(id: cardID)
+                    return (fetched, nil)
+                } catch {
+                    return (fetched, error)
+                }
+            }.value
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db else { return }
+                if let error = outcome.error {
+                    if let rollback = cachedOld ?? outcome.fetchedOld {
+                        self.mindMapCards.append(rollback)
+                        if let active = self.activeDocument,
+                           let md5 = rollback.bookMD5,
+                           Database.bookHashesMatch(active.md5, md5) {
+                            self.documentCards.append(rollback)
+                        }
+                        self.dueFlashcards.append(contentsOf: removedDue)
+                        self.links.append(contentsOf: removedLinks)
+                    }
+                    self.databaseErrorMessage = error.localizedDescription
+                    return
+                }
+                if cachedOld == nil, let oldCard = outcome.fetchedOld {
+                    self.undoManager.registerUndo(withTarget: self) { target in
+                        MainActor.assumeIsolated {
+                            target.restoreDeletedCard(oldCard)
+                        }
+                    }
+                    self.undoManager.setActionName("Delete Note")
+                }
+            }
+        }
     }
 
     private func removeOriginalAnnotations(for card: NoteCard, in document: PDFDocument, fileURL: URL, bookMD5: String) {
@@ -3242,22 +3407,66 @@ final class AppModel: ObservableObject {
         if didRemove {
             let sidecar1 = fileURL.appendingPathExtension("md5")
             let sidecar2 = fileURL.deletingPathExtension().appendingPathExtension("md5")
-            if !FileManager.default.fileExists(atPath: sidecar1.path) && !FileManager.default.fileExists(atPath: sidecar2.path) {
-                try? bookMD5.write(to: sidecar1, atomically: true, encoding: .utf8)
+            let needsSidecar = !FileManager.default.fileExists(atPath: sidecar1.path)
+                && !FileManager.default.fileExists(atPath: sidecar2.path)
+            let pdfData = document.dataRepresentation()
+            Task.detached(priority: .utility) {
+                if needsSidecar {
+                    try? bookMD5.write(to: sidecar1, atomically: true, encoding: .utf8)
+                }
+                if let pdfData {
+                    try? pdfData.write(to: fileURL, options: .atomic)
+                }
             }
-            _ = document.write(to: fileURL)
         }
     }
 
     func changeCardColor(cardID: UUID, colorIndex: Int) {
-        if var card = try? database.getCard(id: cardID) {
-            let oldCard = card
-            card.colorIndex = colorIndex
-            registerCardUndo(oldCard: oldCard, newCard: card, actionName: "Change Color")
+        let cachedOld = mindMapCards.first(where: { $0.id == cardID })
+            ?? documentCards.first(where: { $0.id == cardID })
+        if let oldCard = cachedOld {
+            var updated = oldCard
+            updated.colorIndex = colorIndex
+            registerCardUndo(oldCard: oldCard, newCard: updated, actionName: "Change Color")
         }
-        try? database.setCardColor(id: cardID, colorIndex: colorIndex)
-        reloadStudySet()
-        objectWillChange.send()
+
+        if let i = mindMapCards.firstIndex(where: { $0.id == cardID }) { mindMapCards[i].colorIndex = colorIndex }
+        if let i = dueFlashcards.firstIndex(where: { $0.id == cardID }) { dueFlashcards[i].colorIndex = colorIndex }
+        if let i = documentCards.firstIndex(where: { $0.id == cardID }) { documentCards[i].colorIndex = colorIndex }
+        if selectedPDFCard?.id == cardID { selectedPDFCard?.colorIndex = colorIndex }
+
+        let db = self.database
+        let prior = pendingCardWrite
+        pendingCardWrite = Task { [weak self] in
+            await prior?.value
+            let outcome: (fetchedOld: NoteCard?, error: Error?) = await Task.detached(priority: .userInitiated) {
+                let fetched = cachedOld == nil ? (try? db.getCard(id: cardID)) : nil
+                do {
+                    try db.setCardColor(id: cardID, colorIndex: colorIndex)
+                    return (fetched, nil)
+                } catch {
+                    return (fetched, error)
+                }
+            }.value
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db else { return }
+                if let error = outcome.error {
+                    if let rollback = cachedOld ?? outcome.fetchedOld {
+                        if let i = self.mindMapCards.firstIndex(where: { $0.id == cardID }) { self.mindMapCards[i].colorIndex = rollback.colorIndex }
+                        if let i = self.dueFlashcards.firstIndex(where: { $0.id == cardID }) { self.dueFlashcards[i].colorIndex = rollback.colorIndex }
+                        if let i = self.documentCards.firstIndex(where: { $0.id == cardID }) { self.documentCards[i].colorIndex = rollback.colorIndex }
+                        if self.selectedPDFCard?.id == cardID { self.selectedPDFCard?.colorIndex = rollback.colorIndex }
+                    }
+                    self.databaseErrorMessage = error.localizedDescription
+                    return
+                }
+                if cachedOld == nil, var oldCard = outcome.fetchedOld {
+                    let prev = oldCard
+                    oldCard.colorIndex = colorIndex
+                    self.registerCardUndo(oldCard: prev, newCard: oldCard, actionName: "Change Color")
+                }
+            }
+        }
     }
 
     func updateCard(_ card: NoteCard) {
