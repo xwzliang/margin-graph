@@ -109,6 +109,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   private var activeTouches = NSHashTable<UITouch>.weakObjects()
   var hasActiveTouches: Bool { activeTouches.anyObject != nil }
   var shouldIgnoreTouch: ((UITouch) -> Bool)?
+  var onTouchesBegan: (() -> Void)?
   var onTouchesMoved: (() -> Void)?
   var onTouchesEnded: (() -> Void)?
 
@@ -129,8 +130,10 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    let wasEmpty = !hasActiveTouches
     for touch in touches { activeTouches.add(touch) }
     super.touchesBegan(touches, with: event)
+    if wasEmpty { onTouchesBegan?() }
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -219,6 +222,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   private weak var observedWindow: UIWindow?
   private var isAdjustingSelection = false
   private var handleAdjusting = false
+  private var suppressToolbarForCurrentTouch = false
   private var isSnappingTrailingPunctuation = false
   private var lastSelectionChangeTime: TimeInterval = 0
   private var settleTask: Task<Void, Never>?
@@ -296,6 +300,9 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       guard let self else { return false }
       return !self.strip.isHidden && self.strip.bounds.contains(touch.location(in: self.strip))
     }
+    touchObserver.onTouchesBegan = { [weak self] in
+      self?.suppressToolbarForCurrentTouch = false
+    }
     touchObserver.onTouchesMoved = { [weak self] in
       self?.handleTouchesMoved()
     }
@@ -333,11 +340,17 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       settleTask?.cancel()
       settleTask = nil
       isAdjustingSelection = false
+      suppressToolbarForCurrentTouch = false
       reportToolbarFrame(nil)
     }
   }
 
   var isVisible: Bool { !isHidden }
+
+  func suppressCurrentTouch() {
+    suppressToolbarForCurrentTouch = true
+    dismissImmediately()
+  }
 
   func dismissImmediately() {
     settleTask?.cancel()
@@ -389,7 +402,8 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   private func handleTouchesMoved() {
-    guard !showingSaved, !selectionLines.isEmpty, !isAdjustingSelection,
+    guard !suppressToolbarForCurrentTouch,
+          !showingSaved, !selectionLines.isEmpty, !isAdjustingSelection,
           touchObserver.hasActiveTouches else { return }
     if hasActiveSelectionGesture() {
       isAdjustingSelection = true
@@ -401,6 +415,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   private func handleTouchesEnded() {
+    guard !suppressToolbarForCurrentTouch else { return }
     guard isAdjustingSelection, !handleAdjusting else { return }
     if !hasActiveSelectionGesture() {
       settleTask?.cancel()
@@ -502,6 +517,16 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
 
   @objc private func selectionChanged() {
     if isSnappingTrailingPunctuation || isSettingDragSelection { return }
+    if suppressToolbarForCurrentTouch {
+      settleTask?.cancel()
+      settleTask = nil
+      isAdjustingSelection = false
+      strip.isHidden = true
+      pill.isHidden = true
+      isHidden = true
+      reportToolbarFrame(nil)
+      return
+    }
     let activeGesture = touchObserver.hasActiveTouches || hasActiveSelectionGesture()
     if activeGesture {
       isAdjustingSelection = true

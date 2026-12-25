@@ -270,6 +270,7 @@ struct PDFSurface: View {
   var hasNoteAt: ((CGPoint) -> Bool)?
   var anticipate: ((CGPoint) -> Void)?
   var secondaryClick: ((CGPoint) -> Void)?
+  var longPressLookup: ((String, [HighlightRect]) -> Void)?
   var documentOnly = false
   var selectionAction: ((PDFSelectionCommand) -> Void)?
   let tapped: (CGPoint, Bool) -> Void
@@ -282,6 +283,7 @@ struct PDFSurface: View {
         capture: capture, hasSelectedCard: hasSelectedCard, covers: covers,
         savedHighlight: savedHighlight, savedAction: savedAction, noteMenu: noteMenu,
         hasNoteAt: hasNoteAt, anticipate: anticipate, secondaryClick: secondaryClick,
+        longPressLookup: longPressLookup,
         documentOnly: documentOnly,
         selectionAction: selectionAction, overlayHost: overlayBox.view, tapped: tapped
       )
@@ -317,6 +319,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
   var hasNoteAt: ((CGPoint) -> Bool)?
   var anticipate: ((CGPoint) -> Void)?
   var secondaryClick: ((CGPoint) -> Void)?
+  var longPressLookup: ((String, [HighlightRect]) -> Void)?
   var documentOnly = false
   var selectionAction: ((PDFSelectionCommand) -> Void)?
   let overlayHost: ReaderPDFOverlayHost
@@ -326,6 +329,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     let tap = context.coordinator.tap
     view.addGestureRecognizer(tap)
     view.addGestureRecognizer(context.coordinator.zoom)
+    view.addGestureRecognizer(context.coordinator.lookupLongPress)
     if secondaryClick != nil { view.addGestureRecognizer(context.coordinator.secondary) }
     return ReaderPDFHost(view, externalOverlays: overlayHost)
   }
@@ -333,11 +337,13 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     uiView.captureOverlay.isLasso = isLasso
     context.coordinator.tap.isEnabled = !isLasso
     context.coordinator.zoom.isEnabled = !isLasso && selectionAction != nil
+    context.coordinator.lookupLongPress.isEnabled = !isLasso && longPressLookup != nil
     context.coordinator.action = tapped
     context.coordinator.hasNoteAt = hasNoteAt
     context.coordinator.anticipate = anticipate
     context.coordinator.hasSavedHighlight = savedHighlight != nil
     context.coordinator.secondaryAction = secondaryClick
+    context.coordinator.longPressLookup = longPressLookup
     context.coordinator.secondary.isEnabled = !isLasso && selectionAction != nil && secondaryClick != nil
     uiView.textTool = textTool
     uiView.captureOverlay.save = capture
@@ -362,11 +368,13 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     }
     host.pdf.removeGestureRecognizer(coordinator.tap)
     host.pdf.removeGestureRecognizer(coordinator.zoom)
+    host.pdf.removeGestureRecognizer(coordinator.lookupLongPress)
     host.pdf.removeGestureRecognizer(coordinator.secondary)
     host.selectionBar.noteMenu = nil
     coordinator.hasNoteAt = nil
     coordinator.anticipate = nil
     coordinator.secondaryAction = nil
+    coordinator.longPressLookup = nil
     coordinator.action = { _, _ in }
   }
   @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
@@ -374,6 +382,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     var hasNoteAt: ((CGPoint) -> Bool)?
     var anticipate: ((CGPoint) -> Void)?
     var secondaryAction: ((CGPoint) -> Void)?
+    var longPressLookup: ((String, [HighlightRect]) -> Void)?
     private var hadSelection = false
     init(_ action: @escaping (CGPoint, Bool) -> Void) { self.action = action }
     lazy var tap: UITapGestureRecognizer = {
@@ -410,6 +419,33 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
       scroll.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
                              width: size.width, height: size.height), animated: true)
     }
+    lazy var lookupLongPress: UILongPressGestureRecognizer = {
+      let gesture = UILongPressGestureRecognizer(target: self, action: #selector(lookupWord(_:)))
+      gesture.minimumPressDuration = 1.0
+      gesture.allowableMovement = 10
+      gesture.cancelsTouchesInView = false
+      gesture.delegate = self
+      return gesture
+    }()
+    @objc private func lookupWord(_ sender: UILongPressGestureRecognizer) {
+      guard sender.state == .began,
+            let pdf = sender.view as? NotebookPDFView,
+            let document = pdf.document else { return }
+      let point = sender.location(in: pdf)
+      guard let page = pdf.page(for: point, nearest: false) else { return }
+      let pagePoint = pdf.convert(point, to: page)
+      guard let word = pdf.readableSelection(page.selectionForWord(at: pagePoint)),
+            pdf.convert(word.bounds(for: page), from: page).insetBy(dx: -4, dy: -4).contains(point),
+            let raw = word.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty else { return }
+      let term = DictionaryTextNormalizer.normalize(raw)
+      guard !term.isEmpty else { return }
+      let rects = PDFHighlightResolver.lineRects(from: word, document: document)
+      (pdf.superview as? ReaderPDFHost)?.selectionBar.suppressCurrentTouch()
+      pdf.clearSelection()
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      longPressLookup?(term, rects)
+    }
     lazy var secondary: UITapGestureRecognizer = {
       let gesture = UITapGestureRecognizer(target: self, action: #selector(openMenu(_:)))
       gesture.delegate = self
@@ -433,6 +469,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
     // PDFKit also recognizes a secondary click to open its text menu.
     // Give saved notes priority, leaving other clicks to PDFKit.
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      if gesture === lookupLongPress { return true }
       // Start zoom only on a saved note. Once tracking, accept the second
       // touch even if the line or its hit bounds have moved slightly.
       if gesture === zoom && touch.tapCount == 2 { return true }
@@ -458,6 +495,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
       _ gestureRecognizer: UIGestureRecognizer,
       shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
     ) -> Bool {
+      if gestureRecognizer === lookupLongPress || other === lookupLongPress { return true }
       if gestureRecognizer === zoom { return other !== secondary }
       return gestureRecognizer !== secondary && other !== secondary && !competingTap(other)
     }
@@ -4492,6 +4530,8 @@ struct Reader: View {
                      if hits.count == 1, let id = hits.first { mapPosition.anticipatePassage(id, in: pages.view) }
                    },
                    secondaryClick: { tapPDF(at: $0, secondary: true) },
+                   longPressLookup: findingText || ink != nil || capturingImage || pdfNoteMenu != nil || lookupRequest != nil
+                     ? nil : { openLookUp($0, rects: $1) },
                    documentOnly: !split,
                    selectionAction: findingText || ink != nil || pdfNoteMenu != nil ? nil : selectionAction) {
           tapPDF(at: $0, documentOnly: !split, hadSelection: $1)
