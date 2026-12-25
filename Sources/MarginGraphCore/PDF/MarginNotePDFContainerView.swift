@@ -509,13 +509,16 @@ public struct MarginNotePDFContainerView: View {
     @ViewBuilder
     private var pageIndicatorOverlay: some View {
         let trail = history.trail(for: manager)
-        if showsReaderControls && (showPageBanner || trail.canGoBack || trail.canGoForward) {
+        if showsReaderControls && showPageBanner {
             let totalCount = max(manager.pageCount, totalPageCount)
             PDFPageBadge(
                 page: currentPageIndex,
                 count: totalCount,
                 trail: trail,
-                step: history.step,
+                step: { forward in
+                    history.step(forward: forward)
+                    triggerPageBanner()
+                },
                 onTapPage: {
                     goToPageText = "\(currentPageIndex + 1)"
                     withAnimation(.easeInOut(duration: 0.15)) {
@@ -532,10 +535,16 @@ public struct MarginNotePDFContainerView: View {
     private var pageHistoryShortcuts: some View {
         let shortcutTrail = history.trail(for: manager)
         HStack {
-            Button("Back in page history") { history.step(forward: false) }
+            Button("Back in page history") {
+                history.step(forward: false)
+                triggerPageBanner()
+            }
                 .keyboardShortcut("[", modifiers: .command)
                 .disabled(!shortcutTrail.canGoBack)
-            Button("Forward in page history") { history.step(forward: true) }
+            Button("Forward in page history") {
+                history.step(forward: true)
+                triggerPageBanner()
+            }
                 .keyboardShortcut("]", modifiers: .command)
                 .disabled(!shortcutTrail.canGoForward)
         }
