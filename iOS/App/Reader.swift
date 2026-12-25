@@ -1266,45 +1266,72 @@ extension PDFView {
       resolvedTextLines = NoteCard.resolvePageQuotes(matching, in: pdf, imageSource: book)
     }
     for card in matching {
-      var lines = resolvedTextLines[card.id] ?? card.lines(in: pdf)
-      // Resolve once per annotation refresh, never during scrolling or
-      // SwiftUI layout. Keep the full crop as the tap target until edited.
-      var visible = lines
-      if !(card.highlightPicHash ?? "").isEmpty {
-        let text = HighlightPassage.imageTextLines(for: card, anchors: lines, in: view, book: book)
-        // A case-folded search hit or nearby endpoint is only a candidate.
-        // Require the actual readable selection to reproduce the stored text.
-        if card.highlightRects.isEmpty && card.excerptSegments.isEmpty { lines = text ?? [] }
-        resolvedTextLines[card.id] = text
-        visible = text ?? PDFHighlightResolver.expandBlockRectsIfNeeded(lines, in: pdf)
-      }
-      for r in lines { anchors[r.page, default: []].append((card.id, r.bounds, r.lassoPath)) }
-      for r in visible {
-        let a = r.lassoAnnotation() ?? PDFAnnotation(
-          bounds: r.bounds, forType: .highlight,
-          withProperties: nil)
-        a.contents = "MarginGraph-" + card.id.uuidString
-        a.color = palette(card.colorIndex).withAlphaComponent(0.65)
-        pdf.page(at: r.page)?.addAnnotation(a)
-        marks.append(a)
-      }
-      var emphasized = card.emphasisRects
-      if emphasized.isEmpty && !card.emphasisList.isEmpty {
-        let passage = EmphasisPassage(anchors: lines, pdf: pdf)
-        emphasized = card.emphasisList.flatMap { passage.lines(for: $0) }
-      }
-      var drawn = Set<HighlightRect>()
-      for line in emphasized where drawn.insert(line).inserted {
-        guard (0..<pdf.pageCount).contains(line.page), let page = pdf.page(at: line.page),
-              line.width > 0, line.height > 0, line.x.isFinite, line.y.isFinite,
-              (line.x + line.width).isFinite, (line.y + line.height).isFinite,
-              page.bounds(for: .mediaBox).intersects(line.bounds) else { continue }
-        let annotation = DottedLineAnnotation(line: line)
-        page.addAnnotation(annotation)
-        marks.append(annotation)
-        emphasisAnchors[line.page, default: []].append((card.id, line))
-      }
+      addMark(for: card, in: pdf, book: book)
     }
+  }
+
+  private func addMark(for card: NoteCard, in pdf: PDFDocument, book: Document) {
+    var lines = resolvedTextLines[card.id] ?? card.lines(in: pdf)
+    // Resolve once per annotation refresh, never during scrolling or
+    // SwiftUI layout. Keep the full crop as the tap target until edited.
+    var visible = lines
+    if !(card.highlightPicHash ?? "").isEmpty {
+      let text = HighlightPassage.imageTextLines(for: card, anchors: lines, in: view, book: book)
+      // A case-folded search hit or nearby endpoint is only a candidate.
+      // Require the actual readable selection to reproduce the stored text.
+      if card.highlightRects.isEmpty && card.excerptSegments.isEmpty { lines = text ?? [] }
+      resolvedTextLines[card.id] = text
+      visible = text ?? PDFHighlightResolver.expandBlockRectsIfNeeded(lines, in: pdf)
+    }
+    for r in lines { anchors[r.page, default: []].append((card.id, r.bounds, r.lassoPath)) }
+    for r in visible {
+      let a = r.lassoAnnotation() ?? PDFAnnotation(
+        bounds: r.bounds, forType: .highlight,
+        withProperties: nil)
+      a.contents = "MarginGraph-" + card.id.uuidString
+      a.color = palette(card.colorIndex).withAlphaComponent(0.65)
+      pdf.page(at: r.page)?.addAnnotation(a)
+      marks.append(a)
+    }
+    var emphasized = card.emphasisRects
+    if emphasized.isEmpty && !card.emphasisList.isEmpty {
+      let passage = EmphasisPassage(anchors: lines, pdf: pdf)
+      emphasized = card.emphasisList.flatMap { passage.lines(for: $0) }
+    }
+    var drawn = Set<HighlightRect>()
+    let emphasisKey = "MarginGraph-Emphasis-" + card.id.uuidString
+    for line in emphasized where drawn.insert(line).inserted {
+      guard (0..<pdf.pageCount).contains(line.page), let page = pdf.page(at: line.page),
+            line.width > 0, line.height > 0, line.x.isFinite, line.y.isFinite,
+            (line.x + line.width).isFinite, (line.y + line.height).isFinite,
+            page.bounds(for: .mediaBox).intersects(line.bounds) else { continue }
+      let annotation = DottedLineAnnotation(line: line)
+      annotation.contents = emphasisKey
+      page.addAnnotation(annotation)
+      marks.append(annotation)
+      emphasisAnchors[line.page, default: []].append((card.id, line))
+    }
+  }
+
+  /// Incrementally add or replace annotations for a single card so floating
+  /// toolbar actions (highlight, emphasize, merge, resize) respond instantly
+  /// without rebuilding every annotation in the document.
+  func updateMark(for card: NoteCard) {
+    guard let pdf = view.document, let book else { return }
+    let key = "MarginGraph-" + card.id.uuidString
+    let emphasisKey = "MarginGraph-Emphasis-" + card.id.uuidString
+    marks.removeAll { mark in
+      guard mark.contents == key || mark.contents == emphasisKey else { return false }
+      mark.page?.removeAnnotation(mark)
+      return true
+    }
+    for page in anchors.keys { anchors[page]?.removeAll { $0.id == card.id } }
+    for page in emphasisAnchors.keys { emphasisAnchors[page]?.removeAll { $0.id == card.id } }
+    resolvedTextLines.removeValue(forKey: card.id)
+    markedCards.removeAll { $0.id == card.id }
+    guard Database.bookHashesMatch(card.bookMD5 ?? "", book.md5) else { return }
+    markedCards.append(card)
+    addMark(for: card, in: pdf, book: book)
   }
   func recolor(_ id: UUID, index: Int) {
     let key = "MarginGraph-" + id.uuidString
@@ -4206,6 +4233,21 @@ struct Reader: View {
       }, onClose: onClose)
   }
 
+  private func applyLocalCardChange(_ updated: NoteCard) {
+    if let i = cards.firstIndex(where: { $0.id == updated.id }) {
+      cards[i] = updated
+    } else {
+      cards.append(updated)
+    }
+    let visible = bookOnly
+      ? pages.book.map { NoteCard.forBook($0.md5, in: cards) } ?? cards : cards
+    maps = MindMapLayers.Index(visible)
+    switchMap(layer)
+    textLines = NoteTextLinks.connections(in: visible)
+    pages.updateMark(for: updated)
+    publishNotebookChange()
+  }
+
   private func savedAction(_ highlight: SavedPDFHighlight, _ command: PDFSelectionCommand) {
     mapPosition.finishPresentation()
     guard highlight == savedHighlight, let pdf = pages.view.document else { return }
@@ -4253,7 +4295,7 @@ struct Reader: View {
           let edit = PDFSelectionEdit(use: use, before: card, after: updated)
           try edit.apply(in: db, forward: true)
           mapHistory.record(edit)
-          try refresh()
+          applyLocalCardChange(try db.getCard(id: card.id) ?? updated)
         }
         pdfToolbarID = nil
       case .excerpt, .reuse: break // Actions on a fresh text selection.
@@ -4266,7 +4308,11 @@ struct Reader: View {
     store.run {
       try edit.apply(in: db, forward: true)
       mapHistory.record(edit)
-      try refresh()
+      if let saved = try db.getCard(id: edit.before.id) {
+        applyLocalCardChange(saved)
+      } else {
+        try refresh()
+      }
     }
   }
 
@@ -4283,7 +4329,11 @@ struct Reader: View {
       try edit.apply(in: db, forward: true)
       mapHistory.record(edit)
       pages.view.clearSelection()
-      try refresh()
+      if let saved = try db.getCard(id: edit.card.id) {
+        applyLocalCardChange(saved)
+      } else {
+        try refresh()
+      }
       selected = edit.card.id
       locate(edit.card.id)
     }
@@ -4364,7 +4414,7 @@ struct Reader: View {
             let edit = PDFSelectionEdit(use: use, before: target, after: changed)
             try edit.apply(in: db, forward: true)
             mapHistory.record(edit)
-            try refresh()
+            applyLocalCardChange(try db.getCard(id: target.id) ?? changed)
             selected = target.id
             locate(target.id)
           }
@@ -4379,7 +4429,7 @@ struct Reader: View {
         mapHistory.record(creation)
         MobileFeedback.saved()
         pages.view.clearSelection()
-        try refresh()
+        applyLocalCardChange(creation.card)
         showSaved(creation.card)
       case .comment, .tag:
         editing = target ?? excerpt

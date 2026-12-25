@@ -334,11 +334,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   private func hasActiveSelectionGesture() -> Bool {
-    let roots: [UIView] = window?.windowScene?.windows ?? [pdf]
-    for root in roots {
-      if hasActiveSelectionGesture(in: root) { return true }
-    }
-    return false
+    hasActiveSelectionGesture(in: pdf)
   }
 
   private func hasActiveSelectionGesture(in view: UIView) -> Bool {
@@ -358,7 +354,8 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   private func handleTouchesMoved() {
-    guard !showingSaved, !selectionLines.isEmpty, !isAdjustingSelection else { return }
+    guard !showingSaved, !selectionLines.isEmpty, !isAdjustingSelection,
+          touchObserver.hasActiveTouches else { return }
     if hasActiveSelectionGesture() {
       isAdjustingSelection = true
       strip.isHidden = true
@@ -377,6 +374,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       snapTrailingPunctuationIfNeeded()
       (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
       setNeedsLayout()
+      layoutIfNeeded()
     } else {
       scheduleSelectionSettle()
     }
@@ -399,15 +397,16 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     settleTask?.cancel()
     settleTask = Task { @MainActor [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: 60_000_000)
+        try? await Task.sleep(nanoseconds: 20_000_000)
         guard !Task.isCancelled, let self else { return }
         let busy = self.handleAdjusting || self.touchObserver.hasActiveTouches || self.hasActiveSelectionGesture()
-        let quiet = ProcessInfo.processInfo.systemUptime - self.lastSelectionChangeTime >= 0.25
+        let quiet = ProcessInfo.processInfo.systemUptime - self.lastSelectionChangeTime >= 0.06
         if !busy && quiet {
           self.isAdjustingSelection = false
           self.snapTrailingPunctuationIfNeeded()
           (self.pdf as? NotebookPDFView)?.dismissSystemEditMenu()
           self.setNeedsLayout()
+          self.layoutIfNeeded()
           return
         }
       }
@@ -463,8 +462,6 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   @objc private func selectionChanged() {
     if isSnappingTrailingPunctuation { return }
     (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
-    let hadActiveTextSelection = !selectionLines.isEmpty
-    let previousLines = selectionLines
     let activeGesture = touchObserver.hasActiveTouches || hasActiveSelectionGesture()
     if activeGesture {
       isAdjustingSelection = true
@@ -479,11 +476,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       isAdjustingSelection = false
       return
     }
-    let selectionChangedWhileDragging = activeGesture
-      || touchObserver.hasActiveTouches
-      || hasActiveSelectionGesture()
-      || (hadActiveTextSelection && previousLines != selectionLines && !isFindMatch)
-    if selectionChangedWhileDragging {
+    if activeGesture || touchObserver.hasActiveTouches || hasActiveSelectionGesture() {
       lastSelectionChangeTime = ProcessInfo.processInfo.systemUptime
       isAdjustingSelection = true
       strip.isHidden = true
