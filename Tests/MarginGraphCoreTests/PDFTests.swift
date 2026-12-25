@@ -2863,5 +2863,98 @@ final class PDFTests: XCTestCase {
         XCTAssertTrue(view.areaOfInterest(for: nearEnd).contains(.textArea), "Trailing edge margin near period should activate text selection cursor")
         XCTAssertFalse(view.areaOfInterest(for: farMargin).contains(.textArea), "Far blank margin should remain non-text")
     }
+
+    func testSelectionStartAvoidsPrecedingPunctuationAndWhitespace() throws {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
+        let ctx = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        let nsGC = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsGC
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont(name: "Times New Roman", size: 16) ?? NSFont.systemFont(ofSize: 16)
+        ]
+        NSAttributedString(
+            string: "impersonal or threatening world. The longing to experience love.\nNext line continues here.",
+            attributes: attrs
+        ).draw(in: CGRect(x: 50, y: 600, width: 500, height: 150))
+        NSGraphicsContext.restoreGraphicsState()
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let doc = try XCTUnwrap(PDFDocument(data: data as Data))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let text = try XCTUnwrap(page.string) as NSString
+        let dotRange = text.range(of: ".")
+        let theRange = text.range(of: "The")
+        let loveRange = text.range(of: "love")
+        XCTAssertNotEqual(dotRange.location, NSNotFound)
+        XCTAssertNotEqual(theRange.location, NSNotFound)
+
+        let dotBounds = try XCTUnwrap(page.selection(for: dotRange)).bounds(for: page)
+        let theBounds = try XCTUnwrap(page.selection(for: theRange)).bounds(for: page)
+        let loveBounds = try XCTUnwrap(page.selection(for: loveRange)).bounds(for: page)
+        let y = theBounds.midY
+
+        let rightHalfOfDot = CGPoint(x: dotBounds.midX + 0.5, y: y)
+        let rightEdgeOfDot = CGPoint(x: dotBounds.maxX, y: y)
+        let insideSpace = CGPoint(x: (dotBounds.maxX + theBounds.minX) * 0.5, y: y)
+        let leftEdgeOfThe = CGPoint(x: theBounds.minX, y: y)
+        let insideThe = CGPoint(x: theBounds.minX + 2.0, y: y)
+
+        // Starting a drag right before "The" should anchor on "The", never "." or " " or the whole line.
+        for (label, pt) in [
+            ("rightHalfOfDot", rightHalfOfDot),
+            ("rightEdgeOfDot", rightEdgeOfDot),
+            ("insideSpace", insideSpace),
+            ("leftEdgeOfThe", leftEdgeOfThe),
+            ("insideThe", insideThe)
+        ] {
+            let startWord = PDFHighlightResolver.wordSelectionForDragStart(on: page, at: pt)
+            XCTAssertEqual(startWord?.string, "The", "drag start at \(label) should anchor to 'The'")
+        }
+
+        // Resolved forward selections starting past the period midpoint should omit "." and leading space.
+        let endPt = CGPoint(x: loveBounds.maxX, y: y)
+        for (label, pt) in [
+            ("rightHalfOfDot", rightHalfOfDot),
+            ("rightEdgeOfDot", rightEdgeOfDot),
+            ("insideSpace", insideSpace),
+            ("leftEdgeOfThe", leftEdgeOfThe)
+        ] {
+            let sel = try XCTUnwrap(PDFHighlightResolver.selection(
+                in: doc, startPage: 0, startPoint: pt, endPage: 0, endPoint: endPt
+            ))
+            let str = try XCTUnwrap(sel.string)
+            XCTAssertTrue(str.hasPrefix("The longing"), "selection at \(label) should start with 'The longing', got '\(str)'")
+        }
+
+        // Backward selection dragged from "love" back into the gap before "The" should also trim leading boundary.
+        let backward = try XCTUnwrap(PDFHighlightResolver.selection(
+            in: doc, startPage: 0, startPoint: endPt, endPage: 0, endPoint: rightEdgeOfDot
+        ))
+        XCTAssertTrue((backward.string ?? "").hasPrefix("The longing"), "backward selection got '\(backward.string ?? "")'")
+
+        // Explicitly starting at the left edge of "." preserves the intentional leading period.
+        let intentionalDot = try XCTUnwrap(PDFHighlightResolver.selection(
+            in: doc, startPage: 0, startPoint: CGPoint(x: dotBounds.minX, y: y), endPage: 0, endPoint: endPt
+        ))
+        XCTAssertTrue((intentionalDot.string ?? "").hasPrefix(". The longing"), "intentional dot start got '\(intentionalDot.string ?? "")'")
+
+        // Multiline selections trim leading ". " while preserving subsequent lines.
+        let nextLineRange = text.range(of: "continues")
+        let nextLineBounds = try XCTUnwrap(page.selection(for: nextLineRange)).bounds(for: page)
+        let multiline = try XCTUnwrap(PDFHighlightResolver.selection(
+            in: doc,
+            startPage: 0,
+            startPoint: rightHalfOfDot,
+            endPage: 0,
+            endPoint: CGPoint(x: nextLineBounds.maxX, y: nextLineBounds.midY)
+        ))
+        XCTAssertTrue((multiline.string ?? "").hasPrefix("The longing"), "multiline selection got '\(multiline.string ?? "")'")
+        XCTAssertEqual(multiline.selectionsByLine().count, 2, "multiline trimming must keep both lines")
+    }
 }
 

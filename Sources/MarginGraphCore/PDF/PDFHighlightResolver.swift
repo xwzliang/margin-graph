@@ -264,6 +264,159 @@ public enum PDFHighlightResolver {
         return point
     }
 
+    private static let trailingBoundaryPunctuation: Set<Character> = [
+        ".", ",", ";", ":", "!", "?",
+        "。", "，", "；", "：", "！", "？", "、",
+        ")", "）", "]", "】", "”", "’"
+    ]
+
+    /// Trims leading whitespace/newlines and any leading glyph (or narrow
+    /// trailing punctuation mark) whose position lies before `startPoint` so
+    /// selections started right before a word never pull in the preceding
+    /// space or period.
+    public static func trimmingLeadingBoundary(
+        _ selection: PDFSelection,
+        startPoint: CGPoint? = nil
+    ) -> PDFSelection {
+        guard let firstPage = selection.pages.first else { return selection }
+        let rangeCount = selection.numberOfTextRanges(on: firstPage)
+        guard rangeCount > 0 else { return selection }
+
+        let pageString = (firstPage.string ?? "") as NSString
+        let firstRange = selection.range(at: 0, on: firstPage)
+        guard firstRange.location != NSNotFound,
+              firstRange.length > 0,
+              NSMaxRange(firstRange) <= pageString.length else {
+            return selection
+        }
+
+        let endLoc = NSMaxRange(firstRange)
+        var loc = firstRange.location
+        while loc < endLoc {
+            let composed = pageString.rangeOfComposedCharacterSequence(at: loc)
+            guard NSMaxRange(composed) <= endLoc else { break }
+            let chStr = pageString.substring(with: composed)
+            if chStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                loc = NSMaxRange(composed)
+                continue
+            }
+            if let startPoint,
+               let charBounds = firstPage.selection(for: composed)?.bounds(for: firstPage),
+               !charBounds.isNull, !charBounds.isEmpty,
+               abs(charBounds.midY - startPoint.y) <= max(6.0, charBounds.height * 0.75) {
+                let isPastGlyph = charBounds.maxX <= startPoint.x + 0.1
+                let isPastTrailingPunct = chStr.count == 1
+                    && chStr.first.map { trailingBoundaryPunctuation.contains($0) } == true
+                    && charBounds.midX <= startPoint.x
+                if isPastGlyph || isPastTrailingPunct {
+                    loc = NSMaxRange(composed)
+                    continue
+                }
+            }
+            break
+        }
+
+        guard loc > firstRange.location else { return selection }
+
+        let hasRemainder = loc < endLoc || rangeCount > 1 || selection.pages.count > 1
+        guard hasRemainder else { return selection }
+
+        let rebuilt: PDFSelection
+        if loc < endLoc, let head = firstPage.selection(for: NSRange(location: loc, length: endLoc - loc))?.copy() as? PDFSelection {
+            rebuilt = head
+        } else {
+            rebuilt = PDFSelection(document: firstPage.document ?? PDFDocument())
+        }
+
+        for i in 1..<rangeCount {
+            let r = selection.range(at: i, on: firstPage)
+            if r.location != NSNotFound, r.length > 0, let part = firstPage.selection(for: r) {
+                rebuilt.add(part)
+            }
+        }
+        for page in selection.pages.dropFirst() {
+            let rc = selection.numberOfTextRanges(on: page)
+            for i in 0..<rc {
+                let r = selection.range(at: i, on: page)
+                if r.location != NSNotFound, r.length > 0, let part = page.selection(for: r) {
+                    rebuilt.add(part)
+                }
+            }
+        }
+
+        guard let text = rebuilt.string,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return selection
+        }
+        return rebuilt
+    }
+
+    /// Resolves the initial word selection for a drag starting at `pagePoint`.
+    /// When the pointer lands in whitespace, past a glyph's right edge, or on
+    /// the right half of trailing punctuation (such as `. ` before `The`), this
+    /// advances to the next non-whitespace character on the same line instead
+    /// of pulling in the preceding character or falling back to the whole line.
+    public static func wordSelectionForDragStart(
+        on page: PDFPage,
+        at pagePoint: CGPoint,
+        filter: (PDFSelection?) -> PDFSelection? = { $0 }
+    ) -> PDFSelection? {
+        let pageString = (page.string ?? "") as NSString
+        let idx = page.characterIndex(at: pagePoint)
+        if idx != NSNotFound, idx < pageString.length {
+            let baseRange = pageString.rangeOfComposedCharacterSequence(at: idx)
+            let baseStr = pageString.substring(with: baseRange)
+            let baseBounds = page.selection(for: baseRange)?.bounds(for: page) ?? page.characterBounds(at: idx)
+            let isWhitespace = baseStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let isPastGlyph = !baseBounds.isNull && !baseBounds.isEmpty
+                && abs(baseBounds.midY - pagePoint.y) <= max(6.0, baseBounds.height * 0.75)
+                && baseBounds.maxX <= pagePoint.x + 0.1
+            let isPastTrailingPunct = !baseBounds.isNull && !baseBounds.isEmpty
+                && baseStr.count == 1
+                && baseStr.first.map { trailingBoundaryPunctuation.contains($0) } == true
+                && baseBounds.midX <= pagePoint.x
+
+            if isWhitespace || isPastGlyph || isPastTrailingPunct {
+                var nextLoc = NSMaxRange(baseRange)
+                while nextLoc < pageString.length {
+                    let r = pageString.rangeOfComposedCharacterSequence(at: nextLoc)
+                    let s = pageString.substring(with: r)
+                    let b = page.selection(for: r)?.bounds(for: page) ?? page.characterBounds(at: nextLoc)
+                    guard !b.isNull, !b.isEmpty,
+                          abs(b.midY - baseBounds.midY) <= max(6.0, baseBounds.height * 0.65),
+                          b.minX >= baseBounds.minX - 1.0 else {
+                        break
+                    }
+                    if s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        nextLoc = NSMaxRange(r)
+                        continue
+                    }
+                    let anchor = CGPoint(x: b.midX, y: b.midY)
+                    if let word = filter(page.selectionForWord(at: anchor)),
+                       let ws = word.string,
+                       !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        return trimmingLeadingBoundary(word, startPoint: pagePoint)
+                    }
+                    if let charSel = filter(page.selection(for: r)),
+                       let cs = charSel.string,
+                       !cs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        return charSel
+                    }
+                    break
+                }
+            }
+        }
+
+        let direct: PDFSelection? = page.selectionForWord(at: pagePoint) ?? {
+            return idx != NSNotFound ? page.selection(for: NSRange(location: idx, length: 1)) : nil
+        }()
+        if let filtered = filter(direct),
+           let str = filtered.string, !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return trimmingLeadingBoundary(filtered, startPoint: pagePoint)
+        }
+        return nil
+    }
+
     public static func selection(
         in document: PDFDocument,
         startPage: Int,
@@ -287,7 +440,8 @@ public enum PDFHighlightResolver {
             }
             let pA = isForward ? clampedStart : clampedEnd
             let pB = isForward ? clampedEnd : clampedStart
-            return pStart.selection(from: pA, to: pB)
+            guard let raw = pStart.selection(from: pA, to: pB) else { return nil }
+            return trimmingLeadingBoundary(raw, startPoint: pA)
         }
 
         let forward = startPage < endPage
@@ -309,7 +463,7 @@ public enum PDFHighlightResolver {
         }
 
         guard let selFirst = firstPage.selection(from: clampedStart, to: endOfFirstPage),
-              let combined = selFirst.copy() as? PDFSelection else {
+              let combined = trimmingLeadingBoundary(selFirst, startPoint: clampedStart).copy() as? PDFSelection else {
             return nil
         }
 

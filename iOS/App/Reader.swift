@@ -78,7 +78,10 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     // Select Area follows the Mac reader's word anchor. Text Excerpt
     // retains the exact starting character for partial-word selections.
     if textTool == .list, let document = pdf.document,
-       let first = PDFHighlightResolver.lineRects(from: word, document: document).first {
+       let anchor = PDFHighlightResolver.wordSelectionForDragStart(
+         on: page, at: location, filter: { pdf.readableSelection($0) }
+       ) ?? Optional(word),
+       let first = PDFHighlightResolver.lineRects(from: anchor, document: document).first {
       return (page, first.handlePoint(start: true))
     }
     return (page, location)
@@ -115,6 +118,12 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
       selection = pdf.readableSelection(PDFHighlightResolver.selection(
         in: document, startPage: document.index(for: page), startPoint: start,
         endPage: document.index(for: end), endPoint: endPoint))
+    } else if pan.state == .ended {
+      let forward = document.index(for: page) < document.index(for: end)
+        || (page === end && (start.y > endPoint.y + 6 || (abs(start.y - endPoint.y) <= 6 && start.x <= endPoint.x)))
+      let startAnchor = forward ? start : endPoint
+      selection = pdf.readableSelection(document.selection(from: page, at: start, to: end, at: endPoint))
+        .map { PDFHighlightResolver.trimmingLeadingBoundary($0, startPoint: startAnchor) }
     } else {
       selection = pdf.readableSelection(document.selection(from: page, at: start, to: end, at: endPoint))
     }

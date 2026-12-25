@@ -2629,13 +2629,12 @@ public final class InteractivePDFView: PDFView {
     }
 
     private func selectionForDragStart(on page: PDFPage, at pagePoint: CGPoint) -> PDFSelection? {
-        let direct: PDFSelection? = page.selectionForWord(at: pagePoint) ?? {
-            let idx = page.characterIndex(at: pagePoint)
-            return idx != NSNotFound ? page.selection(for: NSRange(location: idx, length: 1)) : nil
-        }()
-        if let filtered = filteredSelection(direct),
-           let str = filtered.string, !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return filtered
+        if let resolved = PDFHighlightResolver.wordSelectionForDragStart(
+            on: page,
+            at: pagePoint,
+            filter: { self.filteredSelection($0) }
+        ) {
+            return resolved
         }
         guard let nearby = nearbyTextSelection(on: page, near: pagePoint) else { return nil }
         let lines = nearby.selectionsByLine()
@@ -2650,11 +2649,14 @@ public final class InteractivePDFView: PDFView {
         let b = closestLine.bounds(for: page)
         let inset = min(0.5, b.width * 0.25)
         let clamped = CGPoint(x: min(max(pagePoint.x, b.minX + inset), b.maxX - inset), y: b.midY)
-        if let word = filteredSelection(page.selectionForWord(at: clamped)),
-           let str = word.string, !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let word = PDFHighlightResolver.wordSelectionForDragStart(
+            on: page,
+            at: clamped,
+            filter: { self.filteredSelection($0) }
+        ) {
             return word
         }
-        return closestLine
+        return PDFHighlightResolver.trimmingLeadingBoundary(closestLine, startPoint: clamped)
     }
 
     private func triggerHoldSelection() {
@@ -2952,6 +2954,7 @@ public final class InteractivePDFView: PDFView {
                     let p2 = swapped ? handleDrag.startPage : handleDrag.endPage
                     let pt2 = swapped ? handleDrag.startPoint : handleDrag.endPoint
                     rawSel = filteredSelection(doc.selection(from: p1, at: pt1, to: p2, at: pt2))
+                        .map { PDFHighlightResolver.trimmingLeadingBoundary($0, startPoint: pt1) }
                 } else {
                     rawSel = nil
                 }
