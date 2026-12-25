@@ -292,39 +292,6 @@ public struct MarginNotePDFContainerView: View {
                     .buttonStyle(.plain)
                     .marginNoteTooltip("Search")
 
-                    // Table of Contents button
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            showTableOfContentsPopover.toggle()
-                            if showTableOfContentsPopover {
-                                showBookmarksPopover = false
-                                showTypographyPopover = false
-                                showMoreOptionsPopover = false
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "list.bullet.rectangle")
-                            .font(.system(size: 13, weight: showTableOfContentsPopover ? .semibold : .regular))
-                            .foregroundStyle(showTableOfContentsPopover ? MarginNoteTheme.Toolbar.selection : MarginNoteTheme.subtleInk)
-                            .frame(width: 24, height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(showTableOfContentsPopover ? MarginNoteTheme.Toolbar.selection.opacity(0.12) : Color.clear)
-                            )
-                            .enlargedHitTarget(width: MarginNoteTheme.Toolbar.utilityWidth, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Table of Contents")
-                    .marginNoteTooltip("Table of Contents")
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear.preference(
-                                key: PDFToolbarButtonFrameKey.self,
-                                value: ["toc": geo.frame(in: .named("PDFContainerSpace"))]
-                            )
-                        }
-                    )
-
                     if let onOpenBibliography {
                         DocumentBibliographyButton(action: onOpenBibliography)
                     }
@@ -413,6 +380,39 @@ public struct MarginNotePDFContainerView: View {
                             }
                         )
                     }
+
+                    // Table of Contents button
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            showTableOfContentsPopover.toggle()
+                            if showTableOfContentsPopover {
+                                showBookmarksPopover = false
+                                showTypographyPopover = false
+                                showMoreOptionsPopover = false
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "list.bullet.rectangle")
+                            .font(.system(size: 13, weight: showTableOfContentsPopover ? .semibold : .regular))
+                            .foregroundStyle(showTableOfContentsPopover ? MarginNoteTheme.Toolbar.selection : MarginNoteTheme.subtleInk)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(showTableOfContentsPopover ? MarginNoteTheme.Toolbar.selection.opacity(0.12) : Color.clear)
+                            )
+                            .enlargedHitTarget(width: MarginNoteTheme.Toolbar.utilityWidth, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Table of Contents")
+                    .marginNoteTooltip("Table of Contents")
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(
+                                key: PDFToolbarButtonFrameKey.self,
+                                value: ["toc": geo.frame(in: .named("PDFContainerSpace"))]
+                            )
+                        }
+                    )
 
                     // Toggle between Document Only (1-View) and Split View (2-View)
                     if let onSelectViewMode {
@@ -602,6 +602,8 @@ public struct MarginNotePDFContainerView: View {
                             showMoreOptionsPopover = false
                             lookupRequest = DictionaryLookupRequest(term: term, anchorFrame: shifted)
                         }
+                        dismissToolbarToken += 1
+                        onSelectCard?(nil)
                     },
                     dismissToolbarToken: dismissToolbarToken,
                     onPageClick: onPageClick,

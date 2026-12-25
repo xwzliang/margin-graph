@@ -3766,9 +3766,6 @@ struct Reader: View {
           PaneTool(title: "Find", icon: "magnifyingglass", width: tools.utility, style: .search, selected: search) {
             if search { closeFind() } else { search = true }
           }
-          PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: tools.utility, style: .contents,
-                   selected: paneMenu == .contents, action: openContents)
-            .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.contents: $0] }
           PaneTool(title: "Bibliography", icon: MarginNoteTheme.Toolbar.bibliographyIcon,
                    width: tools.utility, style: .bibliography) { bibliographyDocument = pages.book }
           let bookmarked = savedPages.contains(pages.page)
@@ -3786,6 +3783,9 @@ struct Reader: View {
                      selected: paneMenu == .appearance, action: openAppearance)
               .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.appearance: $0] }
           }
+          PaneTool(title: "Table of contents", icon: "list.bullet.rectangle", width: tools.utility, style: .contents,
+                   selected: paneMenu == .contents, action: openContents)
+            .anchorPreference(key: OptionsAnchor.self, value: .bounds) { [.contents: $0] }
         } else {
           if !tools.foldFind {
             PaneTool(title: "Find", icon: "magnifyingglass", width: tools.utility, style: .search, selected: search) {
@@ -4301,9 +4301,16 @@ struct Reader: View {
     let normalized = DictionaryTextNormalizer.normalize(text)
     guard !normalized.isEmpty else { return }
     let anchor = lookupAnchor(for: rects)
+    let activeSavedID = pdfToolbarID
     withAnimation(.easeInOut(duration: 0.14)) {
       pdfNoteMenu = nil
+      tappedEmphasis = nil
+      pdfToolbarID = nil
       lookupRequest = DictionaryLookupRequest(term: normalized, anchorFrame: anchor)
+    }
+    pages.view.clearSelection()
+    if let activeSavedID, selected == activeSavedID {
+      selected = nil
     }
   }
 
