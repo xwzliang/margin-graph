@@ -337,6 +337,22 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     }
   }
 
+  var isVisible: Bool { !isHidden }
+
+  func dismissImmediately() {
+    settleTask?.cancel()
+    settleTask = nil
+    isAdjustingSelection = false
+    strip.isHidden = true
+    pill.isHidden = true
+    isHidden = true
+    tint.path = nil
+    endpoints.path = nil
+    handles.setTargetBrackets(nil)
+    handles.update(nil)
+    reportToolbarFrame(nil)
+  }
+
   func setAdjustingSelection(_ adjusting: Bool) {
     handleAdjusting = adjusting
     if adjusting {

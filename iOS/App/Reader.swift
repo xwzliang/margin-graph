@@ -421,6 +421,7 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
       secondaryAction?(sender.location(in: sender.view))
     }
     private var tappingNote = false
+    private var hadToolbar = false
     var hasSavedHighlight = false
 
     // PDFKit can place its text edit menu across the tapped highlight,
@@ -441,6 +442,8 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
       if hit, touch.tapCount == 1 { anticipate?(touch.location(in: gesture.view)) }
       tappingNote = hit
       hadSelection = (gesture.view as? NotebookPDFView)?.hasTextSelection == true
+      let barVisible = (gesture.view?.superview as? ReaderPDFHost)?.selectionBar.isVisible == true
+      hadToolbar = hasSavedHighlight || hadSelection || barVisible
       return !hit || touch.tapCount == 1
     }
     func gestureRecognizer(_ gesture: UIGestureRecognizer,
@@ -462,7 +465,10 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
       _ gestureRecognizer: UIGestureRecognizer,
       shouldRequireFailureOf other: UIGestureRecognizer
     ) -> Bool {
-      gestureRecognizer === tap && !tappingNote && (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
+      // Do not wait for the double-tap failure timeout (~300ms) when dismissing
+      // an active selection or saved-highlight floating toolbar.
+      gestureRecognizer === tap && !tappingNote && !hadToolbar
+        && (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
     }
   }
 }
@@ -4146,6 +4152,7 @@ struct Reader: View {
           if selected != nil { return }
         }
         if pdfToolbarID != nil || (!documentOnly && (selected != nil || mapActions.toolbarID != nil)) {
+          (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
           pdfToolbarID = nil
           mapActions.toolbarID = nil
           selected = nil
@@ -4266,6 +4273,7 @@ struct Reader: View {
       case .research: if !edit.phrase.isEmpty { research(edit.phrase) }
       case .delete:
         saveEmphasis(edit)
+        (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
         tappedEmphasis = nil
         pdfToolbarID = nil
       default: break
@@ -4278,10 +4286,12 @@ struct Reader: View {
       case .copy: UIPasteboard.general.string = card.clipboardContent
       case .highlight(let index): mapAction(card.id, .color(index))
       case .edit, .comment, .tag:
+        (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
         pdfToolbarID = nil
         mapActions.toolbarID = nil
         editing = card
       case .splitView:
+        (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
         pdfToolbarID = nil
         selected = card.id
         revealSplit += 1
@@ -4295,6 +4305,7 @@ struct Reader: View {
         if let edit = PassageEmphasisEdit(card: card, phrase: highlight.text, selection: lines, pdf: pdf, removing: false) {
           saveEmphasis(edit)
         }
+        (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
         pdfToolbarID = nil
       case .asTitle, .addNote:
         let use: SelectionUse = command == .asTitle ? .title : .notes
@@ -4306,6 +4317,7 @@ struct Reader: View {
           mapHistory.record(edit)
           applyLocalCardChange(try db.getCard(id: card.id) ?? updated)
         }
+        (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
         pdfToolbarID = nil
       case .excerpt, .reuse: break // Actions on a fresh text selection.
       case .merge: break // Merge becomes available for a fresh PDF selection.
@@ -4361,6 +4373,7 @@ struct Reader: View {
     guard !normalized.isEmpty else { return }
     let anchor = lookupAnchor(for: rects)
     let activeSavedID = pdfToolbarID
+    (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
     withAnimation(.easeInOut(duration: 0.14)) {
       pdfNoteMenu = nil
       tappedEmphasis = nil
@@ -4375,6 +4388,7 @@ struct Reader: View {
 
   private func dismissLookupAndToolbar() {
     let activeSavedID = pdfToolbarID
+    (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
     withAnimation(.easeInOut(duration: 0.12)) {
       lookupRequest = nil
     }
