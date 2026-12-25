@@ -79,7 +79,7 @@ final class ReaderPDFHost: UIView, UIGestureRecognizerDelegate {
     // retains the exact starting character for partial-word selections.
     if textTool == .list, let document = pdf.document,
        let anchor = PDFHighlightResolver.wordSelectionForDragStart(
-         on: page, at: location, filter: { pdf.readableSelection($0) }
+         on: page, at: location, initialWord: word, filter: { pdf.readableSelection($0) }
        ) ?? Optional(word),
        let first = PDFHighlightResolver.lineRects(from: anchor, document: document).first {
       return (page, first.handlePoint(start: true))

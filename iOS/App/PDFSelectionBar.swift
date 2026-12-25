@@ -177,8 +177,22 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   private let endpoints = CAShapeLayer()
   private weak var documentScroll: UIScrollView?
   private var observations: [NSKeyValueObservation] = []
+  private struct CommandKey: Hashable {
+    let arrangement: PDFSelectionCommands.Arrangement
+    let showingSaved: Bool
+    let hasTarget: Bool
+    let canEmphasize: Bool
+    let selectedColor: Int?
+    let hasText: Bool
+    let deleteLabel: String
+    let documentOnly: Bool
+    let largeTargets: Bool
+    let hasNoteMenu: Bool
+  }
   private var buttons: UIView?
-  private var rows: [PDFSelectionCommands.Arrangement: UIView] = [:]
+  private var rows: [CommandKey: UIView] = [:]
+  private let maxCachedRows = 24
+  private var isSettingDragSelection = false
   private let inset = PDFPassageStyle.horizontalPadding - PDFPassageStyle.itemSpacing / 2
   private var hasSelectedCard = false
   private var canEmphasize = false
@@ -190,7 +204,6 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     didSet {
       guard oldValue != documentOnly else { return }
       strip.layer.cornerRadius = documentOnly ? 9 : PDFPassageStyle.radius
-      rows.removeAll()
       setNeedsLayout()
     }
   }
@@ -228,9 +241,15 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
           selection.pages.allSatisfy({ $0.document === document }) else { return }
     let lines = PDFHighlightResolver.lineRects(from: selection, document: document)
     guard !lines.isEmpty else { return }
-    reader.setCurrentSelection(selection, animate: false)
+    settleTask?.cancel()
+    settleTask = nil
+    isAdjustingSelection = false
     reader.draggedLines = lines
+    isSettingDragSelection = true
+    reader.setCurrentSelection(selection, animate: false)
+    isSettingDragSelection = false
     refreshSelection(force: false)
+    layoutIfNeeded()
   }
 
   init(pdf: PDFView, handles: HighlightHandles) {
@@ -371,7 +390,9 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       settleTask?.cancel()
       settleTask = nil
       isAdjustingSelection = false
-      snapTrailingPunctuationIfNeeded()
+      if !snapTrailingPunctuationIfNeeded() && !pageBounds.isEmpty {
+        updateButtons(force: false)
+      }
       (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
       setNeedsLayout()
       layoutIfNeeded()
@@ -380,17 +401,19 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     }
   }
 
-  private func snapTrailingPunctuationIfNeeded() {
+  @discardableResult
+  private func snapTrailingPunctuationIfNeeded() -> Bool {
     guard !showingSaved, draggedLines.isEmpty, !isFindMatch,
           let reader = pdf as? NotebookPDFView,
           let current = reader.readableSelection(reader.currentSelection),
           let extended = PDFHighlightResolver.includingTrailingSentencePunctuation(current) else {
-      return
+      return false
     }
     isSnappingTrailingPunctuation = true
     reader.setCurrentSelection(extended, animate: false)
     isSnappingTrailingPunctuation = false
     refreshSelection(force: false)
+    return true
   }
 
   private func scheduleSelectionSettle() {
@@ -400,10 +423,12 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
         try? await Task.sleep(nanoseconds: 20_000_000)
         guard !Task.isCancelled, let self else { return }
         let busy = self.handleAdjusting || self.touchObserver.hasActiveTouches || self.hasActiveSelectionGesture()
-        let quiet = ProcessInfo.processInfo.systemUptime - self.lastSelectionChangeTime >= 0.06
+        let quiet = ProcessInfo.processInfo.systemUptime - self.lastSelectionChangeTime >= 0.025
         if !busy && quiet {
           self.isAdjustingSelection = false
-          self.snapTrailingPunctuationIfNeeded()
+          if !self.snapTrailingPunctuationIfNeeded() && !self.pageBounds.isEmpty {
+            self.updateButtons(force: false)
+          }
           (self.pdf as? NotebookPDFView)?.dismissSystemEditMenu()
           self.setNeedsLayout()
           self.layoutIfNeeded()
@@ -460,8 +485,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   }
 
   @objc private func selectionChanged() {
-    if isSnappingTrailingPunctuation { return }
-    (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
+    if isSnappingTrailingPunctuation || isSettingDragSelection { return }
     let activeGesture = touchObserver.hasActiveTouches || hasActiveSelectionGesture()
     if activeGesture {
       isAdjustingSelection = true
@@ -476,12 +500,9 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       isAdjustingSelection = false
       return
     }
-    if activeGesture || touchObserver.hasActiveTouches || hasActiveSelectionGesture() {
+    (pdf as? NotebookPDFView)?.dismissSystemEditMenu()
+    if activeGesture {
       lastSelectionChangeTime = ProcessInfo.processInfo.systemUptime
-      isAdjustingSelection = true
-      strip.isHidden = true
-      pill.isHidden = true
-      reportToolbarFrame(nil)
       scheduleSelectionSettle()
     }
   }
@@ -527,31 +548,49 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
     strip.accessibilityIdentifier = showingSaved
       ? (saved?.emphasis == nil ? "Saved PDF highlight actions" : "PDF emphasis actions")
       : "PDF selection actions"
-    updateButtons(force: force || wasSaved != showingSaved)
+    if !isAdjustingSelection {
+      updateButtons(force: force || wasSaved != showingSaved)
+    }
     if resetScroll || !showingSaved || !wasSaved { strip.contentOffset = .zero }
     setNeedsLayout()
     isHidden = false
   }
 
   @objc private func accessibilityChanged() {
+    rows.removeAll()
     if !pageBounds.isEmpty { updateButtons(force: true) }
   }
 
   private func updateButtons(force: Bool) {
     let emphasis = showingSaved || covers?(selectionLines) == true
-    guard force || rows.isEmpty || canEmphasize != emphasis else { return }
+    guard force || buttons == nil || canEmphasize != emphasis else { return }
     canEmphasize = emphasis
-    rows.removeAll()
     setNeedsLayout()
   }
 
-  // Measure only the arrangements needed for this selection. Scrolling the
-  // PDF can change which side has room without changing any of the actions.
+  // Measure and cache command rows by state key. Closures read live selection
+  // and saved-highlight state at tap time so switching highlights, colors, or
+  // panes avoids rebuilding UIHostingConfiguration synchronously.
   private func controls(_ arrangement: PDFSelectionCommands.Arrangement) -> UIView {
-    if let view = rows[arrangement] { return view }
     let emphasis = canEmphasize
     let largeTargets = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
       || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning || UIAccessibility.isAssistiveTouchRunning
+    let isEmphasis = showingSaved && saved?.emphasis != nil
+    let key = CommandKey(
+      arrangement: arrangement,
+      showingSaved: showingSaved,
+      hasTarget: hasSelectedCard || emphasis,
+      canEmphasize: emphasis,
+      selectedColor: showingSaved ? saved?.card.colorIndex : nil,
+      hasText: !showingSaved || saved?.text.isEmpty == false,
+      deleteLabel: saved?.deleteLabel ?? "Delete Note",
+      documentOnly: documentOnly,
+      largeTargets: largeTargets,
+      hasNoteMenu: showingSaved && noteMenu != nil
+    )
+    if !isEmphasis, let cached = rows[key] {
+      return cached
+    }
     let view = UIHostingConfiguration {
       if showingSaved, let saved, let mark = saved.emphasis {
         PDFEmphasisCommands(phrase: mark.phrase,
@@ -560,23 +599,26 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
                             delete: { [weak self] in self?.savedAction?(saved, .delete) },
                             documentOnly: documentOnly)
       } else {
-        PDFSelectionCommands(hasTarget: hasSelectedCard || emphasis, canEmphasize: emphasis,
-          selectedColor: showingSaved ? saved?.card.colorIndex : nil, hasText: !showingSaved || saved?.text.isEmpty == false,
-          deleteLabel: saved?.deleteLabel ?? "Delete Note", arrangement: arrangement, largeTargets: largeTargets,
+        PDFSelectionCommands(hasTarget: key.hasTarget, canEmphasize: key.canEmphasize,
+          selectedColor: key.selectedColor, hasText: key.hasText,
+          deleteLabel: key.deleteLabel, arrangement: arrangement, largeTargets: largeTargets,
           documentOnly: documentOnly,
-          showNoteMenu: showingSaved ? { [weak self] in
-            guard let self, showingSaved, let saved else { return }
-            noteMenu?(saved, CGPoint(x: strip.frame.maxX, y: strip.frame.midY))
+          showNoteMenu: key.hasNoteMenu ? { [weak self] in
+            guard let self, self.showingSaved, let saved = self.saved else { return }
+            self.noteMenu?(saved, CGPoint(x: self.strip.frame.maxX, y: self.strip.frame.midY))
           } : nil) { [weak self] action in
           guard let self else { return }
-          if showingSaved, let saved { savedAction?(saved, action) }
-          else { perform?(action) }
+          if self.showingSaved, let saved = self.saved { self.savedAction?(saved, action) }
+          else { self.perform?(action) }
         }
       }
     }.margins(.all, 0).makeContentView()
     let size = view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
     view.frame = CGRect(origin: CGPoint(x: inset, y: 0), size: size)
-    rows[arrangement] = view
+    if !isEmphasis {
+      if rows.count >= maxCachedRows { rows.removeAll() }
+      rows[key] = view
+    }
     return view
   }
 

@@ -279,6 +279,19 @@ public enum PDFHighlightResolver {
         startPoint: CGPoint? = nil
     ) -> PDFSelection {
         guard let firstPage = selection.pages.first else { return selection }
+        let rawText = selection.string ?? ""
+        guard let firstChar = rawText.first else { return selection }
+        let startsWithWhitespace = firstChar.isWhitespace || firstChar.isNewline
+        let startsWithTrailingPunct = trailingBoundaryPunctuation.contains(firstChar)
+        if !startsWithWhitespace && !startsWithTrailingPunct {
+            guard let startPoint else { return selection }
+            if let firstLine = selection.selectionsByLine().first {
+                let lb = firstLine.bounds(for: firstPage)
+                if !lb.isNull, !lb.isEmpty, lb.minX > startPoint.x + 0.1 {
+                    return selection
+                }
+            }
+        }
         let rangeCount = selection.numberOfTextRanges(on: firstPage)
         guard rangeCount > 0 else { return selection }
 
@@ -362,11 +375,18 @@ public enum PDFHighlightResolver {
     public static func wordSelectionForDragStart(
         on page: PDFPage,
         at pagePoint: CGPoint,
+        initialWord: PDFSelection? = nil,
         filter: (PDFSelection?) -> PDFSelection? = { $0 }
     ) -> PDFSelection? {
-        guard let direct = page.selectionForWord(at: pagePoint),
-              let filteredDirect = filter(direct) else {
-            return nil
+        let filteredDirect: PDFSelection
+        if let initialWord {
+            filteredDirect = initialWord
+        } else {
+            guard let direct = page.selectionForWord(at: pagePoint),
+                  let filtered = filter(direct) else {
+                return nil
+            }
+            filteredDirect = filtered
         }
 
         let directStr = filteredDirect.string ?? ""
