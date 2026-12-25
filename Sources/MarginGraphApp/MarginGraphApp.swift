@@ -4608,7 +4608,6 @@ struct StudyWorkspaceView: View {
             let onReplacePDF: (() -> Void)? = model.activeDocument?.supportsPDFReplacement == true
                 ? { model.chooseReplacementPDF() }
                 : nil
-            let isSplit = model.workspaceMode == .splitView || model.workspaceMode == .threeView
             MarginNotePDFContainerView(
                 manager: manager,
                 history: model.readingHistory,
@@ -4618,9 +4617,9 @@ struct StudyWorkspaceView: View {
                 jumpTarget: model.jumpTarget,
                 studyDocuments: model.studyDocuments,
                 activeDocument: model.activeDocument,
-                showsDocumentTabBar: !model.studyDocuments.isEmpty && (!isSplit || showsSplitDocumentTabs),
+                showsDocumentTabBar: !model.studyDocuments.isEmpty && showsSplitDocumentTabs,
                 isDocumentTabBarVisible: showsSplitDocumentTabs,
-                onToggleDocumentTabBar: isSplit && !model.studyDocuments.isEmpty ? {
+                onToggleDocumentTabBar: !model.studyDocuments.isEmpty ? {
                     showsSplitDocumentTabs.toggle()
                 } : nil,
                 showsReaderControls: showsReaderControls,

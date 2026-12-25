@@ -117,11 +117,11 @@ public struct DocumentTabBarView: View {
             }
         }
         .frame(height: MarginNoteTheme.documentTabHeight)
-        .background(MarginNoteTheme.control)
+        .background(MarginNoteTheme.documentTabBarBackground)
         .overlay(
             Rectangle()
                 .frame(height: 0.5)
-                .foregroundStyle(Color(white: 0.82)),
+                .foregroundStyle(MarginNoteTheme.separatorColor),
             alignment: .bottom
         )
     }
@@ -189,7 +189,7 @@ public struct DocumentTabBarView: View {
                 bottomTrailingRadius: 0,
                 topTrailingRadius: 5
             )
-            .stroke(isActive ? Color(white: 0.82) : Color.clear, lineWidth: 0.5)
+            .stroke(isActive ? MarginNoteTheme.separatorColor : Color.clear, lineWidth: 0.5)
         )
         .contentShape(Rectangle())
         .onTapGesture {

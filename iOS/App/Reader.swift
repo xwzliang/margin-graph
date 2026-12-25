@@ -2236,7 +2236,7 @@ struct Reader: View {
         if search && pages.view.document != nil {
           findBar.padding(.leading, barLeading).padding(.trailing, barTrailing)
         }
-        if showControls && !books.isEmpty && (!layout.both || showsSplitDocumentTabs) {
+        if showControls && !books.isEmpty && showsSplitDocumentTabs {
           documentTabs.disabled(ink != nil)
             .padding(.leading, barLeading).padding(.trailing, barTrailing)
         }
@@ -3452,7 +3452,7 @@ struct Reader: View {
         currentViewMode: layout.viewMode,
         onSelectViewMode: { performStudyAction(.mode($0), layout: layout) },
         showsDocumentTabs: showsSplitDocumentTabs,
-        onToggleDocumentTabs: layout.both && !books.isEmpty ? {
+        onToggleDocumentTabs: !books.isEmpty ? {
           options = nil
           showsSplitDocumentTabs.toggle()
         } : nil)
@@ -3994,8 +3994,12 @@ struct Reader: View {
       tabRow(DocumentTabLayout(width: geometry.size.width, count: books.count))
     }
     .frame(height: tabHeight)
-    .background(scheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color(white: 0.93))
-    .overlay(alignment: .bottom) { Divider() }
+    .background(MarginNoteTheme.documentTabBarBackground)
+    .overlay(alignment: .bottom) {
+      Rectangle()
+        .fill(MarginNoteTheme.separatorColor)
+        .frame(height: 0.5)
+    }
     .anchorPreference(key: DocumentTabBottom.self, value: .bottom) { $0 }
   }
 
@@ -4058,7 +4062,7 @@ struct Reader: View {
                   shape.fill(MarginNoteTheme.documentPaper)
                     .overlay(alignment: .top) { Color.accentColor.frame(height: 2) }
                     .clipShape(shape)
-                    .overlay(shape.strokeBorder(Color.secondary.opacity(0.35), lineWidth: 0.5))
+                    .overlay(shape.strokeBorder(MarginNoteTheme.separatorColor, lineWidth: 0.5))
                 }
               }
               .id(book.id)

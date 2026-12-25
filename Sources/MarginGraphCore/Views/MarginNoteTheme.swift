@@ -58,6 +58,7 @@ public struct MarginNoteTheme {
     public static let shelfBackground = adaptive(0xFAF6EE, 0x222120)
     public static let canvasBackground = adaptive(0xEDE8DC, 0x1F1F1D)
     public static let headerBarBackground = adaptive(0xFAF6EE, 0x282725)
+    public static let documentTabBarBackground = adaptive(0xEFEAE0, 0x262421)
     public static let separatorColor = adaptive(0xE0D9C9, 0x504C45)
     public static let documentPaperHex: UInt32 = 0xF8F2E2
     public static let documentPaper = adaptive(0xF8F2E2, 0x2E2C29)
