@@ -223,6 +223,7 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
   private var isAdjustingSelection = false
   private var handleAdjusting = false
   private var suppressToolbarForCurrentTouch = false
+  private var isClearingSuppressedSelection = false
   private var isSnappingTrailingPunctuation = false
   private var lastSelectionChangeTime: TimeInterval = 0
   private var settleTask: Task<Void, Never>?
@@ -525,6 +526,11 @@ private final class SelectionTouchObserver: UIGestureRecognizer, UIGestureRecogn
       pill.isHidden = true
       isHidden = true
       reportToolbarFrame(nil)
+      if !isClearingSuppressedSelection, let reader = pdf as? NotebookPDFView, reader.currentSelection != nil {
+        isClearingSuppressedSelection = true
+        reader.clearSelectionImmediately()
+        isClearingSuppressedSelection = false
+      }
       return
     }
     let activeGesture = touchObserver.hasActiveTouches || hasActiveSelectionGesture()

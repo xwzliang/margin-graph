@@ -442,7 +442,8 @@ private struct ReaderPDFPaperSurface: UIViewRepresentable {
       guard !term.isEmpty else { return }
       let rects = PDFHighlightResolver.lineRects(from: word, document: document)
       (pdf.superview as? ReaderPDFHost)?.selectionBar.suppressCurrentTouch()
-      pdf.clearSelection()
+      pdf.cancelActiveSelectionGestures(except: sender)
+      pdf.clearSelectionImmediately()
       UIImpactFeedbackGenerator(style: .light).impactOccurred()
       longPressLookup?(term, rects)
     }
@@ -773,6 +774,35 @@ struct PDFNoteHit {
     if hadDragged && currentSelection == nil {
       NotificationCenter.default.post(name: .PDFViewSelectionChanged, object: self)
     }
+  }
+
+  func clearSelectionImmediately() {
+    let hadDragged = !draggedLines.isEmpty
+    draggedLines = []
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    UIView.performWithoutAnimation {
+      setCurrentSelection(nil, animate: false)
+    }
+    CATransaction.commit()
+    if hadDragged && currentSelection == nil {
+      NotificationCenter.default.post(name: .PDFViewSelectionChanged, object: self)
+    }
+  }
+
+  func cancelActiveSelectionGestures(except excluded: UIGestureRecognizer) {
+    func cancel(in view: UIView) {
+      for recognizer in view.gestureRecognizers ?? [] {
+        guard recognizer !== excluded,
+              recognizer.state == .began || recognizer.state == .changed else { continue }
+        if recognizer is UIPinchGestureRecognizer { continue }
+        if let scroll = view as? UIScrollView, recognizer === scroll.panGestureRecognizer { continue }
+        recognizer.isEnabled = false
+        recognizer.isEnabled = true
+      }
+      for subview in view.subviews { cancel(in: subview) }
+    }
+    cancel(in: self)
   }
 
   func updatePageSeparators() {
@@ -4412,13 +4442,13 @@ struct Reader: View {
     let anchor = lookupAnchor(for: rects)
     let activeSavedID = pdfToolbarID
     (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
+    pages.view.clearSelectionImmediately()
     withAnimation(.easeInOut(duration: 0.14)) {
       pdfNoteMenu = nil
       tappedEmphasis = nil
       pdfToolbarID = nil
       lookupRequest = DictionaryLookupRequest(term: normalized, anchorFrame: anchor)
     }
-    pages.view.clearSelection()
     if let activeSavedID, selected == activeSavedID {
       selected = nil
     }
@@ -4427,12 +4457,12 @@ struct Reader: View {
   private func dismissLookupAndToolbar() {
     let activeSavedID = pdfToolbarID
     (pages.view.superview as? ReaderPDFHost)?.selectionBar.dismissImmediately()
+    pages.view.clearSelectionImmediately()
     withAnimation(.easeInOut(duration: 0.12)) {
       lookupRequest = nil
     }
     tappedEmphasis = nil
     pdfToolbarID = nil
-    pages.view.clearSelection()
     if let activeSavedID, selected == activeSavedID {
       selected = nil
     }
