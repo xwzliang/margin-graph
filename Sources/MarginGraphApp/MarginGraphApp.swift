@@ -931,6 +931,7 @@ final class AppModel: ObservableObject {
     }
 
     private var pendingShelfDelete: Task<Void, Never>?
+    private var pendingCardWrite: Task<Void, Never>?
 
     func deleteDocument(_ document: Document) {
         deleteShelfItemsInBackground(documents: [document], folders: [], afterLocalDelete: {})
@@ -3260,14 +3261,63 @@ final class AppModel: ObservableObject {
     }
 
     func updateCard(_ card: NoteCard) {
-        if let oldCard = try? database.getCard(id: card.id) {
+        let existing = mindMapCards.first(where: { $0.id == card.id })
+        if let oldCard = existing {
             registerCardUndo(oldCard: oldCard, newCard: card, actionName: "Edit Card")
         }
-        try? database.updateCard(card)
-        reloadStudySet()
+
+        // Update in-memory state immediately so closing CardEditorSheet on Return
+        // never blocks the main thread on SQLite/SMB writes or a full notebook reload.
+        if let index = mindMapCards.firstIndex(where: { $0.id == card.id }) {
+            mindMapCards[index] = card
+        }
+        if let index = dueFlashcards.firstIndex(where: { $0.id == card.id }) {
+            dueFlashcards[index] = card
+        }
+        if let index = documentCards.firstIndex(where: { $0.id == card.id }) {
+            documentCards[index] = card
+        }
         selectedCardID = card.id
         activeToolbarOwner = .mindMap
-        objectWillChange.send()
+
+        let db = self.database
+        let topicID = card.topicId
+        let prior = pendingCardWrite
+        let needsTagRefresh = existing == nil || existing?.tags != card.tags
+
+        pendingCardWrite = Task { [weak self] in
+            await prior?.value
+            let worker = Task.detached(priority: .userInitiated) { () -> (old: NoteCard?, error: Error?, dueIDs: Set<UUID>?) in
+                let fetchedOld = existing == nil ? (try? db.getCard(id: card.id)) : nil
+                do {
+                    try db.updateCard(card)
+                } catch {
+                    return (fetchedOld, error, nil)
+                }
+                let dueIDs = needsTagRefresh ? (try? db.dueCardIDsForTopic(id: topicID)) : nil
+                return (fetchedOld, nil, dueIDs)
+            }
+            let outcome = await worker.value
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db else { return }
+                if let error = outcome.error {
+                    if let rollback = existing ?? outcome.old {
+                        if let i = self.mindMapCards.firstIndex(where: { $0.id == card.id }) { self.mindMapCards[i] = rollback }
+                        if let i = self.dueFlashcards.firstIndex(where: { $0.id == card.id }) { self.dueFlashcards[i] = rollback }
+                        if let i = self.documentCards.firstIndex(where: { $0.id == card.id }) { self.documentCards[i] = rollback }
+                    }
+                    NSAlert(error: error).runModal()
+                    return
+                }
+                if existing == nil, let oldCard = outcome.old {
+                    self.registerCardUndo(oldCard: oldCard, newCard: card, actionName: "Edit Card")
+                }
+                if let dueIDs = outcome.dueIDs, self.selectedTopicID == topicID {
+                    self.dueFlashcards = self.mindMapCards.filter { dueIDs.contains($0.id) }
+                    self.reloadLibraryInBackground()
+                }
+            }
+        }
     }
 
     func createChildCard(under parentID: UUID) {
@@ -3327,14 +3377,12 @@ final class AppModel: ObservableObject {
         var newCard = draft
         newCard.title = NoteAbstractValidator.normalizeCardTitle(draft.title)
         guard NoteAbstractValidator.validateMindMapCardTitle(newCard.title, hasExcerpt: newCard.hasExcerptContent).isValid else { return }
-        newCard.topicId = ensureTopic().id
-        do {
-            try database.insertCard(newCard)
-        } catch {
-            NSAlert(error: error).runModal()
-            return
-        }
+        newCard.topicId = selectedTopicID ?? ensureTopic().id
         let newID = newCard.id
+        let topicID = newCard.topicId
+        let savedCard = newCard
+
+        mindMapCards.append(savedCard)
         undoManager.registerUndo(withTarget: self) { target in
             MainActor.assumeIsolated {
                 target.delete(cardID: newID)
@@ -3343,8 +3391,35 @@ final class AppModel: ObservableObject {
         undoManager.setActionName("Create Note")
         selectedCardID = newID
         activeToolbarOwner = .mindMap
-        reloadStudySet()
-        objectWillChange.send()
+
+        let db = self.database
+        let prior = pendingCardWrite
+        pendingCardWrite = Task { [weak self] in
+            await prior?.value
+            let worker = Task.detached(priority: .userInitiated) { () -> (Error?, Set<UUID>?) in
+                do {
+                    try db.insertCard(savedCard)
+                } catch {
+                    return (error, nil)
+                }
+                let dueIDs = try? db.dueCardIDsForTopic(id: topicID)
+                return (nil, dueIDs)
+            }
+            let (error, dueIDs) = await worker.value
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db else { return }
+                if let error {
+                    self.mindMapCards.removeAll { $0.id == newID }
+                    self.dueFlashcards.removeAll { $0.id == newID }
+                    NSAlert(error: error).runModal()
+                    return
+                }
+                if let dueIDs, self.selectedTopicID == topicID {
+                    self.dueFlashcards = self.mindMapCards.filter { dueIDs.contains($0.id) }
+                }
+                self.reloadLibraryInBackground()
+            }
+        }
     }
 
     func updateCardTitle(cardID: UUID, title: String) {
