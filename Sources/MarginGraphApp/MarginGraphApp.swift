@@ -2573,17 +2573,106 @@ final class AppModel: ObservableObject {
 
     func attachExistingDocument(_ document: Document) {
         guard let topicID = selectedTopicID else { return }
-        try? database.addDocument(to: topicID, md5: document.md5)
-        reloadLibrary()
-        reloadStudySet()
+        let db = self.database
+        let previousStudyDocuments = studyDocuments
+        let previousTopic = topics.first(where: { $0.id == topicID })
+        if !studyDocuments.contains(where: { Database.bookHashesMatch($0.md5, document.md5) }) {
+            studyDocuments.append(document)
+        }
+        if let i = topics.firstIndex(where: { $0.id == topicID }),
+           !topics[i].bookMD5List.contains(where: { Database.bookHashesMatch($0, document.md5) }) {
+            topics[i].bookMD5List.append(document.md5)
+            topics[i].updatedAt = Date()
+        }
         switchToDocument(document)
+
+        let prior = pendingCardWrite
+        pendingCardWrite = Task { [weak self] in
+            await prior?.value
+            let error: Error? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try db.addDocument(to: topicID, md5: document.md5)
+                    return nil
+                } catch {
+                    return error
+                }
+            }.value
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db else { return }
+                if let error {
+                    if self.selectedTopicID == topicID {
+                        self.studyDocuments = previousStudyDocuments
+                        if let previousTopic, let i = self.topics.firstIndex(where: { $0.id == topicID }) {
+                            self.topics[i] = previousTopic
+                        }
+                    }
+                    self.databaseErrorMessage = error.localizedDescription
+                } else {
+                    self.reloadLibraryInBackground()
+                }
+            }
+        }
     }
 
     func detachDocument(_ document: Document) {
         guard let topicID = selectedTopicID else { return }
-        try? database.removeDocument(from: topicID, md5: document.md5)
-        reloadLibrary()
-        reloadStudySet()
+        let db = self.database
+        let previousStudyDocuments = studyDocuments
+        let previousTopic = topics.first(where: { $0.id == topicID })
+        let previousActive = activeDocument
+        let previousManager = manager
+        let previousDocumentCards = documentCards
+
+        studyDocuments.removeAll { Database.bookHashesMatch($0.md5, document.md5) }
+        if let i = topics.firstIndex(where: { $0.id == topicID }) {
+            topics[i].bookMD5List.removeAll { Database.bookHashesMatch($0, document.md5) }
+            if let last = topics[i].lastDocumentMD5, Database.bookHashesMatch(last, document.md5) {
+                topics[i].lastDocumentMD5 = nil
+            }
+            topics[i].updatedAt = Date()
+        }
+        if let active = activeDocument, Database.bookHashesMatch(active.md5, document.md5) {
+            if let lastMD5 = selectedTopic?.lastDocumentMD5,
+               let lastDoc = studyDocuments.first(where: { $0.md5 == lastMD5 }) {
+                switchToDocument(lastDoc)
+            } else if let first = studyDocuments.first {
+                switchToDocument(first)
+            } else {
+                activeDocument = nil
+                manager = nil
+                documentCards = []
+            }
+        }
+
+        let prior = pendingCardWrite
+        pendingCardWrite = Task { [weak self] in
+            await prior?.value
+            let error: Error? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try db.removeDocument(from: topicID, md5: document.md5)
+                    return nil
+                } catch {
+                    return error
+                }
+            }.value
+            await MainActor.run { [weak self] in
+                guard let self, self.database === db else { return }
+                if let error {
+                    if self.selectedTopicID == topicID {
+                        self.studyDocuments = previousStudyDocuments
+                        if let previousTopic, let i = self.topics.firstIndex(where: { $0.id == topicID }) {
+                            self.topics[i] = previousTopic
+                        }
+                        self.activeDocument = previousActive
+                        self.manager = previousManager
+                        self.documentCards = previousDocumentCards
+                    }
+                    self.databaseErrorMessage = error.localizedDescription
+                } else {
+                    self.reloadLibraryInBackground()
+                }
+            }
+        }
     }
 
     func createExcerpt(_ excerpt: PDFExcerpt, colorIndex: Int = 0) {
