@@ -78,6 +78,23 @@ final class StudySetTests: XCTestCase {
         XCTAssertFalse(Database.bookHashesMatch("", "abcdef"))
     }
 
+    func testPreferredTopicIgnoresStaleLastDocumentOnPopulatedNotebook() throws {
+        let database = try Database(inMemory: true)
+        let screenplay = Document(title: "Screenplay", filePath: "/tmp/screenplay.pdf", md5: "screenplay-md5", totalPages: 100)
+        let character = Document(title: "The Art of Character", filePath: "/tmp/character.pdf", md5: "character-md5", totalPages: 100)
+        let topic = Topic(title: "Screenplay", bookMD5List: [screenplay.md5], lastDocumentMD5: character.md5)
+        let emptyTopic = Topic(title: "Empty", bookMD5List: [], lastDocumentMD5: character.md5)
+        try database.insertDocument(screenplay)
+        try database.insertDocument(character)
+        try database.insertTopic(topic)
+        try database.insertTopic(emptyTopic)
+
+        // A populated notebook's stale lastDocumentMD5 must never hijack an unrelated book.
+        XCTAssertNil(try database.preferredTopic(for: character, topics: [topic]))
+        // When bookMD5List is empty, lastDocumentMD5 recovery still resolves the topic.
+        XCTAssertEqual(try database.preferredTopic(for: character, topics: [topic, emptyTopic])?.id, emptyTopic.id)
+    }
+
     func testMarkdownExporterHierarchyAndContent() {
         let topic = Topic(title: "Physics")
         let relationID = UUID()

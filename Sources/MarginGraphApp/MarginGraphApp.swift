@@ -2067,11 +2067,14 @@ final class AppModel: ObservableObject {
 
         if attachToTopic, let topicID = selectedTopicID {
             try? database.addDocument(to: topicID, md5: document.md5)
+            reloadLibrary()
+            reloadStudySet()
+            switchToDocument(document, prepared: loadedPDFManager)
+        } else {
+            // Standalone imports from the shelf/sidebar must not switch into or
+            // record a visit against whichever unrelated notebook was last open.
+            reloadLibrary()
         }
-
-        reloadLibrary()
-        reloadStudySet()
-        switchToDocument(document, prepared: loadedPDFManager)
 
         if let pdfDoc = loadedPDFManager?.document {
             if isNewDocument && !handledHighlightImportMD5s.contains(document.md5) {
@@ -2422,7 +2425,9 @@ final class AppModel: ObservableObject {
 
     private nonisolated static func saveDocumentVisit(_ document: Document, topicID: UUID?, at date: Date, in database: Database) throws {
         try database.updateDocumentLastVisited(id: document.id, date: date)
-        if let topicID {
+        if let topicID,
+           let topic = try database.getTopic(id: topicID),
+           topic.bookMD5List.contains(where: { Database.bookHashesMatch($0, document.md5) }) {
             try database.updateTopicUpdatedAt(id: topicID, date: date)
             try database.updateTopicLastDocument(id: topicID, md5: document.md5)
         }
@@ -2432,8 +2437,15 @@ final class AppModel: ObservableObject {
     // Keep the loaded library snapshot current without scanning the network database.
     private func recordDocumentVisit(_ document: Document) {
         let now = Date()
+        let matchingTopicID: UUID? = selectedTopicID.flatMap { id in
+            guard let topic = topics.first(where: { $0.id == id }),
+                  topic.bookMD5List.contains(where: { Database.bookHashesMatch($0, document.md5) }) else {
+                return nil
+            }
+            return id
+        }
         try? database.transaction {
-            try Self.saveDocumentVisit(document, topicID: selectedTopicID, at: now, in: database)
+            try Self.saveDocumentVisit(document, topicID: matchingTopicID, at: now, in: database)
         }
         if let index = documents.firstIndex(where: { $0.id == document.id }) {
             documents[index].lastVisited = now
@@ -2442,7 +2454,7 @@ final class AppModel: ObservableObject {
             studyDocuments[index].lastVisited = now
         }
         activeDocument?.lastVisited = now
-        if let index = topics.firstIndex(where: { $0.id == selectedTopicID }) {
+        if let matchingTopicID, let index = topics.firstIndex(where: { $0.id == matchingTopicID }) {
             topics[index].updatedAt = now
             topics[index].lastDocumentMD5 = document.md5
         }
